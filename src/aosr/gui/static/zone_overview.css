@@ -717,7 +717,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zf-foot .sr-line{font-size:12.5px}
 #zone-page .zf-foot .sr-line .sr-card{right:auto;left:0}
 /* 右欄下半：左右對稱、每一面或材料面板、最底下兩格摺疊 */
-#zone-page .zv-side{display:flex;flex-direction:column;gap:8px;padding:10px 20px 12px;scroll-padding-top:10px;scrollbar-width:thin}
+#zone-page .zv-side{display:flex;flex-direction:column;gap:8px;padding:10px 20px 12px;scroll-padding-block:10px;scrollbar-width:thin}
 #zone-page .zv-side>*{flex:none}
 #zone-page .zv-folds{display:flex;flex-wrap:wrap;gap:2px 20px}
 #zone-page .zv-folds>*{margin:0;padding:0}

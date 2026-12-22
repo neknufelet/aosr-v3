@@ -317,21 +317,26 @@ function draw(target, data) {
     target.append(face);
   }
   target.append(...(open ? names.map(({face}) => face) : []));
-  for (const label of placeLabels([...names, ...labels])) {
-    const {x, y, moved: away} = label.at;
-    if (label.heading) {
-      const heading = svg("text", {x: x.toFixed(1), y: (y + 5).toFixed(1), class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(label.heading));
-      heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(label.heading)));
-      label.face.append(heading);
-      continue;
+  // marks：喇叭、主位的字（位置照真的，不挪），先佔位讓牆名、區名避開。
+  const settle = (marks = []) => {
+    for (const label of placeLabels([...marks.map(([x, y, text]) => ({x, y, text, mark: true, priority: -2, box: [x, y, x, y]})), ...names, ...labels])) {
+      if (label.mark) continue;
+      const {x, y, moved: away} = label.at;
+      if (label.heading) {
+        const heading = svg("text", {x: x.toFixed(1), y: (y + 5).toFixed(1), class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(label.heading));
+        heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(label.heading)));
+        label.face.append(heading);
+        continue;
+      }
+      if (away) label.face.append(svg("line", {class: "zv3-leader", x1: label.x.toFixed(1), y1: label.y.toFixed(1), x2: x.toFixed(1), y2: y.toFixed(1)}));
+      const text = svg("text", {x: x.toFixed(1), y: y.toFixed(1), class: `zv3-block${label.dimmed ? " zv3-dim" : ""}${label.shown === "search" && !away && label.box[2] - label.box[0] > labelWidth(label.text) ? " on-fill" : ""}`, "text-anchor": "middle",
+        "dominant-baseline": "central", "data-zone": label.key, "data-priority": String(label.priority), ...(away ? {"data-moved": "true"} : {})}, label.text);
+      label.face.append(text);
+      if (label.locked) label.face.append(lockIcon(x + labelWidth(label.text) / 2 + 8, y));
     }
-    if (away) label.face.append(svg("line", {class: "zv3-leader", x1: label.x.toFixed(1), y1: label.y.toFixed(1), x2: x.toFixed(1), y2: y.toFixed(1)}));
-    const text = svg("text", {x: x.toFixed(1), y: y.toFixed(1), class: `zv3-block${label.dimmed ? " zv3-dim" : ""}${label.shown === "search" && !away && label.box[2] - label.box[0] > labelWidth(label.text) ? " on-fill" : ""}`, "text-anchor": "middle",
-      "dominant-baseline": "central", "data-zone": label.key, "data-priority": String(label.priority), ...(away ? {"data-moved": "true"} : {})}, label.text);
-    label.face.append(text);
-    if (label.locked) label.face.append(lockIcon(x + labelWidth(label.text) / 2 + 8, y));
-  }
+  };
   if (state.plan) {
+    settle();
     planHeadings(target, at, room);
     for (const {point, label} of markers) {
       const [x, y] = at(point);
@@ -342,7 +347,7 @@ function draw(target, data) {
   // 喇叭與主位照 01 的 3D 畫成箱子、腳架與椅子（room3d.js 的 room3dParts）；那一支沒載到就退回點。
   const parts = window.room3dParts, scene = data.scene;
   if (parts && scene) {
-    const lines = [];
+    const lines = [], marks = [];
     const seat = scene.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
     const placed = Object.entries(scene.speakers ?? {}).filter(([, item]) => [item?.x, item?.y, item?.z].every(Number.isFinite));
     for (const [id, item] of placed) {
@@ -350,7 +355,9 @@ function draw(target, data) {
       lines.push(...parts.speakerLines(where, seat ?? [room.Lx / 2, room.Ly / 2, item.z], scene.speaker_setup));
       const role = scene.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;
       const [x, y] = at([item.x, item.y, parts.cabinetTop(where, scene.speaker_setup) + 0.3]);
-      target.append(svg("text", {x, y, class: "zv3-mark-word", "text-anchor": "middle"}, role === "left" ? "左" : role === "right" ? "右" : id));
+      const word = role === "left" ? "左" : role === "right" ? "右" : id;
+      marks.push([x, y - 5, word]);
+      target.append(svg("text", {x, y, class: "zv3-mark-word", "text-anchor": "middle"}, word));
     }
     if (seat) {
       const from = placed.length ? [placed.reduce((sum, [, item]) => sum + item.x, 0) / placed.length, placed.reduce((sum, [, item]) => sum + item.y, 0) / placed.length] : [0, room.Ly / 2];
@@ -358,14 +365,17 @@ function draw(target, data) {
       const head = parts.headParts(seat, from);
       lines.push(...head.shoulders);
       const [x, y] = at(seat), [rx, ry] = at(head.rim), radius = Math.max(4, Math.hypot(rx - x, ry - y));
+      marks.push([x + radius + 19, y - radius - 5, "主位"]);
       target.append(svg("circle", {cx: x, cy: y, r: radius.toFixed(1), class: "zv3-figure-head"}),
         ...head.ears.map(ear => { const [ux, uy] = at(ear); return svg("circle", {cx: ux, cy: uy, r: 2, class: "zv3-figure-ear"}); }),
         svg("text", {x: x + radius + 6, y: y - radius, class: "zv3-mark-word"}, "主位"));
     }
+    settle(marks);
     const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});
     target.insertBefore(figure, target.querySelector(".zv3-mark-word") ?? null);
     return;
   }
+  settle();
   for (const {point, label} of markers) {
     const [x, y] = at(point);
     target.append(svg("circle", {cx: x, cy: y, r: 4, class: "zv3-mark"}), svg("text", {x: x + 7, y: y - 6, class: "zv3-mark-word"}, label));
