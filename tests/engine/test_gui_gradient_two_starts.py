@@ -14,7 +14,7 @@ from typing import cast
 
 import pytest
 
-from aosr.config.material_gradient import fixed_target, load_material_gradient_settings
+from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient import folder_files
 from aosr.gradient.surrogate_files import EXIT_INSTALLED
@@ -44,7 +44,7 @@ DIGEST = "d" * 64
 
 
 class PickyLauncher(FakeLauncher):
-    """只有指定的那幾張卡開不起來；``late`` 是叫了沒回應（逾時），之後也查不到那個服務。"""
+    """只有指定的那幾張卡開不起來；``late`` 是叫了沒回應（逾時）、那個服務在不在也查不到：不知道開了沒有。"""
 
     def __init__(self, refuse: Sequence[int] = (), late: Sequence[int] = ()) -> None:
         super().__init__()
@@ -59,6 +59,11 @@ class PickyLauncher(FakeLauncher):
         if card in self.late:
             raise subprocess.TimeoutExpired("systemd-run", 90)
         super().launch(unit, argv, env=env, cwd=cwd)
+
+    def is_active(self, unit: str) -> bool:
+        if int(unit[-1]) in self.late:
+            raise LaunchFailed("服務管理沒有回應")
+        return super().is_active(unit)
 
 
 def _presets(launcher: FakeLauncher, index: int) -> set[str]:
@@ -223,7 +228,7 @@ def test_a_ticked_finished_product_means_one_run_and_a_reason(tmp_path: Path, mo
     monkeypatch.setattr(gradient_jobs, "_not_trained", lambda *args: None)
     monkeypatch.setattr(gradient_jobs, "_unchecked", lambda *args: None)
     data_dir, launcher = _data(tmp_path), FakeLauncher()
-    _allow(data_dir, FAMILIES[0], FAMILIES[1], fixed_target(FIRST))
+    _allow(data_dir, FAMILIES[0], FAMILIES[1], FIRST)
     jobs = _jobs(data_dir, launcher, Cards(2))
     auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
     assert auto["why"] == "可用清單有指定成品" and len(cast(list[Record], auto["runs"])) == 1
