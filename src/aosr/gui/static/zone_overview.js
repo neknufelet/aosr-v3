@@ -149,15 +149,10 @@ function faceZones(wall) {
 }
 // 全房幾區、各算哪一類還報不報得出來（#2088 R1）：同一份草稿的判決回來、而且帶著伺服器那一份分類才報得出（回 null）。
 // 沒有的時候斜牆可能列不全、裸構造也沒跟原牆比過，不拿手上這幾面的數字當全房的：回還在路上或沒做成的那個詞與原因。
+// 改一格之後重問的那一下也一樣（#2088 R2）：手上照這一頁自己的規則重算的那一份，會把看不出原牆的區算成初始材質。
 function tallyMissing() {
   if (!zoneLimitsFresh()) return {word: "檢查中", why: ""};
   return zoneLimits.zone_tally ? null : {word: "無法確認", why: zoneLimits.zone_tally_problem ?? zoneLimits.message ?? ""};
-}
-// 圖上與頁底常駐的那幾處：這一份方案上一次有答案的話，改一格之後重問的那一下照舊畫著，不每改一次閃一下；沒有過答案、
-// 或這一次沒做成就改口。
-function tallyUnknown() {
-  const answered = Boolean(zoneLimits?.zone_tally) && Object.keys(zoneFaces()).length > 0;
-  return !zoneLimitsFresh() && answered ? null : tallyMissing();
 }
 // 第 2 段右欄唯讀清單（wall_section.js，#1265 單元 3）照同一份分組：沒貼東西的「指定材料」算初始材質、門窗另認。
 window.zoneFaceZones = faceZones;
@@ -223,11 +218,12 @@ function methodWords(group) {
 }
 function shownOf(mode) { return {search: "search", fixed: "fixed", keep_original: "still", unknown: "unknown"}[mode]; }
 function hoverWords(item) {
-  const mode = zoneMethodMode(item.method), unknown = item.shown === "search" ? null : tallyUnknown();
-  if (unknown) return `${zoneWhereText(item)}：${unknown.word}`;
+  const mode = zoneMethodMode(item.method), unknown = item.shown === "search" ? null : tallyMissing();
   // 這一區的材料是「鋼板直接貼在棉上」的構造（#1208）：滑過去的說明接那一句（圖上寫不下字的區也看得到）。
   // 看不出是哪一筆的區也接（#1247-f：沒動的原牆就是自己那一筆構造，修前這一支先回、那一句漏掉）。
+  // 判決還沒回來、沒做成時也接（#2088 R2）：認得出這一種靠材料庫，不靠這一區算哪一類。
   const reference = zoneReferenceOnly(item.zone.material, item.wall, item.key) ? `；${zoneReference.sentence}` : "";
+  if (unknown) return `${zoneWhereText(item)}：${unknown.word}${reference}`;
   if (mode === "unknown") return `${zoneWhereText(item)}：${uncertainWords(item.construction)}${reference}`;
   const behind = mode === "search" && mapBacking(item) ? `，${mapBacking(item)}` : "";
   return `${zoneWhereText(item)}：${mode === "fixed" ? `${ZONE_MODE_WORDS.fixed}：${pastedWords(item)}` : ZONE_MODE_WORDS[mode]}${behind}${reference}`;
@@ -392,7 +388,7 @@ function badge(cx, cy, label, small) {
 // 圖上一區的外殼：點一下選、再點一下取消；選到的加一圈白框。
 function zoneGroup(item, extra, rect) {
   const chosen = selected.includes(item.id);
-  const look = item.shown === "still" && tallyUnknown() ? "unknown" : item.shown;  // 原牆還沒判過，不畫成初始材質（#2088 R1）
+  const look = item.shown === "still" && tallyMissing() ? "unknown" : item.shown;  // 原牆還沒判過，不畫成初始材質（#2088 R1）
   const group = svg("g", {class: `zv-zone ${extra}${look}${chosen ? " selected" : ""}`, "data-wall": item.wall, "data-zone": item.key,
                           "data-shown": look, "data-selected": String(chosen)});
   group.setAttribute("data-apart", String(!!item.apart));
@@ -696,7 +692,8 @@ function drawMap(faces, roles, room) {
   corners.forEach((wall, index) => places.push(drawCorner(map, wall, faces[wall], col1 + index * MAP_WIDTH / corners.length, baseHeight + 26, scale)));
   // 兩張小圖靠右排，左邊留給圖例與「左右對稱」那一塊。
   const tileX = MAP_WIDTH - tileWidth - 18;
-  const allStill = faces.ceiling.every(item => item.shown === "still");
+  // 天花整面沒圈才在小圖上寫「初始材質」；沒有答案時還不知道是不是，不寫（#2088 R2）。
+  const allStill = !tallyMissing() && faces.ceiling.every(item => item.shown === "still");
   places.push(drawTile(map, "floor", faces.floor, tilePlan(roles, room, tileX, row1, tileScale), roles, room, faces, "從上往下看", null),
     drawTile(map, "ceiling", faces.ceiling, tilePlan(roles, room, tileX, tileY2, tileScale), roles, room, faces, "方向同地板圖",
       allStill && faces.ceiling.length === 1 ? ["初始材質", originalFace("ceiling")] : null));
@@ -705,7 +702,7 @@ function drawMap(faces, roles, room) {
 function legend(flat = true) {
   const box = el("div", "zv-legend");
   const entries = [["search", "最佳化"], ["fixed", "指定"], ["still", "初始（沒圈）"], ["hatch", "門窗"]];
-  const missing = tallyUnknown();
+  const missing = tallyMissing();
   if (missing) entries.splice(2, 1, ["unknown", `沒圈（${missing.word}）`]);
   else if ([...view.byId.values()].some(item => item.shown === "unknown")) entries.push(["unknown", "看不出"]);
   for (const [className, words] of entries) {
@@ -3294,7 +3291,7 @@ function resultBar(cannotApply) {
     item.append(el("span", `zv-sw ${shown}`), `${words} `, el("b", null, `${items.length} 區`), units, el("span", "zv-area", `（${area(items)}）`));
     return item;
   };
-  const missing = tallyUnknown();
+  const missing = tallyMissing();
   if (!missing) bar.append(part("search", ZONE_MODE_WORDS.search, of("search")), el("span", "zv-sep"), part("fixed", "指定材料", of("fixed")), el("span", "zv-sep"));
   if (!missing && of("unknown").length) bar.append(part("unknown", "看不出", of("unknown")), el("span", "zv-sep"));
   const walls = WALL_ORDER.flatMap(role => faces[roles[role]]);
@@ -3716,7 +3713,7 @@ function placementTag() {
 // 還沒選區時右欄是每一面的清單（#1342 定稿）：每面幾區最佳化材料、幾區指定材料、幾區沒圈；點一列＝選那一面整面。
 function faceList(faces) {
   const list = el("div", "zv-faces"); list.id = "zone-slot";
-  const missing = tallyUnknown();  // 沒有答案時只講交給程式的幾區，其餘不分類（#2088 R1）
+  const missing = tallyMissing();  // 沒有答案時只講交給程式的幾區，其餘不分類（#2088 R1）
   for (const wall of zoneFaceKeys()) {
     const items = faces[wall] ?? [];
     const count = shown => items.filter(item => item.shown === shown).length;
