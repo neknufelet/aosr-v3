@@ -424,6 +424,13 @@ async function preview() {
   return true;
 }
 
+let afterInstall = {};  // 哪一份替身裝好、裝好後送的預覽從第幾筆起、哪一輪更新看到的
+// 替身裝好、接續有結果，兩處都要重問：裝好後送的還沒回來，或同一輪剛答完，就用它；裝好之前送的不算。
+function previewInstalled(buildId) {
+  if (afterInstall.buildId !== buildId) afterInstall = {buildId, seq: previewSeq + 1, cycle: pollCycle};
+  if (previewSeq < afterInstall.seq || !(previewing === planSeq || (afterInstall.cycle === pollCycle && lastPreview.surrogate.found))) preview();
+}
+
 function ownPreparing() {
   if (activePrepare && activePrepare.state === "preparing" && activePrepare.scheme_id === schemeId) return activePrepare;
   return null;
@@ -603,17 +610,14 @@ function applyPrepare(prep) {
   if (prep.state === "started" && prep.job_id) {
     if (previous === "preparing") {
       selectJob(prep.job_id, prep.scheme_id);
-      if (previewHolds() && !lastPreview.surrogate.found) preview();
+      if (previewHolds() && !lastPreview.surrogate.found) previewInstalled(prep.build_id);
     }
     return;
   }
   if (prep.state === "stale") {
     const message = prep.message || "準備好了，但方案在準備時改過，看過再按一次";
     say("start-message", message, true);
-    if (previous === "preparing" && previewHolds()) {
-      const plan = planSeq, shown = selectionSeq;
-      preview().then(() => { if (plan === planSeq && shown === selectionSeq) say("start-message", message, true); });
-    }
+    if (previous === "preparing" && previewHolds()) previewInstalled(prep.build_id);  // 回來時原因照樣留著（restoreStartMessage）
     return;
   }
   if (prep.state === "failed" || prep.state === "interrupted") {
@@ -1089,7 +1093,7 @@ async function refreshBuilds() {
     seenBuildStates.set(build.build_id, build.state);
     if (build.state === "installed" && RUNNING_BUILD.has(before)) {
       installsDuringPlan?.add(build.slot);
-      if (previewHolds() && !lastPreview.surrogate.found && lastPreview.surrogate.slot === build.slot) preview();
+      if (previewHolds() && !lastPreview.surrogate.found && lastPreview.surrogate.slot === build.slot) previewInstalled(build.build_id);
     }
   }
 }
