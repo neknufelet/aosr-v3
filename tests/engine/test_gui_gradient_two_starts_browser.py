@@ -842,7 +842,8 @@ def test_a_finished_build_asks_once_and_lists_what_opens_now(browser: Browser, t
         page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route))
         _poll(page)
         assert len(held) == 1
-        held[0].continue_()
+        for route in held:
+            route.continue_()
         page.unroute(f"**/schemes/{NAME}/plan")
         page.wait_for_function("lastPreview.surrogate.found")  # 送的那一筆回來就用
         if case == "smooth":
