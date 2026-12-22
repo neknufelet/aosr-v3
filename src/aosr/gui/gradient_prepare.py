@@ -706,6 +706,7 @@ class GradientPrepare:
         """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
+        self.jobs.check_card(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
         entries_pre = self.jobs._library_entries()
         if checked is not None and checked != input_version(text, design, entries_pre):
             raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
