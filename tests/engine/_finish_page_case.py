@@ -13,8 +13,10 @@ from playwright.sync_api import Page, Route
 from aosr.gradient import folder_files
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.zone_design import write_design
+from aosr.reporting.result import SchemeResult, save_result
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _finish, _folder, _jobs
+from tests.engine.test_gui_gradient_jobs import NAME, SEARCH, FakeLauncher, Record, _design, _finish, _folder, _jobs
 
 ROOM = NAME          # 有最佳化材料紀錄的那一間
 OTHER = "demo-other"  # 別間：沒最佳化過
@@ -38,6 +40,11 @@ def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]
     _folder(data_dir, view)
     _finish(data_dir, launcher, view, 0)
     return jobs, str(view["job_id"])
+
+
+def started(data_dir: Path, launcher: FakeLauncher) -> None:
+    """這一間正在最佳化材料。"""
+    _jobs(data_dir, launcher).start(ROOM, GradientRequest())
 
 
 def failed(data_dir: Path, launcher: FakeLauncher) -> None:
@@ -64,6 +71,21 @@ def recalculated(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, 
     (folder / folder_files.ENDPOINT_FILE).write_text(json.dumps({"exported_scheme_sha256": sha}), encoding="utf-8")
     _finish(data_dir, launcher, view, 0)
     return jobs, job_id
+
+
+def with_design(data_dir: Path, name: str) -> None:
+    """這一間也有合法的分區做法：挑材料那一頁換到它不會被拒。"""
+    write_design(data_dir, _design(SEARCH).model_copy(update={"scheme_id": name}), _axis_scheme().model_copy(update={"scheme_id": name}))
+
+
+def named_result(result: SchemeResult, name: str) -> SchemeResult:
+    return result.model_copy(update={"scheme": result.scheme.model_copy(update={"scheme_id": name})})
+
+
+def save_named_result(data_dir: Path, result: SchemeResult, name: str, run: str) -> None:
+    """替 name 這一間存一份「照牆上貼的算一次」的結果（內容是合成的）。"""
+    (data_dir / "results").mkdir(exist_ok=True)
+    save_result(named_result(result, name), data_dir / "results" / f"{run * 32}.json")
 
 
 def row(run: str, scheme: str = ROOM, *, label: str = "照牆上貼的算一次", when: str = "2026-12-20 10:00", **more: object) -> Record:

@@ -47,6 +47,7 @@ function showOtherSchemes(shown) {
   $("other-schemes").hidden = !shown;
   $("open-other").setAttribute("aria-expanded", String(shown));
   $("open-other").firstChild.textContent = shown ? "切換別間 ▾" : "切換別間 ▸";
+  if (shown) fillSchemeStatus();
 }
 // 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）；「開新房間」是旁邊自己一顆（12-01）。選單第一層只有這一間：到哪了、三步、
 // 一顆直達（#2089，finish_steps.js 的 renderCard，每一頁同一份）；別間收在分隔線下，最底是複製一份、刪掉、救回刪掉的。
@@ -92,15 +93,16 @@ function fillSchemeSummaries() {
   }
 }
 // 別間到哪（算完、沒算成、進度晚一步才讀到）：同樣只換那一行字。
-function schemeStatus(name) {
-  const saved = savedTimes[name], when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
-  return when + (window.finishSteps.brief(name) || (runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過"));
-}
 function fillSchemeStatus() {
-  for (const row of $("home-schemes").querySelectorAll("[data-scheme]")) {
-    const line = row.querySelector(".home-status"), words = schemeStatus(row.dataset.scheme);
-    if (line.textContent !== words) line.textContent = words;
+  const rows = [...$("home-schemes").querySelectorAll("[data-scheme]")];
+  for (const row of rows) {
+    const name = row.dataset.scheme, saved = savedTimes[name];
+    const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
+    window.finishSteps.sayBrief(row.querySelector(".home-status"), window.finishSteps.brief(name, {
+      schemes: schemeNames, running: Boolean(runningFor(name)), finished: resultsListed ? finishedNames.has(name) : null}), when);
   }
+  // 看得到的那幾列才補問細節（選單收著、或沒攤開「切換別間」就不問）。
+  if (!$("scheme-menu").hidden && !$("other-schemes").hidden) window.finishSteps.lookInto(rows.filter(row => !row.hidden).map(row => row.dataset.scheme));
 }
 // 從清單打開別間：先照離頁那一套存好、問過，再打開。
 async function openFromMenu(name) {
@@ -123,7 +125,7 @@ function drawSchemeMenu() {
     const open = homeElement("button");
     open.setAttribute("role", "menuitem");
     open.className = "home-open"; open.tabIndex = -1;
-    open.append(homeElement("b", name), homeElement("small", schemeStatus(name), "home-status"));
+    open.append(homeElement("b", name), homeElement("small", "", "home-status"));
     open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
     open.setAttribute("aria-label", name);
     open.onclick = () => action(() => openFromMenu(name));
@@ -131,6 +133,7 @@ function drawSchemeMenu() {
     return row;
   }));
   if (!names.length) rows.append(homeElement("p", read ? "沒有其他房間" : "還沒讀到其他房間", "room-none"));
+  fillSchemeStatus();
   $("all-schemes").hidden = allSchemes || names.length <= 5;
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }

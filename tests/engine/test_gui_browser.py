@@ -254,9 +254,9 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
         assert "算完了" in finished and "算好了 ▸ 看結果" in finished
         assert first.rsplit("/", 1)[1] not in finished and "/" not in finished and ".json" not in finished
         assert in_step(page, "#result-stale").is_hidden()
-        # 訊息叫人「按」查看結果頁，它就要長得像按鈕：有底色、沒有底線（#2089 起 04 清單上的「看」是底線小字，不再跟它比）。
+        # 訊息叫人「按」查看結果頁，它就要長得像按鈕：有底色、沒有底線（#2089 起 04 清單上的「看」是底線小字，不再跟它比）；字是亮色、13px、直角。
         look = in_step(page, "#result-link").evaluate(BUTTON_LOOK_JS)
-        assert look[5] == "none" and look[0] != "rgba(0, 0, 0, 0)"
+        assert look[0] != "rgba(0, 0, 0, 0)" and [look[index] for index in (1, 2, 4, 5)] == ["rgb(228, 229, 231)", "0px", "13px", "none"], look
         reveal(page, "#speaker-left-x").fill("1.7")
         assert in_step(page, "#result-stale").is_visible()
         assert in_step(page, "#result-link").get_attribute("href") == first
@@ -527,6 +527,11 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         assert page.locator("#compare-go").get_attribute("aria-disabled") == "false"
         go = page.locator("#results-foot .finish-go")
         assert go.inner_text() == "比較這 2 份" and go.get_attribute("href") == page.locator("#compare-go").get_attribute("href")
+        # 頁底那一顆的基準（#2089 定稿）：右下角、208×44、直角、橘色，整頁的按鈕只有它是橘的。
+        shape = go.evaluate("""node => { const own = getComputedStyle(node), box = node.getBoundingClientRect();
+            const orange = [...document.querySelectorAll("#results-panel :is(a, button)")].filter(item => getComputedStyle(item).backgroundColor === own.backgroundColor);
+            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.width, box.height, document.documentElement.clientWidth - box.right, innerHeight - box.bottom, orange.length]; }""")
+        assert shape == ["rgb(243, 154, 91)", "0px", "rgb(42, 32, 24)", "15px", 208, 44, 24, 16, 1], shape
         page.locator("#results-list tr a").first.click()
         _wait_for_lines(page)
         _assert_quiet(watched)

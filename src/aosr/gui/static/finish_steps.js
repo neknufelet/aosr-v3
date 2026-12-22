@@ -134,11 +134,16 @@ function factsOf(scheme) {
   return {listing: listingState, job, prepare, detail: kept?.data ?? null, detailState: kept?.state ?? "wait",
     busy: Boolean(listing?.busy && listing.busy !== job?.job_id)};
 }
+// 收下的那一份清單裡的工作：04 判哪些結果算這一間的，跟收尾進度用同一份（漏讀一次時兩邊一起照舊，不會一邊清空）。
+const jobs = () => listing?.jobs || [];
 // 這一間現在到哪。schemes：現在存著的方案名字（給了才判得出放進 04 的那一份是不是已經刪掉）。
-function view(scheme, {schemes = null, count = null} = {}) {
-  if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
+function judged(scheme, {schemes = null, count = null} = {}) {
   const facts = factsOf(scheme), put = facts.detail?.adopted;
-  const seen = judge({...facts, count, gone: Boolean(put && schemes && put.run_status !== "running" && !schemes.includes(put.scheme_id))});
+  return {facts, seen: judge({...facts, count, gone: Boolean(put && schemes && put.run_status !== "running" && !schemes.includes(put.scheme_id))})};
+}
+function view(scheme, known = {}) {
+  if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
+  const {facts, seen} = judged(scheme, known);
   if (seen.job && facts.job?.state === "done") askDetail(seen.job);
   const busyHere = sending.get(seen.job), problem = problems.get(seen.job);
   return {...seen, of: scheme, created: facts.job?.created_at ?? facts.prepare?.created_at ?? null, sending: Boolean(busyHere),
@@ -157,11 +162,11 @@ async function read(path, body) {
 }
 function askDetail(id, force = false) {
   const kept = details.get(id) || {state: "wait", data: null, at: 0, asking: false};
-  if (kept.asking || sending.has(id)) return;
+  if (kept.asking || sending.has(id)) return false;
   const status = kept.data?.adopted?.run_status, age = Date.now() - kept.at;
   const due = kept.state === "wait" || (status === undefined ? age > DETAIL_AGAIN_MS : ["running", "unknown"].includes(status) && age > 1500)
     || (kept.state === "failed" && age > 4000);
-  if (!force && !due) return;
+  if (!force && !due) return false;
   kept.asking = true; details.set(id, kept);
   const asked = ticket();
   read(`/api/gradient/runs/${encodeURIComponent(id)}/detail`).then(data => ({state: "ok", data}), () => ({state: "failed", data: kept.data}))
@@ -172,6 +177,17 @@ function askDetail(id, force = false) {
       details.set(id, {...got, at: Date.now(), asking: false});
       changed();
     });
+  return true;
+}
+// 「切換別間」攤開時看得到的那幾間：重算好的要有細節才知道放進 04 了沒、有沒有整理完。同時最多問兩份，回來一份再問下一份
+// （changed 會讓選單重畫、再叫這一支）；細節記在那一跑的代號底下，晚到的蓋不到別間。
+function lookInto(schemes) {
+  let asking = [...details.values()].filter(kept => kept.asking).length;
+  for (const scheme of schemes) {
+    if (asking >= 2) return;
+    const job = factsOf(scheme).job;
+    if (job?.state === "done" && askDetail(job.job_id)) asking += 1;
+  }
 }
 function replaceJob(fresh) {
   if (!listing || !fresh?.job_id) return;
@@ -318,11 +334,27 @@ function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}
 }
 // 房間名旁的小方點：正在跑、等你按、停在半路。沒算成、後端又不給接續的不亮（沒有下一步可以按）。
 const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && seen.button?.act !== "zones"));
-// 「等你收尾」「沒算成」這種一句短的（切換別間那一列）：只照清單講，不為了別間多問細節。
-function brief(scheme) {
-  if (listingState !== "ok") return "";
-  const seen = judge({...factsOf(scheme), listing: "ok"});
-  return {running: "正在最佳化材料", wait: "等你收尾", stop: "停在半路", bad: "沒算成"}[seen.kind] || "";
+// 「等你收尾」「沒算成」這種一句短的（切換別間那一列）：{text, bad}。bad 是紅字。
+// running：這一間有一般計算在跑；finished：這一間有沒有算好的結果，null 是結果清單還沒讀到。
+// 只有清單、細節、結果都讀到了、真的什麼都沒有，才寫「還沒算過」。
+function brief(scheme, {schemes = null, running = false, finished = null} = {}) {
+  const {seen, facts} = judged(scheme, {schemes}), said = text => ({text, bad: false});
+  const recalculated = facts.job?.state === "done" && Boolean(seen.job);
+  if (seen.kind === "bad") return {text: seen.head, bad: true};
+  if (seen.kind === "running") return said(seen.run ? seen.head : "正在最佳化材料");
+  if (seen.kind === "wait") return said(recalculated ? seen.head : "等你收尾");
+  if (seen.kind === "stop") return said("停在半路");
+  if (running) return said("正在算");
+  if (seen.kind === "reading" && recalculated) return said(seen.head);
+  if (finished || seen.kind === "done") return said("算過");
+  if (seen.kind !== "none") return said(seen.head);
+  return said(finished === null ? "還沒取得結果" : "還沒算過");
+}
+// 那一句寫進選單的一格：一樣就不動；沒算成是紅字。before 是前面那幾個字（輸入頁的存檔時間）。
+function sayBrief(node, {text, bad}, before = "") {
+  if (node.textContent === before + text && Boolean(node.querySelector(".room-bad")) === bad) return;
+  style();
+  node.replaceChildren(before, bad ? make("span", "room-bad", text) : text);
 }
 
 const CSS = `
@@ -331,7 +363,7 @@ const CSS = `
 .app .finish-say{flex:1;min-width:0}
 .app .finish-say b{display:block;font-size:15px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
 .app .finish-say small{display:block;font-size:12.5px;line-height:1.5;color:#c4c7cb;overflow:hidden;text-overflow:ellipsis}
-.app .finish-say.bad b,.app .finish-say small.trouble,.app .room-me span.bad{color:#e88f86}
+.app .finish-say.bad b,.app .finish-say small.trouble,.app .room-me span.bad,.app .room-bad{color:#e88f86}
 .app .room-none{margin:0;padding:7px 0 9px 22px;border-top:1px solid #6b6f76;color:#c4c7cb;font-size:12.5px}
 .app .finish-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;flex:none}
 .app .finish-cross{display:inline-block;vertical-align:-1px;margin-right:7px}
@@ -370,7 +402,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, view, brief, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, view, jobs, brief, sayBrief, lookInto, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);

@@ -125,7 +125,7 @@ window.durationWords = (seconds) => {
 .app-top .room-menu .room-other{display:flex;justify-content:space-between;gap:12px;padding:7px 0 7px 22px;border-top:1px solid var(--line);font-size:13.5px;text-decoration:none}
 .app-top .room-menu .room-other:hover{background:var(--ctl)}
 .app-top .room-menu .room-other b{overflow:hidden;text-overflow:ellipsis;font-weight:500}
-.app-top .room-menu .room-other span{flex:none;color:var(--soft);font-size:12.5px}
+.app-top .room-menu .room-said{flex:none;color:var(--soft);font-size:12.5px}
 .app-top .room-menu .room-manage{display:flex;gap:20px;font-size:13px}
 .app-top #ss-scheme-name{display:none}`;   // 02 頂列自己那個房間名：同一個字不寫兩次（元素留著，那一頁的腳本還在寫它）
   function roomName() {
@@ -151,6 +151,7 @@ window.durationWords = (seconds) => {
     const foldOthers = (shown) => {
       list.hidden = !shown; others.setAttribute("aria-expanded", String(shown));
       others.firstChild.textContent = shown ? "切換別間 ▾" : "切換別間 ▸";
+      if (shown) drawRoom();
     };
     fold.append(others, list);
     for (const [act, words] of [["copy", "複製一份"], ["delete", "刪掉"], ["archived", "救回刪掉的"]]) {
@@ -180,6 +181,12 @@ window.durationWords = (seconds) => {
     // 02 換讀別份方案不換頁：那一頁把名字寫進 #ss-scheme-name 的那一刻跟著換。
     const named = document.getElementById("ss-scheme-name");
     if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
+    // 頁內換房只改網址、不換頁（挑材料頁自己的下拉）：網址一改，頂列的房名與小方點跟著換，不等下一次輪詢或開選單。
+    for (const act of ["pushState", "replaceState"]) {
+      const change = history[act];
+      history[act] = function (...values) { change.apply(this, values); drawRoom(); };
+    }
+    window.addEventListener("popstate", drawRoom);
     drawRoom();
   }
   // 換到別間：02、最佳化材料那兩頁留在那一頁換方案，其餘的頁講的是某一筆結果，換間就回輸入頁。
@@ -187,10 +194,17 @@ window.durationWords = (seconds) => {
     const path = ["/search-start", "/gradient"].includes(location.pathname) ? location.pathname : "/";
     return `${path}?scheme=${encodeURIComponent(name)}`;
   }
+  // 每問一次加一：只收最新那一次的，晚到的舊回覆不蓋掉新的（同 home.js 的 fetchHome）。
+  let roomAsked = 0;
   async function askRooms() {
-    const [data, results] = await Promise.all([ask("/api/home"), ask("/api/results")]);
-    const done = new Set((results?.results || []).map(row => row.scheme_id));
-    if (data?.schemes) roomRows = data.schemes.map(row => ({name: row.name, done: done.has(row.name)}));
+    const mine = ++roomAsked;
+    const [data, results, runs] = await Promise.all([ask("/api/home"), ask("/api/results"), ask("/api/runs")]);
+    if (mine !== roomAsked) return;
+    const names = rows => new Set((rows || []).map(row => row.scheme_id));
+    // 算完才算「算過」（同 app.js 的 runFinished）；結果或正在算的清單沒讀到是 null，不是沒算過。
+    const done = names(results?.results?.filter(row => ["done", "none"].includes(row.run_status))), going = names(runs?.running);
+    const none = results?.results && runs?.running ? false : null;
+    if (data?.schemes) roomRows = data.schemes.map(({name}) => ({name, running: going.has(name), finished: done.has(name) || none}));
     drawRoom();
   }
   let followed = false;
@@ -217,22 +231,24 @@ window.durationWords = (seconds) => {
     }
     if (menu.hidden) return;
     menu.querySelector(".room-open small").textContent = roomRows ? `${others.length} 間` : "";
-    const list = menu.querySelector("#room-list"), mark = JSON.stringify([name, others, Boolean(roomRows)]);
+    const list = menu.querySelector("#room-list"), mark = JSON.stringify([name, others.map(row => row.name), Boolean(roomRows)]);
     if (list.dataset.mark !== mark) {
       list.dataset.mark = mark;
       list.replaceChildren(...others.map(row => {
         const link = Object.assign(el("a", "room-other"), {href: roomHref(row.name)});
         link.setAttribute("role", "menuitem"); link.dataset.keepScheme = "1";
-        link.append(el("b", "", row.name), el("span"));
+        link.append(el("b", "", row.name), el("span", "room-said"));
         return link;
       }));
       if (!others.length) list.append(el("p", "room-none", roomRows ? "沒有其他房間" : "還沒讀到其他房間"));
     }
     // 每一間到哪會變（算完、沒算成、清單晚一步才讀到）：只換那一句，不重畫連結，游標留在原處。
-    list.querySelectorAll(".room-other span").forEach((said, index) => {
-      const row = others[index], words = steps?.brief(row.name) || (row.done ? "算過" : "還沒算過");
-      if (said.textContent !== words) said.textContent = words;
-    });
+    if (steps) {
+      const schemes = roomRows && roomRows.map(row => row.name);
+      list.querySelectorAll(".room-said").forEach((said, index) =>
+        steps.sayBrief(said, steps.brief(others[index].name, {...others[index], schemes})));
+      if (!list.hidden) steps.lookInto(others.map(row => row.name));
+    }
     for (const link of menu.querySelectorAll("[data-room]")) link.href = `/?scheme=${encodeURIComponent(name)}&room=${link.dataset.room}`;
   }
   // 房間名旁的橘色小方點：有一步等你按、或正在跑。
@@ -324,7 +340,7 @@ window.durationWords = (seconds) => {
       return reply.ok ? await reply.json() : null;
     } catch { return null; }  // 問不到就不畫、不報錯
   }
-  let asking = null;
+  let asking = null, runningNow = [];  // runningNow：最近一次問到、正在算的全部，新的在前
   function newest() {
     if (asking) return asking;
     const number = window.finishSteps?.ticket() ?? 0;  // 問之前拿號：收尾那邊送出過動作之後，更早問的這一份就不算數（#2089）
@@ -363,6 +379,7 @@ window.durationWords = (seconds) => {
           job: build.build_id, state_text: build.state_text || "先準備中", created_at: build.created_at});
       }
       found.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));  // 有好幾個就取最新的
+      runningNow = found;
       return found[0] || null;
     })();
     asking = pending;
@@ -415,13 +432,11 @@ window.durationWords = (seconds) => {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     return opened || new URLSearchParams(location.search).get("scheme") || null;
   }
-  let lastInfo = null;
-  window.aosrRedrawRunning = () => drawRunning(lastInfo);  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
-  function drawRunning(info) {
-    // 這一間正在最佳化材料：改由房間名旁的小方點與選單第一層講（#2089 定稿第六節），頂列與 04 不再另寫一句；別間的、01 與 02 的照舊。
-    lastInfo = info;
-    const own = typeof openedId !== "undefined" ? openedId || new URLSearchParams(location.search).get("scheme") || lastScheme() : roomName();
-    if (info?.stage === "03" && info.scheme === own) info = null;
+  window.aosrRedrawRunning = () => drawRunning();  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
+  function drawRunning() {
+    // 正在最佳化材料（03）的不在頂列另寫一句、也不在 03 那格加橘點：這一間的看房間名旁的小方點與選單第一層，別間的看「切換別間」
+    // 那一列（#2089 定稿第二、六節：橘色只給頁底那一顆與房間名旁的小方點）。01、02 正在算的照舊。
+    const info = runningNow.find(item => item.stage !== "03") || null;
     const top = document.querySelector(".app-top");
     if (top) {
       const text = info ? `正在算 ${info.scheme} · ${info.label}　回去看 ▸` : "";
@@ -458,7 +473,10 @@ window.durationWords = (seconds) => {
       if (mine && !same) box.replaceChildren(words, goLink(info.href, "回去看 ▸"));
     }
   }
-  async function watchRunning() { drawRunning(await newest()); }
+  async function watchRunning() {
+    if (document.getElementById("room-list")?.hidden === false && !document.getElementById("room-menu").hidden) askRooms();  // 別間攤開著：正在算的那幾間跟著換
+    await newest(); drawRunning();
+  }
   watchRunning();
   setInterval(watchRunning, RUNNING_POLL_MS);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);

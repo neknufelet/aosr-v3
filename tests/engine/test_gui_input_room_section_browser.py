@@ -18,6 +18,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
+from tests.engine._finish_page_case import wait_held
 from tests.engine._input_page_steps import (add_furniture, archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, put_room_directly, set_room, show_view)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _confirm
@@ -754,9 +755,18 @@ def test_original_pointing_at_an_archived_scheme_says_it_is_not_in_the_list(tmp_
         page = watched.page
         _ready(page)
         _confirm(page)  # 刪掉前那一句確認按確定
+        # 刪掉開著的那一份，頁面自己接著打開剩下的那一份；讀那一份扣住再放，等它真的開好才看，不另外按清單
+        # （那一間一開好就不列在「切換別間」：趁它還在路上時去按，會按到馬上消失的一列）。
+        held: list[Route] = []
+        page.route(f"**/api/schemes/{ROOM}", lambda route: held.append(route))
         archive_scheme(page, BEFORE)
         page.wait_for_function("name => !schemeNames.includes(name)", arg=BEFORE)
-        _opened(page, ROOM)
+        wait_held(page, held)
+        assert page.evaluate("openedId") is None
+        for route in held:
+            route.continue_()
+        page.unroute(f"**/api/schemes/{ROOM}")
+        page.wait_for_function("name => openedId === name && !inputBusy && !document.querySelector('main').inert", arg=ROOM)
         expect(in_step(page, "#fact-original-text")).to_have_text(f"照「{BEFORE}」那一份方案（不在方案清單裡）")
         _assert_quiet(watched)
 

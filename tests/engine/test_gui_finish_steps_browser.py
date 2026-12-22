@@ -1,18 +1,22 @@
 """三步收尾頁底（#2089，finish_steps.js；04 結果與最佳化材料頁共用）：收尾表逐列比句子、三步、右下角那一顆、紅字。
 
-判定是純函式，這裡只開一頁空白頁、載那一支腳本，一次把整張表算完（不開網頁伺服器）。表的依據是老闆 2026-12-22 定稿的
+判定是純函式，用 node 載那一支腳本一次算完，不開瀏覽器也不開網頁伺服器；只有量排版那一題開一頁空白頁。表的依據是老闆 2026-12-22 定稿的
 收尾表；能不能接續一律照後端回的 actions，這裡把「後端給／不給」兩種都考。
 """
 from __future__ import annotations
 
+import json
+import subprocess
 from collections.abc import Iterator
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page
+from playwright.sync_api import Browser
 
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_jobs import STATE_TEXTS
+from aosr.runtime import child_process_env
+from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine.test_gui_browser import browser as browser
 
 Record = dict[str, object]
@@ -21,14 +25,41 @@ TODO, RUN, DONE, WAIT, STOP = "還沒", "正在做", "好了", "等你按", "停
 RECALC, PUT = "下一步：完整重算", "下一步：放進 04 結果"
 
 
+# 不開瀏覽器：把那一支腳本載進 node，一行問一次、一行答一次；一支考卷共用同一個行程（判定是純函式，不碰畫面）。
+_LOGIC = r"""
+const fs = require("node:fs"), vm = require("node:vm");
+globalThis.window = globalThis;
+globalThis.finishSource = fs.readFileSync(process.argv[1], "utf8");
+vm.runInThisContext(finishSource);
+require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+  const [code, facts] = JSON.parse(line);
+  let answer;
+  try { answer = {value: vm.runInThisContext(`(${code})`)(facts) ?? null}; } catch (error) { answer = {error: String(error)}; }
+  process.stdout.write(JSON.stringify(answer) + "\n");
+});
+"""
+
+
+class Logic:
+    """跟瀏覽器頁同一種問法：``evaluate(函式, 參數)``。"""
+
+    def __init__(self, process: subprocess.Popen[str]) -> None:
+        self.process = process
+
+    def evaluate(self, code: str, facts: object) -> object:
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write(json.dumps([code, facts]) + "\n")
+        self.process.stdin.flush()
+        answer = cast(Record, json.loads(self.process.stdout.readline()))
+        assert "error" not in answer, answer
+        return answer["value"]
+
+
 @pytest.fixture(scope="module")
-def page(browser: Browser) -> Iterator[Page]:
-    """一頁空白頁、只有這一支腳本：整張表共用。"""
-    opened = browser.new_page()
-    opened.set_content('<body class="app"><div id="foot"></div></body>')
-    opened.add_script_tag(path=str(STATIC / "finish_steps.js"))
-    yield opened
-    opened.close()
+def page() -> Iterator[Logic]:
+    with subprocess.Popen(["node", "-e", _LOGIC, str(STATIC / "finish_steps.js")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8", env=forward_cpu_pins(child_process_env())) as process:
+        yield Logic(process)
 
 
 def _job(state: str, **more: object) -> Record:
@@ -44,7 +75,7 @@ def _adopted(status: str, error: str | None = None) -> Record:
                         "result_url": "/results/" + "b" * 32}}
 
 
-def _judge(page: Page, **facts: object) -> Record:
+def _judge(page: Logic, **facts: object) -> Record:
     base: Record = {"listing": "ok", "job": None, "prepare": None, "detail": None, "detailState": "wait", "busy": False}
     return cast(Record, page.evaluate("facts => window.finishSteps.judge(facts)", base | facts))
 
@@ -109,7 +140,7 @@ def test_the_table_covers_every_state_the_backend_has() -> None:
     assert seen == set(STATE_TEXTS)
 
 
-def test_every_row_of_the_finish_table(page: Page) -> None:
+def test_every_row_of_the_finish_table(page: Logic) -> None:
     wrong = []
     for name, facts, head, steps, button, bad in TABLE:
         view = _judge(page, **facts)
@@ -119,19 +150,19 @@ def test_every_row_of_the_finish_table(page: Page) -> None:
     assert wrong == []
 
 
-def test_a_state_this_page_does_not_know_is_not_guessed(page: Page) -> None:
+def test_a_state_this_page_does_not_know_is_not_guessed(page: Logic) -> None:
     view = _judge(page, job=_job("searched") | {"state": "something_new"})
     assert view["head"] == "還沒取得進度" and view["steps"] is None and _button(view)[0] == "reread"
 
 
-def test_not_read_yet_is_not_nothing_there(page: Page) -> None:
+def test_not_read_yet_is_not_nothing_there(page: Logic) -> None:
     """還在讀跟「沒有紀錄」「讀不到」是三件事：讀到以前不寫還沒最佳化過、也沒有可以按的下一步。"""
     for facts in ({"listing": "wait"}, {"job": _job("done"), "detailState": "wait"}):
         view = _judge(page, **facts)
         assert view["head"] == "讀取中…" and view["steps"] is None and view["button"] is None and view["kind"] == "reading"
 
 
-def test_reasons_are_plain_words(page: Page) -> None:
+def test_reasons_are_plain_words(page: Logic) -> None:
     """沒算成的原因直接寫；命令列的例外名、檔名與不准再用的詞（替身、終點）不上畫面。"""
     line = "梯度搜尋接續失敗：MaterialsRefused：材料庫被改過，拒收"
     view = _judge(page, job=_job("failed", steps=[{"error": None, "log_tail": ["Traceback", line]}]))
@@ -143,7 +174,7 @@ def test_reasons_are_plain_words(page: Page) -> None:
     assert str(error["note"]).startswith("開服務逾時")
 
 
-def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Page) -> None:
+def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Logic) -> None:
     """整台機器同時只跑一件：別的在跑時接續、完整重算停用並講原因；放進 04 不佔那一格，照樣能按。"""
     for state in ("searched", "stopped", "endpoint_failed"):
         view = _judge(page, job=_job(state), busy=True)
@@ -152,7 +183,7 @@ def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Pa
     assert _button(put) == ("adopt", PUT, False)
 
 
-def test_the_newer_of_prepare_and_job_wins(page: Page) -> None:
+def test_the_newer_of_prepare_and_job_wins(page: Logic) -> None:
     """先準備資料那一段比這一間最近一次最佳化材料舊，就不拿它的失敗蓋掉後來做完的那一次。"""
     old = {"state": "failed", "scheme_id": "demo", "created_at": 5.0, "message": "舊的"}
     assert _judge(page, job=_job("searched"), prepare=old)["head"] == "最佳化好了，還差 2 步"
@@ -160,28 +191,46 @@ def test_the_newer_of_prepare_and_job_wins(page: Page) -> None:
     assert "新的這次" in str(_judge(page, job=_job("searched"), prepare=new)["note"])
 
 
-def test_a_put_away_scheme_does_not_keep_the_foot(page: Page) -> None:
+def test_a_put_away_scheme_does_not_keep_the_foot(page: Logic) -> None:
     """放進 04 的那一份後來刪掉了：這一間算收尾完，不永遠停在「還沒取得進度」。"""
     view = _judge(page, job=_job("done"), detail=_adopted("unknown"), detailState="ok", gone=True)
     assert view["kind"] == "done" and view["pending"] is False
 
 
-def test_the_short_words_beside_other_rooms(page: Page) -> None:
-    """「切換別間」每一列那一句短的：後端每一種狀態都有交代；沒算成就寫沒算成，不說成還沒算過（#2093 預覽後）。"""
+def test_the_short_words_beside_other_rooms(page: Logic) -> None:
+    """「切換別間」每一列那一句短的：後端每一種狀態都有交代。細節、清單還沒讀到只說還沒讀到，不說成還沒算過；沒算成是紅字。"""
     said = {"checking": "正在最佳化材料", "searching": "正在最佳化材料", "stopping": "正在最佳化材料", "searched": "等你收尾",
-            "endpoint_running": "正在最佳化材料", "endpoint_stopping": "正在最佳化材料", "done": "",
+            "endpoint_running": "正在最佳化材料", "endpoint_stopping": "正在最佳化材料", "done": "讀取中…",
             "stopped": "停在半路", "interrupted": "停在半路", "endpoint_stopped": "停在半路", "endpoint_interrupted": "停在半路",
             "failed": "沒算成", "surrogate_refused": "沒算成", "endpoint_failed": "沒算成", "endpoint_blocked": "沒算成"}
     assert set(said) == set(STATE_TEXTS)
-    ask = "data => { window.finishSteps.listed(data, window.finishSteps.ticket()); return window.finishSteps.brief('demo'); }"
-    got = {state: page.evaluate(ask, {"jobs": [_job(state)], "prepare": None, "busy": None}) for state in said}
-    assert got == said
-    prepare = {"state": "failed", "scheme_id": "demo", "created_at": 20.0, "message": "準備到一半停了"}
-    assert page.evaluate(ask, {"jobs": [], "prepare": prepare, "busy": None}) == "沒算成"
-    assert page.evaluate(ask, {"jobs": [], "prepare": None, "busy": None}) == ""
+    ask = """([data, known]) => { window.finishSteps.listed(data, window.finishSteps.ticket());
+        const {text, bad} = window.finishSteps.brief('demo', known); return [text, bad]; }"""
+
+    def brief(jobs: list[Record], prepare: Record | None = None, **known: object) -> list[object]:
+        data = {"jobs": jobs, "prepare": prepare, "busy": None}
+        return cast(list[object], page.evaluate(ask, [data, {"finished": False} | known]))
+    assert {state: brief([_job(state)]) for state in said} == {state: [text, text == "沒算成"] for state, text in said.items()}
+    prepare: Record = {"state": "failed", "scheme_id": "demo", "created_at": 20.0, "message": "準備到一半停了"}
+    assert brief([], prepare) == ["沒算成", True]
+    assert brief([]) == ["還沒算過", False]
+    assert brief([], finished=True) == ["算過", False] and brief([], running=True) == ["正在算", False]
+    assert brief([], finished=None) == ["還沒取得結果", False]
 
 
-def test_the_04_foot_priority(page: Page) -> None:
+def test_progress_never_read_is_not_never_calculated(page: Logic) -> None:
+    """整份進度清單還沒讀到、或讀不到：別間那一句照實寫，不說成還沒算過；已經知道算過的照樣寫算過。"""
+    fresh = """([misses, known]) => { const kept = window.finishSteps;
+        (0, eval)(window.finishSource); const steps = window.finishSteps;
+        window.finishSteps = kept;
+        for (let index = 0; index < misses; index += 1) steps.listed(null, steps.ticket());
+        return steps.brief('demo', known).text; }"""
+    assert page.evaluate(fresh, [0, {"finished": False}]) == "讀取中…"
+    assert page.evaluate(fresh, [2, {"finished": False}]) == "還沒取得進度"
+    assert page.evaluate(fresh, [2, {"finished": True}]) == "算過"
+
+
+def test_the_04_foot_priority(page: Logic) -> None:
     """04 頁底一次只有一顆橘色：讀取失敗 > 待收尾 > 勾兩份 > 看最新 > 空白。"""
     def foot(finish: Record, **more: object) -> Record:
         base: Record = {"finish": finish, "results": "ok", "latest": None, "picks": None, "opened": True}
@@ -206,8 +255,11 @@ def test_the_04_foot_priority(page: Page) -> None:
     assert _button(foot(nothing, opened=False))[1] == "開新房間"
 
 
-def test_the_foot_looks_like_the_agreed_drawing(page: Page) -> None:
-    """頁底高 76、右下角 208×44、直角；整條只有一顆橘色；紅字只有沒算成。"""
+def test_the_foot_looks_like_the_agreed_drawing(browser: Browser) -> None:
+    """頁底高 76、右下角 208×44、直角；整條只有一顆橘色；紅字只有沒算成。只有這一題要量排版，才開瀏覽器。"""
+    page = browser.new_page()
+    page.set_content('<body class="app"><div id="foot"></div></body>')
+    page.add_script_tag(path=str(STATIC / "finish_steps.js"))
     draw = "facts => window.finishSteps.renderFoot(document.getElementById('foot'), window.finishSteps.judge(facts))"
     base: Record = {"listing": "ok", "prepare": None, "detail": None, "detailState": "wait", "busy": False}
     for state, orange, red in (("searched", 1, False), ("searching", 0, False), ("failed", 1, True)):
@@ -222,3 +274,4 @@ def test_the_foot_looks_like_the_agreed_drawing(page: Page) -> None:
         }""")
         assert (seen["foot"], seen["w"], seen["h"], seen["round"], seen["orange"]) == (76, 208, 44, 0, orange), (state, seen)
         assert (seen["head"] == "rgb(232, 143, 134)", seen["cross"]) == (red, int(red)), (state, seen)
+    page.close()

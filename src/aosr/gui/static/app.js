@@ -1215,22 +1215,31 @@ function markStale(event) {
 }
 // 結果抽屜的比較（#1265 單元 4）：兩格 A、B，勾一筆填進空的那一格（A 先），取消勾選就空出那一格（A 空出來時 B 遞補成 A）；
 // 兩格都有了，其餘的勾選格停用（第三筆擋下、不偷換）：要換一筆，先取消勾選其中一筆。比較網址照舊 A 在前。
-function chooseCompare(side, item) {
-  compareChoice[side] = item;
-  drawCompareChoice();
+function chooseCompare(item) {
+  // 兩格都滿、其中有這一頁看不到的（在「全部房間」勾的別間）：看不到的先放掉，換成現在勾的。
+  if (compareChoice.a && compareChoice.b) dropCompare(picked => !compareShown.has(picked.run_id));
+  compareChoice[compareChoice.a ? "b" : "a"] = item;
+  drawResultsPage();
 }
 // 放掉比較裡的筆（取消勾選、封存、重讀清單時不在了，三條路都走這裡；第三趟 G1）：只改狀態、不畫。
 // 先把符合的每一格一次清完，再做唯一一處遞補——A 空了、B 還在，B 補成 A（「先勾的是 A」照字面成立，第二趟 F4）。
-// 畫面由呼叫端畫一次（drawCompareChoice 只畫、不改狀態），不會清到一半就被搬動、漏清另一格。
+// 畫面由呼叫端畫一次（drawResultsPage 只畫、不改狀態），不會清到一半就被搬動、漏清另一格。
 function dropCompare(gone) {
   for (const side of ["a", "b"]) if (compareChoice[side] && gone(compareChoice[side])) compareChoice[side] = null;
   if (!compareChoice.a && compareChoice.b) [compareChoice.a, compareChoice.b] = [compareChoice.b, null];
 }
+// 現在看得到的那幾列裡勾了哪幾筆。只有它們管這一頁的勾選鎖、提示、評分警告與頁底那一顆；在「全部房間」勾的別間記著，
+// 回到「全部房間」才又算數（#2089：修前縮回一間、換到空房，頁底還在比看不見的那兩份）。
+let compareShown = new Set();
+function visiblePicks() {
+  const [a = null, b = null] = [compareChoice.a, compareChoice.b].filter(picked => picked && compareShown.has(picked.run_id));
+  return {a, b};
+}
 function drawCompareChoice() {
-  const {a, b} = compareChoice, both = Boolean(a && b);
+  const picks = visiblePicks(), {a, b} = picks, both = Boolean(a && b);
   const differs = both && a.registry_text !== b.registry_text;
   for (const row of $("results-list").querySelectorAll("tr")) {
-    const side = ["a", "b"].find(key => compareChoice[key]?.run_id === row.dataset.runId);
+    const side = ["a", "b"].find(key => picks[key]?.run_id === row.dataset.runId);
     const box = row.querySelector("input[type=checkbox]");
     box.checked = Boolean(side);
     box.disabled = both && !side;
@@ -1244,7 +1253,6 @@ function drawCompareChoice() {
   $("compare-hint").textContent = both ? "已勾兩筆（A 是先勾的）；要換一筆，先取消勾選其中一筆" :
     a ? `已勾 A：${a.scheme_id}（${a.finished_text}）` +
     (runFinished(a) ? "" : `・${a.status_text}`) + "；再勾一筆就能比較" : "勾兩筆就能比較";
-  drawResultsPage();
 }
 function finishedCell(cell, text) {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(text)) return;
@@ -1308,11 +1316,10 @@ function drawerRow(item) {
   box.type = "checkbox"; mark.className = "compare-mark";
   box.setAttribute("aria-label", `勾來比較：${item.scheme_id}（${item.finished_text}）`);
   box.onchange = () => {
-    const side = ["a", "b"].find(key => compareChoice[key]?.run_id === item.run_id);
-    if (side) { dropCompare(picked => picked.run_id === item.run_id); drawCompareChoice(); }
-    else if (!compareChoice.a) chooseCompare("a", item);
-    else if (!compareChoice.b) chooseCompare("b", item);
-    else drawCompareChoice();
+    const {a, b} = visiblePicks();
+    if (![a, b].some(picked => picked?.run_id === item.run_id) && !(a && b)) { chooseCompare(item); return; }
+    dropCompare(picked => picked.run_id === item.run_id);
+    drawResultsPage();
   };
   pick.append(box, mark);
   when.className = "res-finished"; when.textContent = item.finished_text;
@@ -1411,7 +1418,7 @@ async function deleteHeld(name, current, release) {
   release();
   if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
-  drawCompareChoice();
+  drawResultsPage();
   if (data.result_ids.some((id) => $("result-link").getAttribute("href") === `/results/${id}`)) {
     $("result-link").hidden = true;
     $("result-stale").hidden = true;
@@ -1665,7 +1672,7 @@ function drawResultRows() {
   for (const side of ["a", "b"]) if (compareChoice[side]) compareChoice[side] = fresh(compareChoice[side]);
   noteDrawerFocus();
   // 列只照清單與現在開著哪一份（「現在開著」那一註）畫：跟上一次畫的一樣就不換列（換到 04 那一下重讀，第 34 列；
-  // #1653 同一個洞），勾選與 A／B 由下面 drawCompareChoice 照記的那兩筆就地改。內容變了照舊整張換。
+  // #1653 同一個洞），勾選與 A／B 由下面 drawResultsPage 照記的那兩筆就地改。內容變了照舊整張換。
   const ordered = [...resultRows.filter(row => !isBaseline(row)), ...resultRows.filter(isBaseline)];
   const drawn = JSON.stringify([ordered, openedId]);
   if (drawn !== resultRowsDrawn) {
@@ -1675,23 +1682,26 @@ function drawResultRows() {
   }
   $("empty-results").hidden = !resultRows.length;
   $("empty-results").textContent = `看算過的結果（${resultRows.length} 筆）`;
-  drawCompareChoice();
+  drawResultsPage();
   keepDrawerFocus();
 }
 // ---- 04 結果這一頁（#2089）：只列這一間（一鍵看全部房間）、最新的在最上面；頁底一次只有一顆橘色（finish_steps.js 的 resultFoot） ----
 let resultsFailed = false, resultScope = "room", resultsBehind = "";  // resultsBehind：放進來了、清單還沒重讀到的那一筆
 const finishSeen = new Map();  // 哪一跑 → 上次看到放進 04 了沒、那一筆算到哪
 // 自動另算的原牆基準：跟著設計那一筆一起開的，排在後面，也不當「最新一份」。
-const isBaseline = row => row.calculation_label === "原牆計算" || /-orig-[0-9a-f]{8}$/.test(row.scheme_id);
+// 照伺服器給的來歷認（result_list.py 的 _run_label：那一跑的紀錄寫了替哪一筆算原牆），不看名字：合法的房名也可以剛好長那樣。
+const isBaseline = row => row.calculation_label === "原牆計算";
 // 哪些結果算這一間的：這一間自己、最佳化材料放進 04 的那幾份（名字是伺服器照那一跑的代號取的，gradient_follow.py 的 adopted_name）、
-// 這一間搜擺位的細算、以及它們的原牆基準。照工作清單認，不只看名字長得像。
+// 這一間搜擺位的細算、以及它們的原牆基準。照工作清單認，不只看名字長得像；工作清單跟收尾進度用同一份。
 function roomRowCheck() {
-  const jobs = (window.aosrGradientListing?.[0]?.jobs || []).filter(job => job.scheme_id === openedId);
+  const jobs = window.finishSteps.jobs().filter(job => job.scheme_id === openedId);
   const names = new Set([openedId, ...jobs.map(job => `${openedId.slice(0, 180)}-search-${job.job_id.slice(0, 8)}`)]);
+  const bases = new Set([...names].map(name => name.slice(0, 180)));  // 基準的名字只帶母房名前 180 字（zone_result.py 的 _baseline_scheme）
   const searches = (window.aosrSearchJobs || []).filter(job => job.scheme_id === openedId && job.search_id).map(job => `${job.search_id}-`);
   return row => {
-    const name = row.scheme_id.replace(/-orig-[0-9a-f]{8}$/, "");
-    return names.has(row.scheme_id) || names.has(name) || searches.some(start => name.startsWith(start));
+    // 只有真的是原牆基準才拿掉「-orig-八碼」折回母房名。
+    const base = isBaseline(row), name = base ? row.scheme_id.replace(/-orig-[0-9a-f]{8}$/, "") : row.scheme_id;
+    return (base ? bases : names).has(name) || searches.some(start => name.startsWith(start));
   };
 }
 function drawResultsPage() {
@@ -1735,7 +1745,9 @@ function drawResultsPage() {
   $("results-empty").hidden = !none || starting || !resultsListed || resultsFailed || seen.pending;
   $("results-empty-title").textContent = opened ? "這一間還沒有結果" : "還沒有結果";
   $("results-empty-note").textContent = opened && resultRows.length ? `別間有 ${resultRows.length} 份，按右上角「全部房間」看。` : "";
-  const {a, b} = compareChoice, usable = shown.filter(row => !isBaseline(row)), latest = usable.find(runFinished) || usable[0] || shown[0];
+  compareShown = ids;
+  drawCompareChoice();
+  const {a, b} = visiblePicks(), usable = shown.filter(row => !isBaseline(row)), latest = usable.find(runFinished) || usable[0] || shown[0];
   const foot = window.finishSteps.resultFoot({finish: seen, results: resultsFailed ? "failed" : resultsListed && !starting ? "ok" : "wait", opened,
     behind: Boolean(seen.run) && resultsBehind === seen.run,
     latest: latest ? {label: latest.calculation_label || "計算結果", when: latest.finished_text + (runFinished(latest) ? "" : `・${latest.status_text}`),

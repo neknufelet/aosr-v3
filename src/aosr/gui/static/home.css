@@ -480,7 +480,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #compare-row:not([hidden]){display:flex;align-items:center;gap:14px;min-height:36px;padding:0 8px;color:var(--faint);font-size:12.5px}
 #compare-hint{flex:1;min-width:0}
 #compare-go{color:var(--ink)}
-#compare-warning:not([hidden]){margin:0 8px 8px;color:var(--bad);font-size:13px;font-weight:600}
+#compare-warning:not([hidden]){margin:0 8px 8px;color:#e88f86;font-size:13px;font-weight:600}
 .app #results-table{margin:0;table-layout:fixed;font-size:14px}
 #results-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}   /* 欄名給讀螢幕的人；看得到的那一行是「N 份結果」 */
 #results-list tr{cursor:pointer}
@@ -505,7 +505,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #results-list .res-acts{text-align:right;white-space:nowrap}
 .app #results-list .res-acts :is(a,button){margin:0 0 0 14px;padding:0;border:0;background:none;color:var(--ink);font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .app #results-list .res-acts button:hover{box-shadow:none}
-#results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 var(--bad)}
+#results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 #e88f86}
 .results-under{display:flex;flex:none;gap:28px;box-sizing:border-box;width:calc(100% - 48px);max-width:1080px;margin:0 auto;padding:12px 8px;border-top:1px solid var(--line-strong);font-size:13px}
 .app .results-under :is(a,button){margin:0;padding:0;border:0;background:none;color:var(--ink);font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .app .results-under button:hover{box-shadow:none}
