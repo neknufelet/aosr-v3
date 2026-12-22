@@ -12,33 +12,40 @@
 """
 from __future__ import annotations
 
+import functools
 import json
+import re
 import subprocess
+import threading
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Literal, cast
 
 import pytest
 
+from aosr.config.paths import config_path
 from aosr.gradient import folder_files
 from aosr.gradient.surrogate_files import EXIT_INSTALLED, EXIT_STOPPED
-from aosr.gui import gradient_exec
+from aosr.gui import gradient_exec, gradient_same
 from aosr.gui.gradient_cards import ActionRefused, CardRefused
 from aosr.gui.gradient_exec import StepExit
-from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed, StepKind
+from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, StepKind
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare, PrepareStartBody
 from aosr.gui.gradient_start import RepeatFound, SeenRun
 from aosr.gui.surrogate_builds import SurrogateBuilds
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
+from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data as _bare_data
 from tests.engine.test_gui_gradient_gpu_recheck import Cards, _files, _jobs as _card_jobs
 from tests.engine.test_gui_gradient_jobs import NAME, _data, _finish, _folder, _jobs, _place_surrogate, _scheme
 from tests.engine.test_gui_gradient_prepare import _finish_build, _wait_until
 from tests.engine.test_gui_gradient_two_starts import (
-    AUTO, FAMILIES, SETTINGS, PickyLauncher, _done, _known_surrogate, _one_group, _presets, _views,
+    AUTO, FAMILIES, SETTINGS, PickyLauncher, _auto, _done, _known_surrogate, _one_group, _views,
 )
 
 Record = dict[str, object]
@@ -233,7 +240,7 @@ def _step_ended(tmp_path: Path, kind: StepKind, ending: str) -> tuple[Path, Step
     data_dir = _data(tmp_path)
     _known_surrogate(data_dir)
     jobs = _card_jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     first, second = (unit.split("-")[2] for unit in launcher.asked)
     _done(data_dir, launcher, jobs.get(first))
     if kind == "resume":
@@ -332,12 +339,12 @@ def test_a_lost_service_brings_no_refused_run_back(tmp_path: Path, bad: tuple[in
     jobs = _card_jobs(data_dir, launcher, Cards(2))
     for attempt in range(2):
         if len(bad) == 1 and attempt == 0:
-            jobs.start(NAME, AUTO, auto=True)
+            _auto(jobs)
         else:
             with pytest.raises(LaunchFailed):
-                jobs.start(NAME, AUTO, auto=True)
+                _auto(jobs)
     launcher.refuse.clear()
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     _one_group(jobs, launcher)
     pair = [view["job_id"] for view in _views(jobs)]
     launcher.down = True
@@ -371,19 +378,55 @@ def test_a_single_run_keeps_its_exit_record_as_before(tmp_path: Path, card: int 
 
 Choice = Literal["ask", "new", "all"]
 OTHER = f"aosr-gradient-{'a' * 32}-0-gpu0"  # 別的資料夾在卡 1 開的搜尋
+OTHER_TOO = f"aosr-gradient-{'b' * 32}-0-gpu1"
+
+
+class QueueLauncher(FakeLauncher):
+    """``waiting`` 有東西時，下一個來拿開跑鎖的人排隊的那段時間裡發生這件事（只發生一次）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting: Callable[[], object] | None = None
+        self.queue = threading.RLock()
+
+    def starting(self) -> AbstractContextManager[object]:
+        with self.queue:  # 事情發生完之前，別的執行緒也拿不到鎖
+            happens, self.waiting = self.waiting, None
+            if happens is not None:
+                happens()
+        return super().starting()
+
+
+Page = tuple[Path, QueueLauncher, GradientJobs, GradientPrepare, Cards]
+
+
+def _open_page(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
+    """兩張卡的一台：資料夾、假的開服務那一層、工作、網頁按「開始」走的那一支、數卡。設定檔是自己一份，考卷改得了。
+    計算程式的指紋整題不會變，只算一次（每次 0.3 秒）。"""
+    monkeypatch.setattr(gradient_same, "calculation_fingerprint", functools.cache(calculation_fingerprint))
+    launcher, cards = QueueLauncher(), Cards(2)
+    jobs = _card_jobs(data_dir, launcher, cards)
+    jobs.settings_path = data_dir / "settings.toml"
+    jobs.settings_path.write_text(config_path("material_gradient.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
+    try:
+        yield data_dir, launcher, jobs, prepare, cards
+    finally:
+        prepare.close()
 
 
 @pytest.fixture
-def page(tmp_path: Path) -> Iterator[tuple[Path, FakeLauncher, GradientJobs, GradientPrepare]]:
-    """兩張卡、有替身的一台：資料夾、假的開服務那一層、工作、網頁按「開始」走的那一支。"""
-    data_dir, launcher = _data(tmp_path), FakeLauncher()
+def page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
+    """有替身的。"""
+    data_dir = _data(tmp_path)
     _known_surrogate(data_dir)
-    jobs = _card_jobs(data_dir, launcher, Cards(2))
-    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
-    try:
-        yield data_dir, launcher, jobs, prepare
-    finally:
-        prepare.close()
+    yield from _open_page(data_dir, monkeypatch)
+
+
+@pytest.fixture
+def bare_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
+    """還沒有替身的。"""
+    yield from _open_page(_bare_data(tmp_path, surrogate=False), monkeypatch)
 
 
 def _runs(listed: object) -> tuple[SeenRun, ...]:
@@ -399,8 +442,8 @@ def _offered(found: RepeatFound, choice: str) -> tuple[SeenRun, ...]:
     return _runs(cast(Record, cast(Record, found.extra()["repeat"])["runs"])[choice])
 
 
-def _press(prepare: GradientPrepare, choice: Choice, seen: tuple[SeenRun, ...]) -> Record:
-    return prepare.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
+def _press(prepare: GradientPrepare, choice: Choice, seen: tuple[SeenRun, ...] | None, checked: str | None = None) -> Record:
+    return prepare.start(NAME, AUTO, auto=True, repeat=choice, seen=seen, checked=checked)
 
 
 def _listed(prepare: GradientPrepare, choice: Choice) -> tuple[SeenRun, ...]:
@@ -412,110 +455,226 @@ def _listed(prepare: GradientPrepare, choice: Choice) -> tuple[SeenRun, ...]:
     return _offered(asked.value, choice)
 
 
-def _opened(launcher: FakeLauncher, since: int) -> list[tuple[int, set[str]]]:
-    """第 ``since`` 個以後真的開出去的：哪張卡、從哪幾種材料。"""
-    family = {item.template_preset: item.id for item in SETTINGS.family}
-    return [(int(launcher.launched[index][0][-1]), {family[name] for name in _presets(launcher, index)})
-            for index in range(since, len(launcher.launched))]
+def _opened(data_dir: Path, launcher: FakeLauncher, since: int) -> tuple[SeenRun, ...]:
+    """第 ``since`` 個以後真的送出去的命令列，寫成畫面那種列法：指定哪張卡、每一面（照順序）從哪種材料開始。"""
+    family = {item.template_preset: item.id for item in SETTINGS.family} | {"none": "none"}
+    opened = []
+    for unit, argv, _, _ in launcher.launched[since:]:
+        job = json.loads((data_dir / "gradient" / unit.split("-")[2] / "job.json").read_text(encoding="utf-8"))
+        presets, modes = argv[argv.index("--presets") + 1].split(","), job["plan"]["modes"]
+        card = int(argv[argv.index("--gpu-index") + 1])
+        assert unit.endswith(f"-gpu{card}")
+        opened.append(SeenRun(card=card, start=tuple(family[preset] if mode == "search" else None
+                                                      for preset, mode in zip(presets, modes, strict=True))))
+    return tuple(opened)
 
 
-def _shown_as(seen: tuple[SeenRun, ...]) -> list[tuple[int, set[str]]]:
-    return [(run.card, {name for name in run.start if name is not None}) for run in seen]
+def _allow(data_dir: Path, scheme: Scheme, *families: str) -> None:
+    zones = {"x0": {"r0_c0": ZoneDesign(mode="search", allowed=families)}}
+    write_design(data_dir, DesignSettings(scheme_id=NAME, zones=zones), scheme)
+
+
+def _change(page: Page, what: str, choice: Choice = "ask") -> None:
+    """按的人不知道的一件事。"""
+    data_dir, launcher, jobs, _, cards = page
+    if what == "freed":
+        launcher.active.discard(OTHER)
+    elif what in ("busy", "full"):
+        launcher.active.update({OTHER} if what == "busy" else {OTHER, OTHER_TOO})
+    elif what == "flicker":  # 變忙又恢復原狀
+        launcher.active.add(OTHER)
+        launcher.active.discard(OTHER)
+    elif what in ("gone", "gap", "uncounted"):  # 少一張、中間缺號、一時數不到
+        cards.answer = 1 if what == "gone" else (0, 2) if what == "gap" else None
+    elif what in ("taken", "finished"):  # 別頁先開了其中一種起點（還在跑、已經跑完）
+        view = jobs.start(NAME, GradientRequest(gpu_index=0)) if choice == "ask" else _auto(jobs, "new")
+        if what == "finished":
+            _done(data_dir, launcher, view)
+    elif what == "design":
+        _allow(data_dir, jobs.inputs(NAME)[1], FAMILIES[0], FAMILIES[2])
+    elif what == "families":  # 設定檔裡第 2、第 3 種材料對調
+        assert jobs.settings_path is not None
+        head, first, second, third = jobs.settings_path.read_text(encoding="utf-8").split("[[family]]")
+        jobs.settings_path.write_text("[[family]]".join([head, first, third + "\n", second]), encoding="utf-8")
+
+
+def _settle(page: Page) -> tuple[SeenRun, ...]:
+    """擋住的都沒了（卡數得到、別的都做完）之後，畫面現在列的。"""
+    _, launcher, jobs, prepare, cards = page
+    launcher.active -= {OTHER, OTHER_TOO}
+    cards.answer = 2
+    jobs.cards.now()
+    return _line(prepare)
+
+
+CHANGES = ("same", "one", "freed", "busy", "full", "gone", "gap", "uncounted", "taken", "finished", "design", "families")
+CELLS = [*((choice, "listed", change) for choice in ("ask", "new", "all") for change in CHANGES),
+         *(("ask", "waiting", change) for change in ("freed", "busy", "gone", "uncounted", "taken", "design", "families")),
+         *((choice, "waiting", change) for choice in ("new", "all") for change in ("busy", "taken"))]
+
+
+@pytest.mark.parametrize(("choice", "when", "change"), CELLS)
+def test_what_opens_is_what_the_page_listed(page: Page, choice: Choice, when: str, change: str) -> None:
+    """抓真的送出去的卡號與每一面起點，跟按下去那一刻畫面列的不一樣。變在列出之後，或變在按了、排隊等開跑鎖的時候。
+    不一樣就一份都不開、一個檔都不多；照新列的再按一次，開的就是新列的。``same``、``one``（只列一份）是照開的控制組。"""
+    data_dir, launcher, jobs, prepare, _ = page
+    if choice != "ask":  # 第 1 種起點跑過了，才有「只跑沒跑過的」「照樣再跑」
+        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
+    if change in ("one", "freed"):
+        launcher.active.add(OTHER)
+    seen, version = _listed(prepare, choice), prepare._current_input_version(NAME)
+    assert len(seen) == (1 if change in ("one", "freed") or choice == "new" else 2)
+    if when == "listed":
+        _change(page, change, choice)
+    before, since = _files(data_dir), len(launcher.launched)
+
+    def meanwhile() -> None:
+        nonlocal before, since
+        _change(page, change, choice)
+        before, since = _files(data_dir), len(launcher.launched)
+    if when == "waiting":
+        launcher.waiting = meanwhile
+    # 等鎖時才改的方案、設定不算：送出去的是按下去時讀的那一版。別頁跑完了，「照樣再跑」列的還是一樣。
+    as_listed = change in ("same", "one") or (when == "waiting" and change in ("design", "families")) or (choice == "all" and change == "finished")
+    if as_listed:
+        _press(prepare, choice, seen, version)
+        assert _opened(data_dir, launcher, since) == seen
+        return
+    with pytest.raises((ActionRefused, JobBusy)) as refused:
+        _press(prepare, choice, seen, version)
+    assert launcher.waiting is None and len(launcher.launched) == since and _files(data_dir) == before
+    if isinstance(refused.value, RepeatFound):
+        now = _offered(refused.value, "all")
+        assert now == _line(prepare)  # 提醒那一格與上面那一行講的一樣
+    else:
+        assert change in ("full", "gone", "gap", "uncounted", "design")
+        now = _settle(page)
+    _press(prepare, "all", now)
+    assert _opened(data_dir, launcher, since) == now and (now != seen or change in ("full", "gone", "gap", "uncounted", "finished"))
 
 
 @pytest.mark.parametrize("change", ["same", "freed", "busy", "taken"])
-@pytest.mark.parametrize("surrogate", ["ready", "build"])
 @pytest.mark.parametrize("choice", ["ask", "new", "all"])
-def test_what_opens_is_what_the_page_listed(page: tuple[Path, FakeLauncher, GradientJobs, GradientPrepare],
-                                            choice: Choice, surrogate: str, change: str) -> None:
-    """抓畫面列的跟按下去開的不一樣。列完之後：沒變、卡 1 空出來、卡 1 變忙、有一種起點被別頁先開；替身還在、或按下去才知道要重建。
-    一樣就照開（要重建的只有第一次按會先建），不一樣就一份都不開、一個檔都不多；照新列的再按一次開得成。"""
-    data_dir, launcher, jobs, prepare = page
-    if choice != "ask":  # 第 1 種起點跑過了，才有「只跑沒跑過的」「照樣再跑」
+def test_a_surrogate_that_must_be_rebuilt_is_built_only_for_the_listed_runs(page: Page, choice: Choice, change: str) -> None:
+    """按下去才知道替身要重建：抓默默先建了。只有第一次按、而且建好會開的就是畫面列的那幾份才先建，其餘不建也不開。"""
+    data_dir, launcher, jobs, prepare, _ = page
+    if choice != "ask":
         _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
     if change == "freed":
         launcher.active.add(OTHER)
     seen = _listed(prepare, choice)
-    if change == "freed":
-        launcher.active.discard(OTHER)
-    elif change == "busy":
-        launcher.active.add(OTHER)
-    elif change == "taken" and choice == "ask":
-        jobs.start(NAME, GradientRequest(gpu_index=0))
-    elif change == "taken":
-        jobs.start(NAME, AUTO, auto=True, repeat="new")
-    if surrogate == "build":
-        surrogate_path(data_dir, _scheme()).unlink()
+    _change(page, change, choice)
+    surrogate_path(data_dir, _scheme()).unlink()
     before, since = _files(data_dir), len(launcher.launched)
-    if change == "same" and surrogate == "ready":
-        _press(prepare, choice, seen)
-        assert _opened(launcher, since) == _shown_as(seen)
-        return
-    if change == "same" and choice == "ask":
-        assert _press(prepare, choice, seen)["preparing"] is True and len(launcher.launched) == since + 1
-        return
-    with pytest.raises((ActionRefused, JobBusy)) as refused:
-        _press(prepare, choice, seen)
-    assert len(launcher.launched) == since and _files(data_dir) == before
-    if surrogate == "ready":
-        assert isinstance(refused.value, RepeatFound)
-        now = _offered(refused.value, "all")
-        _press(prepare, "all", now)
-        assert _opened(launcher, since) == _shown_as(now) and _shown_as(now) != _shown_as(seen)
-        return
-    if change in ("busy", "taken"):  # 建替身要整台空著
-        with pytest.raises(JobBusy):
-            _press(prepare, "ask", _line(prepare))
-        launcher.active.clear()
-    assert _press(prepare, "ask", _line(prepare))["preparing"] is True and len(launcher.launched) == since + 1
-
-
-@pytest.mark.parametrize("case", ["both", "one_material", "card_taken", "design_changed"])
-def test_a_finished_build_opens_no_more_than_was_listed(tmp_path: Path, case: str) -> None:
-    """抓建好之後自動開的比按下去時列的多：只有一種材料時列一份、開一份；建的時候卡被用了只會更少，做法改過就不開。"""
-    data_dir, launcher = _bare_data(tmp_path, surrogate=False), FakeLauncher()
-
-    def allow(*families: str) -> None:
-        zones = {"x0": {"r0_c0": ZoneDesign(mode="search", allowed=families)}}
-        write_design(data_dir, DesignSettings(scheme_id=NAME, zones=zones), _axis_scheme())
-    if case in ("one_material", "design_changed"):
-        allow(FAMILIES[0])
-    jobs = _card_jobs(data_dir, launcher, Cards(2))
-    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
-
-    def state() -> object:
-        return cast(Record, prepare.status()["prepare"])["state"]
-    try:
+    if change != "same" or choice != "ask":
+        with pytest.raises((ActionRefused, JobBusy)):
+            _press(prepare, choice, seen)
+        assert len(launcher.launched) == since and _files(data_dir) == before
+        if change in ("busy", "taken"):  # 建替身要整台空著
+            with pytest.raises(JobBusy):
+                _press(prepare, "ask", _line(prepare))
+            launcher.active.clear()
         seen = _line(prepare)
-        assert len(seen) == (1 if case in ("one_material", "design_changed") else 2)
-        build = cast(Record, _press(prepare, "ask", seen)["build"])
-        if case == "design_changed":
-            allow(FAMILIES[0], FAMILIES[1])  # 現在有兩種可換了
-        elif case == "card_taken":
-            launcher.active.add(OTHER)
-        _place_surrogate(data_dir, _axis_scheme())
-        _finish_build(data_dir, launcher, str(build["build_id"]), exit_code=EXIT_INSTALLED, verdict="installed")
-        _wait_until(lambda: state() != "preparing")
-        assert state() == ("stale" if case == "design_changed" else "started")
-        expected = {"both": _shown_as(seen), "one_material": _shown_as(seen), "card_taken": [(1, {FAMILIES[0]})], "design_changed": []}[case]
-        assert _opened(launcher, 1) == expected
-    finally:
-        prepare.close()
+    assert _press(prepare, "ask", seen)["preparing"] is True and len(launcher.launched) == since + 1
 
 
-def test_an_automatic_start_must_say_what_was_listed() -> None:
-    """抓網頁那一層收下沒帶畫面列了哪幾份的自動分卡（就沒得比）；指定了卡的不必帶。"""
-    with pytest.raises(ValueError, match="畫面列的那幾份"):
-        PrepareStartBody.model_validate({"auto_cards": True, "repeat": "ask"})
+def _installed(page: Page, build_id: str) -> Record:
+    """替身建好、伺服器接著處理完。回準備那一格。"""
+    data_dir, launcher, _, prepare, _ = page
+    _place_surrogate(data_dir, _axis_scheme())
+    _finish_build(data_dir, launcher, build_id, exit_code=EXIT_INSTALLED, verdict="installed")
+
+    def view() -> Record:
+        return cast(Record, prepare.status()["prepare"])
+    _wait_until(lambda: view()["state"] != "preparing")
+    return view()
+
+
+BUILT = [*((when, case) for when in ("building", "handing_over")
+           for case in ("both", "one_material", "flicker", "card_taken", "full", "gone", "gap", "uncounted", "design_changed", "families")),
+         ("handing_over", "taken")]  # 建的時候整台有人用，別頁開不了：只能趁建好、還沒接著開
+
+
+@pytest.mark.parametrize(("when", "case"), BUILT)
+def test_a_finished_build_opens_what_was_listed_or_nothing(bare_page: Page, case: str, when: str) -> None:
+    """抓建替身的時候（或建好、正在排隊接著開的時候）卡或材料變了，建好自己開出畫面沒列過的。一樣就照開；
+    不一樣就零份、替身留著、講原因，畫面列現在的，照著再按一次就開那幾份、不再建。"""
+    data_dir, launcher, _, prepare, _ = bare_page
+    if case == "one_material":
+        _allow(data_dir, _axis_scheme(), FAMILIES[0])
+    seen = _line(prepare)
+    assert len(seen) == (1 if case == "one_material" else 2)
+    build = cast(Record, _press(prepare, "ask", seen)["build"])
+    change = {"both": "same", "one_material": "same", "card_taken": "busy", "design_changed": "design"}.get(case, case)
+    if when == "building":
+        _change(bare_page, change)
+    else:
+        launcher.waiting = lambda: _change(bare_page, change)
+    view = _installed(bare_page, str(build["build_id"]))
+    kept = len(launcher.launched)
+    if change in ("same", "flicker") or (when == "handing_over" and change == "families"):
+        assert view["state"] == "started" and _opened(data_dir, launcher, 1) == seen
+        return
+    assert view["state"] == "stale" and kept == (2 if change == "taken" else 1) and surrogate_path(data_dir, _axis_scheme()).is_file()
+    assert re.search("沒有(自動)?開跑", str(view["message"])) or change == "design"
+    now = _settle(bare_page)
+    assert (now == seen) == (change in ("busy", "full", "gone", "gap", "uncounted"))
+    if change == "taken":
+        assert len(now) == 1
+    _press(prepare, "ask", now)
+    assert _opened(data_dir, launcher, kept) == now
+
+
+def test_a_build_ordered_before_the_list_was_kept_opens_nothing(bare_page: Page) -> None:
+    """抓舊版留下、沒有存畫面列了哪幾份的準備紀錄：讀不進來，或建好照樣自己開（沒得核對）。請人看過再按。"""
+    data_dir, launcher, _, prepare, _ = bare_page
+    build = cast(Record, _press(prepare, "ask", _line(prepare))["build"])
+    record = json.loads(prepare.path.read_text(encoding="utf-8"))
+    record.pop("seen", None)
+    prepare.path.write_text(json.dumps(record), encoding="utf-8")
+    view = _installed(bare_page, str(build["build_id"]))
+    assert view["state"] == "stale" and "沒有記下畫面列的是哪幾份" in str(view["message"]) and len(launcher.launched) == 1
+    now = _line(prepare)
+    _press(prepare, "ask", now)
+    assert _opened(data_dir, launcher, 1) == now
+
+
+@pytest.mark.parametrize("listed", [None, ()])
+def test_an_automatic_start_must_say_what_was_listed(listed: tuple[SeenRun, ...] | None) -> None:
+    """抓網頁那一層收下沒帶、或帶空的「畫面列了哪幾份」的自動分卡（就沒得比）；指定了卡的不必帶。"""
+    for body in ({"repeat": "ask"}, {"repeat": "all", "prepare": True}, {"repeat": "new"}):
+        with pytest.raises(ValueError, match="畫面列的那幾份"):
+            PrepareStartBody.model_validate({"auto_cards": True, **body, **({} if listed is None else {"seen": []})})
     assert PrepareStartBody.model_validate({"gpu_index": 1, "repeat": "ask"}).seen is None
 
 
-def test_a_card_that_disappeared_opens_nothing(tmp_path: Path) -> None:
-    """抓列的是兩張卡、按下去時剩一張：默默改成佔整台的一份。"""
-    data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(2)
-    jobs = _card_jobs(data_dir, launcher, cards)
-    seen = _runs(cast(Record, jobs.preview(NAME, AUTO)["auto"])["runs"])
-    cards.answer, before = 1, _files(data_dir)
+@pytest.mark.parametrize("cards", [2, 1, None, (0, 2)])
+@pytest.mark.parametrize("surrogate", ["ready", "missing"])
+def test_a_start_that_lists_nothing_or_something_else_opens_nothing(page: Page, surrogate: str, cards: int | tuple[int, ...] | None) -> None:
+    """抓沒帶清單、空清單、卡對調、少一份、面對調的，在某一種卡況下開得成或先建了：不管哪一顆、有沒有替身、要不要先建。"""
+    data_dir, launcher, jobs, prepare, counted = page
+    first, second = _line(prepare)
+    swapped = (first.model_copy(update={"start": second.start}), second.model_copy(update={"start": first.start}))
+    turned = tuple(run.model_copy(update={"start": (*run.start[1:], run.start[0])}) for run in (first, second))
+    assert turned != (first, second)
+    if surrogate == "missing":
+        surrogate_path(data_dir, _scheme()).unlink()
+    counted.answer, before = cards, _files(data_dir)
+    for seen in (None, (), swapped, (first,), turned):
+        for choice in cast(tuple[Choice, ...], ("ask", "new", "all")):
+            with pytest.raises((ActionRefused, NeedsSurrogate)):
+                _press(prepare, choice, seen)
+            with pytest.raises((ActionRefused, NeedsSurrogate)):
+                jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
+    assert launcher.launched == [] and _files(data_dir) == before
+
+
+@pytest.mark.parametrize("cards", [1, (0, 2)])
+def test_a_card_that_disappeared_opens_nothing(page: Page, cards: int | tuple[int, ...]) -> None:
+    """抓列的是兩張卡、按下去時剩一張或缺號：默默改成佔整台的一份，或沒講是卡變了。"""
+    data_dir, launcher, jobs, prepare, counted = page
+    seen = _line(prepare)
+    counted.answer, before = cards, _files(data_dir)
     with pytest.raises(CardRefused, match="能用的卡剛變了"):
         jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=seen)
     assert launcher.launched == [] and _files(data_dir) == before

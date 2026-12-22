@@ -27,7 +27,7 @@ from aosr.gui.gradient_cards import ActionRefused, CardRefused
 from aosr.gui.gradient_jobs import GradientJob, GradientJobs, JobBusy, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare, PendingPrepare
-from aosr.gui.gradient_start import RepeatFound
+from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.surrogate_builds import SurrogateBuilds
 from aosr.gui.surrogate_slots import surrogate_path
@@ -124,13 +124,31 @@ def _views(jobs: GradientJobs) -> list[Record]:
     return cast(list[Record], jobs.listing()["jobs"])
 
 
+def _listed_now(jobs: GradientJobs, repeat: Repeat = "all", request: GradientRequest = AUTO) -> tuple[SeenRun, ...]:
+    """按那一顆時畫面現在列的：上面那一行，「只跑沒跑過的」是提醒那一格；畫面列不出來就是空的。"""
+    jobs.cards.now()  # 剛更新過的畫面
+    auto = cast(Record, jobs.preview(NAME, request).get("auto", {"runs": []}))
+    line = tuple(SeenRun.model_validate(run) for run in cast(list[Record], auto["runs"]))
+    if repeat != "new":
+        return line
+    with pytest.raises(RepeatFound) as asked:
+        jobs.start(NAME, request, auto=True, repeat="ask", seen=line)
+    offered = cast(dict[str, list[Record]], cast(Record, asked.value.extra()["repeat"])["runs"])
+    return tuple(SeenRun.model_validate(run) for run in offered["new"])
+
+
+def _auto(jobs: GradientJobs, repeat: Repeat = "all", request: GradientRequest = AUTO) -> Record:
+    """看著畫面現在列的按「自動」。"""
+    return jobs.start(NAME, request, auto=True, repeat=repeat, seen=_listed_now(jobs, repeat, request))
+
+
 # ---- 分卡 ----
 
 def test_two_free_cards_open_two_different_starts(tmp_path: Path) -> None:
     """抓兩張空卡時只開一份、兩份起點一樣、落在同一張卡，或各拿各的替身。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(2))
-    view = jobs.start(NAME, AUTO, auto=True)
+    view = _auto(jobs)
     assert _cards_used(launcher) == [0, 1]
     assert (_presets(launcher, 0), _presets(launcher, 1)) == ({FIRST}, {SECOND})
     saved = _saved(data_dir)
@@ -162,7 +180,7 @@ def test_one_free_card_is_really_used(tmp_path: Path, taken: int) -> None:
     jobs = _jobs(data_dir, launcher, Cards(2))
     auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
     assert auto["why"] == f"卡 {taken + 1} 在用" and [run["card"] for run in cast(list[Record], auto["runs"])] == [1 - taken]
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert _cards_used(launcher) == [1 - taken] and _presets(launcher, 0) == {FIRST}
 
 
@@ -181,7 +199,7 @@ def test_the_free_card_takes_the_start_that_is_not_running(tmp_path: Path, taken
         path.write_text(json.dumps(document), encoding="utf-8")
     auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
     assert auto["why"] == f"卡 {taken + 1} 正在跑另一個起點"
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert _cards_used(launcher) == [taken, 1 - taken]
     assert _presets(launcher, 1) == ({SECOND} if running == 1 else {FIRST})
     assert len({view["group"] for view in _views(jobs)}) == 1
@@ -203,10 +221,10 @@ def test_no_card_free_opens_nothing_and_says_which(tmp_path: Path) -> None:
     launcher.active.update({f"aosr-gradient-{'a' * 32}-0-gpu0", f"aosr-gradient-{'b' * 32}-0-gpu1"})
     before = _files(data_dir)
     with pytest.raises(JobBusy, match="每張卡都有搜尋在跑"):
-        jobs.start(NAME, AUTO, auto=True)
+        _auto(jobs)
     launcher.active = {f"aosr-gradient-{'a' * 32}-1"}  # 終點佔整台
     with pytest.raises(JobBusy, match="整台機器同時只跑一跑"):
-        jobs.start(NAME, AUTO, auto=True)
+        _auto(jobs)
     assert launcher.launched == [] and _files(data_dir) == before
 
 
@@ -215,10 +233,10 @@ def test_an_uncounted_machine_is_refused_not_quietly_given_one_run(tmp_path: Pat
     data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(None)
     jobs = _jobs(data_dir, launcher, cards)
     with pytest.raises(CardRefused, match="數不出這台有幾張顯卡"):
-        jobs.start(NAME, AUTO, auto=True)
+        _auto(jobs)
     assert launcher.launched == [] and _folders(data_dir) == 0
     cards.answer = 2
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert _cards_used(launcher) == [0, 1]
 
 
@@ -251,10 +269,10 @@ def test_a_ticked_finished_product_means_one_run_and_a_reason(tmp_path: Path, mo
     jobs = _jobs(data_dir, launcher, Cards(2))
     auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
     assert auto["why"] == "可用清單有指定成品" and len(cast(list[Record], auto["runs"])) == 1
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert _cards_used(launcher) == [0] and _presets(launcher, 0) == {SECOND}
     with pytest.raises(JobBusy, match="正在跑同樣的搜尋，可用清單有指定成品"):  # 連按不會在另一張卡再開一份一樣的
-        jobs.start(NAME, AUTO, auto=True)
+        _auto(jobs)
     assert len(launcher.launched) == 1 and _folders(data_dir) == 1
     assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["runs"] == []
 
@@ -263,7 +281,7 @@ def test_adjustable_materials_only_still_open_two(tmp_path: Path) -> None:
     """控制組：只勾可調材料的方案照樣兩份，第 2 份只用勾了的。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _allow(data_dir, FAMILIES[0], FAMILIES[2])
-    _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
+    _auto(_jobs(data_dir, launcher, Cards(2)))
     assert _cards_used(launcher) == [0, 1]
     assert (_presets(launcher, 0), _presets(launcher, 1)) == ({FIRST}, {SETTINGS.family[2].template_preset})
 
@@ -281,7 +299,7 @@ def test_mirrored_zones_keep_one_start_in_both_runs(tmp_path: Path) -> None:
     write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {
         "r0_c0": ZoneDesign(mode="search"), "r0_c1": ZoneDesign(mode="search")}}), scheme)
     _place_surrogate(data_dir, scheme)
-    _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
+    _auto(_jobs(data_dir, launcher, Cards(2)))
     assert _cards_used(launcher) == [0, 1]
     for index, expected in enumerate((FIRST, SECOND)):
         argv, plan = launcher.launched[index][1], next(job.plan for job in _saved(data_dir).values() if job.plan.request.gpu_index == index)
@@ -294,7 +312,7 @@ def test_nothing_to_swap_means_one_run(tmp_path: Path) -> None:
     _allow(data_dir, FAMILIES[0])
     jobs = _jobs(data_dir, launcher, Cards(2))
     assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["why"] == "沒有別的材料可換"
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert _cards_used(launcher) == [0]
 
 
@@ -305,7 +323,7 @@ def test_one_that_cannot_open_does_not_stop_the_other(tmp_path: Path, bad: int) 
     """抓一份開不起來就整個報錯、已開的被停、留半套資料夾，或沒講原因。再按一次只補開那一份，兩份仍算同一次。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(refuse=[bad])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    view = jobs.start(NAME, AUTO, auto=True)
+    view = _auto(jobs)
     assert [int(unit[-1]) for unit in launcher.active] == [1 - bad] and launcher.stopped == []
     assert len(_views(jobs)) == 1 and _folders(data_dir) == len(_saved(data_dir)) == 2 == len(launcher.asked)  # 送過的留著，清單不列
     lost = cast(Record, view["not_opened"])
@@ -313,7 +331,7 @@ def test_one_that_cannot_open_does_not_stop_the_other(tmp_path: Path, bad: int) 
     assert lost["start_from"] and lost["start_from"] != view["start_from"]
     assert _views(jobs)[0]["not_opened"] == lost  # 重開網頁、別的分頁都看得到
     launcher.refuse.clear()
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     assert sorted(_cards_used(launcher)) == [0, 1] and len({view["group"] for view in _views(jobs)}) == 1
     assert _presets(launcher, 0) != _presets(launcher, 1)
 
@@ -324,11 +342,11 @@ def test_both_failing_does_not_block_the_next_try(tmp_path: Path) -> None:
     jobs = _jobs(data_dir, launcher, Cards(2))
     for _ in range(2):
         with pytest.raises(LaunchFailed, match="開不起來"):
-            jobs.start(NAME, AUTO, auto=True, repeat="ask")
+            _auto(jobs, "ask")
         assert len({view["group"] for view in _views(jobs)}) == 1 and launcher.active == set()
         assert jobs.listing()["busy"] is None and jobs.listing()["busy_problem"] is None
     launcher.refuse.clear()
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     _one_group(jobs, launcher)
     assert len(_saved(data_dir)) == 6  # 送過的一份都沒刪
 
@@ -336,7 +354,7 @@ def test_both_failing_does_not_block_the_next_try(tmp_path: Path) -> None:
 def test_an_unanswered_launch_is_kept_and_not_opened_again(tmp_path: Path) -> None:
     """抓開服務沒回應（可能真的在跑）就把資料夾刪掉、或自己再開一次。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(late=[1])
-    view = _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
+    view = _auto(_jobs(data_dir, launcher, Cards(2)))
     assert _folders(data_dir) == 2 and len(launcher.asked) == 2 and "not_opened" not in view
 
 
@@ -356,7 +374,7 @@ def test_a_disk_error_before_opening_leaves_nothing(tmp_path: Path, monkeypatch:
 
     monkeypatch.setattr(gradient_start, "write_snapshot_atomic", full)
     with pytest.raises(OSError, match="磁碟滿了"):
-        _jobs(data_dir, launcher, Cards(2)).start(NAME, AUTO, auto=True)
+        _auto(_jobs(data_dir, launcher, Cards(2)))
     assert written and launcher.launched == [] and _folders(data_dir) == 0
 
 
@@ -364,10 +382,11 @@ def test_pressing_twice_at_once_opens_two_in_total(tmp_path: Path) -> None:
     """抓連按兩次（兩個請求同時到）開出三、四份。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs, refused = _jobs(data_dir, launcher, Cards(2)), []
+    listed = _listed_now(jobs)
 
     def press() -> None:
         try:
-            jobs.start(NAME, AUTO, auto=True, repeat="ask")
+            jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=listed)
         except JobBusy as error:
             refused.append(error)
 
@@ -386,7 +405,7 @@ def _two_done(tmp_path: Path, *, only: int | None = None) -> tuple[Path, FakeLau
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known_surrogate(data_dir)
     jobs = _jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     views = sorted(_views(jobs), key=lambda view: str(cast(list[Record], view["steps"])[0]["unit"])[-1])
     for which, view in enumerate(views, start=1):
         if only in (None, which):
@@ -401,16 +420,16 @@ def test_both_done_asks_first_and_opens_nothing(tmp_path: Path) -> None:
     data_dir, launcher, jobs, views = _two_done(tmp_path)
     before = _files(data_dir)
     with pytest.raises(RepeatFound, match="兩份都跑過了，再跑會得到一樣的結果") as asked:
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     modes = cast(dict[str, list[str]], views[0]["plan"])["modes"]  # 沒在挑的面是空的
     both = [{"card": card, "start": [family if mode == "search" else None for mode in modes]} for card, family in enumerate(FAMILIES[:2])]
     assert asked.value.extra() == {"repeat": {
         "done": [{"which": 1, "job_id": views[0]["job_id"]}, {"which": 2, "job_id": views[1]["job_id"]}], "fresh": [],
         "runs": {"all": both, "new": []}}}
     with pytest.raises(ActionRefused, match="沒有還沒跑過的起點"):
-        jobs.start(NAME, AUTO, auto=True, repeat="new")
+        _auto(jobs, "new")
     assert len(launcher.launched) == 2 and _files(data_dir) == before
-    again = jobs.start(NAME, AUTO, auto=True, repeat="all")
+    again = _auto(jobs, "all")
     assert len(launcher.launched) == 4 and again["group"] != views[0]["group"]
 
 
@@ -419,9 +438,9 @@ def test_one_done_can_run_only_the_other(tmp_path: Path, done: int) -> None:
     """抓兩份裡只有一份跑過時：沒提醒、或「只跑沒跑過的」又開了跑過的那份。"""
     data_dir, launcher, jobs, views = _two_done(tmp_path, only=done)
     with pytest.raises(RepeatFound, match="其中一份跑過了") as asked:
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     assert (list(asked.value.found), asked.value.fresh) == ([done], (3 - done,)) and len(launcher.launched) == 2
-    jobs.start(NAME, AUTO, auto=True, repeat="new")
+    _auto(jobs, "new")
     assert len(launcher.launched) == 3 and _presets(launcher, 2) == ({SECOND} if done == 1 else {FIRST})
 
 
@@ -498,7 +517,7 @@ def test_after_a_build_both_open_by_themselves_once(tmp_path: Path) -> None:
     def view() -> Record:
         return cast(Record, prepare.status()["prepare"])
     try:
-        build = cast(Record, prepare.start(NAME, AUTO, auto=True, repeat="ask")["build"])
+        build = cast(Record, prepare.start(NAME, AUTO, auto=True, repeat="ask", seen=_listed_now(jobs))["build"])
         assert len(launcher.launched) == 1 and "gpu" not in launcher.launched[0][0]  # 建替身只做一次、佔整台
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, str(build["build_id"]), exit_code=EXIT_INSTALLED, verdict="installed")
@@ -539,13 +558,11 @@ def test_a_build_without_auto_opens_one_and_writes_no_new_field(tmp_path: Path) 
 def test_a_confirmed_choice_never_turns_into_a_build(tmp_path: Path, choice: Literal["all", "new"], when: str,
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     """第 2 輪 R2：提醒列了要開哪幾份，按下去時替身已經不能用：抓默默改成重建、建好兩份都開。沒帶確認的那一按照舊先建。"""
-    from aosr.gui.gradient_start import SeenRun
-
     data_dir, launcher, jobs, _views_done = _two_done(tmp_path, only=1)
     prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
     try:
         with pytest.raises(RepeatFound) as asked:
-            prepare.start(NAME, AUTO, auto=True, repeat="ask")
+            prepare.start(NAME, AUTO, auto=True, repeat="ask", seen=_listed_now(jobs))
         listed = cast(dict[str, list[Record]], cast(Record, asked.value.extra()["repeat"])["runs"])[choice]
         if when == "before":  # 別份工作剛被開跑閘門拒收：這一格替身要重建
             monkeypatch.setattr(prepare, "slot_refused", lambda slot: True)
@@ -555,7 +572,7 @@ def test_a_confirmed_choice_never_turns_into_a_build(tmp_path: Path, choice: Lit
         with pytest.raises(ActionRefused, match="替身要重建，這次沒有開跑"):
             prepare.start(NAME, AUTO, auto=True, repeat=choice, seen=tuple(SeenRun.model_validate(run) for run in listed))
         assert len(launcher.launched) == 2 and _files(data_dir) == before
-        assert prepare.start(NAME, AUTO, auto=True, repeat="ask")["preparing"] is True
+        assert prepare.start(NAME, AUTO, auto=True, repeat="ask", seen=_listed_now(jobs))["preparing"] is True
         assert len(launcher.launched) == 3 and "surrogate" in launcher.launched[2][0]
     finally:
         prepare.close()
@@ -610,7 +627,7 @@ def test_an_old_run_in_the_pair_shows_its_own_result(tmp_path: Path, card: int |
     path = data_dir / "gradient" / str(old["job_id"]) / "job.json"
     kept = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("start_from", "started_with")}
     path.write_text(json.dumps(kept), encoding="utf-8")
-    fresh = jobs.start(NAME, AUTO, auto=True, repeat="new")
+    fresh = _auto(jobs, "new")
     _done(data_dir, launcher, fresh, value=3.25)
     shown = {str(view["job_id"]): view for view in _views(jobs)}
     first, second = shown[str(old["job_id"])], shown[str(fresh["job_id"])]
@@ -642,18 +659,14 @@ def test_a_run_whose_result_cannot_be_read_has_no_score(tmp_path: Path, content:
 
 def _confirm(jobs: GradientJobs, choice: Literal["all", "new"], asked: RepeatFound) -> Record:
     """按提醒裡的一顆，帶著提醒當時列出來的那幾份。"""
-    listed = cast(Record, asked.extra()["repeat"]).get("runs")
-    if listed is None:  # 舊的提醒不列、也不帶
-        return jobs.start(NAME, AUTO, auto=True, repeat=choice)
-    from aosr.gui.gradient_start import SeenRun
-
+    listed = cast(Record, asked.extra()["repeat"])["runs"]
     seen = [SeenRun.model_validate(run) for run in cast(dict[str, list[Record]], listed)[choice]]
     return jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
 
 
 def _ask(jobs: GradientJobs) -> RepeatFound:
     with pytest.raises(RepeatFound) as asked:
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     return asked.value
 
 
@@ -717,7 +730,7 @@ def test_a_run_with_other_settings_is_another_search(tmp_path: Path, state: str)
     if state == "done":
         _done(data_dir, launcher, old, settings=fingerprint)
     jobs = _jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     assert _presets(launcher, 1) == {FIRST} and len(launcher.launched) == (3 if state == "done" else 2)
     assert [view["group"] for view in _views(jobs)].count(old["group"]) == 1
 
@@ -759,15 +772,15 @@ def test_refused_twice_then_opened_is_still_one_pair(tmp_path: Path, monkeypatch
     """R3：抓補開又失敗時多留一筆失敗的工作，佔走第二個位置，真的開成的那一份另成一次。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(refuse=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    first = jobs.start(NAME, AUTO, auto=True)
+    first = _auto(jobs)
     for reason in ("記憶體不夠", "第二次換一個原因"):  # 畫面講最近一次的
         monkeypatch.setattr(launcher, "why", reason)
         with pytest.raises(LaunchFailed, match=reason):
-            jobs.start(NAME, AUTO, auto=True, repeat="ask")
+            _auto(jobs, "ask")
         (view,) = _views(jobs)
         assert view["job_id"] == first["job_id"] and cast(Record, view["not_opened"])["detail"] == f"第 1 號卡的服務開不起來：{reason}"
     launcher.refuse.clear()
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     _one_group(jobs, launcher)
 
 
@@ -776,7 +789,7 @@ def test_a_retry_that_never_got_out_is_the_latest_reason(tmp_path: Path, monkeyp
     """第 2 輪 R5：第一次被拒的紀錄留著；抓再補開時紀錄檔寫不進去或中斷，畫面還在講第一次的原因，或半份資料夾沒人收。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(refuse=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    first = jobs.start(NAME, AUTO, auto=True)
+    first = _auto(jobs)
     launcher.refuse.clear()
     save = jobs._save
 
@@ -787,10 +800,10 @@ def test_a_retry_that_never_got_out_is_the_latest_reason(tmp_path: Path, monkeyp
     with monkeypatch.context() as patch:
         patch.setattr(jobs, "_save", broken)
         with pytest.raises(type(error)):
-            jobs.start(NAME, AUTO, auto=True, repeat="ask")
+            _auto(jobs, "ask")
     (view,) = _views(jobs)
     assert view["job_id"] == first["job_id"] and cast(Record, view["not_opened"])["detail"] == told
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     _one_group(jobs, launcher)
     assert _folders(data_dir) == len(_saved(data_dir)) == 3
 
@@ -809,10 +822,10 @@ def test_every_mix_of_outcomes_ends_as_one_pair(tmp_path: Path, first: str, seco
                              late=[card for card, what in outcome.items() if what == "late"])
     jobs = _jobs(data_dir, launcher, Cards(2))
     if "ok" in outcome.values():
-        jobs.start(NAME, AUTO, auto=True)
+        _auto(jobs)
     else:
         with pytest.raises(LaunchFailed):
-            jobs.start(NAME, AUTO, auto=True)
+            _auto(jobs)
     if "late" in outcome.values():
         shown = {cast(Record, cast(Record, view["plan"])["request"])["gpu_index"]: view for view in _views(jobs)}
         assert [shown[card]["state"] for card, what in outcome.items() if what == "late"] == ["unknown"] * list(outcome.values()).count("late")
@@ -822,7 +835,7 @@ def test_every_mix_of_outcomes_ends_as_one_pair(tmp_path: Path, first: str, seco
                 assert shown[card]["actions"] == {"stop": False, "resume": False, "endpoint": False}
         before = _files(data_dir)
         with pytest.raises(LaunchFailed):
-            jobs.start(NAME, AUTO, auto=True, repeat="ask")
+            _auto(jobs, "ask")
         assert _files(data_dir) == before
     launcher.late.clear()  # 服務那一層好了：查明逾時的都沒開始
     launcher.refuse.clear()
@@ -832,7 +845,7 @@ def test_every_mix_of_outcomes_ends_as_one_pair(tmp_path: Path, first: str, seco
         (view,) = views  # 沒開始的不單獨列，原因在另一份上
         assert view["state"] == "checking" and cast(Record, view["not_opened"])["card"] == (1 if first == "ok" else 0)
     if (first, second) != ("ok", "ok"):
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     _one_group(jobs, launcher)
 
 
@@ -840,12 +853,12 @@ def test_a_late_launch_that_did_start_is_the_second_run(tmp_path: Path) -> None:
     """R5 的另一個結局：逾時的那份其實在跑：抓說成沒開起來、把它清掉，或又開一份。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(late=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     launcher.late.clear()
     launcher.active.add(launcher.asked[1])
     _one_group(jobs, launcher)
     with pytest.raises(JobBusy):
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     assert len(launcher.asked) == 2
 
 
@@ -864,7 +877,7 @@ def test_a_launch_that_wakes_after_the_last_check_loses_nothing(tmp_path: Path, 
     """第 2 輪 R5：逾時的那份在最後一次檢查之後才起來、寫下輸出與搜尋資料：抓補開時把它的資料夾刪掉，或清單上看不到、停不掉。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(late=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     launcher.late.clear()
     late, remove, launch = launcher.asked[1], shutil.rmtree, launcher.launch
     wrote: list[Path] = []
@@ -882,7 +895,7 @@ def test_a_launch_that_wakes_after_the_last_check_loses_nothing(tmp_path: Path, 
         launch(unit, argv, env=env, cwd=cwd)
     monkeypatch.setattr(shutil, "rmtree", removing)
     monkeypatch.setattr(launcher, "launch", launching)
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     assert wrote and all(path.is_file() for path in wrote)
     _seen_and_stopped(jobs, launcher, late)
 
@@ -904,12 +917,12 @@ def test_a_launch_counted_as_failed_that_wakes_later_is_shown_and_can_be_stopped
 
     data_dir, launcher = _data(tmp_path), Slow(late=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    view = jobs.start(NAME, AUTO, auto=True)
+    view = _auto(jobs)
     assert cast(Record, view["not_opened"])["detail"] == "啟動服務逾時，沒有回應" and len(_views(jobs)) == 1
     launcher.late.clear()
     launcher.active.add(launcher.asked[1])  # 還沒打開輸出檔
     with pytest.raises(JobBusy):
-        jobs.start(NAME, AUTO, auto=True, repeat="ask")
+        _auto(jobs, "ask")
     assert len(launcher.asked) == 2 and "not_opened" not in _views(jobs)[0]
     _seen_and_stopped(jobs, launcher, launcher.asked[1])
 
@@ -919,7 +932,7 @@ def test_a_second_run_that_left_anything_is_never_cleared(tmp_path: Path, left: 
     """抓清「沒開始的」時清掉真的跑過的：搜尋資料夾有東西、或服務寫過輸出檔的，查不到服務也留著、照樣列出來。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher(late=[1])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    jobs.start(NAME, AUTO, auto=True)
+    _auto(jobs)
     launcher.late.clear()
     second = data_dir / "gradient" / launcher.asked[1].split("-")[2]
     kept = second / "root" / ("f" * 32) / folder_files.PROJECT_FILE if left == "root" else second / "steps" / "0.log"
@@ -928,7 +941,7 @@ def test_a_second_run_that_left_anything_is_never_cleared(tmp_path: Path, left: 
     (view,) = [view for view in _views(jobs) if view["job_id"] == second.name]
     assert view["state"] == "interrupted" and cast(Record, view["actions"])["resume"] is (left == "root")
     assert ("可以接續" in str(view["state_text"])) is (left == "root")
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     assert kept.is_file() and (second / "job.json").is_file()
 
 
@@ -943,7 +956,7 @@ def _crash(data_dir: str, when: str) -> None:
             if when == "between":
                 os._exit(73)
 
-    _jobs(Path(data_dir), Interrupted(), Cards(2)).start(NAME, AUTO, auto=True)
+    _auto(_jobs(Path(data_dir), Interrupted(), Cards(2)))
 
 
 @pytest.mark.parametrize("when", ["between", "second"])
@@ -961,7 +974,7 @@ def test_a_page_that_dies_between_the_two_says_so_and_adds_only_the_second(tmp_p
     lost = cast(Record, view["not_opened"])
     assert lost["card"] == 1 and lost["start_from"] and lost["start_from"] != view["start_from"]
     assert lost["detail"] == ("網頁中斷了，這一份還沒送出。" if when == "between" else "開服務沒有回應，後來查明沒有開始。")
-    jobs.start(NAME, AUTO, auto=True, repeat="ask")
+    _auto(jobs, "ask")
     assert _cards_used(launcher) == [1] and _presets(launcher, 0) == {SECOND}  # 只補第二份
     _one_group(jobs, launcher)
     assert _folders(data_dir) == len(_saved(data_dir)) == (2 if when == "between" else 3)  # 沒送出的半份清掉，送過的留著
