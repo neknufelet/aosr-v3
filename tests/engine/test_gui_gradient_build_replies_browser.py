@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from aosr.gradient.surrogate_files import RESULT_FILE, holdout_skip_text, holdout_summary
 from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
@@ -37,20 +38,21 @@ def _wait(page: Page, held: list[Route]) -> Route:
     raise AssertionError("沒有扣到那一個請求")
 
 
-def _until_prepare_settles(page: Page, url: str) -> None:
+def _until_prepare_settles(page: Page, url: str) -> str | None:
     """等伺服器那一筆準備離開「準備中」（接續開跑做完，或寫明失敗）再推輪詢，照伺服器的狀態等、不照時間等。
 
     建好的替身由讀狀態的那一次請求（或每秒巡一次的背景監看）接續開跑，開跑做完才回；本機量到推那一格輪詢後
     ``/api/gradient/jobs`` 3.1 秒才回來，畫面「開跑前核對中」緊接著出來，慢機一慢就超過 ``expect`` 的 5 秒
     （#2001 雲端：``#job-state`` 5 秒內還是空的）。先在這裡等開跑做完，``expect`` 只量頁面讀到之後畫出來那一段。
-    這裡讀狀態本身也會讓伺服器照檔案接續；沒等到就是伺服器 30 秒還沒開完，照實紅。"""
+    這裡讀狀態本身也會讓伺服器照檔案接續；沒等到就是伺服器 30 秒還沒開完，照實紅。
+    接續開跑了就回那一跑的代號；準備失敗沒有那一跑，回 ``None``。"""
     deadline = time.monotonic() + 30
     while True:
         reply = page.request.get(f"{url}/api/gradient/jobs")
         assert reply.ok, reply.text()
         prepare = reply.json().get("prepare")
         if prepare is None or prepare["state"] != "preparing":
-            return
+            return str(prepare["job_id"]) if prepare is not None and prepare["state"] == "started" else None
         if time.monotonic() > deadline:
             raise AssertionError(f"伺服器 30 秒內還在準備：{prepare}")
         page.wait_for_timeout(25)
@@ -62,6 +64,19 @@ def _poll_page(page: Page) -> None:
                               and urlsplit(response.url).path == "/api/gradient/jobs") as listed:
         _tick(page)
     listed.value.finished()
+
+
+def _poll_page_to_job(page: Page, job_id: str) -> None:
+    """推一格輪詢，等頁面問完這一跑：單筆那一塊要 ``jobs/{id}`` 與 ``runs/{id}/detail`` 都回來才畫（gradient.js 的 refreshJob），
+    清單先到不算（頁首也會問同一份清單，#2065）。兩個等待在推之前就掛好。"""
+    def asked(path: str) -> Callable[[Response], bool]:
+        return lambda response: response.request.method == "GET" and urlsplit(response.url).path == path
+    with page.expect_response(asked(f"/api/gradient/jobs/{job_id}")) as view, \
+            page.expect_response(asked(f"/api/gradient/runs/{job_id}/detail")) as detail:
+        _poll_page(page)
+    for reply in (view.value, detail.value):
+        assert reply.ok, (reply.status, reply.url)
+        assert reply.body(), reply.url  # 等到整份收完；中途斷掉會丟錯
 
 
 def _build_path(unit: str) -> str:
@@ -309,8 +324,28 @@ def test_late_empty_jobs_listing_does_not_clear_active_prepare(browser: Browser,
         _clean(page, watched.page_errors + watched.console_errors)
 
 
+# 只扣明確發動的那一次 refreshJobs()：請求照常送出、伺服器照常回，回覆扣在頁內，window.__landOldJobs() 才交給頁面。
+# refreshJobs() 一叫就同步發出 fetch（gradient.js 的 api() 之前沒有等待點），認到那一次馬上還原，頁首與輪詢問的同一路徑都不攔。
+# 不能扣輪詢（poll）那一次：poll 停在等那個回覆，後面的輪詢都排在它後面，新狀態永遠問不到（#2104）。
+_HOLD_ONE_JOBS_REPLY = """async () => {
+  const realFetch = window.fetch;
+  let asked = null, answer = null;
+  const gate = new Promise((resolve) => { window.__landOldJobs = resolve; });
+  window.fetch = (input, init) => {
+    window.fetch = realFetch;
+    asked = String(input);
+    const reply = realFetch.call(window, input, init);
+    answer = reply.then((response) => response.clone().json());
+    return reply.then(async (response) => { await gate; return response; });
+  };
+  window.__oldJobs = refreshJobs();
+  window.fetch = realFetch;
+  return {asked, prepare: (await answer).prepare};
+}"""
+
+
 def test_an_older_reply_of_the_same_build_does_not_turn_installed_back_into_building(browser: Browser, tmp_path: Path) -> None:
-    """1126 r2-新2：開準備、輪詢那一次扣住（準備中）；準備結束後預算格放開、人填 321；
+    """1126 r2-新2：開準備、讀清單那一次的回覆扣住（準備中）；準備結束後預算格放開、人填 321；
     放那一次舊回覆回來：畫面不倒回準備中、預算格還是 321、沒被鎖。"""
     data_dir = _data(tmp_path, surrogate=False)
     launcher = FakeLauncher()
@@ -320,24 +355,16 @@ def test_an_older_reply_of_the_same_build_does_not_turn_installed_back_into_buil
         page.locator("#start").click()
         expect(page.locator("#stop-prepare")).to_be_visible()
         unit = launcher.launched[-1][0]
-        held: list[Route] = []
-        answers = []
-
-        def hold(route: Route) -> None:
-            answers.append(route.fetch())
-            held.append(route)
-        page.route("**/api/gradient/jobs", hold, times=1)
-        _tick(page)
-        route = _wait(page, held)
+        old = page.evaluate(_HOLD_ONE_JOBS_REPLY)
+        assert old["asked"] == "/api/gradient/jobs"
+        assert (old["prepare"]["state"], old["prepare"]["build_id"]) == ("preparing", unit.removeprefix(BUILD_UNIT_PREFIX))
         _fail_build(data_dir, launcher, unit)
-        _tick(page)
-        _flush(page)
+        page.evaluate("() => refreshJobs()")
         expect(page.locator("#start-message")).to_contain_text("準備失敗")
         _open_advanced(page)
         expect(page.locator("#max-full-solves")).to_be_enabled()
         _typed(page, "321")
-        route.fulfill(response=answers[0])
-        _flush(page)
+        page.evaluate("async () => { window.__landOldJobs(); await window.__oldJobs; }")
         _flush(page)
         expect(page.locator("#prepare-progress")).to_be_hidden()
         expect(page.locator("#max-full-solves")).to_have_value("321")
@@ -453,8 +480,12 @@ def test_build_status_and_result_explain_skips_and_read_old_files(browser: Brows
             payload.update(verdict="not_validated", message="留出驗證沒過", within_contract=False)
             write_exit(build_dir / "steps" / "0.exit.json", StepExit(exit_code=4, finished_at=1.0))
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        _until_prepare_settles(page, url)
-        _poll_page(page)
+        job_id = _until_prepare_settles(page, url)
+        assert (job_id is None) == failed
+        if job_id is None:
+            _poll_page(page)
+        else:
+            _poll_page_to_job(page, job_id)
         view = page.request.get(f"{url}{_build_path(unit)}").json()
         assert view["state"] == ("not_validated" if failed else "installed"), view
         if legacy:
