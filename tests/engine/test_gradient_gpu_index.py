@@ -232,6 +232,10 @@ def test_card_number_stays_out_of_the_search_identity() -> None:
     assert not any("gpu" in name for name in run.GradientProject.model_fields)
 
 
+MIG_LINES = ("  MIG 1g.5gb     Device  0: (UUID: MIG-c6d4f1ef-42e4-5de3-91c7-45d71c87eb3f)\n"
+             "  MIG 1g.10gb+me Device  1: (UUID: MIG-GPU-5d5ba0d6-d33d-2b2c-524d-9e3d8d2b8a77/7/0)\n")
+
+
 def _nvidia_smi(monkeypatch: pytest.MonkeyPatch, *answers: object) -> None:
     """``nvidia-smi -L`` 依序回這幾個答案（字串＝成功列出的內容；其餘是整份結果或要丟的例外）；只有一個就一直回它。"""
     left = list(answers)
@@ -250,6 +254,20 @@ def _nvidia_smi(monkeypatch: pytest.MonkeyPatch, *answers: object) -> None:
 
 def _listed(*cards: int) -> str:
     return "".join(f"GPU {card}: NVIDIA GeForce RTX 3060 (UUID: GPU-{card}{place})\n" for place, card in enumerate(cards))
+
+
+@pytest.mark.parametrize("printed", [_listed(0, 1).encode() + b"\xff\n", _listed(0).encode() + b"GPU " + b"1" * 4350 + b": NVIDIA (UUID: x)\n"],
+                         ids=["解不開的位元組", "編號長到轉不了整數"])
+def test_unreadable_output_is_unknown_not_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, printed: bytes) -> None:
+    """抓 nvidia-smi 印了壞掉的東西時丟出 Python 自己的錯，搜尋清單跟著整張讀不到：一律當數不出來。"""
+    from aosr.gradient import gpu_cards
+
+    (tmp_path / "printed").write_bytes(printed)
+    fake = tmp_path / "nvidia-smi"
+    fake.write_text(f"#!/bin/sh\ncat '{tmp_path / 'printed'}'\n", encoding="utf-8")
+    fake.chmod(0o700)
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake))
+    assert gpu_cards.card_numbers() is None
 
 
 def test_card_numbers_read_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,6 +289,13 @@ def test_card_numbers_read_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
     (_listed(0) + "Unable to determine the device handle for GPU0000:02:00.0: Unknown Error\n", 0, "數不出這台有幾張顯卡"),
     (_listed(0, 0), 0, "數不出這台有幾張顯卡"),            # 編號重複
     ("", 0, "數不出這台有幾張顯卡"),
+    (_listed(0, 1) + "  GPU ERROR\n", 1, "數不出這台有幾張顯卡"),               # 錯誤行縮排了也是認不得
+    (_listed(0, 1) + "  GPU 1: duplicate\n", 1, "數不出這台有幾張顯卡"),
+    (_listed(0, 1) + "\tUnable to determine the device handle\n", 1, "數不出這台有幾張顯卡"),
+    (_listed(0, 1) + "  MIG ERROR\n", 1, "數不出這台有幾張顯卡"),               # MIG 開頭但不是細項
+    (_listed(0) + "GPU 1: \n", 1, "數不出這台有幾張顯卡"),                      # 只有編號、沒有裝置描述
+    (_listed(0) + "GPU 1: Unknown Error\n", 1, "數不出這台有幾張顯卡"),
+    (_listed(0, 1) + MIG_LINES, 1, None),                                       # 對照：合法的 MIG 細項照收
 ])
 def test_cards_go_by_the_numbers_nvidia_smi_prints(monkeypatch: pytest.MonkeyPatch, clean_cuda_env: None,
                                                    capsys: pytest.CaptureFixture[str], listed: str, card: int, message: str | None) -> None:

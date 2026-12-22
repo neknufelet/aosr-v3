@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -68,12 +70,124 @@ def test_start_counts_again(tmp_path: Path, now: Answer, message: str) -> None:
 
 
 def test_start_counts_once_more_right_before_opening(tmp_path: Path) -> None:
-    """抓只在一開頭數：組計畫、等整台的開跑鎖這段時間卡不見了，輪到自己開的那一刻要再擋；還沒認領（``before_launch``）。"""
+    """抓只在一開頭數：組計畫、等整台的開跑鎖這段時間卡不見了，輪到自己開的那一刻要再擋。"""
     data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(1, 2)  # 開頭那次還在，之後就剩一張
-    claimed: list[int] = []
+    before = _files(data_dir)
     with pytest.raises(ActionRefused, match="沒有 1 號"):
-        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=1), before_launch=lambda: claimed.append(1))
-    assert launcher.launched == [] and claimed == []
+        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=1))
+    assert launcher.launched == [] and _files(data_dir) == before
+
+
+class _WatchedLock:
+    """包住工作鎖：``starter`` 那條執行緒來等鎖時先講一聲（``waiting``），其餘照原本的鎖。"""
+
+    def __init__(self, inner: threading.RLock) -> None:
+        self.inner, self.starter, self.waiting = inner, 0, threading.Event()
+
+    def __enter__(self) -> bool:
+        if threading.get_ident() == self.starter:
+            self.waiting.set()
+        return self.inner.__enter__()
+
+    def __exit__(self, *error: object) -> None:
+        self.inner.release()
+
+
+class _Queue:
+    """第 2 輪審查的排程（review-r2 ``race.py``）：開跑拿到整台的開跑鎖之後，清單先拿著工作鎖查服務，開跑只好等；
+    等到了才讓 ``while_waiting`` 改卡，再放清單走。清單、兩把鎖、寫檔、開跑都是產品自己的。"""
+
+    def __init__(self, launcher: FakeLauncher, jobs: GradientJobs) -> None:
+        self.launcher, self.jobs, self.armed = launcher, jobs, False
+        self.lock = _WatchedLock(jobs.lock)
+        self.started, self.listed, self.released = threading.Event(), threading.Event(), threading.Event()
+        self.lister = threading.Thread(target=self._list, daemon=True)
+        self._starting, self._units = launcher.starting, launcher.active_units
+        jobs.lock = self.lock  # type: ignore[assignment]  # expires=2027-06-22 reason=考卷把工作鎖包一層，只多講一聲誰在等
+        launcher.starting = self._start  # type: ignore[method-assign]  # expires=2027-06-22 reason=考卷要在拿到開跑鎖的那一刻放清單進來
+        launcher.active_units = self._active  # type: ignore[method-assign]  # expires=2027-06-22 reason=考卷要清單停在查服務那一步、手上拿著工作鎖
+
+    @contextmanager
+    def _start(self) -> Iterator[None]:
+        with self._starting():
+            if self.armed:
+                self.armed, self.lock.starter = False, threading.get_ident()
+                self.started.set()
+                assert self.listed.wait(30)
+            yield
+
+    def _active(self) -> set[str]:
+        if threading.current_thread() is self.lister and not self.listed.is_set():
+            self.listed.set()
+            assert self.released.wait(30)
+        return self._units()
+
+    def _list(self) -> None:
+        assert self.started.wait(30)
+        self.jobs.listing()
+
+    def lose(self, cards: Cards, now: Answer) -> None:
+        """等開跑停在工作鎖前面，才把卡換成 ``now``、放清單走。"""
+        try:
+            assert self.lock.waiting.wait(30), "開跑沒有停在工作鎖前面"
+            cards.answer = now
+        finally:
+            self.released.set()
+            self.lister.join(30)
+
+
+@GONE
+def test_start_counts_after_it_gets_the_job_lock(tmp_path: Path, now: Answer, message: str) -> None:
+    """抓核完卡還要再等工作鎖：清單正拿著鎖查服務時卡不見了，輪到開跑時照樣寫工作、派給不在的卡。"""
+    data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(2)
+    jobs = _jobs(data_dir, launcher, cards)
+    queue = _Queue(launcher, jobs)
+    before, refused = _files(data_dir), []
+
+    def start() -> None:
+        try:
+            jobs.start(NAME, GradientRequest(gpu_index=1))
+        except ActionRefused as error:
+            refused.append(str(error))
+    queue.armed = True
+    queue.lister.start()
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    queue.lose(cards, now)
+    starter.join(30)
+    assert launcher.launched == [] and _files(data_dir) == before
+    assert len(refused) == 1 and message in refused[0]
+    cards.answer = 2  # 卡回來了，再按一次就開
+    jobs.start(NAME, GradientRequest(gpu_index=1))
+    assert launcher.launched[-1][0].endswith("-0-gpu1")
+
+
+@GONE
+def test_the_automatic_start_counts_after_it_gets_the_job_lock(tmp_path: Path, now: Answer, message: str) -> None:
+    """同一個排程走建完自動開跑那條：不派工、不留工作，準備那一筆講是哪張卡，卡回來再按一次就開。"""
+    data_dir, launcher, cards = _bare_data(tmp_path, surrogate=False), FakeLauncher(), Cards(2)
+    jobs = _jobs(data_dir, launcher, cards)
+    queue = _Queue(launcher, jobs)
+    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=0.05)
+    try:
+        build = cast(Record, prepare.start(NAME, GradientRequest(gpu_index=1))["build"])
+        _place_surrogate(data_dir, _axis_scheme())
+        queue.armed = True
+        queue.lister.start()
+        _finish_build(data_dir, launcher, str(build["build_id"]), exit_code=EXIT_INSTALLED, verdict="installed")
+        queue.lose(cards, now)
+        _wait_until(lambda: cast(Record, prepare.status()["prepare"])["state"] != "preparing")
+        view = cast(Record, prepare.status()["prepare"])
+        assert len(launcher.launched) == 1, launcher.launched[-1][0]  # 只有建替身那一件
+        assert list((data_dir / "gradient").rglob("job.json")) == []
+        assert view["state"] == "failed" and view["job_id"] is None
+        assert message in str(view["message"]) and "改過" not in str(view["message"])
+        cards.answer = 2
+        prepare.start(NAME, GradientRequest(gpu_index=1))
+        assert launcher.launched[-1][0].endswith("-0-gpu1")
+    finally:
+        queue.released.set()
+        prepare.close()
 
 
 @pytest.mark.parametrize("first", [None, 1])

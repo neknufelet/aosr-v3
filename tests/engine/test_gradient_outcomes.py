@@ -14,6 +14,7 @@ from typing import cast
 
 import pytest
 
+from aosr.gradient.search_documents import RESULT_VERSION
 from tests.engine._gradient_outcomes import LEDGER, RESULT, TEMPLATES, TWO_CARD_RUNS, Record, assert_same, assert_two_cards, outcome
 
 NOISE = 1e-6  # 顯卡兩次跑的末位差（造出來的）；比例，不是門檻
@@ -30,8 +31,15 @@ def _books(scale: float = 1.0) -> dict[str, list[Record]]:
                      "decision": None},
                     {"step": 1, "phase": "template_decision", "candidate": None, "value": 1.5 * scale, "seconds": 2.0,
                      "stop_reason": "換樣板輪數到上限", "decision": {"accepted": "x0->fam_b", "quick_count": 1, "baseline_value": 2.0 * scale}}],
-        RESULT: [{"value": 1.5 * scale, "stop_reason": "換樣板輪數到上限", "template_evaluations": 5,
-                  "theta_hex": [(0.05 * scale).hex()], "ledger_sha256": "", "template_ledger_sha256": ""}],
+        # 結果檔要過得了產品的正式讀檔（``parse_result``）
+        RESULT: [{"format_version": RESULT_VERSION, "gradient_id": "abc", "surfaces": [], "variable_names": ["x0.layer1.thickness_m"],
+                  "theta_hex": [(0.05 * scale).hex()], "value": 1.5 * scale, "screening_total": 1.2 * scale,
+                  "components": {"own_line_ripple_rms_db": 0.5, "seat_robustness_rms_db": 0.4, "big_peak_proxy_db": 0.3,
+                                 **{name: 0.25 for name in ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost",
+                                                            "matching_cost", "low_frequency_cost", "product_total")},
+                                 "objective_total": 1.5 * scale},
+                  "round_stop_reason": "沒有改善", "stop_reason": "換樣板輪數到上限", "evaluations": 9, "rounds": 1,
+                  "template_rounds": 1, "template_evaluations": 5, "ledger_sha256": "", "template_ledger_sha256": ""}],
     }
 
 
@@ -77,10 +85,14 @@ FORGERIES: dict[str, Callable[[dict[str, list[Record]]], object]] = {
     "結果檔停止原因": _set(RESULT, 0, "stop_reason", "沒有可換的樣板"),
     "結果檔數值變空": _set(RESULT, 0, "value", None),
     "結果檔數值不見": lambda books: books[RESULT][0].pop("value"),
+    "結果檔輪數是布林": _set(RESULT, 0, "template_rounds", True),
+    "換樣板帳整數變布林": _set(TEMPLATES, -1, "decision", {"accepted": "x0->fam_b", "quick_count": True, "baseline_value": 2.0}),
+    "換樣板帳數值變成記號那串字": _set(TEMPLATES, 1, "value", "<數值>"),
+    "主帳位置變成記號那串字": _set(LEDGER, -1, "theta_hex", ["<十六進位數值>"]),
 }
 
 
-@pytest.mark.parametrize("noisy", [False, True], ids=["對照組逐位相同", "對照組差末位"])
+@pytest.mark.parametrize("noisy", [False, True], ids=["對照組數值相等", "對照組差末位"])
 @pytest.mark.parametrize("forgery", FORGERIES)
 def test_a_wrong_book_is_red(tmp_path: Path, forgery: str, noisy: bool) -> None:
     """抓錯帳被當成「決定相同」：顯卡對照組自己差末位的時候也要紅。"""
@@ -88,6 +100,13 @@ def test_a_wrong_book_is_red(tmp_path: Path, forgery: str, noisy: bool) -> None:
     again = _outcome(tmp_path / "again", scale=1.0 + NOISE if noisy else 1.0)
     with pytest.raises(AssertionError):
         assert_same(_outcome(tmp_path / "subject", FORGERIES[forgery]), alone, (alone, again), forgery)
+
+
+@pytest.mark.parametrize("forgery", ["結果檔數值變空", "結果檔數值不見", "結果檔輪數是布林"])
+def test_every_result_wrong_the_same_way_is_red(tmp_path: Path, forgery: str) -> None:
+    """抓大家一起錯：每一份結果檔都缺分數（或都是空值、輪數都是布林）時互相比一定相同，要靠正式讀檔擋。"""
+    with pytest.raises(AssertionError, match="正式讀檔"):
+        assert_two_cards({name: _outcome(tmp_path / name, FORGERIES[forgery]) for batch in TWO_CARD_RUNS for name in batch})
 
 
 @pytest.mark.parametrize("name", [LEDGER, TEMPLATES, RESULT])
@@ -110,12 +129,12 @@ def test_a_book_changed_after_the_result_was_written_is_red(tmp_path: Path, name
 
 
 def test_numbers_only_have_to_match_when_the_control_does(tmp_path: Path) -> None:
-    """對照：數值略有不同，對照組自己也差末位時收（只印差多少），對照組逐位相同時要紅；完全一樣一定收。"""
+    """對照：數值略有不同，對照組自己也差末位時收（只印差多少），對照組數值相等時要紅；完全一樣一定收。"""
     alone, again, shifted = (_outcome(tmp_path / name, scale=scale)
                              for name, scale in (("alone", 1.0), ("again", 1.0 + NOISE), ("shifted", 1.0 - 3 * NOISE)))
     assert_same(shifted, alone, (alone, again), "差末位")
     assert_same(copy.deepcopy(alone), alone, (alone, copy.deepcopy(alone)), "一樣")
-    with pytest.raises(AssertionError, match="逐位相同"):
+    with pytest.raises(AssertionError, match="數值相等"):
         assert_same(shifted, alone, (alone, copy.deepcopy(alone)), "差末位")
 
 
