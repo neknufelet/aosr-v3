@@ -283,3 +283,8 @@ def test_perforated_tube_gradients_match_independent_central_difference(tube: di
         automatic = float(cast(float, row["automatic_scaled"]))
         np.testing.assert_allclose(automatic, central, rtol=GRADIENT_REL, atol=GRADIENT_ABS, err_msg=str(row))
         assert abs(automatic) > GRADIENT_ABS and abs(central) > GRADIENT_ABS, row
+
+
+def test_circular_tube_rejects_end_correction_option(tube: dict[str, object]) -> None:
+    """circular_tube 的孔口修正寫死在式內；呼叫端再給 end_correction 要拒收，不准默默忽略。"""
+    assert "fixed square-lattice end correction" in cast(str, tube["rejects_end_correction"])

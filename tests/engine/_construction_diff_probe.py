@@ -306,6 +306,9 @@ def tube(air: PhysicsConstants, cases: dict[str, object]) -> dict[str, object]:
                 gradients.append({"frequency": frequency, "part": part, "field": name.split(".", 1)[1],
                                   "value": float(base[name]), "automatic_scaled": float(automatic[name] * base[name])})
     rows["gradients"] = gradients
+    one = jnp.asarray(.01)
+    rows["rejects_end_correction"] = _error(lambda: tmm.perforated_panel_layer(
+        frequencies, one, one, air=air, open_area=jnp.asarray(.1), method="circular_tube", end_correction="jb"))
     return rows
 
 
