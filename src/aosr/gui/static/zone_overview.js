@@ -3412,9 +3412,7 @@ function resultBar(cannotApply) {
   if (facts.calcOff && !pending && !cutting) lines.push(el("p", null, "改的正在存成新的一份，存好就能算。"));
   lines.push(notes);
   if (!why && said && facts.pairs && state.note.startsWith(facts.pairs)) lines.push(el("p", null, facts.pairs));  // 有別句話時，幾對一起調照樣寫
-  // 開始前要不要（重）建計算資料，接在現況那句右邊，點「看原因」往上展開（#2010，surrogate_reason.js）。
   const beside = el("span", "zv-gobox"), reason = surrogateLine();
-  if (reason) beside.append(reason);
   if (state.to04) {
     const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
     link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
@@ -3422,6 +3420,8 @@ function resultBar(cannotApply) {
       event.preventDefault(); window.finishSteps.goStep("04", scheme.scheme_id);
     };
   }
+  // 開始前要不要（重）建計算資料，接在現況那句右邊，點「看原因」往上展開（#2010，surrogate_reason.js）。
+  if (reason) beside.append(reason);
   const bar = window.zoneFrame.foot({state, beside, lines, ids: {head: "zone-foot-head", left: "zone-page-calc", right: "zone-page-search"},
     whyId: state.why && !why ? "zone-page-search-why" : "", onLeft: act => action(() => footCalculate(act, pending)),
     onRight: () => action(async () => {

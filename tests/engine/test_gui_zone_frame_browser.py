@@ -329,9 +329,9 @@ _FOOTS = """facts => facts.map(one => { const {head, bad, left, right} = window.
 def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[str, Watched]) -> None:
     with _room(shared, TIGHT) as page:
         # 有一區放不下的那一間：真的頁底照講、兩顆都停。
-        head = page.locator("#zone-foot-head")
-        expect(head).to_have_text("A-1 放不下任何一種材料")
-        assert head.evaluate("node => getComputedStyle(node).color") == "rgb(232, 143, 134)"
+        said = page.locator("#zone-foot-head")
+        expect(said).to_have_text("A-1 放不下任何一種材料")
+        assert said.evaluate("node => getComputedStyle(node).color") == "rgb(232, 143, 134)"
         assert page.locator("#zone-page-search").is_disabled() and page.locator("#zone-page-calc").is_disabled()
         assert page.evaluate(_ORANGE, ORANGE) == []
         boxes = _boxes(page)
