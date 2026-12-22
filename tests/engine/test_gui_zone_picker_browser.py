@@ -888,21 +888,26 @@ def test_changing_a_card_selection_on_the_map_restores_its_button(tmp_path: Path
         expect(page.locator("button#zone-group-select")).to_have_text("選這幾區")
 
 
-def test_clicking_a_visible_map_zone_keeps_the_scroll_position(tmp_path: Path, browser: Browser) -> None:
+def test_clicking_a_visible_map_zone_moves_nothing_and_the_panel_keeps_its_scroll(tmp_path: Path, browser: Browser) -> None:
+    """點圖上一區，圖不跳。#2099 起圖整張放在固定的畫布裡、不捲：改量每一區的位置前後一模一樣；
+    右欄材料面板捲到一半時整頁重畫（限制檢查晚回來就是這樣），捲的位置照舊。"""
+    boxes = """() => [scrollX, scrollY, ...[...document.querySelectorAll('#zone-map [data-zone] .zv-fill')].flatMap(node => {
+        const box = node.getBoundingClientRect(); return [box.x, box.y, box.width, box.height]; })]"""
     _prepare_two_cards(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        pane = page.locator(".zv-mapwrap")
-        # 等平面圖那一欄真的捲得動才捲：還沒捲得動時 scrollTo 不動、讀回 0（11-27 雲端紅過一次）。
-        page.wait_for_function("() => { const pane = document.querySelector('.zv-mapwrap'); return pane.scrollHeight > pane.clientHeight; }")
-        pane.evaluate("node => node.scrollTo(0, 60)")
-        before = pane.evaluate("node => node.scrollTop")
-        assert before > 0
+        before = cast(list[float], page.evaluate(boxes))
+        assert len(before) > 40
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z3")
-        assert page.evaluate("document.querySelector('.zv-mapwrap').scrollTop") == before
+        assert page.evaluate(boxes) == before
+        page.wait_for_function("() => { const body = document.querySelector('#zone-panel .zv-panel-body'); return body.scrollHeight > body.clientHeight + 60; }")
+        page.evaluate("() => { document.querySelector('#zone-panel .zv-panel-body').scrollTop = 60; }")
+        page.evaluate("() => { window.renderZoneOverview(); }")
+        assert page.evaluate("document.querySelector('#zone-panel .zv-panel-body').scrollTop") == 60
+        assert page.evaluate(boxes) == before
 
 
 def test_enter_on_a_partly_listed_covered_product_preserves_its_zones(tmp_path: Path, browser: Browser) -> None:

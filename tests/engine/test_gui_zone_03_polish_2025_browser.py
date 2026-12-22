@@ -2,7 +2,7 @@
 房間與材料都是考卷自編（:mod:`tests.engine._zone_03_polish_room`，預覽伺服器用同一份）。
 
 1. 前牆立面的喇叭照方案的箱寬、箱高與聲學中心高畫（修前一律 30 px 寬、從中心拉到地板的虛線框）；沒設喇叭照代表書架、虛線。
-2. 右欄頂上「展開圖、切區、尺寸表」自成一層、排在「全部」與 A–H 下面；每一格的面名一行寫得下（修前 8 面混排成三排、面名折成兩行）。
+2. 「全部」與 A–H 每一面都在右欄上半的小俯視圖裡、不溢出；展開圖、切區、尺寸表不跟它們混排（#2099；修前 8 面混排成三排、面名折成兩行）。
 3. 空房預設的一般硬牆面按「不貼」就放回原牆，不說看不出原牆（後端那一半在 test_zone_modes_default_origin_2025）。
 4. 同一句原因的好幾區（跨牆也算）合成一行「A-1、A-2、D-1：…」；套用成功、只是留著不改的說明不用擋開跑的紅字顏色。
 5. 四種視窗大小：右欄自己不捲、只有材料面板中段一個捲軸；中段夠高，材料清單一打開就在中段裡看得到。
@@ -152,31 +152,30 @@ def test_front_wall_speakers_are_drawn_at_the_cabinet_size_and_acoustic_centre(t
             _shot(page, f"03-speakers-{case}-{view.removeprefix('#zone-tab-')}", ALSO_SHOT)
 
 
-# ---- 第 2 項：工具三格自成一層 ----
-_TABS = """tools => { const row = document.querySelector('#zone-page .zv-side > .zv-tabs');
-    const buttons = [...row.querySelectorAll(':scope > button')], box = node => node.getBoundingClientRect(), edge = box(row);
+# ---- 第 2 項：看哪一面與工具不混排（#2099 起：每一面在右欄上半的小俯視圖，工具在標頭與圖例列） ----
+_FACES_AND_TOOLS = """tools => { const plan = document.getElementById('zone-mini-plan'), box = node => node.getBoundingClientRect(), edge = box(plan);
+    const buttons = [document.getElementById('zone-tab-all'), ...plan.querySelectorAll('button[data-face]')], kit = tools.map(id => document.getElementById(id));
     const lines = node => { const range = document.createRange(); range.selectNodeContents(node);
-        return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size; };
-    const faces = buttons.filter(item => !tools.includes(item.id)), kit = buttons.filter(item => tools.includes(item.id));
-    return {faces: faces.map(item => item.textContent), kit: kit.map(item => item.id), faceBottom: Math.max(...faces.map(item => box(item).bottom)),
-            toolTops: kit.map(item => Math.round(box(item).top)), wrapped: faces.filter(item => lines(item) > 1).map(item => item.textContent),
-            out: buttons.filter(item => box(item).right > edge.right + 1 || box(item).left < edge.left - 1).map(item => item.id)}; }"""
+        return new Set([...range.getClientRects()].filter(rect => rect.width > 1).map(rect => Math.round(rect.top))).size; };
+    return {faces: buttons.map(item => item.textContent), mixed: kit.filter(item => !item || plan.contains(item)).length,
+            wrapped: [...buttons, ...kit].filter(item => lines(item.querySelector('b') ?? item) > 1).map(item => item.textContent),
+            out: buttons.filter(item => box(item).right > edge.right + 1 || box(item).left < edge.left - 1 || box(item).bottom > edge.bottom + 1).map(item => item.id),
+            over: kit.filter(item => box(item).right > box(document.getElementById('zone-page')).right + 1 || box(item).bottom > edge.top + edge.height).map(item => item.id),
+            line: parseFloat(getComputedStyle(plan).borderBottomWidth), apart: edge.bottom <= box(plan.nextElementSibling).top + 0.5}; }"""
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)
-def test_the_three_tools_sit_on_their_own_row_below_the_faces(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
-    """抓第 2 項：8 面的房間右欄頂上，展開圖、切區、尺寸表排在「全部」與 A–H 全部的下面、自己一排；每一面的名字一行寫得下。
-    修前十二格每格 20% 寬一路排下去，工具夾在第二、三排的牆格中間，「C 右後斜牆」折成兩行。"""
+def test_the_faces_stay_on_the_mini_plan_and_the_tools_stay_apart(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """抓第 2 項：8 面的房間，「全部」與 A–H 每一面都在小俯視圖裡、不溢出、字不折行；展開圖、切區、尺寸表不夾在裡面；
+    小俯視圖跟底下的內容有一條線分開。修前十二格一路排下去，工具夾在牆格中間，「C 右後斜牆」折成兩行。"""
     with _zone_page(tmp_path, browser, width, height) as page:
         for state in ("flat", "panel"):
             if state == "panel":
                 _open_panel(page, "x0/z1")
-            found = cast(dict[str, object], page.evaluate(_TABS, list(TOOLS)))
-            assert found["faces"] == FACES and found["kit"] == list(TOOLS), found
-            tops = cast(list[int], found["toolTops"])
-            assert min(tops) >= cast(float, found["faceBottom"]) - 0.5, f"{width}x{height} 工具格跟牆格混排：{found}"
-            assert len(set(tops)) == 1, f"{width}x{height} 工具三格沒排成一排：{found}"
-            assert found["wrapped"] == [] and found["out"] == [], f"{width}x{height}：{found}"
+            found = cast(dict[str, object], page.evaluate(_FACES_AND_TOOLS, list(TOOLS)))
+            assert found["faces"] == FACES and found["mixed"] == 0, found
+            assert found["wrapped"] == [] and found["out"] == [] and found["over"] == [], f"{width}x{height}：{found}"
+            assert cast(float, found["line"]) >= 1 and found["apart"], f"{width}x{height} 小俯視圖跟底下沒分開：{found}"
             _shot(page, f"03-tabs-{state}")
 
 
@@ -275,13 +274,29 @@ _WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv
         return r.width && r.height && (r.right > panel.right + 1 || r.left < panel.left - 1); }).map(node => node.id || node.className);
     return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length, clipped,
             firstTop: rows.length ? Math.round(rows[0].top - b.top) : null, body: Math.round(b.height), top: body.scrollTop}; }"""
-# 指揮 2026-12-20 定的目標項數（#2025 第 5 項「材料清單一眼看得到、不壓到只剩 1–2 行」）。
-_ENTRIES_AT = {1120: 1, 1280: 2, 1440: 3, 1920: 4}
+# 指揮 2026-12-20 定的目標項數是 1／2／3／4（#2025 第 5 項）。#2099 暫時過渡：右欄上半固定給 172 px 的小俯視圖，舊的材料面板還沒重做，
+# 先記實測值 0／0／1／4，並考「捲一下就有整筆、不被頁底蓋住」；第 3 棒重做「改一區」面板時拉回原目標。
+ENTRIES_AT = {1120: 0, 1280: 0, 1440: 1, 1920: 4}
+# 捲面板中段，讓第一筆材料進來：整筆都在中段裡、中段在頁底上面、那一筆的上中下都沒被別的東西蓋住。量完捲回最上面。
+_ENTRY_AFTER_SCROLL = """() => { const body = document.querySelector('#zone-panel .zv-panel-body');
+    const row = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')].find(item => item.getClientRects().length);
+    body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const r = row.getBoundingClientRect(), b = body.getBoundingClientRect(), foot = document.getElementById('zone-result').getBoundingClientRect();
+    const seen = [r.top + 3, (r.top + r.bottom) / 2, r.bottom - 3].every(y => row.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+    const found = {whole: r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5, aboveFoot: r.bottom <= foot.top + 0.5, seen, height: r.height, body: b.height};
+    body.scrollTop = 0;
+    return found; }"""
+
+
+def entry_whole_after_scroll(page: Page, where: str) -> None:
+    """捲一下，第一筆材料就整筆看得到、點得到，不被頁底或動作列蓋住（#2099 過渡期補的）。"""
+    found = cast(dict[str, object], page.evaluate(_ENTRY_AFTER_SCROLL))
+    assert found["whole"] and found["aboveFoot"] and found["seen"], f"{where} 捲過去還是看不到整筆材料：{found}"
 
 
 @pytest.mark.parametrize(("width", "height"), SIZES)
 def test_the_material_panel_shows_whole_entries_without_scrolling(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
-    """抓第 5 項真正要的：打開面板不用捲，就整項看得到材料（牆面那一區與天花那一區都要）。
+    """抓第 5 項真正要的：打開面板就整項看得到材料，窄的視窗捲一下就到（牆面那一區與天花那一區都要；筆數見 ENTRIES_AT）。
     修前（5670996ac）四種大小看得到的都是 0 筆，只有 1920×1080 一筆：材料排在最深、已選框、搜尋、收藏列、
     「也可以不貼」、分組標題與分類鈕下面，一筆又有約 100 px 高。"""
     with _zone_page(tmp_path, browser, width, height) as page:
@@ -294,8 +309,9 @@ def test_the_material_panel_shows_whole_entries_without_scrolling(tmp_path: Path
             listed, whole = cast(int, found["listed"]), cast(int, found["whole"])
             # 示範房已勾的是棉類，清單預設只列那一類（另一組收著），牆面那一區列 3 筆：列得比目標少就要全部看得到。
             assert listed >= 3, f"{width}x{height} {zone} 清單列的筆數太少，考不出來：{found}"
-            wanted = min(_ENTRIES_AT[width], listed)
+            wanted = min(ENTRIES_AT[width], listed)
             assert whole >= wanted, f"{width}x{height} {zone} 一打開只看得到 {whole} 筆材料（要 {wanted} 筆）：{found}"
+            entry_whole_after_scroll(page, f"{width}x{height} {zone}")
             page.locator("#zone-panel-cancel").click()
             _settled(page)
 

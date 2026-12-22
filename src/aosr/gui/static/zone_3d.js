@@ -1,10 +1,11 @@
 // 03 貼什麼的主畫面（#1342 定稿）：可以轉的 3D 房間，每一面照切好的區畫成一塊塊，點一塊＝選它（跟攤平的那張圖同一套選法）。
-// 靠近看的人的兩面牆與天花預設不畫（擋住裡面、也點不到）；上面兩顆鈕打開。最佳化材料白、指定材料灰、沒圈的只有框。
+// 靠近看的人的兩面牆與天花預設不畫（擋住裡面、也點不到）；圖例列右邊兩顆鈕打開。每一面一樣亮（#2099 拿掉遠牆調暗），
+// 最佳化材料淺灰實心、指定斜線、初始材質細虛線、門窗雙框，跟展開圖同一套。
 // 只畫、不改值：選區、面板、套用都在 zone_overview.js；這裡拿它給的面與區（faces）、選了哪些（selected）、點了怎麼辦（toggle）。
 // 座標同方案：x、y 在地上，z 往上；牆面上的區用方案的 u、v（x 牆：u＝y；y 牆：u＝x；地板天花：u＝x、v＝y）。
 (() => {
 const NS = "http://www.w3.org/2000/svg";
-const WIDTH = 898, HEIGHT = 560;
+let WIDTH = 898, HEIGHT = 560;  // 畫布大小：每次重畫照 zone_overview.js 給的畫布（data.size），這裡是沒給時的
 const state = {yaw: -2.35, pitch: 0.55, ceiling: false, near: false, plan: false};
 let drag = null, moved = false, lastShown = null;
 function roomOutline(room, plan) {
@@ -214,6 +215,14 @@ function insetPoints(points, inset) {
     return [cx + (x - cx) * k, cy + (y - cy) * k];
   });
 }
+// 選到的區：白粗框（這一區的邊）裡面再一圈深線，最左上那個角缺一塊（跟展開圖同一個樣子）。
+function chosenMarks(points) {
+  const at = points.reduce((best, [x, y], index) => x + y < points[best][0] + points[best][1] ? index : best, 0), corner = points[at];
+  const along = other => { const dx = other[0] - corner[0], dy = other[1] - corner[1], k = Math.min(12, Math.hypot(dx, dy) / 2) / (Math.hypot(dx, dy) || 1); return [corner[0] + dx * k, corner[1] + dy * k]; };
+  const words = list => list.map(pt => pt.map(n => n.toFixed(1)).join(",")).join(" ");
+  return [svg("polygon", {class: "zv3-ring-in", points: words(insetPoints(points, 4))}),
+    svg("polygon", {class: "zv3-notch", points: words([corner, along(points[(at + 1) % points.length]), along(points[(at + points.length - 1) % points.length])])})];
+}
 // 鎖頭（自己畫的向量，不用字型圖示）：深色底，黃色的鎖。
 function lockIcon(x, y) {
   const g = svg("g", {class: "zv3-lock", transform: `translate(${(x - 6).toFixed(1)},${(y - 7).toFixed(1)})`});
@@ -225,6 +234,13 @@ function lockIcon(x, y) {
 function bbox(points) {
   const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+// 這一點在不在多邊形裡（射線法）。
+function inside([x, y], ring) {
+  let odd = false;
+  ring.forEach(([ax, ay], i) => { const [bx, by] = ring[(i + 1) % ring.length];
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd; });
+  return odd;
 }
 function draw(target, data) {
   const {faces, room, selected, toggle, words, markers} = data;
@@ -263,13 +279,12 @@ function draw(target, data) {
   const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall) && drawable(wall));
   const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
-  // 遠的那一半牆（中心離看的人比較遠）調暗，滑過、鍵盤移到那一面才亮；地板不算。滑過一面時右欄那一面那一列跟著亮（#2010）。
-  const standing = walls.filter(wall => wall !== "floor").sort((a, b) => centre(b) - centre(a));
-  const far = new Set(standing.slice(0, Math.floor(standing.length / 2)));
+  // 滑過一面時右欄那一面那一列跟著亮（#2010）。
   const chosenWalls = new Set(selected.map(id => id.split("/")[0]));
-  const labels = [];
+  // 牆名先佔位，區名讓開它。沒叫出靠近的牆、天花時沒有誰會擋住誰，字一律疊在所有的面上面，不被隔壁那一面的邊切掉一半。
+  const light = [], labels = [], names = [], open = !state.near && !state.ceiling;
   for (const wall of walls) {
-    const face = svg("g", {class: `zv3-face${far.has(wall) ? " zv3-far" : ""}`, "data-wall": wall, ...(far.has(wall) ? {"data-far": "true"} : {})});
+    const face = svg("g", {class: "zv3-face", "data-wall": wall});
     const linkRow = on => document.getElementById(`zone-face-row-${wall}`)?.classList.toggle("zv-hot", on);
     face.addEventListener("pointerenter", () => linkRow(true));
     face.addEventListener("pointerleave", () => linkRow(false));
@@ -281,6 +296,7 @@ function draw(target, data) {
       const projected = poly.map(at), points = projected.map(pt => pt.map(n => n.toFixed(1)).join(","));
       const chosen = selected.includes(item.id);
       const dimmed = Boolean(data.dim?.(item));
+      if (item.shown === "search" && !dimmed) light.push(projected);
       const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}${item.opening ? " zv3-opening" : ""}${dimmed ? " zv3-dim" : ""}`,
         "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
         "aria-label": words(item)});
@@ -294,28 +310,46 @@ function draw(target, data) {
         const inner = insetPoints(projected, 4).map(pt => pt.map(n => n.toFixed(1)).join(",")).join(" ");
         face.append(svg("polygon", {points: inner, class: `zv3-open-inner${item.locked ? " locked" : ""}`, "data-zone": item.key}));
       }
+      if (chosen) face.append(...chosenMarks(projected));
       const [x, y] = projected.reduce(([sx, sy], [px, py]) => [sx + px / projected.length, sy + py / projected.length], [0, 0]);
       const locked = Boolean(item.opening && item.locked);
-      labels.push({face, x, y, text: item.label.name, key: item.key, wall, locked, dimmed, extra: locked ? 18 : 0,
+      labels.push({face, x, y, text: item.label.name, key: item.key, wall, locked, shown: item.shown, dimmed, extra: locked ? 18 : 0,
         priority: chosen ? 0 : chosenWalls.has(wall) ? 1 : 2, box: bbox(projected)});
     }
     const side = Boolean(zoneFaces()[wall]?.edge);
     const labelPoint = facePoint(wall, room, side ? 1 : wall === "floor" ? 0.12 : 0.88);
     const [x, y] = at(labelPoint);
-    const heading = svg("text", {x, y: side ? y - 7 : y, class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(wall));
-    heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(wall)));
-    face.append(heading);
+    const layer = open ? svg("g", {class: "zv3-words", "data-wall": wall}) : face, top = side ? y - 7 : y;
+    names.push({face: layer, x, y: top - 5, text: `${zoneFaceLetter(wall)} ${zoneFaceNaturalName(wall)}`, heading: wall, priority: -1, box: [x - 30, top - 14, x + 30, top + 4]});
+    for (const label of labels) if (label.wall === wall) label.face = layer;
     target.append(face);
   }
-  for (const label of placeLabels(labels)) {
-    const {x, y, moved: away} = label.at;
-    if (away) label.face.append(svg("line", {class: "zv3-leader", x1: label.x.toFixed(1), y1: label.y.toFixed(1), x2: x.toFixed(1), y2: y.toFixed(1)}));
-    const text = svg("text", {x: x.toFixed(1), y: y.toFixed(1), class: `zv3-block${label.dimmed ? " zv3-dim" : ""}`, "text-anchor": "middle",
-      "dominant-baseline": "central", "data-zone": label.key, "data-priority": String(label.priority), ...(away ? {"data-moved": "true"} : {})}, label.text);
-    label.face.append(text);
-    if (label.locked) label.face.append(lockIcon(x + labelWidth(label.text) / 2 + 8, y));
-  }
+  target.append(...(open ? names.map(({face}) => face) : []));
+  // 喇叭、主位的字整個落在淺色的區上就用深色字，不然白字糊在淺底上。
+  const markClass = (left, right, y) => `zv3-mark-word${light.some(ring => inside([left, y], ring) && inside([right, y], ring)) ? " on-fill" : ""}`;
+  // marks：喇叭、主位的字（位置照真的，不挪），先佔位讓牆名、區名避開。
+  const settle = (marks = []) => {
+    for (const label of placeLabels([...marks.map(([x, y, text]) => ({x, y, text, mark: true, priority: -2, box: [x, y, x, y]})), ...names, ...labels])) {
+      if (label.mark) continue;
+      const {x, y, moved: away} = label.at;
+      if (label.heading) {
+        const heading = svg("text", {x: x.toFixed(1), y: (y + 5).toFixed(1), class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(label.heading));
+        heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(label.heading)));
+        // 牆名跨到淺色的區上：先墊一塊底色，小字才不糊。
+        const half = (15 + 10 * zoneFaceNaturalName(label.heading).length) / 2 + 3, spots = [-half, -half / 2, 0, half / 2, half].flatMap(dx => [[x + dx, y - 8], [x + dx, y + 8]]);
+        if (light.some(ring => spots.some(spot => inside(spot, ring)))) label.face.append(svg("rect", {class: "zv3-plate", x: (x - half).toFixed(1), y: (y - 9).toFixed(1), width: 2 * half, height: 18}));
+        label.face.append(heading);
+        continue;
+      }
+      if (away) label.face.append(svg("line", {class: "zv3-leader", x1: label.x.toFixed(1), y1: label.y.toFixed(1), x2: x.toFixed(1), y2: y.toFixed(1)}));
+      const text = svg("text", {x: x.toFixed(1), y: y.toFixed(1), class: `zv3-block${label.dimmed ? " zv3-dim" : ""}${label.shown === "search" && !away && label.box[2] - label.box[0] > labelWidth(label.text) ? " on-fill" : ""}`, "text-anchor": "middle",
+        "dominant-baseline": "central", "data-zone": label.key, "data-priority": String(label.priority), ...(away ? {"data-moved": "true"} : {})}, label.text);
+      label.face.append(text);
+      if (label.locked) label.face.append(lockIcon(x + labelWidth(label.text) / 2 + 8, y));
+    }
+  };
   if (state.plan) {
+    settle();
     planHeadings(target, at, room);
     for (const {point, label} of markers) {
       const [x, y] = at(point);
@@ -326,7 +360,7 @@ function draw(target, data) {
   // 喇叭與主位照 01 的 3D 畫成箱子、腳架與椅子（room3d.js 的 room3dParts）；那一支沒載到就退回點。
   const parts = window.room3dParts, scene = data.scene;
   if (parts && scene) {
-    const lines = [];
+    const lines = [], marks = [];
     const seat = scene.receiver_set?.points?.find(point => point.role === "primary")?.position_m;
     const placed = Object.entries(scene.speakers ?? {}).filter(([, item]) => [item?.x, item?.y, item?.z].every(Number.isFinite));
     for (const [id, item] of placed) {
@@ -334,7 +368,9 @@ function draw(target, data) {
       lines.push(...parts.speakerLines(where, seat ?? [room.Lx / 2, room.Ly / 2, item.z], scene.speaker_setup));
       const role = scene.channel_group?.channels?.find(channel => channel.speaker_id === id)?.role;
       const [x, y] = at([item.x, item.y, parts.cabinetTop(where, scene.speaker_setup) + 0.3]);
-      target.append(svg("text", {x, y, class: "zv3-mark-word", "text-anchor": "middle"}, role === "left" ? "左" : role === "right" ? "右" : id));
+      const word = role === "left" ? "左" : role === "right" ? "右" : id;
+      marks.push([x, y - 5, word]);
+      target.append(svg("text", {x, y, class: markClass(x - 7, x + 7, y - 5), "text-anchor": "middle"}, word));
     }
     if (seat) {
       const from = placed.length ? [placed.reduce((sum, [, item]) => sum + item.x, 0) / placed.length, placed.reduce((sum, [, item]) => sum + item.y, 0) / placed.length] : [0, room.Ly / 2];
@@ -342,36 +378,37 @@ function draw(target, data) {
       const head = parts.headParts(seat, from);
       lines.push(...head.shoulders);
       const [x, y] = at(seat), [rx, ry] = at(head.rim), radius = Math.max(4, Math.hypot(rx - x, ry - y));
+      marks.push([x + radius + 19, y - radius - 5, "主位"]);
       target.append(svg("circle", {cx: x, cy: y, r: radius.toFixed(1), class: "zv3-figure-head"}),
         ...head.ears.map(ear => { const [ux, uy] = at(ear); return svg("circle", {cx: ux, cy: uy, r: 2, class: "zv3-figure-ear"}); }),
-        svg("text", {x: x + radius + 6, y: y - radius, class: "zv3-mark-word"}, "主位"));
+        svg("text", {x: x + radius + 6, y: y - radius, class: markClass(x + radius + 6, x + radius + 32, y - radius - 5)}, "主位"));
     }
+    settle(marks);
     const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});
-    target.insertBefore(figure, target.querySelector(".zv3-mark-word") ?? null);
+    target.insertBefore(figure, target.querySelector(".zv3-words, .zv3-mark-word") ?? null);  // 線條墊在字下面，椅腳不畫過區名
     return;
   }
+  settle();
   for (const {point, label} of markers) {
     const [x, y] = at(point);
     target.append(svg("circle", {cx: x, cy: y, r: 4, class: "zv3-mark"}), svg("text", {x: x + 7, y: y - 6, class: "zv3-mark-word"}, label));
   }
 }
-// 整塊（工具列＋圖）：zone_overview.js 每次重畫整頁都叫一次；轉的角度、兩顆鈕的狀態留在這裡，重畫照舊。
+// 圖例列右邊那幾顆（zone_overview.js 擺）：從上往下看、顯示天花、顯示靠近的牆。
+function tools(rerender) {
+  const flip = (words, key, id) => button(words, state[key], () => { state[key] = !state[key]; rerender(); document.getElementById(id)?.focus({preventScroll: true}); }, id);
+  const near = flip("靠近的牆", "near", "zone-3d-near"); near.title = "顯示靠近的兩面牆";
+  return [flip("平面", "plan", "zone-3d-plan"), ...(state.plan ? [] : [flip("顯示天花", "ceiling", "zone-3d-ceiling"), near])];
+}
+// 那張圖：zone_overview.js 每次重畫整頁都叫一次；轉的角度、那幾顆鈕的狀態留在這裡，重畫照舊。
 function view(data) {
   const box = document.createElement("div");
   box.className = "zv-3d"; box.id = "zone-3d-view";
-  const bar = document.createElement("div");
-  bar.className = "zv-3d-bar";
+  if (data.size) { WIDTH = data.size.W; HEIGHT = data.size.H; }
   const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group",
     "aria-label": state.plan ? "房間平面圖" : "3D 房間：點一塊選它"});
   const redraw = () => draw(picture, data);
   lastShown = {picture, redraw};
-  // 兩顆像勾選框（設計稿 IA03）；沒顯示的面點不到、拖曳可以轉，收在滑過去的小字。展開圖在右欄頂上那一排方格。
-  bar.append(
-    button("3D", !state.plan, () => { state.plan = false; data.rerender(); }, "zone-3d-perspective"),
-    button("平面", state.plan, () => { state.plan = true; data.rerender(); }, "zone-3d-plan"),
-    button("側面", null, data.side, "zone-3d-side"));
-  if (!state.plan) bar.append(button("顯示天花", state.ceiling, () => { state.ceiling = !state.ceiling; data.rerender(); }, "zone-3d-ceiling"),
-    button("顯示靠近的兩面牆", state.near, () => { state.near = !state.near; data.rerender(); }, "zone-3d-near"));
   picture.append(svg("title", {}, "拖曳可以轉；沒顯示的面點不到"));
   picture.addEventListener("pointerdown", event => {
     if (event.button !== 0 || state.plan) return;
@@ -395,7 +432,7 @@ function view(data) {
   picture.addEventListener("pointerup", stop);
   picture.addEventListener("pointercancel", stop);
   redraw();
-  box.append(bar, picture);
+  box.append(picture);
   return box;
 }
 // 攤平看或 3D：記在這一台瀏覽器（只是看法的偏好，存不了就每次都是 3D）。
@@ -410,5 +447,5 @@ document.addEventListener("plan-drawn", event => {
 });
 // 考卷用：轉到指定角度（弧度）再畫一次，量區名與鎖頭的位置（#2010）。
 function turn(yaw, pitch) { state.yaw = yaw; state.pitch = pitch; lastShown?.redraw(); }
-window.zone3d = {view, flatChosen, chooseFlat, placeLabels, turn};
+window.zone3d = {view, tools, flatChosen, chooseFlat, placeLabels, turn};
 })();

@@ -13,6 +13,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import reveal, set_room
 from tests.engine.test_gui_browser import browser as browser
+from tests.engine.test_gui_zone_cut_link_browser import _BAR_BOXES, BARS
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag
 from tests.engine.test_gui_zone_mirror_draw_browser import (
     BLOCK, END, FRONT, H, OTHER, START, W, _drawn, _matches_mirror, _room,
@@ -431,7 +432,8 @@ def test_side_wall_offers_one_centring_action(tmp_path: Path, browser: Browser) 
 
 @pytest.mark.parametrize("height", [700, 900])
 def test_toolbar_with_repair_banner(tmp_path: Path, browser: Browser, height: int) -> None:
-    """#1900 一般捲軸佔寬時，尺寸表的修正提示不能推動右欄工具列。"""
+    """#1900 一般捲軸佔寬時，尺寸表的修正提示不能推動右欄工具列；修正提示還在時換到 03 主頁各面（#2099：標頭、圖例列、小俯視圖），
+    那三塊一樣不動，回到尺寸表工具列也在原處。"""
     with (
         browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"]) as chromium,
         _room(tmp_path, chromium) as page,
@@ -449,8 +451,15 @@ def test_toolbar_with_repair_banner(tmp_path: Path, browser: Browser, height: in
         assert page.evaluate("document.documentElement.scrollHeight > innerHeight")
         assert page.evaluate("innerWidth > document.documentElement.clientWidth")
         assert tabs.bounding_box() == before
+        bars = page.locator(BARS)
+        frame: object = None
         for name in ("全部", "A 前牆", "展開圖", "切區", "E 地板"):
-            button = tabs.get_by_role("button", name=name, exact=True)
+            button = bars.get_by_role("button", name=name, exact=True)
             button.click()
             expect(button).to_have_attribute("aria-pressed", "true")
-            assert tabs.bounding_box() == before, name
+            now = page.evaluate(_BAR_BOXES)
+            frame = frame or now
+            assert now == frame, name
+        bars.get_by_role("button", name="尺寸表", exact=True).click()
+        expect(tabs.get_by_role("button", name="尺寸表")).to_have_attribute("aria-pressed", "true")
+        assert tabs.bounding_box() == before

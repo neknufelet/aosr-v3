@@ -1,48 +1,28 @@
-/* 「這間房貼什麼」（#1176 第 C 支，zone_overview.js）：版面、三種狀態色、字級照第五版樣稿。全部圈在 #zone-page 裡，
-   不動方案輸入頁原本的樣式（那一頁的 svg、button、table、label 的通用樣式在這裡一條一條蓋回來）。
-   樣稿是固定一屏；真的頁面右欄會比樣稿長（另外指定的區多），所以整頁可以捲，結果列黏在視窗底。 */
-/* #1360 換深底：三種做法照外框色票——最佳化材料＝橘（--acc）、指定材料＝青綠（--fix）、初始材質＝灰；
-   圖上的區用淡底＋同色框、字用 --ink，標記與圖例用實色。--ink、--soft、--line 直接用 app.css 的。 */
-#zone-page{--paper:var(--bg);--card:var(--panel);
+/* 03「這間房貼什麼」（zone_overview.js）。骨架固定（#2099，zone_frame.js）：標頭 56、圖例列 36、右欄 380（上半小俯視圖 172）、
+   頁底 76，整頁剛好一屏、不捲；會變長的只在畫布、右欄下半或頁底往上展開的那一塊裡自己捲。全部圈在 #zone-page 裡，
+   不動方案輸入頁原本的樣式。深灰施工圖配色：底、欄、內凹、控制件用 app.css 的 --bg、--panel、--sunk、--ctl；橘色只給頁底那一顆。 */
+#zone-page{--paper:var(--bg);--card:var(--panel);--err:#e88f86;--err-on-light:#9c2f26;  /* 紅字只給沒算成、放不下；落在白底選取列上用深的那個 */
   --search:var(--opt);--search-soft:var(--opt-t);--fixed:var(--fix);   /* 淡底、灰、遮罩在 home.css 的 body.app 那一格 */
-  width:clamp(1280px,100%,1440px);min-height:100vh;margin:0 auto;background:var(--paper);color:var(--ink);font-size:15px;line-height:1.55;
+  position:relative;width:100%;min-width:0;margin:0;background:var(--paper);color:var(--ink);font-size:15px;line-height:1.55;
   font-family:var(--sans)}
 #zone-page *{box-sizing:border-box}
 body.zone-page-open{background:var(--sunk)}
-#zone-page .zv-head{height:58px;padding:0 24px;display:flex;align-items:baseline;gap:18px;border-bottom:1px solid var(--line);background:var(--card)}
-#zone-page .zv-head h1{font-size:23px;font-weight:600;margin:0;line-height:58px;letter-spacing:.02em}
-#zone-page .zv-head p{margin:0;color:var(--soft);font-size:14px}
-#zone-page .zv-head .zv-link{margin-left:auto;font-size:14px}
-#zone-page .zv-main{display:grid;grid-template-columns:898px 1fr;gap:22px;padding:12px 24px 0 24px;min-height:814px}
-#zone-page .zv-mapwrap{position:relative;width:898px}
 
 /* 四面牆、地板、天花 */
-#zone-page svg.zv-map{display:block;width:898px;height:auto;background:none;border:0}
 #zone-page .zv-map text{font-family:inherit}
 #zone-page .zv-map{fill:var(--ink)}
-#zone-page .zv-zone .zv-fill{stroke:var(--still-mark);stroke-width:1.2}
-#zone-page .zv-zone.search .zv-fill{fill:var(--search-fill);stroke:var(--search)}
-#zone-page .zv-zone.fixed .zv-fill{fill:var(--fixed-fill);stroke:var(--fixed)}
-#zone-page .zv-zone.still .zv-fill,#zone-page .zv-zone.opening .zv-fill{fill:var(--still)}
-#zone-page .zv-zone.unknown .zv-fill{fill:var(--faint)}
-#zone-page .zv-sw.unknown,#zone-page .zv-bar.unknown{background:var(--line-strong)}
+#zone-page .zv-zone .zv-fill{stroke:var(--faint);stroke-width:.9}
+#zone-page .zv-zone.unknown .zv-fill{fill:none;stroke:var(--faint);stroke-dasharray:1 3}
 #zone-page .zv-zone.tile.still .zv-fill{stroke:none}
-#zone-page .zv-hatch{fill:url(#zv-hatch);stroke:none}
-#zone-page .zv-tagbg{fill:var(--panel);opacity:.94}
-#zone-page .zv-outline{fill:none;stroke:var(--ink);stroke-width:1.6}
-#zone-page .zv-floorline{stroke:var(--ink);stroke-width:4}
+#zone-page .zv-outline{fill:none;stroke:var(--ink);stroke-width:1.5}
+#zone-page .zv-floorline{stroke:var(--ink);stroke-width:3}
 #zone-page .zv-rug{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:5 4}
 #zone-page .zv-edge-open{stroke:var(--ink);stroke-width:5;stroke-dasharray:2 2}
-#zone-page .zv-badge ellipse{fill:var(--panel);stroke:var(--ink);stroke-width:1.3}
-#zone-page .zv-badge text{font-size:12px;text-anchor:middle;font-weight:600;fill:var(--ink)}
+#zone-page .zv-badge ellipse{fill:none;stroke:none}   /* 區名直接寫在區裡，不加圈；這個橢圓只留著給排版量大小 */
+#zone-page .zv-badge text{font-size:13px;text-anchor:middle;font-weight:500;fill:var(--ink)}
 #zone-page .zv-badge.small text{font-size:10.5px}
 #zone-page .zv-map .zv-fixed-label{fill:var(--ink);text-anchor:middle;font-weight:600}
 #zone-page .zv-map .zv-fixed-sub{fill:var(--ink);text-anchor:middle}
-#zone-page .zv-open-label{font-size:16px;text-anchor:middle;font-weight:600;fill:var(--ink)}
-#zone-page .zv-face-name{font-size:16px;font-weight:600;fill:var(--ink)}
-#zone-page .zv-face-name.big{font-size:19px}
-#zone-page .zv-mini{fill:var(--panel);stroke:var(--soft);stroke-width:1}
-#zone-page .zv-mini-side{stroke:var(--ink);stroke-width:4;stroke-linecap:square}
 #zone-page .zv-map .zv-quiet{font-size:12.5px;font-weight:400;fill:var(--soft)}
 #zone-page .zv-map .zv-tiny{font-size:11px;fill:var(--soft)}
 #zone-page .zv-map .zv-edge-name{font-size:11px;fill:var(--ink);font-weight:600}
@@ -51,26 +31,12 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-seat{fill:var(--panel);stroke:var(--ink);stroke-width:1.4}
 #zone-page .zv-seat-dot{fill:var(--ink)}
 #zone-page .zv-map .zv-mark-label{font-size:11.5px;fill:var(--soft)}
-#zone-page .zv-under{position:absolute;left:0;display:flex;flex-direction:column;gap:10px}
-#zone-page .zv-legend{font-size:14px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
-#zone-page .zv-legend span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
-#zone-page .zv-sw{display:inline-block;flex:none;width:22px;height:15px;border:1px solid var(--ink)}
-#zone-page .zv-sw.search{background:var(--search)}
-#zone-page .zv-sw.fixed{background:var(--fixed)}
-#zone-page .zv-sw.still{background:var(--still)}
-/* 圖例跟圖上畫的同一個樣子：淡底＋同色框（結果列、規則條那幾個小方塊照舊用實色當記號）。 */
-#zone-page .zv-legend .zv-sw.search{background:var(--search-fill);border-color:var(--search)}
-#zone-page .zv-legend .zv-sw.fixed{background:var(--fixed-fill);border-color:var(--fixed)}
-#zone-page .zv-legend .zv-sw.still{border-color:var(--still-mark)}
-#zone-page .zv-sw.hatch{background:repeating-linear-gradient(45deg,var(--still-mark) 0 1.6px,var(--still) 1.6px 5px)}
 
 /* 點圖選區：每一區都點得到（蓋在上面的記號與字不擋）；選到的加一圈白框 */
 #zone-page .zv-zone{cursor:pointer}
 #zone-page .zv-face > :not(.zv-zone),#zone-page .zv-zone > :not(.zv-fill){pointer-events:none}
-#zone-page .zv-ring{fill:none;stroke:var(--ink);stroke-width:6;filter:drop-shadow(0 0 4px var(--mask))}
 
 /* 右欄：提示、規則、清單卡 */
-#zone-page .zv-side{display:flex;flex-direction:column;gap:12px;padding-bottom:14px;min-width:0}
 #zone-page .zv-slot{border:1.5px dashed var(--soft);border-radius:0;padding:11px 16px;font-size:14.5px;line-height:1.6}
 #zone-page .zv-slot b{font-weight:600}
 #zone-page .zv-rules{background:var(--card);border:1px solid var(--line);border-radius:0;padding:4px 18px 4px}
@@ -128,15 +94,6 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-more td{border:0;padding:1px 8px 1px 0}
 #zone-page .zv-problem{margin:0;padding:0 18px;color:var(--bad);font-size:13.5px}
 
-/* 最底下：結果列 */
-#zone-page .zv-foot{position:sticky;bottom:10px;min-height:76px;margin:4px 24px 24px;padding:8px 22px;background:var(--sunk);color:var(--ink);border:1px solid var(--line-strong);border-radius:0;
-  display:flex;align-items:center;gap:24px;font-size:16px}
-#zone-page .zv-foot b{font-weight:600;font-size:19px}
-#zone-page .zv-foot .zv-sep{flex:none;width:1px;height:30px;background:var(--line-strong)}
-#zone-page .zv-foot .zv-sw{width:13px;height:13px;margin-right:8px;vertical-align:-1px;border:1.5px solid var(--soft)}
-#zone-page button.zv-go{margin-left:auto;flex:none;background:var(--search);color:var(--sunk);border:0;border-radius:0;font:inherit;font-size:18px;
-  font-weight:600;padding:10px 26px;cursor:pointer}
-#zone-page button.zv-go:disabled{opacity:1;background:var(--line);color:var(--soft);cursor:default}
 
 /* 選了區之後的面板：固定在右欄最上面，不蓋圖；面板開著時規則與清單卡收成幾行 */
 #zone-page .zv-edit{background:var(--panel);border:2px solid var(--ink);border-radius:0;padding:11px 14px 12px}
@@ -184,35 +141,13 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-brief .zv-rule b{font-weight:600}
 #zone-page .zv-names{display:flex;gap:14px;font-size:13.5px;margin:2px 0 0 31px;flex-wrap:wrap}
 #zone-page .zv-list .zv-problem{padding:0;margin:7px 0 0;font-weight:600}
-/* 結果列上面那一行：剛才那一步的結果、為什麼不能開始挑材料 */
-#zone-page .zv-notes{margin:0 24px;font-size:14px;min-height:22px}
-#zone-page .zv-notes p{margin:2px 0}
-#zone-page .zv-notes .limit-red{color:var(--bad);font-weight:600}
 /* 另外指定的記號、正在改的號碼、灰掉的原因、程式從哪幾種選 */
 #zone-page .zv-apart{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
 #zone-page .zv-zone.still .zv-apart,#zone-page .zv-zone.search .zv-apart{stroke:var(--ink)}
-#zone-page .zv-sw.apart{background:var(--fixed);border:1px solid var(--ink);outline:1.5px dashed var(--ink);outline-offset:-4px}
 #zone-page .zv-num.zv-now{background:var(--ink);color:var(--sunk);font-weight:700}
 #zone-page .zv-editing{display:block;margin-top:3px;font-weight:600}
-/* 底列每一項自己不折行（括號裡的面積跟前面的字同一行）；放不下就整項換到下一行 */
-#zone-page .zv-foot{flex-wrap:wrap}
-#zone-page .zv-foot .zv-part{white-space:nowrap}
-#zone-page .zv-foot .zv-gobox{margin-left:auto;flex:none;display:flex;flex-direction:column;align-items:center;gap:3px}
-#zone-page .zv-foot .zv-gobox button.zv-go{margin-left:0}
-#zone-page .zv-foot .zv-why{font-size:12.5px;color:var(--soft);white-space:nowrap}
 #zone-page .zv-from{font-size:12.5px;color:var(--soft);margin-top:3px;line-height:1.45}
-/* 標題列「改的還沒存進檔案…」那一句：靠右、在「回房間方案輸入」左邊，一行不折 */
-#zone-page .zv-head:has(.zv-unsaved){display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto auto;
-  align-content:center;align-items:baseline;gap:0 18px}
-#zone-page .zv-head:has(.zv-unsaved) h1{line-height:1.2}
-#zone-page .zv-head .zv-unsaved{grid-column:1 / 3;justify-self:start;padding:0 8px;border-radius:0;
-  background:var(--search-soft);color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
-#zone-page .zv-head .zv-unsaved + .zv-link{grid-column:3;grid-row:1 / 3;align-self:center}
-/* 底列黏在視窗下緣：瀏覽器自己把東西捲進畫面時（跳到某一格、Tab 走到某一格）讓出底列那一段，不讓它停在底列底下 */
-html.zone-page-open{scroll-padding-bottom:112px}
 /* #1199：牆名旁「選整面」（#1262 起跟「切區 ▸」排成一組）、小框標題那一行、整面一行、「目前」小標、取消鈕旁那一句 */
-#zone-page .zv-face-tools{position:absolute;transform:translateX(-100%);display:flex;gap:6px}
-#zone-page .zv-face-tools.zv-after{transform:translateX(calc(24px + 10px))}
 #zone-page button.zv-whole{border:1.5px solid var(--ink);border-radius:0;background:var(--panel);color:var(--ink);
   font:inherit;font-size:12.5px;font-weight:600;line-height:19px;padding:0 7px;white-space:nowrap;cursor:pointer}
 #zone-page .zv-ehead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
@@ -278,7 +213,7 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:0;overflow:hidden}
 #zone-page .zv-seg button.zv-seg-item{all:unset;box-sizing:border-box;min-width:34px;padding:1px 9px;font-size:14px;line-height:20px;text-align:center;cursor:pointer;color:var(--ink);background:var(--card)}
 #zone-page .zv-seg button.zv-seg-item[aria-pressed="true"]{background:var(--ink);color:var(--sunk);font-weight:600}
-#zone-page .zv-seg button.zv-seg-item:focus-visible{outline:2px solid var(--search);outline-offset:-2px}
+#zone-page .zv-seg button.zv-seg-item:focus-visible{outline:2px solid var(--ctl-line);outline-offset:-2px}
 #zone-page .zv-sym-body{padding-top:6px;display:flex;flex-direction:column;gap:3px}
 #zone-page .zv-sym-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
 #zone-page .zv-sym-missed{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
@@ -302,7 +237,6 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page .zv-fig-over{fill:none;stroke:var(--ink);stroke-width:1.4;stroke-dasharray:4 3}
 #zone-page .zv-sym-missed{white-space:normal;align-items:baseline;flex-wrap:wrap}
 #zone-page .zv-sym-sum{font-size:13.5px}
-#zone-page .zv-foot .zv-area{font-size:12.5px}
 
 /* 「鋼板直接貼在棉上」的構造（#1208）：面板曲線界線以下的淡藍底、圖例那一行與「為什麼」（樣式同材料頁那一份）。 */
 #zone-page .zv-ref-band{fill:var(--ref-band)}  /* 參考範圍：跟材料曲線（material-ui.js）同一個藍色淡底，深底上照用 */
@@ -364,19 +298,11 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-page button.zv-pick-option{width:100%;display:block;border:0;border-top:1px solid var(--line-strong);border-radius:0;padding:6px 9px;text-align:left;
   font:inherit;background:var(--panel);color:var(--ink)}
 #zone-page .zv-pick-option:enabled:hover,#zone-page .zv-pick-option:focus-visible{background:var(--sunk)}
-#zone-page .zv-pick-option mark{background:var(--sunk);color:var(--acc);font-weight:700}
+#zone-page .zv-pick-option mark{background:none;color:var(--ink);font-weight:700;text-decoration:underline;text-underline-offset:3px}
 #zone-page .zv-pick-option small,#zone-page .zv-picker-foot{display:block}
 #zone-page .zv-owned{margin-left:6px}
 #zone-page .zv-picker-foot,#zone-page .zv-picker-results > p{margin:0;padding:6px 9px;color:var(--soft)}
 
-/* 視窗高度先留給標題、狀態與結果列，中間兩欄各自捲動。 */
-#zone-page:not([hidden]){height:100dvh;min-height:0;display:flex;flex-direction:column}
-#zone-page .zv-head,#zone-page .zv-foot{flex:none}
-#zone-page .zv-main{flex:1;min-height:0;grid-template-rows:var(--zone-info-height) minmax(0,1fr)}
-#zone-page .zv-mapwrap{overflow:auto}
-#zone-page .zv-side{min-height:0;padding:0}
-#zone-page .zv-notes{min-height:0;max-height:15vh;overflow:auto}
-#zone-page .zv-foot{position:static;min-height:64px;margin:8px 24px 12px}
 #zone-page .zv-edit{height:100%;min-height:0;display:flex;flex-direction:column;padding:0;overflow:hidden;border-width:1.5px}
 #zone-page .zv-panel-head{padding:12px 16px 10px;border-bottom:1px solid var(--line)}
 #zone-page .zv-ehead small{font-size:13px;font-weight:400;color:var(--soft);margin-left:.6em}
@@ -423,21 +349,16 @@ html.zone-page-open{scroll-padding-bottom:112px}
 #zone-builder .zv-drawer-head{display:flex;align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--line-strong)}
 #zone-builder .zv-drawer-head[hidden]{display:none}
 #zone-builder iframe{width:100%;flex:1;min-height:0;border:0}
-#zone-page .zv-main{grid-template-columns:minmax(0,1fr) clamp(350px,31vw,440px)}
-/* #1360 新外框：這一頁是整頁模式（有自己的「回房間方案輸入」），打開時收掉左功能列、只留頂列，
-   898 寬的圖與右欄照原本的寬排得下；整頁高度扣掉頂列，結果列不掉出視窗，切區時的立面圖也扣掉那一條。 */
 body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)}
 body.app.zone-page-open>#zone-page{grid-column:1}
 body.app #zone-page:not([hidden]){height:calc(100dvh - var(--top))}
 body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 /* 借來的立面圖卡在輸入頁是外框的中間欄（.app-center）；搬進這一頁時不要那一欄的留白與底色，照原本貼齊。 */
 #zone-page #elevation-panel .app-center{padding:0;background:none}
-#zone-page .zv-mapwrap{max-width:100%}
 /* 明細滑入就展開，開關要一直留在原來的點擊位置。 */
 #zone-page .zv-row-options > summary{position:absolute;right:3px;top:8px;width:fit-content}
 #zone-page .zv-material .zv-covered-why{grid-column:3/-1;font-size:13px}
 #zone-page .zv-form details.zv-row-options:not([open]){display:contents}
-#zone-page .zv-slab.porous{background:repeating-linear-gradient(35deg,transparent 0 4px,var(--acc) 4px 5px,transparent 5px 9px),var(--acc-t)}
 #zone-page .zv-edit > .zv-build{flex:none;width:calc(100% - 32px);margin:4px 16px 8px}
 
 #zone-page #zone-groups {font-size:14px;color:var(--ink)}
@@ -452,14 +373,10 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page #zone-groups .zv-num {font-size:13px}
 
 /* 分區頁借用輸入頁的立面圖，右欄保留換面和切區工具。 */
-#zone-page :is(.zv-prior,.zv-foot)[inert]{opacity:.55}
 #zone-page #elevation-panel{overflow:auto;min-width:0}
 #zone-page .cutrow{display:block}
 #zone-page #elevation-walls,#zone-page #elevation-list,#zone-page .fact-editor,
 #zone-page #elevation-original-line{display:none}
-#zone-page .zv-cut-title,#zone-page .zv-tabs #zone-tab-cut[aria-pressed=true]{background:#f5c96b;color:#241d11}
-#zone-page .zv-cut-title{padding:3px 10px;font-size:14px;white-space:nowrap}
-#zone-page .zv-facebar #elevation-size{overflow:auto;max-height:100%}
 #zone-page #elevation-symmetry{margin:0;display:grid;column-gap:.6rem;align-items:center}
 #zone-page #elevation-centre-axis{grid-column:2;grid-row:1}
 #zone-page #elevation-axis-words{grid-column:1/-1;grid-row:2}
@@ -541,68 +458,9 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page button.zv-go:disabled{border-color:var(--line)}
 #zone-page .zv-head button.zv-deeper{border:1px dashed var(--line-strong);padding:3px 12px;text-decoration:none;color:var(--ink)}
 
-/* 03 主畫面：可以轉的 3D 房間（zone_3d.js）。最佳化材料白實心、指定材料灰實心、沒圈的只有框；選到的白粗框。 */
-#zone-page .zv-under.zv-under-3d{position:static;margin-top:12px}
-#zone-page .zv-3d-bar{display:flex;align-items:center;gap:10px;margin:0 0 8px}
-#zone-page .zv-3d-bar small{color:var(--soft);font-size:13px}
-#zone-page button.zv-3d-toggle{background:var(--ctl);color:var(--ink);border:1px solid var(--ctl-line);font:inherit;font-size:13.5px;padding:4px 12px;cursor:pointer}
-#zone-page button.zv-3d-toggle[aria-pressed=true]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--ctl) 0 10px,var(--ink) 10px);color:var(--sunk)}
-#zone-page svg.zv3{display:block;width:100%;height:auto;background:var(--sunk);border:1px solid var(--line);touch-action:none;cursor:grab}
-#zone-page .zv3-edges line{stroke:var(--line-strong);stroke-width:1;stroke-dasharray:4 3}
-#zone-page .zv3-zone{stroke:var(--soft);stroke-width:1;fill:rgba(228,229,231,.03);cursor:pointer}
-#zone-page .zv3-zone.search{fill:var(--search-fill);stroke:var(--opt)}
-#zone-page .zv3-zone.fixed{fill:var(--fixed-fill);stroke:var(--fix)}
-#zone-page .zv3-zone.opening{fill:url(#zv3-hatch)}
-#zone-page .zv3-hatch-line{stroke:var(--still-mark);stroke-width:1.4}
-#zone-page .zv3-zone:hover,#zone-page .zv3-zone:focus-visible{stroke:var(--ink);stroke-width:2.5;outline:0}
-#zone-page .zv3-zone.selected{stroke:var(--ink);stroke-width:3.5}
-#zone-page .zv3-name{fill:var(--soft);font-size:13px;pointer-events:none}
-#zone-page .zv3-block{fill:var(--ink);stroke:var(--sunk);stroke-width:3px;paint-order:stroke;font-size:13px;font-weight:700;pointer-events:none}
 #zone-page .zv3-mark{fill:none;stroke:var(--ink);stroke-width:1.5;pointer-events:none}
 #zone-page .zv3-mark-word{fill:var(--ink);font-size:12px;pointer-events:none}
 
-/* ───── #1342 設計稿 IA03（03 貼什麼第一層）：跟 02 同一個框架——左邊大圖、右欄 380、頁底一條。
-   沒有標題列（房間在頂列）；圖例照稿子：最佳化＝白實心、指定＝斜線、初始（沒圈）＝虛線框、門窗＝雙線框。 ───── */
-#zone-page{width:100%;min-width:0}
-#zone-page .zv-head{display:none}
-#zone-page .zv-head:has(.zv-unsaved),#zone-page .zv-head:has(.zv-need),#zone-page .zv-head:has(#zone-page-close){display:flex;height:auto;min-height:40px;padding:8px 24px;align-items:center}
-#zone-page .zv-head h1,#zone-page .zv-head > p:not(.zv-need){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#zone-page .zv-main{grid-template-columns:minmax(0,1fr) 380px;gap:0;padding:0;min-height:0;border-bottom:1px solid var(--line)}
-#zone-page .zv-mapwrap{width:auto;min-width:0;padding:18px 24px 20px}
-#zone-page svg.zv-map{width:100%;max-width:898px}
-#zone-page .zv-side > .zv-tabs{position:sticky;top:0;z-index:4;background:var(--bg);box-shadow:0 -18px var(--bg)}
-#zone-page .zv-side{scroll-padding-top:90px;grid-column:2;grid-row:1/3;border-left:1px solid var(--line);padding:18px 20px 20px;gap:14px}
-#zone-page .zv-mapwrap > .zv-legend{margin:0 0 12px;font-size:13px;color:var(--soft);gap:6px 22px}
-#zone-page .zv-3d-bar{gap:12px;margin:0 0 6px}
-#zone-page button.zv-3d-toggle{background:none;border:1px solid var(--ctl-line);padding:6px 14px 6px 12px;font-size:13px;display:inline-flex;align-items:center;gap:8px}
-#zone-page button.zv-3d-toggle::before{content:"";width:11px;height:11px;border:1.3px solid var(--ink);box-sizing:border-box}
-#zone-page button.zv-3d-toggle[aria-pressed=true]{background:none;color:var(--ink)}
-#zone-page button.zv-3d-toggle[aria-pressed=true]::before{background:var(--ink);box-shadow:inset 0 0 0 2px var(--bg)}
-#zone-page svg.zv3{background:none;border:0}
-#zone-page .zv3-edges line{stroke:#8a8e95;stroke-dasharray:none}
-#zone-page .zv3-zone{fill:none;stroke:var(--still-mark);stroke-dasharray:4 3}
-#zone-page .zv3-zone.search{fill:rgba(228,229,231,.82);stroke:var(--bg);stroke-width:1.6;stroke-dasharray:none}
-#zone-page .zv3-zone.fixed{fill:url(#zv3-hatch);stroke:var(--soft);stroke-dasharray:none}
-#zone-page .zv3-hatch-line{stroke:var(--ink);stroke-width:1.2}
-#zone-page .zv3-zone.opening{fill:none;stroke:var(--ink);stroke-width:4;stroke-dasharray:none}
-#zone-page .zv3-open-inner{fill:none;stroke:var(--bg);stroke-width:1.6;pointer-events:none}
-#zone-page .zv3-zone:hover,#zone-page .zv3-zone:focus-visible{stroke:var(--ink);stroke-width:2.5;stroke-dasharray:none}
-#zone-page .zv3-zone.selected{stroke:#fff;stroke-width:4;stroke-dasharray:none}
-#zone-page .zv3-figure{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
-#zone-page .zv3-figure-head{fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
-#zone-page .zv3-figure-ear{fill:var(--ink);pointer-events:none}
-#zone-page .zv3-name{fill:#8a8e95}
-/* 圖例方塊照圖上畫的 */
-#zone-page .zv-legend .zv-sw{width:30px;height:16px}
-#zone-page .zv-legend .zv-sw.search{background:rgba(228,229,231,.82);border-color:var(--ink)}
-#zone-page .zv-legend .zv-sw.fixed{background:repeating-linear-gradient(-45deg,var(--ink) 0 1.2px,transparent 1.2px 6px);border-color:var(--soft)}
-#zone-page .zv-legend .zv-sw.still{background:none;border:1px dashed var(--still-mark)}
-#zone-page .zv-legend .zv-sw.hatch{background:none;border:4px double var(--ink)}
-/* 攤平那張（第二層）也用同一套 */
-#zone-page .zv-zone.fixed .zv-fill{fill:url(#zv-hatch);stroke:var(--soft)}
-#zone-page .zv-zone.still .zv-fill{fill:none;stroke-dasharray:4 3}
-#zone-page .zv-zone.opening .zv-fill{fill:none}
-#zone-page .zv-zone.opening .zv-hatch{fill:none;stroke:var(--ink);stroke-width:3}
 /* 右欄：左右對稱一列、每一面、虛線的深一層 */
 #zone-page .zv-side .zv-sym{background:none;border:0;padding:0}
 #zone-page .zv-side .zv-sym-head{border-bottom:0;padding-bottom:0;justify-content:space-between}
@@ -611,72 +469,35 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-side .zv-seg button.zv-seg-item{min-width:52px;padding:6px 14px;font-size:14px}
 #zone-page .zv-side .zv-seg button.zv-seg-item[aria-pressed="true"]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 9px,var(--ink) 9px)}
 #zone-page .zv-side .zv-sym-body{font-size:12.5px;color:var(--soft)}
-#zone-page .zv-side-label{font-size:13px;color:var(--faint);margin-bottom:-6px}
+#zone-page .zv-side-label{font-size:13px;color:var(--faint);margin-bottom:-6px;flex:none}
 #zone-page button.zv-face-row{padding:11px 14px;font-size:15px}
 #zone-page button.zv-face-row .zv-face-count{font-size:12.5px;color:var(--faint)}
 #zone-page .zv-side button.zv-deeper{display:flex;align-items:center;gap:10px;width:100%;border:1px dashed var(--line-strong);background:none;
   color:var(--ink);font:inherit;font-size:14px;padding:12px 14px;text-align:left;text-decoration:none;cursor:pointer}
 #zone-page .zv-side button.zv-deeper:hover{background:var(--ctl)}
-/* 頁底：數字小字靠左，橘鈕「開始挑材料」靠右（大步驟才用橘色） */
-#zone-page .zv-notes{margin:8px 24px 0}
-#zone-page .zv-foot{position:sticky;bottom:0;margin:0;min-height:64px;padding:10px 24px;background:var(--bg);border:0;border-top:1px solid var(--line);gap:10px 16px;font-size:12.5px;color:var(--soft)}
-#zone-page .zv-foot b{font-size:13px;font-weight:600}
-#zone-page .zv-foot .zv-sep{height:14px}
-#zone-page .zv-foot .zv-sw{width:10px;height:10px}
-#zone-page .zv-foot .zv-area{font-size:12px}
-#zone-page .zv-foot .zv-gobox{flex-direction:row-reverse;align-items:center;gap:14px}
-#zone-page button.zv-go{background:var(--acc);border:1px solid var(--acc);color:var(--on-acc);font-weight:700;font-size:15px;min-height:40px;padding:0 24px;
-  clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
-#zone-page button.zv-go:hover:not(:disabled){background:var(--acc);filter:brightness(1.06)}
-#zone-page button.zv-go:disabled{background:var(--line);border-color:var(--line);color:var(--faint)}
-#zone-page .zv-under.zv-under-3d{gap:6px;margin-top:6px}
-#zone-page .zv-under.zv-under-3d details{margin:0;padding:0}
-#zone-page .zv-under.zv-under-3d .zv-more{margin:0;padding:0}
-#zone-page .zv-under.zv-under-3d summary{font-size:13px;color:var(--soft)}
-/* 03「點了一面之後」（設計稿 IA03b）：上面一條（回 3D、面名尺寸、切法），左邊那一面正視、右欄那一塊的設定 */
-#zone-page .zv-facebar{display:flex;align-items:center;gap:16px;padding:12px 24px;border-bottom:1px solid var(--line)}
-#zone-page button.zv-face-back{background:none;border:1px solid var(--ctl-line);color:var(--ink);font:inherit;font-size:14px;padding:7px 16px;cursor:pointer}
-#zone-page button.zv-face-back:hover{background:var(--ctl)}
-#zone-page .zv-facebar-title{font-size:16px}
 #zone-page .zv-facebar-gap{flex:1}
 #zone-page .zv-facebar-label{font-size:13px;color:var(--soft)}
 #zone-page .zv-facebar .zv-seg{border:1px solid var(--ctl-line)}
 #zone-page .zv-facebar .zv-seg button.zv-seg-item{padding:6px 16px;font-size:14px}
-#zone-page .zv-facebar .zv-seg button.zv-seg-item[aria-pressed="true"]{background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 9px,var(--ink) 9px)}
-#zone-page .zv-face-caption{display:flex;align-items:center;gap:22px;font-size:13px;color:var(--soft);margin-bottom:8px}
-#zone-page .zv-face-caption .zv-legend{font-size:13px;color:var(--soft)}
-#zone-page svg.zv-face-map{width:100%;max-width:none;height:auto}
-#zone-page .zv-hatch-line{stroke:var(--ink);stroke-width:1.2}
 #zone-page .zv-dim{stroke:var(--soft);stroke-width:1}
 #zone-page .zv-dim-word{fill:var(--soft);font-size:12px}
 #zone-page .zv-face-hint{margin:0;color:var(--soft);font-size:14px}
-#zone-page .zv-face-map .zv-face-name,#zone-page .zv-face-map .zv-mini,#zone-page .zv-face-map .zv-mini-side{display:none}
-#zone-page #elevation-panel{padding:14px 24px 18px;min-width:0}
 #zone-page .zv3-zone,#zone-page .zv-zone > .zv-fill{pointer-events:visible}  /* 沒填色的區（初始、門窗）裡面也點得到 */
 #zone-page .zv-side .zv-sym-fold > summary{cursor:pointer;font-size:12.5px;color:var(--soft)}
 #zone-page .zv-side .zv-sym-fold[open] > summary{margin-bottom:4px}
 #zone-page .zv-side .zv-sym-row{gap:4px 10px}
-#zone-page .zv-side{overflow:auto}
 /* 主頁和尺寸表都預留一般捲軸的位置，換頁時工具列不會忽寬忽窄。 */
 #zone-page .zv-side,#wall-section #elevation-list{scrollbar-gutter:stable}
 #zone-page .zv-side .zv-edit{height:auto;flex:1 0 auto;min-height:460px}
-#zone-page .zv-zone.search .zv-fill{fill:rgba(228,229,231,.82);stroke:var(--bg)}
-#zone-page .zv-zone.search text,#zone-page .zv-zone.search .zv-badge text{fill:var(--sunk)}
-#zone-page .zv-zone.search .zv-badge ellipse{fill:#fff;stroke:var(--sunk)}
 /* 小框在右欄裡跟著右欄捲：「套用」那一列黏在右欄下緣，候選清單再長也不用捲到底才按得到。 */
 #zone-page .zv-side .zv-edit{overflow:visible}
 #zone-page .zv-side .zv-editfoot{position:sticky;bottom:0;z-index:3;background:var(--panel)}
 #zone-page .zv-side:has(.zv-editfoot){scroll-padding-bottom:72px}
 /* 右欄頂上一排方格（老闆 12-05，同 01、02）：一格固定 20% 寬，多了換第二排；亮著的那一格照 .seg 的樣子。 */
-:is(#zone-page,#zone-methods-row) .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box;line-height:1.55;font-size:15px;flex:none}
-:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
+#zone-methods-row .zv-tabs{display:flex;flex-wrap:wrap;width:100%;box-sizing:border-box;line-height:1.55;font-size:15px;flex:none}
+#zone-methods-row .zv-tabs>button.zv-tab{flex:0 0 20%;box-sizing:border-box;margin:0;padding:6px 0;font-size:13px;text-align:center}
 /* 開始鍵左邊那一行與「看原因」那張卡（#2010，surrogate_reason.js）：行固定在開始鍵左邊，卡往上展開、蓋在頁底列上面。
    要重建是黃（需要確認），第一次建是淡字，可以沿用只寫一句短的。 */
-/* 底列右邊同一列：重建說明（最左）、按不下去的原因（緊貼按鈕左邊，#1342 照稿）、開始鍵。 */
-#zone-page .zv-foot .zv-gobox{display:grid;grid-template-columns:auto auto auto;align-items:center;column-gap:14px}
-#zone-page .zv-foot .zv-gobox > .sr-line{grid-column:1;grid-row:1}
-#zone-page .zv-foot .zv-gobox > .zv-why{grid-column:2;grid-row:1}
-#zone-page .zv-foot .zv-gobox > button.zv-go{grid-column:3;grid-row:1}
 .sr-line{position:relative;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--soft);white-space:nowrap}
 .sr-line[data-state="rebuild"] .sr-text{color:var(--warn)}
 .sr-line button.sr-why{background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:0;font:inherit;font-size:13px;
@@ -727,71 +548,33 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page #zone-panel .zv-apply-why{font-size:13px;color:var(--soft)}
 #zone-page #zone-panel .zv-apply-why[hidden]{display:none}
 #zone-page #zone-panel button.zv-save-group{display:block;margin:0 0 8px}
-#zone-page .zv-foot,#zone-page .zv-foot *{font-variant-numeric:tabular-nums}
-#zone-page .zv-foot .zv-part{white-space:nowrap}
-/* 展開圖與它的「切區／選整面」鈕放同一格（#2010）：鈕的位置是這一格的百分比，圖縮小時一起縮。 */
-#zone-page .zv-map-box{position:relative;width:100%;max-width:898px}
-#zone-page .zv-map-box > svg.zv-map{display:block}
-#zone-page .zv-under.zv-under-flat{position:static;margin-top:12px;min-width:0}
-/* 3D 門窗雙層框與區名（#2010）：外框＝這一區的邊（選到變白），內框鎖著是黃線、旁邊一個深底黃鎖頭；遠的牆調暗，滑過或鍵盤移到才亮。 */
 #zone-page .zv3-open-inner.locked{stroke:var(--warn);stroke-width:2}
-#zone-page .zv3-zone.zv3-opening.selected{stroke:#fff;stroke-width:4}
-#zone-page .zv3-face.zv3-far{opacity:.45;transition:opacity .12s}
-#zone-page .zv3-face.zv3-far:hover,#zone-page .zv3-face.zv3-far:focus-within,#zone-page .zv3-face.zv3-hot,#zone-page .zv3-face.zv3-far:has(.selected){opacity:1}
-#zone-page .zv3-zone.zv3-dim,#zone-page .zv3-block.zv3-dim{opacity:.3}
 #zone-page .zv3-leader{stroke:var(--soft);stroke-width:1;pointer-events:none}
 #zone-page .zv3-lock{pointer-events:none}
 #zone-page .zv3-lock-back{fill:#1b1c1f;stroke:none}
 #zone-page .zv3-lock-shackle{fill:none;stroke:var(--warn);stroke-width:1.6}
 #zone-page .zv3-lock-body{fill:var(--warn)}
 #zone-page button.zv-face-row.zv-hot{background:var(--ctl)}
-/* 展開圖、正視圖的「只看門窗」：門窗以外的區調暗。 */
-#zone-page .zv-openings-only .zv-zone:not(.opening){opacity:.3}
-/* 右欄：看哪一面那一排的工具（展開圖、切區、尺寸表）跟看法分開——前面一條粗分隔、底色不同；底下一格「只看門窗」。 */
 /* 分隔線用 --faint：對牆格那邊（--bg）與工具格（--sunk）都有 3:1 以上，沒按時一眼分得出哪三格是工具（#2010 第 1 輪；
    --line-strong 只有 2.6:1、2.9:1）。 */
-:is(#zone-page,#zone-methods-row) .zv-tabs>#zone-tab-flat{box-shadow:inset 3px 0 0 var(--faint)}
-:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-tab-cut,#zone-page-close,#dimension-zone-tab-cut,#zone-page-open){background:var(--sunk)}
+#zone-methods-row .zv-tabs>#zone-page-open{box-shadow:inset 3px 0 0 var(--faint)}
+#zone-methods-row .zv-tabs>:is(#dimension-zone-tab-cut,#dimension-current,#zone-page-open){background:var(--sunk)}
 /* 按下去的工具格照 app.css 方格的按下樣式（亮底深字），不被上面那行暗底蓋掉；切區按下另有黃底（上面 zv-cut-title 那行）。 */
-:is(#zone-page,#zone-methods-row) .zv-tabs>:is(#zone-tab-flat,#zone-page-close,#zone-page-open)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
-#zone-page .zv-view-filter{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink);margin-top:-6px}
-#zone-page .zv-view-filter input{margin:0}
-#zone-page .zv-view-filter:has(input:disabled){color:var(--faint)}
+#zone-methods-row .zv-tabs>#dimension-current[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch))}
 #zone-page .zv-opening-row .zv-face-count{display:inline-flex;align-items:center;gap:5px}
 #zone-page .zv-opening-row[data-state="locked"] .zv-face-count{color:var(--warn)}
 #zone-page .zv-opening-row[data-state="sealed"] .zv-face-count{color:var(--warn);font-weight:600}
-#zone-page .zv-face-lock{display:flex;align-items:center;gap:6px;margin:4px 0 0;font-size:13px;color:var(--warn)}
-/* 單牆視圖：「回 3D」那一列最右邊的小俯視圖；正視圖底下兩端寫接哪一面。 */
-#zone-page .zv-facebar .zv-compass{margin-left:auto;flex:none}
-#zone-page .zv-compass-wall{stroke:var(--line-strong);stroke-width:1.4}
-#zone-page .zv-compass-wall.on{stroke:var(--ink);stroke-width:3.4}
-#zone-page .zv-compass-fill{fill:var(--line);stroke:none}
-#zone-page .zv-compass-fill.on,#zone-page .zv-compass-fill.floor,#zone-page .zv-compass-fill.ceiling{fill:var(--line-strong)}
-#zone-page .zv-compass-word{fill:var(--soft);font-size:7px}
-#zone-page .zv-compass-seat{fill:var(--ink)}
-#zone-page .zv-compass-look{fill:none;stroke:var(--ink);stroke-width:1.3}
 #zone-page .zv-neighbour{fill:var(--soft);font-size:12px}
-#zone-page .zv-placement{margin-left:10px;padding:1px 8px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink);white-space:nowrap}
 #zone-page .mp-zone-size{white-space:nowrap}
-#zone-page .zv-openings-only .zv3-face.zv3-far:has(.zv3-opening){opacity:1}
 /* ───── #2025 03 貼什麼修整 ───── */
 /* 第 2 項：右欄頂上那一排分兩層——「全部」與 A–H 一層，工具三格（展開圖、切區、尺寸表）另起一排在下面。
    18 欄：「全部」2 欄寬、跨兩排，每一面 4 欄（一排 4 面），工具一格 6 欄（三格剛好一排）；面再多，工具照樣自己一排。 */
-:is(#zone-page,#zone-methods-row) .zv-tabs{display:grid;grid-auto-flow:row;grid-template-columns:repeat(18,minmax(0,1fr));line-height:1.45}
-:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab{grid-column:span 4;flex:none;min-width:0;padding:5px 2px;white-space:nowrap;
+#zone-methods-row .zv-tabs{display:grid;grid-auto-flow:row;grid-template-columns:repeat(18,minmax(0,1fr));line-height:1.45}
+#zone-methods-row .zv-tabs>button.zv-tab{grid-column:span 4;flex:none;min-width:0;padding:5px 2px;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
-:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tab:first-child{grid-column:span 2;grid-row:span 2}
-:is(#zone-page,#zone-methods-row) .zv-tabs>button.zv-tool{grid-column:span 6;border-top:1px solid var(--line-strong)}
-:is(#zone-page,#zone-methods-row) .zv-tabs>:not(.zv-tool)+.zv-tool{grid-column:1/span 6;border-left:0}
-/* 第 5 項：提示列（擋開跑的紅字、剛才那一步的結果）放在左邊圖那一欄的底下，右欄一路到頁底；右欄底下與各塊之間的留白收一點。
-   右欄上、左、右的留白不動：「尺寸表」那一頁的同一排（#zone-methods-row）跟這裡要停在同一個位置，換頁時那一排不跳。 */
-#zone-page .zv-main{grid-template-rows:var(--zone-info-height) minmax(0,1fr) auto}
-#zone-page .zv-side{grid-row:1/4;padding-bottom:12px;gap:8px}
-#zone-page .zv-main > .zv-notes{grid-column:1;grid-row:3;margin:0;padding:6px 24px 8px;max-height:20vh;border-top:1px solid var(--line)}
-#zone-page .zv-main > .zv-notes:not(:has(> :not(:empty))){padding:0;border-top:0}
-#zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
-#zone-page .zv-notes .limit-red > .limit-details{flex-basis:auto}
-#zone-page .zv-notes .limit-red > .limit-details[open]{flex-basis:100%}
+#zone-methods-row .zv-tabs>button.zv-tab:first-child{grid-column:span 2;grid-row:span 2}
+#zone-methods-row .zv-tabs>button.zv-tool{grid-column:span 6;border-top:1px solid var(--line-strong)}
+#zone-methods-row .zv-tabs>:not(.zv-tool)+.zv-tool{grid-column:1/span 6;border-left:0}
 #zone-page #zone-panel > .zv-panel-head{padding:6px 16px 5px}
 #zone-page #zone-panel > .zv-editfoot{padding:4px 16px}
 #zone-page #zone-panel .zv-panel-body > .zv-build{margin:12px 0 4px}
@@ -817,7 +600,6 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 /* 第 5 項（二）：材料面板一打開就看得到材料（1120×760 至少 1 筆、1280×800 至少 2 筆、1440×900 至少 3 筆）。
    右欄上面只留看哪一面那一排與左右對稱一列：「只看門窗」是篩右欄面清單的，面板打開時面清單已經換成面板，先收起來；
    左右對稱的開關照樣按得到，沒配成的那一摺疊收起來（立面上照樣標，「配對細節」照樣點得開）。 */
-#zone-page .zv-side:has(> #zone-panel) #zone-only-openings-row{display:none}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym{padding:2px 12px}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym .zv-seg button.zv-seg-item{padding-block:3px}
 #zone-page .zv-side:has(> #zone-panel) .zv-sym-fold{display:none}
@@ -836,3 +618,202 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page #zone-panel .zv-form{margin-top:4px;padding-top:4px}
 #zone-page #zone-panel .zv-find{padding-block:3px}
 #zone-page #zone-panel > .zv-editfoot button{padding-block:3px}
+
+/* ───── 固定骨架（#2099，zone_frame.js 與 zone_mini_plan.js；挑材料那一頁之後在自己最外層掛 .zf-page 就能共用） ───── */
+html.zone-page-open{overflow:hidden;scrollbar-gutter:auto!important}   /* 這一頁剛好一屏，不留整頁捲軸的位置（home.css 替尺寸表留的） */
+#zone-page:not([hidden]){height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)}
+#zone-page .zv-head,#zone-page .zf-sr,.zf-page .zf-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#zone-page .zv-head:has(#zone-page-close){position:static;width:auto;height:auto;clip-path:none;padding:8px 24px}   /* 第一次就畫不出來：只剩標題與「尺寸表」 */
+#zone-page-broken{position:absolute;z-index:8;top:0;left:0;right:0;margin:0;padding:8px 24px;background:var(--panel);border-bottom:1px solid var(--line-strong)}
+:is(#zone-page,.zf-page) .zf-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:56px 36px minmax(0,1fr)}
+:is(#zone-page,.zf-page) .zf-head{grid-column:1;grid-row:1;display:flex;align-items:center;gap:14px;min-width:0;padding:0 24px;border-bottom:1px solid var(--line);white-space:nowrap}
+:is(#zone-page,.zf-page) .zf-keys{grid-column:1;grid-row:2;display:flex;align-items:center;gap:4px;min-width:0;padding:0 16px;border-bottom:1px solid var(--line);font-size:13px;white-space:nowrap}
+:is(#zone-page,.zf-page) .zf-canvas{grid-column:1;grid-row:3;position:relative;min-width:0;min-height:0;overflow:hidden}
+:is(#zone-page,.zf-page) .zf-side{grid-column:2;grid-row:1/4;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:172px minmax(0,1fr);min-width:0;min-height:0;box-shadow:inset 1px 0 0 var(--line)}
+:is(#zone-page,.zf-page) .zf-body{min-width:0;min-height:0;overflow:hidden auto}
+/* 標頭：左邊標題與一句話（切區中換成牆的尺寸與切法），右邊三種看法、一顆動作鈕 */
+:is(#zone-page,.zf-page) .zv-facebar{flex:1;min-width:0;display:flex;align-items:center;gap:14px;overflow:hidden}
+#zone-page #zone-head-title{flex:none;font-size:18px;font-weight:600;line-height:1.3}
+:is(#zone-page,.zf-page) .zf-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--soft);font-size:13px}
+#zone-page .zv-placement{flex:none;padding:1px 8px;border:1px solid var(--line-strong);font-size:13px;color:var(--ink)}
+#zone-page .zv-unsaved{flex:none;padding:0 8px;background:var(--search-soft);color:var(--ink);font-size:13px;font-weight:600}
+#zone-page .zv-cut-title{flex:none;font-size:18px;font-weight:600}
+#zone-page .zv-facebar #elevation-size{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--soft);font-size:13px}
+:is(#zone-page,.zf-page) .zf-seg{display:inline-flex;flex:none;border:1.5px solid var(--ctl-line);background:var(--ctl)}
+:is(#zone-page,.zf-page) .zf-seg button{margin:0;padding:5px 16px;border:0;border-left:1px solid var(--line-strong);border-radius:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
+:is(#zone-page,.zf-page) .zf-seg button:first-child{border-left:0}
+:is(#zone-page,.zf-page) .zf-seg button:hover:not([aria-pressed=true]){background:var(--ctl-hover)}
+:is(#zone-page,.zf-page) :is(.zf-seg button,button.zf-cut)[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:600}
+:is(#zone-page,.zf-page) button.zf-cut{flex:none;box-sizing:border-box;width:118px;margin:0;padding:4px 0;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:13px;line-height:1.5;text-align:center;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-cut:hover:not([aria-pressed=true]){box-shadow:inset 0 0 0 1px var(--ctl-line)}
+/* 圖例列：樣子＋名字＋數字，點一下只看那一類 */
+:is(#zone-page,.zf-page) button.zf-key{position:relative;display:flex;align-items:center;gap:8px;margin:0;padding:3px 8px;border:0;border-radius:0;background:none;color:var(--soft);font:inherit;font-size:13px;cursor:pointer}
+:is(#zone-page,.zf-page) .zf-key b{color:var(--ink);font-weight:600}
+:is(#zone-page,.zf-page) button.zf-key:is(:hover:not(:disabled),[aria-pressed=true]){background:var(--ctl);color:var(--ink)}
+:is(#zone-page,.zf-page) button.zf-key[aria-pressed=true]{box-shadow:inset 0 -2px 0 var(--ink)}
+:is(#zone-page,.zf-page) button.zf-key:disabled{opacity:1;cursor:default}
+:is(#zone-page,.zf-page) .zf-sw{flex:none;width:26px;height:14px;border:0;background:none;fill:none;stroke:var(--soft);stroke-width:1.2}
+:is(#zone-page,.zf-page) .zf-sw .zf-fill{fill:var(--soft)}
+:is(#zone-page,.zf-page) .zf-sw .zf-dash{stroke:var(--faint);stroke-dasharray:4 3}
+:is(#zone-page,.zf-page) .zf-sum{padding-left:8px;color:var(--faint)}
+:is(#zone-page,.zf-page) .zf-tools{margin-left:auto;display:flex;align-items:center;gap:8px}
+:is(#zone-page,.zf-page) button.zf-tool{margin:0;padding:2px 9px;border:1px solid var(--line-strong);border-radius:0;background:none;color:var(--ink);font:inherit;font-size:12.5px;line-height:1.5;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-tool:hover{border-color:var(--ctl-line)}
+:is(#zone-page,.zf-page) button.zf-tool[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+#zone-page button.zf-tool-link{border:0;padding:2px 4px;color:var(--ink);font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
+#zone-page #zone-keys [inert]{opacity:.55}
+/* 小俯視圖 */
+:is(#zone-page,.zf-page) .zf-nav{height:172px;min-width:0;display:grid;grid-template-columns:188px minmax(0,1fr);gap:14px;padding:9px 20px 8px;border-bottom:1px solid var(--line);overflow:hidden}
+:is(#zone-page,.zf-page) .zf-plan{position:relative;width:188px;height:154px}
+:is(#zone-page,.zf-page) .zf-plan>svg{display:block;width:188px;height:154px;border:0;background:none}
+:is(#zone-page,.zf-page) .zf-lead{stroke:var(--line-strong);stroke-width:1;pointer-events:none}
+:is(#zone-page,.zf-page) .zf-wall{stroke:var(--soft);stroke-width:1.4;stroke-linecap:square;pointer-events:none}
+:is(#zone-page,.zf-page) .zf-wall.hot{stroke:var(--ink);stroke-width:3}
+:is(#zone-page,.zf-page) .zf-wall.on{stroke:#fff;stroke-width:5;stroke-linecap:butt}
+:is(#zone-page,.zf-page) .zf-hit{stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
+:is(#zone-page,.zf-page) .zf-spot{fill:var(--faint);pointer-events:none}
+:is(#zone-page,.zf-page) .zf-spot.seat{fill:none;stroke:var(--faint);stroke-width:1.2}
+:is(#zone-page,.zf-page) button.zf-cell{position:absolute;box-sizing:border-box;display:grid;place-content:center;margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--ink);font:inherit;font-size:13px;line-height:1;cursor:pointer}
+:is(#zone-page,.zf-page) .zf-cell b{font-weight:500}
+:is(#zone-page,.zf-page) .zf-plan.small button.zf-cell:not(.flat){font-size:11.5px}
+:is(#zone-page,.zf-page) button.zf-cell.flat{border:1.4px solid var(--soft)}
+:is(#zone-page,.zf-page) button.zf-cell:hover:not(:disabled,[aria-pressed=true]){background:var(--ctl)}
+:is(#zone-page,.zf-page) button.zf-cell[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+:is(#zone-page,.zf-page) button.zf-cell[aria-pressed=true] b{font-weight:700}
+:is(#zone-page,.zf-page) button.zf-cell:disabled{opacity:1;color:var(--faint);cursor:default}
+:is(#zone-page,.zf-page) .zf-now{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding-top:4px;line-height:1.4}
+:is(#zone-page,.zf-page) .zf-now>b{max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600;white-space:nowrap}
+:is(#zone-page,.zf-page) .zf-now>span{font-size:12.5px;color:var(--soft)}
+:is(#zone-page,.zf-page) .zf-now>span.zf-rule{margin-top:auto;font-size:12px;line-height:1.45;color:var(--faint)}
+:is(#zone-page,.zf-page) button.zf-all{margin:6px 0 0;padding:2px 12px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-all[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:600}
+:is(#zone-page,.zf-page) :is(.zf-head,.zf-keys,.zf-nav,.zf-foot) button:focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
+/* 頁底 */
+:is(#zone-page,.zf-page) .zf-foot{position:relative;flex:none;box-sizing:border-box;height:76px;display:flex;align-items:center;gap:20px;padding:0 24px;background:var(--panel);border-top:1px solid var(--line-strong);color:var(--ink);font-size:12.5px;font-variant-numeric:tabular-nums}
+:is(#zone-page,.zf-page) .zf-say{flex:1;min-width:0;line-height:18px}
+:is(#zone-page,.zf-page) .zf-say-top{display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap}
+:is(#zone-page,.zf-page) .zf-say-top>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:600;line-height:22px}
+:is(#zone-page,.zf-page) .zf-say-top>b.bad{color:var(--err)}
+:is(#zone-page,.zf-page) .zf-cross{width:14px;height:14px;margin-right:7px;border:0;background:none;fill:none;stroke:currentColor;stroke-width:1.6;vertical-align:-1px}
+:is(#zone-page,.zf-page) .zf-lines{max-height:36px;overflow:hidden;color:var(--soft)}
+:is(#zone-page,.zf-page) .zf-lines p{margin:0}
+:is(#zone-page,.zf-page) button.zf-more{flex:none;margin:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-size:12.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-more[hidden]{display:none}
+:is(#zone-page,.zf-page) .zf-say.open .zf-lines{position:absolute;z-index:6;left:0;bottom:100%;width:min(760px,calc(100% - 380px));max-height:50vh;overflow:auto;box-sizing:border-box;padding:12px 24px;background:var(--panel);border:1px solid var(--line-strong);border-left:0}
+#zone-page .zv-notes .limit-red>p{color:var(--err)}
+#zone-page .zv-notes .notice{color:var(--ink)}
+#zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
+#zone-page .zv-notes .limit-red>.limit-details[open]{flex-basis:100%}
+:is(#zone-page,.zf-page) .zf-slots{flex:none;display:grid;grid-template-columns:200px 208px;gap:12px}
+:is(#zone-page,.zf-page) button.zf-act{box-sizing:border-box;width:100%;height:44px;margin:0;padding:0 6px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:14px;font-weight:400;text-align:center;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-act:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--ctl-line)}
+:is(#zone-page,.zf-page) button.zf-act:disabled{opacity:1;border-color:var(--line-strong);background:none;color:var(--faint);cursor:default}
+:is(#zone-page,.zf-page) button.zf-act.go{border-color:var(--acc);background:var(--acc);color:var(--on-acc);font-size:15px;font-weight:700;clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
+:is(#zone-page,.zf-page) button.zf-act.go:hover:not(:disabled){box-shadow:none;filter:brightness(1.06)}
+:is(#zone-page,.zf-page) button.zf-act.go:focus-visible{outline-offset:-5px;outline-color:var(--on-acc)}
+/* 頁底現況那句右邊：要不要先準備計算資料，「看原因」往上展開、靠左 */
+#zone-page .zf-foot .zv-gobox{display:flex;align-items:center;gap:14px;min-width:0}
+#zone-page .zf-foot .sr-line{font-size:12.5px}
+#zone-page .zf-foot .sr-line .sr-card{right:auto;left:0}
+/* 右欄下半：左右對稱、每一面或材料面板、最底下兩格摺疊 */
+#zone-page .zv-side{display:flex;flex-direction:column;gap:8px;padding:10px 20px 12px;scroll-padding-block:10px;scrollbar-width:thin}
+#zone-page .zv-side>*{flex:none}
+#zone-page .zv-folds{display:flex;flex-wrap:wrap;gap:2px 20px}
+#zone-page .zv-folds>*{margin:0;padding:0}
+#zone-page .zv-folds>:is([open],:has(>[open])){flex-basis:100%}
+#zone-page .zv-folds summary{font-size:13px;color:var(--soft)}
+#zone-page .zv-side>.zv-link{align-self:flex-start}
+#zone-page .zv-prior[inert]{opacity:.55}
+#zone-page #elevation-panel{padding:10px 24px 12px;overflow:auto}
+/* 切區中的立面圖：喇叭、主位照 03 其他圖用灰白，不用藍綠 */
+#zone-page .elevation-marker.speaker rect{fill:var(--sunk);stroke:var(--ink);stroke-width:1.4}
+#zone-page .elevation-marker.seat circle{fill:none;stroke:var(--ink);stroke-width:1.4}
+/* 畫布上的圖：展開圖、單面、3D 同一套樣子——最佳化材料淺灰實心、指定斜線、初始材質細虛線不填、門窗雙框 */
+#zone-page svg:is(.zv-map,.zv3){display:block;width:100%;height:100%;max-width:none;border:0;background:none}
+#zone-page .zv-map-box,#zone-page .zv-3d{position:relative;width:100%;height:100%}
+#zone-page .zv-hatch-back{fill:var(--bg)}
+#zone-page .zv-hatch-line{stroke:var(--soft);stroke-width:1.6}
+#zone-page .zv-zone.search .zv-fill{fill:var(--soft);stroke:var(--bg);stroke-width:1.2}
+#zone-page .zv-zone.fixed .zv-fill{fill:url(#zv-hatch);stroke:var(--soft)}
+#zone-page .zv-zone.still .zv-fill{fill:none;stroke-dasharray:4 3}
+#zone-page .zv-zone.opening .zv-fill{fill:none;stroke:var(--ink);stroke-width:1.4}
+#zone-page .zv-open-in{fill:none;stroke:var(--ink);stroke-width:1}
+#zone-page .zv-map .zv-open-label{font-size:12.5px;text-anchor:middle;fill:var(--ink)}
+#zone-page .zv-zone.search text{fill:var(--sunk)}
+#zone-page .zv-zone.search .zv-pair-mark{fill:var(--sunk);stroke:none}
+#zone-page .zv-zone.fixed text{paint-order:stroke;stroke:var(--bg);stroke-width:6px;stroke-linejoin:round}
+#zone-page .zv-map .zv-face-name{font-size:16px;font-weight:500;fill:var(--ink);cursor:default}
+#zone-page .zv-face-name tspan{font-weight:400;fill:var(--soft)}
+#zone-page .zv-face-map .zv-face-name{display:none}   /* 單面的名字寫在標頭 */
+#zone-page .zv-map .zv-edge-name{font-size:11px;font-weight:400;fill:var(--faint)}
+#zone-page .zv-ring{fill:none;stroke:#fff;stroke-width:4}
+#zone-page .zv-ring-in{fill:none;stroke:var(--sunk);stroke-width:1.4}
+#zone-page .zv-notch{fill:var(--sunk);stroke:none}
+#zone-page .zv-dim-out{opacity:.22}
+#zone-page .zv-face-tools{position:absolute;transform:translateX(-100%);display:flex;gap:6px}
+#zone-page .zv-face-tools.zv-after{transform:none;flex-direction:column;gap:3px}
+#zone-page button.zv-whole{border:1px solid var(--line-strong);background:var(--bg);font-size:12px;font-weight:400;line-height:17px;padding:0 6px}
+#zone-page button.zv-whole:hover{border-color:var(--ctl-line)}
+#zone-page .zv-flat-notes{position:absolute;left:24px;bottom:4px;display:flex;gap:22px;font-size:12px;color:var(--faint);pointer-events:none}
+#zone-page .zv-face-lock{position:absolute;top:8px;left:24px;margin:0;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--warn)}
+#zone-page .zv-need{margin:24px;color:var(--soft)}
+#zone-page svg.zv3{touch-action:none;cursor:grab}
+#zone-page .zv3-edges line{stroke:var(--line-strong);stroke-width:1}
+#zone-page .zv3-zone{fill:none;stroke:var(--faint);stroke-width:.9;stroke-dasharray:4 3;cursor:pointer}
+#zone-page .zv3-zone.search{fill:var(--soft);stroke:var(--bg);stroke-width:1.2;stroke-dasharray:none}
+#zone-page .zv3-zone.fixed{fill:url(#zv3-hatch);stroke:var(--soft);stroke-dasharray:none}
+#zone-page .zv3-hatch-line{stroke:var(--soft);stroke-width:1.6}
+#zone-page .zv3-zone.opening{fill:none;stroke:var(--ink);stroke-width:1.4;stroke-dasharray:none}
+#zone-page .zv3-open-inner{fill:none;stroke:var(--ink);stroke-width:1;pointer-events:none}
+#zone-page .zv3-zone:is(:hover,:focus-visible){stroke:var(--ink);stroke-width:2.5;stroke-dasharray:none;outline:0}
+#zone-page .zv3-zone.selected{stroke:#fff;stroke-width:4;stroke-dasharray:none}
+#zone-page .zv3-ring-in{fill:none;stroke:var(--sunk);stroke-width:1.4;pointer-events:none}
+#zone-page .zv3-notch{fill:var(--sunk);pointer-events:none}
+#zone-page .zv3-name{fill:var(--ink);font-size:16px;font-weight:500;pointer-events:none}
+#zone-page .zv3-name tspan{fill:var(--soft);font-weight:400}
+#zone-page .zv3-block{fill:var(--ink);stroke:var(--bg);stroke-width:3px;paint-order:stroke;font-size:13px;font-weight:500;pointer-events:none}
+#zone-page .zv3-block.on-fill{fill:var(--sunk);stroke:none}
+#zone-page :is(.zv3-figure,.zv3-figure-head){fill:none;stroke:var(--ink);stroke-width:1.2;pointer-events:none}
+#zone-page .zv3-figure-ear{fill:var(--ink);pointer-events:none}
+#zone-page :is(.zv3-zone,.zv3-block).zv3-dim{opacity:.22}
+/* 材料面板裡的剖面小圖：棉用灰點，不用彩色雜點 */
+#zone-page .zv-slab.porous{background:radial-gradient(circle,var(--faint) 1px,transparent 1.4px) 0 0/5px 5px,var(--sunk)}
+#zone-page .zv-edge-name.on-fill{fill:var(--sunk)}
+/* 每一面那一列：面名不折行，計數寫不下才折。 */
+#zone-page .zv-faces .zv-face-row{gap:14px;padding-block:9px}
+#zone-page .zv-face-row .zv-face-name{flex:none;white-space:nowrap}
+#zone-page .zv-face-row .zv-face-count{text-align:right}
+#zone-page .zv-face-row .zv-face-count>span{white-space:nowrap}
+/* 頁底小字：一行 18 px、兩行剛好放滿，不切到一半。 */
+#zone-page .zf-lines .zv-notes,#zone-page .zf-lines .zv-notes :is(p,div,details,summary){margin:0;padding-block:0;font-size:12.5px;line-height:18px}
+/* 材料面板（zone-material-picker.css）的橘、綠收成灰階：橘色整頁只給頁底那一顆。 */
+#zone-page #zone-panel :is(.mp-picked,.mp-fixed-only){border-color:var(--ctl-line)}
+#zone-page #zone-panel .mp-picked-head strong{color:var(--ink)}
+#zone-page #zone-panel .mp-tag.mp-out{border-color:var(--soft);color:var(--soft)}
+#zone-page #zone-panel .mp-warning{color:var(--ink)}
+#zone-page #zone-panel .mp-group mark{background:var(--ctl-hover)}
+#zone-page #zone-panel .material-star[aria-pressed=true]{color:var(--ink)}
+/* 3D：牆名、喇叭與椅子疊在淺灰的面上時靠一圈底色分開。 */
+#zone-page :is(.zv3-name,.zv3-mark-word){stroke:var(--bg);stroke-width:2.5px;paint-order:stroke}
+#zone-page :is(.zv3-name tspan,.zv3-mark-word){stroke-width:1.8px}
+#zone-page .zv3-mark-word{font-size:13px}
+#zone-page .zv3-plate{fill:var(--bg);pointer-events:none}
+#zone-page .zv3-mark-word.on-fill{fill:var(--sunk);stroke:var(--soft)}
+#zone-page :is(.zv3-figure,.zv3-figure-head){filter:drop-shadow(0 0 1px var(--bg)) drop-shadow(0 0 1px var(--bg))}
+/* 切區中頁底整塊鎖住：淡一點，字照樣看得清。 */
+#zone-page .zf-foot[inert]{opacity:.8}
+/* 窄視窗：圖例收緊、裝不下就在自己那一列裡橫著捲；右邊那幾顆釘住，永遠按得到。 */
+:is(#zone-page,.zf-page) .zf-keys{overflow-x:auto;scrollbar-width:none}
+:is(#zone-page,.zf-page) .zf-tools{position:sticky;right:0;background:var(--bg)}
+@media (max-width:1240px){
+:is(#zone-page,.zf-page) .zf-keys{gap:0;padding:0 8px;font-size:12px}
+:is(#zone-page,.zf-page) button.zf-key{gap:5px;padding:3px 5px;font-size:12px}
+:is(#zone-page,.zf-page) .zf-sw{width:20px;height:11px}
+:is(#zone-page,.zf-page) .zf-tools{gap:4px;padding-left:6px}
+:is(#zone-page,.zf-page) button.zf-tool{padding:2px 5px;font-size:12px}
+}
+/* 材料面板：選區明細、目前的做法、存成材料組排同一列，材料清單早一點露出來。 */
+#zone-page #zone-panel .zv-now-row{gap:4px}
+#zone-page #zone-panel .zv-now-row>button.zv-save-group{padding:2px 4px}
+#zone-page #zone-panel .zv-now-row .zv-now-tag{margin-right:0}

@@ -31,7 +31,7 @@ source = "人工"
 reason = "首頁的牆面圖、開口、切區與案件換頁後的牆面狀態。"
 
 [[map]]
-paths = ["src/aosr/gui/static/zone_overview.*", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/static/zone_block_names.js", "src/aosr/gui/static/zone_names.js", "src/aosr/gui/static/zone_rules.js", "src/aosr/gui/zone_block_names.py"]
+paths = ["src/aosr/gui/static/zone_overview.*", "src/aosr/gui/static/zone_frame.js", "src/aosr/gui/static/zone_mini_plan.js", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/static/zone_block_names.js", "src/aosr/gui/static/zone_names.js", "src/aosr/gui/static/zone_rules.js", "src/aosr/gui/zone_block_names.py"]
 tests = ["tests/engine/test_gui_zone_overview*", "tests/engine/test_gui_material_picker_preview_browser.py", "tests/engine/test_gui_zone_page*", "tests/engine/test_gui_zone_names*", "tests/engine/test_gui_zone_candidate*", "tests/engine/test_gui_zone_cut*browser.py"]
 source = "人工"
 reason = "03 頁共用分區清單、候選連動及切區開關。"
