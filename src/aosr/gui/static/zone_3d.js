@@ -235,6 +235,13 @@ function bbox(points) {
   const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
+// 這一點在不在多邊形裡（射線法）。
+function inside([x, y], ring) {
+  let odd = false;
+  ring.forEach(([ax, ay], i) => { const [bx, by] = ring[(i + 1) % ring.length];
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd; });
+  return odd;
+}
 function draw(target, data) {
   const {faces, room, selected, toggle, words, markers} = data;
   const front = zoneFaceKeys()[0];
@@ -275,7 +282,7 @@ function draw(target, data) {
   // 滑過一面時右欄那一面那一列跟著亮（#2010）。
   const chosenWalls = new Set(selected.map(id => id.split("/")[0]));
   // 牆名先佔位，區名讓開它。沒叫出靠近的牆、天花時沒有誰會擋住誰，字一律疊在所有的面上面，不被隔壁那一面的邊切掉一半。
-  const labels = [], names = [], open = !state.near && !state.ceiling;
+  const light = [], labels = [], names = [], open = !state.near && !state.ceiling;
   for (const wall of walls) {
     const face = svg("g", {class: "zv3-face", "data-wall": wall});
     const linkRow = on => document.getElementById(`zone-face-row-${wall}`)?.classList.toggle("zv-hot", on);
@@ -289,6 +296,7 @@ function draw(target, data) {
       const projected = poly.map(at), points = projected.map(pt => pt.map(n => n.toFixed(1)).join(","));
       const chosen = selected.includes(item.id);
       const dimmed = Boolean(data.dim?.(item));
+      if (item.shown === "search" && !dimmed) light.push(projected);
       const zone = svg("polygon", {points: points.join(" "), class: `zv3-zone ${item.shown}${chosen ? " selected" : ""}${item.opening ? " zv3-opening" : ""}${dimmed ? " zv3-dim" : ""}`,
         "data-wall": wall, "data-zone": item.key, "data-selected": String(chosen), tabindex: 0, role: "button",
         "aria-label": words(item)});
@@ -317,6 +325,8 @@ function draw(target, data) {
     target.append(face);
   }
   target.append(...(open ? names.map(({face}) => face) : []));
+  // 喇叭、主位的字整個落在淺色的區上就用深色字，不然白字糊在淺底上。
+  const markClass = (left, right, y) => `zv3-mark-word${light.some(ring => inside([left, y], ring) && inside([right, y], ring)) ? " on-fill" : ""}`;
   // marks：喇叭、主位的字（位置照真的，不挪），先佔位讓牆名、區名避開。
   const settle = (marks = []) => {
     for (const label of placeLabels([...marks.map(([x, y, text]) => ({x, y, text, mark: true, priority: -2, box: [x, y, x, y]})), ...names, ...labels])) {
@@ -325,6 +335,9 @@ function draw(target, data) {
       if (label.heading) {
         const heading = svg("text", {x: x.toFixed(1), y: (y + 5).toFixed(1), class: "zv3-name", "text-anchor": "middle"}, zoneFaceLetter(label.heading));
         heading.append(svg("tspan", {dx: 4, "font-size": 10}, zoneFaceNaturalName(label.heading)));
+        // 牆名跨到淺色的區上：先墊一塊底色，小字才不糊。
+        const half = (15 + 10 * zoneFaceNaturalName(label.heading).length) / 2 + 3, spots = [-half, -half / 2, 0, half / 2, half].flatMap(dx => [[x + dx, y - 8], [x + dx, y + 8]]);
+        if (light.some(ring => spots.some(spot => inside(spot, ring)))) label.face.append(svg("rect", {class: "zv3-plate", x: (x - half).toFixed(1), y: (y - 9).toFixed(1), width: 2 * half, height: 18}));
         label.face.append(heading);
         continue;
       }
@@ -357,7 +370,7 @@ function draw(target, data) {
       const [x, y] = at([item.x, item.y, parts.cabinetTop(where, scene.speaker_setup) + 0.3]);
       const word = role === "left" ? "左" : role === "right" ? "右" : id;
       marks.push([x, y - 5, word]);
-      target.append(svg("text", {x, y, class: "zv3-mark-word", "text-anchor": "middle"}, word));
+      target.append(svg("text", {x, y, class: markClass(x - 7, x + 7, y - 5), "text-anchor": "middle"}, word));
     }
     if (seat) {
       const from = placed.length ? [placed.reduce((sum, [, item]) => sum + item.x, 0) / placed.length, placed.reduce((sum, [, item]) => sum + item.y, 0) / placed.length] : [0, room.Ly / 2];
@@ -368,7 +381,7 @@ function draw(target, data) {
       marks.push([x + radius + 19, y - radius - 5, "主位"]);
       target.append(svg("circle", {cx: x, cy: y, r: radius.toFixed(1), class: "zv3-figure-head"}),
         ...head.ears.map(ear => { const [ux, uy] = at(ear); return svg("circle", {cx: ux, cy: uy, r: 2, class: "zv3-figure-ear"}); }),
-        svg("text", {x: x + radius + 6, y: y - radius, class: "zv3-mark-word"}, "主位"));
+        svg("text", {x: x + radius + 6, y: y - radius, class: markClass(x + radius + 6, x + radius + 32, y - radius - 5)}, "主位"));
     }
     settle(marks);
     const figure = svg("path", {class: "zv3-figure", d: lines.map(([a, b]) => { const [x1, y1] = at(a), [x2, y2] = at(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`; }).join("")});

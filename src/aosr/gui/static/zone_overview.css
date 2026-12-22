@@ -795,6 +795,8 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page :is(.zv3-name,.zv3-mark-word){stroke:var(--bg);stroke-width:2.5px;paint-order:stroke}
 #zone-page :is(.zv3-name tspan,.zv3-mark-word){stroke-width:1.8px}
 #zone-page .zv3-mark-word{font-size:13px}
+#zone-page .zv3-plate{fill:var(--bg);pointer-events:none}
+#zone-page .zv3-mark-word.on-fill{fill:var(--sunk);stroke:var(--soft)}
 #zone-page :is(.zv3-figure,.zv3-figure-head){filter:drop-shadow(0 0 1px var(--bg)) drop-shadow(0 0 1px var(--bg))}
 /* 切區中頁底整塊鎖住：淡一點，字照樣看得清。 */
 #zone-page .zf-foot[inert]{opacity:.8}
