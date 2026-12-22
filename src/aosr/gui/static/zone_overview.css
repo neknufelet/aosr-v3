@@ -89,9 +89,6 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-list .zv-num{font-size:13px}
 #zone-page .zv-card-summary{display:flex;gap:12px;margin:6px 0;color:var(--soft);font-size:13.5px}
 #zone-page details summary{cursor:pointer;color:var(--fixed)}
-#zone-page .zv-more{padding:0 18px;font-size:14px}
-#zone-page .zv-more table{border-collapse:collapse;font-size:12px;margin:6px 0 0;width:auto}
-#zone-page .zv-more td{border:0;padding:1px 8px 1px 0}
 #zone-page .zv-problem{margin:0;padding:0 18px;color:var(--bad);font-size:13.5px}
 
 
@@ -363,9 +360,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 
 #zone-page #zone-groups {font-size:14px;color:var(--ink)}
 #zone-page #zone-groups > summary {cursor:pointer}
-#zone-page .zv-search-group, #zone-page .zv-group-rule, #zone-page .zv-group-exceptions {border-top:1px solid var(--line);padding:6px 0}
-#zone-page .zv-group-choices {margin:4px 0;padding-left:18px}
-#zone-page .zv-group-choices small {display:block;font-size:13px}
 #zone-page .zv-owned {font-size:13px}
 
 #zone-page .zv-material:disabled {opacity:1;background:var(--panel);color:var(--soft)}
@@ -481,7 +475,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-facebar .zv-seg button.zv-seg-item{padding:6px 16px;font-size:14px}
 #zone-page .zv-dim{stroke:var(--soft);stroke-width:1}
 #zone-page .zv-dim-word{fill:var(--soft);font-size:12px}
-#zone-page .zv-face-hint{margin:0;color:var(--soft);font-size:14px}
 #zone-page .zv3-zone,#zone-page .zv-zone > .zv-fill{pointer-events:visible}  /* 沒填色的區（初始、門窗）裡面也點得到 */
 #zone-page .zv-side .zv-sym-fold > summary{cursor:pointer;font-size:12.5px;color:var(--soft)}
 #zone-page .zv-side .zv-sym-fold[open] > summary{margin-bottom:4px}
@@ -554,7 +547,6 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv3-lock-back{fill:#1b1c1f;stroke:none}
 #zone-page .zv3-lock-shackle{fill:none;stroke:var(--warn);stroke-width:1.6}
 #zone-page .zv3-lock-body{fill:var(--warn)}
-#zone-page button.zv-face-row.zv-hot{background:var(--ctl)}
 /* 分隔線用 --faint：對牆格那邊（--bg）與工具格（--sunk）都有 3:1 以上，沒按時一眼分得出哪三格是工具（#2010 第 1 輪；
    --line-strong 只有 2.6:1、2.9:1）。 */
 #zone-methods-row .zv-tabs>#zone-page-open{box-shadow:inset 3px 0 0 var(--faint)}
@@ -719,10 +711,6 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 /* 右欄下半：左右對稱、每一面或材料面板、最底下兩格摺疊 */
 #zone-page .zv-side{display:flex;flex-direction:column;gap:8px;padding:10px 20px 12px;scroll-padding-block:10px;scrollbar-width:thin}
 #zone-page .zv-side>*{flex:none}
-#zone-page .zv-folds{display:flex;flex-wrap:wrap;gap:2px 20px}
-#zone-page .zv-folds>*{margin:0;padding:0}
-#zone-page .zv-folds>:is([open],:has(>[open])){flex-basis:100%}
-#zone-page .zv-folds summary{font-size:13px;color:var(--soft)}
 #zone-page .zv-side>.zv-link{align-self:flex-start}
 #zone-page .zv-prior[inert]{opacity:.55}
 #zone-page #elevation-panel{padding:10px 24px 12px;overflow:auto}
@@ -780,11 +768,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 /* 材料面板裡的剖面小圖：棉用灰點，不用彩色雜點 */
 #zone-page .zv-slab.porous{background:radial-gradient(circle,var(--faint) 1px,transparent 1.4px) 0 0/5px 5px,var(--sunk)}
 #zone-page .zv-edge-name.on-fill{fill:var(--sunk)}
-/* 每一面那一列：面名不折行，計數寫不下才折。 */
-#zone-page .zv-faces .zv-face-row{gap:14px;padding-block:9px}
 #zone-page .zv-face-row .zv-face-name{flex:none;white-space:nowrap}
-#zone-page .zv-face-row .zv-face-count{text-align:right}
-#zone-page .zv-face-row .zv-face-count>span{white-space:nowrap}
 /* 頁底小字：一行 18 px、兩行剛好放滿，不切到一半。 */
 #zone-page .zf-lines .zv-notes,#zone-page .zf-lines .zv-notes :is(p,div,details,summary){margin:0;padding-block:0;font-size:12.5px;line-height:18px}
 /* 材料面板（zone-material-picker.css）的橘、綠收成灰階：橘色整頁只給頁底那一顆。 */
@@ -817,3 +801,64 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page #zone-panel .zv-now-row{gap:4px}
 #zone-page #zone-panel .zv-now-row>button.zv-save-group{padding:2px 4px}
 #zone-page #zone-panel .zv-now-row .zv-now-tag{margin-right:0}
+/* ───── 右欄「現在貼的」清單（#2103）：一屏固定一格，自己捲；兩種排法切換時整格不動 ───── */
+#zone-page .zv-side>.zv-current{flex:1 1 0;min-height:120px;display:flex;flex-direction:column;margin:0 -12px 0 0}
+#zone-page .zv-list-head{flex:none;box-sizing:border-box;height:34px;display:flex;align-items:center;gap:10px;padding:0 12px 6px 0}
+#zone-page .zv-list-head h2{margin:0;font-size:15px;font-weight:600;white-space:nowrap}
+#zone-page .zv-list-head .zv-link{font-size:12.5px;white-space:nowrap}
+#zone-page .zv-list-head .zf-seg{margin-left:auto}
+#zone-page .zv-list-head .zf-seg button{padding:2px 11px;font-size:12.5px}
+#zone-page .zv-list-body{flex:1 1 0;min-height:0;overflow:hidden auto;scrollbar-gutter:stable;scrollbar-width:thin;border-bottom:1px solid var(--line)}
+#zone-page .zv-list-body>p,#zone-page .zv-search-group>p{margin:0;padding:3px 8px 8px 44px;font-size:12.5px;line-height:1.5}
+#zone-page button:is(.zv-method-row,.zv-zone-row,.zv-list-body>.zv-face-row){display:grid;width:100%;margin:0;border:0;border-top:1px solid var(--line);border-radius:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+#zone-page button.zv-method-row{grid-template-columns:26px minmax(0,1fr) auto;gap:0 10px;align-items:start;padding:8px}
+#zone-page .zv-method-row .zf-sw{margin-top:4px}
+#zone-page .zv-method-row .zv-where{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:14px;font-weight:600;line-height:1.5}
+#zone-page .zv-method-row .zv-num{all:unset}
+#zone-page .zv-row-count{padding-top:1px;font-size:12.5px;color:var(--soft);white-space:nowrap}
+#zone-page .zv-method-row small{grid-column:2/-1;font-size:12.5px;line-height:1.5;color:var(--soft)}
+#zone-page button.zv-zone-row{grid-template-columns:26px 44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:4px 8px;font-size:13px;line-height:1.5}
+#zone-page .zv-zone-row b{font-weight:600}
+#zone-page .zv-zone-row :is(.zv-how,.zv-size){color:var(--soft);white-space:nowrap}
+#zone-page .zv-zone-row .zv-how{overflow:hidden;text-overflow:ellipsis}
+#zone-page .zv-zone-row .zv-how .zv-lock-icon{margin-right:5px;color:var(--warn);vertical-align:-2px}
+#zone-page .zv-list-body>button.zv-face-row{display:flex;align-items:baseline;gap:8px;padding:9px 8px 3px;font-size:13.5px}
+#zone-page .zv-list-body>.zv-face-row b{font-weight:600}
+#zone-page .zv-list-body>.zv-face-row small{margin:0;font-size:12px;color:var(--faint)}
+#zone-page .zv-list-body>.zv-face-row .zv-size{margin-left:auto}
+#zone-page .zv-list-body>button:first-child,#zone-page .zv-list-body>.zv-search-group:first-child>button{border-top:0}
+#zone-page button:is(.zv-method-row,.zv-zone-row,.zv-face-row):is(:hover:not(:disabled),.zv-hot){background:var(--ctl)}
+#zone-page button:is(.zv-method-row,.zv-zone-row,.zv-face-row):focus-visible{outline:2px solid var(--ctl-line);outline-offset:-2px}
+/* 清單滑過一列：圖上那幾區照常、其他變淡（遠近一樣亮）。 */
+#zone-page .zv-linking :is(.zv-zone,.zv3-zone,.zv3-block,.zv3-open-inner):not(.zv-lit){opacity:.22}
+#zone-page .zv-linking :is(.zv-zone,.zv3-zone,.zv3-block,.zv3-open-inner).zv-lit{opacity:1}
+#zone-page .zv-linking :is(.zv3-zone,.zv-zone>.zv-fill).zv-lit,#zone-page .zv-linking .zv-zone.zv-lit>.zv-fill{stroke:#fff;stroke-width:2.5;stroke-dasharray:none}
+/* 單面：兩頭隔壁那一面點得到 */
+#zone-page .zv-neighbour{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+#zone-page .zv-neighbour:is(:hover,:focus-visible){fill:var(--ink)}
+#zone-page .zv-neighbour:focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
+/* 「改一區」：標題底下那一句、還沒套用的提醒、厚度尺（zone_depth_ruler.js） */
+#zone-page .zv-panel-now{margin:0;font-size:13px;line-height:1.4;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#zone-page .zv-hold{flex:1 0 100%;margin:0;font-size:13px;font-weight:600;color:var(--warn)}
+#zone-page .zv-hold[hidden]{display:none}
+#zone-page .zr{margin:0 0 6px}
+#zone-page .zr-chart{display:block;width:100%;height:auto;border:0;background:none;overflow:visible}
+#zone-page .zr-chart text{fill:var(--ink);font-size:13px}
+#zone-page .zr-back{fill:transparent}
+#zone-page .zr-chart :is(.zr-wall-word,.zr-misfit){fill:var(--soft)}
+#zone-page .zr-wall rect{fill:var(--sunk)}
+#zone-page .zr-wall path{fill:none;stroke:var(--faint);stroke-width:1}
+#zone-page .zr-solid{fill:var(--soft)}
+#zone-page .zr-own{fill:none;stroke:var(--faint);stroke-width:1;stroke-dasharray:4 3}
+#zone-page .zr-chart .zr-num-in{fill:var(--sunk);font-weight:600}
+#zone-page .zr-chart .zr-num-own{fill:var(--soft)}
+#zone-page .zr-cap{fill:none;stroke:#fff;stroke-width:2}
+#zone-page .zr-chart .zr-cap-word{font-weight:600}
+#zone-page .zr-words{margin:1px 0 0;font-size:13px;line-height:1.45;color:var(--soft)}
+#zone-page .zr-more>summary{font-size:13px;color:var(--soft);cursor:pointer}
+/* 中段：最深、尺、找材料、材料清單一路排下來，上面不留白，第一筆材料早點露出來（#2103）。 */
+#zone-page #zone-panel .zv-panel-body{padding-top:4px}
+#zone-page #zone-panel .zv-panel-body>.zv-form:first-child{margin-top:0;padding-top:0;border-top:0}
+#zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 4px}
+#zone-page #zone-panel .zr{margin-bottom:4px}
+#zone-page #zone-panel .zv-panel-body>.zv-now-row{margin-top:10px}
