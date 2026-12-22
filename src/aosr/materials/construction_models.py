@@ -266,7 +266,7 @@ class MicroPerforatedLayer(_CircularGeometry):
 
 
 class PerforatedLayer(_CircularGeometry, _BackingFabric):
-    """一般圓孔板：集中孔道薄片加末端修正，孔徑 ≥ 1 mm，不另設上限；背面貼布是工程近似。"""
+    """一般圓孔板：圓管黏性解加方格孔口修正（#2076），孔徑 ≥ 1 mm，不另設上限；背面貼布是工程近似。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, json_schema_extra=_geometry_schema)
     kind: Literal["perforated"] = Field(default="perforated", description="kind（層種類代號，perforated 表示 一般圓孔板）")

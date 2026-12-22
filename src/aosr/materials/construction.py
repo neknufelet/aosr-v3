@@ -142,7 +142,7 @@ def _layer_matrix(layer: Layer, frequencies: jax.Array, air: PhysicsConstants,
             air=air, open_area=_open_area(layer), surface_mass_kg_m2=_panel_mass(layer), method="barrier_mpp", incidence_angles_deg=angles)
     if isinstance(layer, PerforatedLayer):
         matrix = tmm.perforated_panel_layer(frequencies, jnp.asarray(layer.thickness_m), jnp.asarray(layer.hole_diameter_m),
-            air=air, open_area=_open_area(layer), surface_mass_kg_m2=_panel_mass(layer), method="barrier", end_correction="jb", incidence_angles_deg=angles)
+            air=air, open_area=_open_area(layer), surface_mass_kg_m2=_panel_mass(layer), method="circular_tube", incidence_angles_deg=angles)
         return _backed_sheet(matrix, layer, frequencies, angles)
     if isinstance(layer, SlottedLayer):
         matrix = tmm.slotted_panel_layer(frequencies, jnp.asarray(layer.thickness_m), jnp.asarray(layer.slot_width_m),

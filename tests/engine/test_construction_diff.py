@@ -20,8 +20,10 @@ from pydantic import TypeAdapter
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.paths import config_path
+from aosr.config.physics_constants import load_physics_constants
 from aosr.materials.construction_models import AirLayer, Assembly, PorousLayer, SurfaceMaterial
 from aosr.runtime import child_process_env, configure_jax
+from tests.engine import _perforated_tube_cases as tube_cases
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL, IMPEDANCE_ABS, REFERENCE_REL
 from tests.engine.test_wall_surfaces import _CPU_PIN_VARS
@@ -33,14 +35,14 @@ EXTRA = {"test_bonded_vpr": BONDED_VPR}
 Bits = dict[str, object]
 
 
-def _run(mode: str, directory: Path) -> dict[str, object]:
+def _run(mode: str, directory: Path, payload: object = None) -> dict[str, object]:
     env = child_process_env(threads=1).copy()
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory)
     output, extra = directory / f"{mode}.json", directory / f"{mode}-extra.json"
-    extra.write_text(json.dumps(EXTRA))
+    extra.write_text(json.dumps(EXTRA if payload is None else payload))
     process = subprocess.run([sys.executable, str(PROBE), mode, str(output), str(extra)], cwd=directory, env=env,
                              capture_output=True, text=True, timeout=600)
     assert process.returncode == 0, process.stdout + process.stderr
@@ -138,10 +140,14 @@ def test_single_parameter_perturbation_matches_rebuilt_existing_entry(
 
 
 def test_jit_and_vmap_preserve_direct_results(tmp_path: Path) -> None:
-    """vmap 對逐組直接呼叫逐位相同；jit 有編譯器合併運算的捨入，用傳遞矩陣移植考卷 jit 那把尺。"""
-    rows = cast(dict[str, dict[str, dict[str, Bits]]], _run("transforms", tmp_path))
-    assert set(rows) == set(_presets())
+    """vmap 對逐組直接呼叫逐位相同；jit 有編譯器合併運算的捨入，用傳遞矩陣移植考卷 jit 那把尺。
+
+    「short」那一列是四組參數、三頻點的短軸（#2082 審查第 1 輪）；預設以外另加 #2076 的圓孔板構造與單片方格板。"""
+    extra = {**EXTRA, **tube_cases.TRANSFORM_CASES}
+    rows = cast(dict[str, dict[str, dict[str, Bits]]], _run("transforms", tmp_path, extra))
+    assert set(rows) == set(_presets()) | set(tube_cases.TRANSFORM_CASES)
     for name, row in rows.items():
+        assert set(row) == {"normal", "angles", "short"}, name
         for key, values in row.items():
             assert values["vmap"]["dtype"] == values["pointwise"]["dtype"] == "complex128"
             np.testing.assert_array_equal(_decode(values["vmap"]), _decode(values["pointwise"]), err_msg=f"{name}:{key}:vmap")
@@ -189,3 +195,100 @@ def test_single_precision_search_hits_measured_row_like_the_double_entry(tmp_pat
             wall = key.rsplit("_", 1)[1]
             expected = _decode(existing[wall + ("_paris" if key.startswith("paris") else "")])
             np.testing.assert_allclose(_decode(values), expected, rtol=SINGLE_REL, atol=0, err_msg=f"{mode}:{key}")
+
+
+# ---- #2076／#853 一般圓孔板改用圓管黏性解：產品對獨立公式（尺全部從傳遞矩陣移植考卷 import，不另寫數字） ----
+# 中央差分相對步長同 _construction_diff_probe.STEP 與 _transfer_matrix_probe.gradients；父行程不載入探針，所以照抄一份。
+TUBE_STEP = 1e-5
+
+
+@pytest.fixture(scope="module")
+def tube(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    cases = {"documents": {"cavity": tube_cases.PANEL_CAVITY, "full": tube_cases.PANEL_MELAMINE_CAVITY,
+                           **{"wide_" + name: document for name, document in tube_cases.WIDE_SHEETS.items()}},
+             "wide": list(tube_cases.WIDE_SHEETS), "frequencies": tube_cases.FREQUENCIES.tolist(),
+             "fields": list(tube_cases.GRADIENT_FIELDS), "gradient_frequencies": list(tube_cases.GRADIENT_FREQUENCIES)}
+    return _run("tube", tmp_path_factory.mktemp("construction-diff-tube"), cases)
+
+
+def _close(actual: np.ndarray, expected: np.ndarray, message: str) -> None:
+    """阻抗實虛部各自用傳遞矩陣移植考卷的相對與絕對兩項。"""
+    for part in (np.real, np.imag):
+        np.testing.assert_allclose(part(actual), part(expected), rtol=REFERENCE_REL, atol=IMPEDANCE_ABS, err_msg=message)
+
+
+def _is_close(actual: np.ndarray, expected: np.ndarray) -> bool:
+    return all(np.allclose(part(actual), part(expected), rtol=REFERENCE_REL, atol=IMPEDANCE_ABS) for part in (np.real, np.imag))
+
+
+def test_perforated_panel_on_cavity_matches_tube_formula_every_hertz(tube: dict[str, object]) -> None:
+    """12/3/48 mm 方格圓孔板＋98 mm 空腔剛背，20–300 Hz 每 1 Hz：產品入口＝獨立薄片公式＋空腔解析解 −jρc·cot(kL)。
+
+    舊的集中薄片（`barrier`，高頻薄邊界層近似）在這裡差一到兩成，一定紅；換錯貝索比值、端部電阻或孔口修正也紅。
+    """
+    air = load_physics_constants(config_path("physics_constants.toml"))
+    f = tube_cases.FREQUENCIES
+    sheet = tube_cases.square_sheet(f, .012, .003, .048, density=air.air_density_kg_m3, viscosity=air.air_viscosity_pa_s)
+    expected = sheet - 1j * air.rho_c / np.tan(2 * np.pi * f / air.sound_speed_m_s * .098)
+    actual = _decode(tube["cavity"])
+    assert cast(dict[str, object], tube["cavity"])["dtype"] == "complex128"
+    _close(actual, expected, "cavity")
+    _close(actual[f == 100.], expected[f == 100.], "100 Hz")
+
+
+def test_perforated_melamine_cavity_matches_independent_report_at_100hz(tube: dict[str, object]) -> None:
+    """兩份核對報告的完整構造（板＋40 mm 美耐皿＋98 mm 空腔，剛背）100 Hz：等於報告獨立程式的值（抄 CSV，%.17g）。
+    舊程式那一點是 743.6+2150.7j，紅。"""
+    _close(_decode(tube["full_100"]), np.asarray([tube_cases.REPORT_100HZ_RIGID]), "100 Hz rigid")
+
+
+def test_square_end_correction_uses_hole_over_pitch(tube: dict[str, object]) -> None:
+    """#853：方格孔口修正的 ξ＝d/p（原文 Table 1），不是 √φ。8/18R 幾何放大兩者的差：d/p 版過尺、√φ 版不過。"""
+    air = load_physics_constants(config_path("physics_constants.toml"))
+    f, rho, mu = tube_cases.FREQUENCIES, air.air_density_kg_m3, air.air_viscosity_pa_s
+    sheet = _decode(tube["wide_square"]) - air.rho_c
+    phi = np.pi * .004**2 / .018**2
+    _close(sheet, tube_cases.tube_sheet_impedance(f, .0125, .008, phi, .008 / .018, density=rho, viscosity=mu), "d/p")
+    assert not _is_close(sheet, tube_cases.tube_sheet_impedance(f, .0125, .008, phi, np.sqrt(phi), density=rho, viscosity=mu))
+
+
+def test_staggered_end_correction_uses_equivalent_square(tube: dict[str, object]) -> None:
+    """交錯 60° 沒有原文方格式：程式用同開孔率的等效方格 ξ＝2√(φ/π)（工程項，決策紙 §五）。"""
+    air = load_physics_constants(config_path("physics_constants.toml"))
+    f = tube_cases.FREQUENCIES
+    phi = np.pi / (2 * np.sqrt(3)) * (.008 / .018) ** 2
+    expected = tube_cases.tube_sheet_impedance(f, .0125, .008, phi, 2 * np.sqrt(phi / np.pi),
+                                               density=air.air_density_kg_m3, viscosity=air.air_viscosity_pa_s)
+    _close(_decode(tube["wide_staggered_60"]) - air.rho_c, expected, "staggered_60")
+
+
+def test_perforated_tube_gradients_match_independent_central_difference(tube: dict[str, object]) -> None:
+    """可微入口對板厚、孔徑、孔距的 jit(grad)，對獨立公式的中央差分；比無量綱 p·dZ/dp（Z 除 ρc），
+    尺同本檔 test_gradients_match_central_difference（GRADIENT_REL／GRADIENT_ABS）。空腔項跟這三格無關，
+    所以獨立那邊只差分薄片。每一格兩邊都要大於 GRADIENT_ABS，抓參數沒接進公式。"""
+    air = load_physics_constants(config_path("physics_constants.toml"))
+    rows = cast(list[dict[str, object]], tube["gradients"])
+    assert {(row["frequency"], row["part"], row["field"]) for row in rows} == {
+        (f, part, field) for f in tube_cases.GRADIENT_FREQUENCIES for part in ("real", "imag")
+        for field in tube_cases.GRADIENT_FIELDS}
+    base = {"thickness_m": .012, "hole_diameter_m": .003, "hole_spacing_m": .048}
+    for row in rows:
+        field, value = cast(str, row["field"]), float(cast(float, row["value"]))
+        assert value == base[field], row
+        take = np.real if row["part"] == "real" else np.imag
+
+        def sheet(x: float, field: str = field) -> float:
+            p = {**base, field: x}
+            z = tube_cases.square_sheet(np.asarray([cast(float, row["frequency"])]), p["thickness_m"], p["hole_diameter_m"],
+                                        p["hole_spacing_m"], density=air.air_density_kg_m3, viscosity=air.air_viscosity_pa_s)
+            return float(take(z)[0]) / air.rho_c
+        delta = value * TUBE_STEP
+        central = (sheet(value + delta) - sheet(value - delta)) / (2 * delta) * value
+        automatic = float(cast(float, row["automatic_scaled"]))
+        np.testing.assert_allclose(automatic, central, rtol=GRADIENT_REL, atol=GRADIENT_ABS, err_msg=str(row))
+        assert abs(automatic) > GRADIENT_ABS and abs(central) > GRADIENT_ABS, row
+
+
+def test_circular_tube_rejects_end_correction_option(tube: dict[str, object]) -> None:
+    """circular_tube 的孔口修正寫死在式內；呼叫端再給 end_correction 要拒收，不准默默忽略。"""
+    assert "fixed square-lattice end correction" in cast(str, tube["rejects_end_correction"])
