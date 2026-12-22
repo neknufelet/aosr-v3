@@ -3105,8 +3105,8 @@ function detailTable() {
       const flat = wall === "floor" || wall === "ceiling";
       const size = !item.box ? "" : flat ? `${shownMetres(item.box[1] - item.box[0], 2)} × ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`
         : `寬 ${shownMetres(item.box[1] - item.box[0], 2)} × 高 ${shownMetres(item.box[3] - item.box[2], 2)} 公尺`;
-      const what = item.shown === "unknown" ? `待確認：${uncertainWords(item.construction)}` : item.shown === "search" ? ZONE_MODE_WORDS.search : item.shown === "fixed" ? ZONE_MODE_WORDS.fixed
-        : item.shown === "opening" ? "門窗" : "初始材質";
+      const what = item.shown === "unknown" ? `待確認：${uncertainWords(item.construction)}`
+        : kinds.find(([, kind]) => kind === item.shown)[0];
       row.append(el("td", null, zoneWhereText(item)), el("td", null, size), el("td", null, what));
       table.append(row);
     }

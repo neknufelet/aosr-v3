@@ -68,10 +68,35 @@ def test_swapping_two_zones_changes_the_answer_although_the_totals_do_not(tmp_pa
     assert _from_zone_page(tmp_path, swapped)["zone_tally"] == found
 
 
+def test_an_old_scheme_with_six_numbers_is_classified_too(tmp_path: Path) -> None:
+    """六面折成六個阻抗數字的舊方案，有沒有切角兩頁都要分得出來（斜牆跟著側牆、那裡沒有材料可拿）；換過的那一面寫它的阻抗。"""
+    for chamfered in (False, True):
+        case, folder = room.folded_numbers(chamfered=chamfered), tmp_path / str(chamfered)
+        case.write(folder)
+        data = _from_material_page(folder)
+        assert data["tally"] == case.tally
+        row, = cast(dict[str, list[Record]], data["walls"])["y0"]
+        assert (row["mode"], row["words"]) == ("fixed", "固定阻抗 50,000 Pa·s/m")
+        assert _from_zone_page(folder, case)["zone_tally"] == case.tally
+
+
+@pytest.mark.parametrize("entries", [5, ["x"], [{"area": "rectangle", "id": ["a"], "u_m": [0, 1], "v_m": [0, 1]}],
+                                     [{"area": "rectangle", "u_m": [0, 1], "v_m": [0, 1]}]])
+def test_a_draft_with_a_broken_zone_list_still_gets_its_answer(entries: object, tmp_path: Path) -> None:
+    """改到一半的草稿某一面的分區寫壞了：限制檢查照舊講是哪一面讀不出來，分類那一格不給，不准整個請求失敗。"""
+    case = room.shoebox()
+    case.write(tmp_path)
+    assert "zone_tally" in _from_zone_page(tmp_path, case)
+    cast(Record, cast(Record, case.document["scene"])["surface_zones_by_wall"])["x0"] = entries
+    reply = _from_zone_page(tmp_path, case)
+    assert "zone_tally" not in reply and "讀不出來" in cast(list[str], reply["refusals"])[0]
+
+
 def test_a_draft_that_cannot_be_read_leaves_the_tally_out_and_other_callers_see_no_change(tmp_path: Path) -> None:
     """設計設定讀不懂時不猜（03 退回自己那一份規則）；沒要面字母的呼叫端回覆不多一格。"""
     case = room.shoebox()
     case.write(tmp_path)
+    assert "zone_tally" in _from_zone_page(tmp_path, case)
     broken = Case(case.document, {"x0": {"z1": {"mode": "no-such-mode"}}}, case.answer)
     assert "zone_tally" not in _from_zone_page(tmp_path, broken)
     assert "zone_tally" not in _from_zone_page(tmp_path, case, faces=False)

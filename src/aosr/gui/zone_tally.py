@@ -19,7 +19,7 @@ from typing import Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from aosr.gui.corner_zone_edit import corner_entries
+from aosr.gui.corner_zone_edit import CornerCutError, corner_entries
 from aosr.gui.material_surfaces import OPENING_KIND_WORDS, OpeningKind
 from aosr.gui.opening_contract import OpeningZone
 from aosr.gui.wall_words import CORNER_WORDS
@@ -64,14 +64,27 @@ def zone_kind(setting: ZoneDesign | None, material: SurfaceMaterial | None, spec
     return "opening" if opening else "keep"
 
 
-def _entries(document: Mapping[str, object], wall: str) -> Sequence[Mapping[str, object]]:
-    """這一面現在的分區；六面沒寫分區的是整面一區，沒切過的斜牆照它自己的材質或跟著側牆。"""
+def face_materials(document: Mapping[str, object], wall: str) -> dict[str, object]:
+    """這一面現在每一區的材料（區代號 → 方案裡寫的那一份）。六面沒寫分區的是整面一區；沒切過的斜牆照它自己的材質或跟著側牆。
+    六個數字的舊方案沒有材料，那一區是 None。草稿寫壞了（不是清單、代號不是字、兩區同一個代號）丟 ``ValueError``。"""
     if wall in CORNER_WORDS:
-        return corner_entries(document, wall)
-    scene = cast(Mapping[str, object], document["scene"])
-    by_wall = scene.get("surface_zones_by_wall")
-    entries = by_wall.get(wall) if isinstance(by_wall, Mapping) else None
-    return cast(Sequence[Mapping[str, object]], entries or [{"area": WHOLE_WALL_KEY}])
+        try:
+            entries: object = corner_entries(document, wall)
+        except CornerCutError:
+            entries = None
+    else:
+        scene = cast(Mapping[str, object], document["scene"])
+        by_wall = scene.get("surface_zones_by_wall")
+        entries = by_wall.get(wall) if isinstance(by_wall, Mapping) else None
+    if entries and not isinstance(entries, list):
+        raise ValueError(f"{wall} 的分區讀不出來")
+    found: dict[str, object] = {}
+    for entry in cast(Sequence[object], entries or [{"area": WHOLE_WALL_KEY}]):
+        key = (entry.get("id") if entry.get("area") == "rectangle" else WHOLE_WALL_KEY) if isinstance(entry, Mapping) else None
+        if not isinstance(key, str) or key in found:
+            raise ValueError(f"{wall} 有一區的代號讀不出來")
+        found[key] = cast(Mapping[str, object], entry).get("material")
+    return found
 
 
 class _Specials:
@@ -112,8 +125,7 @@ def zone_tally(document: Mapping[str, object], design: DesignSettings | None, li
     specials = _Specials(library)
     found: Tally = {}
     for wall, face in faces.items():
-        materials = {entry.get("id") if entry.get("area") == "rectangle" else WHOLE_WALL_KEY: entry.get("material")
-                     for entry in _entries(document, wall)}
+        materials = face_materials(document, wall)
         numbers = block_numbers(document, wall)
         if set(numbers) != set(materials):
             raise ValueError(f"{face['letter']} 面有讀不出號碼的區")

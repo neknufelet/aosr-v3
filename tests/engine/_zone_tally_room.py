@@ -170,6 +170,24 @@ F-1 ceiling/whole_wall keep
 """
 # 指了一模一樣的原方案：那兩面看得出就是原牆。
 KNOWN_ORIGINAL = UNKNOWN.replace("unknown", "keep")
+FOLDED = """
+A-1 x0/whole_wall keep
+B-1 yL/whole_wall keep
+C-1 xL/whole_wall keep
+D-1 y0/whole_wall fixed
+E-1 floor/whole_wall keep
+F-1 ceiling/whole_wall search
+"""
+FOLDED_CHAMFERED = """
+A-1 x0/whole_wall keep
+B-1 front_right/whole_wall keep
+C-1 yL/whole_wall keep
+D-1 xL/whole_wall keep
+E-1 y0/whole_wall fixed
+F-1 front_left/whole_wall keep
+G-1 floor/whole_wall keep
+H-1 ceiling/whole_wall search
+"""
 
 
 def expected(text: str) -> Tally:
@@ -196,13 +214,22 @@ class Case:
     answer: str
     original: Record | None = None
 
+    def named(self, name: str) -> Case:
+        """同一間房換一個方案名字：好幾間要放進同一個資料夾時用。"""
+        original = None if self.original is None else self.original | {"scheme_id": f"{name}-bare"}
+        return Case(self.document | {"scheme_id": name}, self.zones, self.answer, original)
+
+    @property
+    def name(self) -> str:
+        return cast(str, self.document["scheme_id"])
+
     @property
     def tally(self) -> Tally:
         return expected(self.answer)
 
     def design(self) -> Record:
-        return {"scheme_id": NAME, "left_right_symmetry": "off", "zones": self.zones,
-                **({} if self.original is None else {"original_scheme_id": ORIGINAL})}
+        return {"scheme_id": self.name, "left_right_symmetry": "off", "zones": self.zones,
+                **({} if self.original is None else {"original_scheme_id": self.original["scheme_id"]})}
 
     def write(self, folder: Path) -> None:
         """方案、設計設定、材料庫寫進資料夾；資料夾可以已經有別的東西。"""
@@ -240,9 +267,13 @@ def _put(document: Record, wall: str, key: str, entry_id: str) -> None:
     zone["material"] = json.loads(_surface(entry_id))
 
 
+def _checked(document: Record) -> Record:
+    return cast(Record, json.loads(Scheme.model_validate(document).model_dump_json()))
+
+
 def _done(document: Record, name: str = NAME) -> Record:
     filled = cast(Record, fill_corner_materials(document)) if cast(Record, document["scene"]).get("plan") else document
-    return cast(Record, json.loads(Scheme.model_validate(filled | {"scheme_id": name}).model_dump_json()))
+    return _checked(filled | {"scheme_id": name})
 
 
 def _without_plan(document: Record) -> Record:
@@ -334,6 +365,19 @@ def unknown_original() -> Case:
 def known_original() -> Case:
     case = unknown_original()
     return Case(case.document, case.zones, KNOWN_ORIGINAL, original=_done(case.document, ORIGINAL))
+
+
+def folded_numbers(*, chamfered: bool) -> Case:
+    """六面折成六個阻抗數字的舊方案（沒有分區清單、沒有材料），左牆跟指的原方案不同：看得出換過，算指定。"""
+    document = corners.document("x0", "front", NAME)
+    scene = cast(Record, document["scene"])
+    del scene["surface_zones_by_wall"]
+    if not chamfered:
+        del scene["plan"]
+    scene["impedance_pa_s_per_m_by_wall"] = {wall: 50000.0 for wall in ("floor", "ceiling", "x0", "xL", "y0", "yL")}
+    before = deepcopy(document) | {"scheme_id": ORIGINAL}
+    cast(Record, cast(Record, before["scene"])["impedance_pa_s_per_m_by_wall"])["y0"] = 9000.0
+    return Case(_checked(document), _searched({"ceiling": ("whole_wall",)}), FOLDED_CHAMFERED if chamfered else FOLDED, original=_checked(before))
 
 
 CASES = {"eight-faces": eight_faces, "shoebox": shoebox, "four-corners": four_corners, "whole-walls": whole_walls,

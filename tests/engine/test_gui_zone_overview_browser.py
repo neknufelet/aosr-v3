@@ -308,7 +308,7 @@ _SIZE_ROWS = """() => [...document.querySelectorAll('#zone-details tr[data-zone]
 # 挑材料頁的圖：「牆/區代號」→［號碼, 分類（class 那一個字）］。
 _MAP_ZONES = """() => Object.fromEntries([...document.querySelectorAll('.zm-map .zm-zone')].map(zone =>
     [zone.dataset.zone, [zone.querySelector('.zm-num').textContent, zone.classList[1]]]))"""
-_CLASS_WORDS = {"search": "最佳化材料", "fixed": "指定材料", "keep": "初始材質", "opening": "門窗"}
+_CLASS_WORDS = {"search": "程式挑", "fixed": "指定", "keep": "初始材質", "opening": "門窗"}
 # 伺服器那一份拿掉（還沒回來、或查失敗的樣子）：03 退回這一頁自己的規則。
 _FORGET_TALLY = "() => { delete zoneLimits.zone_tally; renderZoneOverview(); }"
 
@@ -342,14 +342,15 @@ def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Pa
 
 
 def test_the_zone_page_falls_back_to_its_own_rule_with_the_same_answer(tmp_path: Path, browser: Browser) -> None:
-    """#2088：伺服器那一份還沒回來或查失敗時，03 照這一頁自己的規則算，每一間考卷房的每一區都跟手寫的答案一樣；
-    伺服器那一份在的時候照它（把它改掉一區，畫面跟著改）。挑材料頁的圖也是同一份答案。"""
-    for name, build in CASES.items():
-        case, folder = build(), tmp_path / name
-        case.write(folder)
-        with _serve(folder) as base, _open(browser, base) as watched:
-            page = watched.page
-            _open_scheme(page, TALLY_NAME)
+    """#2088：伺服器那一份還沒回來或查失敗時，03 照這一頁自己的規則算，每一區都跟手寫的答案一樣；伺服器那一份在的時候
+    照它（把它改掉一區，畫面跟著改）。挑材料頁的圖也是同一份答案。只開會走到不同規則的四間，七間全比在 test_gui_zone_tally。"""
+    cases = {name: CASES[name]().named(f"tally-{name}") for name in ("four-corners", "swapped-openings", "unknown-original", "known-original")}
+    for case in cases.values():
+        case.write(tmp_path)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        for name, case in cases.items():
+            _open_scheme(page, case.name)
             open_zone_page(page)
             assert page.evaluate(_PAGE_ZONES) == _answer(case), name
             page.evaluate(_FORGET_TALLY)
@@ -357,7 +358,9 @@ def test_the_zone_page_falls_back_to_its_own_rule_with_the_same_answer(tmp_path:
             page.evaluate("() => { zoneLimits.zone_tally = {floor: {whole_wall: {label: 'Z-9', kind: 'fixed'}}}; renderZoneOverview(); }")
             changed = cast(dict[str, list[str]], page.evaluate(_PAGE_ZONES))
             assert changed["floor/whole_wall"][1] == "fixed", f"{name}：伺服器那一份在的時候要照它"
-            page.goto(f"{base}/gradient?scheme={TALLY_NAME}")
+            page.goto(base)
+        for name, case in cases.items():
+            page.goto(f"{base}/gradient?scheme={case.name}")
             expect(page.locator(".zm-map")).to_be_visible()
             assert page.evaluate(_MAP_ZONES) == _answer(case), f"{name}：挑材料頁"
-            assert watched.page_errors == [] and watched.console_errors == [], name
+        assert watched.page_errors == [] and watched.console_errors == []

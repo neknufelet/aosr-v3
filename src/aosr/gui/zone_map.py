@@ -21,14 +21,13 @@ from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, zone_of
 from aosr.gui.material_names import impedance_words, material_name, plain_words, registered_entry
 from aosr.gui.material_surfaces import placement
 from aosr.gui.reference_only import reference_only
-from aosr.gui.corner_zone_edit import corner_entries
-from aosr.gui.wall_words import CORNER_WORDS, wall_words
+from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_block_names import FaceLabel, face_labels
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
 from aosr.gui.zone_construction import ComparisonWalls, OriginalProblem
 from aosr.gui.zone_limits import backing_depth_m, depth_cap, zone_limits
-from aosr.gui.zone_tally import Tally, zone_tally
+from aosr.gui.zone_tally import Tally, face_materials, zone_tally
 from aosr.materials.construction_models import Layer, MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.materials.library import LibraryEntry
 from aosr.physics.report_plan import corner_widths
@@ -147,7 +146,7 @@ def _zones_by_face(scheme: Scheme, document: Mapping[str, object], faces: Mappin
                           zone if isinstance(zone, RectangleZone) else None) for zone in zones] for wall, zones in by_wall.items()}
     for wall in faces:
         if wall not in found:
-            whole = corner_entries(document, wall)[0]["material"] if wall in CORNER_WORDS else None
+            whole = face_materials(document, wall)[WHOLE_WALL_KEY]
             found[wall] = [_Zone(WHOLE_WALL_KEY, None if whole is None else _MATERIAL.validate_python(whole), None)]
     return found
 
