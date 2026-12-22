@@ -325,7 +325,7 @@ def test_page_and_static_files_are_served(tmp_path: Path) -> None:
 
     _serve(data_dir, FakeLauncher(), scenario)
     page, script, style, home = seen
-    assert page.status_code == 200 and "第三階段搜尋" in page.text and 'src="/static/gradient.' in page.text
+    assert page.status_code == 200 and "<title>最佳化材料</title>" in page.text and 'src="/static/gradient.' in page.text
     assert script.status_code == 200 and "/api/gradient/runs/" in script.text
     assert style.status_code == 200 and home.status_code == 200 and "`/gradient?scheme=" in home.text
 

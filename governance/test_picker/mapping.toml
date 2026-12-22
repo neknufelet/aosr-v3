@@ -79,7 +79,7 @@ source = "人工"
 reason = "房型匯入、立體預覽和頁面間共用的房間資料。"
 
 [[map]]
-paths = ["src/aosr/gui/static/gradient.*", "src/aosr/gui/gradient_*.py"]
+paths = ["src/aosr/gui/static/gradient.*", "src/aosr/gui/static/gradient_pair.js", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/gradient_*.py"]
 tests = ["tests/engine/test_gui_gradient*", "tests/engine/test_gradient_*identity*", "tests/engine/slow_gui_gradient_jobs.py"]
 source = "人工"
 reason = "梯度頁與工作狀態。"

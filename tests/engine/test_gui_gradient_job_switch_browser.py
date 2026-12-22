@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Browser, Request, Route, expect
 
 from aosr.gui.gradient_plan import GradientRequest
+from tests.engine._gradient_page_steps import pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _data, _serve
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _finish, _folder, _jobs
@@ -39,12 +40,13 @@ def test_a_job_that_cannot_be_read_does_not_inherit_the_last_jobs_resume(browser
                 resumes.append(urlsplit(request.url).path)
 
         page.on("request", sent)
-        page.locator(f'#job-list tr[data-job="{second}"]').get_by_role("button").click()
-        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
+        pick_record(page, second)
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
         expect(page.locator("#job-resume")).to_be_hidden()
         expect(page.locator("#job-title")).not_to_contain_text(first[:8])
         # 就算鈕被別的路叫到（鍵盤、舊畫面），畫面上不是這一跑也不送。
-        page.evaluate("() => document.getElementById('job-resume').click()")
+        expect(page.locator("#job-resume")).to_have_count(0)
+        page.evaluate("id => jobAction('resume', id)", second)
         expect(page.locator("#job-message")).to_contain_text("還沒讀到")
         page.evaluate("() => fetch('/api/schemes').then((reply) => reply.json())")
         assert resumes == []
@@ -62,7 +64,7 @@ def test_switching_to_a_readable_job_shows_its_own_buttons(browser: Browser, tmp
         held: list[Route] = []
         page.route(f"**/api/gradient/jobs/{second}", lambda route: held.append(route), times=1)
         with page.expect_request(lambda request: urlsplit(request.url).path == f"/api/gradient/jobs/{second}"):
-            page.locator(f'#job-list tr[data-job="{second}"]').get_by_role("button").click()
+            pick_record(page, second)
         # 乙還在路上：甲的鈕不留著讓人按。
         expect(page.locator("#job-resume")).to_be_hidden()
         held[0].continue_()
@@ -71,4 +73,4 @@ def test_switching_to_a_readable_job_shows_its_own_buttons(browser: Browser, tmp
         with page.expect_request(lambda request: request.method == "POST") as posted:
             page.locator("#job-resume").click()
         assert urlsplit(posted.value.url).path == f"/api/gradient/jobs/{second}/resume"
-        expect(page.locator("#job-message")).to_have_text("接續了。")
+        expect(page.locator("#job-message")).to_have_text("接著跑了。")

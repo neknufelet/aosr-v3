@@ -8,6 +8,7 @@ from playwright.sync_api import Browser, Dialog, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, failed, hold, named_result, one_room, recalculated, searched,
                                             started, two_rooms, wait_held, with_design)
+from tests.engine._gradient_page_steps import open_options
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -219,6 +220,7 @@ def test_a_late_older_room_list_does_not_replace_the_newer_one(browser: Browser,
                 break
             page.wait_for_timeout(50)
         button.click()
+        open_options(page)
         page.locator("#scheme-pick").select_option(OTHER)
         assert page.evaluate("""() => [document.querySelector('#room-menu-button .room-name').textContent,
             document.querySelectorAll('#room-menu-button .room-dot').length]""") == [OTHER, 0]

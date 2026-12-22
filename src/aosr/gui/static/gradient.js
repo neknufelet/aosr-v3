@@ -1,6 +1,6 @@
 "use strict";
-// 第三階段搜尋頁（#1082 段 1-6b、#1742 左欄收乾淨）：選方案 → 開始挑材料（缺替身時伺服器自動先準備並接續開跑）→
-// 進度、停止、接續、終點 → 存成方案算結果頁。
+// 最佳化材料頁（#1082 段 1-6b、#1742；#2110 起跟 03 同一個固定骨架）：先核對這一間要最佳化哪幾區、會開哪幾份 → 開始（缺資料時伺服器
+// 自己先準備再接著開跑）→ 完整重算 → 放進 04 結果。右下角永遠只有一顆，照 finish_steps.js 那張表；進度、停止、紀錄都在同一頁。
 // 判斷全交給伺服器（gradient_jobs、gradient_prepare、surrogate_builds、gradient_follow）；這裡只把選項排成請求、照實顯示。
 // 所有 POST 都帶 content-type: application/json，沒有內容就送 {}（網頁中介層不收別的）。
 
@@ -11,9 +11,10 @@ const WALLS = {floor: "地板", ceiling: "天花", x0: "x 起點牆", xL: "x 終
 const WHOLE_WALL = "whole_wall";
 const RUNNING_BUILD = new Set(["preparing", "building", "fixed_checking", "validating", "checking", "installing", "stopping"]);
 const PLAN_BLOCKS = ["form-block", "plan-block", "start-block"];
-const RUN_WORDS = {running: "一般計算中", done: "一般計算做完了", failed: "一般計算失敗", stopped: "一般計算已停止",
-  interrupted: "一般計算中斷", unknown: "一般計算狀態讀不到"};
+const RUN_WORDS = {running: "正在整理結果", done: "結果整理好了", failed: "整理結果沒做完", stopped: "整理結果停了",
+  interrupted: "整理結果中斷了", unknown: "整理到哪讀不到"};
 
+document.body.classList.add("zone-page-open");  // 跟 03 同一份樣式：整頁一欄、不捲
 const byId = (id) => document.getElementById(id);
 const params = new URLSearchParams(window.location.search);
 let schemeId = params.get("scheme");
@@ -64,6 +65,17 @@ let knownBuilds = [];
 let polling = false;
 let pollAgain = false;
 
+// 骨架（#2110）：view 怎麼看、wall 單面看哪一面、only 圖例只看哪一類、runs 看紀錄、all 全部房間、by 右欄清單怎麼排；
+// mapJob：進紀錄之前圖這邊看著的那一次，離開紀錄時放回去。
+const look = {view: "flat", wall: null, lastWall: null, only: null, runs: false, all: false, by: "how", mapJob: null};
+let listingState = "wait", listingMisses = 0;
+// 現在選著的那一次讀到的樣子（{view} 或讀不到的 {failed}）；每一次另外要知道的：細節（放進 04 了沒）、03 之後改過沒有。
+let shownJob = null;
+const jobFacts = new Map();
+const skipped = new Map();  // 按過「另開一次」：這一間這個時間以前開始的都留在紀錄裡，頁底從頭開始
+const startFoot = {off: true, busy: false, sending: null, problem: ""};
+let sendingJob = null;  // 頁底那一顆正在送的那一次
+
 function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
@@ -82,6 +94,14 @@ function referenceNote(tag, id, reference) {
     el("details", {}, el("summary", {text: reference.why_label}), el("p", {text: reference.why})));
 }
 
+// 伺服器與命令列的用詞換成畫面上的用詞；「看出錯紀錄」裡的原文不經過這一支。
+const WORDS_OF_PAGE = [["第三階段搜尋", "最佳化材料"], ["梯度搜尋", "最佳化材料"], ["開始挑材料", "開始最佳化材料"], ["挑材料", "最佳化材料"], ["程式挑", "最佳化材料"],
+  ["終點計算中（完整模型重算）", "完整重算中"], ["終點計算中", "完整重算中"], ["終點的服務", "完整重算的服務"], ["可以跑終點", "可以完整重算"],
+  ["重跑終點", "再完整重算一次"], ["跑終點", "完整重算"], ["做完了：終點算好、方案已匯出", "完整重算好了"], ["終點", "完整重算"], ["要先建替身", "要先準備資料"], ["替身", "先準備的資料"],
+  ["接續", "接著跑"], ["這一跑", "這一次"], ["那一跑", "那一次"], ["開一跑", "開一次"], ["搜尋中", "最佳化中"], ["搜尋做完", "最佳化好"], ["搜尋失敗", "沒算成"],
+  ["搜尋本體", "程式"], ["一般計算", "整理結果"]];
+function plainWords(text) { return WORDS_OF_PAGE.reduce((said, [inside, shown]) => said.replaceAll(inside, shown), String(text ?? "")); }
+
 function say(id, text, bad = false) {
   const node = byId(id);
   node.textContent = text || "";
@@ -93,7 +113,7 @@ async function api(path, body = undefined, messageId = null, wanted = () => true
   const options = body === undefined ? {} :
     {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)};
   const slow = messageId ? setTimeout(() => {
-    if (wanted()) say(messageId, "還在等伺服器回應（可能在等開跑鎖：別的網頁正在開一跑）…");
+    if (wanted()) say(messageId, "還在等伺服器回應（可能在等開跑鎖：別的網頁正在開一次）…");
   }, SLOW_MS) : null;
   try {
     const reply = await fetch(path, options);
@@ -109,33 +129,33 @@ async function api(path, body = undefined, messageId = null, wanted = () => true
   }
 }
 
-// 左欄那一行只留狀態本身，括號裡的細節在這一跑那一塊。
+// 一行裡只留狀態本身，括號裡的細節在那一次的紀錄。
 function brief(text) { return String(text).replace(/（[^（）]*）$/, ""); }
 
 // 忙碌時伺服器只給代號（一跑的代號，或別處開的服務名）：照清單翻成白話，不把英文服務代號印上畫面。
 function busyWho(busy) {
   const job = knownJobs.find((item) => item.job_id === busy);
   const where = (owner) => owner === schemeId ? "" : `「${owner}」`;
-  if (job) return {text: `方案「${job.scheme_id}」的第三階段搜尋（${job.state_text}）`, job: job.job_id,
-    short: `${where(job.scheme_id)}正在跑・${brief(job.state_text)}`};
+  if (job) return {text: `「${job.scheme_id}」的最佳化材料（${plainWords(job.state_text)}）`, job: job.job_id,
+    short: `${where(job.scheme_id)}正在跑・${plainWords(brief(job.state_text))}`};
   if (activePrepare && activePrepare.state === "preparing" &&
       (busy === activePrepare.build_id || busy === `aosr-gradient-surrogate-${activePrepare.build_id}`)) {
-    return {text: `方案「${activePrepare.scheme_id}」正在先準備`,
-      short: `${where(activePrepare.scheme_id)}正在先準備`};
+    return {text: `「${activePrepare.scheme_id}」正在先準備資料`,
+      short: `${where(activePrepare.scheme_id)}正在先準備資料`};
   }
   const build = knownBuilds.find((item) => item.unit === busy || item.build_id === busy);
-  if (build) return {text: `方案「${build.scheme_id}」正在先準備（${build.state_text}）`,
-    short: `${where(build.scheme_id)}正在先準備・${brief(build.state_text)}`};
-  if (busy.startsWith("aosr-gradient-surrogate-")) return {text: "別處的建替身", short: "別處正在建替身"};
-  if (busy.startsWith("aosr-gradient-")) return {text: "別處的挑材料", short: "別處正在挑材料"};
+  if (build) return {text: `「${build.scheme_id}」正在先準備資料（${plainWords(build.state_text)}）`,
+    short: `${where(build.scheme_id)}正在先準備資料・${plainWords(brief(build.state_text))}`};
+  if (busy.startsWith("aosr-gradient-surrogate-")) return {text: "別處的先準備資料", short: "別處正在先準備資料"};
+  if (busy.startsWith("aosr-gradient-")) return {text: "別處的最佳化材料", short: "別處正在最佳化材料"};
   if (busy.startsWith("aosr-search-")) return {text: "網頁開的擺位搜尋", short: "喇叭座位搜尋正在跑"};
   if (busy.startsWith("搜尋 ")) return {text: "命令列開的擺位搜尋（資料夾正被計算行程拿著）", short: "命令列的擺位搜尋正在跑"};
   return {text: "別處的計算", short: "別處的計算正在跑"};
 }
 
 function busyText(body) {
-  if (!body.busy) return body.error;
-  if (body.busy_text) return body.busy_text;
+  if (!body.busy) return plainWords(body.error);
+  if (body.busy_text) return plainWords(body.busy_text);
   // 擋住的那一件在哪張卡由伺服器講：接續用的是原來那張，不是現在下拉選的那張（#2081）。
   const where = Number.isInteger(body.busy_card) ? `卡 ${body.busy_card + 1} 同時只跑一件` : "整台機器同時只跑一件";
   return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
@@ -168,7 +188,7 @@ function startBusy() {
   return machineBusy;
 }
 
-// 自動時按鈕上方那一行（#2081 預覽）：兩張空卡各從哪裡開始；只剩一張空卡或沒有第 2 個起點就講只跑一份在哪張卡。
+// 自動時右欄「會開哪幾份」那一塊（#2081 預覽）：兩張空卡各從哪裡開始；只剩一張空卡或沒有第 2 個起點就講只跑一份在哪張卡。
 function materialName(id) {
   return id === "none" ? "不貼" : materialLabel(id).replace(/（.*）$/, "");
 }
@@ -180,6 +200,10 @@ function showTwoRuns() {
   const auto = previewHolds() ? lastPreview.auto : null;
   const show = autoCards() && Boolean(auto) && !startBusy() && !ownPreparing();
   line.hidden = !show;
+  // 選了一張卡、或只有一張卡：只開一份，也講清楚從哪裡開始。
+  const one = byId("one-run-line"), family = byId("family"), card = chosenCard();
+  one.hidden = show || autoCards() || !previewHolds() || !family.value;
+  one.textContent = one.hidden ? "" : `只開一份：${card === null ? "" : `卡 ${card + 1} `}從 ${materialName(family.value)} 開始`;
   if (!show) return;
   if (auto.runs.length < 2) {
     const only = auto.runs[0];
@@ -187,8 +211,8 @@ function showTwoRuns() {
       (only ? `只跑一份：卡 ${only.card + 1} 從 ${startsText(only.start)} 開始` : "不用再開")}));
     return;
   }
-  const [one, two] = auto.runs.map((run) => run.start);
-  const same = two.filter((id, index) => id !== null && id === one[index]).length;
+  const [first, second] = auto.runs.map((run) => run.start);
+  const same = second.filter((id, index) => id !== null && id === first[index]).length;
   line.replaceChildren(el("span", {class: "grow", text: runsLine(auto.runs) + (same ? `（${same} 區兩張一樣）` : "")}));
 }
 
@@ -217,24 +241,24 @@ function showBusy(busy) {
   const line = byId("busy-line");
   line.hidden = !busy && !busyProblem;
   line.className = busy || !busyProblem ? "status-line" : "notice";
-  byId("start").hidden = Boolean(busy);
+  startFoot.busy = Boolean(busy);
   if (!busy) { line.replaceChildren(...(busyProblem ? [busyProblem] : [])); return; }
   const who = busyWho(busy);
   const waits = mustBuildFirst();
   line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}),
     el("span", {class: "grow", text: waits ? `這份要先準備，得等整台空著（${who.short}）` : who.short}));
-  if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
-    on: {click: () => selectJob(who.job)}}));
-  // 兩張卡、要開的被擋而另一張空著（#2080）：一鍵改用空著的那張（選卡那一格收在「進階」裡，不點開看不到）。
+  if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一次",
+    on: {click: () => openRecords(who.job)}}));
+  // 兩張卡、要開的被擋而另一張空著（#2080）：一鍵改用空著的那張。
   const free = gpuCards && !waits && byId("device").value === "gpu" ? gpuCards.busy.indexOf(null) : -1;
   if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用卡 ${free + 1}`,
     on: {click: () => { byId("gpu-index").value = String(free); markStale(); }}}));
 }
 
 function errorText(reply) {
-  if (reply.status === 409 && reply.body.needs === "surrogate") return reply.body.error || "這份切法需要先準備模型";
+  if (reply.status === 409 && reply.body.needs === "surrogate") return plainWords(reply.body.error) || "這份切法需要先準備資料";
   if (reply.status === 409 && reply.body.busy) return busyText(reply.body);
-  return reply.body.error || `失敗（狀態 ${reply.status}）`;
+  return plainWords(reply.body.error) || `失敗（狀態 ${reply.status}）`;
 }
 
 // 整頁的時間都經過這一支、照看網頁那台電腦的時區印。
@@ -269,14 +293,14 @@ function zoneText(zone) {
 
 // ---- 1. 方案 ----
 function linkToInput(name) {
-  byId("back-to-input").href = name ? `/?scheme=${encodeURIComponent(name)}` : "/";
+  backLink.href = name ? `/?scheme=${encodeURIComponent(name)}&step=03` : "/?step=03";
 }
 
 async function loadSchemes() {
   const reply = await api("/api/schemes");
-  if (!reply.ok) { say("connection", `讀不到方案清單：${errorText(reply)}`, true); return; }
+  if (!reply.ok) { say("connection", `讀不到房間清單：${errorText(reply)}`, true); return; }
   const pick = byId("scheme-pick");
-  const prompt = schemeId ? [] : [el("option", {value: "", text: "選一份方案…"})];
+  const prompt = schemeId ? [] : [el("option", {value: "", text: "選一間…"})];
   pick.replaceChildren(...prompt, ...reply.body.schemes.map((name) => el("option", {value: name, text: name})));
   window.aosrRunning?.().then((running) => {
     for (const option of pick.options) {
@@ -285,8 +309,10 @@ async function loadSchemes() {
     }
   });
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;
-  say("connection", reply.body.schemes.length ? "" : "還沒有存好的方案；先在方案輸入頁存一份、在立面圖把要搜尋的區設成「交給搜尋」。");
-  if (schemeId && reply.body.schemes.includes(schemeId)) await readPlan();
+  say("connection", reply.body.schemes.length ? "" : "還沒有存好的房間；先開一間，到 03 把要最佳化材料的區選好。");
+  if (schemeId && reply.body.schemes.includes(schemeId)) { await readPlan(); return; }
+  byId("run-options").open = true;  // 還沒說是哪一間：把「哪一間」那一格露出來
+  byId("plan-wait").textContent = schemeId ? `找不到「${schemeId}」這一間，在右邊選一間。` : "在右邊選一間。";
 }
 
 function request() {
@@ -334,6 +360,7 @@ function markDefault(id, value) {
   }
 }
 
+let planTrouble = false;
 async function readPlan() {
   if (!schemeId) return false;
   const seq = ++planSeq;
@@ -351,14 +378,24 @@ async function readPlan() {
   say("form-message", "");
   restoreStartMessage();
   refreshStart();
-  say("scheme-message", "正在讀這份方案的開跑選項…");
+  planTrouble = false;
+  byId("plan-wait").textContent = "正在讀這一間…";
+  say("scheme-message", "");
+  paintPage();
   const installedSlots = new Set();
   installsDuringPlan = installedSlots;
   const bEpoch = busyEpoch;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, {}, "scheme-message", () => seq === planSeq);
   if (seq !== planSeq) return false;
   installsDuringPlan = null;
-  if (!reply.ok) { say("scheme-message", `這份方案開不了第三階段搜尋：${errorText(reply)}`, true); return false; }
+  if (!reply.ok) {
+    planTrouble = true;
+    say("scheme-message", `這一間還不能最佳化材料：${errorText(reply)}`, true);
+    byId("plan-wait").textContent = "圖還畫不出來，原因在右邊。";
+    byId("run-options").open = true;
+    paintPage();
+    return false;
+  }
   for (const id of PLAN_BLOCKS) byId(id).hidden = false;
   say("scheme-message", "");
   Object.assign(WALLS, reply.body.wall_names);
@@ -398,7 +435,7 @@ function shownNumber(value) {
   return Number(value.toPrecision(6)).toLocaleString("en-US", {maximumFractionDigits: 20});
 }
 
-const DEPTH_SOURCES = {zone: "這一塊", wall: "這面牆", room: "房間預設", request: "這一跑另填"};
+const DEPTH_SOURCES = {zone: "這一塊", wall: "這面牆", room: "房間預設", request: "這一次另填"};
 function depthText(plan, surface, mode) {
   const depth = plan.max_depths[surface];
   if (depth === undefined) return mode === "search" ? "照材料自己的限制" : "不加層";
@@ -438,8 +475,8 @@ function ownPreparing() {
 
 function prepareNotice(prep = activePrepare) {
   if (!prep || prep.scheme_id !== schemeId) return null;
-  if (prep.state === "stale") return prep.message || "準備好了，但方案在準備時改過，看過再按一次";
-  if (prep.state === "failed" || prep.state === "interrupted") return prep.message || "準備失敗，沒有開跑";
+  if (prep.state === "stale") return plainWords(prep.message) || "資料準備好了，但 03 在準備時改過，看過再按一次";
+  if (prep.state === "failed" || prep.state === "interrupted") return plainWords(prep.message) || "先準備資料沒做成，沒有開跑";
   return null;
 }
 
@@ -517,20 +554,15 @@ function showPrepareProgress(prep) {
   const line = byId("prepare-progress");
   line.hidden = !prep;
   if (!prep) { line.replaceChildren(); return; }
-  const text = prep.progress_text || "先準備中";
+  const text = plainWords(prep.progress_text) || "先準備資料中";
   line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}), el("span", {class: "grow", text}));
-  if (prep.can_stop) {
-    const targetBuildId = prep.build_id;
-    line.append(el("button", {type: "button", class: "danger", id: "stop-prepare", text: "停止",
-      on: {click: () => stopPrepare(targetBuildId)}}));
-  }
 }
 
 function showPrepareFailure(prep) {
   const show = Boolean(prep && prep.scheme_id === schemeId && prep.state === "failed" && prep.build_state !== "stopped");
   byId("prepare-failure-block").hidden = !show;
   if (!show) return;
-  byId("prepare-failure-reason").textContent = prep.message || "準備失敗，沒有開跑";
+  byId("prepare-failure-reason").textContent = plainWords(prep.message) || "先準備資料沒做成，沒有開跑";
   byId("prepare-log").textContent = (prep.log_tail || []).join("\n");
 }
 
@@ -544,11 +576,12 @@ function refreshStart() {
   showTwoRuns();
   if (ownPrep) holdBudgetForPrepare(ownPrep); else releaseBudget();
   updateHints();
-  if (!previewHolds()) { byId("start").disabled = true; return; }
+  if (!previewHolds()) { startFoot.off = true; paintPage(); return; }
   const stale = JSON.stringify(request()) !== previewedRequest;
   const nothing = autoCards() && Boolean(lastPreview.auto) && !lastPreview.auto.runs.length;  // 同樣的正在跑、沒有別的起點
-  // 沒有替身也能按「開始挑材料」，只在別的在算、正在先準備或預覽過期時灰。
-  byId("start").disabled = stale || blocked || nothing;
+  // 沒有準備好的資料也能按「開始最佳化材料」，只在別的在算、正在先準備或預覽過期時灰。
+  startFoot.off = stale || blocked || nothing;
+  paintPage();
 }
 
 let previewTimer = null;
@@ -567,16 +600,8 @@ function showPreview(data, sent, bEpoch = busyEpoch) {
   previewCards = JSON.stringify(data.gpu_cards || null);
   if (bEpoch === busyEpoch) { machineBusy = data.busy || null; showCards(data.gpu_cards); }
   restoreStartMessage();
-  const plan = data.plan;
-  const shown = data.zone_map ? window.zoneMapItems(data.zone_map).map((item) => item.mode) :
-    plan.modes.map((mode) => ({keep_original: "keep"}[mode] || mode));
-  const count = (mode) => shown.filter((item) => item === mode).length;
-  byId("plan-summary").replaceChildren(
-    el("span", {class: "sum-item"}, el("i", {class: "sw search"}), `程式挑 ${count("search")} 區`),
-    el("span", {class: "sum-item"}, el("i", {class: "sw fixed"}), `指定 ${count("fixed")} 區`),
-    el("span", {class: "sum-item"}, el("i", {class: "sw keep"}), `初始材質 ${count("keep")} 區`));
   if (byId("plan-reference")) byId("plan-reference").remove();
-  if (data.reference_only) byId("plan-summary").after(referenceNote("div", "plan-reference", data.reference_only));
+  if (data.reference_only) byId("scheme-message").after(referenceNote("div", "plan-reference", data.reference_only));
   drawMap();
   byId("plan-arguments").textContent = data.arguments.join(" ");
   refreshStart();
@@ -615,13 +640,13 @@ function applyPrepare(prep) {
     return;
   }
   if (prep.state === "stale") {
-    const message = prep.message || "準備好了，但方案在準備時改過，看過再按一次";
+    const message = prepareNotice(prep);
     say("start-message", message, true);
     if (previous === "preparing" && previewHolds()) previewInstalled(prep.build_id);  // 回來時原因照樣留著（restoreStartMessage）
     return;
   }
   if (prep.state === "failed" || prep.state === "interrupted") {
-    say("start-message", prep.message || "準備失敗，沒有開跑", true);
+    say("start-message", prepareNotice(prep), true);
   }
 }
 
@@ -639,27 +664,153 @@ async function stopPrepare(buildId) {
   if (reply.body.prepare) applyPrepare(reply.body.prepare);
 }
 
+// ---- 骨架：標頭、圖例、畫布、右欄（#2110；格子、圖例、小俯視圖跟 03 同一支：zone_frame.js、zone_mini_plan.js） ----
+
+const backLink = el("a", {id: "back-to-input", class: "g-back"}, "‹ 回 03 改貼法");
+{
+  const page = byId("zone-page"), foot = byId("plan-foot");
+  const {main} = window.zoneFrame.shell({head: byId("plan-head"), keys: byId("plan-keys"), canvas: byId("plan-canvas"), nav: byId("plan-nav"), body: byId("plan-side")});
+  page.replaceChildren(main, foot);
+  for (const button of byId("plan-views").children) button.addEventListener("click", () => showView(button.dataset.view));
+  byId("plan-runs").addEventListener("click", () => (look.runs ? leaveRecords() : openRecords()));
+  for (const button of byId("zones-by").children) button.addEventListener("click", () => { look.by = button.dataset.by; drawZones(); });
+  byId("again").addEventListener("click", askAgain);
+  const ask = byId("again-ask");
+  // 這一問不能順手按掉：Esc 不作用，要按兩顆之一（keydown 擋住，瀏覽器才不會自己關）。
+  ask.addEventListener("cancel", (event) => event.preventDefault());
+  ask.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); } });
+  byId("again-no").addEventListener("click", () => { ask.close(); byId("again").focus({preventScroll: true}); });
+  byId("again-yes").addEventListener("click", startOver);
+}
+
+function mapData() { return previewHolds() ? lastPreview.zone_map || null : null; }
+
+// 每一面在平面上的那一段：伺服器給的；舊的回覆沒有那一格時照房間長寬排四面牆。
+function faceLabels(data = mapData()) {
+  if (!data) return {};
+  if (lastPreview.face_labels) return lastPreview.face_labels;
+  const {Lx, Ly} = data.room, box = {x0: [[0, Ly], [0, 0]], xL: [[Lx, 0], [Lx, Ly]], y0: [[0, 0], [Lx, 0]], yL: [[Lx, Ly], [0, Ly]]};
+  return Object.fromEntries(data.faces.map(({wall, letter, name}) => [wall, {letter, name, ...(box[wall] ? {edge: box[wall]} : {})}]));
+}
+// 3D 那一支（zone_3d.js）與斜牆那一支（zone_corners.js）照這幾個名字問面，跟 03 同一套。
+function zoneFaces() { return faceLabels(); }
+function zoneFaceKeys() { return Object.keys(faceLabels()); }
+function zoneFaceLetter(wall) { return faceLabels()[wall]?.letter ?? ""; }
+function zoneFaceNaturalName(wall) { return faceLabels()[wall]?.name ?? WALLS[wall] ?? ""; }
+function zoneCorner(wall) { return Boolean(faceLabels()[wall]?.edge) && !Object.hasOwn(ZONE_VIEWS, wall); }
+function faceWords(wall) { return [zoneFaceLetter(wall), zoneFaceNaturalName(wall)].filter(Boolean).join(" "); }
+
+// 換看法：從紀錄按進來就回到圖。單面從上次看的那一面開始，還沒看過就從前牆。
+function showView(view, wall = null) {
+  if (look.runs) leaveRecords();
+  look.view = view;
+  look.wall = view === "face" ? wall ?? look.wall ?? look.lastWall ?? zoneFaceKeys()[0] ?? null : null;
+  if (look.wall) look.lastWall = look.wall;
+  paintPage();
+  drawMap();
+}
+
+// 標頭、圖例列與右欄各塊露不露：全部照現在的狀態重畫，重複叫沒關係。
+function paintPage() {
+  const data = mapData(), ready = Boolean(data), runs = look.runs;
+  byId("zone-page").classList.toggle("runs", runs);
+  byId("plan-runs").setAttribute("aria-pressed", String(runs));
+  for (const button of byId("plan-views").children) {
+    button.setAttribute("aria-pressed", String(!runs && look.view === button.dataset.view));
+    button.disabled = !ready;
+  }
+  const seen = paintFoot(), at = runs ? null : followed(), edited = at && jobFacts.get(at)?.edited;
+  const face = !runs && ready && look.view === "face" && look.wall;
+  byId("zone-head-title").textContent = runs ? "最佳化過的紀錄" : face ? faceWords(look.wall) : "最佳化材料";
+  byId("plan-sub").textContent = runs ? "點一筆，右邊看內容。" : face ? `${window.zoneFaceSize(data, look.wall).map((size) => size.toFixed(2)).join(" × ")} m` :
+    !ready ? "" : !at && !seen.running ? "先核對，按右下角才會開始算。" : edited ? "03 後來改過，這張圖是現在的貼法。" : "這次照這張圖最佳化。";
+  byId("plan-summary").hidden = runs;
+  byId("runs-filter").hidden = !runs;
+  if (!runs) drawKeys(data); else drawRunsFilter();
+  byId("plan-wait").hidden = runs || (ready && !byId("plan-block").hidden);
+  byId("plan-table").hidden = runs;
+  byId("jobs-block").hidden = !runs;
+  drawNav(data);
+  // 還沒開始才有「會開哪幾份」那一塊；先準備資料也在這裡看進度。
+  byId("start-block").hidden = runs || planTrouble || !previewHolds() || !["none", "prepare"].includes(seen.where);
+  byId("job-block").hidden = !selectedJob;
+  byId("run-options").hidden = runs;
+  drawZones();
+  const before = runs ? earlierHere() : Boolean(at);
+  byId("again-line").hidden = !schemeId || !previewHolds() || !before;
+}
+
+function drawKeys(data) {
+  const box = byId("plan-summary");
+  if (!data) { box.replaceChildren(); return; }
+  const {items, total} = window.zoneMapLegend(data);
+  if (!items.some((item) => item.only === look.only && item.count)) look.only = null;
+  const tools = look.view === "3d" && window.zone3d ? window.zone3d.tools(() => { drawMap(); paintPage(); }) : look.view === "face" ? stepTools() : [];
+  for (const tool of tools) tool.classList.add("zf-tool");
+  const held = box.contains(document.activeElement) ? document.activeElement.id : "";
+  const row = window.zoneFrame.keyRow({items, total, totalId: "plan-count-total", tools, only: items.find((item) => item.only === look.only)?.kind ?? null,
+    pick: (kind) => { look.only = items.find((item) => item.kind === kind)?.only ?? null; paintPage(); drawMap(); }});
+  const mark = row.innerHTML;
+  if (box.dataset.mark === mark) return;  // 每 5 秒的更新：字沒變就不重建，正在按的那一顆不會不見
+  box.dataset.mark = mark;
+  box.replaceChildren(...row.childNodes);
+  if (held) byId(held)?.focus({preventScroll: true});
+}
+// 單面時順著字母看上一面、下一面。
+function stepTools() {
+  const keys = zoneFaceKeys(), at = keys.indexOf(look.wall);
+  return [["plan-face-prev", "‹ 上一面", -1], ["plan-face-next", "下一面 ›", 1]].map(([id, text, step]) => {
+    const wall = keys[(at + step + keys.length) % keys.length];
+    return el("button", {type: "button", id, text, title: faceWords(wall), on: {click: () => { showView("face", wall); byId(id)?.focus({preventScroll: true}); }}});
+  });
+}
+
+let navMark = "";
+function drawNav(data) {
+  const nav = byId("plan-nav"), wall = look.view === "face" ? look.wall : null;
+  const mark = data ? JSON.stringify([previewSeq, planSeq, wall, previewedRequest]) : "";
+  if (mark === navMark && nav.firstChild) return;
+  navMark = mark;
+  if (!data) { nav.replaceChildren(); return; }
+  const labels = faceLabels(data), keys = Object.keys(labels), all = window.zoneMapItems(data).filter((item) => !wall || item.wall === wall);
+  const built = window.zoneMiniPlan.build({faces: keys.map((key) => ({key, letter: labels[key].letter, name: labels[key].name, edge: labels[key].edge ?? null})),
+    marks: data.markers.map(({kind, point}) => ({kind, point})), current: wall, whole: !wall, prefix: "plan-tab-", title: wall ? faceWords(wall) : "選一面",
+    note: `${wall ? "" : `${keys.length} 面，`}${all.filter((item) => item.kind === "search").length} / ${all.length} 區最佳化材料`,
+    pick: (key) => { showView("face", key); byId(`plan-tab-${key}`)?.focus({preventScroll: true}); }, all: () => showView("flat")});
+  nav.replaceChildren(...built.childNodes);
+}
+
 // ---- 房間圖與右欄那張卡 ----
 
 let pickedZone = null;
+function canvasSize() {
+  const box = byId("plan-canvas").getBoundingClientRect();
+  return {W: Math.max(300, Math.floor(box.width)), H: Math.max(200, Math.floor(box.height))};
+}
 function drawMap() {
-  const data = lastPreview && lastPreview.zone_map;
-  const box = byId("plan-table");
-  if (!data) { box.replaceChildren(); showZoneCard(null); return; }
-  document.querySelector(".app-cols").classList.add("with-right");
+  const data = lastPreview && lastPreview.zone_map, box = byId("plan-table");
+  if (!data || !previewHolds()) { box.replaceChildren(); showZoneCard(null); return; }
   const items = window.zoneMapItems(data);
-  if (!items.some((item) => item.id === pickedZone)) pickedZone = (items.find((item) => item.mode === "search") || items[0] || {}).id || null;
-  const width = Math.max(box.clientWidth || 0, 520);
-  box.replaceChildren(window.drawZoneMap(data, {width, selected: pickedZone, onPick: (item) => { pickedZone = item.id; drawMap(); }}));
+  if (!items.some((item) => item.id === pickedZone)) pickedZone = null;
+  const pick = (id) => { pickedZone = pickedZone === id ? null : id; drawMap(); paintPage(); refocusZone(id); };
+  if (look.view === "face" && !data.faces.some((face) => face.wall === look.wall)) { look.view = "flat"; look.wall = null; }
+  const shape = {...canvasSize(), selected: pickedZone, only: look.only, labels: faceLabels(data), onPick: (item) => pick(item.id)};
+  if (look.view === "3d") {
+    const {W, H} = shape, kinds = new Map(items.map((item) => [item.id, item.kind]));
+    box.replaceChildren(window.zone3d.view({faces: window.zoneMapSolid(data), room: data.room, selected: pickedZone ? [pickedZone] : [], toggle: pick,
+      words: (item) => item.words, markers: data.markers.map(({kind, point}) => ({point, label: kind === "seat" ? "主位" : "喇叭"})),
+      scene: {scene: {plan: data.faces.some((face) => face.width_m !== undefined) ? {} : null}}, size: {W, H},
+      dim: (item) => Boolean(look.only) && kinds.get(item.id) !== look.only}));
+  } else box.replaceChildren(look.view === "face" ? window.drawZoneFace(data, look.wall, shape) : window.drawZoneMap(data, shape));
   showZoneCard(items.find((item) => item.id === pickedZone) || null);
 }
+function refocusZone(id) { byId("plan-table").querySelector(`.zm-zone[data-zone="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); }
 
 function showZoneCard(item) {
   const card = byId("zone-card");
-  card.hidden = !item;
-  document.querySelector(".app-cols").classList.toggle("with-right", Boolean(item));
+  card.hidden = !item || look.runs;
   if (!item) return;
-  const rows = [["做法", el("span", {class: `tag ${item.mode}`, text: {search: "程式挑", fixed: "指定", keep: "初始材質"}[item.mode]})]];
+  const rows = [["做法", {search: "最佳化材料", fixed: "指定", keep: "初始材質", opening: "門窗", unknown: "待確認"}[item.kind]]];
   let section = null;
   if (item.mode === "search") {
     rows.push(["可用", el("span", {}, ...(item.allowed || ["全部可調材料", "不貼"]).map((word) => el("span", {class: "block", text: brief(word)})),
@@ -680,14 +831,295 @@ function showZoneCard(item) {
   }
   const list = el("dl", {});
   for (const [term, value] of rows) list.append(el("dt", {text: term}), el("dd", {}, value));
-  card.replaceChildren(el("h6", {text: "這一區"}),
-    el("h3", {id: "zone-card-title", text: `${item.wallName} ${item.label.numberText}`}),
+  card.replaceChildren(el("div", {class: "g-head"}, el("h3", {id: "zone-card-title", text: `${item.wallName} ${item.label.numberText}`}),
+    el("button", {type: "button", class: "g-link", id: "zone-card-close", text: "關掉", on: {click: () => { pickedZone = null; drawMap(); paintPage(); refocusZone(item.id); }}})),
     el("p", {class: "hint", text: item.label.name}), ...(section ? [el("div", {id: "zone-section"}, section)] : []), list,
-    el("p", {}, el("a", {id: "zone-card-edit", href: `/?zones=${encodeURIComponent(schemeId)}`, text: "到「這間房貼什麼」改 ›"})));
+    el("p", {}, el("a", {id: "zone-card-edit", href: `/?zones=${encodeURIComponent(schemeId)}`, text: "回 03 改這一區 ›"})));
 }
-window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
 
-// ---- 4. 開跑（沒有替身時伺服器自己先準備並接續開跑） ----
+// 「這次要最佳化的 N 區」：只能看。照貼法＝同一種做法的排一起；照牆面＝一面一列。
+function wallCounts(items) {
+  const counts = new Map();
+  for (const item of items) { const name = /斜牆/.test(item.wallName) ? "斜牆" : item.wallName; counts.set(name, (counts.get(name) || 0) + 1); }
+  return [...counts].map(([name, count]) => `${name} ${count}`).join("、");
+}
+function methodWords(item) {
+  const list = (item.allowed || ["全部可調材料", "不貼"]).map((word) => brief(word)), some = list.filter((word) => word !== "不貼");
+  const said = some.length > 3 ? `${some.slice(0, 3).join("、")} 等 ${some.length} 種` : some.join("、");
+  return [said, ...(list.includes("不貼") ? ["可不貼"] : [])].filter(Boolean).join("，") + (item.backing ? `；背後 ${brief(item.backing)}` : "");
+}
+function depthWords(item) { return item.front_m === undefined ? "" : `最深 ${rangeMillimetres(item.front_m + (item.backing ? item.backing_m : 0))}`; }
+function drawZones() {
+  const data = mapData(), block = byId("zones-block");
+  block.hidden = !data || look.runs || Boolean(pickedZone);
+  if (block.hidden) return;
+  const items = window.zoneMapItems(data).filter((item) => item.kind === "search");
+  const mark = JSON.stringify([look.by, items.map((item) => [item.id, methodWords(item), depthWords(item)])]);
+  if (block.dataset.mark === mark) return;
+  block.dataset.mark = mark;
+  byId("zones-title").textContent = `這次要最佳化的 ${items.length} 區`;
+  for (const button of byId("zones-by").children) button.setAttribute("aria-pressed", String(button.dataset.by === look.by));
+  const groups = new Map();
+  for (const item of items) { const key = look.by === "wall" ? item.wall : `${methodWords(item)}\n${depthWords(item)}`; groups.set(key, [...(groups.get(key) || []), item]); }
+  const row = (title, side, under) => el("div", {class: "g-zone"}, window.zoneFrame.swatch("search"),
+    el("div", {}, el("p", {class: "g-zone-top"}, el("b", {text: title}), el("span", {text: side})), el("p", {class: "g-zone-under", text: under})));
+  byId("zones-list").replaceChildren(...[...groups.values()].map((found) => look.by === "wall"
+    ? row(faceWords(found[0].wall), `${found.length} 區`, found.map((item) => item.label.numberText).join("、"))
+    : row(wallCounts(found), [found.length > 1 ? `共 ${found.length} 區` : "", depthWords(found[0])].filter(Boolean).join("・"), methodWords(found[0]))));
+}
+window.addEventListener("resize", () => requestAnimationFrame(() => { if (previewHolds()) drawMap(); }));
+
+// ---- 頁底：三步與那一顆（判定同 04、房間選單：finish_steps.js 的 judge） ----
+
+// 這一次會不會被別的在算擋住：接著跑照它原來那張卡，完整重算要整台空著。
+function blockedBy(job) {
+  const other = (busy) => Boolean(busy) && busy !== job.job_id && !String(busy).includes(job.job_id);
+  const card = cardOf(job);
+  if (gpuCards && job.actions?.resume && card !== null) return other(gpuCards.busy[card]);
+  return other(machineBusy);
+}
+function judgeJob(job) {
+  const facts = jobFacts.get(job.job_id);
+  return window.finishSteps.judge({listing: "ok", job, detail: facts?.detail ?? null, detailState: facts?.state ?? "wait", busy: blockedBy(job)});
+}
+function viewOf(id) {
+  if (id !== selectedJob) return knownJobs.find((job) => job.job_id === id) || null;
+  return shownJob?.id === id ? shownJob.view || null : null;  // 選著的那一次等它自己讀到，不拿清單的舊樣子給人按
+}
+function hereJobs() {
+  const from = skipped.get(schemeId) ?? -Infinity;
+  return knownJobs.filter((job) => job.scheme_id === schemeId && job.created_at > from).sort((a, b) => b.created_at - a.created_at);
+}
+function earlierHere() { return knownJobs.some((job) => job.scheme_id === schemeId); }
+// 做完、也進 04 了，或走不下去而 03 已經改過：不用收尾，進來就是新的一次。
+function settled(job) {
+  const seen = judgeJob(job);
+  return seen.kind === "done" || (seen.kind === "bad" && seen.button?.act === "zones" && jobFacts.get(job.job_id)?.edited === true);
+}
+// 圖這邊頁底跟著哪一次：選著的（這一間的）；沒選就是這一間最近那一次，兩份一起開的先看還在跑的、再看較好的。
+function followed() {
+  if (selectedJob && (!schemeId || (jobOwner(selectedJob) || shownJob?.view?.scheme_id || restoredJobScheme || schemeId) === schemeId)) return selectedJob;
+  const [newest] = hereJobs();
+  if (!newest) return null;
+  const members = pairOf(newest.job_id), better = betterOf(members);
+  const job = members.find((item) => judgeJob(item).kind === "running") || members.find((item) => item.job_id === better) || newest;
+  return settled(job) ? null : job.job_id;
+}
+function listPrepare(at) {
+  const prep = activePrepare;
+  if (!prep || prep.scheme_id !== schemeId || prep.created_at <= (skipped.get(schemeId) ?? -Infinity)) return null;
+  const job = at && viewOf(at);
+  return prep.state === "preparing" || !job || prep.created_at > job.created_at ? prep : null;
+}
+// 還沒開始：幾區要做、按不下去時講原因。
+function readySeen(prep, refused = null) {
+  const count = previewHolds() ? window.zoneMapItems(lastPreview.zone_map ?? {faces: []}).filter((item) => item.kind === "search").length : null;
+  const seen = window.finishSteps.judge({listing: "ok", prepare: null, job: null, count});
+  const failed = Boolean(refused) || (prep && ["failed", "interrupted"].includes(prep.state) && prep.build_state !== "stopped");
+  const base = failed ? {...(refused ? judgeJob(refused) : window.finishSteps.judge({listing: "ok", prepare: prep, count})), button: seen.button} : seen;
+  const busy = startBusy(), who = busy ? busyWho(busy).short : "";
+  const head = failed ? base.head : planTrouble ? "這一間還不能最佳化材料" : count === null ? (schemeId ? "讀取中…" : "先選一間") :
+    count === 0 && lastPreview.zone_map ? "沒有要最佳化材料的地方" : lastPreview.zone_map && !earlierHere() ? seen.head : `${count || ""} 區要最佳化材料`.trim();
+  const note = failed ? base.note : planTrouble ? "原因在右邊。" : count === null ? "" : busyProblem ? "一時查不到機器忙不忙，等一下再按。" :
+    busy ? `${who}，做完才能開始。` : base.note;
+  return {...base, head, note, where: "none", button: {...seen.button, disabled: startFoot.off || startFoot.sending === schemeId}};
+}
+function footSeen() {
+  if (look.runs) {
+    if (!selectedJob) return {where: "record", kind: "none", head: byId("job-list").querySelector("tr") ? "點一筆看內容" : "還沒有最佳化過的紀錄", note: "", steps: null,
+      button: {act: "map", text: "回去最佳化材料", disabled: false}};
+    return jobSeen(selectedJob);
+  }
+  if (listingState === "wait") return {...window.finishSteps.judge({listing: "wait"}), where: "job"};
+  const at = followed(), prep = listPrepare(at);
+  if (prep?.state === "preparing") return {...window.finishSteps.judge({listing: "ok", prepare: prep}), where: "prepare", stop: Boolean(prep.can_stop), build: prep.build_id};
+  // 先準備的資料核不過、那一次一步都還沒算：下一步就是再按一次開始（會先重新準備），不用先「另開一次」。
+  const refused = !prep && at ? viewOf(at) : null;
+  if (refused?.state === "surrogate_refused" && !refused.actions?.resume && refused.scheme_id === schemeId && previewHolds()) return readySeen(null, refused);
+  if (at && !prep) return jobSeen(at);
+  if (listingState === "failed" && !previewHolds()) return {...window.finishSteps.judge({listing: "failed"}), where: "job"};
+  return readySeen(prep);
+}
+function jobSeen(id) {
+  const job = viewOf(id), facts = jobFacts.get(id);
+  if (!job) return {...window.finishSteps.judge({listing: id === selectedJob && shownJob?.failed ? "failed" : "wait"}), where: "job", job: id};
+  const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad;
+  const note = sendingJob === id ? "送出中…" : facts?.problem ? `${facts.problem}　可以再按一次。` :
+    going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
+  // 兩份一起開的：下一步接的是哪一份要講明。
+  const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
+  return {...seen, note: `${which}${note}`, where: "job", sending: sendingJob === id, trouble: Boolean(facts?.problem) && sendingJob !== id};
+}
+const OLD_IDS = {start: "start", resume: "job-resume", endpoint: "job-endpoint", adopt: "job-adopt"};
+function paintFoot() {
+  const seen = footSeen(), home = byId("plan-foot");
+  const owner = viewOf(seen.job)?.scheme_id || schemeId;
+  window.finishSteps.renderFoot(home, {...seen, of: owner}, {start: () => start(), endpoint: () => jobAction("endpoint", seen.job), resume: () => jobAction("resume", seen.job),
+    adopt: () => adopt(seen.job), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => window.finishSteps.goStep("03", owner)});
+  // 頁底由 finish_steps.js 畫；回 03 那一顆、停止與紀錄連到這一頁自己的地方（重複叫沒關係）。
+  const foot = home.firstElementChild, go = foot.querySelector(".finish-go"), stop = foot.querySelector(".finish-stop"), log = foot.querySelector(".finish-log");
+  if (foot.firstElementChild !== backLink) foot.prepend(backLink);
+  const act = seen.button?.act, paired = seen.job && pairOf(seen.job).length > 0;
+  // 說明太長時縮的是那一句，停止與看出錯紀錄永遠看得到。
+  const link = stop || log;
+  if (link && link.previousSibling?.nodeType === Node.TEXT_NODE) {
+    const words = [...link.parentNode.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
+    link.before(el("span", {class: "g-note", text: words.map((node) => node.data).join("").trim()})); for (const node of words) node.remove();
+  }
+  if (go) {
+    if (OLD_IDS[act] && !(act === "start" ? startFoot.busy && previewHolds() : paired)) go.id = OLD_IDS[act]; else go.id = "foot-go";
+  }
+  if (stop) {
+    const card = paired ? cardOf(viewOf(seen.job)) : null;
+    stop.id = seen.build ? "stop-prepare" : paired ? "foot-stop" : "job-stop";
+    stop.textContent = card === null ? "停止" : `停止${cardText(card)}`;
+    stop.onclick = () => (seen.build ? stopPrepare(seen.build) : jobAction("stop", seen.job));
+  }
+  if (log) log.onclick = (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (selectedJob !== seen.job) selectJob(seen.job, owner);
+    openLog = true; showLog();
+  };
+  return seen;
+}
+let openLog = false;
+function showLog() {
+  const box = byId("job-failures"), log = box.hidden ? byId("job-log") : box.querySelector("details");
+  if (!openLog || !shownJob || shownJob.id !== selectedJob) return;
+  openLog = false; log.open = true; log.scrollIntoView({block: "nearest"});
+}
+
+// 清單裡沒有的兩件事（放進 04 了沒、03 之後改過沒有）：頁底跟著的那一次各問一次；看紀錄時重算好的那幾筆一起問，同時最多兩份。
+let asking = 0;
+async function askFact(id, path, keep) {
+  asking += 1;
+  const reply = await api(path);
+  asking -= 1;
+  jobFacts.set(id, {...jobFacts.get(id), ...keep(reply)});
+  askFacts(); paintPage(); drawRecords();
+}
+function detailDue(job) {
+  if (job.state !== "done" || job.job_id === selectedJob) return false;
+  const facts = jobFacts.get(job.job_id), age = Date.now() - (facts?.at ?? 0), status = facts?.detail?.adopted?.run_status;
+  if (facts?.asked) return false;
+  return !facts?.state || (facts.state === "failed" && age > 4000) || (facts.state === "ok" && (status === undefined ? age > 30000 : ["running", "unknown"].includes(status) && age > 1500));
+}
+function askFacts() {
+  const [newest] = hereJobs(), near = newest ? [newest, ...pairOf(newest.job_id)] : [];
+  for (const job of look.runs ? [...near, ...recordJobs()] : near) {
+    if (asking >= 2) return;
+    const id = job.job_id, facts = jobFacts.get(id);
+    if (detailDue(job)) {
+      jobFacts.set(id, {...facts, asked: true});
+      askFact(id, `/api/gradient/runs/${id}/detail`, (reply) => ({asked: false, state: reply.ok ? "ok" : "failed", detail: reply.ok ? reply.body : null, at: Date.now()}));
+    } else if (near.includes(job) && id !== selectedJob && facts?.editedFor !== `${planSeq}:${job.state}`) {
+      jobFacts.set(id, {...facts, editedFor: `${planSeq}:${job.state}`});
+      askFact(id, `/api/gradient/jobs/${id}`, (reply) => ({edited: reply.ok ? reply.body.edited_since ?? null : null}));
+    }
+  }
+}
+
+// ---- 另開一次：先問，預設留著這次；按了也只是回到開始前那一頁，看過「會開哪幾份」才按開始 ----
+
+function askAgain() {
+  const [newest] = hereJobs(), at = (look.runs ? null : followed()) || newest?.job_id, job = at && (viewOf(at) || knownJobs.find((item) => item.job_id === at));
+  const seen = job ? judgeJob(job) : null, time = job ? dayWords(job.created_at) : "";
+  byId("again-kept").textContent = !job || seen.kind === "done" ? "已經放進 04 的結果不會動。" : seen.running ? `${time} 那一次照樣繼續跑，也會留在「最佳化過的紀錄」。` :
+    `${time} 那一次（${recordWords(seen)}）會留在「最佳化過的紀錄」，之後還能接著做。`;
+  byId("again-ask").showModal();
+  byId("again-no").focus();
+}
+function startOver() {
+  byId("again-ask").close();
+  const times = knownJobs.filter((job) => job.scheme_id === schemeId).map((job) => job.created_at);
+  if (activePrepare?.scheme_id === schemeId && activePrepare.state !== "preparing") times.push(activePrepare.created_at || 0);
+  skipped.set(schemeId, Math.max(skipped.get(schemeId) ?? 0, ...times));
+  look.runs = false; look.mapJob = null;
+  forgetJob();
+  say("start-message", "");
+  refreshStart();
+  drawMap();
+  byId("plan-foot").querySelector(".finish-go")?.focus({preventScroll: true});
+}
+// 不再選著哪一次（紀錄還在）：網址也拿掉。
+function forgetJob() {
+  ++selectionSeq;
+  selectedJob = null; shownJob = null; returnToJob = false;
+  linkToInput(schemeId);
+  history.replaceState(null, "", schemeId ? `/gradient?scheme=${encodeURIComponent(schemeId)}` : "/gradient");
+  say("job-message", "");
+  clearJobView();
+  byId("job-block").hidden = true;
+  showPair();
+}
+
+// ---- 最佳化過的紀錄 ----
+
+function recordJobs() { return knownJobs.filter((job) => look.all || !schemeId || job.scheme_id === schemeId); }
+function openRecords(jobId = null) {
+  if (!look.runs) look.mapJob = selectedJob;
+  const other = selectedJob && ![null, schemeId].includes(jobOwner(selectedJob)) ? selectedJob : null;  // 正在看別間的那一次：打開紀錄不准把它換掉
+  const at = jobId || other || followed();
+  look.runs = true;
+  if (other || (jobId && jobOwner(jobId) !== schemeId)) look.all = true;
+  showZoneCard(null);
+  const listed = recordJobs(), pick = listed.find((job) => job.job_id === at) || listed.find((job) => job.job_id === selectedJob) || listed.at(-1);
+  if (pick) selectJob(pick.job_id, pick.scheme_id); else if (selectedJob) forgetJob();
+  askFacts(); paintPage(); drawRecords(); showPair();
+}
+function leaveRecords() {
+  look.runs = false;
+  const back = look.mapJob;
+  look.mapJob = null;
+  if (back) { if (back !== selectedJob) selectJob(back); } else if (selectedJob) forgetJob();
+  paintPage(); drawMap(); showPair();
+}
+function drawRunsFilter() {
+  const here = groupRows(knownJobs.filter((job) => job.scheme_id === schemeId)).length, every = groupRows(knownJobs).length, box = byId("runs-filter");
+  const mark = `${here}/${every}/${look.all}/${schemeId}`;
+  if (box.dataset.mark === mark) return;
+  box.dataset.mark = mark;
+  const held = box.contains(document.activeElement) ? document.activeElement.id : "";
+  const one = (id, text, all) => el("button", {type: "button", id, text, "aria-pressed": String(look.all === all), disabled: !all && !schemeId, on: {click: () => {
+    look.all = all;
+    const listed = recordJobs();
+    if (!listed.some((job) => job.job_id === selectedJob)) { if (listed.length) selectJob(listed.at(-1).job_id, listed.at(-1).scheme_id); else if (selectedJob) forgetJob(); }
+    askFacts(); paintPage(); drawRecords();
+  }}});
+  box.replaceChildren(one("runs-here", `只看這一間 ${here}`, false), one("runs-all", `全部房間 ${every}`, true));
+  if (held) byId(held)?.focus({preventScroll: true});
+}
+function crossIcon() { const cross = window.finishSteps.icon("bad"); cross.classList.add("g-cross"); return cross; }
+function dayWords(value) {
+  const date = new Date(typeof value === "number" ? value * 1000 : value);
+  if (Number.isNaN(date.getTime())) return when(value);
+  const day = (item) => new Date(item.getFullYear(), item.getMonth(), item.getDate()).getTime(), ago = Math.round((day(new Date()) - day(date)) / 86400000);
+  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return `${["今天", "昨天", "前天"][ago] || `${date.getFullYear() === new Date().getFullYear() ? "" : `${date.getFullYear()}/`}${date.getMonth() + 1}/${date.getDate()}`} ${clock}`;
+}
+let recordsMark = "";
+function drawRecords() {
+  const rows = arrangeRecords(groupRows(recordJobs()).map((members) => ({members, seen: members.map(judgeJob)})));
+  const box = byId("job-list"), mark = JSON.stringify([look.all, selectedJob, rows.map(({key, rows: list}) => [key, list.map((row) => [row.members.map((job) => job.job_id), row.words, row.time, row.spent])])]);
+  if (mark === recordsMark && box.firstChild) return;
+  recordsMark = mark;
+  const held = box.contains(document.activeElement) ? document.activeElement.closest("tr")?.dataset.job : null;
+  if (!rows.length) { box.replaceChildren(el("p", {class: "zv-need", text: look.all ? "還沒有最佳化過的紀錄。" : "這一間還沒有最佳化過的紀錄。"})); return; }
+  box.replaceChildren(...rows.map(({key, title, rows: list}) => el("table", {"data-group": key}, el("caption", {text: title}), el("tbody", {}, ...list.map((row) => {
+    const chosen = row.members.find((job) => job.job_id === selectedJob), job = chosen || row.members[row.lead];
+    const open = () => selectJob(job.job_id, job.scheme_id);
+    return el("tr", {"data-job": job.job_id, class: chosen ? "selected" : null, on: {click: open}},
+      el("td", {class: `g-sign${key === "bad" ? " bad-word" : ""}`}, window.finishSteps.icon({wait: "wait", running: "run", stop: "stop", done: "done", bad: "bad"}[key] || "wait")),
+      el("td", {}, el("button", {type: "button", class: "g-row", "aria-current": chosen ? "true" : null, on: {click: (event) => { event.stopPropagation(); open(); }}},
+        ...row.words.map(({text, bad}) => el("span", {class: bad ? "block bad-word" : "block", text})))),
+      ...(look.all ? [el("td", {text: job.scheme_id})] : []),
+      el("td", {text: row.time}), el("td", {text: row.spent}));
+  })))));
+  if (held) box.querySelector(`tr[data-job="${CSS.escape(held)}"] button`)?.focus({preventScroll: true});
+}
+
+// ---- 4. 開跑（沒有準備好的資料時伺服器自己先準備再接著開跑） ----
 
 function startPayload(repeat, seen) {
   const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {}),
@@ -722,10 +1154,13 @@ async function start(repeat = "ask", seen = null) {
   const wanted = () => target === schemeId && seq === selectionSeq;
   ++stateEpoch;
   say("start-message", "正在開跑…");
-  byId("start").disabled = true;
+  startFoot.sending = target;
+  paintFoot();
   const version = lastPreview.input_version;
   const checked = version ? `?checked=${encodeURIComponent(version)}` : "";
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start${checked}`, startPayload(repeat, seen), "start-message", wanted);
+  if (startFoot.sending === target) startFoot.sending = null;
+  paintFoot();  // 等回覆時換了別間：那一間的開始鈕也要跟著恢復，不等下一次更新
   if (!reply.ok) {
     if (target !== schemeId) return;
     refreshStart();
@@ -792,8 +1227,14 @@ async function refreshJobs() {
   const req = ++jobsReqSeq;
   const reply = await api("/api/gradient/jobs");
   if (req !== jobsReqSeq || epoch !== stateEpoch) return;
-  if (!reply.ok) { say("connection", `讀不到搜尋清單：${errorText(reply)}`, true); return; }
+  if (!reply.ok) {
+    say("connection", `讀不到紀錄清單：${errorText(reply)}`, true);
+    if ((listingMisses += 1) >= 2 || listingState !== "ok") listingState = "failed";
+    paintFoot();
+    return;
+  }
   say("connection", "");
+  listingState = "ok"; listingMisses = 0;
   const jobs = reply.body.jobs;
   knownJobs = jobs;
   rememberJobOwner(jobOwner(selectedJob));
@@ -808,24 +1249,9 @@ async function refreshJobs() {
   if (byId("gpu-index").value !== cardPicked) markStale();
   else if (previewHolds() && previewing !== planSeq && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();
   showPair();
-  if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
-  const body = el("tbody");
-  const LIST_BAD = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked", "unknown"];
-  for (const group of groupRows(jobs)) {
-    const shown = group.find((job) => job.job_id === selectedJob);
-    const job = shown || group[group.length - 1];
-    const missing = group.length === 1 ? job.not_opened : null;  // 另一份沒真的開始：清單也要看得出來
-    const alone = group.length === 1 && !missing;
-    const states = alone ? [el("td", {text: job.state_text, class: LIST_BAD.includes(job.state) ? "notice" : null})] :
-      [el("td", {}, ...pairOf(job.job_id).map((item) => el("span", {class: "block" + (LIST_BAD.includes(item.state) ? " notice" : ""),
-        text: `${cardText(cardOf(item))}：${item.state_text}`})),
-      missing ? el("span", {class: "block notice", text: `${cardText(missing.card)}：${missingText(missing)}`}) : null)];
-    body.append(el("tr", {"data-job": job.job_id, class: shown ? "selected" : null},
-      el("td", {text: when(job.created_at)}), el("td", {text: job.scheme_id}), ...states,
-      el("td", {}, el("button", {type: "button", text: alone ? "看這一跑" : "看這一次", on: {click: () => selectJob(job.job_id)}}))));
-  }
-  const head = el("tr", {}, ...["開始", "方案", "狀態", ""].map((text) => el("th", {text})));
-  byId("job-list").replaceChildren(el("table", {}, el("thead", {}, head), body));
+  askFacts();
+  paintPage();
+  drawRecords();
 }
 
 function jobOwner(jobId) {
@@ -841,14 +1267,16 @@ function rememberJobOwner(owner) {
   history.replaceState(null, "", url);
 }
 
-const JOB_BUTTONS = ["job-stop", "job-resume", "job-endpoint", "job-adopt"];
 const JOB_PANELS = ["job-failures", "job-notes", "job-depths", "job-template-tries", "job-adopted", "job-endpoint-note"];
 function clearJobView() {
   const block = byId("job-block");
   block.dataset.state = "";
   block.dataset.shown = "";
-  byId("job-title").textContent = "這一跑";
-  for (const id of [...JOB_BUTTONS, ...JOB_PANELS]) byId(id).hidden = true;
+  byId("job-title").textContent = "";
+  byId("job-head").textContent = "讀取中…";
+  byId("job-facts").replaceChildren();
+  shownJob = null;
+  for (const id of JOB_PANELS) byId(id).hidden = true;
   byId("job-progress").replaceChildren();
   byId("job-notes").querySelector("ul").replaceChildren();
   byId("job-steps").replaceChildren();
@@ -868,6 +1296,8 @@ function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
   history.replaceState(null, "", `/gradient?${query}`);
   say("job-message", "");
   showPair();
+  paintPage();
+  drawRecords();
   refreshJob();
   refreshJobs();
 }
@@ -885,23 +1315,27 @@ async function refreshJob() {
   byId("job-block").hidden = false;
   if (!view.ok) {
     clearJobView();
-    say("job-state", `讀不到這一跑：${errorText(view)}`, true);
-    if (!byId("back-to-input").hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
+    shownJob = {id: job, failed: true};
+    byId("job-head").textContent = "還沒取得進度";
+    say("job-state", `讀不到這一次：${errorText(view)}`, true);
+    if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
+    paintPage();
     return;
   }
+  jobFacts.set(job, {...jobFacts.get(job), state: detail.ok ? "ok" : "failed", detail: detail.ok ? detail.body : null, at: Date.now(), edited: view.body.edited_since ?? null});
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
 }
 
 const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"];
 const MEMORY_MARKS = ["RESOURCE_EXHAUSTED", "Out of memory", "out of memory", "MemoryError"];
 const MEMORY_SUMMARY = "記憶體不夠，沒算成。";
-const SEARCH_MEMORY_HINT = "可在「進階」把「每批頻點」填小再開跑。";
+const SEARCH_MEMORY_HINT = "可在「進階設定」把「每批頻點」填小再開一次。";
 function failureSummary(raw, state) {
   if (MEMORY_MARKS.some((mark) => raw.some((line) => line.includes(mark)))) {
     return state === "failed" ? `${MEMORY_SUMMARY}${SEARCH_MEMORY_HINT}` : MEMORY_SUMMARY;
   }
   const first = raw[0] || "";
-  if (first && first.length <= 160 && /[\u4e00-\u9fff]/.test(first) && !/[{}=]/.test(first)) return first;
+  if (first && first.length <= 160 && /[\u4e00-\u9fff]/.test(first) && !/[{}=]/.test(first)) return plainWords(first);
   return "計算途中出錯，沒算成。";
 }
 
@@ -932,11 +1366,11 @@ function progressLines(job, detail) {
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
     if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
     else if (job.score && job.score.unreadable) lines.push("分數：讀不到結果");
-    if (progress.stop_reason) lines.push(`停止原因：${progress.stop_reason}`);
-    if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${progress.message}`);
+    if (progress.stop_reason) lines.push(`停止原因：${plainWords(progress.stop_reason)}`);
+    if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${plainWords(progress.message)}`);
     lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
   }
-  if (job.progress_note) lines.push(job.progress_note);
+  if (job.progress_note) lines.push(plainWords(job.progress_note));
   return lines;
 }
 
@@ -1004,7 +1438,7 @@ function showJobNotes(notes, reference) {
     list.prepend(note);
   }
   for (const line of [...list.children]) if (line !== note) line.remove();
-  list.append(...notes.map((text) => el("li", {text})));
+  list.append(...notes.map((text) => el("li", {text: plainWords(text)})));
 }
 
 function showJob(job, detail, detailError) {
@@ -1014,9 +1448,15 @@ function showJob(job, detail, detailError) {
   if (job.scheme_id === schemeId && job.state === "surrogate_refused") {
     triggerRefusedPreview(job.job_id);
   }
-  byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.start_from ? `${cardText(cardOf(job))}，` : ""}${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
-  byId("job-state").textContent = job.state_text;
-  byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked"].includes(job.state) ? "notice" : "";
+  byId("job-title").textContent = `這一次：${job.scheme_id}（${job.start_from ? `${cardText(cardOf(job))}，` : ""}${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
+  shownJob = {id: job.job_id, view: job};
+  const kept = judgeJob(job), bad = kept.bad;
+  byId("job-head").replaceChildren(...(bad ? [crossIcon()] : []), recordWords(kept));
+  byId("job-head").className = bad ? "bad-word" : "";
+  byId("job-facts").replaceChildren(...[["房間", job.scheme_id], ["開始", dayWords(job.created_at)], ["花了", spentWords(job) || "還沒記"],
+    ...(job.start_from ? [["哪張卡", cardText(cardOf(job))]] : [])].flatMap(([term, value]) => [el("dt", {text: term}), el("dd", {text: value})]));
+  byId("job-state").textContent = plainWords(job.state_text);
+  byId("job-state").className = "";
   const lines = progressLines(job, detail);
   if (detailError) lines.push(`進度細節讀不到：${detailError}`);
   byId("job-progress").replaceChildren(...lines.map((text) => el("li", {text})));
@@ -1033,54 +1473,62 @@ function showJob(job, detail, detailError) {
   byId("job-failures").hidden = !raw.length;
   byId("job-failure-summary").textContent = raw.length ? failureSummary(raw, job.state) : "";
   byId("job-failures").querySelector("pre").textContent = raw.join("\n");
-  const paired = pairOf(job.job_id).length > 0;  // 並排那一塊已經有這三顆，不放兩份
-  byId("job-stop").hidden = paired || !job.actions.stop;
-  byId("job-resume").hidden = paired || !job.actions.resume;
-  byId("job-endpoint").hidden = paired || !job.actions.endpoint;
   const adopted = detail ? detail.adopted : null;
-  byId("job-adopt").hidden = job.state !== "done" || Boolean(adopted);
   byId("job-endpoint-note").hidden = !job.endpoint;
-  byId("job-endpoint-note").textContent = job.endpoint ? job.endpoint.baseline_note : "";
+  byId("job-endpoint-note").textContent = job.endpoint ? plainWords(job.endpoint.baseline_note) : "";
   showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null);
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;
   if (adopted) {
     const words = RUN_WORDS[adopted.run_status] || adopted.run_status;
-    adoptedLine.replaceChildren(`已存成方案「${adopted.scheme_id}」，${words}。`,
-      adopted.run_error ? el("span", {class: "notice", text: ` ${adopted.run_error}`}) : "",
-      " ", el("a", {href: adopted.result_url, id: "result-link", text: "看結果頁（每一塊貼了什麼、改善多少）"}));
+    adoptedLine.replaceChildren(`已放進 04，存成「${adopted.scheme_id}」，${words}。`,
+      adopted.run_error ? el("span", {class: "bad-word", text: ` ${plainWords(adopted.run_error)}`}) : "",
+      " ", el("a", {href: adopted.result_url, id: "result-link", text: "看結果（每一塊貼了什麼、改善多少）"}));
   }
   byId("job-steps").replaceChildren(...job.steps.map((step, index) => el("div", {},
-    el("h4", {text: `第 ${index + 1} 步：${{start: "開跑", resume: "接續", endpoint: "終點"}[step.kind]}（${when(step.launched_at)}）` +
+    el("h4", {text: `第 ${index + 1} 步：${{start: "開始", resume: "接著跑", endpoint: "完整重算"}[step.kind]}（${when(step.launched_at)}）` +
       (step.exit_code === null || step.exit_code === undefined ? "" : `，離開碼 ${step.exit_code}`)}),
     el("pre", {text: step.log_tail.join("\n")}))));
+  paintPage();
+  showLog();
 }
 
-function shownIsSelected() {
-  if (selectedJob && byId("job-block").dataset.shown === selectedJob) return true;
-  say("job-message", "這一跑還沒讀到，等畫面換好再按", true);
+// 頁底那一顆送的是畫它的那一次（id），不是送出那一刻選著的那一次；選著的那一次畫面還沒換好就先不送。
+function shownIsSelected(id) {
+  if (id !== selectedJob || (shownJob && shownJob.id === id && !shownJob.failed)) return true;
+  say("job-message", "這一次還沒讀到，等畫面換好再按", true);
   return false;
 }
 
-async function jobAction(action) {
-  if (!shownIsSelected()) return;
-  say("job-message", "送出中…");
-  const reply = await api(`/api/gradient/jobs/${selectedJob}/${action}`, {}, "job-message");
-  if (!reply.ok) { say("job-message", errorText(reply), true); return; }
+async function sendJob(id, path, waiting, done) {
+  if (!id || sendingJob || !shownIsSelected(id)) return;
+  sendingJob = id;
+  jobFacts.set(id, {...jobFacts.get(id), problem: ""});
+  say("job-message", waiting);
+  paintFoot();
+  const reply = await api(path, {}, "job-message");
+  sendingJob = null;
+  if (!reply.ok) {
+    say("job-message", errorText(reply), true);
+    if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
+    paintFoot();
+    return;
+  }
   ++stateEpoch;
   ++busyEpoch;
-  say("job-message", {stop: "已送出停止（下一次求值之前停）。", resume: "接續了。", endpoint: "終點開跑了。"}[action]);
-  await refreshJob();
+  say("job-message", done);
+  if (id === selectedJob) await refreshJob();
+  else jobFacts.delete(id);
   refreshJobs();
 }
 
-async function adopt() {
-  if (!shownIsSelected()) return;
-  say("job-message", "正在存成方案、開一般計算…");
-  const reply = await api(`/api/gradient/runs/${selectedJob}/adopt`, {}, "job-message");
-  if (!reply.ok) { say("job-message", errorText(reply), true); return; }
-  say("job-message", "存好了，一般計算開跑；做完點「看結果頁」。");
-  await refreshJob();
+function jobAction(action, id = selectedJob) {
+  return sendJob(id, `/api/gradient/jobs/${id}/${action}`, "送出中…",
+    {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "完整重算開始了。"}[action]);
+}
+
+function adopt(id = selectedJob) {
+  return sendJob(id, `/api/gradient/runs/${id}/adopt`, "正在放進 04 結果…", "放好了，正在整理結果；好了按「看結果」。");
 }
 
 async function refreshBuilds() {
@@ -1117,14 +1565,10 @@ async function poll() {
 window.addEventListener("DOMContentLoaded", async () => {
   if (!returnToJob || restoredJobScheme) linkToInput(returnToJob ? restoredJobScheme : schemeId);
   byId("scheme-pick").addEventListener("change", loadPlan);
-  byId("start").addEventListener("click", () => start());
-  byId("job-stop").addEventListener("click", () => jobAction("stop"));
-  byId("job-resume").addEventListener("click", () => jobAction("resume"));
-  byId("job-endpoint").addEventListener("click", () => jobAction("endpoint"));
-  byId("job-adopt").addEventListener("click", adopt);
-  byId("form-block").addEventListener("input", markStale);
-  byId("form-block").addEventListener("change", markStale);
+  for (const id of ["form-block", "gpu-index-field"]) for (const type of ["input", "change"]) byId(id).addEventListener(type, markStale);
   for (const id of ["max-full-solves", "stop-residual"]) byId(id).addEventListener("input", () => { budgetTyped = true; });
+  if (!schemeId && selectedJob) { look.runs = true; look.all = true; }  // 只帶了哪一次、沒說哪一間：直接看那一筆紀錄
+  paintPage();
   await refreshBuilds();
   await refreshJobs();
   await loadSchemes();

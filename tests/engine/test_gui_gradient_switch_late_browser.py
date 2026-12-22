@@ -10,6 +10,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.gui.zone_design import write_design
 from tests.engine._input_page_steps import no_autosave
 from tests.engine._input_step import show_step
+from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
 from tests.engine.test_gui_browser import _open, _serve as _serve_input, browser as browser
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data, _plan_posts, _serve
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _design
@@ -34,7 +35,7 @@ def _start_waiting(page: Page) -> list[Route]:
 
 
 def _look_at_job(page: Page, job: str) -> None:
-    page.locator(f'#job-list tr[data-job="{job}"]').get_by_role("button", name="看這一跑").click()
+    pick_record(page, job)
 
 
 def test_a_late_start_error_stays_visible_after_selecting_a_job(browser: Browser, tmp_path: Path) -> None:
@@ -52,6 +53,7 @@ def test_a_late_start_error_stays_visible_after_selecting_a_job(browser: Browser
         with page.expect_response(lambda reply: urlsplit(reply.url).path == START_PATH) as event:
             held[0].fulfill(status=409, json={"error": START_ERROR})
         event.value.finished()
+        back_to_map(page)
         expect(page.locator("#start-message")).to_have_text(START_ERROR)
         expect(page.locator("#start")).to_be_enabled()
 
@@ -90,7 +92,7 @@ def test_start_uses_the_owner_in_its_reply_before_job_lookups(browser: Browser, 
         _fail_reply(page, job_path)
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
             held[0].fulfill(json=accepted | {"scheme_id": SECOND})
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={SECOND}&step=03")
         assert parse_qs(urlsplit(page.url).query)["jobScheme"] == [SECOND]
 
 
@@ -123,6 +125,7 @@ def test_selecting_a_job_clears_the_previous_start_message(browser: Browser, tmp
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
         page = watched.page
         _fail_reply(page, START_PATH)
+        open_another(page)
         page.locator("#start").click()
         message = page.locator("#start-message")
         expect(message).to_have_text("暫時讀不到")
@@ -143,6 +146,7 @@ def test_a_refusal_rewritten_after_its_re_preview_respects_a_job_looked_at_meanw
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
         page = watched.page
         message = page.locator("#start-message")
+        open_another(page)
         held = _start_waiting(page)
         if looked == "before-reply":
             _look_at_job(page, old)
@@ -206,7 +210,7 @@ def test_installing_a_different_surrogate_slot_does_not_send_a_preview(browser: 
         page.locator("#start").click()
         expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         posts = _plan_posts(page)
         _install_and_poll(page, data_dir, launcher)
         expect(page.locator("#prepare-hint")).to_be_visible()

@@ -17,6 +17,7 @@ from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_builds import BUILD_UNIT_PREFIX
 from aosr.gui.zone_design import write_design
+from tests.engine._gradient_page_steps import open_options, open_records, open_zone, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import (
     REFUSED, _axis_scheme, _clean, _data, _installed, _plan_posts, _serve, _shot, _tick,
@@ -62,6 +63,7 @@ def _hold_plan(page: Page, name: str) -> list[Route]:
 def _switch(page: Page, name: str) -> None:
     """選另一份方案（選了就讀，沒有另一顆鈕），等到那一份的請求真的送出去。"""
     with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(name)):
+        open_options(page)
         page.locator("#scheme-pick").select_option(name)
 
 
@@ -82,7 +84,7 @@ def _release(page: Page, held: list[Route], name: str) -> None:
 
 def _force_start(page: Page) -> None:
     """繞過畫面直接按「開始搜尋」（藏著、停用都照按）：考的是開跑那一支自己認不認這份預覽。"""
-    page.evaluate("() => { const button = document.getElementById('start'); button.disabled = false; button.click(); }")
+    page.evaluate("() => { start(); }")
     _flush(page)
 
 
@@ -119,22 +121,22 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
         page = watched.page
         page.locator("#zone-page-search").click()
         expect(page.locator("#scheme-pick")).to_have_value(origin)
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#plan-block")).to_be_visible()
         # 分區頁的「開始挑材料」會先存設計再換頁。從搜尋頁開始，三類檔案都必須逐位相同。
         designs_at_search = _saved_files(data_dir, ("designs",))
-        page.get_by_role("row").filter(has_text=old).get_by_role("button", name="看這一跑").click()
+        pick_record(page, str(job["job_id"]))
         title = page.locator("#job-title")
-        job_title = f"這一跑：{old}（{str(job['job_id'])[:8]}"
+        job_title = f"這一次：{old}（{str(job['job_id'])[:8]}"
         expect(title).to_contain_text(job_title)
-        back = page.get_by_role("link", name="回方案輸入頁")
-        expect(back).to_have_attribute("href", f"/?scheme={old}")
+        back = page.get_by_role("link", name="‹ 回 03 改貼法")
+        expect(back).to_have_attribute("href", f"/?scheme={old}&step=03")
         expect(page.locator("#scheme-pick")).to_have_value(origin)
         if read_new_plan:
             _switch(page, other)
-            expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+            expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         if reload_page:
             page.reload()
-            expect(title).to_contain_text(job_title)
+            expect(title).to_be_empty() if read_new_plan else expect(title).to_contain_text(job_title)
             expect(page.locator("#scheme-pick")).to_have_value(other if read_new_plan else origin)
             _shot(page, f"1282-search-{'plan' if read_new_plan else 'job'}")
         back.click()
@@ -144,7 +146,7 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
             _shot(page, f"1282-input-{'plan' if read_new_plan else 'job'}-{'reloaded' if reload_page else 'direct'}")
         page.go_back()
         expect(page.locator("#scheme-pick")).to_have_value(other if read_new_plan else origin)
-        expect(title).to_contain_text(job_title)
+        expect(title).to_be_empty() if read_new_plan else expect(title).to_contain_text(job_title)
     assert _saved_files(data_dir) == before | designs_at_search
 
 
@@ -163,12 +165,12 @@ def test_saved_job_url_returns_to_its_owner(browser: Browser, tmp_path: Path, pl
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}") as watched:
         page = watched.page
         page.reload()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{NAME}（{str(job['job_id'])[:8]}")
+        expect(page.locator("#job-title")).to_contain_text(f"這一次：{NAME}（{str(job['job_id'])[:8]}")
         # 沒指定開跑方案時，下拉停在空的「選一份方案…」（審查 #1374），沒有替使用者讀入工作所屬方案的表單。
         expect(page.locator("#scheme-pick")).to_have_value(plan or "")
-        expect(page.locator("#form-block")).to_be_visible(visible=bool(plan))
+        expect(page.locator("#plan-block")).to_be_visible(visible=bool(plan))
         _shot(page, f"1282-bookmark-search-{plan or 'job-only'}")
-        page.get_by_role("link", name="回方案輸入頁").click()
+        page.get_by_role("link", name="‹ 回 03 改貼法").click()
         try:
             expect(page.locator("#save-id")).to_have_value(NAME)
         finally:
@@ -192,11 +194,11 @@ def test_loading_bookmark_waits_for_owner_and_respects_a_new_plan(browser: Brows
             page.reload()
         back = page.locator("#back-to-input")
         # 工作詳情還沒回來，但工作清單已經記著它屬於哪一份：返回先指向那一份，不指開跑方案。
-        expect(back).to_have_attribute("href", f"/?scheme={NAME}")
+        expect(back).to_have_attribute("href", f"/?scheme={NAME}&step=03")
         _switch(page, SECOND)
-        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}&step=03")
         held[0].continue_()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{NAME}")
+        expect(page.locator("#job-title")).to_contain_text(f"這一次：{NAME}")
         back.click()
         expect(page.locator("#save-id")).to_have_value(SECOND)
 
@@ -212,8 +214,8 @@ def test_unknown_job_falls_back_to_the_open_plan_or_home(browser: Browser, tmp_p
         query = f"scheme={plan}&{query}"
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}") as watched:
         page = watched.page
-        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={plan}" if plan else "/")
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={plan}&step=03" if plan else "/?step=03")
 
 
 def test_job_detail_failure_still_returns_to_the_job_owner(browser: Browser, tmp_path: Path) -> None:
@@ -231,9 +233,9 @@ def test_job_detail_failure_still_returns_to_the_job_owner(browser: Browser, tmp
         page.route(f"**/api/gradient/jobs/{job['job_id']}",
                    lambda route: route.fulfill(status=500, json={"error": "暫時讀不到"}))
         page.reload()
-        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
         back = page.locator("#back-to-input")
-        expect(back).to_have_attribute("href", f"/?scheme={NAME}")
+        expect(back).to_have_attribute("href", f"/?scheme={NAME}&step=03")
         back.click()
         expect(page.locator("#save-id")).to_have_value(NAME)
 
@@ -247,7 +249,7 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
         page = watched.page
         page.locator("#run-options summary").click()
         page.locator("#max-steps").fill("45")
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 2 區")
         expect(page.locator("#plan-arguments")).to_contain_text("--max-steps 45")
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
@@ -258,7 +260,7 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
         usable = page.locator("#start").is_visible() and page.locator("#start").is_enabled()
         _force_start(page)
         _release(page, held, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         expect(page.locator("#plan-arguments")).not_to_contain_text("--max-steps 45")
         expect(page.locator("#max-steps")).to_have_value("60")
         assert starts == [] and launcher.launched == [], (
@@ -268,7 +270,7 @@ def test_switching_scheme_voids_the_old_preview_until_the_new_plan_is_back(brows
         # 新那份回來、照它自己的選項預覽過，才開得了；開的是新那份、帶它自己的步數。
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{SECOND}")
+        expect(page.locator("#job-title")).to_contain_text(f"這一次：{SECOND}")
         assert starts == [f"/api/gradient/schemes/{SECOND}/start"]
         _, argv, _, _ = launcher.launched[-1]
         assert argv[argv.index("--max-steps") + 1] == "60"
@@ -283,23 +285,23 @@ def test_a_plan_reply_that_lands_after_a_later_switch_is_dropped(browser: Browse
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 2 區")
         starts = _count_starts(page)
         held = _hold_plan(page, SECOND)
         _switch(page, SECOND)
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         # 第二份等超過 15 秒：它已經不算數，不准在第三份底下寫「還在等伺服器回應」（回覆被丟掉，那一句沒人清）。
         page.clock.run_for(15_000)
         expect(page.locator("#scheme-message")).to_have_text("")
         _release(page, held, SECOND)
         expect(page.locator("#scheme-message")).to_have_text("")
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         expect(page.locator(".zm-zone.search")).to_have_count(3)
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{THIRD}")
+        expect(page.locator("#job-title")).to_contain_text(f"這一次：{THIRD}")
         assert starts == [f"/api/gradient/schemes/{THIRD}/start"]
         _, argv, _, _ = launcher.launched[-1]
         # 開的是第三份的三區：第二份裡固定不調的那兩區，這一跑沒有被列成固定面。
@@ -318,7 +320,7 @@ def test_a_scheme_that_cannot_run_does_not_fall_back_to_the_old_preview(browser:
         expect(page.locator("#start")).to_be_enabled()
         starts = _count_starts(page)
         _switch(page, BARE)
-        expect(page.locator("#scheme-message")).to_contain_text("這份方案開不了第三階段搜尋")
+        expect(page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料")
         # 換方案那一刻「開始搜尋」就停用了：當下看一次、不重試（重試會等到下一輪輪詢替它停用）。
         assert page.locator("#start").is_disabled()
         _poll_once(page)
@@ -343,17 +345,17 @@ def test_a_preview_reply_that_lands_after_a_switch_is_dropped(browser: Browser, 
         with page.expect_request(lambda request: urlsplit(request.url).path == _plan_path(NAME)):
             page.locator("#max-steps").fill("45")
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         # 換方案那一刻預覽那一行就清掉；舊那份預覽等超過 15 秒，也不准在新那份底下寫「還在等伺服器回應」。
         expect(page.locator("#form-message")).to_have_text("")
         page.clock.run_for(15_000)
         expect(page.locator("#form-message")).to_have_text("")
         _release(page, held, NAME)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         expect(page.locator("#form-message")).to_have_text("")
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
-        expect(page.locator("#job-title")).to_contain_text(f"這一跑：{SECOND}")
+        expect(page.locator("#job-title")).to_contain_text(f"這一次：{SECOND}")
         assert starts == [f"/api/gradient/schemes/{SECOND}/start"]
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -380,17 +382,17 @@ def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path:
     with _serve(data_dir, launcher) as url, \
             _open(browser, f"{url}/gradient?scheme={SECOND}&job={job_id}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         expect(page.locator("#job-rebuild")).to_have_count(0)
         expect(page.locator("#rebuild-note")).to_be_visible()
         held = _hold_plan(page, NAME)
         _switch(page, NAME)
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         _release(page, held, NAME)
         _flush(page)
         expect(page.locator("#rebuild-note")).to_be_hidden()
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -407,7 +409,7 @@ def test_a_build_finishing_after_a_switch_does_not_preview_for_the_other_scheme(
         expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         unit = launcher.launched[-1][0]
         _switch(page, BARE)
-        expect(page.locator("#scheme-message")).to_contain_text("這份方案開不了第三階段搜尋")
+        expect(page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料")
         seen = _plan_posts(page)
         _installed(data_dir, launcher, unit)
         with page.expect_response(lambda response: urlsplit(response.url).path == "/api/gradient/surrogates") as event:
@@ -437,7 +439,7 @@ def test_reading_the_same_scheme_again_voids_its_old_preview_until_the_reply_is_
         with page.expect_response(lambda response: urlsplit(response.url).path == _plan_path(NAME)) as event:
             held[0].fulfill(status=400, json={"error": "方案在別處被改過，沒有交給搜尋的區了"})
         event.value.finished()
-        expect(page.locator("#scheme-message")).to_contain_text("這份方案開不了第三階段搜尋：方案在別處被改過")
+        expect(page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料：方案在別處被改過")
         _force_start(page)
         assert starts == [] and launcher.launched == [], f"重讀同一份方案、這一次開不了時送出了開跑請求 {starts}"
         for block in BLOCKS:
@@ -451,11 +453,12 @@ def test_opening_the_page_without_a_scheme_lets_the_only_scheme_be_picked(browse
     data_dir = _data(tmp_path)
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#scheme-pick option")).to_have_text(["選一份方案…", NAME])
+        expect(page.locator("#scheme-pick option")).to_have_text(["選一間…", NAME])
         expect(page.locator("#scheme-pick")).to_have_value("")
         expect(page.locator("#plan-block")).to_be_hidden()
         _switch(page, NAME)
         expect(page.locator("#plan-table svg")).to_be_visible()
+        open_zone(page)
         expect(page.locator("#zone-card")).to_be_visible()
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -468,11 +471,13 @@ def test_switching_schemes_takes_the_old_baseline_row_and_zone_card_away_until_t
     with _serve(data_dir, FakeLauncher()) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#baseline-block")).to_have_count(0)
+        open_zone(page)
         expect(page.locator("#zone-card")).to_be_visible()
         held = _hold_plan(page, SECOND)
         _switch(page, SECOND)
         expect(page.locator("#zone-card")).to_be_hidden()
         _release(page, held, SECOND)
+        open_zone(page)
         expect(page.locator("#zone-card")).to_be_visible()
         _clean(page, watched.page_errors + watched.console_errors)
 
@@ -491,7 +496,7 @@ def test_the_build_form_of_the_last_scheme_does_not_build_the_next_one(browser: 
         held: list[Route] = []
         page.route(f"**/api/gradient/schemes/{SECOND}/surrogate/plan", lambda route: held.append(route), times=1)
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         for _ in range(200):
             if held:
                 break
@@ -534,7 +539,7 @@ def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(b
     with _serve(data_dir, launcher) as url, \
             _open(browser, f"{url}/gradient?scheme={NAME}&job={job_id}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         page.locator("#run-options summary").click()
         page.locator("#max-full-solves").fill("999")
         with page.expect_response(lambda response: urlsplit(response.url).path.endswith(f"/{SECOND}/surrogate/plan")) as event:
@@ -601,13 +606,13 @@ def test_a_late_start_reply_keeps_the_latest_selection(browser: Browser, tmp_pat
             page.locator("#start").click()
         if choose_plan:
             _switch(page, THIRD)
-            expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+            expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         else:
-            page.locator(f'#job-list tr[data-job="{old}"]').get_by_role("button", name="看這一跑").click()
+            pick_record(page, old)
         chosen_url = page.url
         _release_reply(page, held, start_path)
         assert page.url == chosen_url
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD if choose_plan else SECOND}")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD if choose_plan else SECOND}&step=03")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD if choose_plan else NAME)
         expect(page.locator("#job-title")).to_contain_text(old[:8])
 
@@ -627,14 +632,15 @@ def test_a_recovered_job_list_corrects_the_return_link_and_url(browser: Browser,
         failing_jobs = _fail_reply(page, JOBS_PATH)
         _fail_reply(page, f"{JOBS_PATH}/{job}")
         page.goto(f"{base}/gradient?{query}", wait_until="domcontentloaded")
-        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
         back = page.locator("#back-to-input")
-        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}&step=03")
         _flush(page)
         page.unroute(failing_jobs)
         _poll_once(page)
+        open_records(page)
         expect(page.locator(f'#job-list tr[data-job="{job}"]')).to_be_visible()
-        expect(back).to_have_attribute("href", f"/?scheme={NAME}")
+        expect(back).to_have_attribute("href", f"/?scheme={NAME}&step=03")
         assert parse_qs(urlsplit(page.url).query) == {"scheme": [SECOND], "job": [job], "jobScheme": [NAME]}
 
 
@@ -651,7 +657,7 @@ def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_
     query = f"scheme={NAME}&job={job_id}"
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?{query}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         expect(page.locator("#job-rebuild")).to_have_count(0)
         job_path = f"{JOBS_PATH}/{job_id}"
         held = _hold_reply(page, job_path)
@@ -659,11 +665,11 @@ def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
             _tick(page)
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         chosen_url = page.url
         _release_reply(page, held, job_path)
         assert page.url == chosen_url
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD}")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD}&step=03")
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
         assert rebuild_plan == []
 
@@ -679,15 +685,15 @@ def test_the_blank_option_keeps_the_last_plan_before_and_after_reload(browser: B
         pick = page.locator("#scheme-pick")
         expect(pick).to_have_value("")
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         chosen_url = page.url
         pick.select_option("")
         back = page.locator("#back-to-input")
-        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}&step=03")
         expect(pick).to_have_value(SECOND)
         assert page.url == chosen_url
         page.reload()
-        expect(back).to_have_attribute("href", f"/?scheme={SECOND}")
+        expect(back).to_have_attribute("href", f"/?scheme={SECOND}&step=03")
         expect(pick).to_have_value(SECOND)
 
 
@@ -707,7 +713,7 @@ def test_a_job_owner_sets_the_return_link_while_progress_is_pending(browser: Bro
             with page.expect_request(lambda request: urlsplit(request.url).path == detail):
                 page.goto(f"{base}/gradient?scheme={SECOND}&job={job}", wait_until="domcontentloaded")
         assert event.value.json()["scheme_id"] == NAME
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}&step=03")
         _release_reply(page, held, detail)
         expect(page.locator("#job-title")).to_contain_text(job[:8])
 
@@ -724,12 +730,12 @@ def test_a_job_link_remembers_its_owner_before_requests_return_on_reload(browser
         _hold_reply(page, JOBS_PATH)
         _hold_reply(page, job_path)
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
-            page.locator(f'#job-list tr[data-job="{job}"]').get_by_role("button", name="看這一跑").click()
+            pick_record(page, job)
         chosen_url = page.url
         with page.expect_request(lambda request: urlsplit(request.url).path == JOBS_PATH):
             page.reload(wait_until="domcontentloaded")
         assert page.url == chosen_url
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={NAME}&step=03")
 
 
 def _hold_first_reply(page: Page, path: str) -> list[Route]:
@@ -793,7 +799,7 @@ def test_install_seen_while_reading_a_shared_surrogate_refreshes_the_new_plan(br
         _deliver_plan(page, held[0], before, SECOND)
         _poll_once(page)
         _poll_once(page)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         expect(page.locator("#prepare-hint")).to_be_hidden()
         assert posts == [f"{base}{_plan_path(SECOND)}", f"{base}{_plan_path(SECOND)}"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
@@ -868,7 +874,7 @@ def test_a_pending_plan_never_becomes_a_preview_for_the_blank_scheme(browser: Br
             # 乙與已移除的甲共用被拒收的那一格替身：按開始會先準備重建
             expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         else:
-            expect(page.locator("#job-title")).to_contain_text(f"這一跑：{SECOND}")
+            expect(page.locator("#job-title")).to_contain_text(f"這一次：{SECOND}")
         assert starts == [f"/api/gradient/schemes/{SECOND}/start"]
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
@@ -885,7 +891,7 @@ def test_a_late_start_refusal_does_not_report_or_query_a_surrogate_for_the_new_p
         with page.expect_request(lambda request: urlsplit(request.url).path == start_path):
             page.locator("#start").click()
         _switch(page, SECOND)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         _flush(page)
         other_path = f"/api/gradient/schemes/{SECOND}/surrogate/plan"
         other_plans = _hold_reply(page, other_path)
@@ -906,7 +912,7 @@ def test_the_first_rebuild_reply_cannot_return_to_the_old_job_scheme(browser: Br
     job = _refused_job(data_dir, launcher, SECOND)
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={NAME}&job={job}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         job_path = f"{JOBS_PATH}/{job}"
         held = _hold_first_reply(page, job_path)
         with page.expect_request(lambda request: urlsplit(request.url).path == job_path):
@@ -916,13 +922,13 @@ def test_the_first_rebuild_reply_cannot_return_to_the_old_job_scheme(browser: Br
         snapshot = held[0].fetch()
         assert snapshot.json()["scheme_id"] == SECOND
         _switch(page, THIRD)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         posts = _plan_posts(page)
         with page.expect_response(lambda reply: urlsplit(reply.url).path == job_path) as event:
             held[0].fulfill(response=snapshot)
         event.value.finished()
         _flush(page)
         expect(page.locator("#scheme-pick")).to_have_value(THIRD)
-        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD}")
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 3 區")
+        expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={THIRD}&step=03")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 3 區")
         assert posts == []
