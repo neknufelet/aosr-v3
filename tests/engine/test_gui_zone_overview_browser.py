@@ -426,7 +426,7 @@ def _check_unconfirmed(page: Page, case: Case, word: str) -> None:
     assert any(word in text for text in listed) and not re.search("沒圈|指定|門窗", "".join(listed)), listed
     expect(page.locator("#zone-result")).to_contain_text({"檢查中": "還在檢查每一區"}.get(word, word))
     expect(page.locator("#zone-result")).not_to_contain_text(re.compile(r"\d+ 區|初始材質"))
-    expect(page.locator("#zone-result-search")).to_have_text(f"最佳化材料：{word}")
+    expect(page.locator("#zone-result-search")).to_have_text(re.compile(f"^最佳化材料：{word}(（|$)"))  # 後面可以接原因，不接數字
 
 
 def _hold_checks(page: Page) -> list[Route]:

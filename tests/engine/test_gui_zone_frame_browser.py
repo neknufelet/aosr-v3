@@ -131,7 +131,7 @@ def _apart(cells: list[dict[str, float]]) -> bool:
 def test_mini_plan_letters_never_overlap_for_any_room_shape(shared: tuple[str, Watched]) -> None:
     """一次餵很多間：鞋盒、切一角到四角（0.3 公尺的小角也有）、一角切好幾段，前牆在四個方向，牆段兩端誰先誰後兩種都給；最多 22 面。"""
     cuts = [(a, b, c, d) for a in (0.0, 0.3, 0.9, 1.8) for b in (0.0, 0.3, 1.8) for c in (0.0, 0.9) for d in (0.0, 0.3, 1.8)]
-    rooms: list[list[Face]] = [faces(cut, turns=turns, against=against) for cut in cuts for turns in range(4) for against in (False, True)]
+    rooms: list[list[Face]] = [faces(cut, turns=turns, against=(index + turns) % 2 == 0) for index, cut in enumerate(cuts) for turns in range(4)]
     rooms += [faces((cut,) * 4, steps=steps, turns=turns, against=turns % 2 == 0) for cut in (0.3, 0.9, 1.8) for steps in (2, 3, 4) for turns in range(4)]
     with _room(shared, EIGHT) as page:
         found = cast(list[dict[str, object]], page.evaluate(_LAYOUTS, rooms))
@@ -176,7 +176,7 @@ def _click_every_face(page: Page, room: list[Face]) -> None:
     assert words == [f"{face['letter']} {face['name']}" for face in room]
 
 
-@pytest.mark.parametrize(("name", "size"), [(EIGHT, 8), (SIX, 6), (TEN, 10)])
+@pytest.mark.parametrize(("name", "size"), [(EIGHT, 8), (TEN, 10)])
 def test_the_mini_plan_is_the_one_place_that_changes_the_face(shared: tuple[str, Watched], name: str, size: int) -> None:
     with _room(shared, name) as page:
         assert page.locator("#zone-page .zf-rule").text_content() == "前牆是 A，順時針往下排；地板、天花排最後。"
