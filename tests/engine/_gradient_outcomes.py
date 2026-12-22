@@ -28,9 +28,10 @@ LEDGER, TEMPLATES, RESULT = "ledger.jsonl", "templates.jsonl", "result.json"
 # 帳本把位置向量寫成十六進位浮點字串（``theta_hex``，``float.hex()``）：那也是數值、不是決定。
 HEX_FLOAT: Final = re.compile(r"-?0x[0-9a-f]+(\.[0-9a-f]*)?p[-+][0-9]+\Z")
 NUMBER, HEX_NUMBER, NOT_FINITE = "<數值>", "<十六進位數值>", "<不是有限的數>"
-# 兩張卡那一題要跑哪幾批（名字 → 卡號；同一批同時跑）：兩張卡同時、各自單獨、0 號卡再單獨一次當對照組。
+# 兩張卡那一題要跑哪幾批（名字 → 卡號；同一批同時跑）：各自單獨、0 號卡再單獨一次當對照組、最後兩張卡同時。
+# 單獨的排前面：編譯快取由第一份寫好，之後每一份讀的都是同一份編譯結果，差別只剩用哪張卡、有沒有同時跑。
 TWO_CARD_RUNS: Final[tuple[dict[str, int | None], ...]] = (
-    {"card0": 0, "card1": 1}, {"card0_alone": 0}, {"card1_alone": 1}, {"card0_alone_again": 0})
+    {"card0_alone": 0}, {"card1_alone": 1}, {"card0_alone_again": 0}, {"card0": 0, "card1": 1})
 
 
 def digest(folder: Path) -> dict[str, str]:

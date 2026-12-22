@@ -9,7 +9,7 @@
 
 - ``test_card_zero_matches_no_card``：一張卡就能跑。指定 0 號卡跟不指定比（遮罩不改算法）。
 - ``test_either_card_gives_the_same_ledger``：**待裝卡實測**，``nvidia-smi -L`` 列得出 0、1 號才跑，不然跳過。
-  0 號、1 號卡同時各跑一份同一個輸入，再各自單獨跑：每一份都跟自己那張卡單獨跑的比，兩張卡單獨跑的也互相比
+  0 號、1 號卡先各自單獨跑，再同時各跑一份同一個輸入：每一份都跟自己那張卡單獨跑的比，兩張卡單獨跑的也互相比
   （要跑哪幾批、比哪幾對：``TWO_CARD_RUNS``、``assert_two_cards``，雲端考卷 ``test_gradient_outcomes.py`` 用造錯的帳考它們）。
   兩張卡的 JAX 記憶體池上限也要相同（自動分批照它算，上限不同批量就可能不同）。
 
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from aosr.gradient import gpu_cards
-from aosr.runtime import configure_gpu_probe, select_gpu
+from aosr.runtime import child_process_env, configure_gpu_probe, select_gpu
 from tests.engine._gradient_outcomes import TWO_CARD_RUNS, Record, assert_same, assert_two_cards, checked_outcome, digest
 from tests.engine._gradient_template_case import SETTINGS, STARTS, write_inputs
 from tests.engine._six_search_cli_case import model as model, operators as operators
@@ -34,16 +34,21 @@ CARDS = gpu_cards.card_numbers() or ()
 # 用這一組起點：處理器上量過，換樣板快評第一名領先第二名 0.18、改善 0.63（門檻 0.05），顯卡末位差翻不了決定；
 # 另一組（two_rigid）前兩名只差 0.0005，不適合拿來比顯卡。
 START = "all_lined"
+# 顯卡每編一種配置約一分多鐘，六面全試一份就超過 ``WAIT_S``：只准天花和 y0 換掉，其餘四面維持原來的家族。
+ALLOWED = tuple(f"--allowed={face}=glass_wool_48k" + (",none" if face in ("ceiling", "y0") else "")
+                for face in ("floor", "ceiling", "x0", "xL", "y0", "yL"))
 LIMIT_PROBE = "import jax; print(jax.devices()[0].memory_stats()['bytes_limit'])"
 
 
 def _starts(directory: Path, cards: dict[str, int | None]) -> dict[str, Record]:
     """同時開幾份顯卡搜尋（名字 → 卡號，None＝不指定），等全部跑完，回各自的離開碼與輸出。"""
     processes = {}
+    env = {**_env(directory), **{name: value for name, value in child_process_env(jax_cache_dir=directory / "jax-compile").items()
+                                 if name.startswith("JAX_")}}  # 編譯快取跟網頁開的搜尋一樣開著（這一場自己的資料夾）
     for name, card in cards.items():
         extra = ["--device", "gpu", *([] if card is None else ["--gpu-index", str(card)])]
         argv = _start_args(directory, directory / name, presets=STARTS[START], settings=SETTINGS)
-        processes[name] = subprocess.Popen([*argv, *extra], cwd=directory, env=_env(directory),
+        processes[name] = subprocess.Popen([*argv, *ALLOWED, *extra], cwd=directory, env=env,
                                            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     done: dict[str, Record] = {}
     for name, process in processes.items():
