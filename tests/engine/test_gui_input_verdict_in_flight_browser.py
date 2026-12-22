@@ -28,7 +28,7 @@ from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _open_s
 from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 from tests.engine.test_gui_zone_modes_browser import _write_room109_design
 from tests.engine.test_gui_zone_panel_show_all_browser import CEILING
-from tests.engine._input_page_steps import limits_all_clear, no_autosave, open_other_schemes, put_room_directly, recheck, set_room
+from tests.engine._input_page_steps import limits_all_clear, no_autosave, put_room_directly, recheck, scheme_open_button, set_room
 from tests.engine._input_step import in_step
 
 Doc = dict[str, object]
@@ -519,8 +519,7 @@ def test_a_running_scheme_whose_progress_cannot_be_read_still_gets_its_limits_ch
                                                                           body=json.dumps({"error": "考卷編的：讀不到進度"})))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        open_other_schemes(page)
-        page.locator('#home-schemes [data-scheme="room109"] .home-open').click()
+        scheme_open_button(page, "room109").click()
         page.wait_for_function("document.getElementById('save-id').value === 'room109'")
         _settled(page)
         # 等新的判決：開頁那一次的判決世代號也相等，只等 _verdict_shown 會在進度請求還在路上時就斷言（5b 第二趟審查 6B）。
@@ -653,8 +652,7 @@ def test_a_running_scheme_whose_progress_and_plan_both_fail_keeps_both_reasons(t
         page.route("**/api/plan", lambda route: route.fulfill(**fulfill))
         asked: list[str] = []
         page.on("request", lambda request: asked.append(request.url) if request.url.endswith("/api/zone-limits") else None)
-        open_other_schemes(page)
-        page.locator('#home-schemes [data-scheme="room109"] .home-open').click()
+        scheme_open_button(page, "room109").click()
         page.wait_for_function("document.getElementById('save-id').value === 'room109'")
         _settled(page)
         # 等新的判決：開頁那一次的判決世代號也相等，只等 _verdict_shown 會在進度請求還在路上時就斷言（5b 第二趟審查 6B）。

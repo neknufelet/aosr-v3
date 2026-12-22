@@ -74,7 +74,7 @@ READY = "document.body.dataset.inputReady === 'true' && !inputBusy && !document.
 
 
 def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵走過「複製這一間」到「打開別間 ▸」，它展開清單與「救回刪掉的」；
+    """頂條那顆就是房間名字（#1264 IA01c 第二刀）：方向鍵從這一間那顆直達走到「切換別間 ▸」，它展開清單；
     刪掉唯一的一份回空畫面，卡上看得到封存的那一包，再從範本開新的。"""
     _saved(tmp_path, _studio(result))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -85,16 +85,17 @@ def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, res
         page.wait_for_function(READY)  # 刪掉拿鎖：開頁還沒做完時按會被擋
         expect(trigger).to_have_text(f"{ROOM} ▾")
         trigger.press("ArrowDown")
-        for name in ("複製這一間", "打開別間 ▸"):
-            expect(page.get_by_role("menuitem", name=name, exact=True)).to_be_focused()
-            if name != "打開別間 ▸":
-                page.keyboard.press("ArrowDown")
+        expect(page.locator("#room-now .room-direct")).to_be_focused()  # #2089：第一層是這一間，最前面是一顆直達
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#open-other")).to_be_focused()
+        expect(page.locator("#open-other")).to_contain_text("切換別間 ▸")
         expect(page.locator("#other-schemes")).to_be_hidden()
         page.keyboard.press("Enter")
-        expect(page.get_by_role("menuitem", name=ROOM, exact=True)).to_contain_text("現在開著；")
-        expect(page.locator("#show-archived")).to_be_focused()  # 只有開著的這一份：游標落在「救回刪掉的」
-        page.keyboard.press("ArrowDown")
-        expect(page.locator("#delete-scheme")).to_be_focused()
+        expect(page.locator("#home-schemes")).to_have_text("沒有其他房間")  # 開著的這一間不重列（#2093）
+        expect(page.locator("#open-other")).to_be_focused()  # 沒有別間可選：游標留在原處，方向鍵也不停在那一句上
+        for item in ("#copy-scheme", "#delete-scheme", "#show-archived"):
+            page.keyboard.press("ArrowDown")
+            expect(page.locator(f"#scheme-menu {item}")).to_be_focused()
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         expect(page.get_by_role("menu")).to_be_hidden()
@@ -189,7 +190,7 @@ def test_failed_shows_reason_log_and_retry(tmp_path: Path, browser: Browser, res
 
 
 def test_menu_lists_newest_five_then_opens_older_scheme(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    names = [f"studio-{number}" for number in range(6)]
+    names = [f"studio-{number}" for number in range(7)]  # 最新那一份開頁就開著、不列在清單裡（#2093），別間剩 6 份
     for index, name in enumerate(names):
         room = result.model_copy(update={"scheme": result.scheme.model_copy(update={"scheme_id": name})})
         saved = _saved(tmp_path, room)
@@ -199,9 +200,9 @@ def test_menu_lists_newest_five_then_opens_older_scheme(tmp_path: Path, browser:
         page = watched.page
         open_other_schemes(page)
         visible = page.locator("#home-schemes .home-open:visible b")
-        expect(visible).to_have_text(names[:0:-1])
+        expect(visible).to_have_text(names[5:0:-1])
         page.get_by_role("menuitem", name="看全部方案（6 份）").click()
-        expect(visible).to_have_text(list(reversed(names)))
+        expect(visible).to_have_text(names[5::-1])
         page.get_by_role("menuitem", name=names[0], exact=True).click()
         expect(page.locator("#save-id")).to_have_value(names[0])
         _assert_quiet(watched)

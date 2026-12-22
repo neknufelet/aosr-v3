@@ -636,7 +636,8 @@ function say(text, kind, besides = true) {
   // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
   window.zonePageSay?.(text, kind);
   // 結果抽屜開著時訊息列被遮住：封存、搬回、刪除的回話照抄一份到抽屜上方（#1265 單元 4）。
-  if (!$("results-drawer").hidden) { $("results-note").textContent = text; $("results-note").className = kind; }
+  // 「檢查通過」是 01、03 的事，不抄（#2089：04 只講結果，也不拿它蓋掉剛才那一句回話）。
+  if (!$("results-drawer").hidden && text !== "檢查通過") { $("results-note").textContent = text; $("results-note").className = kind; }
   if (besides) for (const note of ["open-note", "new-scheme-note"]) sayBeside(note, "", "");
 }
 // 「打開」與「另存新名字」在頁面最上面，底下的訊息列從那裡看不到：它們的結果（沒打開的原因、空名字、
@@ -968,7 +969,7 @@ async function loadSchemeList() {
   schemeNames = data.schemes;
   savedTimes = data.saved_at || {};
   // 使用者正要點選單時，晚到的清單不能把焦點所在的按鈕換掉；下次展開就畫新清單。
-  if ($("scheme-menu").hidden || !$("home-schemes").childElementCount) drawSchemeMenu();
+  if ($("scheme-menu").hidden || !$("home-schemes").querySelector("[data-scheme]")) drawSchemeMenu();
   // 右卡「改造前」那一格的選單列的是方案清單：清單晚到也要換上。
   renderRoomEditors();
 }
@@ -1162,6 +1163,7 @@ function leaveEmptyStart() {
 function showInputPage() {
   delete document.body.dataset.inputStart;
   drawShownPlan();
+  drawResultsPage();  // 04 開頁時先不列（還不知道是哪一間）：現在知道了，馬上列
   markInputReady();
 }
 function markInputReady() {
@@ -1213,22 +1215,31 @@ function markStale(event) {
 }
 // 結果抽屜的比較（#1265 單元 4）：兩格 A、B，勾一筆填進空的那一格（A 先），取消勾選就空出那一格（A 空出來時 B 遞補成 A）；
 // 兩格都有了，其餘的勾選格停用（第三筆擋下、不偷換）：要換一筆，先取消勾選其中一筆。比較網址照舊 A 在前。
-function chooseCompare(side, item) {
-  compareChoice[side] = item;
-  drawCompareChoice();
+function chooseCompare(item) {
+  // 兩格都滿、其中有這一頁看不到的（在「全部房間」勾的別間）：看不到的先放掉，換成現在勾的。
+  if (compareChoice.a && compareChoice.b) dropCompare(picked => !compareShown.has(picked.run_id));
+  compareChoice[compareChoice.a ? "b" : "a"] = item;
+  drawResultsPage();
 }
 // 放掉比較裡的筆（取消勾選、封存、重讀清單時不在了，三條路都走這裡；第三趟 G1）：只改狀態、不畫。
 // 先把符合的每一格一次清完，再做唯一一處遞補——A 空了、B 還在，B 補成 A（「先勾的是 A」照字面成立，第二趟 F4）。
-// 畫面由呼叫端畫一次（drawCompareChoice 只畫、不改狀態），不會清到一半就被搬動、漏清另一格。
+// 畫面由呼叫端畫一次（drawResultsPage 只畫、不改狀態），不會清到一半就被搬動、漏清另一格。
 function dropCompare(gone) {
   for (const side of ["a", "b"]) if (compareChoice[side] && gone(compareChoice[side])) compareChoice[side] = null;
   if (!compareChoice.a && compareChoice.b) [compareChoice.a, compareChoice.b] = [compareChoice.b, null];
 }
+// 現在看得到的那幾列裡勾了哪幾筆。只有它們管這一頁的勾選鎖、提示、評分警告與頁底那一顆；在「全部房間」勾的別間記著，
+// 回到「全部房間」才又算數（#2089：修前縮回一間、換到空房，頁底還在比看不見的那兩份）。
+let compareShown = new Set();
+function visiblePicks() {
+  const [a = null, b = null] = [compareChoice.a, compareChoice.b].filter(picked => picked && compareShown.has(picked.run_id));
+  return {a, b};
+}
 function drawCompareChoice() {
-  const {a, b} = compareChoice, both = Boolean(a && b);
+  const picks = visiblePicks(), {a, b} = picks, both = Boolean(a && b);
   const differs = both && a.registry_text !== b.registry_text;
   for (const row of $("results-list").querySelectorAll("tr")) {
-    const side = ["a", "b"].find(key => compareChoice[key]?.run_id === row.dataset.runId);
+    const side = ["a", "b"].find(key => picks[key]?.run_id === row.dataset.runId);
     const box = row.querySelector("input[type=checkbox]");
     box.checked = Boolean(side);
     box.disabled = both && !side;
@@ -1298,29 +1309,28 @@ function drawerRow(item) {
   const finished = runFinished(item);
   row.classList.toggle("not-finished", !finished);
   const pick = document.createElement("td"), main = document.createElement("td"), acts = document.createElement("td");
-  const when = document.createElement("td"), kind = document.createElement("td"), selected = document.createElement("td");
+  const when = document.createElement("td");
+  const part = (className, text) => Object.assign(document.createElement("span"), {className, textContent: text});
   pick.className = "res-pick"; main.className = "res-main"; acts.className = "res-acts";
   const box = document.createElement("input"), mark = document.createElement("span");
   box.type = "checkbox"; mark.className = "compare-mark";
   box.setAttribute("aria-label", `勾來比較：${item.scheme_id}（${item.finished_text}）`);
   box.onchange = () => {
-    const side = ["a", "b"].find(key => compareChoice[key]?.run_id === item.run_id);
-    if (side) { dropCompare(picked => picked.run_id === item.run_id); drawCompareChoice(); }
-    else if (!compareChoice.a) chooseCompare("a", item);
-    else if (!compareChoice.b) chooseCompare("b", item);
-    else drawCompareChoice();
+    const {a, b} = visiblePicks();
+    if (![a, b].some(picked => picked?.run_id === item.run_id) && !(a && b)) { chooseCompare(item); return; }
+    dropCompare(picked => picked.run_id === item.run_id);
+    drawResultsPage();
   };
   pick.append(box, mark);
   when.className = "res-finished"; when.textContent = item.finished_text;
   finishedCell(when, item.finished_text);
-  kind.textContent = item.calculation_label || "計算結果";
-  selected.textContent = item.selected_label || "—";
-  main.textContent = item.scheme_id;
+  // 一列先講是哪一種計算；底下小字是哪一份方案、選定哪一組（這一間自己的那一份不重寫房名，home.css 藏起來）。
+  main.append(part("res-kind", item.calculation_label || "計算結果"), part("res-room", item.scheme_id));
   if (item.scheme_id === openedId) {
-    const opened = document.createElement("span");
-    opened.className = "opened-mark"; opened.textContent = "（現在開著）";
-    main.append(opened);
+    row.classList.add("own-room");
+    main.append(part("opened-mark", "（現在開著）"));
   }
+  if (item.selected_label && item.selected_label !== "—") main.append(part("res-selected", item.selected_label));
   runNotes(main, item, !finished);
   const link = document.createElement("a");
   link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
@@ -1334,7 +1344,7 @@ function drawerRow(item) {
     link.click();
   });
   acts.append(link, archive);
-  row.append(pick, when, main, kind, selected, acts);
+  row.append(pick, main, when, acts);
   return row;
 }
 
@@ -1382,7 +1392,7 @@ async function archiveScheme(name, fromDrawer = false) {
     else if (current && openedId !== name) name = openedId;
     const preview = await api(`/api/schemes/${encodeURIComponent(name)}/archive-preview`);
     const results = preview.result_count ? `和它的 ${preview.result_count} 筆結果` : "";
-    if (!window.confirm(`刪掉「${name}」${results}？之後可以從「打開別間」的「救回刪掉的」拿回來。`)) return;
+    if (!window.confirm(`刪掉「${name}」${results}？之後可以從房間選單的「救回刪掉的」拿回來。`)) return;
     if (inputBusy) { say(`${busyWords}，沒有刪掉「${name}」；等它做完再按一次`, "notice"); return; }
     await deleteHeld(name, current, release);
   } finally { release(); }
@@ -1408,7 +1418,7 @@ async function deleteHeld(name, current, release) {
   release();
   if (!data) return;
   dropCompare(picked => picked.scheme_id === name || data.result_ids.includes(picked.run_id));
-  drawCompareChoice();
+  drawResultsPage();
   if (data.result_ids.some((id) => $("result-link").getAttribute("href") === `/results/${id}`)) {
     $("result-link").hidden = true;
     $("result-stale").hidden = true;
@@ -1443,11 +1453,11 @@ async function openAfterDelete(listProblem) {
   }
   enterEmptyStart(listProblem, unopened);
 }
-// 「複製這一間」：表單上這一份存成下一個沒用過的名字（study → study-2）並開著它；原來那一份先照自動存檔存好、留著不動。
+// 「複製一份」：表單上這一份存成下一個沒用過的名字（study → study-2）並開著它；原來那一份先照自動存檔存好、留著不動。
 async function copyScheme() {
   closeBarBoxes(); $("scheme-menu-button").focus();
   if (!openedId) return;
-  const refused = `${busyWords}，沒有複製；等它做完再按一次「複製這一間」`;
+  const refused = `${busyWords}，沒有複製；等它做完再按一次「複製一份」`;
   if (inputBusy) { refuseWhileBusy("open-note", refused); return; }
   // 原來那一份在別的分頁改過、這一頁的存不回去（伺服器那一句以 STALE_MARK 開頭）：複製就是留住這一頁改動的那條路，
   // 不問「不存走」——問了只能選它，選了好像要丟掉改的（審查 #1443 複查）。複製存的是表單上這一份，改的都帶過去。
@@ -1581,7 +1591,6 @@ function drawArchiveList(data) {
   archive.hidden = !packages.length && !data.results.length;
   if (archive.hidden) archive.open = false;  // 清空就收合，之後再封存一筆時它是收著出現的（第三趟，審查建議 1）
   archive.querySelector("summary").textContent = `救回刪掉的（${packages.length} 份方案、${data.results.length} 筆舊的單筆）`;
-  $("archive-say").hidden = archive.hidden;
   // 頂條「看已封存的」問過、而且真的一包也沒有：寫一句（home.js）；滑動提示只在真有表格時出現（第二趟 F5）。
   $("archive-none").hidden = !(archiveAsked && archive.hidden);
   archive.querySelector(".archive-scroll-note").hidden = archive.hidden;
@@ -1639,7 +1648,10 @@ function drawArchiveRows(packages, results) {
 async function loadResultList() {
   // 選單每份方案底下那一句白話跟著重讀（算完之後「電腦挑過材料」之類會變）；它讀不到只少那一句，不擋清單。
   if (typeof refreshHome === "function") refreshHome();
-  await readInOrder(resultReads, "/api/results", drawResultList);
+  try { await readInOrder(resultReads, "/api/results", drawResultList); } catch (error) {
+    resultsFailed = true; drawResultsPage();  // 讀不到就寫讀不到，不准看起來像「還沒有結果」（#2089）
+    throw error;
+  }
   await loadArchiveList();
   return resultRows;
 }
@@ -1647,38 +1659,121 @@ function drawResultList(data) {
   $("server-notice").hidden = !data.server_notice;
   $("server-notice").textContent = data.server_notice || "";
   finishedNames = new Set(data.results.filter(runFinished).map(row => row.scheme_id));
-  resultRows = data.results; resultsListed = true;
+  resultRows = data.results; resultsListed = true; resultsFailed = false;
   renderInputBars();
   drawResultRows();
 }
 // 抽屜裡的結果列：每次重讀清單、打開抽屜（「現在開著」跟著換）都重畫；勾選跟著計算代號留住（清單裡沒有了就放掉），
 // 游標放回同一列的同一顆（那一列不在了放原本在它下面、還在的第一列，home.js 的 keepDrawerFocus）。
-let resultRowsDrawn = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
+let resultRowsDrawn = null, resultRowsFor = null;  // 結果清單上一次照哪一份畫的（清單與開著的方案代號的 JSON）
 function drawResultRows() {
   const fresh = picked => resultRows.find(row => row.run_id === picked.run_id);
   dropCompare(picked => !fresh(picked));
   for (const side of ["a", "b"]) if (compareChoice[side]) compareChoice[side] = fresh(compareChoice[side]);
   noteDrawerFocus();
   // 列只照清單與現在開著哪一份（「現在開著」那一註）畫：跟上一次畫的一樣就不換列（換到 04 那一下重讀，第 34 列；
-  // #1653 同一個洞），勾選與 A／B 由下面 drawCompareChoice 照記的那兩筆就地改。內容變了照舊整張換。
-  const drawn = JSON.stringify([resultRows, openedId]);
+  // #1653 同一個洞），勾選與 A／B 由下面 drawResultsPage 照記的那兩筆就地改。內容變了照舊整張換。
+  const ordered = [...resultRows.filter(row => !isBaseline(row)), ...resultRows.filter(isBaseline)];
+  const drawn = JSON.stringify([ordered, openedId]);
   if (drawn !== resultRowsDrawn) {
-    $("results-list").replaceChildren(...resultRows.map(item => resultRow(item)));
+    $("results-list").replaceChildren(...ordered.map(item => resultRow(item)));
     resultRowsDrawn = drawn;
+    resultRowsFor = openedId;
   }
-  const empty = !resultRows.length;
-  $("results-empty").hidden = !empty || !resultsListed;
-  // 空畫面（#1265 單元 5c）：頁底那顆「照現在牆上貼的算一次」不在畫面上，那一句改指卡片；有結果時卡片底下多一句打開抽屜。
-  const start = document.body.dataset.inputStart === "empty";
-  $("results-empty").textContent = start ? "還沒有算過的結果；先從範本開一份方案，算好就列在這裡。" :
-    "還沒有算過的結果；在 03 頁底按「照現在牆上貼的算一次」，算好就列在這裡。";
-  $("empty-results").hidden = empty;
+  $("empty-results").hidden = !resultRows.length;
   $("empty-results").textContent = `看算過的結果（${resultRows.length} 筆）`;
-  $("results-table").hidden = empty;
-  $("compare-row").hidden = empty;
-  drawCompareChoice();
+  drawResultsPage();
   keepDrawerFocus();
 }
+// ---- 04 結果這一頁（#2089）：只列這一間（一鍵看全部房間）、最新的在最上面；頁底一次只有一顆橘色（finish_steps.js 的 resultFoot） ----
+let resultsFailed = false, resultScope = "room", resultsBehind = "";  // resultsBehind：放進來了、清單還沒重讀到的那一筆
+const finishSeen = new Map();  // 哪一跑 → 上次看到放進 04 了沒、那一筆算到哪
+// 自動另算的原牆基準：跟著設計那一筆一起開的，排在後面，也不當「最新一份」。
+// 照伺服器給的來歷認（result_list.py 的 _run_label：那一跑的紀錄寫了替哪一筆算原牆），不看名字：合法的房名也可以剛好長那樣。
+const isBaseline = row => row.calculation_label === "原牆計算";
+// 哪些結果算這一間的：這一間自己、最佳化材料放進 04 的那幾份（名字是伺服器照那一跑的代號取的，gradient_follow.py 的 adopted_name）、
+// 這一間搜擺位的細算、以及它們的原牆基準。照工作清單認，不只看名字長得像；工作清單跟收尾進度用同一份。
+function roomRowCheck() {
+  const jobs = window.finishSteps.jobs().filter(job => job.scheme_id === openedId);
+  const names = new Set([openedId, ...jobs.map(job => `${openedId.slice(0, 180)}-search-${job.job_id.slice(0, 8)}`)]);
+  const searches = (window.aosrSearchJobs || []).filter(job => job.scheme_id === openedId && job.search_id).map(job => `${job.search_id}-`);
+  const direct = row => !isBaseline(row) && (names.has(row.scheme_id) || searches.some(start => row.scheme_id.startsWith(start)));
+  const listed = new Set(resultRows.map(row => row.run_id)), own = new Set(resultRows.filter(direct).map(row => row.run_id));
+  return row => {
+    if (!isBaseline(row)) return direct(row);
+    // 原牆基準跟著它替哪一跑設計算的走。那一跑不在清單上（刪掉了、舊紀錄沒寫）才看名字，而且要整個房名一樣：
+    // 基準的名字只帶母房名前 180 字（zone_result.py 的 _baseline_scheme），拿截短的比會掛到別間。
+    return listed.has(row.baseline_for) ? own.has(row.baseline_for) : names.has(row.scheme_id.replace(/-orig-[0-9a-f]{8}$/, ""));
+  };
+}
+function drawResultsPage() {
+  const seen = roomFinish();
+  // 放進 04、或那一筆一般計算有了結果：清單與方案名字各重讀一次（別的分頁放的也一樣）。
+  if (seen.job && !["unread", "reading"].includes(seen.kind)) {
+    const now = seen.run ? `${seen.run} ${seen.kind}` : "", before = finishSeen.get(seen.job);
+    finishSeen.set(seen.job, now);
+    if (before !== undefined && now !== before) {
+      // 重讀完之前清單上還沒有剛放進來的那一份：頁底先指那一份，不把舊的當「最新」。
+      resultsBehind = seen.run;
+      action(async () => {
+        try { await loadSchemeList(); await loadResultList(); } finally { resultsBehind = ""; drawResultsPage(); }
+      });
+    }
+  }
+  if ($("results-drawer").hidden) return;
+  // 清單先讀到、方案後開好（或改開了別間）：列上「這一間」的記號照現在開著的重畫一次；重畫完會再回到這裡。
+  if (resultRowsDrawn && resultRowsFor !== openedId) { drawResultRows(); return; }
+  // 剛開頁、還不知道開的是哪一間：先不列。不然會閃過全部房間，頁底那一顆還指到別間的結果。
+  const starting = document.body.dataset.inputStart === "loading" && !$("boot-note").classList.contains("notice");
+  const opened = Boolean(openedId), all = !opened || resultScope === "all", mine = opened ? roomRowCheck() : () => true;
+  const own = resultRows.filter(mine), shown = starting ? [] : all ? resultRows : own;
+  const ids = new Set(shown.map(row => row.run_id));
+  let first = null;
+  for (const row of $("results-list").children) {
+    row.hidden = !ids.has(row.dataset.runId);
+    if (!row.hidden) first ||= row;
+    row.toggleAttribute("data-newest", row === first && !seen.pending);
+  }
+  $("results-room").textContent = openedId || "";
+  $("results-scope").hidden = starting || !opened || !resultRows.length;
+  $("scope-room").textContent = `這一間 ${own.length}`; $("scope-all").textContent = `全部房間 ${resultRows.length}`;
+  $("scope-room").setAttribute("aria-pressed", String(!all)); $("scope-all").setAttribute("aria-pressed", String(all));
+  $("results-panel").dataset.scope = all ? "all" : "room";
+  drawPending(seen);
+  const none = !shown.length;
+  $("results-table").hidden = none; $("compare-row").hidden = none;
+  $("results-count").textContent = `${shown.length} 份結果`;
+  // 「還沒有結果」只在真的讀到清單、裡面也沒有這一間的、又沒有待收尾時才寫。
+  $("results-empty").hidden = !none || starting || !resultsListed || resultsFailed || seen.pending;
+  $("results-empty-title").textContent = opened ? "這一間還沒有結果" : "還沒有結果";
+  $("results-empty-note").textContent = opened && resultRows.length ? `別間有 ${resultRows.length} 份，按右上角「全部房間」看。` : "";
+  compareShown = ids;
+  drawCompareChoice();
+  const {a, b} = visiblePicks(), usable = shown.filter(row => !isBaseline(row)), latest = usable.find(runFinished) || usable[0] || shown[0];
+  const foot = window.finishSteps.resultFoot({finish: seen, results: resultsFailed ? "failed" : resultsListed && !starting ? "ok" : "wait", opened,
+    behind: Boolean(seen.run) && resultsBehind === seen.run,
+    latest: latest ? {label: latest.calculation_label || "計算結果", when: latest.finished_text + (runFinished(latest) ? "" : `・${latest.status_text}`),
+      href: latest.result_url} : null,
+    picks: a && b ? {href: `/compare/${a.run_id}/${b.run_id}`} : null});
+  $("compare-go").hidden = !foot.compareAside;
+  window.finishSteps.renderFoot($("results-foot"), foot, {
+    "reread-results": () => action(loadResultList), "new-room": () => window.showInputStep("01", {push: true})});
+}
+// 待收尾：清單最上面一條虛線框，講停在哪、什麼時候開始的；按了去看那一次。
+function drawPending(seen) {
+  const box = $("results-pending"), words = {running: ["run", "正在做"], wait: ["wait", "等你收尾"], stop: ["stop", "停在半路"], bad: ["bad", "沒算成"]}[seen.kind];
+  box.hidden = !words;
+  if (!words) return;
+  const at = seen.created ? new Date(seen.created * 1000).toLocaleString("zh-TW", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false}) : "";
+  const mark = JSON.stringify([words, at, seen.of, seen.job]);
+  if (box.dataset.mark === mark) return;
+  box.dataset.mark = mark;
+  const link = document.createElement("a"), text = (tag, content) => Object.assign(document.createElement(tag), {textContent: content});
+  link.href = window.finishSteps.gradientPage(seen); link.dataset.keepScheme = "1"; link.dataset.kind = seen.kind;
+  link.append(window.finishSteps.icon(words[0]), text("b", `最佳化材料，${words[1]}`), text("span", at), text("span", "去看"));
+  box.replaceChildren(link);
+}
+window.drawResultsPage = drawResultsPage;
 async function resumeRuns() {
   // 只接回還在算的；已結束的那一筆不貼：開頁先開的那一份（openStartScheme）不一定是算的那一份，貼上去會讓人以為是這份的結果。
   // 同時在算好幾筆時主畫面跟最新開的那一筆（清單照開始時間新到舊），其餘的列在底下（#796）。
@@ -1876,7 +1971,7 @@ async function poll() {
     } catch (error) {
       if (polled !== runId) return;
       $("stop").disabled = true;
-      say(`「${state.scheme_id}」算完了，但結果清單讀不到：${errorText(error)}；重新整理頁面後在頂條「算過的結果與比較」裡看`, "notice");
+      say(`「${state.scheme_id}」算完了，但結果清單讀不到：${errorText(error)}；重新整理頁面後到 04 看`, "notice");
       return;
     }
     if (polled !== runId) return;
@@ -1891,7 +1986,7 @@ async function poll() {
       $("result-link").hidden = false;
       $("result-stale").hidden = true;
     } else {
-      say(`「${state.scheme_id}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在頂條「算過的結果與比較」裡`, "notice");
+      say(`「${state.scheme_id}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在 04`, "notice");
     }
     renderInputBars();
   }
@@ -2078,11 +2173,26 @@ function openNewRoomFromLink() {
   history.replaceState(history.state, "", url);
   if (!document.body.dataset.inputStart) $("choose-template").click();
 }
+// 別頁房間選單的「複製一份」「刪掉」「救回刪掉的」（app_shell.js）帶 ?room= 過來：開好指名的那一間才做；沒開成那一間就不做
+// （原因已經寫在「打開」旁邊），不會動到別間。網址不留 ?room，重新整理不會再做一次。
+function roomActionFromLink() {
+  const url = new URL(location.href), act = url.searchParams.get("room"), asked = url.searchParams.get("scheme");
+  if (!act) return null;
+  url.searchParams.delete("room");
+  history.replaceState(history.state, "", url);
+  if (act === "archived") return showArchived();
+  if (document.body.dataset.inputStart || !asked || openedId !== asked) return null;
+  if (act === "copy") return copyScheme();
+  if (act === "delete") return archiveScheme(asked);
+  return null;
+}
 window.addEventListener("DOMContentLoaded", () => action(async () => {
   try { await bootInputPage(); } catch (error) { say(errorText(error), "notice"); }
   openNewRoomFromLink();
+  await roomActionFromLink();
   // 開頁沒走到判定（範例、預設值讀不到，或表單換不上去）：門不開，訊息列藏在門後，原因改寫在「讀取中…」那一行。
   if (document.body.dataset.inputStart !== "loading") return;
   $("boot-note").textContent = `這一頁沒有讀完：${$("messages").textContent}；先確認本機的網頁伺服器開著，再重新整理這一頁。`;
   $("boot-note").className = "notice";
+  drawResultsPage();  // 房間開不成，算過的結果照樣看得到
 }));

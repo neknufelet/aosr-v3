@@ -112,8 +112,8 @@ def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
         if surface == "list":
             page.goto(f"{base}/?step=04", wait_until="domcontentloaded")
             for run_id, name in ((recommended_run, "A 組"), (RUN_ID, "B 組")):
-                cells = page.locator(f'#results-list tr[data-run-id="{run_id}"] td')
-                expect(cells.nth(4)).to_have_text(name, timeout=10_000)
+                row = page.locator(f'#results-list tr[data-run-id="{run_id}"]')
+                expect(row.locator(".res-selected")).to_have_text(name, timeout=10_000)
             expect(page.locator("#results-list")).not_to_contain_text("試算 ")
             return
         page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")

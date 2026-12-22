@@ -45,6 +45,7 @@ class ResultSummary(BaseModel):
     scheme_text: str = ""
     calculation_label: str = "計算結果"
     selected_label: str = ""
+    baseline_for: str = ""  # 原牆基準是替哪一跑設計算的（那一跑的 run_id）；不是基準就是空字串
 
 
 def _format_detail(version: object) -> str:
@@ -166,19 +167,18 @@ SCHEME_CHANGED_TEXT = "改之前的方案算的"
 SchemeLookup = Callable[[str], dict[str, object] | None]
 
 
-def _run_label(path: Path, fallback: str) -> str:
-    """採用材料和原牆基準的來歷存在這一跑的同名紀錄裡。"""
+def _run_label(path: Path, fallback: str) -> tuple[str, str]:
+    """採用材料和原牆基準的來歷存在這一跑的同名紀錄裡；回（那一格的字，原牆基準替哪一跑算的）。"""
     try:
         state: object = json.loads((path.parent.parent / "runs" / path.name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return fallback
+        return fallback, ""
     if not isinstance(state, dict):
-        return fallback
-    if isinstance(state.get("zone_baseline_for"), str):
-        return "原牆計算"
-    if isinstance(state.get(ADOPTED_FROM), str):
-        return "挑材料後計算"
-    return fallback
+        return fallback, ""
+    design = state.get("zone_baseline_for")
+    if isinstance(design, str):
+        return "原牆計算", design
+    return ("挑材料後計算" if isinstance(state.get(ADOPTED_FROM), str) else fallback), ""
 
 
 def scheme_snapshot(path: Path) -> dict[str, object] | None:
@@ -248,8 +248,9 @@ class ResultList:
                 saved[summary.scheme_id] = saved_scheme(summary.scheme_id)
             saved_now = saved[summary.scheme_id]
             changed = snapshot is not None and saved_now is not None and snapshot != saved_now
+            label, baseline_for = _run_label(path, summary.calculation_label)
             found.append(summary.model_copy(update={
                 "run_status": status.status, "status_text": status.status_text,
-                "calculation_label": _run_label(path, summary.calculation_label),
+                "calculation_label": label, "baseline_for": baseline_for,
                 "scheme_text": SCHEME_CHANGED_TEXT if changed else ""}))
         return found
