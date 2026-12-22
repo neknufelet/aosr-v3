@@ -1,4 +1,4 @@
-"""三步收尾頁底（#2089，finish_steps.js；04 結果與挑材料頁共用）：收尾表逐列比句子、三步、右下角那一顆、紅字。
+"""三步收尾頁底（#2089，finish_steps.js；04 結果與最佳化材料頁共用）：收尾表逐列比句子、三步、右下角那一顆、紅字。
 
 判定是純函式，這裡只開一頁空白頁、載那一支腳本，一次把整張表算完（不開網頁伺服器）。表的依據是老闆 2026-12-22 定稿的
 收尾表；能不能接續一律照後端回的 actions，這裡把「後端給／不給」兩種都考。
@@ -69,11 +69,11 @@ def _each(states: tuple[str, ...], head: str, words: list[str], button: tuple[st
 
 
 TABLE: list[Case] = [
-    ("沒有紀錄", {"count": 14}, "14 區還沒挑過", [TODO] * 3, ("start", "開始挑材料", False), False),
+    ("沒有紀錄", {"count": 14}, "14 區還沒最佳化過", [TODO] * 3, ("start", "開始最佳化材料", False), False),
     ("先準備資料", {"prepare": {"state": "preparing", "scheme_id": "demo", "created_at": 20.0, "progress_text": ""}},
-     "正在挑材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
-    *_each(("checking", "searching", "stopping"), "正在挑材料", [RUN, TODO, TODO], ("none", RECALC, True)),
-    ("searched", {"job": _job("searched")}, "挑好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
+     "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
+    *_each(("checking", "searching", "stopping"), "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True)),
+    ("searched", {"job": _job("searched")}, "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     *_each(("endpoint_running", "endpoint_stopping"), "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True)),
     ("重算好還沒放進 04", {"job": _job("done"), "detail": {"adopted": None}, "detailState": "ok"},
      "重算好，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
@@ -81,7 +81,7 @@ TABLE: list[Case] = [
      "正在整理結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("都做完", {"job": _job("done"), "detail": _adopted("done"), "detailState": "ok"},
      "都做完了", [DONE] * 3, ("result", "看結果", False), False),
-    *_each(("stopped", "interrupted"), "挑到一半停了", [STOP, TODO, TODO], ("resume", "接著跑", False)),
+    *_each(("stopped", "interrupted"), "最佳化到一半停了", [STOP, TODO, TODO], ("resume", "接著跑", False)),
     *_each(("endpoint_stopped", "endpoint_interrupted"), "重算到一半停了", [DONE, STOP, TODO], ("endpoint", "接著跑", False)),
     ("failed 給接續", {"job": _job("failed")}, "沒算成", [STOP, TODO, TODO], ("resume", "接著跑", False), True),
     ("failed 不給接續", {"job": _job("failed", actions={"stop": False, "resume": False, "endpoint": False})},
@@ -125,7 +125,7 @@ def test_a_state_this_page_does_not_know_is_not_guessed(page: Page) -> None:
 
 
 def test_not_read_yet_is_not_nothing_there(page: Page) -> None:
-    """還在讀跟「沒有紀錄」「讀不到」是三件事：讀到以前不寫還沒挑過、也沒有可以按的下一步。"""
+    """還在讀跟「沒有紀錄」「讀不到」是三件事：讀到以前不寫還沒最佳化過、也沒有可以按的下一步。"""
     for facts in ({"listing": "wait"}, {"job": _job("done"), "detailState": "wait"}):
         view = _judge(page, **facts)
         assert view["head"] == "讀取中…" and view["steps"] is None and view["button"] is None and view["kind"] == "reading"
@@ -153,9 +153,9 @@ def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Pa
 
 
 def test_the_newer_of_prepare_and_job_wins(page: Page) -> None:
-    """先準備資料那一段比這一間最近一次挑材料舊，就不拿它的失敗蓋掉後來做完的那一次。"""
+    """先準備資料那一段比這一間最近一次最佳化材料舊，就不拿它的失敗蓋掉後來做完的那一次。"""
     old = {"state": "failed", "scheme_id": "demo", "created_at": 5.0, "message": "舊的"}
-    assert _judge(page, job=_job("searched"), prepare=old)["head"] == "挑好了，還差 2 步"
+    assert _judge(page, job=_job("searched"), prepare=old)["head"] == "最佳化好了，還差 2 步"
     new = old | {"created_at": 50.0, "message": "新的這次"}
     assert "新的這次" in str(_judge(page, job=_job("searched"), prepare=new)["note"])
 
@@ -164,6 +164,21 @@ def test_a_put_away_scheme_does_not_keep_the_foot(page: Page) -> None:
     """放進 04 的那一份後來刪掉了：這一間算收尾完，不永遠停在「還沒取得進度」。"""
     view = _judge(page, job=_job("done"), detail=_adopted("unknown"), detailState="ok", gone=True)
     assert view["kind"] == "done" and view["pending"] is False
+
+
+def test_the_short_words_beside_other_rooms(page: Page) -> None:
+    """「切換別間」每一列那一句短的：後端每一種狀態都有交代；沒算成就寫沒算成，不說成還沒算過（#2093 預覽後）。"""
+    said = {"checking": "正在最佳化材料", "searching": "正在最佳化材料", "stopping": "正在最佳化材料", "searched": "等你收尾",
+            "endpoint_running": "正在最佳化材料", "endpoint_stopping": "正在最佳化材料", "done": "",
+            "stopped": "停在半路", "interrupted": "停在半路", "endpoint_stopped": "停在半路", "endpoint_interrupted": "停在半路",
+            "failed": "沒算成", "surrogate_refused": "沒算成", "endpoint_failed": "沒算成", "endpoint_blocked": "沒算成"}
+    assert set(said) == set(STATE_TEXTS)
+    ask = "data => { window.finishSteps.listed(data, window.finishSteps.ticket()); return window.finishSteps.brief('demo'); }"
+    got = {state: page.evaluate(ask, {"jobs": [_job(state)], "prepare": None, "busy": None}) for state in said}
+    assert got == said
+    prepare = {"state": "failed", "scheme_id": "demo", "created_at": 20.0, "message": "準備到一半停了"}
+    assert page.evaluate(ask, {"jobs": [], "prepare": prepare, "busy": None}) == "沒算成"
+    assert page.evaluate(ask, {"jobs": [], "prepare": None, "busy": None}) == ""
 
 
 def test_the_04_foot_priority(page: Page) -> None:

@@ -206,13 +206,16 @@ def test_save_as_shows_the_new_name_on_the_home_screen_without_a_reload(tmp_path
         page = watched.page
         _open_scheme(page, A)
         page.wait_for_load_state("networkidle")
-        expect(page.locator(f"#home-schemes [data-scheme='{A}']")).to_have_count(1)
-        expect(page.locator(f"#home-schemes [data-scheme='{COPY}']")).to_have_count(0)
+        # 開著的那一間不列在「切換別間」（#2093）：另存前 A 開著、清單沒有它；另存後換 COPY 開著，A 才進清單。
+        expect(page.locator("#scheme-name")).to_have_text(A)
+        expect(page.locator(f"#home-schemes [data-scheme='{A}']")).to_have_count(0)
         with page.expect_response(lambda r: _is_put(r.request, f"/api/schemes/{COPY}")) as saved:
             press_save_as(page, COPY)
         assert saved.value.ok, saved.value.text()
-        expect(page.locator(f"#home-schemes [data-scheme='{COPY}']")).to_have_count(1)
-        expect(page.locator(f'[data-scheme="{COPY}"] .home-open')).to_have_attribute("aria-current", "true")
+        expect(page.locator("#scheme-name")).to_have_text(COPY)
+        expect(page.locator(f"#home-schemes [data-scheme='{A}']")).to_have_count(1)
+        expect(page.locator(f"#home-schemes [data-scheme='{COPY}']")).to_have_count(0)
+        page.wait_for_function("name => schemeNames.includes(name)", arg=COPY)
         assert watched.page_errors == [] and watched.console_errors == []
 
 

@@ -1,8 +1,9 @@
-"""04 結果與房間選單考卷共用（#2089）：自編的房、停在各步的挑材料工作、假的清單回覆。名字與數字全是編的，不是哪一間真的房間。"""
+"""04 結果與房間選單考卷共用（#2089）：自編的房、停在各步的最佳化材料工作、假的清單回覆。名字與數字全是編的，不是哪一間真的房間。"""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -15,8 +16,8 @@ from aosr.gui.gradient_plan import GradientRequest
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, Record, _finish, _folder, _jobs
 
-ROOM = NAME          # 有挑材料紀錄的那一間
-OTHER = "demo-other"  # 別間：沒挑過
+ROOM = NAME          # 有最佳化材料紀錄的那一間
+OTHER = "demo-other"  # 別間：沒最佳化過
 
 
 def two_rooms(tmp_path: Path) -> Path:
@@ -26,13 +27,30 @@ def two_rooms(tmp_path: Path) -> Path:
     return data_dir
 
 
+def one_room(tmp_path: Path) -> Path:
+    return _data(tmp_path)
+
+
 def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
-    """這一間挑材料挑好了，等著完整重算。"""
+    """這一間最佳化材料做好了，等著完整重算。"""
     jobs = _jobs(data_dir, launcher)
     view = jobs.start(ROOM, GradientRequest())
     _folder(data_dir, view)
     _finish(data_dir, launcher, view, 0)
     return jobs, str(view["job_id"])
+
+
+def failed(data_dir: Path, launcher: FakeLauncher) -> None:
+    """這一間最佳化材料沒算成（那一支程式自己結束，代號 1）。"""
+    _finish(data_dir, launcher, _jobs(data_dir, launcher).start(ROOM, GradientRequest()), 1)
+
+
+def add_rooms(data_dir: Path, names: list[str]) -> None:
+    """再放幾間，照順序一間比一間新。"""
+    for index, name in enumerate(names):
+        path = data_dir / "schemes" / f"{name}.json"
+        path.write_text(json.dumps(json.loads(_axis_scheme().model_dump_json()) | {"scheme_id": name}), encoding="utf-8")
+        os.utime(path, (1700000000 + index, 1700000000 + index))
 
 
 def recalculated(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:

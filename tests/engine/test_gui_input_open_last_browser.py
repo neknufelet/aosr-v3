@@ -72,7 +72,7 @@ def test_the_page_opens_the_latest_saved_scheme_the_same_one_the_menu_lists_firs
             page = watched.page
             _opened(page, LATEST)
             assert in_step(page, "#room-Lx").input_value() == "5.6"
-            assert _menu_order(page) == [LATEST, MIDDLE, OLDEST]
+            assert _menu_order(page) == [MIDDLE, OLDEST]  # 開著的就是最近存的；它不重列（#2093），別間照樣新到舊
             expect(page.locator("#open-note")).to_have_text("")
             expect(page.locator("#scheme-section")).to_be_visible()
             # 沒存的開機範本不在表單上：狀態列不是「範本還沒存」。
@@ -279,7 +279,8 @@ def test_the_scheme_menu_still_says_what_each_scheme_has(tmp_path: Path, browser
             _opened(page, LATEST)
             page.wait_for_load_state("networkidle")
             open_other_schemes(page)
-            expect(page.locator(f'#home-schemes [data-scheme="{LATEST}"]')).to_contain_text("沒貼吸音材料")
+            for name in (MIDDLE, OLDEST):  # 開著的那一間不列（#2093）
+                expect(page.locator(f'#home-schemes [data-scheme="{name}"]')).to_contain_text("沒貼吸音材料")
             _assert_quiet(watched)
 
 

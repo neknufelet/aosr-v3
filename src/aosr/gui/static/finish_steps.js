@@ -1,4 +1,4 @@
-/* 三步收尾（#2089）：挑材料 → 完整重算 → 放進 04 結果。04 結果、每一頁右上角的房間選單共用；挑材料頁之後也掛同一條頁底。
+/* 三步收尾（#2089）：最佳化材料 → 完整重算 → 放進 04 結果。04 結果、每一頁右上角的房間選單共用；最佳化材料頁之後也掛同一條頁底。
    這一支做四件事：
    - judge：把後端的狀態判成一句話、三步各到哪、右下角那一顆（純函式，考卷整張表逐列比）；
    - 記著伺服器最近一次回的清單與細節（清單由 app_shell.js 每 5 秒問一次，這裡不另外輪詢清單）；
@@ -6,7 +6,7 @@
    - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
    能不能接著跑、接哪一步一律照後端回的 actions，這裡不自己推；讀不到就寫讀不到，不猜。 */
 (() => {
-const NAMES = ["1 挑材料", "2 完整重算", "3 放進 04 結果"];
+const NAMES = ["1 最佳化材料", "2 完整重算", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
 const RECALC = "下一步：完整重算", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。";
 const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
@@ -39,20 +39,20 @@ function spent(job) {
   const words = window.durationWords?.(job.elapsed_s);
   return `${words ? `已經 ${words}，` : ""}${KEEP_GOING}`;
 }
-// facts：listing（wait 還沒讀到／ok／failed）、job（這一間最近一次挑材料）、prepare（這一間正在或剛才先準備資料的那一段）、
+// facts：listing（wait 還沒讀到／ok／failed）、job（這一間最近一次最佳化材料）、prepare（這一間正在或剛才先準備資料的那一段）、
 // detail 與 detailState（那一跑的細節，只有 done 要看：放進 04 了沒、一般計算到哪）、busy（別的在跑）、
-// gone（放進 04 的那一份方案已經不在了）、count（有幾區要挑，不知道就不給）。
+// gone（放進 04 的那一份方案已經不在了）、count（有幾區要最佳化，不知道就不給）。
 function judge({listing, job = null, prepare = null, detail = null, detailState = "wait", busy = false, gone = false, count = null}) {
   if (listing === "failed") return unread();
   if (listing !== "ok") return reading();
   if (prepare && (!job || prepare.created_at > job.created_at)) {
-    if (prepare.state === "preparing") return shape("running", "正在挑材料", `先準備資料，${KEEP_GOING}`, steps("run", "todo", "todo"),
+    if (prepare.state === "preparing") return shape("running", "正在最佳化材料", `先準備資料，${KEEP_GOING}`, steps("run", "todo", "todo"),
       button("none", RECALC, true), {running: true});
     if (["failed", "interrupted", "stale"].includes(prepare.state)) return shape("bad", "沒算成", plain(prepare.message), steps("stop", "todo", "todo"),
       button("zones", "回去核對分區"), {bad: true});
   }
-  if (!job) return shape("none", count === null ? "還沒挑過材料" : `${count} 區還沒挑過`, KEEP_GOING, steps("todo", "todo", "todo"),
-    button("start", "開始挑材料"), {pending: false});
+  if (!job) return shape("none", count === null ? "還沒最佳化過材料" : `${count} 區還沒最佳化過`, KEEP_GOING, steps("todo", "todo", "todo"),
+    button("start", "開始最佳化材料"), {pending: false});
   const id = {job: job.job_id}, actions = job.actions || {};
   // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
   const next = act => button(act, "接著跑", busy);
@@ -61,16 +61,16 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
     actions[act] ? next(act) : button("zones", "回去核對分區"), {...id, bad: true});
   switch (job.state) {
     case "checking": case "searching": case "stopping":
-      return shape("running", "正在挑材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
+      return shape("running", "正在最佳化材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
         button("none", RECALC, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "stopping"});
     case "searched":
-      return shape("wait", "挑好了，還差 2 步", note("下一步把挑到的材料再算準一遍。"), steps("done", "wait", "todo"),
+      return shape("wait", "最佳化好了，還差 2 步", note("下一步把最佳化好的材料再算準一遍。"), steps("done", "wait", "todo"),
         button("endpoint", RECALC, busy || !actions.endpoint), id);
     case "endpoint_running": case "endpoint_stopping":
       return shape("running", "正在完整重算", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
         button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
     case "stopped": case "interrupted":
-      return shape("stop", "挑到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
+      return shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
         actions.resume ? next("resume") : button("zones", "回去核對分區"), id);
     case "endpoint_stopped": case "endpoint_interrupted":
       return shape("stop", "重算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
@@ -284,14 +284,14 @@ function renderFoot(home, seen, more = {}) {
   if (held) (foot.querySelector(`.${held}`) || foot.querySelector(".finish-go:not(:disabled)"))?.focus({preventScroll: true});
 }
 // 選單第一層「這一間」：房名、真實進度、三步、一顆直達。直達那一顆不是橘色（橘色只給頁底那一顆）。
-// hasResult：這一間已經有結果（沒挑過材料、只照牆上貼的算過也算）。
+// hasResult：這一間已經有結果（沒最佳化過材料、只照牆上貼的算過也算）。
 function directOf(seen, hasResult) {
   if (seen.kind === "unread") return {text: "重新讀取", go: refresh};
   if (seen.kind === "reading") return null;
   if (seen.running && seen.kind === "running") return {text: "看進度", href: gradientPage(seen)};
   if (seen.pending) return {text: seen.bad ? "看原因" : "去收尾", go: () => goStep("04", seen.of)};
   if (seen.kind === "done" || hasResult) return {text: "看結果", go: () => goStep("04", seen.of)};
-  return {text: "去挑材料", go: () => goStep("03", seen.of)};
+  return {text: "去最佳化材料", go: () => goStep("03", seen.of)};
 }
 function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}) {
   style();
@@ -318,11 +318,11 @@ function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}
 }
 // 房間名旁的小方點：正在跑、等你按、停在半路。沒算成、後端又不給接續的不亮（沒有下一步可以按）。
 const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && seen.button?.act !== "zones"));
-// 「挑好了，等你收尾」這種一句短的（切換別間那一列）：只照清單講，不為了別間多問細節。
+// 「等你收尾」「沒算成」這種一句短的（切換別間那一列）：只照清單講，不為了別間多問細節。
 function brief(scheme) {
   if (listingState !== "ok") return "";
   const seen = judge({...factsOf(scheme), listing: "ok"});
-  return {running: "正在挑材料", wait: "等你收尾", stop: "停在半路"}[seen.kind] || "";
+  return {running: "正在最佳化材料", wait: "等你收尾", stop: "停在半路", bad: "沒算成"}[seen.kind] || "";
 }
 
 const CSS = `
@@ -332,6 +332,7 @@ const CSS = `
 .app .finish-say b{display:block;font-size:15px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
 .app .finish-say small{display:block;font-size:12.5px;line-height:1.5;color:#c4c7cb;overflow:hidden;text-overflow:ellipsis}
 .app .finish-say.bad b,.app .finish-say small.trouble,.app .room-me span.bad{color:#e88f86}
+.app .room-none{margin:0;padding:7px 0 9px 22px;border-top:1px solid #6b6f76;color:#c4c7cb;font-size:12.5px}
 .app .finish-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;flex:none}
 .app .finish-cross{display:inline-block;vertical-align:-1px;margin-right:7px}
 .app .finish-link{display:inline;margin:0;padding:0;border:0;background:none;color:#e4e5e7;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}

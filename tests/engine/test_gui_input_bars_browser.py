@@ -91,9 +91,9 @@ def test_menu_keyboard_delete_and_template(tmp_path: Path, browser: Browser, res
         expect(page.locator("#open-other")).to_contain_text("切換別間 ▸")
         expect(page.locator("#other-schemes")).to_be_hidden()
         page.keyboard.press("Enter")
-        expect(page.get_by_role("menuitem", name=ROOM, exact=True)).to_contain_text("現在開著；")
-        expect(page.locator("#open-other")).to_be_focused()  # 只有開著的這一份，沒有別間可選：游標留在原處
-        for item in ("[aria-current=true]", "#copy-scheme", "#delete-scheme", "#show-archived"):
+        expect(page.locator("#home-schemes")).to_have_text("沒有其他房間")  # 開著的這一間不重列（#2093）
+        expect(page.locator("#open-other")).to_be_focused()  # 沒有別間可選：游標留在原處，方向鍵也不停在那一句上
+        for item in ("#copy-scheme", "#delete-scheme", "#show-archived"):
             page.keyboard.press("ArrowDown")
             expect(page.locator(f"#scheme-menu {item}")).to_be_focused()
         page.keyboard.press("Escape")
@@ -190,7 +190,7 @@ def test_failed_shows_reason_log_and_retry(tmp_path: Path, browser: Browser, res
 
 
 def test_menu_lists_newest_five_then_opens_older_scheme(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
-    names = [f"studio-{number}" for number in range(6)]
+    names = [f"studio-{number}" for number in range(7)]  # 最新那一份開頁就開著、不列在清單裡（#2093），別間剩 6 份
     for index, name in enumerate(names):
         room = result.model_copy(update={"scheme": result.scheme.model_copy(update={"scheme_id": name})})
         saved = _saved(tmp_path, room)
@@ -200,9 +200,9 @@ def test_menu_lists_newest_five_then_opens_older_scheme(tmp_path: Path, browser:
         page = watched.page
         open_other_schemes(page)
         visible = page.locator("#home-schemes .home-open:visible b")
-        expect(visible).to_have_text(names[:0:-1])
+        expect(visible).to_have_text(names[5:0:-1])
         page.get_by_role("menuitem", name="看全部方案（6 份）").click()
-        expect(visible).to_have_text(list(reversed(names)))
+        expect(visible).to_have_text(names[5::-1])
         page.get_by_role("menuitem", name=names[0], exact=True).click()
         expect(page.locator("#save-id")).to_have_value(names[0])
         _assert_quiet(watched)

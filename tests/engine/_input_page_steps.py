@@ -11,13 +11,31 @@ from tests.engine._input_step import in_step, leave_zone_page, show_step
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN
 
 
+# 重新打開開著的這一份：#2093 起「切換別間」不列開著的這一間（老闆 12-22 預覽後），畫面上沒有這一列可以按了（使用者是重新整理）。
+# 考的是「再讀一次同一份」那條路（存檔、鎖頁、請求先後）的題，由考卷在同一個地方放一顆鈕，叫頁面程式打開別間時走的同一支。
+REOPEN = """name => {
+    document.getElementById('test-reopen')?.remove();
+    const button = Object.assign(document.createElement('button'), {id: 'test-reopen', type: 'button', textContent: name});
+    button.onclick = () => action(() => openFromMenu(name));
+    document.getElementById('other-schemes').append(button);
+}"""
+
+
+def reopen_button(page: Page, name: str) -> Locator:
+    page.evaluate(REOPEN, name)
+    return page.locator("#test-reopen")
+
+
 def scheme_open_button(page: Page, name: str) -> Locator:
     # 先等方案清單讀到這一份：存檔、另存之後清單是解鎖後才重讀的，選單若在清單回來前就打開，
     # 已經展開的選單不會補畫新的那一列（#1265 單元 5b 第二趟審查 6A，整套 -n 8 時逾時；11-27 雲端另存後馬上重開也逾時）。
-    page.wait_for_function("name => schemeNames.includes(name)", arg=name)
+    # 也等開頁先開的那一份開好：要按的就是它的話，清單裡沒有它（見 REOPEN）。
+    page.wait_for_function("name => schemeNames.includes(name) && (openedId !== null || document.body.dataset.inputReady === 'true')", arg=name)
     close_results(page)
     leave_zone_page(page)
     open_other_schemes(page)
+    if page.evaluate("openedId") == name:
+        return reopen_button(page, name)
     row = page.locator(f'[data-scheme="{name}"] .home-open')
     if row.is_hidden() and page.locator("#all-schemes").is_visible():
         page.locator("#all-schemes").click()
@@ -113,7 +131,8 @@ def archive_scheme(page: Page, name: str) -> None:
 def scripted_open_scheme(page: Page, name: str) -> None:
     """分區頁或鎖頁中，模擬頁面程式換方案，不等滑鼠可以點。換之前先等自動存檔把沒存的存一次（非同步），
     存不進去才跳出詢問：跳出來就按「不存走」；等到沒在存、也沒跳詢問就算這一下做完了。"""
-    page.locator(f'[data-scheme="{name}"] .home-open').evaluate("""async node => {
+    row = reopen_button(page, name) if page.evaluate("openedId") == name else page.locator(f'[data-scheme="{name}"] .home-open')
+    row.evaluate("""async node => {
         node.click();
         for (let tick = 0; tick < 200; tick += 1) {
             await new Promise(done => setTimeout(done, 50));

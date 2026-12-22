@@ -182,7 +182,7 @@ window.durationWords = (seconds) => {
     if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
     drawRoom();
   }
-  // 換到別間：02、挑材料那兩頁留在那一頁換方案，其餘的頁講的是某一筆結果，換間就回輸入頁。
+  // 換到別間：02、最佳化材料那兩頁留在那一頁換方案，其餘的頁講的是某一筆結果，換間就回輸入頁。
   function roomHref(name) {
     const path = ["/search-start", "/gradient"].includes(location.pathname) ? location.pathname : "/";
     return `${path}?scheme=${encodeURIComponent(name)}`;
@@ -217,16 +217,22 @@ window.durationWords = (seconds) => {
     }
     if (menu.hidden) return;
     menu.querySelector(".room-open small").textContent = roomRows ? `${others.length} 間` : "";
-    const list = menu.querySelector("#room-list"), mark = JSON.stringify([name, others]);
+    const list = menu.querySelector("#room-list"), mark = JSON.stringify([name, others, Boolean(roomRows)]);
     if (list.dataset.mark !== mark) {
       list.dataset.mark = mark;
       list.replaceChildren(...others.map(row => {
         const link = Object.assign(el("a", "room-other"), {href: roomHref(row.name)});
         link.setAttribute("role", "menuitem"); link.dataset.keepScheme = "1";
-        link.append(el("b", "", row.name), el("span", "", steps?.brief(row.name) || (row.done ? "算過" : "還沒算過")));
+        link.append(el("b", "", row.name), el("span"));
         return link;
       }));
+      if (!others.length) list.append(el("p", "room-none", roomRows ? "沒有其他房間" : "還沒讀到其他房間"));
     }
+    // 每一間到哪會變（算完、沒算成、清單晚一步才讀到）：只換那一句，不重畫連結，游標留在原處。
+    list.querySelectorAll(".room-other span").forEach((said, index) => {
+      const row = others[index], words = steps?.brief(row.name) || (row.done ? "算過" : "還沒算過");
+      if (said.textContent !== words) said.textContent = words;
+    });
     for (const link of menu.querySelectorAll("[data-room]")) link.href = `/?scheme=${encodeURIComponent(name)}&room=${link.dataset.room}`;
   }
   // 房間名旁的橘色小方點：有一步等你按、或正在跑。
@@ -235,7 +241,7 @@ window.durationWords = (seconds) => {
     if (Boolean(old) === shown) return;
     if (old) { old.remove(); return; }
     const dot = el("i", "room-dot");
-    dot.setAttribute("role", "img"); dot.setAttribute("aria-label", "挑材料還沒收尾");
+    dot.setAttribute("role", "img"); dot.setAttribute("aria-label", "最佳化材料還沒收尾");
     window.finishSteps?.style();
     button.prepend(dot);
   }
@@ -412,7 +418,7 @@ window.durationWords = (seconds) => {
   let lastInfo = null;
   window.aosrRedrawRunning = () => drawRunning(lastInfo);  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
   function drawRunning(info) {
-    // 這一間正在挑材料：改由房間名旁的小方點與選單第一層講（#2089 定稿第六節），頂列與 04 不再另寫一句；別間的、01 與 02 的照舊。
+    // 這一間正在最佳化材料：改由房間名旁的小方點與選單第一層講（#2089 定稿第六節），頂列與 04 不再另寫一句；別間的、01 與 02 的照舊。
     lastInfo = info;
     const own = typeof openedId !== "undefined" ? openedId || new URLSearchParams(location.search).get("scheme") || lastScheme() : roomName();
     if (info?.stage === "03" && info.scheme === own) info = null;

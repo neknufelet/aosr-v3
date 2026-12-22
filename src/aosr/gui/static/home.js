@@ -53,6 +53,7 @@ function showOtherSchemes(shown) {
 function renderSchemeName() {
   $("scheme-name").textContent = $("save-id").value;
   for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;
+  if ($("home-schemes").dataset.opened !== (openedId ?? "")) drawSchemeMenu();  // 換了一間：剛離開的那一間要進清單、開著的要出清單
   renderRoomNow();
 }
 // 這一間收尾到哪（04 頁底、選單第一層、小方點同一份）。照叫的那一刻開著哪一份算：換了間之後才回來的，畫不到這一間上。
@@ -90,11 +91,31 @@ function fillSchemeSummaries() {
     if (line) line.textContent = schemeSummaries.get(row.dataset.scheme) ?? "";
   }
 }
+// 別間到哪（算完、沒算成、進度晚一步才讀到）：同樣只換那一行字。
+function schemeStatus(name) {
+  const saved = savedTimes[name], when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
+  return when + (window.finishSteps.brief(name) || (runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過"));
+}
+function fillSchemeStatus() {
+  for (const row of $("home-schemes").querySelectorAll("[data-scheme]")) {
+    const line = row.querySelector(".home-status"), words = schemeStatus(row.dataset.scheme);
+    if (line.textContent !== words) line.textContent = words;
+  }
+}
+// 從清單打開別間：先照離頁那一套存好、問過，再打開。
+async function openFromMenu(name) {
+  closeBarBoxes();
+  $("scheme-menu-button").focus();
+  if (!await canLeaveForm()) return;
+  if (!inputBusy) $("scheme-section").scrollIntoView();
+  await openScheme(name);
+}
+// 只列別間：開著的這一間在第一層，不重列（老闆 12-22 預覽後）；旁邊的「N 間」就是列出來的筆數。
+// 清單讀不到（連開著的這一份都不在裡面）跟「沒有其他房間」分開寫。
 function drawSchemeMenu() {
-  const rows = $("home-schemes");
-  // 開著的這一份也留在清單裡（寫「現在開著」）：別的分頁改過同一份時，訊息叫人「重新打開」，就是按這一列。
-  const names = schemesNewestFirst();
-  $("other-count").textContent = `${names.filter(name => name !== openedId).length} 間`;
+  const rows = $("home-schemes"), names = schemesNewestFirst().filter(name => name !== openedId), read = schemeNames.length > 0;
+  rows.dataset.opened = openedId ?? "";
+  $("other-count").textContent = read ? `${names.length} 間` : "";
   rows.replaceChildren(...names.map((name, index) => {
     const row = document.createElement("div");
     row.dataset.scheme = name;
@@ -102,23 +123,14 @@ function drawSchemeMenu() {
     const open = homeElement("button");
     open.setAttribute("role", "menuitem");
     open.className = "home-open"; open.tabIndex = -1;
-    const saved = savedTimes[name];
-    const when = saved ? new Date(saved * 1000).toLocaleString("zh-TW", {hour12: false}) + " 存的，" : "";
-    const status = window.finishSteps.brief(name) || (runningFor(name) ? "正在算" : finishedNames.has(name) ? "算過" : "還沒算過");
-    open.append(homeElement("b", name), homeElement("small", (name === openedId ? "現在開著；" : "") + when + status));
+    open.append(homeElement("b", name), homeElement("small", schemeStatus(name), "home-status"));
     open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
     open.setAttribute("aria-label", name);
-    open.setAttribute("aria-current", String(name === openedId));
-    open.onclick = () => action(async () => {
-      closeBarBoxes();
-      $("scheme-menu-button").focus();
-      if (!await canLeaveForm()) return;
-      if (!inputBusy) $("scheme-section").scrollIntoView();
-      await openScheme(name);
-    });
+    open.onclick = () => action(() => openFromMenu(name));
     row.append(open);
     return row;
   }));
+  if (!names.length) rows.append(homeElement("p", read ? "沒有其他房間" : "還沒讀到其他房間", "room-none"));
   $("all-schemes").hidden = allSchemes || names.length <= 5;
   $("all-schemes").textContent = `看全部方案（${names.length} 份）`;
 }
@@ -193,7 +205,7 @@ function bindBars() {
   $("open-other").onclick = () => {
     const shown = $("other-schemes").hidden;
     showOtherSchemes(shown);
-    (shown && $("home-schemes").querySelector("[data-scheme]:not([hidden]) .home-open:not([aria-current=true])") || $("open-other")).focus();
+    (shown && $("home-schemes").querySelector("[data-scheme]:not([hidden]) .home-open") || $("open-other")).focus();
   };
   $("copy-scheme").onclick = () => action(copyScheme);
   $("delete-scheme").onclick = () => action(async () => {
@@ -209,7 +221,7 @@ function bindBars() {
   $("show-archived").onclick = showArchived;
   $("results-archived").onclick = showArchived;
   for (const [id, scope] of [["scope-room", "room"], ["scope-all", "all"]]) $(id).onclick = () => { resultScope = scope; drawResultsPage(); };
-  window.finishSteps.onChange(() => { renderRoomNow(); window.drawResultsPage?.(); });
+  window.finishSteps.onChange(() => { renderRoomNow(); fillSchemeStatus(); window.drawResultsPage?.(); });
   $("empty-archived").onclick = showArchived;
   $("empty-results").onclick = () => window.showInputStep("04", {push: true});
   bindResultsDrawer();

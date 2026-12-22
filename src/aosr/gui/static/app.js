@@ -969,7 +969,7 @@ async function loadSchemeList() {
   schemeNames = data.schemes;
   savedTimes = data.saved_at || {};
   // 使用者正要點選單時，晚到的清單不能把焦點所在的按鈕換掉；下次展開就畫新清單。
-  if ($("scheme-menu").hidden || !$("home-schemes").childElementCount) drawSchemeMenu();
+  if ($("scheme-menu").hidden || !$("home-schemes").querySelector("[data-scheme]")) drawSchemeMenu();
   // 右卡「改造前」那一格的選單列的是方案清單：清單晚到也要換上。
   renderRoomEditors();
 }
@@ -1683,7 +1683,7 @@ let resultsFailed = false, resultScope = "room", resultsBehind = "";  // results
 const finishSeen = new Map();  // 哪一跑 → 上次看到放進 04 了沒、那一筆算到哪
 // 自動另算的原牆基準：跟著設計那一筆一起開的，排在後面，也不當「最新一份」。
 const isBaseline = row => row.calculation_label === "原牆計算" || /-orig-[0-9a-f]{8}$/.test(row.scheme_id);
-// 哪些結果算這一間的：這一間自己、挑材料放進 04 的那幾份（名字是伺服器照那一跑的代號取的，gradient_follow.py 的 adopted_name）、
+// 哪些結果算這一間的：這一間自己、最佳化材料放進 04 的那幾份（名字是伺服器照那一跑的代號取的，gradient_follow.py 的 adopted_name）、
 // 這一間搜擺位的細算、以及它們的原牆基準。照工作清單認，不只看名字長得像。
 function roomRowCheck() {
   const jobs = (window.aosrGradientListing?.[0]?.jobs || []).filter(job => job.scheme_id === openedId);
@@ -1756,7 +1756,7 @@ function drawPending(seen) {
   box.dataset.mark = mark;
   const link = document.createElement("a"), text = (tag, content) => Object.assign(document.createElement(tag), {textContent: content});
   link.href = window.finishSteps.gradientPage(seen); link.dataset.keepScheme = "1"; link.dataset.kind = seen.kind;
-  link.append(window.finishSteps.icon(words[0]), text("b", `挑材料，${words[1]}`), text("span", at), text("span", "去看"));
+  link.append(window.finishSteps.icon(words[0]), text("b", `最佳化材料，${words[1]}`), text("span", at), text("span", "去看"));
   box.replaceChildren(link);
 }
 window.drawResultsPage = drawResultsPage;

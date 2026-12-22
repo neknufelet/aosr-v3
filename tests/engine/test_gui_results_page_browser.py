@@ -46,8 +46,8 @@ def test_the_next_step_is_pressed_here_and_sent_once(browser: Browser, tmp_path:
     with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _on_04(page, base)
-        expect(page.locator(HEAD)).to_have_text("挑好了，還差 2 步")
-        expect(page.locator("#results-pending")).to_contain_text("挑材料，等你收尾")
+        expect(page.locator(HEAD)).to_have_text("最佳化好了，還差 2 步")
+        expect(page.locator("#results-pending")).to_contain_text("最佳化材料，等你收尾")
         expect(page.locator(GO)).to_have_text("下一步：完整重算")
         sent, held = _posts(page, "/endpoint"), hold(page, "**/api/gradient/jobs/*/endpoint")
         page.locator(GO).click()
