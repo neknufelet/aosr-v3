@@ -3326,9 +3326,10 @@ function hasPendingDraft() {
   return Boolean(ranges.problem || ranges.edits?.size || items.some((item, index) => !sameList(ownList(item), ticks.lists[index])));
 }
 /* ───── 圖例列（同時是數字與篩選）與頁底（#2099，骨架在 zone_frame.js） ───── */
-// 圖例點了一類時，哪幾區要調暗。門窗照身分認：掛了窗簾、封了的也算，跟右欄門窗清單同一份。
-function ofKind(item, kind) { return kind === "opening" ? item.opening || item.shown === "opening" : item.shown === kind; }
-function filteredOut(item) { return only !== null && !ofKind(item, only); }
+// 圖例點了一類時只看哪一類：數字、圖上調暗哪幾區、右欄清單都照同一份分類（shown，伺服器算的）。貼了別的材料、算進「指定」的門窗
+// 就不在「門窗」裡；它是不是門窗（opening：鎖、配對、切區）不受影響。分類還沒有答案時先不篩，點過的那一類記著、答案回來再接著篩。
+function onlyKind() { return tallyMissing() ? null : only; }
+function filteredOut(item) { const kind = onlyKind(); return kind !== null && item.shown !== kind; }
 // 左右對稱開著、真的配成對：幾對一起調、幾區各自調（圖例的說明與頁底小字同一句）。
 function pairWords() {
   return pairing?.state === "paired" && pairing.pairs.length
@@ -3352,14 +3353,13 @@ function legendRow(faces, roles, tools) {
   const more = {search: items => ` 區${units}（${area(items)}）`, fixed: items => ` 區（${area(items)}）`, still: () => ` 區：${still.join("、") || "沒有"}`,
     opening: () => ` 區${doors.length ? `：${doors.map(([word, count, unit]) => `${word} ${count} ${unit}`).join("、")}` : ""}`, unknown: items => ` 區（${area(items)}）`};
   const kinds = [["search", ZONE_MODE_WORDS.search], ["fixed", "指定"], ["still", "初始材質"], ["opening", "門窗"], ...(of("unknown").length && !missing ? [["unknown", "看不出"]] : [])];
-  // 沒有答案時各類都不報幾區（切角斜牆可能列不全），也不拿還沒判過的分類篩（#2088 R2）；門窗照身分認得出來，照樣能篩。
-  if (only && (missing ? only !== "opening" : !all.some(item => ofKind(item, only)))) only = null;
-  const row = window.zoneFrame.keyRow({only, tools, totalId: "zone-keys-total", total: missing ? `區數${missing.word}` : `共 ${all.length} 區`,
+  // 沒有答案時各類都不報幾區（切角斜牆可能列不全），也不拿還沒判過的分類篩（#2088 R2）。
+  const row = window.zoneFrame.keyRow({only: onlyKind(), tools, totalId: "zone-keys-total", total: missing ? `區數${missing.word}` : `共 ${all.length} 區`,
     pick: kind => { only = kind; renderZoneOverview(); },
     items: kinds.map(([kind, word]) => { const items = of(kind);
       return {kind, id: `zone-result-${kind}`, word, count: missing ? null : items.length, zones: items.map(item => item.id),
         more: missing ? `：${missing.word}${missing.why ? `（${missing.why}）` : ""}` : more[kind](items),
-        disabled: !all.some(item => ofKind(item, kind)) || Boolean(missing && kind !== "opening")}; })});
+        disabled: Boolean(missing) || !items.length}; })});
   row.id = "zone-keys"; row.classList.add("zv-legend"); row.onmousedown = holdCutPress;
   return row;
 }
@@ -3748,6 +3748,7 @@ function overviewParts() {
   // 三種看法（#2099）：可以轉的 3D 房間（#1342 定稿，zone_3d.js）、展開圖、單面。前兩種選哪一種記在這台瀏覽器。
   if (faceOpen && !faces[faceOpen]) faceOpen = null;
   askOptimising();
+  if (!tallyMissing() && ![...byId.values()].some(item => item.shown === only)) only = null;  // 那一類一區都不剩：回到全部
   const now = faceOpen ? "face" : window.zone3d && !window.zone3d.flatChosen() ? "3d" : "flat";
   const canvas = el("div", "zv-mapwrap");
   let title = "全部", sub = "點一區就能改，點字母看那一面。", tools = [];
@@ -3778,7 +3779,7 @@ function overviewParts() {
   side.append(symmetryBox());
   if (symmetryDetail) side.append(symmetryDetailCard());
   if (selected.length) side.append(panelCard());
-  else if (only === "opening") side.append(el("div", "zv-side-label", "門窗"), openingList(now === "face" ? {[faceOpen]: faces[faceOpen]} : faces));
+  else if (onlyKind() === "opening") side.append(el("div", "zv-side-label", "門窗"), openingList(now === "face" ? {[faceOpen]: faces[faceOpen]} : faces));
   else if (now === "face") {
     side.append(el("p", "zv-face-hint", "點圖上一塊，設定貼什麼"));
     if (wholeFace(faceOpen).length) side.append(button("zv-link", "選整面", `zone-whole-${faceOpen}`, () => pickWholeFace(faceOpen)));
@@ -3846,10 +3847,10 @@ function lockedLine(items) {
   line.append(openingPanel.lockIcon(), `${locked.map(item => item.label.name).join("、")} ${OPENING_LOCKED_WORDS}`);
   return [line];
 }
-// 只看門窗時右欄的清單：每一扇一列（哪一面、區名、門或窗、鎖的狀態），點一列打開那一面並選它。
+// 只看門窗時右欄的清單：圖例「門窗」那幾區，每一扇一列（哪一面、區名、門或窗、鎖的狀態），點一列打開那一面並選它。
 function openingList(faces) {
   const list = el("div", "zv-faces zv-opening-list"); list.id = "zone-opening-list";
-  for (const wall of zoneFaceKeys()) for (const item of (faces[wall] ?? []).filter(zone => zone.opening)) {
+  for (const wall of zoneFaceKeys()) for (const item of (faces[wall] ?? []).filter(zone => zone.shown === "opening")) {
     const row = button("zv-face-row zv-opening-row", "", `zone-opening-row-${item.wall}-${item.key}`, () => openFace(item.wall, item.id));
     const status = openingStatus(item);
     row.dataset.state = status.state;
@@ -3883,7 +3884,7 @@ function faceList(faces) {
   const missing = tallyMissing();  // 沒有答案時只講交給程式的幾區，其餘不分類（#2088 R1）
   for (const wall of zoneFaceKeys()) {
     const items = faces[wall] ?? [];
-    if (only && !items.some(item => ofKind(item, only))) continue;  // 圖例點了一類：只列有那一類的面
+    if (onlyKind() && items.every(filteredOut)) continue;  // 圖例點了一類：只列有那一類的面
     const count = shown => items.filter(item => item.shown === shown).length;
     // 門窗另列：指定成門、窗的區不算初始材質，也不跟一般指定材料混在一起。
     const parts = [[ZONE_MODE_WORDS.search, count("search")], ["指定", count("fixed")], ["門窗", count("opening")], ["初始材質", count("still")]]

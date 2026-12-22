@@ -1,5 +1,7 @@
 """分區頁材料列的操作，先打開對應列的小選單。"""
-from playwright.sync_api import Page
+from typing import cast
+
+from playwright.sync_api import Page, expect
 
 # 「最佳化材料」的清單先照勾選畫一版暫定列，伺服器逐區判決（/api/zone-candidates）回來再整塊重畫一次：重畫換掉面板裡
 # 每一列，展開的小選單收起、量到的舊節點拆掉變成全 0 的方框。慢機器上判決晚到，考卷在暫定那一版上點開或量尺寸，判決一到
@@ -11,6 +13,9 @@ from playwright.sync_api import Page
 # 由頁面交出來的 zoneCandidatesSettled() 判。沒載入分區頁程式的頁面（沒有這一支）不用等。
 CANDIDATES_SHOWN = "(typeof zoneCandidatesSettled !== 'function' || zoneCandidatesSettled())"
 # 限制檢查（/api/zone-limits）晚到也會整頁重畫分區頁（zone_limits.js 的 showZoneLimits），換掉同一個面板（#1231 審查 4）。
+# 圖上沒被調暗的區（展開圖、單面、3D 同一種問法）。
+LIT = """() => [...document.querySelectorAll('#zone-page :is(#zone-map .zv-zone, #zone-face-map .zv-zone, #zone-3d .zv3-zone)')]
+    .filter(zone => Number(getComputedStyle(zone).opacity) > 0.9).map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"""
 LIMITS_SHOWN = "(typeof zoneLimitsShown === 'undefined' || zoneLimitsShown === zoneLimitsGeneration)"
 
 
@@ -35,6 +40,31 @@ def pick_fixed_row(page: Page, choice: str) -> None:
     if not row.is_visible():
         page.locator("#zone-panel-picker-search").fill(choice)
     row.click()
+
+
+def check_door_leaf_counts_as_fixed_everywhere(page: Page) -> None:
+    """後牆一塊牆（y0/auto2）指定了一扇門的材料之後（#2099 R1 第 2 項）：圖例寫門窗 2，按「門窗」三種看法亮的、右欄清單列的就是原本那
+    一門一窗；那一塊算在「指定」，按「指定」才亮。"""
+    doors, picked = ["xL/door", "xL/window"], "y0/auto2"
+    opening, fixed = page.locator("#zone-result-opening"), page.locator("#zone-result-fixed")
+    expect(opening.locator(".zf-word")).to_have_text("門窗 2")
+    assert sorted(cast(str, opening.get_attribute("data-zones")).split()) == doors
+    page.locator("#zone-tab-flat").click()
+    opening.click()
+    expect(opening).to_have_attribute("aria-pressed", "true")
+    seen = {"展開圖": page.evaluate(LIT), "清單": sorted(cast(list[str], page.locator("#zone-opening-list .zv-opening-row").evaluate_all(
+        "rows => rows.map(row => row.id.replace('zone-opening-row-', '').replace('-', '/'))")))}
+    page.locator("#zone-tab-y0").click()
+    seen["單面"] = page.evaluate(LIT)
+    page.locator("#zone-tab-all").click()
+    page.locator("#zone-3d-perspective").click()
+    seen["3D 多亮的"] = sorted(set(page.evaluate(LIT)) - set(doors))
+    assert seen == {"展開圖": doors, "清單": doors, "單面": [], "3D 多亮的": []}, seen
+    page.locator("#zone-tab-flat").click()
+    fixed.click()
+    expect(fixed).to_have_attribute("aria-pressed", "true")
+    lit = cast(list[str], page.evaluate(LIT))
+    assert picked in lit and lit == sorted(cast(str, fixed.get_attribute("data-zones")).split())
 
 
 def show_fixed_rows(page: Page) -> None:

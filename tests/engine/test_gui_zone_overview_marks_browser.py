@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, FloatRect, Page, expect
 
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import pick_fixed_row, wait_candidates_shown
+from tests.engine._zone_material_steps import check_door_leaf_counts_as_fixed_everywhere, pick_fixed_row, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare, _settled
@@ -198,6 +198,7 @@ def test_a_door_picked_onto_a_plain_wall_zone_counts_as_a_specified_material(tmp
         assert "y0/auto2" in cast(str, page.locator("#zone-result-fixed").get_attribute("data-zones")).split()
         expect(page.locator("#zone-result-opening")).to_contain_text("門 1 扇")
         expect(page.locator("#zone-result-opening")).not_to_contain_text("門 2 扇")
+        check_door_leaf_counts_as_fixed_everywhere(page)
         assert watched.page_errors == [] and watched.console_errors == []
 
 
