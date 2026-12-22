@@ -230,7 +230,8 @@ def test_a_late_older_room_list_does_not_replace_the_newer_one(browser: Browser,
         with page.expect_response("**/api/home"):
             late[0][0].fulfill(response=late[0][1])
         page.wait_for_timeout(300)
-        expect(names).to_have_text(["demo-new", ROOM])
+        # 當場讀一次、不等：攤開著每 5 秒會再問一次清單，等下去蓋掉的也會自己補回來，就考不到了。
+        assert names.all_inner_texts() == ["demo-new", ROOM]
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -281,8 +282,8 @@ def test_a_room_that_broke_while_tidying_up_says_so_from_another_room(browser: B
         assert detail["adopted"]["run_status"] == "failed"
         for path in (f"/?scheme={OTHER}&step=04", f"/search-start?scheme={OTHER}"):
             bad = page.locator(_spread(page, base + path)).locator(".room-bad")
-            expect(bad).to_have_text("沒算成")
-            assert bad.evaluate("node => getComputedStyle(node).color") == "rgb(232, 143, 134)"
+            expect(bad).to_have_text(["沒算成", "沒算成"])  # 這一間，和放進 04 的那一份自己那一列
+            assert bad.evaluate_all("nodes => nodes.map(node => getComputedStyle(node).color)") == ["rgb(232, 143, 134)"] * 2
         assert watched.page_errors == [] and watched.console_errors == []
 
 

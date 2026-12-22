@@ -14,8 +14,8 @@ from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 
 from aosr.gui.jobs import JobManager
 from aosr.reporting.result import SchemeResult
-from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, answer_results, hold, named_result, recalculated, row,
-                                            save_named_result, searched, two_rooms, wait_held)
+from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, answer_results, hold, mark_baseline, named_result, recalculated,
+                                            row, save_named_result, searched, two_rooms, wait_held)
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -384,3 +384,21 @@ def test_a_room_whose_name_looks_like_a_baseline_keeps_its_own_results(browser: 
         expect(page.locator("#scope-room")).to_have_text("這一間 1")
         expect(page.locator(GO)).to_have_attribute("href", f"/results/{'c' * 32}")
         assert watched.page_errors == []
+
+
+def test_a_real_baseline_still_belongs_to_the_room_it_was_made_for(browser: Browser, tmp_path: Path, result: SchemeResult) -> None:
+    """真的替這一間另算的原牆基準（標籤是伺服器照執行紀錄給的，不是假清單）：照舊列在這一間、排在設計那一份後面，不當最新一份。"""
+    data_dir = two_rooms(tmp_path)
+    save_named_result(data_dir, result, ROOM, "a")
+    save_named_result(data_dir, result, f"{ROOM}-orig-0123abcd", "b")
+    mark_baseline(data_dir, "b", "a")
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        rows = page.request.get(f"{base}/api/results").json()["results"]
+        assert {item["run_id"][0]: item["calculation_label"] for item in rows}["b"] == "原牆計算"
+        _on_04(page, base)
+        expect(page.locator("#scope-room")).to_have_text("這一間 2")
+        shown = page.locator("#results-list tr:visible")
+        assert shown.evaluate_all("rows => rows.map(row => row.dataset.runId[0])") == ["a", "b"]
+        expect(page.locator(GO)).to_have_attribute("href", f"/results/{'a' * 32}")
+        assert watched.page_errors == [] and watched.console_errors == []

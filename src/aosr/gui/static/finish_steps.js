@@ -347,6 +347,8 @@ function brief(scheme, {schemes = null, running = false, finished = null} = {}) 
   if (running) return said("正在算");
   if (seen.kind === "reading" && recalculated) return said(seen.head);
   if (finished || seen.kind === "done") return said("算過");
+  // 放進 04 的那一份自己也是一列：那一筆沒算完，這一列也寫沒算成，不寫還沒算過。
+  if ([...details.values()].some(({data}) => data?.adopted?.scheme_id === scheme && data.adopted.run_status === "failed")) return {text: "沒算成", bad: true};
   if (seen.kind !== "none") return said(seen.head);
   return said(finished === null ? "還沒取得結果" : "還沒算過");
 }

@@ -88,6 +88,14 @@ def save_named_result(data_dir: Path, result: SchemeResult, name: str, run: str)
     save_result(named_result(result, name), data_dir / "results" / f"{run * 32}.json")
 
 
+def mark_baseline(data_dir: Path, run: str, design: str) -> None:
+    """run 那一跑是替 design 那一跑另算的原牆基準：執行紀錄照 zone_result_routes.py 開算時寫的那樣記，標籤由伺服器自己給。"""
+    (data_dir / "runs").mkdir(exist_ok=True)
+    (data_dir / "runs" / f"{run * 32}.json").write_text(json.dumps(
+        {"run_id": run * 32, "status": "done", "started_at": 1.0, "finished_at": 2.0, "exit_code": 0,
+         "zone_baseline_for": design * 32, "stderr_path": str(data_dir / "runs" / f"{run * 32}.stderr")}), encoding="utf-8")
+
+
 def row(run: str, scheme: str = ROOM, *, label: str = "照牆上貼的算一次", when: str = "2026-12-20 10:00", **more: object) -> Record:
     return {"run_id": run * 32, "scheme_id": scheme, "finished_text": when, "calculation_label": label, "selected_label": "—",
             "run_status": "done", "status_text": "完成", "scheme_text": "", "registry_text": "同一套", "calculation_text": "",

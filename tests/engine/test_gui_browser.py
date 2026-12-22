@@ -530,7 +530,7 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         # 頁底那一顆的基準（#2089 定稿）：右下角、208×44、直角、橘色，整頁的按鈕只有它是橘的。
         shape = go.evaluate("""node => { const own = getComputedStyle(node), box = node.getBoundingClientRect();
             const orange = [...document.querySelectorAll("#results-panel :is(a, button)")].filter(item => getComputedStyle(item).backgroundColor === own.backgroundColor);
-            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.width, box.height, document.documentElement.clientWidth - box.right, innerHeight - box.bottom, orange.length]; }""")
+            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.width, box.height, Math.round(document.documentElement.clientWidth - box.right), Math.round(innerHeight - box.bottom), orange.length]; }""")
         assert shape == ["rgb(243, 154, 91)", "0px", "rgb(42, 32, 24)", "15px", 208, 44, 24, 16, 1], shape
         page.locator("#results-list tr a").first.click()
         _wait_for_lines(page)
