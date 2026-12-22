@@ -16,6 +16,7 @@ from playwright.sync_api import APIResponse, Browser, Page, Request, Route, expe
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_files import EXIT_INSTALLED
+from aosr.gui import gradient_cards
 from aosr.gui.gradient_jobs import LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.physics.fem_reduced_store import manifest_path
@@ -798,24 +799,122 @@ def test_nothing_is_sent_while_the_page_cannot_list_the_runs(browser: Browser, t
         _clean(page, watched.console_errors + watched.page_errors)
 
 
-def test_a_build_that_finishes_after_a_card_was_taken_lists_again_and_waits(browser: Browser, tmp_path: Path) -> None:
-    """抓建替身的時候卡 1 被用了，建好自己開出畫面沒列過的；或停下來卻沒講原因、還列著舊的。照現在列的再按就開那一份，不再建。"""
+def _poll(page: Page) -> None:
+    """推到下一次更新，等清單回來、該送的都送出去。"""
+    with page.expect_response(lambda reply: reply.url.endswith("/api/gradient/jobs")):
+        _tick(page)
+    page.wait_for_function("!polling")
+    page.wait_for_timeout(300)
+
+
+def _built(page: Page, data_dir: Path, launcher: FakeLauncher) -> None:
+    """替身建好，伺服器也處理完接續；畫面還沒更新。"""
+    _place_surrogate(data_dir, _axis_scheme())
+    _finish_build(data_dir, launcher, launcher.launched[0][0].rsplit("-", 1)[1], exit_code=EXIT_INSTALLED, verdict="installed")
+    _until(page, lambda: json.loads((data_dir / "gradient" / "prepare.json").read_text(encoding="utf-8"))["state"] != "preparing")
+
+
+def _searched(launcher: FakeLauncher) -> list[str]:
+    """建替身之後開的搜尋，各在哪張卡。"""
+    return [unit.rsplit("-", 1)[1] for unit, *_ in launcher.launched[1:]]
+
+
+TAKEN = "能開的跟按下去時列的不一樣了，沒有開跑"
+
+
+@pytest.mark.parametrize("case", ["card_taken", "uncounted", "smooth"])
+def test_a_finished_build_asks_once_and_lists_what_opens_now(browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """抓建好那一輪更新送兩筆一樣的預覽、先回來的被丟掉；建替身的時候卡 1 被用了或一時數不到卡，建好自己開出畫面沒列過的，
+    或停下來卻沒講原因、還列著舊的。照現在列的再按就開那幾份，不再建。``smooth`` 是順利接著開的控制組。"""
+    monkeypatch.setattr(gradient_cards, "CARD_VIEW_S", 0.0)  # 畫面用的卡數每次現問，不沿用
+    data_dir, launcher, counted, held = _data(tmp_path, surrogate=False), FakeLauncher(), list[int | None]([2]), list[Route]()
+    with _serve(data_dir, launcher, lambda: counted[-1]) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        expect(page.locator("#two-runs-line")).to_contain_text("、卡 2 從")
+        _pause(page)
+        page.locator("#start").click()
+        expect(page.locator("#prepare-progress")).to_be_visible()
+        if case == "card_taken":
+            launcher.active.add(ELSEWHERE)
+        elif case == "uncounted":
+            counted.append(None)
+        _built(page, data_dir, launcher)
+        page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route))
+        _poll(page)
+        assert len(held) == 1
+        held[0].continue_()
+        page.unroute(f"**/schemes/{NAME}/plan")
+        page.wait_for_function("lastPreview.surrogate.found")  # 送的那一筆回來就用
+        if case == "smooth":
+            expect(page.locator("#start-message")).to_have_text("")
+            expect(page.locator("#pair-cards .pair-card")).to_have_count(2)
+            assert _searched(launcher) == ["gpu0", "gpu1"]
+            return _clean(page, watched.console_errors + watched.page_errors)
+        expect(page.locator("#start-message")).to_contain_text(TAKEN if case == "card_taken" else "數不出這台有幾張顯卡")
+        assert len(launcher.launched) == 1
+        if case == "uncounted":
+            expect(page.locator("#two-runs-line")).to_be_hidden()
+            counted.append(2)
+            _poll(page)
+        expect(page.locator("#two-runs-line")).to_be_visible()  # 藏著的時候裡面還是舊的字
+        expect(page.locator("#two-runs-line")).to_contain_text("卡 1 在用，只跑一份：卡 2 從" if case == "card_taken" else "、卡 2 從")
+        expect(page.locator("#start-message")).to_contain_text("沒有開跑")  # 重列了，原因還在
+        _shot(page, f"built-then-{case}")
+        page.locator("#start").click()
+        expect(page.locator("#job-list tbody tr")).to_have_count(1)
+        assert _searched(launcher) == (["gpu1"] if case == "card_taken" else ["gpu0", "gpu1"])
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+@pytest.mark.parametrize("order", ["asked_while_building", "answered_before_the_list", "list_before_the_build"])
+def test_the_question_asked_after_the_build_is_the_one_used(browser: Browser, tmp_path: Path, order: str) -> None:
+    """抓拿建好之前送的預覽當建好之後的答案（畫面一直以為沒有替身）；或預覽先回來、清單先到時又多問一次、把先問的丟掉。"""
     data_dir, launcher = _data(tmp_path, surrogate=False), FakeLauncher()
+    asked, held, lists = list[Route](), list[tuple[Route, APIResponse]](), list[Route]()
+
+    def hold(route: Route) -> None:
+        """答案在送出那一刻就算好，扣著不交。"""
+        asked.append(route)
+        held.append((route, route.fetch()))
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         expect(page.locator("#two-runs-line")).to_contain_text("、卡 2 從")
+        _pause(page)
         page.locator("#start").click()
         expect(page.locator("#prepare-progress")).to_be_visible()
+        page.route(f"**/schemes/{NAME}/plan", hold)
+        building = page.request.get(f"{url}/api/gradient/surrogates")
+        if order == "asked_while_building":
+            _asked_from_the_page(page, "#max-steps", "43")
+            _until(page, lambda: held)
         launcher.active.add(ELSEWHERE)
-        _place_surrogate(data_dir, _axis_scheme())
-        _finish_build(data_dir, launcher, launcher.launched[0][0].rsplit("-", 1)[1], exit_code=EXIT_INSTALLED, verdict="installed")
-        _until(page, lambda: json.loads((data_dir / "gradient" / "prepare.json").read_text(encoding="utf-8"))["state"] != "preparing")
-        _tick(page)
-        expect(page.locator("#start-message")).to_contain_text("能開的跟按下去時列的不一樣了，沒有開跑")
-        expect(page.locator("#two-runs-line")).to_contain_text("卡 1 在用，只跑一份：卡 2 從")
-        assert len(launcher.launched) == 1
-        _shot(page, "built-then-taken")
-        page.locator("#start").click()
-        expect(page.locator("#job-list tbody tr")).to_have_count(1)
-        assert len(launcher.launched) == 2 and launcher.launched[1][0].endswith("-gpu1")
+        _built(page, data_dir, launcher)
+        if order == "answered_before_the_list":
+            page.route("**/api/gradient/jobs", lambda route: lists.append(route))
+            _tick(page)
+            _until(page, lambda: held and lists)
+            held[0][0].fulfill(response=held[0][1])
+            page.wait_for_function("lastPreview.surrogate.found")
+            for route in lists:
+                route.continue_()
+            page.unroute("**/api/gradient/jobs")
+            page.wait_for_function("!polling && activePrepare.state === 'stale'")
+            page.wait_for_timeout(300)
+        elif order == "list_before_the_build":  # 替身那一份清單早一步讀的，下一輪才看到建好，預覽還沒回來
+            page.route("**/api/gradient/surrogates", lambda route: route.fulfill(response=building))
+            _poll(page)
+            page.unroute("**/api/gradient/surrogates")
+            _poll(page)
+        else:
+            _poll(page)
+        _until(page, lambda: len(held) == len(asked))
+        assert [json.loads(answer.text())["surrogate"]["found"] for _, answer in held] == ([False, True] if order == "asked_while_building" else [True])
+        if order != "answered_before_the_list":
+            for route, answer in held:
+                route.fulfill(response=answer)
+        page.unroute(f"**/schemes/{NAME}/plan")
+        page.wait_for_function("lastPreview.surrogate.found")
+        expect(page.locator("#start-message")).to_contain_text(TAKEN)
+        expect(page.locator("#start")).to_be_enabled()
+        assert _cards_listed(page) == [1] and len(launcher.launched) == 1
         _clean(page, watched.console_errors + watched.page_errors)

@@ -10,7 +10,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -27,9 +27,9 @@ from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
 
 
 @contextmanager
-def _serve(data_dir: Path, launcher: FakeLauncher, cards: int) -> Iterator[str]:
+def _serve(data_dir: Path, launcher: FakeLauncher, cards: int | Callable[[], int | None]) -> Iterator[str]:
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher,
-                                 runner=(sys.executable, "-c", "pass"), gpu_cards=lambda: cards))
+                                 runner=(sys.executable, "-c", "pass"), gpu_cards=cards if callable(cards) else lambda: cards))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

@@ -605,6 +605,7 @@ def _installed(page: Page, build_id: str) -> Record:
 
 BUILT = [*((when, case) for when in ("building", "handing_over")
            for case in ("both", "one_material", "flicker", "card_taken", "full", "gone", "gap", "uncounted", "design_changed", "families")),
+         ("building", "design_added"),  # 列的時候只有一種起點，建的時候改成兩種
          ("handing_over", "taken")]  # 建的時候整台有人用，別頁開不了：只能趁建好、還沒接著開
 
 
@@ -613,12 +614,12 @@ def test_a_finished_build_opens_what_was_listed_or_nothing(bare_page: Page, case
     """抓建替身的時候（或建好、正在排隊接著開的時候）卡或材料變了，建好自己開出畫面沒列過的。一樣就照開；
     不一樣就零份、替身留著、講原因，畫面列現在的，照著再按一次就開那幾份、不再建。"""
     data_dir, launcher, _, prepare, _ = bare_page
-    if case == "one_material":
+    if case in ("one_material", "design_added"):
         _allow(data_dir, _axis_scheme(), FAMILIES[0])
     seen = _line(prepare)
-    assert len(seen) == (1 if case == "one_material" else 2)
+    assert len(seen) == (1 if case in ("one_material", "design_added") else 2)
     build = cast(Record, _press(prepare, "ask", seen)["build"])
-    change = {"both": "same", "one_material": "same", "card_taken": "busy", "design_changed": "design"}.get(case, case)
+    change = {"both": "same", "one_material": "same", "card_taken": "busy", "design_changed": "design", "design_added": "design"}.get(case, case)
     if when == "building":
         _change(bare_page, change)
     else:
