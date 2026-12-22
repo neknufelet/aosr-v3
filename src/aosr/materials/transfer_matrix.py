@@ -5,6 +5,7 @@ commit b2e9a90f55fcc985b887a28a094a121fcd0c99b3，TMM.equivalent_fluid_model、
 porous_layer、air_layer、_compute_global_matrix、reflection_and_absorption_coefficient。
 第二步沿用 constant_z、membrane_layer、porous_facing_layer、perforated_panel_layer、
 slotted_panel_layer、viscothermal_circular 與 _bessel_ingard_circular_sheet_impedance。
+perforated_panel_layer 的 circular_tube（#2076）不是原套件的，照一手文獻新寫。
 
 時間慣例沿用原套件 e^{jωt}，前進波 e^{-jkx}、矩陣非對角項 +j sin(kt)。
 層按「入射面 → 背後負載」排列並從左到右連乘。面積 s0=1，剛性背牆 Zs=A/C，
@@ -494,6 +495,53 @@ def _bessel_ingard_circular_sheet_impedance(t: jax.Array, d: jax.Array, phi: jax
     return z_aperture + z_end + z_end_resistance
 
 
+# 孔口式的兩個常數先在 Python 算好再乘，批次（vmap）與逐組呼叫才逐位相同。
+_END_LENGTH_PER_DIAMETER = 4 / (3 * math.pi)  # 8r/(3π)＝d·4/(3π)
+_FOUR_OVER_PI = 4 / math.pi  # ξ＝2√(φ/π)＝√(4φ/π)
+
+
+@jax.jit
+def _compiled_tube_fraction(womersley_squared: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """圓管連分式的實數寫法：w＝β²＝r²ωρ/µ，回傳 p、q（都不小於零），u＝p−jq＝1/(6+jw/(8+jw/(10+…)))。
+
+    同 _compiled_circular_bessel_terms 的連分式與 256 截斷；s²＝−jw 恆為純虛數，所以每一層
+    1/(x+jy)（x＝2n+wq、y＝wp）能用 y/x 寫成實數運算：沒有相減，每個加法也只有一個乘積。
+    複數除法的 ac+bd 有兩個乘積，處理器的乘加合併指令併哪一個由編譯器選，向量段與零頭段會選得不同，
+    批次就跟逐組差一個末位（#2082 審查第 1 輪）；這個寫法沒得選，兩邊逐位相同。
+    （外面再包一層 jit 時，編譯器會跨運算合併，各種孔板都有末位差，考卷照 jit 那把尺比。）
+    """
+    def backward(index: int, state: tuple[jax.Array, jax.Array]) -> tuple[jax.Array, jax.Array]:
+        p, q = state
+        x, y = 2 * (256 - index) + womersley_squared * q, womersley_squared * p
+        ratio = y / x
+        scale = x + y * ratio
+        return 1 / scale, ratio / scale
+    zero = jnp.zeros_like(womersley_squared)
+    return cast(tuple[jax.Array, jax.Array], jax.lax.fori_loop(0, 254, backward, (zero, zero)))
+
+
+def _circular_tube_sheet_impedance(t: jax.Array, d: jax.Array, phi: jax.Array,
+                                   omega: jax.Array, air: PhysicsConstants) -> jax.Array:
+    """一般圓孔板 `circular_tube`（#2076，Florian 2026-12-22 核准）：圓管黏性精確解＋端部修正，除以開孔率。
+
+    管內 Crandall 1926 第 IV 章、Maa 1998 式 (2)：jωρt / [1 − 2J₁(s)/(sJ₀(s))]，s = r√(−jωρ/µ)，r = d/2。
+    代入連分式後實部是 2µt(4+wq)/r²、虛部是 ωρt(1+2p)（p、q、w 見 _compiled_tube_fraction），
+    低頻極限 8µt/r² 與 4/3·ωρt 直接看得到，不做 1−2q 相減。端部電阻 Maa 1998 式 (5) 前的兩端合計 √(2µρω)/2。
+    端部質量 Jaouen & Bécot 2011 p. 1401 式 (4)（Jaouen & Chevillotte arXiv 1804.09391 式 (14)–(15)）：
+    方格每端 ε = (8r/3π)(1 − 1.13ξ − 0.09ξ² + 0.27ξ³)，兩端合計 jωρ·2ε。ξ 由開孔率取等效方格 2√(φ/π)，
+    方格時正好是孔徑÷孔距（#853）；交錯、長方格與直接填開孔率是工程近似，原文只給方格與圓格。
+    """
+    radius_squared = (d / 2)**2
+    viscosity, density = air.air_viscosity_pa_s, air.air_density_kg_m3
+    womersley_squared = radius_squared * (density * omega / viscosity)
+    p, q = _compiled_tube_fraction(womersley_squared)
+    xi = jnp.sqrt(phi * _FOUR_OVER_PI)
+    end_length = d * _END_LENGTH_PER_DIAMETER * (1 - 1.13 * xi - 0.09 * xi**2 + 0.27 * xi**3)
+    resistance = 2 * viscosity * t * (4 + womersley_squared * q) / radius_squared + jnp.sqrt(2 * viscosity * density * omega) / 2
+    reactance = omega * density * (t * (1 + 2 * p) + 2 * end_length)
+    return cast(jax.Array, resistance / phi + 1j * (reactance / phi))
+
+
 def perforated_panel_layer(
     frequencies_hz: jax.Array, thickness_m: jax.Array, hole_diameter_m: jax.Array, *,
     air: PhysicsConstants, hole_spacing_m: jax.Array | None = None,
@@ -501,17 +549,24 @@ def perforated_panel_layer(
     end_correction: str | None = None, method: str = 'barrier',
     incidence_angles_deg: jax.Array | float | None = None,
 ) -> jax.Array:
-    """圓孔板四算法；厚度/孔徑/方形孔距 [m]，完整表面面密度 [kg/m²]。
+    """圓孔板五算法；厚度/孔徑/方形孔距 [m]，完整表面面密度 [kg/m²]。
 
-    barrier、barrier_mpp 為集中薄片，並聯質量按 (1−φ) 加權；bessel_ingard
-    為貝索短管薄片，並聯質量用完整表面。eq_fluid 是有限黏熱孔道，原碼
-    忽略板密度，故此支忽略面密度。末端修正只用於 barrier/eq_fluid；其他
-    兩支依原碼忽略該選項。所有 φ 為比例而非百分比，預設由方形孔距推導。
-    bessel_ingard/eq_fluid 的貝索比值精度只驗到 β≤1024，β=(d/2)√(ωρ/µ)。
+    前四支照原碼搬：barrier、barrier_mpp 為集中薄片，並聯質量按 (1−φ) 加權；
+    bessel_ingard 為貝索短管薄片，並聯質量用完整表面。eq_fluid 是有限黏熱孔道，
+    原碼忽略板密度，故此支忽略面密度。末端修正只用於 barrier/eq_fluid；
+    barrier_mpp、bessel_ingard 依原碼忽略該選項。barrier 的 jb 照原碼代 ξ=√φ（#853），
+    只留給上一代相容考卷，產品的一般圓孔板不走它。
+    circular_tube 是產品一般圓孔板（#2076）：圓管黏性精確解、Maa 端部電阻、
+    Jaouen–Bécot 方格孔口質量（見 _circular_tube_sheet_impedance），並聯質量同 barrier
+    按 (1−φ)；孔口修正寫死在式內，給 end_correction 就拒收。
+    所有 φ 為比例而非百分比，預設由方形孔距推導。
+    bessel_ingard/eq_fluid/circular_tube 的貝索比值精度只驗到 β≤1024，β=(d/2)√(ωρ/µ)。
     超出時仍固定算 256 項、不拒收，精度會變差；其他兩算法不使用該比值。
     """
-    if method not in ('barrier', 'barrier_mpp', 'bessel_ingard', 'eq_fluid'):
+    if method not in ('barrier', 'barrier_mpp', 'bessel_ingard', 'eq_fluid', 'circular_tube'):
         raise ValueError("unknown perforated-panel method")
+    if method == 'circular_tube' and end_correction is not None:
+        raise ValueError("circular_tube has a fixed square-lattice end correction")
     t, d = jnp.asarray(thickness_m), jnp.asarray(hole_diameter_m)
     phi = _circular_open_area(d, hole_spacing_m, open_area)
     omega = 2 * jnp.pi * jnp.asarray(frequencies_hz)
@@ -532,6 +587,8 @@ def perforated_panel_layer(
         resistance = 32 * viscosity / phi * t / d**2 * kr
         km = 1 + 1 / jnp.sqrt(1 + cis**2 / 2) + 0.85 * d / t
         z = resistance + 1j * omega * density * t / phi * km
+    elif method == 'circular_tube':
+        z = _circular_tube_sheet_impedance(t, d, phi, omega, air)
     else:
         z = _bessel_ingard_circular_sheet_impedance(t, d, phi, omega, air)
     solid_fraction = 1.0 if method == 'bessel_ingard' else 1 - phi

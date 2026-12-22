@@ -28,6 +28,7 @@ from aosr.materials.construction_models import SurfaceMaterial
 # 20 Hz～8 kHz 對數取樣，涵蓋空腔共振與多孔材外推區；角度用無規入射那一格（Paris，0～90 度不含 90）。
 FREQUENCIES = np.geomspace(20., 8000., 61)
 GRADIENT_FREQUENCIES = (80., 1000.)
+SHORT_AXES = tuple((start, start + 1., start + 2.) for start in (59., 100., 200., 500., 1000.))
 OBLIQUE_DEG = 60.
 STEP = 1e-5  # 中央差分相對步長，同 _transfer_matrix_probe.gradients。
 # 單參數擾動倍數：夠小讓預設仍過既有入口的格式與範圍檢查（縫寬小於縫距、孔徑分界、Komatsu 流阻範圍），
@@ -103,8 +104,29 @@ def gradients(templates: dict[str, ConstructionTemplate], air: PhysicsConstants)
     return rows
 
 
+def _short_axis(template: ConstructionTemplate, base: Parameters, air: PhysicsConstants) -> dict[str, object]:
+    """四組參數、每段三個頻點（SHORT_AXES）的 vmap 對逐組直接呼叫：四組相同與四組不同各一輪。
+
+    三個頻點逐組算時塞不滿一個向量暫存器，四組一起算就塞滿，兩邊走不同的機器碼；61 點的長軸看不到（#2082 審查第 1 輪）。
+    """
+    batched, pointwise = [], []
+    for scales in ((1., 1., 1., 1.), (1., 1.01, 1.03, 1.07)):
+        points = [{key: value * scale for key, value in base.items()} for scale in scales]
+        batch = {key: jnp.stack([point[key] for point in points]) for key in base}
+        for axis in SHORT_AXES:
+            def evaluate(parameters: Parameters, frequencies: jax.Array = jnp.asarray(axis)) -> jax.Array:
+                return surface_impedance_from_parameters(template, parameters, frequencies, air=air)
+            batched.append(jax.vmap(evaluate)(batch))
+            pointwise.append(jnp.stack([evaluate(point) for point in points]))
+    base_axis = jnp.asarray(SHORT_AXES[0])
+    def direct(parameters: Parameters) -> jax.Array:
+        return surface_impedance_from_parameters(template, parameters, base_axis, air=air)
+    return {"jit": _bits(jax.jit(direct)(base)), "direct": _bits(direct(base)),
+            "vmap": _bits(jnp.stack(batched)), "pointwise": _bits(jnp.stack(pointwise))}
+
+
 def transforms(templates: dict[str, ConstructionTemplate], air: PhysicsConstants) -> dict[str, object]:
-    """jit 對直接呼叫；vmap 兩組參數（基準、基準乘 1.07）對逐組直接呼叫。"""
+    """jit 對直接呼叫；vmap 兩組參數（基準、基準乘 1.07）對逐組直接呼叫；另加短頻率軸 _short_axis。"""
     frequencies, angles = jnp.asarray(FREQUENCIES), jnp.asarray([0., 45., 80.])
     rows: dict[str, object] = {}
     for name, template in templates.items():
@@ -118,6 +140,7 @@ def transforms(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
             row[label] = {"jit": _bits(jax.jit(evaluate)(base)), "direct": _bits(evaluate(base)),
                           "vmap": _bits(jax.vmap(evaluate)(batch)),
                           "pointwise": _bits(jnp.stack([evaluate(point) for point in points]))}
+        row["short"] = _short_axis(template, base, air)
         rows[name] = row
     return rows
 
@@ -271,13 +294,58 @@ def table_hits(templates: dict[str, ConstructionTemplate], air: PhysicsConstants
     return rows
 
 
+def tube(air: PhysicsConstants, cases: dict[str, object]) -> dict[str, object]:
+    """#2076 一般圓孔板圓管黏性解：產品入口的阻抗與可微入口的梯度，父考卷拿獨立公式比。
+
+    構造與頻率由父考卷從 _perforated_tube_cases 寫成檔交來（子行程不 import 考卷套件）。
+    梯度是板＋空腔剛背那筆的 Re Z／ρc、Im Z／ρc 對板厚、孔徑、孔距，乘參數值成無量綱 p·dZ/dp。
+    """
+    ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))
+    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+    documents = cast(dict[str, dict[str, object]], cases["documents"])
+    frequencies = jnp.asarray(cast(list[float], cases["frequencies"]))
+
+    def normal(document: dict[str, object], axis: jax.Array) -> dict[str, object]:
+        return _bits(construction.surface_impedance(adapter.validate_python(document), axis, air=air, ranges=ranges)[0])
+
+    rows: dict[str, object] = {
+        "cavity": normal(documents["cavity"], frequencies),
+        "full_100": normal(documents["full"], jnp.asarray([100.])),
+        **{"wide_" + name: normal(documents["wide_" + name], frequencies) for name in cast(list[str], cases["wide"])},
+    }
+    names = tuple(f"layer1.{field}" for field in cast(list[str], cases["fields"]))
+    template = build_template(adapter.validate_python(documents["cavity"]), frequencies, air=air, ranges=ranges,
+                              variables=names)
+    base = template.baseline_parameters()
+    gradients: list[dict[str, object]] = []
+    for frequency in cast(list[float], cases["gradient_frequencies"]):
+        for part, take in (("real", jnp.real), ("imag", jnp.imag)):
+            def loss(parameters: Parameters, frequency: float = frequency,
+                     take: Callable[[jax.Array], jax.Array] = take) -> jax.Array:
+                z = surface_impedance_from_parameters(template, parameters, jnp.asarray([frequency]), air=air)
+                return jnp.sum(take(z)) / air.rho_c
+            automatic = jax.jit(jax.grad(loss))(base)
+            for name in names:
+                gradients.append({"frequency": frequency, "part": part, "field": name.split(".", 1)[1],
+                                  "value": float(base[name]), "automatic_scaled": float(automatic[name] * base[name])})
+    rows["gradients"] = gradients
+    one = jnp.asarray(.01)
+    rows["rejects_end_correction"] = _error(lambda: tmm.perforated_panel_layer(
+        frequencies, one, one, air=air, open_area=jnp.asarray(.1), method="circular_tube", end_correction="jb"))
+    return rows
+
+
 def main() -> None:
     mode, output, extra = sys.argv[1:]
     air = load_physics_constants(config_path("physics_constants.toml"))
-    templates = _templates(air, json.loads(Path(extra).read_text()))
-    actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,
-               "rejections": rejections, "perturb": perturb, "table_hits": table_hits}
-    result = {"dtype": str(jnp.asarray(0.).dtype), "rows": actions[mode](templates, air)}
+    if mode == "tube":
+        rows: object = tube(air, json.loads(Path(extra).read_text()))
+    else:
+        templates = _templates(air, json.loads(Path(extra).read_text()))
+        actions = {"identity": identity, "gradients": gradients, "transforms": transforms, "single": single,
+                   "rejections": rejections, "perturb": perturb, "table_hits": table_hits}
+        rows = actions[mode](templates, air)
+    result = {"dtype": str(jnp.asarray(0.).dtype), "rows": rows}
     Path(output).write_text(json.dumps(result, allow_nan=False))
 
 
