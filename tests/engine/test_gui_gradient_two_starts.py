@@ -72,8 +72,8 @@ def _cards_used(launcher: FakeLauncher) -> list[int]:
 
 
 def _saved(data_dir: Path) -> dict[str, GradientJob]:
-    return {path.parent.name: GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
-            for path in (data_dir / "gradient").glob("*/job.json")}
+    return {folder.name: GradientJob.model_validate_json((folder / "job.json").read_text(encoding="utf-8"))
+            for folder in (data_dir / "gradient").iterdir() if (folder / "job.json").is_file()}
 
 
 def _folders(data_dir: Path) -> int:

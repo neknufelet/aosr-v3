@@ -24,6 +24,7 @@ from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneDesign, write_design
 from aosr.reporting.scheme import Scheme
+from governance.exit_codes import note
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_outcomes import digest, only_folder
 from tests.engine._six_search_cli_case import model as model, operators as operators
@@ -69,7 +70,7 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
     assert len(commands) == 2
     presets = [command[command.index("--presets") + 1].split(",") for command in commands]
     ties = [command[index + 1] for command in commands for index, word in enumerate(command) if word == "--tie"]
-    print(f"第 1 份 {presets[0]}\n第 2 份 {presets[1]}\n成對 {ties}")
+    note(f"第 1 份 {presets[0]}\n第 2 份 {presets[1]}\n成對 {ties}")
     ceiling = json.loads(jobs._jobs()[0].plan.model_dump_json())["surfaces"].index("ceiling")
     assert presets[0][ceiling] != "none" and presets[1][ceiling] == "none" and ties
     before = digest(slot)
@@ -80,7 +81,7 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
         assert process.returncode == 0, stderr
     folders = [only_folder(Path(command[command.index("--root") + 1])) for command in commands]
     projects = [cast(dict[str, object], json.loads((folder / "project.json").read_text(encoding="utf-8"))) for folder in folders]
-    print("搜尋身分", [folder.name for folder in folders], "替身摘要", [project["surrogate_manifest_sha256"] for project in projects])
+    note(f"搜尋身分 {[folder.name for folder in folders]}；替身摘要 {[project['surrogate_manifest_sha256'] for project in projects]}")
     assert folders[0].name != folders[1].name
     assert projects[0]["surrogate_manifest_sha256"] == projects[1]["surrogate_manifest_sha256"] and digest(slot) == before
     assert all((folder / "result.json").is_file() for folder in folders)
