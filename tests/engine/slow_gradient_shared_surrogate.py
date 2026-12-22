@@ -5,7 +5,8 @@
 起點不同的搜尋，核：
 1. 兩份都跑完（離開碼 0），各寫在自己的資料夾；
 2. 替身格子裡每一個檔逐位不變（搜尋只讀替身）；
-3. 每一份的資料夾名、主帳、換樣板帳與結果檔（只扣掉秒數與含秒數的雜湊）跟「自己單獨跑一次」逐位相同；
+3. 每一份的資料夾名、主帳、換樣板帳與結果檔（只扣掉秒數與含秒數的雜湊）跟「自己單獨跑一次」決定相同、
+   數值相等（``_gradient_outcomes`` 的比法）；
 4. 拿這一次真的跑出來的帳造錯（缺檔、改停止原因、改數值、數值變空），比較器每一種都抓得到。
 
 共讀替身是 #2080 之前就有的能力：這一支在改動前的主線上也綠，是控制組，不是這一票的先紅後綠。
@@ -45,18 +46,21 @@ def _forge(source: Path, target: Path, name: str, change: Record) -> Path:
 
 
 def _assert_forgeries_are_caught(directory: Path, source: Path) -> None:
-    """不管對照組有沒有逐位相同，錯帳都要紅（數值改掉那一種只在對照組逐位相同時才認得出來）。"""
+    """不管對照組的數值有沒有相等，錯帳都要紅（數值改掉那一種只在對照組相等時才認得出來）。"""
     real = outcome(source)
     noisy = cast(Record, {**real, "result": {**cast(Record, real["result"]), "value": 1.0}})
     for index, (name, change) in enumerate(((TEMPLATES, {"stop_reason": "換樣板輪數到上限（假的）"}), (TEMPLATES, {"value": None}),
-                                            (TEMPLATES, {"candidate": "x0->none"}), (RESULT, {"value": None}),
+                                            (TEMPLATES, {"candidate": "x0->none"}),
                                             (RESULT, {"stop_reason": "假的"}))):
         forged = outcome(_forge(source, directory / f"forged-{index}", name, cast(Record, change)))
         for control in ((real, real), (real, noisy)):
             with pytest.raises(AssertionError):
                 assert_same(forged, real, control, name)
+    for index, change in enumerate(({"value": None}, {"template_rounds": True})):  # 每一份都這樣錯，互相比也看不出來
+        with pytest.raises(AssertionError, match="正式讀檔"):
+            outcome(_forge(source, directory / f"unreadable-{index}", RESULT, cast(Record, change)))
     changed = outcome(_forge(source, directory / "forged-number", TEMPLATES, {"value": 123.0}))
-    with pytest.raises(AssertionError, match="逐位相同"):
+    with pytest.raises(AssertionError, match="數值相等"):
         assert_same(changed, real, (real, real), "數值")
     for name in (LEDGER, TEMPLATES, RESULT):
         shutil.copytree(source, directory / f"without-{name}")
@@ -79,11 +83,12 @@ def test_two_searches_share_one_surrogate_side_by_side(request: pytest.FixtureRe
         assert code == 0, f"{name}：{stderr}"
     assert digest(slot) == before
     for name, presets in STARTS.items():
-        alone = _run(tmp_path, _start_args(tmp_path, tmp_path / f"alone-{name}", presets=presets, settings=SETTINGS))
-        assert alone["code"] == 0, alone["stderr"]
+        done = _run(tmp_path, _start_args(tmp_path, tmp_path / f"alone-{name}", presets=presets, settings=SETTINGS))
+        assert done["code"] == 0, done["stderr"]
     together = {name: checked_outcome(tmp_path / f"together-{name}") for name in STARTS}
     assert together["two_rigid"]["folder"] != together["all_lined"]["folder"]
     for name in STARTS:
-        assert together[name] == checked_outcome(tmp_path / f"alone-{name}"), name
+        alone = checked_outcome(tmp_path / f"alone-{name}")
+        assert_same(together[name], alone, (alone, alone), f"{name} 同時跑對單獨跑")
     assert digest(slot) == before
     _assert_forgeries_are_caught(tmp_path, tmp_path / "together-two_rigid")

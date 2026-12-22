@@ -557,10 +557,11 @@ class GradientPrepare:
             except _AutoStartAborted:
                 return
             except CardRefused as error:  # 建替身的這段時間卡不見了（#2080）：講卡，不講「方案改過」
-                self._commit_after_launch(record.build_id, record.model_copy(update={
+                base = claimed_box[0] if claimed_box else record
+                self._commit_after_launch(record.build_id, base.model_copy(update={
                     "state": "failed", "build_state": "installed",
                     "message": f"準備好了，但沒有自動開跑：{error}", "log_tail": log_tail,
-                }), claimed=False)
+                }), claimed=bool(claimed_box))
                 return
             except ActionRefused:
                 base = claimed_box[0] if claimed_box else record

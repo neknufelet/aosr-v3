@@ -4,8 +4,8 @@
 換樣板段開一輪見 ``_gradient_template_case``）。主帳、換樣板帳、結果檔三個都比（``_gradient_outcomes``）：
 1. 決定：資料夾名（卡號不進搜尋身分）與每一個不是浮點數的格子（階段、步數、選了哪個樣板、接不接受、停在哪）逐格相同；
    數值變成空值或不見也算決定不同。
-2. 數值：對照組「同一個輸入、同一種指定法，連跑兩次」逐位相同時，被比的也要逐位相同；對照組自己就差末位（顯卡每跑
-   不保證逐位），就只比決定，數值差多少印出來，不設容差。
+2. 數值：對照組「同一個輸入、同一種指定法，連跑兩次」每一格數值都相等時，被比的也要都相等；對照組自己就差末位（顯卡
+   每跑不保證相同），就只比決定，數值差多少印出來，不設容差。
 
 - ``test_card_zero_matches_no_card``：一張卡就能跑。指定 0 號卡跟不指定比（遮罩不改算法）。
 - ``test_either_card_gives_the_same_ledger``：**待裝卡實測**，``nvidia-smi -L`` 列得出 0、1 號才跑，不然跳過。
@@ -32,8 +32,9 @@ from tests.engine._six_search_cli_case import model as model, operators as opera
 from tests.engine.test_material_gradient_cli import WAIT_S, _env, _start_args, _surrogates
 
 CARDS = gpu_cards.card_numbers() or ()
-# 用這一組起點：處理器上量過，換樣板快評第一名領先第二名 0.18、改善 0.63（門檻 0.05），顯卡末位差翻不了決定；
-# 另一組（two_rigid）前兩名只差 0.0005，不適合拿來比顯卡。
+# 用這一組起點，顯卡末位差才翻不了決定。處理器上量過換樣板快評第一名領先第二名多少：這一支現在的兩面版（天花、y0，
+# 見 ``ALLOWED``）0.80；六面全試那一版是 0.18；兩版換上去都改善 0.63（門檻 0.05）。另一組（two_rigid，六面版）前兩名只差
+# 0.0005，不適合拿來比顯卡。
 START = "all_lined"
 # 顯卡每編一種配置約一分多鐘，六面全試一份就超過 ``WAIT_S``：只准天花和 y0 換掉，其餘四面維持原來的家族。
 ALLOWED = tuple(f"--allowed={face}=glass_wool_48k" + (",none" if face in ("ceiling", "y0") else "")

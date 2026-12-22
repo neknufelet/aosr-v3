@@ -14,8 +14,10 @@ from typing import Final, TypedDict
 
 from aosr import runtime
 
-# ``nvidia-smi -L`` 一張卡一行：``GPU 0: NVIDIA … (UUID: …)``。
-_CARD_LINE: Final = re.compile(r"GPU ([0-9]+): ")
+# ``nvidia-smi -L`` 一張卡一行：``GPU 0: NVIDIA … (UUID: …)``；編號最多九位數，更長的不是卡號。
+_CARD_LINE: Final = re.compile(r"GPU ([0-9]{1,9}): \S.*\(UUID: \S+\)\s*")
+# 同一張卡切成幾份（MIG）時底下縮排的細項：``  MIG 1g.5gb     Device  0: (UUID: MIG-…)``。
+_MIG_LINE: Final = re.compile(r"\s+MIG\s+\S+\s+Device\s+[0-9]+:\s+\(UUID: MIG-\S+\)\s*")
 # 問 nvidia-smi 最多等幾秒；逾時當問不到（不猜有幾張）。
 CARD_QUERY_TIMEOUT_S: Final = 10
 INDEX_HELP: Final = ("只用第幾張顯卡（nvidia-smi -L 的編號，0 起算）；兩張卡可以各跑一份搜尋。卡號不進搜尋身分，"
@@ -32,18 +34,20 @@ def card_argument(index: int | None) -> CardArgument:
 
 
 def card_numbers() -> tuple[int, ...] | None:
-    """``nvidia-smi -L`` 現在列出哪幾號卡（中間可以缺號，不拿行數當編號）；沒裝、離開碼非零、逾時、一張都沒列、
-    有一行認不得或編號重複都回 None（數不出來，不猜）。每叫一次就問一次。縮排的行是同一張卡的細項，不看。"""
+    """``nvidia-smi -L`` 現在列出哪幾號卡（中間可以缺號，不拿行數當編號）；沒裝、離開碼非零、逾時、輸出解不開、
+    一張都沒列、有一行認不得或編號重複都回 None（數不出來，不猜）。每叫一次就問一次。縮排的行只認 MIG 細項。"""
     command = shutil.which("nvidia-smi")
     if command is None:
         return None
     try:
-        done = subprocess.run([command, "-L"], capture_output=True, text=True, timeout=CARD_QUERY_TIMEOUT_S, check=False)
-    except (OSError, subprocess.TimeoutExpired):
+        done = subprocess.run([command, "-L"], capture_output=True, text=True, encoding="utf-8",
+                              timeout=CARD_QUERY_TIMEOUT_S, check=False)
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
         return None
-    found = [_CARD_LINE.match(line) for line in done.stdout.splitlines() if line.strip() and not line[0].isspace()]
+    found = [_CARD_LINE.fullmatch(line) for line in done.stdout.splitlines()
+             if line.strip() and _MIG_LINE.fullmatch(line) is None]
     numbers = tuple(sorted(int(card.group(1)) for card in found if card is not None))
     return numbers if numbers and len(set(numbers)) == len(found) else None
 
