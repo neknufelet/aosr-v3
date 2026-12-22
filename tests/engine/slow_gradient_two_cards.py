@@ -27,8 +27,7 @@ import pytest
 
 from aosr.gradient import gpu_cards
 from aosr.gradient import material_gradient_ledger as ledger
-from aosr.gradient.gpu_cards import select_gpu
-from aosr.runtime import configure_gpu_probe
+from aosr.runtime import configure_gpu_probe, select_gpu
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import WAIT_S, _env, _inputs, _start_args, _surrogates
 from tests.engine.test_material_gradient_loop import _without_seconds

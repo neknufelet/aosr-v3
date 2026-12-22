@@ -1,16 +1,14 @@
 """這台有幾張顯卡、指定的那一張用不用得了（#2080：兩張卡各跑一份第三階段搜尋）。
 
 只叫 ``nvidia-smi -L``（一張一行，編號照插槽順序），不載入 JAX：網頁行程也用這一支，網頁不准載入 JAX。
-指定卡時行程用 :func:`select_gpu` 遮成只看得見那一張，編號跟這裡數的一樣。
+指定卡時行程用 :func:`aosr.runtime.select_gpu` 遮成只看得見那一張，編號跟這裡數的一樣。
 """
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
-from collections.abc import MutableMapping
 from typing import Final, TypedDict
 
 from aosr import runtime
@@ -19,27 +17,6 @@ from aosr import runtime
 CARD_QUERY_TIMEOUT_S: Final = 10
 INDEX_HELP: Final = ("只用第幾張顯卡（nvidia-smi -L 的編號，0 起算）；兩張卡可以各跑一份搜尋。卡號不進搜尋身分，"
                      "接續要再給一次；不給照舊看得見每一張卡")
-
-# CUDA 預設把最快的卡排第一，跟 nvidia-smi 的編號（照插槽順序）不一定相同；指定第幾張卡時改成照插槽順序。
-# 這兩格不放 runtime.py：那支在物理身分的程式範圍裡，動它會讓舊搜尋與快取的身分全變。
-CUDA_ORDER_VAR: Final = "CUDA_DEVICE_ORDER"
-CUDA_PCI_ORDER: Final = "PCI_BUS_ID"
-
-
-def select_gpu(index: int | None, *, env: MutableMapping[str, str] | None = None) -> dict[str, str]:
-    """只讓行程看得見第 ``index`` 張顯卡（編號跟 ``nvidia-smi -L`` 一樣），回這一次寫了哪幾格。
-
-    看得見的那一張在行程裡就是第一張，JAX、顯卡分解器與自動分批讀的都是它。``index`` 是 None 就一格都不寫、回空的：
-    跟沒有這一支之前一樣（看得見每一張卡）。``env`` 不交就寫這個行程自己的環境，要在載入 CUDA 之前寫才算數。
-    """
-    if index is None:
-        return {}
-    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-        raise ValueError(f"顯卡編號要是 0 以上的整數，收到 {index!r}")
-    target = os.environ if env is None else env
-    written = {CUDA_ORDER_VAR: CUDA_PCI_ORDER, runtime.CUDA_DEVICES_VAR: str(index)}
-    target.update(written)
-    return written
 
 
 class CardArgument(TypedDict, total=False):
@@ -92,5 +69,5 @@ def select_for(args: argparse.Namespace) -> None:
     problem = card_problem(index, card_count())
     if problem is not None:
         raise ValueError(problem)
-    select_gpu(index)
+    runtime.select_gpu(index)
     sys.stderr.write(f"只用第 {index} 號顯卡（{runtime.CUDA_DEVICES_VAR}={index}，照插槽順序）\n")

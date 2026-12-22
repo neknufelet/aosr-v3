@@ -35,7 +35,7 @@
 秒數，過了才 SIGKILL；它是收行程的耐心，不是精度門檻。
 
 ``--gpu-index N``（#2080，``start`` 限 ``--device gpu``、``resume`` 限顯卡搜尋）：父行程與搜尋工人行程都只看得見第 N 張卡
-（編號跟 ``nvidia-smi -L`` 一樣，:func:`aosr.gradient.gpu_cards.select_gpu`），兩張卡可以各跑一份。卡號不進搜尋身分（資料夾名、
+（編號跟 ``nvidia-smi -L`` 一樣，:func:`aosr.runtime.select_gpu`），兩張卡可以各跑一份。卡號不進搜尋身分（資料夾名、
 ``project.json``），所以接續要再給一次；不給就跟以前一樣看得見每一張卡。
 
 資料夾根由 ``--root`` 給，不放進網頁讀的 ``searches/``：網頁會把 32 位十六進位資料夾當擺位搜尋去讀，
@@ -303,7 +303,7 @@ def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, workers: int = 1, 
 
     ``gpu_index`` 給了就只讓子行程看得見那一張卡（#2080）；環境只繼承固定幾格，遮罩要在這裡明寫。"""
     env = runtime.child_process_env(threads=1, jax_cache_dir=runtime.inherited_jax_cache_dir())
-    gpu_cards.select_gpu(gpu_index, env=env)
+    runtime.select_gpu(gpu_index, env=env)
     if mode == "endpoint":
         from aosr.config.compute_devices import checked_reflections
 
@@ -417,8 +417,7 @@ def _start(args: argparse.Namespace) -> int:
         materials_path=None if snapshot is None else str(root / identity / SNAPSHOT_FILE),
         allowed_targets=allowed, fixed_candidate_checks=checks, ties=ties, ranges=ranges)
     root.mkdir(parents=True, exist_ok=True)
-    card = gpu_cards.card_argument(getattr(args, "gpu_index", None))  # 自己組參數的呼叫者沒有這一格＝沒指定
-    return _create_and_run(root, project, **card) if snapshot is None else _create_and_run(root, project, snapshot, **card)
+    return _create_and_run(root, project, *(() if snapshot is None else (snapshot,)), **gpu_cards.card_argument(getattr(args, "gpu_index", None)))  # 沒這一格＝沒指定
 
 
 def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tuple[PresetMaterial, ...],

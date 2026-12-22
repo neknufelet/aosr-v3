@@ -40,6 +40,9 @@ XLA_FLAGS_VAR = "XLA_FLAGS"
 XLA_PREALLOCATE_VAR = "XLA_PYTHON_CLIENT_PREALLOCATE"
 # CUDA 讀這一格決定看得到哪幾張卡；空字串或 -1 等於把卡全藏起來（nvidia-smi 不吃這一格，照樣列得出卡）。
 CUDA_DEVICES_VAR = "CUDA_VISIBLE_DEVICES"
+# CUDA 預設把最快的卡排第一，跟 nvidia-smi 的編號（照插槽順序）不一定相同；指定第幾張卡時改成照插槽順序（#2080）。
+CUDA_ORDER_VAR = "CUDA_DEVICE_ORDER"
+CUDA_PCI_ORDER = "PCI_BUS_ID"
 
 # 環境變數只吃字串，布林要寫成這兩個字。
 TRUE_TEXT = "true"
@@ -237,6 +240,22 @@ def configure_gpu_probe(env: MutableMapping[str, str]) -> dict[str, str]:
     written = configure_jax(platforms="cuda,cpu", enable_x64=True, env=env)
     env[XLA_PREALLOCATE_VAR] = FALSE_TEXT
     return {**written, XLA_PREALLOCATE_VAR: FALSE_TEXT}
+
+
+def select_gpu(index: int | None, *, env: MutableMapping[str, str] | None = None) -> dict[str, str]:
+    """只讓行程看得見第 ``index`` 張顯卡（編號跟 ``nvidia-smi -L`` 一樣），回這一次寫了哪幾格（#2080）。
+
+    看得見的那一張在行程裡就是第一張，JAX、顯卡分解器與自動分批讀的都是它。``index`` 是 None 就一格都不寫、回空的：
+    跟沒有這一支之前一樣（看得見每一張卡）。``env`` 不交就寫這個行程自己的環境，要在載入 CUDA 之前寫才算數。
+    """
+    if index is None:
+        return {}
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        raise ValueError(f"顯卡編號要是 0 以上的整數，收到 {index!r}")
+    target = os.environ if env is None else env
+    written = {CUDA_ORDER_VAR: CUDA_PCI_ORDER, CUDA_DEVICES_VAR: str(index)}
+    target.update(written)
+    return written
 
 
 def cuda_devices_hidden(*, env: Mapping[str, str] | None = None) -> bool:

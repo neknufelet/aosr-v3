@@ -300,4 +300,5 @@ PYTHON_MINOR = (3, 12)
 # #2067 物理變更（身分換、數字逐位不變）：transfer_matrix 具體值改於 ensure_compile_time_eval 內依實際 JAX 型別驗證，
 # 移除已預驗路徑上的 debug.callback 以寫入並命中 JAX 持久化磁碟快取；_gpu_memory_2024_probe.py 16,209 bytes 輸出 0 ULP 逐位不變。
 # 閉包與資料清單不變，依正式 physics_identity_parts 重錄（舊存結果需重算／重驗）。
-CODE_DIGEST = "688b2d0484e066426eb22ea0b76be760bde9aad1dab6797dd194b5d3a0f6f867"
+# #2080 物理變更（數字逐位不變）：runtime 加 select_gpu（指定第幾張顯卡，只寫環境、不碰計算）；閉包與資料清單不變，依正式 physics_identity_parts 重錄。
+CODE_DIGEST = "e7dcaba979dd7e6474b620cc3e290303af987249c65e24500172e829bd420c92"
