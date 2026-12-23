@@ -951,7 +951,8 @@ function footSeen() {
   return readySeen(prep);
 }
 function jobSeen(id) {
-  const lost = id === selectedJob ? shownJob?.failed : jobLost(id);  // 沒選著的那一次讀不到：清單上的舊樣子也不拿來給人按
+  // 跟並排的卡片看同一個記錄，不等細節回來（#2125）；沒選著的那一次讀不到，清單上的舊樣子也不拿來給人按。
+  const lost = jobLost(id) || (id === selectedJob && shownJob?.failed);
   const job = lost ? null : viewOf(id), facts = jobFacts.get(id);
   if (!job) return {...window.finishSteps.judge({listing: lost ? "failed" : "wait"}), where: "job", job: id};
   const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad;
@@ -1317,12 +1318,12 @@ function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
 }
 
 function jobLost(id) { return lastReads.get(id)?.lost === true; }
-// 比較晚送出的那一趟說了算；變了就把並排那一塊的鈕收掉或放回來。
+// 比較晚送出的那一趟說了算；變了就把並排那一塊與頁底的鈕一起收掉或放回來。
 function noteRead(id, at, ok) {
   if (lastReads.get(id)?.at > at) return;
   const before = jobLost(id);
   lastReads.set(id, {at, lost: !ok});
-  if (before === ok) { showPair(); if (id !== selectedJob) paintFoot(); }
+  if (before === ok) { showPair(); paintFoot(); }
 }
 // 沒讀到、現在又沒選著的那幾次：輪詢時各自重讀，不然它的鈕回不來；不等它，卡住了也不拖住正在看的那一次。
 const rereading = new Set();
@@ -1342,12 +1343,14 @@ async function refreshJob() {
   const job = selectedJob, at = ++readSeq;
   const viewRequest = api(`/api/gradient/jobs/${job}`);
   const detailRequest = api(`/api/gradient/runs/${job}/detail`);
+  // 換看別份了，或同一份比較晚送出的那一趟已經先回來：這一趟晚到的不寫上畫面（#2125）。
+  const late = () => job !== selectedJob || lastReads.get(job).at > at;
   const view = await viewRequest;
   noteRead(job, at, view.ok);
-  if (job !== selectedJob) return;
+  if (late()) return;
   if (view.ok) rememberJobOwner(view.body.scheme_id);
   const detail = await detailRequest;
-  if (job !== selectedJob) return;
+  if (late()) return;
   byId("job-block").hidden = false;
   if (!view.ok) {
     clearJobView();

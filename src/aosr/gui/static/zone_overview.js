@@ -9,6 +9,7 @@ let overviewOpen = false;
 let only = null;                // 圖例點了哪一類就只看那一類（#2099）：search／fixed／still／opening／unknown，其他區調暗；null＝全部
 let faceOpen = null;            // 03「點了一面之後」（設計稿 IA03b）：正在看哪一面的正視圖；null＝3D 或展開圖
 let lastFace = null;            // 上次看的是哪一面：按「單面」回到那一面
+let returning = null;           // 從最佳化材料頁回來、等著打開的那一面（#2116）：斜牆的面名跟著限制判決才回來，先拿著等
 let cutting = null;
 let cutGeneration = 0;
 let overviewReturnY = 0;        // 打開這一頁之前輸入頁捲到哪裡（回來時捲回去）
@@ -816,6 +817,7 @@ function holdDraft() {
 }
 // 換成選這幾區，面板照新選的那幾區重新起頭。
 async function pick(next, toggled = null) {
+  returning = null;
   if (holdDraft()) return;
   if (symmetryIsOn() && !zoneLimitsFresh()) {  // 標了舊的、新的還沒送出去也等（agy N6）
     const generation = zoneDesignGeneration, beforeCut = cutGeneration, cleared = selectionCleared;
@@ -3781,7 +3783,7 @@ function pendingNote(show) {
 }
 function closeOverview() {
   pendingNote(hasPendingDraft());
-  faceOpen = null;
+  faceOpen = returning = null;
   if (cutting) restoreElevation();
   overviewOpen = false;
   renderZoneOverview();
@@ -3919,7 +3921,7 @@ function overviewParts() {
   const {wallSize} = window.elevationGeometry;
   if (!scheme || !inputDefaults || Object.keys(wallNames).some(wall => !wallSize(wall))) return needParts(head, back);
   // 換了方案（打開別份、從範本開新的）：上一份選的區、面板上點的都不算數。
-  if (seenGeneration !== zoneDesignGeneration) { seenGeneration = zoneDesignGeneration; previousZone = null; selected = []; draft = null; draftTouched = false; holding = false; keptRule = null; keptRuleZone = null; unsaved = symmetryEditGeneration === zoneDesignGeneration; keptSaid = ""; faceOpen = null; lastFace = null; only = null; }
+  if (seenGeneration !== zoneDesignGeneration) { seenGeneration = zoneDesignGeneration; previousZone = null; selected = []; draft = null; draftTouched = false; holding = false; keptRule = null; keptRuleZone = null; unsaved = symmetryEditGeneration === zoneDesignGeneration; keptSaid = ""; faceOpen = null; lastFace = null; only = null; returning = takeLeftFace(); }
   const roles = overviewRoles();
   const room = {Lx: wallSize("floor")[0], Ly: wallSize("floor")[1], Lz: wallSize("x0")[1]};
   const depth = roles.front[0] === "x" ? room.Lx : room.Ly, across = roles.front[0] === "x" ? room.Ly : room.Lx;
@@ -3951,6 +3953,8 @@ function overviewParts() {
   if (!pairing.missed.length) symmetryDetail = false;
   // 三種看法（#2099）：可以轉的 3D 房間（#1342 定稿，zone_3d.js）、展開圖、單面。前兩種選哪一種記在這台瀏覽器。
   if (faceOpen && !faces[faceOpen]) faceOpen = null;
+  if (returning && Object.hasOwn(faces, returning)) { lastFace = faceOpen = returning; returning = null; }
+  else if (zoneFacesReady()) returning = null;  // 面名都回來了還是沒有那一面：照預設的看法
   if (!tallyMissing() && ![...byId.values()].some(item => item.shown === only)) only = null;  // 那一類一區都不剩：回到全部
   const now = faceOpen ? "face" : window.zone3d && !window.zone3d.flatChosen() ? "3d" : "flat";
   const canvas = el("div", "zv-mapwrap");
@@ -4112,6 +4116,7 @@ function tabRow(roles, back) {
 }
 // 「全部」「展開圖」：關掉正視（選的那幾區放掉，同原本「← 回 3D」），換 3D 或攤平那一張。
 function showWhole(flat) {
+  returning = null;
   window.zone3d?.chooseFlat(flat);
   if (faceOpen) closeFace(); else renderZoneOverview();
 }
@@ -4121,6 +4126,7 @@ function showWhole(flat) {
 // 小框有沒套用的改動時（#2103）：去選著的那幾區自己那一面、回整間房只換看法，草稿留著；去別面、點別區就停下來講一句。
 function openFace(wall, id = null) {
   if (!wall) return;
+  returning = null;
   if (hasPendingDraft()) {
     const same = id ? selected.includes(id) : faceOpen === wall || selected.some(zone => zone.startsWith(`${wall}/`));
     if (!same) { holdDraft(); return; }
@@ -4132,6 +4138,21 @@ function openFace(wall, id = null) {
   if (id) toggleSelected(id); else renderZoneOverview();
 }
 function closeFace() { faceOpen = null; if (selected.length && !hasPendingDraft()) select([]); else { selectionCleared++; renderZoneOverview(); } }
+// 「前往最佳化材料」跳走那一刻（zone_modes.js 的 leaveForSearch）記下單面正在看哪一面，回到同一間的 03 打開它，用過就丟（#2116）。
+// 只在這個分頁、只記這一趟（沒開單面、或 name 是 null 就清掉）；3D 還是展開圖另外記在這台瀏覽器（zone_3d.js）。
+const LEFT_FACE = "aosr.zoneLeftFace";
+window.zoneLeaveFace = name => {
+  try {
+    if (name && overviewOpen && faceOpen) sessionStorage.setItem(LEFT_FACE, JSON.stringify({scheme: name, wall: faceOpen}));
+    else sessionStorage.removeItem(LEFT_FACE);
+  } catch { /* 記不了就回預設的看法 */ }
+};
+function takeLeftFace() {
+  try {
+    const left = JSON.parse(sessionStorage.getItem(LEFT_FACE) ?? "null");
+    return left?.scheme === scheme.scheme_id ? left.wall ?? null : null;
+  } catch { return null; } finally { window.zoneLeaveFace(null); }
+}
 // 單面選了一區：底下那一條線標離左、寬，左邊那一條標離地、高（離左、離地是 0 就不寫）。段落太短放不下字時往外寫，不互相壓。
 function zoneDims(item, {ox, oy, scale, height, bottom, beside}) {
   const [a0, a1, b0, b1] = item.box, floor = oy + height * scale, x = value => ox + value * scale, y = value => floor - value * scale;
