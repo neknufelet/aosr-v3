@@ -817,6 +817,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-method-row .zv-num{all:unset}
 #zone-page .zv-row-count{padding-top:1px;font-size:13px;color:var(--soft);white-space:nowrap}
 #zone-page .zv-method-row small{grid-column:2/-1;font-size:13px;line-height:1.5;color:var(--soft)}
+#zone-page .zv-method-row [data-reference=listed]{display:block;margin-top:3px}   /* 清單裡本來有、程式不會挑的那一種：自己一行寫原因 */
 #zone-page button.zv-zone-row{grid-template-columns:26px 44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:4px 8px;font-size:13px;line-height:1.5}
 #zone-page .zv-zone-row b{font-weight:600}
 #zone-page .zv-zone-row :is(.zv-how,.zv-size){color:var(--soft);white-space:nowrap}

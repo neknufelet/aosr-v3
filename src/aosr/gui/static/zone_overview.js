@@ -3071,19 +3071,23 @@ function searchGroupRow({group, index, zones}) {
   const prefix = index ? `zone-group-${index + 1}` : "zone-group", first = group.zones[0], ids = zones.map(item => item.id);
   const box = el("div", "zv-search-group"); box.id = prefix; box.dataset.zones = ids.join(" "); box.dataset.count = String(ids.length);
   const allowed = (first.allowed ?? []).filter(id => group.zones.some(zone => zone.effectiveAllowed?.includes(id)));
-  const note = [...allowed.filter(id => id !== ZONE_NONE), ...allowed.filter(id => id === ZONE_NONE)].map(id => {
+  const choices = [...allowed.filter(id => id !== ZONE_NONE), ...allowed.filter(id => id === ZONE_NONE)].map(id => {
     const entry = libraryEntry(id), choice = el("span", null, id === ZONE_NONE ? "可不貼" : entry ? vprWords(shortLabel(entry)) : id);
     choice.dataset.choice = id; choice.title = listName(id);
     if (ownKey(first.ranges, id) && entry?.kind === "optimizable") { choice.dataset.ranged = "true"; choice.title += `：${zoneRangeDescription(first, entry, ids.length > 1 ? "這幾區" : "這一區")}`; }
+    // 清單裡本來有、程式不會挑的那一種（#1208）：名字後面接為什麼，另起一行，不混在會挑的那幾種裡。
+    if (referenceOnly(id)) { choice.append("："); restrictedReason(choice, entry, true); }
     return choice;
-  }).flatMap((choice, at) => at ? ["、", choice] : [choice]);
+  });
+  const listed = choices.filter(choice => choice.dataset.reference);
+  const note = choices.filter(choice => !choice.dataset.reference).flatMap((choice, at) => at ? ["、", choice] : [choice]);
   if (!first.allowed?.length) note.push("程式從全部可調材料與「不貼」裡選（材料庫沒讀全，列不出是哪幾種）");
   const depth = shownDepth(zones), narrowed = Object.keys(first.ranges ?? {}).filter(id => {
     const entry = libraryEntry(id);
     return entry?.kind === "optimizable" && Object.keys(rangeParts(entry)).some(part =>
       rangeParts(entry)[part] && !samePair(ownRange(first, entry)[part], pageRange(entry)[part]));
   });
-  note.push(` · ${depth ? `最深 ${depth} mm` : blankDepthWords(zones) === "不限" ? "最深不限" : "最深各區不同"}`, ...(narrowed.length ? [` · ${narrowed.length} 筆範圍改窄了`] : []));
+  note.push(`${note.length ? " · " : ""}${depth ? `最深 ${depth} mm` : blankDepthWords(zones) === "不限" ? "最深不限" : "最深各區不同"}`, ...(narrowed.length ? [` · ${narrowed.length} 筆範圍改窄了`] : []), ...listed);
   const row = methodRow({kind: "search", zones, note, id: `${prefix}-select`});
   row.querySelector("b").id = `${prefix}-who`; row.querySelector("small").id = `${prefix}-choices`;
   box.append(row);
