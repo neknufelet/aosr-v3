@@ -6,10 +6,12 @@
 房間全是考卷自己編的，開服務那一層與卡數是假的，不碰顯卡。整支共用一台伺服器、一個分頁。"""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import subprocess
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -19,18 +21,20 @@ from playwright.sync_api import Browser, Page, Request, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
+from aosr.gui import gradient_same
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_follow import ADOPTED_FILE, Adoption
-from aosr.gui.gradient_jobs import GradientJobs
+from aosr.gui.gradient_jobs import GradientJob, GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_slots import surrogate_path
+from aosr.materials import library
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_tally_room import KEEP, eight_faces, shoebox
+from tests.engine._zone_tally_room import KEEP, Case, eight_faces, shoebox
 from tests.engine.test_gui_browser import Watched, _open, browser as browser
 from tests.engine.test_gui_gradient_card_reminders_browser import _jobs
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve
@@ -93,8 +97,8 @@ class Site:
         _finish(self.folder, self.launcher, view, 0)
 
 
-def _put_room(site: Site, name: str) -> None:
-    (eight_faces() if name == NEW else shoebox()).named(name).write(site.folder)
+def _put_room(site: Site, name: str, case: Case) -> None:
+    deepcopy(case).named(name).write(site.folder)
     scheme = Scheme.model_validate_json((site.folder / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
     manifest_path(_place_surrogate(site.folder, scheme)).write_text(json.dumps({"manifest_sha256": DIGEST}), encoding="utf-8")
 
@@ -143,11 +147,26 @@ def _put_records(site: Site) -> None:
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator[Site]:
     site = Site(tmp_path_factory.mktemp("opt"))
-    for name in (NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED):
-        _put_room(site, name)
     with pytest.MonkeyPatch.context() as patch:
         # 開跑前核對計算資料那一步跟這裡要考的無關、又要算好幾秒；資料是假的，直接當成準備好了。
         patch.setattr(GradientJobs, "_surrogate", lambda jobs, wanted: surrogate_path(jobs.data_dir, wanted))
+        # 內建型錄材料與程式指紋只看程式自己的檔，跑的期間不會變，卻佔每次開頁與開跑一大半時間：各真算一次，整支共用（同 _gui_cache 的做法）。
+        catalog = library.catalog_entries()
+        patch.setattr(library, "catalog_entries", lambda: catalog)
+        program = functools.cache(gradient_same.calculation_fingerprint)
+        patch.setattr(gradient_same, "calculation_fingerprint", lambda *, capabilities_path: program(capabilities_path=capabilities_path))
+        # 每一筆紀錄的牆名看它自己那份方案快照，存下就不會變；清單每更新一次卻整份重讀，佔伺服器一半時間：每一筆真算一次。
+        names, kept = GradientJobs._wall_names, dict[str, dict[str, str]]()
+
+        def wall_names(jobs: GradientJobs, job: GradientJob) -> dict[str, str]:
+            if job.job_id not in kept:
+                kept[job.job_id] = names(jobs, job)
+            return dict(kept[job.job_id])
+
+        patch.setattr(GradientJobs, "_wall_names", wall_names)
+        box = shoebox()
+        for name in (NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED):
+            _put_room(site, name, eight_faces() if name == NEW else box)
         _put_records(site)
         with _serve(site.folder, site.launcher, 2) as site.base, _open(browser, "about:blank") as site.watched:
             site.page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
