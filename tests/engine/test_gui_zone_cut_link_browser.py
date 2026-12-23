@@ -146,7 +146,8 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         expect(page.locator("#zone-panel")).to_be_visible()
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()  # 還有一區選著：草稿留著
         assert _said(page) == "剛才選的區有 1 區那一面重切過，已經不是原來那一塊，不再算選著，要的話重新選"
-        # 二、03 原地切整面那一區，小框動過：先擋下、草稿留著；放掉以後切，切完選中新切的那一塊，不講「重切過」。
+        # 二、03 原地切整面那一區，小框動過：先擋下、草稿留著。改到尺寸表那一頁切開它（代號不在了）：
+        # 一區都不剩，草稿也丟，那一句多半句。
         page.locator("#zone-panel-cancel").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert _said(page) == ""  # 下一次按東西就收掉
@@ -155,15 +156,14 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         page.locator("#zone-cut-x0").click()
         expect(page.locator("#zone-page #elevation-panel")).to_have_count(0)
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
-        page.locator("#zone-panel-cancel").click()
-        page.locator("#zone-cut-x0").click()
-        _cut_here(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.locator("#zone-tab-flat").click()
-        _settled(page)
+        page.locator("#zone-page-close").click()
+        in_step(page, "#elevation-wall-x0").click()
+        _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
+        _back_to_overview(page)
         expect(page.locator("#zone-map [data-wall='x0'][data-zone='z1']")).to_have_count(1)
-        assert page.evaluate(_SELECTED) == ["x0/z1"]
-        assert "重切過" not in _said(page)
-        page.locator("#zone-panel-cancel").click()
+        assert page.evaluate(_SELECTED) == []
+        expect(page.locator("#zone-panel")).to_have_count(0)
+        assert _said(page) == "剛才選的區有 1 區那一面重切過，已經不是原來那一塊，不再算選著；小框還沒套用的改動放掉了，要的話重新選"
         # 三、對照：選右牆一區，切前牆（右牆不動），回來照樣選著、不講那一句。
         _click_zone(page, "xL/auto3")
         expect(page.locator("#zone-panel")).to_be_visible()

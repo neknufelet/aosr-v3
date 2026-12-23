@@ -15,6 +15,7 @@ from tests.engine._zone_cut_flow_room import (
     ASK, AREAS, BOX, START, ZONES, Shared, cutting, drag, land, numbers, opened, saved, selected, served, title,
 )
 from tests.engine.test_gui_browser import browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_cut_link_browser import _cut_done
 
 
@@ -46,7 +47,7 @@ def test_whatever_goes_wrong_the_same_box_stays_until_it_is_cut(shared: Shared, 
             page.keyboard.press("Escape")  # 送出去了：Esc 不作用
             page.locator(".app-steps a").first.click()
             title(page, ASK)
-            return held.pop()
+            return held[-1]
 
         def still(words: str) -> None:
             _cut_done(page)
@@ -59,15 +60,18 @@ def test_whatever_goes_wrong_the_same_box_stays_until_it_is_cut(shared: Shared, 
         still("考卷故意不收這一刀")
         press("#cut-as-search").abort()
         still("沒有切")
-        page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method == "PUT" else route.fallback())
+        broken = ["PUT"]
+        page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method in broken else route.fallback())
         press("#cut-as-fixed").continue_()
         still("考卷故意存不進去")
-        page.unroute(store)
+        broken.clear()
         press("#zone-tab-cut").continue_()  # 慢慢才回，最後切成了
         _cut_done(page)
         expect(page.locator("#zone-panel")).to_be_visible()
         assert selected(page) == ["x0/z3"] and "z3" in {zone.get("id") for zone in saved(folder, "refused", "x0")}
+        _release(held)
         page.unroute(pattern)
+        page.unroute(store)
 
 
 def test_a_slanted_wall_cuts_upright_and_level(shared: Shared, folder: Path) -> None:
@@ -154,6 +158,5 @@ def test_a_late_line_about_preparing_data_waits_until_the_cut_is_over(shared: Sh
         page.locator("#zone-tab-cut").click()
         expect(page.locator("#zone-result #zone-surrogate")).to_contain_text("考卷自編：開始前要先建計算資料")
     finally:
-        for route in held[1:]:
-            route.abort()
+        _release(held)
         page.unroute(where)
