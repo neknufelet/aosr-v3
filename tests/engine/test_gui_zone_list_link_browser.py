@@ -17,6 +17,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_tally_room import Case, eight_faces, shoebox
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
+from tests.engine.test_gui_zone_frame_browser import _BOOTED, _forget_refusals, _refuse
 
 EIGHT, SIX = "list-eight", "list-six"
 ROOM = "8 面，14 / 34 區最佳化材料"
@@ -48,6 +49,9 @@ def _room(shared: tuple[str, Watched], view: str = "#zone-tab-flat", name: str =
     page = watched.page
     page.set_viewport_size({"width": 1280, "height": 720})
     page.goto(f"{base}/?step=03&scheme={name}")
+    # goto 只等到 load；開頁那一串伺服器真的算的請求還在後面，擠的機器會超過 5 秒（#2105）。先等頁面自己說開頁判定完了，
+    # expect 只量開好之後看不看得到。
+    page.wait_for_function(_BOOTED)
     expect(page.locator("#zone-page")).to_be_visible()
     # 先便宜地核一次新清單在不在，舊程式在這裡就紅，不等到逾時。
     page.wait_for_function("() => document.getElementById('zone-side') && document.getElementById('zone-mini-plan')")
@@ -300,13 +304,6 @@ def test_one_zone_on_a_face_shows_where_it_sits_and_its_neighbours_are_buttons(s
         expect(page.locator("#zone-head-title")).not_to_have_text("A 前牆")
 
 
-def _refuse(page: Page, held: list[Route]) -> None:
-    """扣住的全部回 503 放掉，再拆攔截；考卷中途紅了也會走到這裡，不留給下一題。"""
-    while held:
-        held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
-    page.unroute("**/api/zone-limits")
-
-
 def test_no_count_is_made_up_while_the_answer_is_missing(shared: tuple[str, Watched], request: pytest.FixtureRequest) -> None:
     page = shared[1].page
     held: list[Route] = []
@@ -327,7 +324,7 @@ def test_no_count_is_made_up_while_the_answer_is_missing(shared: tuple[str, Watc
 
     with _room(shared, settled=False):
         silent("檢查中")
-        _refuse(page, held)
+        refused = _refuse(page, held)
         expect(page.locator("#zone-mini-note")).to_have_text("無法確認")
         silent("無法確認")
-        shared[1].console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        _forget_refusals(shared[1], refused)

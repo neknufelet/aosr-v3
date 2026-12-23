@@ -26,10 +26,11 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_03_polish_room import library_entries
-from tests.engine._zone_tally_room import SEARCH, Case, Record, eight_faces
+from tests.engine._zone_tally_room import SEARCH, Case, Record, eight_faces, whole_walls
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
+from tests.engine.test_gui_zone_frame_browser import _BOOTED, _forget_refusals, _refuse
 
-NAME = "ruler-room"
+NAME, PLAIN = "ruler-room", "ruler-plain"
 THIN = "ruler_thin_rockwool"
 # 自己最多只能 80 mm 的可調材料（考卷自編，不是任何真實產品）。
 THIN_ENTRY: Record = {
@@ -49,6 +50,15 @@ def ruler_room(name: str = NAME) -> Case:
         zones["x0"][key] = SEARCH | {"max_depth_m": 0.12}
     zones["x0"]["auto4"] = {"mode": "search", "allowed": [THIN, "none"], "max_depth_m": 0.12}
     zones["y0"]["z1"] = {"mode": "search", "allowed": [THIN, *WOOLS, "none"], "max_depth_m": 0.12}
+    return Case(case.document, zones, case.answer)
+
+
+def plain_room() -> Case:
+    """六面都沒切的小房，前牆整面最佳化、最深 120 mm。按「算一次」那題用它：那題只比一區送出去的材料，每按一次伺服器都要把整間房
+    重驗、重算判決與平面圖好幾趟，34 區的大房一輪要多花好幾秒（#2103）。"""
+    case = whole_walls().named(PLAIN)
+    zones = deepcopy(case.zones)
+    zones["x0"]["whole_wall"] = SEARCH | {"max_depth_m": 0.12}
     return Case(case.document, zones, case.answer)
 
 
@@ -135,6 +145,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
     write_room(folder, ruler_room())
+    plain_room().write(folder)
     wait = "import time\ntime.sleep(600)"  # 「算一次」開的是假計算：考的是送出去的材料，不是結果
     with _serve(folder, (sys.executable, "-c", wait)) as base, _open(browser, "about:blank") as watched:
         try:
@@ -144,11 +155,14 @@ def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
 
 
 @contextmanager
-def _room(shared: tuple[str, Watched], *, settled: bool = True) -> Iterator[Page]:
+def _room(shared: tuple[str, Watched], name: str = NAME, *, settled: bool = True) -> Iterator[Page]:
     base, watched = shared
     page = watched.page
     page.set_viewport_size({"width": 1280, "height": 720})
-    page.goto(f"{base}/?step=03&scheme={NAME}")
+    page.goto(f"{base}/?step=03&scheme={name}")
+    # goto 只等到 load；開頁那一串伺服器真的算的請求還在後面，擠的機器會超過 5 秒（#2105）。先等頁面自己說開頁判定完了，
+    # expect 只量開好之後看不看得到。
+    page.wait_for_function(_BOOTED)
     expect(page.locator("#zone-page")).to_be_visible()
     # 先便宜地核一次厚度尺在不在，舊程式在這裡就紅，不等到逾時。
     assert page.evaluate("typeof window.zoneDepthRuler") == "object"
@@ -221,13 +235,6 @@ def test_the_line_cuts_every_material_and_the_numbers_are_the_servers(shared: tu
         _close(page)
 
 
-def _refuse(page: Page, held: list[Route]) -> None:
-    """扣住的全部回 503 放掉，再拆攔截；考卷中途紅了也會走到這裡，不留給下一題。"""
-    while held:
-        held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
-    page.unroute("**/api/zone-limits")
-
-
 def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tuple[str, Watched], request: pytest.FixtureRequest) -> None:
     page = shared[1].page
 
@@ -252,6 +259,7 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
     page.unroute("**/api/zone-limits", altered)
     page.route("**/api/zone-limits", lambda route: held.append(route))
     request.addfinalizer(lambda: _refuse(page, held))
+    refused = 0
     with _room(shared, settled=False):
         for word in ("還在檢查，不知道這一塊最深能到多少。", "這次沒檢查成，不知道這一塊最深能到多少。"):
             for zone in ("z1", "auto2"):  # 有設、沒設都一樣：沒有判決就是不知道，不說成沒設
@@ -260,14 +268,14 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
                 assert page.locator("#zone-depth-ruler").count() == 0
                 _close(page)
             if held:
-                _refuse(page, held)
+                refused = _refuse(page, held)
                 page.wait_for_function("zoneLimitsFresh()")
-        shared[1].console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        _forget_refusals(shared[1], refused)
 
 
 def _stored(folder: Path, wall: str, zone: str) -> Record:
-    document = json.loads((folder / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
-    found, = [item for item in document["scene"]["surface_zones_by_wall"][wall] if item["id"] == zone]
+    document = json.loads((folder / "schemes" / f"{PLAIN}.json").read_text(encoding="utf-8"))
+    found, = [item for item in document["scene"]["surface_zones_by_wall"][wall] if item.get("id", "whole_wall") == zone]  # 沒切的整面牆不寫 id
     return cast(Record, found["material"])
 
 
@@ -276,7 +284,7 @@ def _calculate(page: Page, folder: Path, wall: str, zone: str) -> tuple[Record, 
     with page.expect_response(lambda answer: answer.url.endswith("/api/runs") and answer.request.method == "POST") as sent:
         page.locator("#zone-page-calc").click()
     asked = json.loads(cast(str, sent.value.request.post_data))
-    assert asked == {"scheme_id": NAME}
+    assert asked == {"scheme_id": PLAIN}
     material = _stored(folder, wall, zone)
     expect(page.locator("#zone-page-calc")).to_have_text("停止")
     page.locator("#zone-page-calc").click()
@@ -286,37 +294,37 @@ def _calculate(page: Page, folder: Path, wall: str, zone: str) -> tuple[Record, 
 
 def test_the_sentence_names_what_a_calculation_really_sends(shared: tuple[str, Watched], folder: Path) -> None:
     line = "#zone-panel-uses"
-    with _room(shared) as page:
-        bare = _stored(folder, "x0", "z1")
-        _choose(page, "x0", "z1")
+    with _room(shared, PLAIN) as page:
+        bare = _stored(folder, "x0", "whole_wall")
+        _choose(page, "x0", "whole_wall")
         assert page.locator(line).inner_text() == "直接算一次會用目前材料：原牆，未貼"
         # 沒貼東西的最佳化區：真的送出去的就是原牆那一筆。
-        assert _calculate(page, folder, "x0", "z1") == (bare, True) and bare["kind"] != "mounted_on_wall"
+        assert _calculate(page, folder, "x0", "whole_wall") == (bare, True) and bare["kind"] != "mounted_on_wall"
         if page.locator("#zone-panel").count() == 0:
-            _choose(page, "x0", "z1")
+            _choose(page, "x0", "whole_wall")
         page.locator("#zone-panel-mode-fixed").check()
         page.locator("#zone-panel-picker-search").fill("48K")
         chosen = page.locator("#zone-panel-material-glass_wool_48k_50mm")
         chosen.click()
         name = cast(str, chosen.get_attribute("data-material-name"))
         assert page.locator(line).inner_text() == f"套用後直接算一次會用：{name}"
-        material, started = _calculate(page, folder, "x0", "z1")  # 頁底先套用再送
+        material, started = _calculate(page, folder, "x0", "whole_wall")  # 頁底先套用再送
         layers = cast(list[Record], material["layers"])
         assert started and material["kind"] == "mounted_on_wall" and [layer["thickness_m"] for layer in layers] == [0.05]
         # 從指定改回最佳化材料：引擎開跑不收「已經貼了一層」的搜尋區，套用時會先拆掉貼的，那一句照實講；沒套用前牆上不動。
-        _choose(page, "x0", "z1")
+        _choose(page, "x0", "whole_wall")
         assert page.locator(line).inner_text() == f"直接算一次會用目前材料：{name}"
         page.locator("#zone-panel-mode-search").check()
         assert page.locator(line).inner_text() == "套用後直接算一次會用：原牆，未貼"
-        assert page.evaluate("zoneList('x0').find(zone => zoneKey(zone) === 'z1').material") == material
-        assert _calculate(page, folder, "x0", "z1") == (bare, True)
-        assert page.evaluate("zoneSetting('x0', 'z1').mode") == "search"
+        assert page.evaluate("zoneList('x0').find(zone => zoneKey(zone) === 'whole_wall').material") == material
+        assert _calculate(page, folder, "x0", "whole_wall") == (bare, True)
+        assert page.evaluate("zoneSetting('x0', 'whole_wall').mode") == "search"
         # 改成初始材質還沒套用：講套用後會用原牆，送出去的也真的是。
         if page.locator("#zone-panel").count() == 0:
-            _choose(page, "x0", "z1")
+            _choose(page, "x0", "whole_wall")
         page.locator("#zone-panel-mode-keep_original").check()
         assert page.locator(line).inner_text() == "套用後直接算一次會用：原牆，未貼"
-        assert _calculate(page, folder, "x0", "z1") == (bare, True)
+        assert _calculate(page, folder, "x0", "whole_wall") == (bare, True)
 
 
 def test_the_panel_offers_three_plain_choices(shared: tuple[str, Watched]) -> None:
