@@ -1,7 +1,7 @@
 // aosr-v3 架構模型（LikeC4：用文字寫模型，工具自動出圖）
 //
 // 五張圖：0. 全貌  1. 模組關係（誰 import 誰）  2、3. 資料流（一份方案怎麼算；最佳化怎麼跑）  4. 跑在哪裡。
-// 資料來源：2026-12-15 讀 src/aosr 的程式與文件字串、pyproject.toml、src/aosr/config/data/compute_devices.toml、
+// 資料來源：2026-12-23 對主線 6b79fb6fd 逐項核對，讀 src/aosr 的程式與文件字串、pyproject.toml、src/aosr/config/data/compute_devices.toml、
 // .github/workflows/、governance/rules/layers-import-downward-only.toml、handoff.md 與 docs/decisions/ 的決策紙。
 // 每個元素的 metadata 的 source 欄寫它對到哪個檔。查不到的寫「未知」，不猜。
 // 這份是手寫的圖，程式改了它不會自己變；以程式與決策紙為準，對不上就改這份。
@@ -97,8 +97,8 @@ model {
   }
 
   settings_files = input '設定檔（TOML）' {
-    description '材料、評分、目標、計算裝置等規定住 config 層的 data 資料夾；精度契約住 blueprint 資料夾。都由 config 層讀進來。'
-    metadata { source 'src/aosr/config/data/*.toml（路徑住 src/aosr/config/paths.py）；blueprint/precision_contracts.toml（路徑住 src/aosr/config/precision_contracts.py）' }
+    description '材料、評分、目標、計算裝置等規定住 config 層的 data 資料夾；精度契約住 blueprint 資料夾。這些由 config 層讀進來。網頁表單的清單與部分預設住 gui 資料夾，由 gui 自己讀；其餘預設照清單去讀引擎或服務指定的設定檔。'
+    metadata { source 'src/aosr/config/data/*.toml（路徑住 src/aosr/config/paths.py）；blueprint/precision_contracts.toml（路徑住 src/aosr/config/precision_contracts.py）；src/aosr/gui/advanced_params.toml（照清單讀別檔：params_view.py）、listening_modes.toml、model_catalogue.toml' }
   }
 
   // ═══════════════════════ 引擎 ═══════════════════════
@@ -112,10 +112,10 @@ model {
 
     runtime = layer 'runtime（第 1 層・機器設定）' {
       description '''
-        唯一准碰 JAX 全域設定與環境變數的地方：決定用顯卡或處理器、要不要 64 位元、編譯快取、緒數。
-        設定靠寫環境變數，在 JAX 載入之前寫好；這一支載入時不會帶進 JAX。
+        唯一准改 JAX 全域設定與環境變數的地方：決定用顯卡或處理器、用哪一張顯卡、要不要 64 位元、編譯快取、緒數。
+        裝置與預設精度靠寫環境變數，在 JAX 載入之前寫好；這一支載入時不會帶進 JAX。
       '''
-      metadata { source 'src/aosr/runtime.py' }
+      metadata { source 'src/aosr/runtime.py（選卡：select_gpu）；governance/rules/layers-import-downward-only.toml' }
     }
 
     config = layer 'config（第 2 層・設定）' {
@@ -134,7 +134,7 @@ model {
     }
 
     physics = layer 'physics（第 5 層・物理）' {
-      description '三路聲學計算：低頻用有限元素，早期反射用鏡像法，晚期用能量衰減。只做頻率域。'
+      description '三路聲學計算：低頻用有限元素，早期反射用鏡像法，晚期用能量衰減。只做頻率域。交出聲壓、反射、衰減這些原始物理量，不打分數。'
       metadata { source 'src/aosr/physics/；docs/decisions/engine-stages-three-to-ten-then-three-optimization-stages.md' }
 
       fem = part '低頻：有限元素' {
@@ -165,40 +165,42 @@ model {
     reporting = layer 'reporting（第 7 層・方案與結果）' {
       description '''
         方案（scheme）、計算管線、結果、比較、物理身分與計算指紋。
-        命令列 scheme_cli：一份方案求解、存結果；搜尋的每個候選就是開它當子行程。
+        命令列 scheme_cli：一份方案求解、存結果。搜尋也開它當子行程：先算候選共用的部分，再每個候選各一支。
       '''
-      metadata { source 'src/aosr/reporting/__init__.py、pipeline.py、scheme_cli.py' }
+      metadata { source 'src/aosr/reporting/__init__.py、pipeline.py、scheme_cli.py（run、stage-one、fem-slice、room-prep）' }
     }
 
     search = layer 'search（第 8 層・第一、二階段搜尋）' {
       description '''
-        第一階段：房型與喇叭、座位位置一起找（黑箱搜尋，只用有限元素、低頻打分）。
+        第一階段：房型與喇叭、座位位置一起找（黑箱搜尋）。牆先統一換成 0.1 吸音空殼，只算低頻有限元素，
+        三項低頻尺並排、不打總分；前幾間再換回真牆對照。
         第二階段：房間固定，找喇叭與座位；家具跟著擺，天雲傾角可選擇一起搜。取樣器用 optuna。
         不直接拿物理：每個候選交給 scheme_cli 子行程算。
       '''
-      metadata { source 'src/aosr/search/cli.py、sampler.py、worker.py；docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md、shared-search-flow-v1-stage-two-subset.md' }
+      metadata { source 'src/aosr/search/cli.py、sampler.py、worker.py、stage_one_run.py、stage_one_refine.py；docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md、shared-search-flow-v1-stage-two-subset.md、low-frequency-three-axis-ruler-wave-two.md' }
     }
 
     gradient = layer 'gradient（第 8 層・第三階段材料）' {
       description '''
         牆面切區貼材料，用 JAX 自動微分對整條可微鏈做梯度搜尋；先建「替身」（降階的有限元素模型）。
-        搜尋完可另外開一跑，用完整模型重算同一套分數（終點）。跟 search 同一層，可以拿物理。
+        一份搜尋可以指定用哪張顯卡。搜尋完可另外開一跑（終點），用完整模型重算搜尋目標，並列一份正式評分。
+        跟 search 同一層，可以拿物理。
       '''
-      metadata { source 'src/aosr/gradient/__init__.py、cli.py、surrogate_build.py、endpoint_run.py；docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md' }
+      metadata { source 'src/aosr/gradient/__init__.py、cli.py（--gpu-index）、gpu_cards.py、surrogate_build.py、endpoint_run.py、endpoint_six.py；docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md' }
     }
 
     gui = layer 'gui（第 9 層・本機網頁）' {
       description '''
         只收輸入、下指令、顯示引擎算好的結果；計算與評分一律走引擎。網頁行程自己固定用處理器。
-        搜尋、建替身、第三階段開成使用者層 systemd 服務；算一份方案、低頻模態附算由網頁直接開子行程。
+        搜尋、建替身、第三階段開成使用者層 systemd 服務；算一份方案、低頻模態附算、自訂房間由網頁直接開子行程。
       '''
-      metadata { source 'src/aosr/gui/__init__.py、app.py、jobs.py、systemd_launcher.py、gpu_status.py' }
+      metadata { source 'src/aosr/gui/__init__.py、app.py、jobs.py、systemd_launcher.py、gpu_status.py、gradient_cards.py、room_model.py' }
     }
   }
 
   // ═══════════════════════ florian-coder ═══════════════════════
 
-  coder = machine 'florian-coder（本機工作台，Linux）' {
+  coder = machine 'florian-coder（本機，Linux）' {
     description '寫程式、跑網頁與所有重計算的那一台。'
     metadata { source 'docs/decisions/five-seats.md「機器與合併」' }
 
@@ -213,24 +215,26 @@ model {
 
     units = service '重計算服務（systemd 使用者單元）' {
       description '''
-        網頁用 systemd-run --user 開：名字 aosr-search- 開頭的是第一、二階段搜尋，aosr-gradient- 開頭的是建替身與第三階段。
-        每個上限 32G 記憶體；同一個使用者這幾類合起來一次一件。
+        網頁用 systemd-run --user 開：aosr-search- 開頭的是第一、二階段搜尋（上限 24G 記憶體），
+        aosr-gradient- 開頭的是建替身與第三階段（含終點，上限 32G）。這幾類服務按使用者合起來一次一件；
+        唯一例外：兩份第三階段搜尋各指定不同的顯卡，可以同時跑。網頁直接開的子行程不算在內。
       '''
-      metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py、gradient_jobs.py、surrogate_builds.py' }
+      metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py（24G）、gradient_jobs.py、gradient_cards.py（同時跑的規則）、gradient_start.py（自動分卡）、surrogate_builds.py' }
     }
 
-    runs = service '單次計算子行程（scheme_cli）' {
-      description '網頁直接開的子行程（不經 systemd）：算一份方案（run）、低頻模態附算（modal）。'
-      metadata { source 'src/aosr/gui/app.py（runner、modal_runner）、src/aosr/gui/jobs.py（subprocess.Popen）' }
+    runs = service '單次計算子行程' {
+      description '網頁直接開的子行程（不經 systemd）：算一份方案（scheme_cli run）、低頻模態附算（scheme_cli modal）、自訂房間的低頻與高音（room_shell_run、room_shell_high_run）。'
+      metadata { source 'src/aosr/gui/app.py（runner、modal_runner、room_model_runner、high_runner）、src/aosr/gui/jobs.py（subprocess.Popen）' }
     }
 
-    gpu = device '顯卡 RTX 3060' {
+    gpu = device '顯卡 RTX 3060（現在一張）' {
       description '''
         JAX（CUDA 12）與 nvmath 的 cuDSS 分解器。規定表上用顯卡的：低頻有限元素（找房型、找擺位、算這間房、
         自訂房間模型）、建替身、開跑前固定材料核對、第三階段搜材料、算終點。規定顯卡卻用不了就報錯，不默默改處理器。
+        第三階段搜尋能指定用哪一張，裝兩張時可以各跑一份；兩張同時跑還沒實測。
       '''
       technology 'jax[cuda12]、nvmath-python[cu12]'
-      metadata { source 'pyproject.toml [gpu]；src/aosr/config/data/compute_devices.toml；docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md（RTX 3060）' }
+      metadata { source 'pyproject.toml [gpu]；src/aosr/config/data/compute_devices.toml；src/aosr/gradient/gpu_cards.py；兩張卡待實測見 #2083；docs/decisions/stage-three-six-category-gpu-single-precision-ruler.md（RTX 3060）' }
     }
 
     cpu = device '處理器 8 核 16 緒' {
@@ -243,11 +247,12 @@ model {
 
     data = store '使用者資料夾 ~/room-acoustic-data' {
       description '''
-        schemes（方案）、designs、runs、results（結果）、searches（搜尋資料夾）、
-        search-jobs、gradient（第三階段）、surrogates（替身）、modal-cache、modal-jobs、archive。
+        schemes（方案）、scheme-views、designs、runs、results（結果）、views、searches（搜尋資料夾）、search-jobs、
+        search-openings、stage-one-handoffs、gradient（第三階段）、surrogates（替身）、modal-cache、modal-jobs、
+        room-model 開頭的三個（自訂房間）、archive。
         不准在 repo 裡面；網頁開著時鎖住整個資料夾。
       '''
-      metadata { source 'src/aosr/gui/app.py（GuiSettings.data_dir）、src/aosr/gui/__main__.py（hold_data_folder）' }
+      metadata { source 'src/aosr/gui/app.py（GuiSettings.data_dir）、__main__.py（hold_data_folder）；各資料夾名住 src/aosr/gui/ 的 search_jobs.py、search_openings.py、stage_one_handoff.py、gradient_jobs.py、surrogate_slots.py、modal_jobs.py、room_model.py、room_model_high.py、result_views.py、scheme_view.py' }
     }
 
     workdir = store '工作區 ~/aosr-v3-work' {
@@ -325,7 +330,7 @@ model {
   }
 
   // ═══════════════════════ 關係：模組（import）═══════════════════════
-  // 2026-12-15 用 ast 數 src/aosr 每個資料夾 import 了哪些別的資料夾（含 from aosr import runtime）。
+  // 2026-12-23（主線 6b79fb6fd）用 ast 數 src/aosr 每個資料夾 import 了哪些別的資料夾（含 from aosr import runtime）。
   // 只畫有沒有，不畫次數（次數會一直變）。
 
   aosr.config    -[imports]-> aosr.runtime
@@ -347,6 +352,7 @@ model {
   aosr.reporting -[imports]-> aosr.scoring
   aosr.search    -[imports]-> aosr.runtime
   aosr.search    -[imports]-> aosr.config
+  aosr.search    -[imports]-> aosr.materials
   aosr.search    -[imports]-> aosr.geometry
   aosr.search    -[imports]-> aosr.scoring
   aosr.search    -[imports]-> aosr.reporting
@@ -369,54 +375,54 @@ model {
 
   // ═══════════════════════ 關係：資料流 ═══════════════════════
 
-  florian -[flow]-> aosr.gui '在網頁填房間、材料、喇叭座位'
-  room_file -[flow]-> aosr.geometry '上傳後讀成房間外殼'
+  florian -[flow]-> aosr.gui '填一份方案'
+  room_file -[flow]-> aosr.geometry '讀成外殼'
   settings_files -[flow]-> aosr.config '讀規定'
   aosr.config -[flow]-> aosr.physics '頻率軸、物理常數、精度'
-  aosr.config -[flow]-> aosr.scoring '目標、權重、門檻'
+  aosr.config -[flow]-> aosr.scoring '目標與權重'
   aosr.gui -[flow]-> coder.data '存方案（schemes）'
-  aosr.gui -[launches]-> aosr.search '開第一、二階段搜尋'
+  aosr.gui -[launches]-> aosr.search '開搜尋'
   aosr.gui -[launches]-> aosr.gradient '開建替身、第三階段'
   aosr.gui -[launches]-> aosr.reporting '算一份方案'
-  aosr.search -[launches]-> aosr.reporting '每個候選開一支 scheme_cli 子行程'
-  aosr.reporting -[flow]-> aosr.physics '房間＋材料＋擺位'
-  aosr.materials -[flow]-> aosr.physics '表面阻抗（TMM）'
+  aosr.search -[launches]-> aosr.reporting '開子行程算'
+  aosr.reporting -[flow]-> aosr.physics '一份方案'
+  aosr.materials -[flow]-> aosr.physics '表面阻抗'
   aosr.geometry -[flow]-> aosr.physics '房間與網格'
-  aosr.physics -[flow]-> aosr.scoring '原始物理量（聲壓、反射、衰減）'
-  aosr.scoring -[flow]-> aosr.reporting '各類品質與排名代價'
-  aosr.reporting -[flow]-> aosr.search '候選結果回饋搜尋'
+  aosr.physics -[flow]-> aosr.scoring '原始物理量'
+  aosr.scoring -[flow]-> aosr.reporting '品質與代價'
+  aosr.reporting -[flow]-> aosr.search '候選結果'
   aosr.gradient -[flow]-> aosr.physics '梯度鏈：替身＋鏡像法＋晚期'
-  aosr.scoring -[flow]-> aosr.gradient '六類排名代價（JAX 版，可微）'
-  aosr.search -[flow]-> coder.data '搜尋資料夾（searches）'
-  aosr.gradient -[flow]-> coder.data '第三階段資料夾、終點重算'
-  aosr.reporting -[flow]-> coder.data '結果（results）'
-  coder.data -[flow]-> aosr.gui '讀回結果顯示'
-  aosr.gui -[flow]-> florian '平面圖、側面圖、結果與比較'
+  aosr.scoring -[flow]-> aosr.gradient '六類代價（JAX 可微版；搜尋時的低頻用第三階段自己的尺）'
+  aosr.search -[flow]-> coder.data '搜尋結果'
+  aosr.gradient -[flow]-> coder.data '搜尋與終點'
+  aosr.reporting -[flow]-> coder.data '結果'
+  coder.data -[flow]-> aosr.gui '讀回結果'
+  aosr.gui -[flow]-> florian '圖與結果'
 
   // ═══════════════════════ 關係：跑在哪裡 ═══════════════════════
 
-  florian -[flow]-> coder.web '瀏覽器連（本機或 Tailscale）'
+  florian -[flow]-> coder.web '瀏覽器連'
   coder.web -[launches]-> coder.units 'systemd-run --user'
-  coder.web -[runson]-> coder.cpu '網頁行程固定用處理器'
+  coder.web -[runson]-> coder.cpu '網頁行程'
   coder.web -[launches]-> coder.gpu '開機時另開子行程查顯卡接不接得上'
-  coder.web -[launches]-> coder.runs '直接開子行程'
-  coder.runs -[runson]-> coder.gpu '算這間房：低頻有限元素'
-  coder.runs -[runson]-> coder.cpu '鏡像法、ART、低頻模態附算'
+  coder.web -[launches]-> coder.runs '開子行程'
+  coder.runs -[runson]-> coder.gpu '低頻'
+  coder.runs -[runson]-> coder.cpu '鏡像法、ART'
   coder.runs -[flow]-> coder.data '寫結果'
-  coder.units -[runson]-> coder.gpu '照規定表：有限元素、替身、第三階段、終點'
-  coder.units -[runson]-> coder.cpu '鏡像法、ART（每個候選 1 緒）'
+  coder.units -[runson]-> coder.gpu '低頻、梯度'
+  coder.units -[runson]-> coder.cpu '鏡像法、ART'
   coder.web -[flow]-> coder.data '讀寫'
   coder.units -[flow]-> coder.data '寫結果'
   coder.workdir -[ci]-> coder.local_checks '推前檢查'
-  coder.local_checks -[ci]-> github.verify '推分支、開合併請求'
+  coder.local_checks -[ci]-> github.verify 'PR、推主線'
   github.verify -[ci]-> github.status_wf '跑完觸發'
-  github.status_wf -[ci]-> github.status_branch '推收據與狀態頁'
+  github.status_wf -[ci]-> github.status_branch '收據、頁面'
   github.verify -[ci]-> github.main_branch '必要檢查'
   github.acceptance -[ci]-> github.main_branch '必要檢查'
   github.main_branch -[ci]-> coder.workdir '拉回主線'
   florian -[flow]-> github.status_branch '看狀態頁'
-  coder.orca -[launches]-> exam.orca_server '經 Orca 派審查、整批考試'
-  github.main_branch -[flow]-> exam '考場拉取程式'
+  coder.orca -[launches]-> exam.orca_server '審查與考試'
+  github.main_branch -[flow]-> exam '拉取程式'
 }
 
 views {
@@ -440,7 +446,7 @@ views {
     include
       aosr.materials, aosr.geometry, aosr.physics,
       aosr.scoring, aosr.reporting, aosr.search, aosr.gradient, aosr.gui
-    group '底座：共用設定與機器設定' {
+    group '底座：兩種設定' {
       color fog
       include aosr.config, aosr.runtime
     }
@@ -481,6 +487,13 @@ views {
     exclude * -[imports]-> *
     // 「網頁存方案」那條在這張省略（線會穿過別的標籤）；存檔關係見第 4 張。
     exclude aosr.gui -> coder.data
+    // 「config 給 physics 頻率軸、物理常數、精度」在這張也省略，理由相同；關係保留在模型裡。
+    exclude aosr.config -> aosr.physics
+    // 這兩條只留線、不放標籤（標籤會被別的線穿過）：materials 給表面阻抗、physics 給原始物理量。
+    include
+      aosr.materials -> aosr.physics with { title '' },
+      aosr.physics -> aosr.scoring with { title '' }
+    exclude * -[imports]-> *
     autoLayout TopBottom
   }
 
@@ -489,14 +502,17 @@ views {
     title '3. 資料流（二）：最佳化怎麼跑——第一、二階段搜尋與第三階段梯度'
     description '''
       第一、二階段（search）：都由 reporting 的子行程求解，結果回饋搜尋。
-      第一階段只算低頻有限元素；第二階段走跟一份方案同一條三路計算。
+      第一階段只算低頻有限元素，三項低頻尺並排、不打總分；第二階段走跟一份方案同一條三路計算。
       第三階段（gradient）：在自己的行程裡拿物理與評分做自動微分；搜尋完可另外開一跑，用完整模型重算終點。
+      網頁開的搜尋、建替身、第三階段與終點服務一次一件；例外是兩份第三階段搜尋各指定不同顯卡，可以同時跑。
     '''
     include
       aosr.gui, aosr.search, aosr.gradient, aosr.reporting, aosr.physics, aosr.scoring,
       coder.data
     exclude * -[imports]-> *
     exclude aosr.gui -> aosr.reporting, aosr.gui -> coder.data, coder.data -> aosr.gui, aosr.reporting -> coder.data
+    // florian-coder 外框在這張省略：裡面只有一個方塊，而且線會穿過外框的標題。
+    exclude coder
     autoLayout TopBottom
   }
 
@@ -505,6 +521,8 @@ views {
     title '4. 跑在哪裡：florian-coder、顯卡、雲端考場、GitHub 雲端檢查'
     description '''
       網頁與所有重計算都在 florian-coder；整套考卷不在這台跑，算數的只有 GitHub 雲端 verify 的結果。
+      網頁開的搜尋、建替身、第三階段與終點服務一次一件；網頁直接開的子行程另計。
+      這台現在一張顯卡；程式准兩張卡各跑一份第三階段搜尋，還沒在真的兩張卡上實測。
       審查與整批考試由 florian-coder 經 Orca 派到雲端考場（閒置 30 分鐘自動關機）。
       狀態頁由 status 工作流程推到 status 分支，GitHub Pages 掛出來。
     '''
@@ -516,6 +534,8 @@ views {
     exclude * -[imports]-> *
     // 「網頁開機時查顯卡」那條在這張省略（線會穿過別的標籤）；關係保留在模型裡。
     exclude coder.web -> coder.gpu
+    // 「主線拉回工作區」也省略，理由相同。
+    exclude github.main_branch -> coder.workdir
     autoLayout LeftRight
   }
 }
