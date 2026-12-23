@@ -5,7 +5,8 @@
 改到一半去點別區，草稿還在；沒有答案時不報數字。房間是考卷自己編的 8 面 34 區（``_zone_tally_room``）。
 整支共用一台伺服器、一個分頁、一次開頁：這間房開一次伺服器要重算判決與平面圖好幾趟，沒有一題存檔，所以前一題綠了就接著用，
 用之前核對整頁跟剛開好時逐字相同（``_room``）；差一個字、前一題紅了、或那一題考的就是開頁途中，就重新開。
-每次一般開頁，按任何鈕之前先核一次預設的樣子（``_untouched``）：之後的還原動作會按排序鈕，只有剛開頁才有的錯會被它蓋掉。"""
+每次一般開頁，按任何鈕之前先核一次預設的樣子（``_untouched``）：之後的還原動作會按排序鈕，只有剛開頁才有的錯會被它蓋掉。
+右欄五塊的位置也在按鈕之前先量一次（``_load``），跟按「展開圖」整頁重畫之後的比。"""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -97,7 +98,11 @@ def _load(shared: _Shared, *, settled: bool) -> None:
     page.mouse.move(2, 2)
     if settled:
         _untouched(page)
+        # 下面那一下按的是已經選著的「展開圖」，產品照樣整頁重畫，只有剛開頁才有的偏移會被它蓋掉（#2122）：按之前先量。
+        opened = page.evaluate(_BOXES)
     page.locator("#zone-tab-flat").click()
+    if settled:
+        assert page.evaluate(_BOXES) == opened, "剛開頁、還沒按任何鈕時，右欄五塊的位置就跟重畫之後不一樣"
     assert page.locator("#zone-list-by-method").get_attribute("aria-pressed") == "true" and page.locator("#zone-panel").count() == 0
     shared.watched.console_errors.clear()
     shared.watched.page_errors.clear()
