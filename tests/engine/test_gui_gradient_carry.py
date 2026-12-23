@@ -26,12 +26,13 @@ from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_files import EXIT_INSTALLED
 from aosr.gui import gradient_exec
-from aosr.gui.app import STATIC, GuiHandlers, GuiSettings, create_app
+from aosr.gui.app import STATIC, GuiHandlers, GuiSettings, create_app, repo_root
 from aosr.gui.gradient_cards import ActionRefused
 from aosr.gui.gradient_follow import ADOPTED_FILE, adopted_name
 from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_prepare import GradientPrepare
+from aosr.gui.jobs import JobManager
 from aosr.gui.surrogate_builds import SurrogateBuilds
 from aosr.reporting.result import SchemeResult
 from aosr.runtime import child_process_env
@@ -175,6 +176,39 @@ def test_pressed_once_and_the_page_closed_it_still_ends_up_in_04(tmp_path: Path,
         assert job["state"] == "done" and job["carry"] == {"state": "adopted", "text": None, "follow": job_id}
 
     _ask(data_dir, chain, next_day)
+
+
+# 真的另一個行程當接續那一支：開服務層是假的，一般計算是考卷給的那一支。
+_CARRY_PROCESS = """
+import json, sys
+from aosr.gui import gradient_carry_run
+from tests.engine._fake_launcher import FakeLauncher
+runner = tuple(json.loads(sys.argv.pop(1)))
+gradient_carry_run.SystemdLauncher = FakeLauncher
+gradient_carry_run.own_scope = lambda command: runner
+raise SystemExit(gradient_carry_run.main(sys.argv[1:]))
+"""
+
+
+def test_the_run_in_04_is_still_followed_after_the_one_that_opened_it_is_gone(tmp_path: Path, chain: Chain, result: SchemeResult) -> None:
+    """接續那一支開好一般計算自己就結束了：抓網頁把還在算的當成死掉、或算完了還卡在「正在算」。"""
+    data_dir = _data(tmp_path)
+    jobs, job_id = _started(data_dir, chain)
+    _searched(data_dir, job_id)
+    chain.ends(job_id)
+    _recalculated(data_dir, job_id)
+    _finish(data_dir, chain, jobs.get(job_id), 0)
+    runner = _copy_runner(tmp_path, named_result(result, adopted_name(NAME, job_id)), wait=True)
+    argv = chain.launched[1][1]
+    then = argv[argv.index("--then") + 1:argv.index("--")]
+    subprocess.run([sys.executable, "-c", _CARRY_PROCESS, json.dumps(runner), *then[3:]], check=True, timeout=60,
+                   env=forward_cpu_pins(child_process_env()), cwd=repo_root())
+    run_id = str(cast(Record, _adopted(data_dir, job_id))["run_id"])
+    page = JobManager(data_dir, NOTHING, "c" * 40, config_path("capabilities.toml"))
+    assert page.get(run_id)["status"] == "running"
+    (tmp_path / "release").touch()
+    _wait_until(lambda: page.get(run_id)["status"] != "running")
+    assert page.get(run_id)["status"] == "done"
 
 
 @pytest.mark.parametrize("card", [None, 1])
