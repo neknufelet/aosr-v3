@@ -97,8 +97,8 @@ model {
   }
 
   settings_files = input '設定檔（TOML）' {
-    description '材料、評分、目標、計算裝置等規定住 config 層的 data 資料夾；精度契約住 blueprint 資料夾。這些由 config 層讀進來；網頁表單的預設與選單另住 gui 資料夾，由 gui 自己讀。'
-    metadata { source 'src/aosr/config/data/*.toml（路徑住 src/aosr/config/paths.py）；blueprint/precision_contracts.toml（路徑住 src/aosr/config/precision_contracts.py）；src/aosr/gui/advanced_params.toml、listening_modes.toml、model_catalogue.toml' }
+    description '材料、評分、目標、計算裝置等規定住 config 層的 data 資料夾；精度契約住 blueprint 資料夾。這些由 config 層讀進來。網頁表單的清單與部分預設住 gui 資料夾，由 gui 自己讀；其餘預設照清單去讀引擎或服務指定的設定檔。'
+    metadata { source 'src/aosr/config/data/*.toml（路徑住 src/aosr/config/paths.py）；blueprint/precision_contracts.toml（路徑住 src/aosr/config/precision_contracts.py）；src/aosr/gui/advanced_params.toml（照清單讀別檔：params_view.py）、listening_modes.toml、model_catalogue.toml' }
   }
 
   // ═══════════════════════ 引擎 ═══════════════════════
@@ -216,8 +216,8 @@ model {
     units = service '重計算服務（systemd 使用者單元）' {
       description '''
         網頁用 systemd-run --user 開：aosr-search- 開頭的是第一、二階段搜尋（上限 24G 記憶體），
-        aosr-gradient- 開頭的是建替身與第三階段（上限 32G）。同一個使用者合起來一次一件；
-        唯一例外：兩份第三階段搜尋各指定不同的顯卡，可以同時跑。
+        aosr-gradient- 開頭的是建替身與第三階段（含終點，上限 32G）。這幾類服務按使用者合起來一次一件；
+        唯一例外：兩份第三階段搜尋各指定不同的顯卡，可以同時跑。網頁直接開的子行程不算在內。
       '''
       metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py（24G）、gradient_jobs.py、gradient_cards.py（同時跑的規則）、gradient_start.py（自動分卡）、surrogate_builds.py' }
     }
@@ -392,7 +392,7 @@ model {
   aosr.scoring -[flow]-> aosr.reporting '品質與代價'
   aosr.reporting -[flow]-> aosr.search '候選結果'
   aosr.gradient -[flow]-> aosr.physics '梯度鏈：替身＋鏡像法＋晚期'
-  aosr.scoring -[flow]-> aosr.gradient '六類代價（JAX 可微版；低頻用自己的尺）'
+  aosr.scoring -[flow]-> aosr.gradient '六類代價（JAX 可微版；搜尋時的低頻用第三階段自己的尺）'
   aosr.search -[flow]-> coder.data '搜尋結果'
   aosr.gradient -[flow]-> coder.data '搜尋與終點'
   aosr.reporting -[flow]-> coder.data '結果'
@@ -414,7 +414,7 @@ model {
   coder.web -[flow]-> coder.data '讀寫'
   coder.units -[flow]-> coder.data '寫結果'
   coder.workdir -[ci]-> coder.local_checks '推前檢查'
-  coder.local_checks -[ci]-> github.verify '推分支'
+  coder.local_checks -[ci]-> github.verify 'PR、推主線'
   github.verify -[ci]-> github.status_wf '跑完觸發'
   github.status_wf -[ci]-> github.status_branch '收據、頁面'
   github.verify -[ci]-> github.main_branch '必要檢查'
@@ -504,7 +504,7 @@ views {
       第一、二階段（search）：都由 reporting 的子行程求解，結果回饋搜尋。
       第一階段只算低頻有限元素，三項低頻尺並排、不打總分；第二階段走跟一份方案同一條三路計算。
       第三階段（gradient）：在自己的行程裡拿物理與評分做自動微分；搜尋完可另外開一跑，用完整模型重算終點。
-      第三階段搜尋可以指定顯卡；裝兩張卡時兩份可以同時跑，其他重計算一次一件。
+      網頁開的搜尋、建替身、第三階段與終點服務一次一件；例外是兩份第三階段搜尋各指定不同顯卡，可以同時跑。
     '''
     include
       aosr.gui, aosr.search, aosr.gradient, aosr.reporting, aosr.physics, aosr.scoring,
@@ -521,7 +521,8 @@ views {
     title '4. 跑在哪裡：florian-coder、顯卡、雲端考場、GitHub 雲端檢查'
     description '''
       網頁與所有重計算都在 florian-coder；整套考卷不在這台跑，算數的只有 GitHub 雲端 verify 的結果。
-      這台現在一張顯卡，重計算一次一件；程式准兩張卡各跑一份第三階段搜尋，還沒在真的兩張卡上實測。
+      網頁開的搜尋、建替身、第三階段與終點服務一次一件；網頁直接開的子行程另計。
+      這台現在一張顯卡；程式准兩張卡各跑一份第三階段搜尋，還沒在真的兩張卡上實測。
       審查與整批考試由 florian-coder 經 Orca 派到雲端考場（閒置 30 分鐘自動關機）。
       狀態頁由 status 工作流程推到 status 分支，GitHub Pages 掛出來。
     '''
