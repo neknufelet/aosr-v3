@@ -932,14 +932,15 @@ function cutFace(wall, returnId = `zone-cut-${wall}`) {
 }
 // 切區中按標頭、圖例列、小俯視圖：不搶數字格的焦點，按的那一顆自己先收數字（搶走焦點會先重畫，點擊就落空）。
 function holdCutPress(event) {
+  if (cutting) cutting.pressBusy = cutting.busy;  // 送出中就按住的那一下，回覆到了才放開也不算
   if (cutting?.panel.node.contains(document.activeElement)) event.preventDefault();
 }
 // 換看法、換面、去尺寸表：切區中框還沒落定就停下來講；沒有框就照走（nextWall 有給就留在切區、換切那一面）。
 function steer(navigate, nextWall = null) {
-  return () => {
+  return event => {
     if (!cutting) return navigate();
     if (cutHeld()) return;
-    if (nextWall) switchCutWall(nextWall); else endCut({navigate});
+    if (nextWall) switchCutWall(nextWall); else endCut({navigate, focus: event?.currentTarget?.id});
   };
 }
 // 頂列（換步驟、開房間、材料庫）：框還沒落定就停在這裡。頂列自己的接手在 document 的 capture，這裡掛在更外面一層才先接到。
@@ -1108,7 +1109,7 @@ function refreshCut() {
   view = {...view, roles, faces, byId}; pairing = readPairing(byId);
   const {title, done, wall, box, history, busy} = cutting, held = Boolean(box) || busy, focused = document.activeElement?.id;
   title.textContent = `正在切 ${zoneFaceName(wall)}`;
-  done.textContent = box || history.length ? "切好了" : "取消切區"; done.disabled = busy;
+  done.textContent = box || history.length ? "切好了" : "取消切區"; done.setAttribute("aria-disabled", String(busy));
   done.title = box || history.length ? "切好的留著，接著選貼什麼" : `收起切區，回到${zoneFaceName(wall)}`;
   const undo = button("zf-tool", "復原", "cut-undo", () => action(() => undoCut(false))), whole = button("zf-tool", "整面變回一塊", "cut-whole", () => action(wholeCut));
   undo.disabled = held || !history.length; whole.disabled = held || faces[wall].filter(item => !item.opening).length < 2; whole.title = "畫的框都拿掉，門窗留著";
@@ -1184,14 +1185,15 @@ async function finishCut() {
   endCut();
 }
 // 離開切區。切過就選中新切的那幾塊（連另一邊），kind 有給就點上那一種貼法、接著選材料；navigate 是要換去的看法。
-function endCut({navigate = null, kind = null} = {}) {
+// back（Esc）：一塊都沒切就回到進切區之前的看法與按的那一顆。
+function endCut({navigate = null, kind = null, focus = "zone-tab-cut", back = false} = {}) {
   if (cutting.busy) return;
-  const {wall, said} = cutting, landed = cutLanded();
+  const {wall, said, returnId} = cutting, landed = cutLanded(), stay = back && !landed.length;
   restoreElevation();
-  if (navigate) navigate(); else openFace(wall);
+  if (navigate) navigate(); else if (stay) renderZoneOverview(); else openFace(wall);
   if (!overviewOpen) return;
   if (said) zoneNote(said, "notice");
-  if (!landed.length) { $("zone-tab-cut")?.focus({preventScroll: true}); return; }
+  if (!landed.length) { $(stay ? returnId : focus)?.focus({preventScroll: true}); return; }
   chooseZones(landed.map(piece => piece.key), landed.filter(piece => piece.partner).map(piece => piece.key));
   const radio = kind && $(`zone-panel-mode-${kind}`);
   if (radio && !radio.checked) radio.click();
@@ -1208,7 +1210,7 @@ document.addEventListener("keydown", event => {
   if (!cutting || event.key !== "Escape") return;
   event.preventDefault();
   if (event.repeat || cutting.busy) return;
-  if (!cutting.box && !cutting.ghost && !window.elevationDrawing()) { endCut(); return; }
+  if (!cutting.box && !cutting.ghost && !window.elevationDrawing()) { endCut({back: true}); return; }
   for (const input of Object.values(cutting.panel.inputs)) input.value = input.defaultValue;
   setCutBox(null);
 });
@@ -4002,7 +4004,10 @@ function viewSwitch(now, roles) {
 // 標頭最右邊那一顆：在正在看的那一面（整間房時從前牆開始）就地打開立面圖畫框；切區中再按一次收起來、停在那一面。
 function cutButton(roles) {
   const wall = faceOpen ?? roles.front;
-  const cut = button("zf-cut", "切區", "zone-tab-cut", () => cutting ? action(finishCut) : cutFace(wall, "zone-tab-cut"));
+  const cut = button("zf-cut", "切區", "zone-tab-cut", event => {
+    if (!cutting) cutFace(wall, "zone-tab-cut");
+    else if (!(event.detail && cutting.pressBusy)) action(finishCut);
+  });
   cut.setAttribute("aria-pressed", "false");
   cut.title = `在${zoneFaceName(wall)}畫框切區`;
   return cut;

@@ -875,6 +875,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zc-why{margin:0 0 8px;padding:6px 10px;border-left:3px solid var(--ink);background:var(--ctl);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 #zone-page .zf-seg.zc-kinds{display:grid;grid-template-columns:1fr 1fr 1fr;margin-top:8px}
 #zone-page .zc-kinds button{padding:6px 0;font-size:14px;text-align:center}
+#zone-page #zone-tab-cut[aria-disabled=true]{opacity:.5;cursor:default}
 #zone-page .zc-kinds button:disabled{opacity:1;color:var(--faint);background:none;cursor:default}
 #zone-page .zc-row{display:flex;align-items:center;gap:16px;margin-top:10px}
 #zone-page .zc-row button:is(.zc-quiet,.zc-solid){margin:0;padding:4px 14px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:13.5px;line-height:1.5;white-space:nowrap}
