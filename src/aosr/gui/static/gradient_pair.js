@@ -56,11 +56,9 @@ function ranFor(job) {
   return Number.isFinite(seconds) ? `跑了 ${window.durationWords(Math.max(0, Math.round(seconds)))}` : null;
 }
 
-// 選著的那一份自己讀不到：清單上的舊狀態不能拿來按，跟頁底、jobAction 同一個讀取結果。
-function pairUnread(jobId) { return jobId === selectedJob && jobId === lostJob; }
-
 function pairCard(job, better) {
-  const lost = pairUnread(job.job_id), actions = lost ? {} : job.actions;
+  // 這一份自己讀不到（不管現在看的是哪一份）：清單上的舊狀態不能拿來按，跟頁底、jobAction 同一個讀取結果。
+  const lost = jobLost(job.job_id), actions = lost ? {} : job.actions;
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
   const button = (id, text, shown, action, css) => shown
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
@@ -141,7 +139,7 @@ function showPair() {
 }
 
 async function pairAction(jobId, action) {
-  if (pairUnread(jobId)) { say("pair-message", "這一份還沒讀到，等畫面換好再按", true); showPair(); return; }
+  if (jobLost(jobId)) { say("pair-message", "這一份還沒讀到，等畫面換好再按", true); showPair(); return; }
   const group = byId("pair-block").dataset.group;
   const here = () => byId("pair-block").dataset.group === group;  // 回覆到的時候還看著同一次，才把話寫上去
   const spot = heldSpot = spotOn(jobId, action);

@@ -149,6 +149,23 @@ function nearWalls(room, depth) {
   }
   return best.walls;
 }
+// 現在這個角度沒畫出來的面。peek：右欄清單滑過天花時暫時露出來，離開就收（那顆「顯示天花」不跟著動）。
+let peek = false;
+function hiddenWalls(room, depth) { return new Set([...(state.ceiling || peek ? [] : ["ceiling"]), ...(state.near ? [] : nearWalls(room, depth))]); }
+// 右欄清單滑過一列（#2103）：那幾區的面一面都沒畫出來時，轉到看得到最多面的那個角度（四個方向裡轉最少的），離開不轉回去；
+// 已經看得到就不動。平面看法、正在拖的時候不轉。walls 是空的＝離開。
+function reveal(walls) {
+  if (!lastShown?.picture?.isConnected || state.plan || drag) return;
+  const {room} = lastShown, {depth} = camera(room), above = walls.length > 0 && walls.every(wall => wall === "ceiling");
+  const hidden = hiddenWalls(room, depth), upright = walls.filter(wall => wall !== "ceiling");
+  if (upright.length && upright.every(wall => hidden.has(wall))) {
+    const turns = [0, 1, 3, 2].map(step => { const yaw = state.yaw + step * Math.PI / 2, near = nearWalls(room, camera(room, yaw).depth);
+      return {yaw, seen: upright.filter(wall => !near.includes(wall)).length}; });
+    state.yaw = turns.reduce((best, turn) => turn.seen > best.seen ? turn : best).yaw;
+  } else if (peek === above) return;
+  peek = above;
+  lastShown.redraw();
+}
 // 一區在那一面上的長方形（u0、u1、v0、v1）；整面一區就是整面。
 function zoneBox(item, wall, room) {
   const [w, h] = faceSize(wall, room), zone = item.zone ?? {};
@@ -247,7 +264,7 @@ function draw(target, data) {
   const front = zoneFaceKeys()[0];
   const angle = {x0: -Math.PI / 2, xL: Math.PI / 2, y0: Math.PI, yL: 0}[front] ?? 0;
   const {at, depth} = state.plan ? camera(room, angle, Math.PI / 2) : camera(room);
-  const hidden = new Set([...(state.ceiling ? [] : ["ceiling"]), ...(state.near ? [] : nearWalls(room, depth))]);
+  const hidden = hiddenWalls(room, depth);
   const defs = svg("defs"), hatch = svg("pattern", {id: "zv3-hatch", width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"});
   hatch.append(svg("line", {x1: 0, y1: 0, x2: 0, y2: 7, class: "zv3-hatch-line"}));
   defs.append(hatch);
@@ -279,17 +296,11 @@ function draw(target, data) {
   const walls = state.plan ? ["floor"] : Object.keys(faces).filter(wall => !hidden.has(wall) && drawable(wall));
   const centre = wall => depth(facePoint(wall, room));
   walls.sort((a, b) => (a === "floor" ? -1 : b === "floor" ? 1 : centre(b) - centre(a)));
-  // 滑過一面時右欄那一面那一列跟著亮（#2010）。
   const chosenWalls = new Set(selected.map(id => id.split("/")[0]));
   // 牆名先佔位，區名讓開它。沒叫出靠近的牆、天花時沒有誰會擋住誰，字一律疊在所有的面上面，不被隔壁那一面的邊切掉一半。
   const light = [], labels = [], names = [], open = !state.near && !state.ceiling;
   for (const wall of walls) {
     const face = svg("g", {class: "zv3-face", "data-wall": wall});
-    const linkRow = on => document.getElementById(`zone-face-row-${wall}`)?.classList.toggle("zv-hot", on);
-    face.addEventListener("pointerenter", () => linkRow(true));
-    face.addEventListener("pointerleave", () => linkRow(false));
-    face.addEventListener("focusin", () => linkRow(true));
-    face.addEventListener("focusout", () => linkRow(false));
     for (const item of faces[wall]) {
       const poly = zonePolygon(wall, room, zoneBox(item, wall, room), outline, plan);
       if (poly.length < 3) continue;
@@ -302,6 +313,8 @@ function draw(target, data) {
         "aria-label": words(item)});
       zone.append(svg("title", {}, words(item)));
       const pick = () => toggle(item.id, wall);
+      // 滑過、鍵盤走到這一區：右欄清單那一列跟著亮（#2103）。
+      for (const [type, on] of [["pointerenter", true], ["pointerleave", false], ["focus", true], ["blur", false]]) zone.addEventListener(type, () => data.hover?.(item.id, on));
       zone.addEventListener("click", () => { if (!moved) pick(); });
       zone.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(); } });
       face.append(zone);
@@ -407,8 +420,9 @@ function view(data) {
   if (data.size) { WIDTH = data.size.W; HEIGHT = data.size.H; }
   const picture = svg("svg", {id: "zone-3d", class: "zv3", viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: "group",
     "aria-label": state.plan ? "房間平面圖" : "3D 房間：點一塊選它"});
-  const redraw = () => draw(picture, data);
-  lastShown = {picture, redraw};
+  peek = false;
+  const redraw = () => { draw(picture, data); data.redrawn?.(); };
+  lastShown = {picture, redraw, room: data.room};
   picture.append(svg("title", {}, "拖曳可以轉；沒顯示的面點不到"));
   picture.addEventListener("pointerdown", event => {
     if (event.button !== 0 || state.plan) return;
@@ -447,5 +461,5 @@ document.addEventListener("plan-drawn", event => {
 });
 // 考卷用：轉到指定角度（弧度）再畫一次，量區名與鎖頭的位置（#2010）。
 function turn(yaw, pitch) { state.yaw = yaw; state.pitch = pitch; lastShown?.redraw(); }
-window.zone3d = {view, tools, flatChosen, chooseFlat, placeLabels, turn};
+window.zone3d = {view, tools, flatChosen, chooseFlat, placeLabels, turn, reveal};
 })();

@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, FloatRect, Page, expect
 
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import check_door_leaf_counts_as_fixed_everywhere, pick_fixed_row, wait_candidates_shown
+from tests.engine._zone_material_steps import check_door_leaf_counts_as_fixed_everywhere, expect_other_walls, pick_fixed_row, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _open_overview, _prepare, _settled
@@ -144,7 +144,7 @@ def test_a_mixed_pick_gets_no_same_as_rule_mark_when_one_zone_would_keep_a_diffe
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        expect_other_walls(page, "search")
         _click_zone(page, "y0/auto1")
         _click_zone(page, "x0/whole_wall")
         expect(page.locator("#zone-panel-option-search")).to_be_visible()
@@ -153,7 +153,7 @@ def test_a_mixed_pick_gets_no_same_as_rule_mark_when_one_zone_would_keep_a_diffe
         page.locator("#zone-panel-cancel").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         _click_zone(page, "yL/z3")
-        expect(page.locator("#zone-panel-option-search #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=search]")).to_have_text("＝其他牆面")
         assert watched.page_errors == [] and watched.console_errors == []
 
 

@@ -228,7 +228,7 @@ def test_segment_shows_only_its_label_and_remains_keyboard_operable(tmp_path: Pa
         _open_overview(page)
         _click_zone(page, "yL/auto1")
         # 方向鍵依序走過最佳化材料、指定材料、不貼（原本的牆）。
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不貼（原本的牆）")
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("初始材質")
         option = page.locator("#zone-panel-option-search")
         expect(option).to_have_text("最佳化材料")
         expect(option.locator(".zv-sw")).to_have_count(0)

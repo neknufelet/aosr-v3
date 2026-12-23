@@ -185,7 +185,7 @@ def test_send_to_search_stays_put_while_red(tmp_path: Path, browser: Browser) ->
         edit_depth(page, "x0", "z1", "10")
         _red(page, "z1")
         page.evaluate("sendToSearch()")
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好才能開始挑材料")  # 送出那一路的回話（searchNote）
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("改好才能開始最佳化材料")  # 送出那一路的回話（searchNote）
         assert page.url == f"{base}/?step=03"
         assert not (tmp_path / "designs" / "room109.json").exists()
         assert cast(int, page.evaluate("limitsRedCount()")) == 1

@@ -1,6 +1,6 @@
 /* 超過限制的區塊標紅（#1111，#1082 第 1-4 段）：每次確定的改動之後（切完一面、換了做法或材料、改了深度上限、
    改了房間尺寸、打開方案、改了第 1 段任一格，#1265 單元 6 起不再有「檢查」鈕）把表單現在的樣子與設計設定交伺服器判（/api/zone-limits），回來的每一條照原文
-   寫在那一區旁邊；紅的擋「開始挑材料」（開跑那邊伺服器也照同一把再擋一次）。判法只在伺服器一份，這裡只畫。
+   寫在那一區旁邊；紅的擋「開始最佳化材料」（開跑那邊伺服器也照同一把再擋一次）。判法只在伺服器一份，這裡只畫。
    不從每個輸入事件發（房間、喇叭、座位每打一個字都會觸發），不鎖頁；晚到的回覆照世代號丟掉。
    回覆到的時候使用者正在立面圖那一區的某一格打字、或正在拖框：先不重畫（重畫會換掉那一格或那張圖，打到一半的字、
    拖到一半的框就沒了），離開那一格、放開滑鼠再畫。 */
@@ -59,12 +59,12 @@ function refreshZoneLimits() {
   if (zoneLimits?.status !== "checked") window.refreshAxisWords();
   return zoneLimitsRequest;
 }
-// 「開始挑材料」要的是最新那次的判決：還在路上就等它回來（不會丟錯：檢查失敗也是一份判決）。
+// 「開始最佳化材料」要的是最新那次的判決：還在路上就等它回來（不會丟錯：檢查失敗也是一份判決）。
 // 不 await 手上那一個請求（逐塊審主線第五步 Astra M9：那一個一直不回、較新的一次卻已經收下時會死等；它早就回來了的話再 await
 // 只讓出微任務、不讓出事件迴圈，整頁卡死，雲端考卷關分頁時卡住 30 分鐘），也不定時回頭看：等的人掛進 zoneLimitsWaiters，
 // 判決收下的那一刻（checkZoneLimits）叫醒，醒了照 zoneLimitsFresh 判是不是要的那一份。
 // 標了「之前收的不算」、新的一次還沒送出去（staleZoneLimits 之後、refreshZoneLimits 之前）也照樣等（agy N6：修前那一下立刻回舊判決，
-// 「開始挑材料」與選區照舊判決放行）：等的是 zoneLimitsFresh 那一個訊號，跟配對、鏡子、右欄上限看的同一個。
+// 「開始最佳化材料」與選區照舊判決放行）：等的是 zoneLimitsFresh 那一個訊號，跟配對、鏡子、右欄上限看的同一個。
 // 整段最多等跟搜尋頁一樣久（app_shell.js 的 LEAVE_WAIT_MS）：等到了還沒收下最新那一次，回一份「沒檢查成」的判決
 // （late，不寫進 zoneLimits），呼叫的人照「沒檢查成」講、放開鎖，不讓整頁一直鎖著。
 function lateZoneLimits() {
@@ -207,12 +207,12 @@ function refusalSpans() {
 }
 // 超過限制只講一次（KKT 12-01：同一件事左欄、主區、上下各講一遍，還夾著內部代號）：一行結論；哪幾處收在點開之後，
 // 同一面同一句的區併成一句、照畫面上的號碼與名字叫（不露 z2、auto1 這種代號）。那一面已經寫在各區底下的不再列。
-const LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料";
+const LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始最佳化材料";
 // 標紅的不一定是超過限制（雲端新增 C-3）：准用清單裡材料庫找不到的代號（伺服器那一條的代號 allowed_unknown）也標紅、也擋開跑，
 // 但那是材料不在了，照實講；兩種都有就兩件事都講。認法照伺服器那一條的代號，不比對字。
 const MISSING_RED_CODE = "allowed_unknown";
-const MISSING_RED_WORDS = "准用清單有材料庫找不到的材料（可能刪了），拿掉或換一筆才能開始挑材料";
-const BOTH_RED_WORDS = "標紅的區超過限制，准用清單也有材料庫找不到的材料，改好才能開始挑材料";
+const MISSING_RED_WORDS = "准用清單有材料庫找不到的材料（可能刪了），拿掉或換一筆才能開始最佳化材料";
+const BOTH_RED_WORDS = "標紅的區超過限制，准用清單也有材料庫找不到的材料，改好才能開始最佳化材料";
 function redLineCodes() {
   const lines = [...(zoneLimits?.design ?? []), ...Object.values(zoneLimits?.walls ?? {}).flat(),
     ...Object.values(zoneLimits?.zones ?? {}).flatMap(items => Object.values(items).flat())];
@@ -228,7 +228,7 @@ function limitsRedHead(count) {
   if (!missing || missing > count) return `${count} 條超過限制`;
   return over > 0 ? `${over} 條超過限制、${missing} 條材料庫找不到` : `${missing} 條材料庫找不到`;
 }
-// 「這間房貼什麼」那一頁「開始挑材料」底下那一小句（zone_overview.js）同一種分法。
+// 「這間房貼什麼」那一頁「開始最佳化材料」底下那一小句（zone_overview.js）同一種分法。
 function limitsRedWhy() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
   return !missing ? "有超過限制的區要先改" : missing === codes.length ? "准用清單有找不到的材料要先處理" : "有超過限制或找不到材料的區要先改";

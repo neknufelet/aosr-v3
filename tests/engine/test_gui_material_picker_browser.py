@@ -1,5 +1,6 @@
 """03 材料選擇的瀏覽器考卷，使用合成房間、實際材料庫與存檔。"""
 from collections.abc import Iterator
+import re
 from pathlib import Path
 
 import pytest
@@ -155,16 +156,18 @@ def test_group_draft_does_not_change_another_zones_saved_range_card(picker: Page
     _apply(picker)
     _save_group(picker, "窄空腔", [WOOL, "none"], {WOOL: {"porous_m": [0.05, 0.2], "cavity_m": [0, 0.1]}})
     open_groups(picker)
-    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
-    summary = picker.locator('.zv-search-group[data-zones="yL/z1"] .zv-group-summary')
-    saved_text, saved_summary = card.inner_text(), summary.inner_text()
+    row = picker.locator('.zv-search-group[data-zones="yL/z1"] .zv-group-choices')
+    card = row.locator(f'[data-choice="{WOOL}"]')
+    saved_text, saved_summary = card.get_attribute("title") or "", row.inner_text()
+    assert "空腔 0～150 mm" in saved_text and "範圍改窄了" in saved_summary
     _click_zone(picker, "yL/z3")
     picker.get_by_label("我的材料組", exact=True).select_option(label="窄空腔")
     row_options(picker, WOOL)
     picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
     expect(picker.locator(f"#zone-panel-range-{WOOL}-cavity-high")).to_have_value("100")
-    expect(card).to_have_text(saved_text)
-    expect(summary).to_have_text(saved_summary)
+    picker.locator("#zone-panel-cancel").click()  # 改一區開著時清單收起來（#2103）：取消後再看
+    expect(card).to_have_attribute("title", saved_text)
+    expect(row).to_have_text(saved_summary)
     assert picker.evaluate("zoneDesign.zones.yL.z1.ranges.glass_wool_48k.cavity_m") == [0, 0.15]
 
 
@@ -210,14 +213,17 @@ def test_range_fields_and_saved_cards_show_millimetres(picker: Page) -> None:
         "porous_m": [0.05, 0.1], "cavity_m": [0, 0.15],
     }
     open_groups(picker)
-    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
-    expect(card).to_have_text("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
+    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"]')
+    expect(card).to_have_attribute("title", re.compile("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）$"))
 
 
 def test_default_range_card_also_shows_millimetres(picker: Page) -> None:
     open_groups(picker)
-    card = picker.locator(f'.zv-search-group[data-zones="yL/z1"] [data-choice="{WOOL}"] .zv-range')
-    expect(card).to_have_text("可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
+    row = picker.locator('.zv-search-group[data-zones="yL/z1"] .zv-group-choices')
+    expect(row).to_have_text(re.compile(r"最深 \d+ mm|最深不限"))
+    # 材料自己能調多少寫在小框那一列（清單只寫候選名稱與最深）。
+    _click_zone(picker, "yL/z1")
+    expect(picker.locator(f"#zone-panel-row-{WOOL} .zv-range")).to_contain_text("棉厚 50–200 mm背後空腔 0–250 mm")
 
 
 def test_300_materials_keep_the_list_short_and_search_by_model(tmp_path: Path, browser: Browser) -> None:

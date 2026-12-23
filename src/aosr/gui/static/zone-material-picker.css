@@ -24,7 +24,9 @@
 #zone-page details.mp-group summary{padding:7px;color:var(--ink);background:var(--sunk)}
 #zone-page .mp-group summary > small{margin-left:6px;color:var(--soft);font-size:13px;font-weight:400}
 #zone-page .mp-count{float:right;text-align:right;margin-left:5px;font-size:13px;font-weight:400}
-#zone-page .mp-count small{display:block}
+#zone-page .mp-count small{display:inline;margin-left:8px}
+/* 搜尋時右邊多一段「符合 N 種」：排在同一行；真的排不下折行，標題列也跟著長高，不壓到第一筆材料。 */
+#zone-page details.mp-group > summary::after{content:"";display:block;clear:both}
 #zone-page .mp-chips{padding:6px;border-bottom:1px solid var(--line)}
 #zone-page .mp-chips button{padding:2px 6px}
 #zone-page .mp-group > button{width:100%;text-align:left;border:0;border-top:1px solid var(--line)}

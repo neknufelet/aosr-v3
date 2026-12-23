@@ -71,7 +71,9 @@ const look = {view: "flat", wall: null, lastWall: null, only: null, runs: false,
 let listingState = "wait", listingMisses = 0;
 // 現在選著的那一次讀到的樣子（{view} 或讀不到的 {failed}）；每一次另外要知道的：細節（放進 04 了沒）、03 之後改過沒有。
 let shownJob = null;
-let lostJob = null;  // 選著的那一次最後一次沒讀到：重讀的途中也算，讀到了才放開
+// 每一次各自最近那一趟單筆查詢讀到沒有（{at: 第幾趟, lost}）：沒讀到就擋住它的鈕，切去看別份、重讀途中都算，它自己讀到了才放開。
+const lastReads = new Map();
+let readSeq = 0;
 const jobFacts = new Map();
 const skipped = new Map();  // 按過「另開一次」：這一間這個時間以前開始的都留在紀錄裡，頁底從頭開始
 // 按過「回去核對分區」的那一次：記在這個分頁，從 03 回來就是新的一次（舊的留在紀錄），不會一直被叫回去核對。
@@ -949,8 +951,9 @@ function footSeen() {
   return readySeen(prep);
 }
 function jobSeen(id) {
-  const job = viewOf(id), facts = jobFacts.get(id);
-  if (!job) return {...window.finishSteps.judge({listing: id === selectedJob && shownJob?.failed ? "failed" : "wait"}), where: "job", job: id};
+  const lost = id === selectedJob ? shownJob?.failed : jobLost(id);  // 沒選著的那一次讀不到：清單上的舊樣子也不拿來給人按
+  const job = lost ? null : viewOf(id), facts = jobFacts.get(id);
+  if (!job) return {...window.finishSteps.judge({listing: lost ? "failed" : "wait"}), where: "job", job: id};
   const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad;
   const note = sendingJob === id ? "送出中…" : facts?.problem ? `${facts.problem}　可以再按一次。` :
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
@@ -1313,33 +1316,50 @@ function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
   refreshJobs();
 }
 
+function jobLost(id) { return lastReads.get(id)?.lost === true; }
+// 比較晚送出的那一趟說了算；變了就把並排那一塊的鈕收掉或放回來。
+function noteRead(id, at, ok) {
+  if (lastReads.get(id)?.at > at) return;
+  const before = jobLost(id);
+  lastReads.set(id, {at, lost: !ok});
+  if (before === ok) { showPair(); if (id !== selectedJob) paintFoot(); }
+}
+// 沒讀到、現在又沒選著的那幾次：輪詢時各自重讀，不然它的鈕回不來；不等它，卡住了也不拖住正在看的那一次。
+const rereading = new Set();
+async function reread(id) {
+  if (rereading.has(id)) return;
+  rereading.add(id);
+  const at = ++readSeq, reply = await api(`/api/gradient/jobs/${id}`);
+  rereading.delete(id);
+  noteRead(id, at, reply.ok);
+}
+function rereadLost() {
+  for (const job of knownJobs) if (job.job_id !== selectedJob && jobLost(job.job_id)) reread(job.job_id);
+}
+
 async function refreshJob() {
   if (!selectedJob) return;
-  const job = selectedJob;
+  const job = selectedJob, at = ++readSeq;
   const viewRequest = api(`/api/gradient/jobs/${job}`);
   const detailRequest = api(`/api/gradient/runs/${job}/detail`);
   const view = await viewRequest;
+  noteRead(job, at, view.ok);
   if (job !== selectedJob) return;
   if (view.ok) rememberJobOwner(view.body.scheme_id);
   const detail = await detailRequest;
   if (job !== selectedJob) return;
-  const unread = pairUnread(job);
   byId("job-block").hidden = false;
   if (!view.ok) {
     clearJobView();
     shownJob = {id: job, failed: true};
-    lostJob = job;
     byId("job-head").textContent = "還沒取得進度";
     say("job-state", `讀不到這一次：${errorText(view)}`, true);
     if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
-    if (!unread) showPair();  // 並排那一塊的鈕也收掉
     paintPage();
     return;
   }
-  if (unread) lostJob = null;
   jobFacts.set(job, {...jobFacts.get(job), state: detail.ok ? "ok" : "failed", detail: detail.ok ? detail.body : null, at: Date.now(), edited: view.body.edited_since ?? null});
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
-  if (unread) showPair();  // 讀回來了：並排那一塊的鈕放回來
 }
 
 const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"];
@@ -1511,7 +1531,7 @@ function showJob(job, detail, detailError) {
 
 // 頁底那一顆送的是畫它的那一次（id），不是送出那一刻選著的那一次；選著的那一次畫面還沒換好就先不送。
 function shownIsSelected(id) {
-  if (id !== selectedJob || (shownJob && shownJob.id === id && !shownJob.failed)) return true;
+  if (!jobLost(id) && (id !== selectedJob || (shownJob && shownJob.id === id && !shownJob.failed))) return true;
   say("job-message", "這一次還沒讀到，等畫面換好再按", true);
   return false;
 }
@@ -1572,6 +1592,7 @@ async function poll() {
       await refreshBuilds();
       await refreshJobs();
       if (selectedJob) await refreshJob();
+      rereadLost();
     } while (pollAgain);
   } finally {
     polling = false;

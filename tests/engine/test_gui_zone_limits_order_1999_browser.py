@@ -30,6 +30,7 @@ def test_face_rows_wait_for_the_face_names_and_never_start_with_the_floor(tmp_pa
         page.reload()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#zone-map")).to_be_visible()
+        page.locator("#zone-list-by-wall").click()
         expect(page.locator("#zone-slot button.zv-face-row")).to_have_count(6)
         assert held, "限制判決應該還扣著"
         rows = page.locator("#zone-slot button.zv-face-row")

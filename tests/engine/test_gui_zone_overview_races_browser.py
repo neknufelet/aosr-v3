@@ -69,6 +69,7 @@ def test_leaving_a_face_while_a_click_waits_for_the_pairing_drops_the_late_click
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
+        page.locator("#zone-list-by-wall").click()
         page.locator("#zone-face-row-x0").click()
         expect(page.locator("#zone-face-map")).to_be_visible()
         held: list[Route] = []

@@ -21,7 +21,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.reporting.scheme import Scheme
-from tests.engine._zone_material_steps import open_groups
+from tests.engine._zone_material_steps import APART, open_groups
 from tests.engine._zone_material_steps import row_options
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
@@ -179,6 +179,11 @@ def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_
         page = watched.page
         _open_overview(page)
         open_groups(page)
+        # 清單一樣、範圍不同的兩列各寫各的範圍（滑到材料名上看得到），不是只差區名；沒改過範圍的那一列沒有。
+        ranged = "[data-choice][data-ranged]"
+        expect(page.locator(f".zv-search-group[data-zones='yL/z1'] {ranged}")).to_have_attribute("title", re.compile("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）$"))
+        expect(page.locator(f".zv-search-group[data-zones='yL/z2'] {ranged}")).to_have_attribute("title", re.compile("這一區自己的範圍：棉 50～200 mm、空腔 0～100 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）$"))
+        expect(page.locator(".zv-search-group[data-zones*='yL/z3'] [data-ranged]")).to_have_count(0)
         _click_zone(page, "yL/z1")
         _click_zone(page, "yL/z2")
         row_options(page, WOOL)
@@ -187,10 +192,6 @@ def test_zones_with_different_ranges_show_empty_cells_and_keep_their_own_unless_
             expect(page.locator(f"#zone-panel-range-{WOOL}-{part}-mixed")).to_have_text("各區不同；不動它，各區照目前的")
             for end in ("low", "high"):
                 expect(page.locator(_cell(page, WOOL, part, end))).to_have_value("")
-        # 選著區時右欄的清單卡收起來：清單一樣、範圍不同的兩張也寫出各自的範圍，不是只差區名。
-        expect(page.locator(".zv-search-group[data-zones='yL/z1'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
-        expect(page.locator(".zv-search-group[data-zones='yL/z2'] [data-ranged]")).to_have_text("這一區自己的範圍：棉 50～200 mm、空腔 0～100 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
-        expect(page.locator(".zv-search-group[data-zones*='yL/z3'] [data-ranged]")).to_have_count(0)
         _shot(page, tmp_path, "2-zones-differ")
         page.locator("#zone-panel-depth").fill("280")
         _apply(page)
@@ -278,24 +279,22 @@ def test_list_cards_split_by_range_and_read_out_the_range_each_group_uses(tmp_pa
         _settled(page)  # 限制檢查回來會重畫整頁：先等它畫好再讀、再捲（雲端慢機器上撞過「元素已不在頁面上」）
         cards = page.locator("#zone-page .zv-search-group").evaluate_all("cards => cards.map(card => [card.id, card.dataset.zones.split(' ').sort()])")
         assert cards == [["zone-group", ["yL/auto1", "yL/auto2", "yL/z3"]], ["zone-group-2", ["yL/z1", "yL/z2"]]], cards
-        expect(page.locator(f"#zone-group-choices > [data-choice={WOOL}] .zv-range")).to_have_text(
-            "可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
-        ranged = page.locator(f"#zone-group-2-choices > [data-choice={WOOL}] .zv-range")
-        expect(ranged).to_have_text("這幾區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
-        expect(ranged).to_have_attribute("data-ranged", "true")
-        expect(page.locator(f"#zone-group-2-choices > [data-choice={THIN}] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
-        groups = page.locator("#zone-special .zv-group").evaluate_all("groups => groups.map(group => group.dataset.zones.split(' ').sort())")
-        assert ["yL/auto1", "yL/auto2", "yL/z1", "yL/z2", "yL/z3"] in groups, groups
+        # 照材料頁的那一列不另外寫範圍；改過範圍的那一列，滑到材料名上寫這幾區自己的範圍，列上講有幾筆改窄。
+        expect(page.locator("#zone-group [data-ranged]")).to_have_count(0)
+        ranged = page.locator("#zone-group-2-choices > [data-ranged]")
+        expect(ranged).to_have_attribute("data-choice", WOOL)
+        expect(ranged).to_have_attribute("title", re.compile("這幾區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）$"))
+        expect(page.locator("#zone-group-2")).to_contain_text("1 筆範圍改窄了")
+        # 範圍不算另一種做法：前牆五區都還是另外指定。
+        assert set(cast(list[str], page.evaluate(APART))) >= {"yL/auto1", "yL/auto2", "yL/z1", "yL/z2", "yL/z3"}
         page.locator("#zone-group-2").scroll_into_view_if_needed()
         _shot(page, tmp_path, "4-cards-read-ranges")
         page.locator("#zone-group-2-select").click()
-        expect(page.locator("#zone-group-2 [data-ranged]")).to_have_text(
-            "這幾區自己的範圍：棉 50～100 mm、空腔 0～150 mm（材料頁是棉 50～200 mm、空腔 0～250 mm）")
-        expect(page.locator("#zone-group-2")).to_contain_text("1 筆範圍改窄了")
+        assert sorted((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == ["yL/z1", "yL/z2"]
         row_options(page, WOOL)
         page.locator(f"#zone-panel-remove-{WOOL}").click()
         _apply(page)
-        expect(page.locator("#zone-page .zv-range[data-ranged]")).to_have_count(0)
+        expect(page.locator("#zone-list [data-ranged]")).to_have_count(0)
         _close_and_save(page)
         assert watched.page_errors == [] and watched.console_errors == []
     zones, _ = _stored(tmp_path)
@@ -493,7 +492,7 @@ def test_control_without_touching_ranges_the_saved_design_is_byte_for_byte_part_
         for wall in ("front", "left") if front_first else ("left", "front"):
             _control_edit_wall(page, wall)
         open_groups(page)
-        page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
+        page.locator("#zone-group-select").click()
         front = {"yL/z1", "yL/z2"} if front_first else {"yL/z3", "yL/auto1", "yL/auto2"}
         assert set((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == front | {"x0/whole_wall"}
         row_options(page, "glass_wool_96k")
@@ -676,8 +675,8 @@ def test_a_late_limits_answer_redraws_the_page_but_keeps_the_cursor_in_the_range
 
 
 def test_when_ranges_split_the_rule_group_no_card_claims_the_zones_that_follow_the_rule(tmp_path: Path, browser: Browser) -> None:
-    """其他牆面的規則是最佳化材料（考卷那份設計，14 區照規則）：清單卡寫「沒另外指定的牆區」。右牆六區有自己的範圍、規則那一組
-    拆成兩張：哪一張都沒管全部照規則的區，兩張都照名字點區，不寫「沒另外指定的牆區」（S5）。"""
+    """最佳化材料的 14 區同一份清單：清單上一列。右牆六區有自己的範圍時拆成兩列：哪一列都照自己管的那幾區點名、寫幾區，
+    兩列合起來就是原來那 14 區，沒有一列把別列的區也算進去（S5）。"""
     plain, split = tmp_path / "plain", tmp_path / "split"
     plain.mkdir()
     split.mkdir()
@@ -686,16 +685,24 @@ def test_when_ranges_split_the_rule_group_no_card_claims_the_zones_that_follow_t
     for key in (f"auto{n}" for n in range(1, 7)):
         cast(dict[str, dict[str, Doc]], ranged["zones"])["xL"][key] = {**SEARCH, "ranges": {WOOL: NARROW}}
     _prepare(split, ranged)
-    for folder, claimed in ((plain, True), (split, False)):
+    whole: set[str] = set()
+    for folder in (plain, split):
         with _serve(folder) as base, _open(browser, base) as watched:
             page = watched.page
             _open_overview(page)
             open_groups(page)
-            who = page.locator("#zone-page .zv-search-group .zv-who").all_inner_texts()
-            assert any("沒另外指定的牆區" in line for line in who) is claimed, who
-            if not claimed:
-                expect(page.locator("#zone-page .zv-range[data-ranged]")).to_have_count(1)
-                assert sum(line.startswith("這組有 6 區：B 右牆整面") for line in who) == 1, who
+            rows = [cast(list[str], row) for row in page.locator("#zone-slot .zv-search-group .zv-method-row").evaluate_all(
+                "rows => rows.map(row => [row.dataset.zones, row.querySelector('.zv-where').textContent, row.querySelector('.zv-row-count').textContent])")]
+            assert all(count == f"{len(zones.split())} 區" for zones, _, count in rows), rows
+            shared = [set(zones.split()) for zones, _, _ in rows if "y0/auto1" not in zones.split()]  # 清單本來就不一樣的那一區另外一列
+            if folder is plain:
+                assert len(shared) == 1 and len(shared[0]) == 14, rows
+                whole = shared[0]
+            else:
+                right = {f"xL/auto{n}" for n in range(1, 7)}
+                expect(page.locator("#zone-list [data-ranged]")).to_have_count(1)
+                assert len(shared) == 2 and right in shared and shared[0] | shared[1] == whole and not shared[0] & shared[1], rows
+                assert [where for zones, where, _ in rows if set(zones.split()) == right] == ["B 右牆整面"], rows
             assert watched.page_errors == [] and watched.console_errors == []
 
 

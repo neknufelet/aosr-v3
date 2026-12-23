@@ -46,6 +46,7 @@ from tests.engine.test_gui_zone_frame_browser import _BOOTED, _BOXES, _ORANGE, _
 Record = dict[str, object]
 NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED = "opt-new", "opt-wait", "opt-stopped", "opt-failed", "opt-next", "opt-in04", "opt-edited"
 CARRY = "opt-carry"  # 做完自動接著做（#2114）那一題自己的一間
+PAIR = "opt-pair"  # 真的按開始、會留下紀錄的那一題自己一間：別題查的「還沒開始過」不受先後影響
 RED = "rgb(232, 143, 134)"
 OF_03 = {"head": "#zone-head", "keys": "#zone-keys", "nav": "#zone-mini-plan", "foot": "#zone-result", "go": "#zone-page-search"}
 HERE = {"head": "#plan-head", "keys": "#plan-keys", "nav": "#plan-nav", "foot": "#plan-foot", "go": "#plan-foot .finish-go"}
@@ -165,9 +166,9 @@ def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator
             return dict(kept[job.job_id])
 
         patch.setattr(GradientJobs, "_wall_names", wall_names)
-        box = shoebox()
-        for name in (NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED, CARRY):
-            _put_room(site, name, eight_faces() if name == NEW else box)
+        eight, box = eight_faces(), shoebox()
+        for name in (NEW, PAIR, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED, CARRY):
+            _put_room(site, name, eight if name in (NEW, PAIR) else box)
         _put_records(site)
         with _serve(site.folder, site.launcher, 2) as site.base, _open(browser, "about:blank") as site.watched:
             site.page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
@@ -280,7 +281,7 @@ def test_the_footer_has_one_main_button_in_every_state(site: Site) -> None:
 
 
 def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_survives_another(site: Site) -> None:
-    page = _go(site, NEW)
+    page = _go(site, PAIR)
     pick, both, one = page.locator("#gpu-index"), page.locator("#two-runs-line"), page.locator("#one-run-line")
     expect(both).to_contain_text("卡 1 從")
     expect(both).to_contain_text("卡 2 從")
@@ -293,7 +294,7 @@ def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_s
     expect(both).to_be_hidden()
     pick.select_option("auto")
     expect(both).to_contain_text("卡 1 從")
-    with page.expect_request(lambda request: request.method == "POST" and f"/schemes/{NEW}/start" in request.url) as sent:
+    with page.expect_request(lambda request: request.method == "POST" and f"/schemes/{PAIR}/start" in request.url) as sent:
         page.locator("#start").click()
     body = cast(Record, sent.value.post_data_json)
     seen = cast(list[Record], body["seen"])
@@ -312,15 +313,15 @@ def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_s
     expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
     assert page.evaluate(_NEAR) == [] and page.locator("#plan-foot button:not(.finish-stop, .finish-go)").count() == 0
 
-    page = _go(site, NEW)  # 正在跑時重新整理：選房間那一格會寫誰正在跑，用語也要是新的
-    expect(page.locator("#scheme-pick option", has_text=NEW)).to_contain_text("正在最佳化材料")
+    page = _go(site, PAIR)  # 正在跑時重新整理：選房間那一格會寫誰正在跑，用語也要是新的
+    expect(page.locator("#scheme-pick option", has_text=PAIR)).to_contain_text("正在最佳化材料")
     assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS)]
 
-    views = [job for job in cast(list[Record], _jobs(site.folder, site.launcher).listing()["jobs"]) if job["scheme_id"] == NEW]
+    views = [job for job in cast(list[Record], _jobs(site.folder, site.launcher).listing()["jobs"]) if job["scheme_id"] == PAIR]
     views.sort(key=lambda view: str(cast(list[Record], view["steps"])[0]["unit"])[-1])
     site.scored(views[0], 3.4)
     site.scored(views[1], 3.1)
-    page = _go(site, NEW)
+    page = _go(site, PAIR)
     expect(cards.nth(1)).to_contain_text("較好")
     expect(page.locator("#plan-foot small")).to_contain_text("卡 2（較好的那份）")
     _open_another(site, page)

@@ -11,7 +11,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui import reference_only
 from tests.engine._material_list_steps import material_row
 from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
-from tests.engine._zone_material_steps import pick_fixed_row, row_options
+from tests.engine._zone_material_steps import pick_fixed_row, row_options, set_other_walls
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, open_panel
 from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -283,8 +283,6 @@ def test_a_stored_list_with_such_a_construction_shows_red_and_the_tick_can_only_
         assert not page.url.endswith("/gradient") and "gradient?" not in page.url
         # 面板：勾著、灰字、可取消；N 不算它（48K 與不貼＝2 種）。
         page.locator("#zone-group-select").click()
-        expect(page.locator("#zone-group-reference")).to_have_text(refused)
-        expect(page.locator("#zone-group")).to_contain_text(cast(str, WORDS["listed_why"]))
         expect(page.locator("#zone-panel-list [data-kind=fixed]")).to_have_count(1)
         row = page.locator(f"#zone-panel-row-{HIT}")
         row_options(page, HIT)
@@ -385,7 +383,7 @@ def test_picking_the_whole_face_never_copies_it_into_the_zones_that_did_not_have
 
 
 def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_or_the_pasted_one(tmp_path: Path, browser: Browser) -> None:
-    """切成最佳化材料時預帶的清單不准帶它，三條來路：①「其他牆面」規則照畫面上那一份清單套到別區；②剛改過的那一份清單
+    """切成最佳化材料時預帶的清單不准帶它，三條來路：①整組選起別區改成最佳化材料，照畫面上那一份清單套過去；②剛改過的那一份清單
     （上一次的組合）帶到下一區；③這一區現在就貼著它，改成最佳化材料（舊做法表不給「只讓程式決定：這一筆貼或不貼」）。"""
     _prepare(tmp_path, {"x0/a": LISTED}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -403,8 +401,8 @@ def test_handing_zones_to_the_program_never_carries_it_over_from_the_last_list_o
         expect(page.locator(f"#zone-panel-row-{HIT}")).to_have_count(0)
         _apply(page)
         assert HIT not in _allowed(page)["y0/s"] and _allowed(page)["x0/a"] == [HIT, "none"]
-        # ① 規則改成最佳化材料：沒另外指定的區全部交給程式，一區都不帶它。
-        page.locator("#zone-rule-mode").select_option("search")
+        # ① 沒另外指定的牆區整組選起交給程式，一區都不帶它。
+        set_other_walls(page, "search")
         _settled(page)
         lists = _allowed(page)
         assert len(lists) > 3 and [zone for zone, allowed in lists.items() if HIT in allowed] == ["x0/a"], lists

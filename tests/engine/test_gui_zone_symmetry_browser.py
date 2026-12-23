@@ -606,6 +606,7 @@ def test_the_face_view_shows_the_pair_details_and_zones_can_be_picked_by_keyboar
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
+        page.locator("#zone-list-by-wall").click()
         page.locator("#zone-face-row-x0").click()
         expect(page.locator("#zone-face-map")).to_be_visible()
         page.locator("#zone-symmetry-details").click()

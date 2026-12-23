@@ -6,8 +6,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui import reference_only
-from tests.engine._zone_material_steps import open_groups
-from tests.engine._zone_material_steps import pick_fixed_row, row_options
+from tests.engine._zone_material_steps import expect_other_walls, open_groups, set_other_walls
+from tests.engine._zone_material_steps import pick_fixed_row, row_options, wait_candidates_shown
 from tests.engine._zone_panel_steps import choose_mode, edit_candidates
 from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -66,7 +66,7 @@ def test_the_old_table_search_row_is_stopped_and_says_the_refusal_in_red(tmp_pat
         page.wait_for_function(_UNLOCKED_AND_VERDICT_SHOWN)
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
         expect(in_step(page, "#zone-to-search-note")).to_have_class("note")
-        expect(in_step(page, "#zone-to-search-note")).to_have_text("交出 2 區最佳化材料；下一頁按「開始挑材料」才開始算")
+        expect(in_step(page, "#zone-to-search-note")).to_have_text("交出 2 區最佳化材料；下一頁按下開始才會算")
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -103,29 +103,28 @@ def test_zones_sharing_a_list_are_named_in_one_sentence_on_the_card_and_at_the_b
 
 
 def test_the_other_walls_card_carries_the_reminder_when_the_rule_pastes_such_a_construction(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面」指定材料命中那一筆：跟著規則的區圖上不寫名字，提醒寫在右欄那張卡的材料下面（伺服器給的一行），面板關著就看得到；
+    """一整組牆區指定材料命中那一筆：那幾區圖上不寫名字，提醒寫在右欄清單那一列下面（伺服器給的一行），面板關著就看得到；
     換成沒黏住的那一筆，那一行就沒有。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("fixed")
-        expect(page.locator("#zone-rule-reference")).to_have_count(0)  # 還沒選貼哪一種
-        page.locator("#zone-rule-material").select_option(HIT)
+        expect(page.locator("#zone-rule-reference")).to_have_count(0)  # 還沒貼它
+        set_other_walls(page, "fixed", HIT)
         _settled(page)
-        expect(page.locator("#zone-rule-material")).to_have_value(HIT)
+        expect_other_walls(page, "fixed")
         expect(page.locator("#zone-panel")).to_have_count(0)
-        mark = page.locator("#zone-rule #zone-rule-reference")
+        mark = page.locator("#zone-slot #zone-rule-reference")
         expect(mark).to_be_visible()
         expect(mark).to_have_text(cast(str, WORDS["map_line"]))
         assert WORDS["map_line"] == "".join(cast(list[str], WORDS["map_words"]))
         assert cast(float, mark.evaluate("node => parseFloat(getComputedStyle(node).fontSize)")) >= 12
-        box, select = mark.bounding_box(), page.locator("#zone-rule-material").bounding_box()
-        assert box is not None and select is not None and box["y"] >= select["y"] + select["height"]  # 在材料下拉的下面
-        page.locator("#zone-rule-material").select_option(PLAIN_ID)
+        box, row = mark.bounding_box(), page.locator("#zone-slot .zv-method-row[data-kind=fixed]").bounding_box()
+        assert box is not None and row is not None and box["y"] >= row["y"] + row["height"] - 1  # 在那一列的下面
+        set_other_walls(page, "fixed", PLAIN_ID)
         _settled(page)
-        expect(page.locator("#zone-rule-material")).to_have_value(PLAIN_ID)
+        expect_other_walls(page, "fixed")
         expect(page.locator("#zone-rule-reference")).to_have_count(0)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
@@ -160,55 +159,56 @@ def test_a_plain_product_pasted_on_an_original_wall_that_is_such_a_construction_
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
-def test_back_to_the_other_walls_says_why_it_cannot_and_changes_nothing(tmp_path: Path, browser: Browser) -> None:
-    """其他牆面是最佳化材料、清單裡有命中那一筆；另外指定的一區按「改回跟其他牆面一樣」：那一筆帶不過來、併不回去，
-    所以不改，訊息是伺服器那一句（不寫「改好了」）。其他牆面的清單沒有它時照常改得回去。"""
+def test_a_zone_joining_zones_that_list_the_bonded_entry_never_gets_it(tmp_path: Path, browser: Browser) -> None:
+    """18 區的清單裡有命中那一筆；剩下那一區也改成最佳化材料：預帶的清單沒有那一筆，套用也不會寫進去，別區的清單不動。
+    別區的清單沒有它時，照常帶同一份（#2103 前走「改回跟其他牆面一樣」，那一顆沒有了；防的是同一件事）。"""
     shared = [zone for zone in _wall_zones() if zone != "y0/s"]
-    _prepare(tmp_path, dict.fromkeys(shared, LISTED))
+    _prepare(tmp_path, dict.fromkeys(shared, LISTED), left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
-        before = page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])")
-        page.locator("#zone-special-reset").click()
-        expect(page.locator("#zone-page-note")).to_have_text(
-            f"其他牆面的清單裡有{HIT_LABEL}（不進程式最佳化）：先在「其他牆面」取消它，才能改回跟其他牆面一樣。")
-        _settled(page)
-        assert page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])") == before
-        expect(page.locator("#zone-special-reset")).to_have_count(1)
+        _click_zone(page, "y0/s")
+        page.locator("#zone-panel-mode-search").check()
+        wait_candidates_shown(page)
+        expect(page.locator(f"#zone-panel-row-{HIT}")).to_have_count(0)
+        _apply(page)
+        lists = _allowed(page)
+        joined = lists.pop("y0/s")
+        assert joined and HIT not in joined and list(lists.values()) == [LISTED] * 18
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
-    _prepare(tmp_path, dict.fromkeys(shared, WOOLS))
+    _prepare(tmp_path, dict.fromkeys(shared, WOOLS), left_right_symmetry="off")
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-special-reset").click()
-        _settled(page)
+        _click_zone(page, "y0/s")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
         assert _allowed(page)["y0/s"] == WOOLS
-        expect(page.locator("#zone-special-reset")).to_have_count(0)
+        expect(page.locator("#zone-page .zv-search-group")).to_have_count(1)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
-def test_back_to_the_other_walls_goes_through_when_every_zone_set_apart_already_lists_the_bonded_entry(
+def test_taking_another_entry_off_a_zone_that_already_lists_the_bonded_entry_keeps_it(
         tmp_path: Path, browser: Browser) -> None:
-    """#1216-e（Astra 補審 #1216 第 5 條）：其他牆面的清單有命中那一筆（LISTED）；另外指定的那一區清單本來就有它、只多一種 24K。
-    按「改回跟其他牆面一樣」只是拿掉 24K，命中那一筆不是新加進去的：照改，那一區的清單變成跟其他牆面同一份（命中那一筆留著），
-    「改回」那一顆沒了（修前規則清單裡有它就整個擋，寫「先在其他牆面取消它」）。"""
+    """#1216-e（Astra 補審 #1216 第 5 條）：別區的清單有命中那一筆（LISTED）；這一區清單本來就有它、只多一種 24K。
+    拿掉 24K，命中那一筆不是新加進去的：照改，那一區的清單變成跟別區同一份（命中那一筆留著），併成同一組
+    （#2103 前走「改回跟其他牆面一樣」，那一顆沒有了；防的是同一件事：本來就有的不准順手拿掉、也不准整個擋下）。"""
     shared = [zone for zone in _wall_zones() if zone != "y0/s"]
-    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
-        expect(page.locator("#zone-special-reset")).to_have_count(1)
-        page.locator("#zone-special-reset").click()
-        expect(page.locator("#zone-special-reset")).to_have_count(0)
-        _settled(page)
+        expect(page.locator("#zone-page .zv-search-group")).to_have_count(2)
+        _click_zone(page, "y0/s")
+        row_options(page, "glass_wool_24k")
+        page.locator("#zone-panel-remove-glass_wool_24k").click()
+        _apply(page)
         assert _allowed(page)["y0/s"] == LISTED
-        expect(page.locator("#zone-page-note")).not_to_contain_text("才能改回跟其他牆面一樣")
+        expect(page.locator("#zone-page .zv-search-group")).to_have_count(1)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -223,50 +223,46 @@ def _user_file_broken(page: Page) -> None:
     page.route("**/api/materials", broken)
 
 
-def test_back_to_the_other_walls_with_the_library_not_fully_read_says_so_and_changes_nothing(
+def test_with_the_library_not_fully_read_a_zone_that_lists_the_bonded_entry_is_not_rewritten(
         tmp_path: Path, browser: Browser) -> None:
-    """#1468 分區 P3 L3（#1216-e 那一支）：同 #1216-e 那一題的清單（另外指定的那一區本來就有命中那一筆、只多 24K），
-    但材料庫沒讀全（使用者檔讀不進來）：列不出這幾區貼得了哪幾種，不改，照實講材料庫沒讀全
-    （修前講「先在其他牆面取消它」，那不是原因，那一筆本來就在、也不是新加的）。"""
+    """#1468 分區 P3 L3（#1216-e 那一支）：同 #1216-e 那一題的清單（那一區本來就有命中那一筆、只多 24K），
+    但材料庫沒讀全（使用者檔讀不進來）：點那一區、沒動清單就套用，兩邊的清單一個字都不動。"""
     shared = [zone for zone in _wall_zones() if zone != "y0/s"]
-    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]})
+    _prepare(tmp_path, {**dict.fromkeys(shared, LISTED), "y0/s": [*LISTED, "glass_wool_24k"]}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _user_file_broken(page)
         _open_page(page)
         open_groups(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
         before = page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])")
-        page.locator("#zone-special-reset").click()
-        expect(page.locator("#zone-page-note")).to_have_text(
-            f"沒有改：材料庫沒讀全，列不出這幾區貼得了哪幾種（使用者材料庫讀不進來，選單只列內建材料：{_USER_FILE_PROBLEM}）")
-        _settled(page)
+        _click_zone(page, "y0/s")
+        expect(page.locator("#zone-panel-mode-search")).to_be_checked()
+        _apply(page)
         assert page.evaluate("JSON.stringify([zoneDesign.zones, scheme.scene.surface_zones_by_wall])") == before
-        expect(page.locator("#zone-special-reset")).to_have_count(1)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
 def test_a_carried_list_left_with_only_nothing_falls_back_to_the_three_wools_on_the_page(tmp_path: Path, browser: Browser) -> None:
     """分區頁（來源：畫面上那一份清單）：那一份是「命中那一筆或不貼」，其他牆面改成最佳化材料時，新的區拿到的不是
     「只有不貼」而是預設的三種玻璃棉＋不貼。來源本來就只有「不貼」的，照舊帶「只有不貼」。"""
-    _prepare(tmp_path, {"x0/a": [HIT, "none"]})
+    _prepare(tmp_path, {"x0/a": [HIT, "none"]}, left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("search")
+        set_other_walls(page, "search")
         _settled(page)
         lists = _allowed(page)
         assert len(lists) > 3 and lists["x0/a"] == [HIT, "none"]
         assert {zone: allowed for zone, allowed in lists.items() if zone != "x0/a"} == dict.fromkeys([z for z in lists if z != "x0/a"], WOOLS)
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
-    _prepare(tmp_path, {"x0/a": ["none"]})
+    _prepare(tmp_path, {"x0/a": ["none"]}, left_right_symmetry="off")
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("search")
+        set_other_walls(page, "search")
         _settled(page)
         lists = _allowed(page)
         assert len(lists) > 3 and set(map(tuple, lists.values())) == {("none",)}, lists
@@ -396,37 +392,22 @@ def test_a_design_zone_the_scheme_does_not_have_keeps_the_red_box_on_the_card(tm
 
 @pytest.mark.parametrize("zone", ["x0/a", "x0/b"])
 def test_the_other_walls_card_carries_the_reminder_whichever_following_zone_is_such_a_construction(tmp_path: Path, browser: Browser, zone: str) -> None:
-    """其他牆面指定材料一般成品，跟著它的區裡有一區原牆是命中的構造（圖上不寫名字、那兩行沒地方放）：不管那一區是規則裡的
-    第一區還是不是（兩區各試一次；只看第一區的寫法會漏掉其中一個），卡上都有那一行。"""
+    """一整組牆區指定材料一般成品，這一組裡有一區原牆是命中的構造（圖上不寫名字、那兩行沒地方放）：不管那一區是這一組的
+    第一區還是不是（兩區各試一次；只看第一區的寫法會漏掉其中一個），清單上都有那一行。"""
     _prepare(tmp_path, document=_scheme_with_original([zone]))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("fixed")
-        page.locator("#zone-rule-material").select_option(PLAIN_ID)
+        set_other_walls(page, "fixed", PLAIN_ID)
         _settled(page)
-        expect(page.locator("#zone-rule #zone-rule-reference")).to_have_text(cast(str, WORDS["map_line"]))
+        expect(page.locator("#zone-slot #zone-rule-reference")).to_have_text(cast(str, WORDS["map_line"]))
         assert _map_words(page, zone) == []
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
-def test_the_other_walls_card_has_no_reminder_while_the_material_is_still_being_picked(tmp_path: Path, browser: Browser) -> None:
-    """每一面牆每一區的原牆都是命中的構造；其他牆面下拉改成「指定材料」、還沒選貼哪一種：卡上沒有那一行。"""
-    _prepare(tmp_path, document=_scheme_with_original(_wall_zones()))
-    with _serve(tmp_path) as base, _open(browser, base) as watched:
-        page = watched.page
-        _open_page(page)
-        open_groups(page)
-        page.locator("#zone-rule-mode").select_option("fixed")
-        expect(page.locator("#zone-rule-material")).to_have_value("")
-        expect(page.locator("#zone-rule-material option").first).to_have_text("選要貼哪一種")
-        expect(page.locator("#zone-rule-reference")).to_have_count(0)
-        assert (watched.console_errors, watched.page_errors) == ([], [])
-
-
 def test_with_the_library_unread_no_list_is_written_for_other_zones_from_the_panel_or_the_rule(tmp_path: Path, browser: Browser) -> None:
-    """材料庫清單那一次沒讀到（認不出哪一筆是這一類）：別區改成最佳化材料（面板套用、其他牆面下拉），都不寫清單
+    """材料庫清單那一次沒讀到（認不出哪一筆是這一類）：別區改成最佳化材料（單獨一區、清單整組選起），都不寫清單
     （照材料庫沒讀全的慣例），存著命中那一筆的還是只有原來那一區。"""
     _prepare(tmp_path, {"x0/a": LISTED})
     with _serve(tmp_path) as base, _open(browser, base) as watched:
@@ -442,26 +423,27 @@ def test_with_the_library_unread_no_list_is_written_for_other_zones_from_the_pan
         assert lists == {"x0/a": LISTED, "x0/b": None}
         unknown = page.locator(".zv-search-group[data-zones='x0/b']")
         expect(unknown).to_contain_text("程式從全部可調材料與「不貼」裡選（材料庫沒讀全，列不出是哪幾種）")
-        unknown.get_by_role("button", name="選這幾區").click()
+        unknown.locator(".zv-method-row").click()
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
         page.locator("#zone-panel-cancel").click()
-        page.locator("#zone-rule-mode").select_option("search")
+        set_other_walls(page, "search")
         _settled(page)
         lists = cast(dict[str, list[str] | None], page.evaluate(_ALLOWED))
         assert len(lists) == 19 and lists.pop("x0/a") == LISTED and set(map(str, lists.values())) == {"None"}
 
 
-def test_with_the_library_unread_back_to_the_other_walls_writes_no_list(tmp_path: Path, browser: Browser) -> None:
-    """同樣材料庫沒讀到：其他牆面的清單裡有命中那一筆，另外指定的那一區按「改回跟其他牆面一樣」，不寫清單、那一筆沒有被帶過去。"""
+def test_with_the_library_unread_a_zone_joining_the_others_gets_no_list(tmp_path: Path, browser: Browser) -> None:
+    """同樣材料庫沒讀到：18 區的清單裡有命中那一筆，剩下那一區改成最佳化材料，不寫清單、那一筆沒有被帶過去。"""
     shared = [zone for zone in _wall_zones() if zone != "y0/s"]
-    _prepare(tmp_path, dict.fromkeys(shared, LISTED))
+    _prepare(tmp_path, dict.fromkeys(shared, LISTED), left_right_symmetry="off")  # 這一題不考左右對稱，明寫關著
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _no_library(page)
         _open_page(page)
         open_groups(page)
-        page.locator("#zone-special-reset").click()
-        _settled(page)
+        _click_zone(page, "y0/s")
+        page.locator("#zone-panel-mode-search").check()
+        _apply(page)
         lists = cast(dict[str, list[str] | None], page.evaluate(_ALLOWED))
         assert lists.pop("y0/s") is None and list(lists.values()) == [LISTED] * 18
 

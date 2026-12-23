@@ -125,11 +125,11 @@ def test_members_are_grouped_and_remain_available_after_family_unchecked(panel: 
     expect(panel.locator(f"#zone-panel-pick-{MEMBERS[1]}")).to_be_checked()
 
 
-def test_none_is_an_independent_first_checkbox(panel: Page) -> None:
+def test_none_is_an_independent_checkbox_right_after_the_materials(panel: Page) -> None:
     none = panel.locator("#zone-panel-pick-none")
     expect(none).to_be_checked()
     assert none.evaluate("""el => !el.closest('.mp-group') &&
-        !!(el.compareDocumentPosition(document.querySelector('.mp-group')) & Node.DOCUMENT_POSITION_FOLLOWING)""")
+        [...document.querySelectorAll('.mp-group')].every(group => el.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_PRECEDING)""")
     none.click()
     expect(none).not_to_be_checked()
     expect(panel.locator(f"#zone-panel-pick-{WOOL}")).to_be_checked()
@@ -141,7 +141,7 @@ def test_candidate_filter_counts_independent_choices(panel: Page, tmp_path: Path
     toggle.click()
     expect(toggle).to_have_attribute("aria-pressed", "true")
     rows = panel.locator("#zone-panel [role=checkbox]:visible")
-    assert rows.evaluate_all("els => els.map(el => el.id)") == ["zone-panel-pick-none", f"zone-panel-pick-{WOOL}"]
+    assert rows.evaluate_all("els => els.map(el => el.id)") == [f"zone-panel-pick-{WOOL}", "zone-panel-pick-none"]
     _expect_row_curve(panel.locator(f"#zone-panel-pick-{WOOL}"))
     panel.locator(f"#zone-panel-options-{WOOL} summary").press("Enter")
     expect(panel.locator(f"#zone-panel-row-{WOOL} .zv-curve-chart polyline")).to_be_visible()
@@ -415,7 +415,7 @@ def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path,
         expect(depth).to_have_value("130")
         expect(page.locator("#zone-panel-search-from")).to_contain_text("2 種")
         rows = page.locator("#zone-panel-list [role=checkbox]:visible")
-        assert rows.evaluate_all("els => els.map(el => el.id)") == ["zone-panel-pick-none", f"zone-panel-pick-{WOOL}"]
+        assert rows.evaluate_all("els => els.map(el => el.id)") == [f"zone-panel-pick-{WOOL}", "zone-panel-pick-none"]
 
 
 def test_default_search_candidates_match_the_read_only_wall(tmp_path: Path, browser: Browser) -> None:
