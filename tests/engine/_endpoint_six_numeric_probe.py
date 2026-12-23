@@ -6,6 +6,7 @@ from datetime import date
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import jax
 import jax.numpy as jnp
@@ -28,7 +29,9 @@ from aosr.physics.fem_reduced import BuildLedger, ReducedMatrices, ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants
 from aosr.physics.report_surfaces import WholeWallZone
 from aosr.reporting.compare import compare_results
+from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.contract import ChannelMatchingPayload
 from aosr.scoring.ranking_models import RankingResult
 from aosr.scoring.six_category_jax import SixCategoryConstants, constant_absorption_mask, six_category_costs
 from tests.engine._frequency_batch_probe import problem
@@ -77,15 +80,40 @@ def _with_measured_floor(scheme: Scheme) -> Scheme:
         update={'surface_zones_by_wall': zones})}).model_dump())
 
 
-def _ranked(scheme: Scheme, items: tuple[SurfaceDesign, ...], values: np.ndarray, pressure: np.ndarray,
-            settings: MaterialGradientSettings) -> tuple[RankingResult, float]:
-    """正式 numpy 排名：照設計匯出材料、用這份聲壓重算一次（獨立於終點自己的 numpy 那一條）；另附梯度目標那把低頻尺的值。"""
+def _formal(scheme: Scheme, items: tuple[SurfaceDesign, ...], values: np.ndarray, pressure: np.ndarray,
+            settings: MaterialGradientSettings) -> SchemeResult:
+    """照設計匯出材料、用這份聲壓走一次正式 numpy 評分（獨立於終點自己的 numpy 那一條）。"""
     from aosr.gradient.endpoint import materials_from_surfaces, scene_with_materials
 
     exported = scheme.model_copy(update={'scene': scene_with_materials(scheme.scene, materials_from_surfaces(items, values, settings))})
-    result = numpy_result(exported, pressure.transpose(1, 2, 0))
+    return numpy_result(exported, pressure.transpose(1, 2, 0))
+
+
+def _ranked(result: SchemeResult) -> tuple[RankingResult, float]:
+    """正式 numpy 排名；另附梯度目標那把低頻尺的值。"""
     return compare_results((result,), quality_targets=load_quality_targets(config_path('quality_targets.toml')),
                            run_date=date.today()), objective_low_frequency_cost(result)
+
+
+def _breach_control(context: endpoint_six.ScoringContext, pressure: np.ndarray, result: SchemeResult) -> dict[str, object]:
+    """正式評分踩到聲道音量差硬底線（#1795）：拿已經算好的正式結果，只把最差音量差改成 9.5 dB、那一條代價改成大於零，
+    再走真的排名與終點評分入口（省掉重算聲場；真聲場超線的那一跑記在 PR）。"""
+    found = next(item for item in result.candidate.evaluations if isinstance(item.payload, ChannelMatchingPayload))
+    assert isinstance(found.payload, ChannelMatchingPayload) and found.category_cost is not None
+    pair, *others = found.payload.aggregates
+    assert pair.broadband_level_difference is not None
+    level = pair.broadband_level_difference.model_copy(update={'worst_absolute_difference': 9.5})
+    payload = found.payload.model_copy(update={'aggregates': (pair.model_copy(update={'broadband_level_difference': level}), *others)})
+    cost = found.category_cost.model_copy(update={'components': {
+        name: 2.75 if name.startswith('broadband_level_difference.worst') else value
+        for name, value in found.category_cost.components.items()}})
+    breached = found.model_copy(update={'payload': payload, 'category_cost': cost})
+    candidate = result.candidate.model_copy(update={'evaluations': tuple(
+        breached if item is found else item for item in result.candidate.evaluations)})
+    with patch.object(endpoint_six, 'run_scheme', return_value=result.model_copy(update={'candidate': candidate})):
+        scores = endpoint_six.numpy_scores(context, result.scheme, pressure)
+    return {'total': scores.total, 'reason': scores.unavailable_reason, 'worst_receiver': level.worst_receiver_id,
+            'floors': [item.model_dump(mode='json') for item in scores.floor_breaches]}
 
 
 def _within_bound(c: SixCategoryConstants, saved: endpoint_six.SixComparison, ranked: RankingResult, low: float) -> bool:
@@ -167,17 +195,20 @@ def _measure_case(measured: bool, shared: _SharedInputs | None = None) -> dict[s
         actual.append(np.asarray([*saved.full.categories, saved.full.objective_total, saved.full.product_total]).tobytes() ==
             np.asarray([*(float(v) for v in expected[:6]), float(expected.objective_total), float(expected.product_total)]).tobytes())
     # 終點那一場的正式排名只算一次：數值相等與容差那兩項比的是同一份匯出與同一份聲壓（#1363：重算一場約占這支六分之一）。
-    ranking, low = _ranked(scheme, designs, theta, full, base.settings)
+    formal = _formal(scheme, designs, theta, full, base.settings)
+    ranking, low = _ranked(formal)
     numpy_equal = six.endpoint.numpy_total == ranking.rankable[0].total_cost
     gain = six.improvement.full
     improved = [*gain.categories, gain.objective_total, gain.product_total]
     expected_gain = np.asarray([*six.baseline.full.categories, six.baseline.full.objective_total, six.baseline.full.product_total]) - np.asarray([*six.endpoint.full.categories, six.endpoint.full.objective_total, six.endpoint.full.product_total])
     improvement = np.asarray(improved).tobytes() == expected_gain.tobytes()
     bounds = [_within_bound(c, six.endpoint, ranking, low),
-              _within_bound(c, six.baseline, *_ranked(scheme, originals, np.empty(0), baseline, base.settings))]
+              _within_bound(c, six.baseline, *_ranked(_formal(scheme, originals, np.empty(0), baseline, base.settings)))]
     kinds = sorted({type(material).__name__ for material in design_materials(originals)})
     return {'jax_bitwise': actual, 'numpy_bitwise': numpy_equal, 'improvement_bitwise': improvement,
-            'within_registered_sum_bound': bounds, 'measured_kept': MeasuredImpedance.__name__ in kinds}
+            'within_registered_sum_bound': bounds, 'measured_kept': MeasuredImpedance.__name__ in kinds,
+            'breach': _breach_control(context, full, formal),
+            'floor_recorded': six.endpoint.floor_breaches == () and six.baseline.floor_breaches == ()}
 
 
 def main(output: Path, measured: bool = False) -> None:

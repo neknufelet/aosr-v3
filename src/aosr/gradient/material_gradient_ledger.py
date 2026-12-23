@@ -26,6 +26,10 @@ v4 帳本接續一律拒收（訊息講明梯度目標加了大峰代理項、�
 #990（版本不升）：標頭多一格安裝方式 ``mount``（每次搜尋一個值）。剛背不寫這一格（寫出的標頭逐位等於加這一格之前），
 缺這一格讀成剛背，所以舊帳本照舊接續；貼在原牆上寫 ``on_wall``，``kept_digests`` 另收貼樣板那幾面的原牆摘要
 （六面都綁），安裝方式或任一面原牆換了標頭就不同、接續拒收。
+
+#1795（版本不升）：每一列多一格 ``matching_floor_breached``（那一點的最差聲道差有沒有超過硬底線），決定另記重調後的基準與每個
+候選各自的旗標，讀回時照同一條規則（``matching_floor.accepted_index``）重算接受了誰。沒有旗標的不寫、缺這一格讀成 None＝沒記：
+舊帳本照舊規則讀得回，報告明講沒記，不當成沒超線。
 """
 from __future__ import annotations
 
@@ -50,6 +54,7 @@ from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
+from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
@@ -281,6 +286,7 @@ class CandidateOutcome(BaseModel):
     improvement: float | None
     rejection: str | None = None
     rejected_evaluations: int = Field(default=0, ge=0, strict=True)
+    matching_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _estimable(self) -> Self:
@@ -302,6 +308,7 @@ class RoundDecision(BaseModel):
     round_evaluations: int = Field(ge=0, strict=True)
     total_evaluations: int = Field(ge=0, strict=True)
     next_round_bound: int | None = Field(ge=1, strict=True)
+    baseline_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -317,11 +324,13 @@ class RoundDecision(BaseModel):
         if self.baseline_value is not None and any(
                 outcome.improvement != self.baseline_value - outcome.value for outcome in self.outcomes if outcome.value is not None):
             raise ValueError("改善必須等於基準重調後的值減候選重調後的值")
-        best = max((outcome for outcome in self.outcomes if outcome.improvement is not None),
-                   key=lambda outcome: float(outcome.improvement or 0.0), default=None)
-        expected = best.candidate if best is not None and best.improvement is not None and best.improvement > self.threshold else None
+        check_decision_flags(self.baseline_floor_breached, [
+            (outcome.improvement is not None, outcome.matching_floor_breached) for outcome in self.outcomes])
+        index = accepted_index(self.baseline_floor_breached, [
+            (outcome.improvement, outcome.matching_floor_breached) for outcome in self.outcomes], self.threshold)
+        expected = None if index is None else self.outcomes[index].candidate
         if self.accepted != expected:
-            raise ValueError(f"接受的候選必須是改善最大且超過門檻的那一個（{expected}），記的是 {self.accepted}")
+            raise ValueError(f"接受的候選必須是沒有從沒超線換進超線、改善最大且超過門檻的那一個（{expected}），記的是 {self.accepted}")
         return self
 
 
@@ -357,6 +366,7 @@ class MaterialGradientRow(BaseModel):
     jump: CandidateJump | None
     decision: RoundDecision | None
     unestimable_trials: int = Field(default=0, ge=0, strict=True)
+    matching_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @field_validator("theta_hex")
     @classmethod
@@ -518,32 +528,35 @@ def descent_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
+        matching_floor_breached=item.matching_floor_breached,
     ) for offset, item in enumerate(result.steps))
 
 
 def snap_row(snapped: SnapResult, value: float, screening_total: float, components: Components, seconds: float,
-             step: int) -> MaterialGradientRow:
-    """取規格一列：取到的 θ、在那裡重算的值、舊合分與分項、每面取法。"""
+             step: int, *, breached: bool | None = None) -> MaterialGradientRow:
+    """取規格一列：取到的 θ、在那裡重算的值、舊合分與分項、每面取法、那裡超線沒有（下同：沒有六類是 None、不寫）。"""
     return _row(step=step, phase="snap", theta_hex=tuple(float(value).hex() for value in snapped.theta),
                 value=value, screening_total=screening_total, components=components, seconds=seconds,
+                matching_floor_breached=breached,
                 snap=tuple(SnapChoice(**choice._asdict()) for choice in snapped.surfaces))
 
 
 def jump_row(step: int, round: int, candidate: str, theta: Sequence[float], value: float, screening_total: float,
-             components: Components, jump: CandidateJump) -> MaterialGradientRow:
+             components: Components, jump: CandidateJump, *, breached: bool | None = None) -> MaterialGradientRow:
     """跳點一列：跳到的 θ 與那裡的值（就是候選重調的起點那一次求值，不另外求）。"""
     return _row(step=step, phase="candidate_jump", round=round, candidate=candidate,
                 theta_hex=tuple(float(value).hex() for value in theta), value=value, screening_total=screening_total,
-                components=components, seconds=0.0, jump=jump)
+                components=components, seconds=0.0, jump=jump, matching_floor_breached=breached)
 
 
 def decision_row(step: int, round: int, theta: Sequence[float], value: float, screening_total: float,
                  components: Components, seconds: float, decision: RoundDecision,
-                 stop_reason: str | None) -> MaterialGradientRow:
+                 stop_reason: str | None, *, breached: bool | None = None) -> MaterialGradientRow:
     """決定一列：這一輪交出去的 θ、值、舊合分與分項、決定內容；整場停在這一輪時帶迴圈的停止原因。"""
     return _row(step=step, phase="round_decision", round=round,
                 theta_hex=tuple(float(value).hex() for value in theta), value=value, screening_total=screening_total,
-                components=components, seconds=seconds, stop_reason=stop_reason, decision=decision)
+                components=components, seconds=seconds, stop_reason=stop_reason, decision=decision,
+                matching_floor_breached=breached)
 
 
 # ---- 讀回驗證 ----
@@ -665,7 +678,7 @@ def _check_stop_reason(label: str, row: MaterialGradientRow, decision: RoundDeci
 
 
 def _point(row: MaterialGradientRow) -> tuple[object, ...]:
-    return (row.theta_hex, row.value, row.screening_total, row.components)
+    return (row.theta_hex, row.value, row.screening_total, row.components, row.matching_floor_breached)
 
 
 def _check_decision(label: str, row: MaterialGradientRow, start: MaterialGradientRow | None,
@@ -679,18 +692,19 @@ def _check_decision(label: str, row: MaterialGradientRow, start: MaterialGradien
     if [outcome.candidate for outcome in valid_outcomes] != [name for name, _, _ in candidates]:
         raise ValueError(f"{label}：決定列記的候選與順序跟前面的跳點列不同")
     if any(outcome.predicted_change != (jump.jump.predicted_change if jump.jump else None)
-           or outcome.value != retune[-1].value
+           or outcome.value != retune[-1].value or outcome.matching_floor_breached != retune[-1].matching_floor_breached
            for outcome, (_, jump, retune) in zip(valid_outcomes, candidates, strict=True)):
-        raise ValueError(f"{label}：決定列記的預測變化或候選值跟跳點與重調列不同")
-    if baseline and decision.baseline_value != baseline[-1].value:
-        raise ValueError(f"{label}：決定列的基準值不是基準重調最後一列的值")
+        raise ValueError(f"{label}：決定列記的預測變化、候選值或超線旗標跟跳點與重調列不同")
+    if baseline and (decision.baseline_value, decision.baseline_floor_breached) != (
+            baseline[-1].value, baseline[-1].matching_floor_breached):
+        raise ValueError(f"{label}：決定列的基準值或超線旗標不是基準重調最後一列的值")
     if baseline:
         chosen = next((retune for name, _, retune in candidates if name == decision.accepted), baseline)
         if _point(row) != _point(chosen[-1]):
-            raise ValueError(f"{label}：決定列交出去的 θ、值、舊合分或分項不是"
+            raise ValueError(f"{label}：決定列交出去的 θ、值、舊合分、分項或超線旗標不是"
                              f"{'接受的候選' if decision.accepted else '基準'}重調末列的")
     elif start is not None and _point(row) != _point(start):
-        raise ValueError(f"{label}：沒有重調的輪交出去的 θ、值、舊合分與分項必須是起點那一列的原樣")
+        raise ValueError(f"{label}：沒有重調的輪交出去的 θ、值、舊合分、分項與超線旗標必須是起點那一列的原樣")
     _check_stop_reason(label, row, decision)
     if row.stop_reason is not None and not is_last_row_of_ledger:
         raise ValueError(f"{label}：帶迴圈停止原因的決定列必須是整本帳的最後一列")
@@ -734,6 +748,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             if row.phase == "retune" and row.stop_reason is not None:
                 where = f"帳本前段最後一列（重播與接續都從這一點開始）{where}"
             check_row_ties(header.ties, header.variable_names, row.theta_hex, where)
+    check_flags_recorded([row.matching_floor_breached for row in rows], "帳本")
     _check_segments(rows)
     pre_loop = _check_pre_loop(rows, surface_ids)
     start = rows[pre_loop - 1] if pre_loop else None

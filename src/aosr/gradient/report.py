@@ -39,14 +39,18 @@ from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL, expanded_fixed_surface
 from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
+from aosr.gradient.matching_floor import enters_breach
 from aosr.gradient.material_gradient_ledger import (
-    LEGACY_LEDGER_VERSIONS, PRE_PROXY_LEDGER_VERSION, MaterialGradientHeader, MaterialGradientRow, read_ledger,
+    LEGACY_LEDGER_VERSIONS, PRE_PROXY_LEDGER_VERSION, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow,
+    RoundDecision, read_ledger,
 )
 from aosr.gradient.run import (
     LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE, GradientProject, GradientStatus, Layout,
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
-from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
+from aosr.gradient.template_ledger import (
+    TemplateDecision, TemplateOutcome, TemplateRow, decisions_seconds, read_template_ledger, template_progress,
+)
 from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import Scheme, load_scheme
 
@@ -63,6 +67,14 @@ LEGACY_ENDPOINT_NOTE: Final = "加大峰代理之前的終點：只有舊合分�
 MOUNT_ON_WALL_LINE: Final = "安裝方式：貼在原牆上（貼樣板的面新增層背後接方案原本那面牆，不是剛背；換樣板沿用）"
 MOUNT_RIGID_LINE: Final = "安裝方式：剛背（樣板照原樣，新增層背後是剛性牆）"
 MOUNTED_TEXT: Final = "貼在原牆上"
+# 左右聲道差（最差聲道差對登記簿的硬底線，#1795）：搜尋用替身判，正式評分在終點用完整模型再判一次。
+FLOOR_REFUSED: Final = "；改善過了門檻，但會讓原本沒超線的左右聲道差超過硬底線，不接受"
+FLOOR_SNAPPED: Final = ("取規格之後左右聲道差超過硬底線，取規格之前沒有：現行規則沒有定這時要換哪一組規格，"
+                        "搜尋照舊往下走，交出的方案可能仍然超線")
+FLOOR_WORDS: Final[Mapping[bool | None, str]] = {
+    True: "超過硬底線，正式評分會淘汰這個方案",
+    False: "沒有超過硬底線（搜尋用的替身判的，終點還要用完整模型再判一次）",
+    None: "沒有記左右聲道差有沒有超過硬底線（舊版帳本沒有這一格），不代表沒有超線"}
 PROXY_MISMATCH: Final = "代理與內部最大殘差對不上"
 _MM: Final = 1000.0
 
@@ -103,6 +115,18 @@ def _segment_lines(label: str, segment: Sequence[MaterialGradientRow]) -> list[s
     return [f"{label}：{len(segment) - 1} 步，{_scores(segment[0])} → {_scores(last)}{closing}"]
 
 
+def matching_floor_lines(row: MaterialGradientRow | TemplateRow) -> list[str]:
+    """最後那一點左右聲道差超線沒有；沒記就明講沒記。"""
+    flag = row.matching_floor_breached
+    return [f"  這本帳本{FLOOR_WORDS[flag]}" if flag is None else f"  左右聲道差：{FLOOR_WORDS[flag]}"]
+
+
+def _refused(decision: RoundDecision | TemplateDecision, outcome: CandidateOutcome | TemplateOutcome) -> str:
+    """改善過了門檻卻因為會從沒超線換進超線而不收的候選，那一行後面加的話；其他是空的。"""
+    over = outcome.improvement is not None and outcome.improvement > decision.threshold
+    return FLOOR_REFUSED if over and enters_breach(decision.baseline_floor_breached, outcome.matching_floor_breached) else ""
+
+
 def _pre_loop_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
     lines = ["前段："]
     descent, snaps, retune = _segment(rows, "descent"), _segment(rows, "snap"), _segment(rows, "retune")
@@ -112,6 +136,8 @@ def _pre_loop_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
         blocked = [choice.surface_id for choice in snaps[0].snap or () if choice.cavity_clipped or choice.thickness_retreated]
         lines.append(f"  取規格：{before} → {_scores(snaps[0])}"
                      f"（被總深度擋過的面：{'、'.join(blocked) if blocked else '沒有'}）")
+        if descent and enters_breach(descent[-1].matching_floor_breached, snaps[0].matching_floor_breached):
+            lines.append(f"  {FLOOR_SNAPPED}")
     else:
         lines.append("  取規格：還沒寫進帳本")
     lines += ["  " + line for line in _segment_lines("空腔重調", retune)]
@@ -135,7 +161,7 @@ def _round_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
                 continue
             retuned = _last_of(rows, "candidate_retune", row.round, outcome.candidate)
             lines.append(f"  候選 {outcome.candidate}：預測 {outcome.predicted_change:+.6f}、重調後 "
-                         f"{_scores_of(retuned, outcome.value)}、改善 {outcome.improvement:+.6f}")
+                         f"{_scores_of(retuned, outcome.value)}、改善 {outcome.improvement:+.6f}{_refused(decision, outcome)}")
         accepted = f"接受 {decision.accepted}" if decision.accepted is not None else "沒有接受"
         reason = f"；停止原因「{row.stop_reason}」" if row.stop_reason is not None else ""
         lines.append(f"  決定：{accepted}{reason}")
@@ -279,6 +305,8 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
                      f"{face_text(mounted, spec.surface_id, '')}")
     lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    if not row.is_legacy():
+        lines += matching_floor_lines(row)
     return lines
 
 
@@ -297,14 +325,15 @@ def _unclassified_point(layout: Layout, theta: Sequence[float], kept: Mapping[st
     return lines
 
 
-def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float]], block: Sequence[TemplateRow]) -> str:
-    """一個快速評分候選的標記：沒進重調「只快速評分」、進了「重調過」（重調後的分數、改善）；換過去那面沒有可重調變數另標。"""
+def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float, str]], block: Sequence[TemplateRow]) -> str:
+    """一個快速評分候選的標記：沒進重調「只快速評分」、進了「重調過」（重調後的分數、改善、因超線不收的那一句）；
+    換過去那面沒有可重調變數另標。"""
     if row.candidate is None or row.candidate not in retuned:
         return QUICK_ONLY + ("" if row.swapped_retunable else f"、{NOT_RETUNABLE}")
-    value, improvement = retuned[row.candidate]
+    value, improvement, refused = retuned[row.candidate]
     note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調照步數走其他面的空腔；整房都沒有空腔時是同一點重複求值）"
     last = _last_of(block, "candidate_retune", row.round, row.candidate)
-    return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}"
+    return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
 
 
 def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
@@ -313,9 +342,9 @@ def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
         block = [row for row in rows if row.round == round_index]
         decision_row = block[-1] if block[-1].decision is not None else None
         decision = decision_row.decision if decision_row is not None else None
-        retuned = {outcome.candidate: (outcome.value, outcome.improvement)
+        retuned = {outcome.candidate: (outcome.value, outcome.improvement, _refused(decision, outcome))
                    for outcome in (decision.outcomes if decision is not None else ())
-                   if outcome.value is not None and outcome.improvement is not None}
+                   if decision is not None and outcome.value is not None and outcome.improvement is not None}
         lines.append(f"換樣板第 {round_index} 輪：" + ("進行中（還沒有決定列，接續時這半輪會丟掉重跑）" if decision is None
                                                     else f"這輪求值 {decision.round_evaluations} 次、累計 {decision.total_evaluations} 次"))
         for row in block:
