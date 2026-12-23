@@ -127,7 +127,7 @@ def test_the_gradient_page_gives_the_same_card_under_its_own_line(monkeypatch: p
         expect(why).to_have_text("看原因")
         why.click()
         text = _card_text(page, "start-reason-line")
-        assert FIRST_KNOWN in text and NEXT["first"] in text
+        assert FIRST_KNOWN in text and NEXT["first"].replace("接著挑材料", "接著最佳化材料") in text
         _clean(page, watched.page_errors + watched.console_errors)
 
 
