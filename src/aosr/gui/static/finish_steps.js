@@ -126,7 +126,7 @@ function resultFoot({finish, results, latest = null, picks = null, opened = true
   if (picks) return foot("勾了 2 份", "再點一下可以取消。", button("compare", "比較這 2 份", false, picks.href));
   if (latest) return foot(`最新一份：${latest.label}`, latest.when, button("latest", "看最新結果", false, latest.href));
   if (!opened) return foot("還沒有開任何方案", "先開一間房。", button("new-room", "開新房間"));
-  return foot("先決定貼什麼", "算完就會出現在這裡。", button("zones", "前往 03 貼什麼"));
+  return foot("先決定貼什麼", "算完就會出現在這裡。", button("zones", "前往 03 材料"));
 }
 
 // ---- 記著伺服器最近一次回的 ----

@@ -313,7 +313,7 @@ function requestCurve() {
   byId("condition").textContent = (tuningActive() ? "初值排法・" : "") + "無規入射・背後：" + backingLabels[backing] +
     (backing === "zone_wall" ? "（先當硬牆算）" : "");
   byId("save-message").textContent = "";
-  byId("curve-state").textContent = plot ? "改過了，停手後重算" : "計算中…";
+  byId("curve-state").textContent = plot ? "改過了，停手後重新算" : "計算中…";
   // 預覽只取疊層和背後，讓尚未填完的出處、名稱不影響物理曲線。散射係數也不帶（吸音曲線用不到）：修前數字填了、出處還沒填，
   // 改厚度時預覽被它擋下，補完出處又不重算，舊曲線與錯誤一直留著（g2 A31）；散射的檢查留給存檔（scatteringProblem）。
   const unchanged = unchangedOptimizable();

@@ -151,7 +151,7 @@ def test_not_readable_is_not_no_results(browser: Browser, tmp_path: Path) -> Non
         expect(page.locator(HEAD)).to_have_text("先決定貼什麼")
         expect(empty).to_be_visible()
         expect(page.locator("#results-empty-title")).to_have_text("這一間還沒有結果")
-        expect(page.locator(GO)).to_have_text("前往 03 貼什麼")
+        expect(page.locator(GO)).to_have_text("前往 03 材料")
         page.locator(GO).click()
         expect(page.locator("#zone-page")).to_be_visible()
         assert watched.page_errors == []
@@ -367,7 +367,7 @@ def test_picks_only_rule_the_list_they_are_visible_in(browser: Browser, tmp_path
         page.wait_for_function("name => openedId === name && !inputBusy", arg=empty)
         expect(page.locator("#scope-room")).to_have_text("這一間 0")
         expect(page.locator(HEAD)).to_have_text("先決定貼什麼")
-        expect(page.locator(GO)).to_have_text("前往 03 貼什麼")
+        expect(page.locator(GO)).to_have_text("前往 03 材料")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -382,7 +382,7 @@ def test_a_room_whose_name_looks_like_a_baseline_keeps_its_own_results(browser: 
         expect(page.locator("#scope-all")).to_have_text("全部房間 1")
         expect(page.locator("#scope-room")).to_have_text("這一間 0")
         expect(page.locator("#results-list tr:visible")).to_have_count(0)
-        expect(page.locator(GO)).to_have_text("前往 03 貼什麼")
+        expect(page.locator(GO)).to_have_text("前往 03 材料")
         _on_04(page, base, lookalike)
         expect(page.locator("#scope-room")).to_have_text("這一間 1")
         expect(page.locator(GO)).to_have_attribute("href", f"/results/{'c' * 32}")

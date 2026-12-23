@@ -267,7 +267,7 @@ def test_the_04_foot_priority(page: Logic) -> None:
     nothing = _judge(page)
     waiting = _judge(page, job=_job("searched"))
     unread = _judge(page, listing="failed")
-    latest = {"label": "挑材料後計算", "when": "2026-12-22 10:00", "href": "/results/x"}
+    latest = {"label": "最佳化材料後計算", "when": "2026-12-22 10:00", "href": "/results/x"}
     picks = {"href": "/compare/a/b"}
     assert foot(unread, latest=latest, picks=picks)["head"] == "還沒取得進度"
     assert foot(waiting, results="failed")["head"] == "還沒取得結果清單"
@@ -277,9 +277,9 @@ def test_the_04_foot_priority(page: Logic) -> None:
     two = foot(nothing, latest=latest, picks=picks)
     assert (two["head"], _button(two)[1]) == ("勾了 2 份", "比較這 2 份") and not two["compareAside"]
     one = foot(nothing, latest=latest)
-    assert (one["head"], one["note"], _button(one)[1]) == ("最新一份：挑材料後計算", "2026-12-22 10:00", "看最新結果")
+    assert (one["head"], one["note"], _button(one)[1]) == ("最新一份：最佳化材料後計算", "2026-12-22 10:00", "看最新結果")
     blank = foot(nothing)
-    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先決定貼什麼", "算完就會出現在這裡。", "前往 03 貼什麼")
+    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先決定貼什麼", "算完就會出現在這裡。", "前往 03 材料")
     assert foot(nothing, results="wait")["button"] is None
     assert _button(foot(nothing, opened=False))[1] == "開新房間"
 

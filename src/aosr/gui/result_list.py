@@ -67,13 +67,13 @@ def _format_summary(base: dict[str, str], scheme_id: str, path: Path,
         return ResultSummary(**base, scheme_id=scheme_id,
                              finished_text=datetime.fromtimestamp(path.stat().st_mtime).strftime(
                                  "%Y-%m-%d %H:%M"), duration_text="舊格式不顯示",
-                             calculation_text="舊格式（程式更新前算的），要重算", registry_text="舊格式不顯示",
+                             calculation_text="舊格式（程式更新前算的），要再計算完整數據", registry_text="舊格式不顯示",
                              calculation_detail=f"結果檔格式：{version}")
     # 沒有版本欄、版本認不得或比現在新：保住代號（有正常完成結果的方案不准同名改）。
     # 欄位名與它的值是技術細節，只放在滑鼠停留的說明裡。
     return ResultSummary(**base, scheme_id=scheme_id, finished_text="讀不出",
                          duration_text="讀不出", registry_text="讀不出",
-                         calculation_text="格式認不得，要重算", calculation_detail=_format_detail(version))
+                         calculation_text="格式認不得，要再計算完整數據", calculation_detail=_format_detail(version))
 
 
 def _stage_one_changed(candidate: object, current: str | None) -> bool:
@@ -149,10 +149,10 @@ def summarize_result(path: Path, current_physics_identity: str,
                              calculation_text="讀不出", registry_text="讀不出",
                              calculation_detail="結果檔打不開，或欄位不符合現行格式")
     # 格子裡只講白話；物理身分與程式提交代號收進滑鼠停留的說明。
-    version = "跟現在相同" if physics == current_physics_identity else "物理改過，要重算"
+    version = "跟現在相同" if physics == current_physics_identity else "物理改過，要再計算完整數據"
     # 欄名已經是「評分設定」，格子裡不再重說一次。
     registry = ("跟現在相同" if settings == settings_fingerprints.get(purpose) and not stage_one_changed
-                else "改過：打開時自動重新排名或重量，不用重算")
+                else "改過：打開時自動重新排名或重量，不用再計算完整數據")
     calculation_label, selected_label = _description(path, result)
     return ResultSummary(**base, scheme_id=scheme_id, finished_text=finished,
                          calculation_label=calculation_label, selected_label=selected_label,
@@ -178,7 +178,7 @@ def _run_label(path: Path, fallback: str) -> tuple[str, str]:
     design = state.get("zone_baseline_for")
     if isinstance(design, str):
         return "原牆計算", design
-    return ("挑材料後計算" if isinstance(state.get(ADOPTED_FROM), str) else fallback), ""
+    return ("最佳化材料後計算" if isinstance(state.get(ADOPTED_FROM), str) else fallback), ""
 
 
 def scheme_snapshot(path: Path) -> dict[str, object] | None:

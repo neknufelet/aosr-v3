@@ -40,10 +40,10 @@ from aosr.reporting.scheme import Scheme
 _BASELINE: Final = re.compile(rf"(?P<name>.+){re.escape(SUFFIX)}[0-9a-f]{{8}}\Z")
 _ADOPTED: Final = re.compile(rf"(?P<name>.+)-{ADOPTED_WORD}-[0-9a-f]{{8}}\Z")
 _REFINED: Final = re.compile(r"[0-9a-f]{32}-(?:baseline|trial-(?P<trial>[0-9]+))-verification\Z")
-MATERIALS_NOTE: Final = "每一面牆、每一區：指定材料哪一種、不貼，或交給程式最佳化；設好再從那一頁開始挑材料"
-# 方案那一列的「設定每一區貼什麼」單元 3 拿掉了（#1265）：指頂條真的有的兩樣（房間名字選單的「打開別間」、導覽列「這間房貼什麼」）。
-NO_SCHEME_MATERIALS_NOTE: Final = "先按頂條的房間名字、從「打開別間」打開一份方案，再按頂上的「這間房貼什麼」"
-# 「挑材料」進的是首頁上「這間房貼什麼」那一層（#1198）：帶著方案名回首頁，首頁打開那一份再開那一頁（app.js 的 openZonesFromLink）。
+MATERIALS_NOTE: Final = "每一面牆、每一區：指定材料哪一種、不貼，或交給程式最佳化；設好再從那一頁開始最佳化材料"
+# 方案那一列的「設定每一區貼什麼」單元 3 拿掉了（#1265）：指頂條真的有的兩樣（房間名字選單的「打開別間」、導覽列「03 材料」）。
+NO_SCHEME_MATERIALS_NOTE: Final = "先按頂條的房間名字、從「打開別間」打開一份方案，再按頂上的「03 材料」"
+# 「最佳化材料」進的是首頁上「03 材料」那一層（#1198）：帶著方案名回首頁，首頁打開那一份再開那一頁（app.js 的 openZonesFromLink）。
 # 沒有帶得過去的那一份（還沒算過、最近算的那一份已經不在存檔裡）：連結照舊連到下面方案那一節（#scheme-section）；那一節原本的
 # 「設定每一區貼什麼」入口單元 3 拿掉了，那裡沒有入口，人照卡上那一句（NO_SCHEME_MATERIALS_NOTE）走頂條。連結本身留給後面
 # 「開頁、空狀態、兩張大卡」那個單元連整張卡一起改（#1265 單元 3 之二第二趟只改這段註解）。
@@ -139,7 +139,7 @@ def _with_scheme(url: str, name: str | None) -> str:
 
 
 def zones_link(name: str | None) -> dict[str, str]:
-    """「挑材料」那個入口連去哪、小字寫什麼；``name`` 是存著的方案名，沒有就是 None。有沒有切區都帶得過去。"""
+    """「最佳化材料」那個入口連去哪、小字寫什麼；``name`` 是存著的方案名，沒有就是 None。有沒有切區都帶得過去。"""
     if name is None:
         return {"url": SCHEME_SECTION, "note": NO_SCHEME_MATERIALS_NOTE}
     return {"url": f"/?{ZONES_PARAMETER}={quote(name, safe='')}", "note": MATERIALS_NOTE}

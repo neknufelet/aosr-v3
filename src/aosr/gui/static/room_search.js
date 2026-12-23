@@ -239,7 +239,7 @@ const STATES = {failed: "沒算成", unassessed: "不可估", pending: "還沒�
 function walls(row) {
   const real = row.real_walls, scored = real?.state === "scored" && real.axes, final = !row.roles;
   const word = scored ? "" : real ? STATES[real.state] ?? "沒算成" : "沒算";
-  const reason = !real ? (final ? "這一間沒有換回真實原牆重算" : "沒進決賽，沒有換回真實原牆重算")
+  const reason = !real ? (final ? "這一間沒有換回真實原牆重新算" : "沒進決賽，沒有換回真實原牆重新算")
     : scored ? "" : `換回真實原牆${word}，照樣留在決賽${plain(real.reason) ? `：${plain(real.reason)}` : ""}`;
   return [h("table", {class: "vs"}, h("thead", {}, h("tr", {}, h("th"), ["0.1 空殼", "真實原牆", "差多少"].map((text) => h("th", {class: "n"}, text)))),
     h("tbody", {}, AXES.map(([key, name, range]) => h("tr", {}, h("td", {}, name, " ", h("span", {class: "k"}, range)),

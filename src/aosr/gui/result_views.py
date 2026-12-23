@@ -29,7 +29,7 @@ def result_views_routes(data_dir: Path) -> list[Route]:
         try:
             body = views_file(data_dir, run_id).read_bytes()
         except OSError:
-            return JSONResponse({"error": "這一跑沒有存結果頁資料（舊的計算，重算一次就有）"}, status_code=404)
+            return JSONResponse({"error": "這一跑沒有存結果頁資料（舊的計算，再計算一次完整數據就有）"}, status_code=404)
         return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
     return [Route("/api/results/{run_id}/views", item)]

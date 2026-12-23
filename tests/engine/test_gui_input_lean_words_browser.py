@@ -42,7 +42,7 @@ NEW_WORDS = {
     "#advanced-fold summary": "進階",
     "#wall-step-title .say": "在牆上拖框切一區",
     "#elevation-axis-words": "鏡子：喇叭中線，離左牆 2.00 公尺",
-    "#zone-to-search-note": "先到「這間房貼什麼」選區",
+    "#zone-to-search-note": "先到「03 材料」選區",
     "#elevation-size": "前牆 寬 4 × 高 3 公尺",
     "#fact-speakers .k": "喇叭位置",
     "#fact-primary .k": "主位位置",

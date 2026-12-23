@@ -1,8 +1,8 @@
 """第三階段搜尋自動準備替身並接續開跑（#1742）。
 
-按「開始挑材料」時若這份切法還沒有能用的替身（缺件、沒訓練過新材料、未核對、或曾被開跑閘門拒收），
+按「開始最佳化材料」時若這份切法還沒有能用的替身（缺件、沒訓練過新材料、未核對、或曾被開跑閘門拒收），
 伺服器自己先建替身（格子裡已有舊替身就 ``replace=True`` 重建）；建好、留出驗證兩把尺都過、准用閘門核過放進格子後，
-伺服器在背景自動接著開跑挑材料，不靠瀏覽器活著（關頁、換頁、重整都不斷）。
+伺服器在背景自動接著開跑最佳化材料，不靠瀏覽器活著（關頁、換頁、重整都不斷）。
 
 待接續的那一筆（方案代號、開跑選項、輸入版本指紋、建模代號）寫進工作目錄的 ``prepare.json``：
 - 伺服器重開後讀到上次還在準備的那一筆，立刻改標 ``interrupted``（「上次準備到一半被中斷」），不自己再開；
@@ -52,8 +52,8 @@ STALE_MESSAGE: Final = "準備好了，但方案在準備時改過，看過再�
 MOVED_MESSAGE: Final = "準備好了，但能開的跟按下去時列的不一樣了，沒有開跑；看過現在列的再按一次"
 RESTART_INTERRUPTED_MESSAGE: Final = "上次準備到一半被中斷"
 LAUNCH_BUILD_FAILED_MESSAGE: Final = "準備服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
-LAUNCH_BUILD_STILL_RUNNING_MESSAGE: Final = "寫入準備紀錄失敗，且停不掉剛啟動的準備服務；建替身還在跑，不會自動接續挑材料"
-LAUNCH_SEARCH_FAILED_MESSAGE: Final = "挑材料服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
+LAUNCH_BUILD_STILL_RUNNING_MESSAGE: Final = "寫入準備紀錄失敗，且停不掉剛啟動的準備服務；建替身還在跑，不會自動接續最佳化材料"
+LAUNCH_SEARCH_FAILED_MESSAGE: Final = "最佳化材料的服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
 STOP_BUILD_FAILED_MESSAGE: Final = "目前停不掉準備中的服務，請稍後再試"
 CLAIM_WRITE_FAILED_MESSAGE: Final = "準備好了，但寫入接續紀錄失敗，為避免重複開跑不再自動開"
 SERVICE_TIMEOUT_MESSAGE: Final = "服務指令逾時，沒有回應，請稍後再試"
@@ -176,7 +176,7 @@ def _failure_text(build_state: str) -> str:
 
 
 class GradientPrepare:
-    """管理「缺替身先建、建好自動開挑材料」的伺服器端接續與背景監視。"""
+    """管理「缺替身先建、建好自動開最佳化材料」的伺服器端接續與背景監視。"""
 
     def __init__(self, jobs: GradientJobs, builds: SurrogateBuilds, *, poll_interval: float = 1.0) -> None:
         self.jobs = jobs
@@ -747,7 +747,7 @@ class GradientPrepare:
         seen: tuple[SeenRun, ...] | None = None,
         carry_on: bool = False,
     ) -> dict[str, object]:
-        """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
+        """有能用的替身就直接開最佳化材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
         :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。要重建時，畫面列的就是建好會開的那幾份才先建；
         沒列、列的不一樣、或按的是提醒裡的選法（不是第一次按），不建也不開，請人重看再按。列的那幾份跟著準備紀錄走，建好開跑前
         在開跑鎖裡再核一次：不一樣就一份都不開，替身留著，請人看過現在列的再按。"""
@@ -774,7 +774,7 @@ class GradientPrepare:
             except NeedsSurrogate:
                 pass
             except (LaunchFailed, subprocess.TimeoutExpired) as error:
-                _LOG.warning("啟動挑材料服務失敗：%s", error)
+                _LOG.warning("啟動最佳化材料服務失敗：%s", error)
                 raise LaunchFailed(LAUNCH_SEARCH_FAILED_MESSAGE) from error
         if (auto and not seen) or repeat == "new" or (seen is not None and (repeat != "ask" or seen != seen_before_build(self.jobs, plan, materials.settings))):
             raise ActionRefused("替身要重建，這次沒有開跑；重新看過再按一次")

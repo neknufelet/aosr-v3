@@ -835,7 +835,7 @@ def design_refusal(data_dir: Path, name: str, settings: DesignSettings, wanted: 
     # 做法存不進去會連方案的改動一起卡住（老闆 12-01）。用到原方案的地方各自講它不在。
     if settings.original_scheme_id == name:
         return _error("原方案不能是這一份自己", 400)
-    # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或挑材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
+    # 打開時那一版（If-Match）不是檔案現在的：別的分頁（或最佳化材料頁的「原本的房間」）先存過，整份蓋回去會洗掉那邊的改動（#1109 r1-3）。
     # 檔裡那一份跟這次要寫的逐字一樣就不算：伺服器上次已經照這一份寫好、只是回覆丟了，網頁拿舊版本重送，沒有誰的改動會被蓋掉（審查 A-4 L2）。
     path = data_dir / design_relative(name)
     if stale(path, wanted) and not _stored_as_sent(path, settings):

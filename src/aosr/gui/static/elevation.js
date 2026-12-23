@@ -13,7 +13,7 @@ const lastMirror = new WeakMap();  // 草稿失效時，照同一份方案上一
 const centredMessage = "已置中。要補上既有的框，請在原牆選取那一塊，按「補畫另一邊」。";
 let bannerOwner = null;  // 說明條是哪一份方案上講的；換方案或對稱關掉就清（#1274）
 let elevationDrawing = false;  // 正在拖框：限制判決回來先不重畫（#1111），放開滑鼠才畫
-// 站在房間裡看那一面的方向住在 zone_names.js（ZONE_VIEWS，挑材料頁的房間圖也用同一份）。
+// 站在房間裡看那一面的方向住在 zone_names.js（ZONE_VIEWS，最佳化材料頁的房間圖也用同一份）。
 const views = ZONE_VIEWS;
 const SVG = "http://www.w3.org/2000/svg";
 const movePrefix = "搬到：";
@@ -180,7 +180,7 @@ function resizeRetry() {
   button.onclick = () => { if (!resizePending) resizeRoom(); };
   return [`。${resizeFailed.words}`, button];
 }
-// 01 改切角的斜牆分區縮放（zone_corners.js 的 pendingCornerResize）也算在內：換方案、存檔、離開前、圖面檢查、開始挑材料都先等它
+// 01 改切角的斜牆分區縮放（zone_corners.js 的 pendingCornerResize）也算在內：換方案、存檔、離開前、圖面檢查、開始最佳化材料都先等它
 // 落地（#2063 R2 擋項 A：修前離開前那一次存檔不等，拿新切角配舊分區去存、422 跳「存不進去」）。兩樣都不會失敗。
 window.pendingRoomResize = () => {
   const corner = window.pendingCornerResize?.() ?? null;
@@ -1139,7 +1139,7 @@ function distanceFromLeft(axis) {
   return distance.toFixed(2);
 }
 // 這一區跟哪一區左右對稱（畫框時的幾何鏡像，限制判決順便回的 partners）：選取框底下那一句；沒有回空字串。第 2 段右欄
-// 清單講「跟誰一對」改用「這間房貼什麼」那一頁同一份配對（wall_section.js，#1265 單元 3 審查真錯 5）。
+// 清單講「跟誰一對」改用「03 材料」那一頁同一份配對（wall_section.js，#1265 單元 3 審查真錯 5）。
 function pairWords(wall, key) {
   const partner = symmetryResult()?.partners?.[`${wall}@${key}`]?.split("@");
   return partner ? `位置和${zoneCalled(...partner)}左右對稱` : "";
@@ -1251,7 +1251,7 @@ function markerItems() {
 }
 // 牆名定得出前後左右時（#1134）牆的角色；地板天花沒有。只認伺服器排出來的這四個字，座標名一律回 null（不猜）。
 const WALL_ROLES = {"前牆": "front", "後牆": "back", "左牆": "side", "右牆": "side"};
-// 03 的立面圖、尺寸表、材料面板與限制訊息照同一份號碼。同一份草稿的判決帶著伺服器排好的號碼就照它（跟挑材料頁同一份，#2088 R1）；
+// 03 的立面圖、尺寸表、材料面板與限制訊息照同一份號碼。同一份草稿的判決帶著伺服器排好的號碼就照它（跟最佳化材料頁同一份，#2088 R1）；
 // 還沒回來、沒做成、或這一面有一區對不上，整面照這裡自己排，不混用。尺寸還沒填好時先照列表順序。
 function zoneLabels(wall) {
   const zones = wallZones(wall), size = wallSize(wall);
@@ -1368,7 +1368,7 @@ function tabWords(wall) {
 /* 「清掉這一面的切法」與復原（#1265 單元 3）：只回一步、只在這一頁、做下一個改動之前有效。
    清掉前記下那一面的切法與設計設定裡那一面每一區的設定（深拷貝）；復原就原樣放回去，不再交伺服器重切
    （重切會重新補滿、重編代號，貼的材料也回不來）。還算「下一個改動之前」：方案與做法那一份沒換過（開檔、範本）、
-   改動序號沒動（markStale），而且切法與做法跟清掉後那一刻一字不差（左右對稱開關、「這間房貼什麼」那一頁改做法不走 markStale）。 */
+   改動序號沒動（markStale），而且切法與做法跟清掉後那一刻一字不差（左右對稱開關、「03 材料」那一頁改做法不走 markStale）。 */
 let clearedWall = null;
 // 兩個呼叫的人都在有方案時才叫（clearUndoable 先比 owner === scheme、清掉鈕只畫在有方案時），不另判沒方案。
 function undoPrint() { return JSON.stringify([scheme.scene.surface_zones_by_wall, scheme.scene.plan?.corner_zones ?? null, zoneDesign]); }
@@ -1418,7 +1418,7 @@ function renderClearSlot(wall) {
     // 記快照與畫「已清掉…｜復原」都在 cut 裡同步做（切完、等圖面檢查之前；#1265 單元 3 之二第二趟追加第 2 條與審查設計洞 1）：
     // 等 /api/plan 的空檔頁面已經解鎖，人可能換一面、把房間高度清空（立面圖畫不出來，那一格先被清空），檢查回來不能再畫回去；
     // 檢查丟錯也照樣看得到復原。cut 緊接在 applyCut 解鎖之後同一串跑（中間沒有輪到人按東西的空檔），切的時候 main 整塊鎖著、
-    // 換牆的鈕與導覽列都在 main 裡面（「這間房貼什麼」那一頁也只能從 main 裡打開），看著的一定還是這一面，不另判。
+    // 換牆的鈕與導覽列都在 main 裡面（「03 材料」那一頁也只能從 main 裡打開），看著的一定還是這一面，不另判。
     const cut = () => {
       clearedWall = {wall, count: zones.length, zones, design, owner: scheme, generation: zoneDesignGeneration,
                      revision: editRevision, print: undoPrint()};

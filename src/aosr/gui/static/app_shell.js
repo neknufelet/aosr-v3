@@ -1,7 +1,7 @@
 // 全站外框（#1342，深灰施工圖）：在 body.app 的頁面上產生頂列，每頁同一份清單，目前這一頁標出來。
 // 左邊 01–04 是做一間房的順序；右邊是不在順序裡的頁。只列伺服器真的有的頁。
 // 04 結果是方案輸入頁的第三步（算過的結果與比較，?step=04）；結果頁、比較頁、搜尋紀錄都從那裡進去，所以也算在這一格。
-// 送出跳頁之後等多久還在這一頁，就算下一頁沒打開成、把鎖放開：輸入頁「開始挑材料」（zone_modes.js）與 02「用第 N 組，下一步」
+// 送出跳頁之後等多久還在這一頁，就算下一頁沒打開成、把鎖放開：輸入頁「開始最佳化材料」（zone_modes.js）與 02「用第 N 組，下一步」
 // （search_results.js）共用。兩頁都先載入這一支，所以住這裡。等多久是隨手定的，沒有量測依據：本機下一頁一般幾十毫秒就回來。
 window.LEAVE_WAIT_MS = 10000;
 // 秒數寫成白話的「跑了多久／約剩多久」（01 搜房型、02 搜擺位頁底與第三階段頁共用）：不到一分鐘、幾分、幾小時幾分。
@@ -17,7 +17,7 @@ window.durationWords = (seconds) => {
   const STEPS = [
     ["/", "房間", "01"],
     ["/search-start", "喇叭和座位", "02"],
-    ["/?step=03", "貼什麼", "03"],
+    ["/?step=03", "材料", "03"],
     ["/?step=04", "結果", "04"],
   ];
   // 自訂房間從 01 的「自訂（上傳）」進去，頂列只留材料庫（設計稿 v45）。
@@ -181,7 +181,7 @@ window.durationWords = (seconds) => {
     // 02 換讀別份方案不換頁：那一頁把名字寫進 #ss-scheme-name 的那一刻跟著換。
     const named = document.getElementById("ss-scheme-name");
     if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
-    // 頁內換房只改網址、不換頁（挑材料頁自己的下拉）：網址一改，頂列的房名與小方點跟著換，不等下一次輪詢或開選單。
+    // 頁內換房只改網址、不換頁（最佳化材料頁自己的下拉）：網址一改，頂列的房名與小方點跟著換，不等下一次輪詢或開選單。
     for (const act of ["pushState", "replaceState"]) {
       const change = history[act];
       history[act] = function (...values) { change.apply(this, values); drawRoom(); };
@@ -361,20 +361,20 @@ window.durationWords = (seconds) => {
       }
       for (const job of gradient?.jobs || []) {
         if (!RUNNING_GRADIENT.has(job.state)) continue;
-        found.push({scheme: job.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中",
+        found.push({scheme: job.scheme_id, stage: "03", doing: "最佳化材料", label: "最佳化材料中",
           href: `/gradient?scheme=${encodeURIComponent(job.scheme_id)}&job=${encodeURIComponent(job.job_id)}`,
           job: job.job_id, state_text: job.state_text, created_at: job.created_at});
       }
       const prep = gradient?.prepare;
       if (prep && prep.state === "preparing") {
-        found.push({scheme: prep.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
+        found.push({scheme: prep.scheme_id, stage: "03", doing: "最佳化材料", label: "最佳化材料中（先準備）",
           href: `/gradient?scheme=${encodeURIComponent(prep.scheme_id)}`,
           job: prep.build_id, state_text: prep.progress_text || "先準備中", created_at: prep.created_at});
       }
       for (const build of gradient?.running_builds || []) {
         if (!RUNNING_BUILD.has(build.state)) continue;
         if (found.some((item) => item.job === build.build_id)) continue;
-        found.push({scheme: build.scheme_id, stage: "03", doing: "挑材料", label: "挑材料中（先準備）",
+        found.push({scheme: build.scheme_id, stage: "03", doing: "最佳化材料", label: "最佳化材料中（先準備）",
           href: `/gradient?scheme=${encodeURIComponent(build.scheme_id)}`,
           job: build.build_id, state_text: build.state_text || "先準備中", created_at: build.created_at});
       }

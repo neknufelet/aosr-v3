@@ -284,7 +284,7 @@ def test_a_drawing_failure_keeps_the_last_screen_and_the_way_back(tmp_path: Path
         broken = page.locator("#zone-page-broken")
         expect(broken).to_be_visible()
         expect(broken).to_contain_text("這一頁畫不出來")
-        expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
+        expect(page.locator("#zone-page h1")).to_have_text("材料")
         expect(page.locator("#zone-map")).to_have_count(0)
         page.locator("#zone-page-close").click()
         expect(page.locator("main")).to_be_visible()

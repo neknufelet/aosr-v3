@@ -19,9 +19,9 @@ from tests.engine.test_scheme_repair import result, second_result
 
 TEXT = {
     "current": "物理與評分設定都跟現在相同",
-    "reranked": "評分的權重或設定改過：已用存下的指標重新排名，數字跟存檔時相同，不用重算",
-    "remeasured": "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
-    "needs_physics": "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
+    "reranked": "評分的權重或設定改過：已用存下的指標重新排名，數字跟存檔時相同，不用再計算完整數據",
+    "remeasured": "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用再計算完整數據",
+    "needs_physics": "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要再計算完整數據（約 6 分鐘）才能跟現在算的結果比較",
 }
 
 
@@ -108,9 +108,9 @@ def test_summary_physics_and_purpose_settings(tmp_path: Path, result: SchemeResu
     save_result(saved, path)
     row = summarize_result(path, result.physics_identity,
                            {result.scheme.purpose: result.purpose_settings.fingerprint})
-    assert row.calculation_text == ("跟現在相同" if physical else "物理改過，要重算")
+    assert row.calculation_text == ("跟現在相同" if physical else "物理改過，要再計算完整數據")
     assert row.registry_text == ("跟現在相同" if settings else
-                                  "改過：打開時自動重新排名或重量，不用重算")
+                                  "改過：打開時自動重新排名或重量，不用再計算完整數據")
     assert saved.physics_identity.split(":")[1][:12] in row.calculation_detail
     assert saved.engine_commit[:7] in row.calculation_detail
 
@@ -128,7 +128,7 @@ def test_result_list_sees_stage_one_weight_change(tmp_path: Path, result: Scheme
     old = 'name = "wide_dip_rms_low_db"\nvalue = 2.5'
     assert old in text
     registry.write_text(text.replace(old, 'name = "wide_dip_rms_low_db"\nvalue = 3.0', 1), encoding="utf-8")
-    assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "改過：打開時自動重新排名或重量，不用重算"
+    assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "改過：打開時自動重新排名或重量，不用再計算完整數據"
 
 
 def test_summary_v3_is_old_format(tmp_path: Path, result: SchemeResult) -> None:
@@ -138,7 +138,7 @@ def test_summary_v3_is_old_format(tmp_path: Path, result: SchemeResult) -> None:
     path.write_text(json.dumps(document))
     row = summarize_result(path, result.physics_identity,
                            {result.scheme.purpose: result.purpose_settings.fingerprint})
-    assert row.calculation_text == "舊格式（程式更新前算的），要重算"
+    assert row.calculation_text == "舊格式（程式更新前算的），要再計算完整數據"
 
 
 def tampered_timbre(result: SchemeResult) -> SchemeResult:

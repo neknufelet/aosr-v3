@@ -336,7 +336,7 @@ STATES: dict[str, tuple[dict[str, object], tuple[str, bool, str, bool, str, bool
     "無法確認": ({"missing": "無法確認"}, ("無法確認每一區", False, CALC, True, GO, True, "right")),
     "正在最佳化": ({"job": "running"}, ("正在最佳化材料", False, CALC, True, GO, True, "")),
     "還差兩步": ({"job": "wait"}, ("最佳化好了，還差 2 步", False, CALC, True, GO, True, "right")),
-    "還差一步": ({"job": "last"}, ("重算好，還差 1 步", False, CALC, True, GO, True, "right")),
+    "還差一步": ({"job": "last"}, ("完整數據算好了，還差 1 步", False, CALC, True, GO, True, "right")),
     "整理中": ({"job": "tidy"}, ("正在整理結果", False, CALC, True, GO, True, "")),
     "整理沒算成": ({"job": "untidy"}, ("最佳化好了，整理結果沒算成", True, CALC, True, GO, True, "right")),
     "讀不到進度": ({"job": "unread"}, ("還沒取得最佳化材料的進度", False, CALC, True, GO, True, "")),
@@ -398,7 +398,7 @@ def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared
     page, detail = watched.page, f"**/api/gradient/runs/{job_id}/detail"
     bare = "沒有要最佳化材料的地方"
     wanted = {"晚到的明細不算到別間": (bare, ["zone-page-calc"], 0), "明細 503": ("還沒取得最佳化材料的進度", [], 0),
-              "還沒放進 04": ("重算好，還差 1 步", ["zone-page-search"], 0), "放進去了還在算": ("正在整理結果", [], 0),
+              "還沒放進 04": ("完整數據算好了，還差 1 步", ["zone-page-search"], 0), "放進去了還在算": ("正在整理結果", [], 0),
               "那一筆沒算成": ("最佳化好了，整理結果沒算成", ["zone-page-search"], 1), "那一筆算完了": ("最佳化完了，在 04 結果", [], 1)}
     seen: dict[str, tuple[str, list[str], int]] = {}
 

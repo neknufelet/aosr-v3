@@ -113,7 +113,7 @@ def test_a_search_zone_without_a_list_on_a_broken_library_says_the_list_is_unkno
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#wall-zone-what-x0-whole_wall")).to_contain_text(
-            "已交給程式挑：從全部可調材料與「不貼」裡挑（材料庫沒讀全，列不出是哪幾種），")
+            "已交給程式最佳化：從全部可調材料與「不貼」裡挑（材料庫沒讀全，列不出是哪幾種），")
         assert watched.page_errors == [] and watched.console_errors == []
 
 

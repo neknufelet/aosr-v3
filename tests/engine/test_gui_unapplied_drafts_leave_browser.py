@@ -41,7 +41,7 @@ def test_an_unapplied_zone_panel_change_is_asked_about_before_leaving(tmp_path: 
         _click_zone(page, "yL/auto1")
         _not_asked(page)  # 只是選了區、沒改做法
         page.locator("#zone-panel-mode-search").check()
-        _asked_then_cancelled(page, "這間房貼什麼")
+        _asked_then_cancelled(page, "「03 材料」")
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
         assert watched.page_errors == []
 

@@ -653,7 +653,7 @@ class GradientJobs:
         return job
 
     def set_baseline(self, scheme_id: str, original: str) -> dict[str, object]:
-        """挑材料頁「原本的房間」那一格：只改設計設定的 ``original_scheme_id``，在存檔那一把鎖裡讀、改、寫——
+        """最佳化材料頁「原本的房間」那一格：只改設計設定的 ``original_scheme_id``，在存檔那一把鎖裡讀、改、寫——
         頁面手上那一份設計設定可能已經舊了（別的分頁剛存了深度、准用），整份送回去會把它蓋掉（審查 #1374）。"""
         for name in (scheme_id, original):
             if not NAME.fullmatch(name):
@@ -712,9 +712,9 @@ class GradientJobs:
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
                                                      library=(*builtin_entries(), *entries), planned=plan.allowed),
-                # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
+                # 原本的房間指了哪一份（最佳化材料頁左欄那一行；沒指是 None）。
                 "original_scheme_id": design.original_scheme_id if design is not None else None,
-                # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
+                # 房間圖（跟「03 材料」同一套號碼，取代代號表；老闆 11-29）。
                 "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
                                      frozenset(entry.id for entry in builtin_entries()), labels,
                                      reader(design.original_scheme_id)

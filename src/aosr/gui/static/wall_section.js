@@ -3,7 +3,7 @@
    - 牆那一行兩句：原本的牆（只用牆面表單本來就寫出來的字：種類選單上的名字，多層構造寫預設名字或「自訂構造」那句；
      不從阻抗換算成「硬牆」之類的話）、這一面的總厚度上限（這一面另設／照房間預設／都沒設三種）。
      「換原本的牆」「這一面另設」打開那一面唯一的編輯處（room_facts.js 的 toggleEditor，打開哪一塊記在那一塊自己身上）。
-   - 右欄清單照做法分組（最佳化材料、指定材料、初始材質；看不出現在是哪一種的另一組），分法跟「這間房貼什麼」
+   - 右欄清單照做法分組（最佳化材料、指定材料、初始材質；看不出現在是哪一種的另一組），分法跟「03 材料」
      那一頁同一份（zone_overview.js 的 faceZones：沒貼東西的「指定材料」算初始材質、門窗算初始材質）；
      每一區一顆「改這一區 ▸」（zone_modes.js 的 zoneGotoButton，整頁只有這一處）。
    - 摺疊：一區一列，離左、離下（牆面寫離地）、寬 × 高照立面圖畫面上的方向（同選取框那四格），現在貼的照牆面表單的寫法
@@ -24,7 +24,7 @@ const metres = value => Number(value.toFixed(3));
 // 右欄清單的組：順序照示意圖（最佳化材料排最前）；門窗（opening）跟初始材質同一組。
 const GROUPS = [["search", ZONE_MODE_WORDS.search], ["fixed", ZONE_MODE_WORDS.fixed], ["still", "初始材質"],
                 ["unknown", "看不出現在是哪一種"]];
-const PAIR_WHERE = "（兩邊要不要貼一樣，在「這間房貼什麼」設）";
+const PAIR_WHERE = "（兩邊要不要貼一樣，在「03 材料」設）";
 
 // 一種材料在牆面表單上叫什麼（不帶數字；數字在「每一區的位置與大小」摺疊）。
 function originalText(material) {
@@ -76,7 +76,7 @@ function noCapWords() {
   if (zoneLimits.status !== "checked") return "總厚度上限沒核對成（限制檢查沒做成）";
   return "總厚度沒給上限：照材料自己的限制";
 }
-// 「跟誰一對」：用「這間房貼什麼」那一頁同一份配對（zone_overview.js 的 zonePairMarks），兩頁說法一致；選取框底下那一句
+// 「跟誰一對」：用「03 材料」那一頁同一份配對（zone_overview.js 的 zonePairMarks），兩頁說法一致；選取框底下那一句
 // （elevation.js 的 pairWords）講的是畫框時的幾何鏡像，照舊。
 function pairSentence(marks, item) {
   const mark = marks.get(item.id);
@@ -97,7 +97,7 @@ function zoneSentence(wall, item, group, marks) {
     const named = allowed && [pickable.map(choiceName).join("、"), aside.length ? `${aside.map(choiceName).join("、")}程式不會挑` : ""].filter(Boolean).join("；");
     const pick = allowed ? `從 ${pickable.length} 種裡挑（${named}）` : "從全部可調材料與「不貼」裡挑（材料庫沒讀全，列不出是哪幾種）";
     const cap = capWords(wall, key) || noCapWords();
-    return `已交給程式挑：${pick}，${cap}。現在存的是「${plainNow(zone.material, wall, key)}」，直接算就照它算。${paired}`;
+    return `已交給程式最佳化：${pick}，${cap}。現在存的是「${plainNow(zone.material, wall, key)}」，直接算就照它算。${paired}`;
   }
   if (group === "fixed") {
     const cap = capWords(wall, key);
@@ -119,7 +119,7 @@ function zoneRow(wall, item, group, words, marks) {
   // 這裡不必滑就看得到。跟這一列標紅同一個判法，不紅的區不寫。id limit-<牆>-<區>-<i>（舊做法表那一區底下那幾行的 id），整頁只這一份。
   if (red) body.append(limitLinesBlock(zoneLimitLines(wall, item.key), `limit-${wall}-${item.key}`));
   // 選的跟原本一樣、自己改成不貼的區（#1175）：那一區自己寫為什麼（舊做法表那一列的新家，#1265 單元 3 之二第二趟；
-  // 「這間房貼什麼」小框套用時記，zone_modes.js 的 zoneSameAsOriginal）。原本那一面跟記下時一樣才寫（sameAsOriginalLabel 自己比，
+  // 「03 材料」小框套用時記，zone_modes.js 的 zoneSameAsOriginal）。原本那一面跟記下時一樣才寫（sameAsOriginalLabel 自己比，
   // 收尾追加第 5 條起這裡不另判做法：改做法的三個入口——小框套用、改規則、改回跟其他牆面一樣——都走 zone_overview.js 的
   // applyMethod，它自己重記或拿掉）。
   const same = sameAsOriginalLabel(wall, item.key);

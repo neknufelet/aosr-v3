@@ -1,5 +1,5 @@
 /* 開始鍵左邊那一行與「看原因」那張卡（#2010，接 #1628 的重建原因；Florian 2026-12-16 定白話、12-18 定位置）：
-   03 貼什麼頁底與挑材料頁共用。字全是伺服器 /api/gradient/surrogate-reason 給的白話原句（已知原因、還不確定的、開始後會做什麼），
+   03 材料頁底與最佳化材料頁共用。字全是伺服器 /api/gradient/surrogate-reason 給的白話原句（已知原因、還不確定的、開始後會做什麼），
    這裡只排版、不拆句、不露內部代號；可以沿用時只寫一句短的，不給「看原因」。
    卡往上展開（開始鍵在頁底），開著的那一張重畫後照樣開著。 */
 (() => {
@@ -18,7 +18,7 @@ function section(title, lines, id) {
   return box;
 }
 // 一行加一張卡。card 是伺服器那一份（{state, line, known, unsure, next}）；id 是這一行的代號（卡是 id-card、按鈕是 id-why）。
-// withText：挑材料頁那一行已經有自己的字（「替身要重建…」那一句），只要按鈕與卡。
+// withText：最佳化材料頁那一行已經有自己的字（「替身要重建…」那一句），只要按鈕與卡。
 function line(card, id, {withText = true} = {}) {
   const row = make("div", "sr-line"); row.id = id; row.dataset.state = card.state;
   const text = make("span", "sr-text", card.line); text.id = `${id}-text`;

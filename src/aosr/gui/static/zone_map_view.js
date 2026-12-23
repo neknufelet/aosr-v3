@@ -1,5 +1,5 @@
 /* 最佳化材料頁的房間圖（#2110；老闆 11-29「為什麼不是直接出房間模型點、auto1 auto2 誰知道是哪一面」）：取代代號表。
-   排法、樣子跟 03「這間房貼什麼」同一套深灰施工圖（zone_overview.js 的展開圖與單面，樣式借 zone_overview.css 的 zv- 那幾條）：
+   排法、樣子跟 「03 材料」同一套深灰施工圖（zone_overview.js 的展開圖與單面，樣式借 zone_overview.css 的 zv- 那幾條）：
    牆照字母順序一排一排放、斜牆在自己的位置上，右邊上下兩格是地板與天花；單面是同一種畫法放大。每一區幾號、算哪一類照伺服器那一份
    tally（zone_tally.py，兩頁同一份）；位置名照 zone_names.js 的 nameZones，門窗照 tally 認的開口。原料由伺服器的預覽回話給
    （zone_map.py：房間、牆名、喇叭主位、每一面的字母、每一區的框、做法、准用、背後、最深）；這裡只畫，不判限制、不改值。
@@ -44,7 +44,7 @@ function project(wall, point) {
 const isFlat = wall => wall === "floor" || wall === "ceiling";
 function faceOf(data, wall) { return data.faces.find(face => face.wall === wall); }
 function isCorner(face) { return face.width_m !== undefined; }
-// 一面怎麼看、多寬多高（公尺）、四邊接哪一面。斜牆的左右翻、寬、兩端接哪一面照伺服器給的（同「這間房貼什麼」那一頁）。
+// 一面怎麼看、多寬多高（公尺）、四邊接哪一面。斜牆的左右翻、寬、兩端接哪一面照伺服器給的（同「03 材料」那一頁）。
 function faceView(data, face) {
   if (!isCorner(face)) return {view: ZONE_VIEWS[face.wall], size: wallSize(data.room, face.wall)};
   const [start, end] = face.beside;

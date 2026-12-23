@@ -21,8 +21,8 @@ _LOG = logging.getLogger(__name__)
 
 # 結果檔的格式版本；拒收時比這個舊的才叫「舊格式」。
 RESULT_VERSION = re.compile(r"aosr\.scheme_result\.v([0-9]+)\Z")
-OLD_FORMAT_TEXT = "這份是舊格式的結果（程式更新前算的），要用現在的程式重算才看得到"
-OLD_FORMAT_SIDE_TEXT = "{side} 那份是舊格式的結果（程式更新前算的），要用現在的程式重算才能比較"
+OLD_FORMAT_TEXT = "這份是舊格式的結果（程式更新前算的），要用現在的程式計算完整數據才看得到"
+OLD_FORMAT_SIDE_TEXT = "{side} 那份是舊格式的結果（程式更新前算的），要用現在的程式計算完整數據才能比較"
 
 
 def ended_without_result(run_id: str, status: ResultStatus) -> dict[str, object] | None:

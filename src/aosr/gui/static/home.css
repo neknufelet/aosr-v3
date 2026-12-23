@@ -240,7 +240,7 @@ section:has(> #elevation-panel){overflow-x:clip;overflow-y:visible}
 .zone.zone-mode-search rect,#elevation-frame.zone-mode-search{fill:var(--search-fill);stroke:var(--opt)}
 .zone.zone-mode-search.selected rect{fill:var(--search-strong)}
 .zone.zone-mode-keep_original.selected rect{fill:var(--still-strong)}
-/* 停用的「開始挑材料」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
+/* 停用的「開始最佳化材料」照樣看得清楚（審查 11-15：白字淺底、整顆半透明太淡）：深字淺灰底、不透明；跟旁邊那一句留間隔。 */
 #zone-to-search:disabled{opacity:1;background:var(--line);color:var(--soft);border-color:var(--line)}
 #input-footer #zone-to-search-note{margin:.5rem 0 0}
 /* 超過限制（#1111）：紅框紅底；每一條原因照輕重上色（紅＝擋、橘＝警告、灰＝說明）。 */
@@ -553,7 +553,7 @@ body[data-input-start=loading][data-step="04"] #boot-note:not(.notice){display:n
 #empty-results,#empty-archived{background:none;border:0;padding:0;color:var(--ink);font-size:.8125rem;text-decoration:underline;cursor:pointer}
 #empty-results[hidden],#empty-archived[hidden]{display:none}
 
-/* 01 房間／03 貼什麼分兩步（#1342 定稿，input_steps.js）：同一頁只露現在那一步。 */
+/* 01 房間／03 材料分兩步（#1342 定稿，input_steps.js）：同一頁只露現在那一步。 */
 body[data-step="01"] #wall-section,body[data-step="01"] #input-footer{display:none}
 body[data-step="03"] #scheme-section{display:none}
 /* 01 房間：圖在左、右欄分組（房間／喇叭和座位／家具／更多），段名不再寫（頂列已亮「01 房間」）。 */

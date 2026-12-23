@@ -1,5 +1,5 @@
 /* 固定骨架（#2099）：標頭 56、圖例列 36、右欄 380（上半小俯視圖 172）、頁底 76，右下角兩顆位置固定。
-   03 貼什麼的三種看法都裝進同一個骨架，挑材料那一頁之後也用同一支。這一支不知道房間長什麼樣，只管兩件事：
+   03 材料的三種看法都裝進同一個骨架，最佳化材料那一頁之後也用同一支。這一支不知道房間長什麼樣，只管兩件事：
    - shell／keyRow／foot：把呼叫的人給的東西擺到固定的格子裡；會變高的內容都關在畫布、右欄下半或頁底左邊，不推動別人；
    - footState：頁底狀態表（哪一種狀況寫哪一句、兩顆各寫什麼、橘色給哪一顆），純函式，考卷整張表逐列比。
    橘色整頁只給頁底那一顆，一種狀態最多一顆；按不下去的那一顆不給橘色。 */
@@ -90,7 +90,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   if (missing) return say(missing === "檢查中" ? "還在檢查每一區" : `${missing}每一區`, "right");
   if (job === "running") return say("正在最佳化材料", "", {note: "關掉網頁也會繼續。"});
   if (job === "wait") return say("最佳化好了，還差 2 步", "right", {note: "過去就能接著做。"});
-  if (job === "last") return say("重算好，還差 1 步", "right", {note: "過去就能接著做。"});
+  if (job === "last") return say("完整數據算好了，還差 1 步", "right", {note: "過去就能接著做。"});
   if (job === "tidy") return say("正在整理結果", "", {note: "快好了，好了就在 04 結果。"});
   if (job === "untidy") return {...say("最佳化好了，整理結果沒算成", "right", {bad: true, note: "原因在 04 結果。"}), to04: true};
   if (job === "unread") return say("還沒取得最佳化材料的進度", "", {note: "這一刻讀不到，不代表沒有做完。"});

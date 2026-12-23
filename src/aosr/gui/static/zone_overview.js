@@ -138,7 +138,7 @@ function faceZones(wall) {
     // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
     const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
     const own = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
-    // 每一區算哪一類，跟挑材料頁同一份（zone_tally.py，#2088）。判決還在路上或查失敗時，圖照上面這一頁自己的規則先畫著；
+    // 每一區算哪一類，跟最佳化材料頁同一份（zone_tally.py，#2088）。判決還在路上或查失敗時，圖照上面這一頁自己的規則先畫著；
     // 那不是答案（原牆要判決才認得出來），報區數與分類的地方另看 tallyMissing。
     const tally = zoneLimitsFresh() ? zoneLimits.zone_tally?.[wall]?.[key]?.kind : null;
     item.shown = !tally ? own : tally === "keep" ? "still" : tally;
@@ -3803,7 +3803,7 @@ function openDimensions(wall) {
 
 function pageHead() {
   const head = el("div", "zv-head");
-  head.append(el("h1", null, "這間房貼什麼"));
+  head.append(el("h1", null, "材料"));
   // 尺寸表留在詳細頁；切區一律在 03 就地打開立面圖。
   const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", steer(() => openDimensions(cutting?.wall ?? faceOpen)));
   back.title = "每一區的位置與尺寸";
@@ -4206,7 +4206,7 @@ window.zoneCandidatesSettled = () => candidatePreview === null || candidatePrevi
 window.openZoneOverview = id => {
   // 還沒開任何方案（空畫面）：沒有房間可以貼，頂列點 03 也停在「從一份範本開始」，不露開機範本的房間。
   if (document.body.dataset.inputStart === "empty") return;
-  window.showInputStep?.("03");  // 「這間房貼什麼」屬於 03 貼什麼：關掉回來停在 03
+  window.showInputStep?.("03");  // 這一頁屬於 03 材料：關掉回來停在 03
   if (!overviewOpen) {
     overviewReturnY = window.scrollY;
     window.materialPreferences.load();

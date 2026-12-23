@@ -576,7 +576,7 @@ async function readScheme(wanted, mine) {
   window.drawSearchSource?.();
   window.loadSearchCloud?.();
   window.followPlacementSearch?.();
-  // 這一份正在別一步算（搜房型或挑材料）：講明並給一條連過去（#1735 第 5 條）；不等它（審查 #1735 第 8 條）。
+  // 這一份正在別一步算（搜房型或最佳化材料）：講明並給一條連過去（#1735 第 5 條）；不等它（審查 #1735 第 8 條）。
   const asked = schemeId;
   window.aosrRunning?.().then((running) => {
     if (!running || running.scheme !== asked || schemeId !== asked || running.stage === "02") return;

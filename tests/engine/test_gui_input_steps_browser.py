@@ -65,7 +65,7 @@ def test_the_top_bar_from_02_opens_the_same_scheme_on_03(tmp_path: Path, browser
         os.utime(tmp_path / "schemes" / "second.json", (later, later))
         page.goto(f"{base}/search-start?scheme=first")
         expect(page.locator("#form-block")).to_be_visible()
-        page.locator(".app-steps a", has_text="貼什麼").click()
+        page.locator(".app-steps a", has_text="材料").click()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         assert _query(page.url).get("scheme") == ["first"]
         expect(page.locator("body")).to_have_attribute("data-step", "03")

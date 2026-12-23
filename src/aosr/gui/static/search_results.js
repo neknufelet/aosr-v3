@@ -426,7 +426,7 @@ function renderProgress() {
   const ran = info.isRunning && Number.isFinite(data?.elapsed_s) ? ` · 跑了 ${window.durationWords(data.elapsed_s)}` : "";
   const left = info.isRunning && Number.isFinite(data?.remaining_s) && data.finished < data.budget
     ? ` · 約剩 ${window.durationWords(data.remaining_s)}` : "";
-  const finishing = job.state === "finishing" ? " · 正在仔細重算" : "";
+  const finishing = job.state === "finishing" ? " · 正在仔細重新算" : "";
   byId("pr-progress").hidden = !info.isRunning;
   byId("pr-progress-text").textContent = [info.count, ran, left, finishing].join("");
   const endedAt = summary.date(job.steps?.at(-1)?.finished_at);
@@ -526,7 +526,7 @@ async function use(event) {
         {method: "PUT", headers: {"content-type": "application/json"}, body: JSON.stringify(scheme)});
       leaving = true;
       // 去 03 的導覽可能沒成（載入時按 Esc／停止、回 204）：頁面留在原地，旗子不能只靠快取還回的 pageshow 放下。等
-      // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始挑材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
+      // window.LEAVE_WAIT_MS（app_shell.js，跟輸入頁「開始最佳化材料」離頁沒成同一個）還在這一頁就照 settle 收尾；
       // 候選已經存進方案，之後右欄的改動由 current() 重讀伺服器那一份再改，不會蓋回舊座標（Fable 複查第 1 點）。
       // 頁面進了快取，計時器跟著凍住，還回來會接著數：還回那一刻先拿掉，不准它在下一次寫回中途把旗子放下。
       const stuck = setTimeout(settle, window.LEAVE_WAIT_MS);

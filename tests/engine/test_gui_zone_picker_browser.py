@@ -811,7 +811,7 @@ def test_table_links_select_one_zone_once_another_zones_list_draft_is_cancelled(
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        for entrance in ('.app-steps a[href="/?step=03"]', "#zone-page-open"):  # 頂列「03 貼什麼」與牆上切區那一顆「◂ 回貼什麼」
+        for entrance in ('.app-steps a[href="/?step=03"]', "#zone-page-open"):  # 頂列「03 材料」與牆上切區那一顆「◂ 回貼什麼」
             page.locator("#zone-page-close").click()
             page.locator(entrance).click()
             expect(page.locator("#zone-panel")).to_have_count(0)
@@ -827,7 +827,7 @@ def test_table_links_select_one_zone_once_another_zones_list_draft_is_cancelled(
         for row in rows.all():
             key = str(row.get_attribute("id")).removeprefix("wall-zone-xL-")
             called = page.evaluate("key => zoneCalled('xL', key)", key)
-            button = row.get_by_role("button", name="到「這間房貼什麼」改" + called, exact=True)
+            button = row.get_by_role("button", name="到「03 材料」改" + called, exact=True)
             expect(button).to_have_text("改這一區 ▸")
             expect(button).to_have_id(f"zone-goto-xL-{key}")
         third = rows.nth(2)
@@ -860,7 +860,7 @@ def test_saved_zone_depths_read_back_on_the_input_page_with_no_table_to_edit(tmp
     """#1265 單元 3 之二第二趟起舊做法表拆了（這一題原名 test_table_displays_saved_depth_ranges_and_only_the_retained_controls）：
     舊表沒有輸入格、只留做法兩個下拉、唯讀那一句、三格「這一區給／沒給／不加層」與方塊上的範圍那幾件跟著表走（丙；
     輸入頁整頁沒有逐區控制項由 test_gui_input_wall_list_browser.py 新加那一題考；方塊上範圍那一句的寫法只有舊表有，
-    「這間房貼什麼」那一頁的範圍是另一個寫法、由 test_gui_zone_range_browser.py 考，不算逐字蓋到）。
+    「03 材料」那一頁的範圍是另一個寫法、由 test_gui_zone_range_browser.py 考，不算逐字蓋到）。
     留下的：存著的這一區最深 0.12 讀回輸入頁右欄那一區那一句（顯示毫米）。「這一面另設」那一塊連同三層說明拿掉了
     （深度只在每一區設，老闆 11-29），這裡考它不在。"""
     _prepare(tmp_path, _design({"yL": {

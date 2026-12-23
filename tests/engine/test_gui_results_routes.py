@@ -169,7 +169,7 @@ def test_old_format_rejection_says_so_in_plain_words(tmp_path: Path, result: Sch
     if old:
         assert rejected.json()["reason_kind"] == "old_format"
         assert rejected.json()["reason_text"] == (
-            "這份是舊格式的結果（程式更新前算的），要用現在的程式重算才看得到")
+            "這份是舊格式的結果（程式更新前算的），要用現在的程式計算完整數據才看得到")
     else:
         assert "reason_kind" not in rejected.json() and "reason_text" not in rejected.json()
 

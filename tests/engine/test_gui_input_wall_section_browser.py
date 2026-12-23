@@ -161,7 +161,7 @@ def test_change_the_original_wall_opens_only_that_walls_form_and_saves(tmp_path:
 def test_an_old_wall_depth_limit_becomes_each_zones_own_and_the_wall_line_has_no_depth(
         tmp_path: Path, browser: Browser) -> None:
     """老闆 11-29「等於有三個地方寫厚度？」：牆那一行不再寫總厚度上限、也沒有「這一面另設」。舊存檔寫了房間 20 公分、
-    前牆 12 公分：開檔後前牆每一區自己的上限是 12 公分、別面是 20 公分（「這間房貼什麼」那一格看得到）；
+    前牆 12 公分：開檔後前牆每一區自己的上限是 12 公分、別面是 20 公分（「03 材料」那一格看得到）；
     判限制送出去的設計設定只有每一區那一格。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.2, "wall_max_depth_m": {"x0": 0.12}})
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -237,7 +237,7 @@ def test_clearing_a_wall_comes_back_exactly_with_undo_until_the_next_change(tmp_
 
 def test_the_list_counts_the_zones_and_each_goto_opens_that_zone(tmp_path: Path, browser: Browser) -> None:
     """右欄「前牆這 N 區」只列出來看：切之前「前牆整面一區」、牆名鈕寫「整面」；切成三區後兩處都跟著變。每一區一顆
-    「改這一區 ▸」（整頁只有這一處，住在立面圖那一塊裡、舊做法表裡沒有），按了打開「這間房貼什麼」那一區。"""
+    「改這一區 ▸」（整頁只有這一處，住在立面圖那一塊裡、舊做法表裡沒有），按了打開「03 材料」那一區。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off"})
     _write(tmp_path, room109_document("room109-original"))
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -298,7 +298,7 @@ def test_the_list_puts_each_zone_in_its_group_with_words_from_the_data(tmp_path:
             effective = ["glass_wool_48k", "glass_wool_24k", "none"]
             assert allowed == [*effective, WALL_FIXED]  # 存檔保留五公分棉加十公分空腔；搜尋由 48K 家族涵蓋。
             names = cast(str, page.evaluate("ids => ids.map(choiceName).join('、')", effective))
-            expect(what).to_contain_text(f"已交給程式挑：從 {len(effective)} 種裡挑（{names}）")
+            expect(what).to_contain_text(f"已交給程式最佳化：從 {len(effective)} 種裡挑（{names}）")
             expect(what).to_contain_text("直接算就照它算")
         elif group == "fixed":
             assert setting["mode"] == "fixed"
@@ -402,7 +402,7 @@ def test_section_two_fits_in_800_pixels_at_1440_by_900(tmp_path: Path, browser: 
 
 
 def test_every_box_in_section_two_lives_in_one_place(tmp_path: Path, browser: Browser) -> None:
-    """搬過的每一格整頁只有一個：牆面表單只在「換原本的牆」那一塊、進「這間房貼什麼」只剩第 2 段右欄那一顆、
+    """搬過的每一格整頁只有一個：牆面表單只在「換原本的牆」那一塊、進「03 材料」只剩第 2 段右欄那一顆、
     每一區的位置大小只在摺疊裡；整頁沒有重複的 id。總厚度上限只在每一區設（老闆 11-29），這一頁沒有那一格。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:

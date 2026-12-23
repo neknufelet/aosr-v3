@@ -300,11 +300,11 @@ function draw() {
   }
   const outdated = Object.entries(view.outdated_schemes || {});
   for (const [side, scheme] of outdated) {
-    $("fingerprints").append(node("p", `${side.toUpperCase()}（${scheme}）存下的物理結果跟現在不同，要重算物理`));
+    $("fingerprints").append(node("p", `${side.toUpperCase()}（${scheme}）存下的物理結果跟現在不同，要再計算完整數據`));
   }
   // 比得成就代表兩份指紋相同；兩份都舊時要說清楚：彼此能比，跟現在算的不能比。
   if (outdated.length > 1) {
-    $("fingerprints").append(node("p", "兩份物理身分相同，彼此可以比較；要跟現在算的結果比，兩份都要重算物理"));
+    $("fingerprints").append(node("p", "兩份物理身分相同，彼此可以比較；要跟現在算的結果比，兩份都要再計算完整數據"));
   }
   drawCategories();
   const notes = $("notes"); notes.replaceChildren();
@@ -339,13 +339,13 @@ async function rerun(url, button, side) {
       headers: {"Content-Type": "application/json"}, body: "{}"});
   } catch (error) {
     button.disabled = false;
-    rerunSay(side, "重算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次");
+    rerunSay(side, "計算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次");
     return;
   }
   const data = await response.json().catch(() => ({}));
   button.disabled = response.ok;
   rerunSay(side, response.ok ?
-    "已開始重算。算完後回方案輸入頁，打開頂條「算過的結果與比較」，勾新算好的那一筆再比較" : rerunProblem(response, data, side));
+    "已開始計算完整數據。算完後回方案輸入頁，打開頂條「算過的結果與比較」，勾新算好的那一筆再比較" : rerunProblem(response, data, side));
 }
 // 重算沒開始的原因：伺服器寫好的中文照印；結果檔不見了（404，伺服器只回計算代號）寫一句白話；
 // 讀檔、解析出錯的英文原文收進技術細節。
@@ -355,16 +355,16 @@ function rerunProblem(response, data, side) {
     return `這份結果的方案過不了現在的檢查；請在方案輸入頁打開這個方案、改好下面幾項，另存新名字再算：\n${
       problems.join("\n")}`;
   }
-  if (response.status === 404) return "重算沒有開始：這份結果檔找不到（可能已被移走），請回方案輸入頁的結果清單重新選";
-  if (!data.error) return `重算沒有開始：網頁伺服器回應 ${response.status}`;
-  if (/^[一-鿿]/.test(data.error)) return `重算沒有開始：${data.error}`;
-  const details = technical([data.error], "重算的技術細節");
+  if (response.status === 404) return "計算沒有開始：這份結果檔找不到（可能已被移走），請回方案輸入頁的結果清單重新選";
+  if (!data.error) return `計算沒有開始：網頁伺服器回應 ${response.status}`;
+  if (/^[一-鿿]/.test(data.error)) return `計算沒有開始：${data.error}`;
+  const details = technical([data.error], "這次計算的技術細節");
   details.dataset.side = side;
   $("rerun-detail").append(details);
-  return "重算沒有開始：這份結果檔讀不了（原文在下面「重算的技術細節」）";
+  return "計算沒有開始：這份結果檔讀不了（原文在下面「這次計算的技術細節」）";
 }
 function rerunButton(side, url) {
-  const button = node("button", `用現在的程式重算 ${side.toUpperCase()} 這一份`);
+  const button = node("button", `用現在的程式計算 ${side.toUpperCase()} 這一份的完整數據`);
   button.onclick = () => rerun(url, button, side);
   $("rerun-holder").append(button);
 }
@@ -391,7 +391,7 @@ function reject(response, data) {
   const problems = Array.isArray(data.problems);
   const rejectedSide = (data.side || "").toUpperCase();
   $("rejection-title").textContent = data.server_notice ? "網頁伺服器要重開" :
-    data.reason_kind === "old_format" ? "要先重算才能比較" :
+    data.reason_kind === "old_format" ? "要先計算完整數據才能比較" :
     data.rejected ? `${rejectedSide} 那一份現在的程式讀不了` :
     problems || response.status === 409 ? "這兩份不能直接比較" : "比較讀取失敗";
   if (problems) {
@@ -399,7 +399,7 @@ function reject(response, data) {
     for (const text of plainProblems(data.problems)) list.append(node("li", text));
     reason.append(list);
     for (const side of data.outdated_sides || []) {
-      reason.append(node("p", `${side.toUpperCase()}（${data.outdated_schemes[side]}）存下的物理結果跟現在不同，要重算物理`));
+      reason.append(node("p", `${side.toUpperCase()}（${data.outdated_schemes[side]}）存下的物理結果跟現在不同，要再計算完整數據`));
     }
     reason.append(technical(["（原文的第 1 份是 A，第 2 份是 B）", ...data.problems]));
     for (const side of data.outdated_sides || []) {
@@ -410,7 +410,7 @@ function reject(response, data) {
     // 網頁分不出是哪一種，寫一句不多說的白話，伺服器的原因收進技術細節。
     if (data.reason_text) reason.append(node("p", data.reason_text));
     else {
-      reason.append(node("p", `${rejectedSide} 那份結果檔的內容跟現在的程式對不上。可以按下面的按鈕用現在的程式重算這一份；` +
+      reason.append(node("p", `${rejectedSide} 那份結果檔的內容跟現在的程式對不上。可以按下面的按鈕用現在的程式計算這一份的完整數據；` +
         "存的方案過不了現在的檢查時，按下去會列出要改哪幾項"));
       reason.append(technical([data.reason]));
     }

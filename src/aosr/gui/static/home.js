@@ -149,7 +149,7 @@ function measuredDraftsPending() {
 // （逐塊審主線第五步 H4）。跟實測草稿同一條擋法。
 function draftsPending() { return measuredDraftsPending() || Boolean(window.zoneDraftPending?.()); }
 function draftWords() {
-  return measuredDraftsPending() ? "實測阻抗表草稿還沒按「套用」，離開就不見了" : "「這間房貼什麼」右欄的改動還沒按「套用」，離開就不見了";
+  return measuredDraftsPending() ? "實測阻抗表草稿還沒按「套用」，離開就不見了" : "「03 材料」右欄的改動還沒按「套用」，離開就不見了";
 }
 // 換方案、離開這一頁之前先把還沒存的自動存一次（app.js 的 flushAutosave）。存不進去（圖面檢查沒過、伺服器不收）才問：
 // 取消（留下來改好）或不存走。回 false 時 leaveProblem 是空字串（使用者按了取消）。

@@ -127,13 +127,13 @@ def test_the_gradient_page_gives_the_same_card_under_its_own_line(monkeypatch: p
         expect(why).to_have_text("看原因")
         why.click()
         text = _card_text(page, "start-reason-line")
-        assert FIRST_KNOWN in text and NEXT["first"].replace("接著挑材料", "接著最佳化材料") in text
+        assert FIRST_KNOWN in text and NEXT["first"] in text
         _clean(page, watched.page_errors + watched.console_errors)
 
 
 @pytest.mark.parametrize("surrogate", [False, True])
 def test_the_03_footer_and_the_gradient_page_agree_without_any_stand_in(tmp_path: Path, browser: Browser, surrogate: bool) -> None:
-    """判法不換假的（顧問覆核 #2010）：同一份存好的方案，03 頁底送畫面上的草稿、挑材料頁照存好的那一份讀，兩邊講同一種狀態；
+    """判法不換假的（顧問覆核 #2010）：同一份存好的方案，03 頁底送畫面上的草稿、最佳化材料頁照存好的那一份讀，兩邊講同一種狀態；
     沒有計算資料那一份一定是「第一次建」，不准說成可以沿用。"""
     from tests.engine._input_step import in_step
     from tests.engine.test_gui_zone_elevation_browser import _open_scheme
@@ -149,15 +149,15 @@ def test_the_03_footer_and_the_gradient_page_agree_without_any_stand_in(tmp_path
         if not surrogate:
             assert state == "first", state
         page.goto(f"{url}/gradient?scheme={NAME}")
-        # 挑材料頁可以沿用時不畫那一行（照設計）：等開始前的預覽回來，照它判的比。
+        # 最佳化材料頁可以沿用時不畫那一行（照設計）：等開始前的預覽回來，照它判的比。
         page.wait_for_function("() => typeof lastPreview !== 'undefined' && lastPreview?.surrogate !== undefined")
         if page.evaluate("() => lastPreview.surrogate.found"):
-            assert state == "reuse", f"挑材料頁判可以沿用，03 頁底卻說 {state}"
+            assert state == "reuse", f"最佳化材料頁判可以沿用，03 頁底卻說 {state}"
             expect(page.locator("#start-reason-line")).to_have_count(0)
         else:
             line = page.locator("#start-reason #start-reason-line")
             expect(line).to_have_attribute("data-state", re.compile(r"^(first|reuse|rebuild)$"))
-            assert line.get_attribute("data-state") == state, "03 頁底跟挑材料頁講的不一樣"
+            assert line.get_attribute("data-state") == state, "03 頁底跟最佳化材料頁講的不一樣"
         _clean(page, watched.page_errors + watched.console_errors)
 
 

@@ -1,4 +1,4 @@
-/* 喇叭座位頁（開始擺位搜尋，#700；#1287 換新外框）：共用挑材料頁的選項格；兩格一對的範圍排成一行。 */
+/* 喇叭座位頁（開始擺位搜尋，#700；#1287 換新外框）：共用最佳化材料頁的選項格；兩格一對的範圍排成一行。 */
 .pair{display:flex;align-items:center;gap:.3rem;color:var(--faint)}
 .pair input{width:6.5rem;min-width:0}
 .box-row{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin:.2rem 0}

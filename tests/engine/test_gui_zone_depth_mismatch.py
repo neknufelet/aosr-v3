@@ -98,7 +98,7 @@ def test_saved_panel_depth_controls(tmp_path: Path, case: str, code: str | None)
             jobs.plan(_scheme(document), design, GradientRequest())
         assert red[0]["text"] in str(refused.value)
         if code == "depth_unknown":
-            assert all(word in red[0]["text"] for word in ("看不出", "這間房貼什麼", "重選"))
+            assert all(word in red[0]["text"] for word in ("看不出", "「03 材料」", "重選"))
             (tmp_path / "schemes").mkdir(exist_ok=True)
             (tmp_path / "designs").mkdir(exist_ok=True)
             (tmp_path / "schemes" / "panel_trial.json").write_text(_scheme(document).model_dump_json())

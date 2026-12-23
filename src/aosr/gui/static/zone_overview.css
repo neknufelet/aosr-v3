@@ -1,4 +1,4 @@
-/* 03「這間房貼什麼」（zone_overview.js）。骨架固定（#2099，zone_frame.js）：標頭 56、圖例列 36、右欄 380（上半小俯視圖 172）、
+/* 「03 材料」（zone_overview.js）。骨架固定（#2099，zone_frame.js）：標頭 56、圖例列 36、右欄 380（上半小俯視圖 172）、
    頁底 76，整頁剛好一屏、不捲；會變長的只在畫布、右欄下半或頁底往上展開的那一塊裡自己捲。全部圈在 #zone-page 裡，
    不動方案輸入頁原本的樣式。深灰施工圖配色：底、欄、內凹、控制件用 app.css 的 --bg、--panel、--sunk、--ctl；橘色只給頁底那一顆。 */
 #zone-page{--paper:var(--bg);--card:var(--panel);--err:#e88f86;--err-on-light:#9c2f26;  /* 紅字只給沒算成、放不下；落在白底選取列上用深的那個 */
@@ -426,8 +426,8 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-backing-strip{margin:0}
 #zone-page .zv-front-room{font-size:13px;color:var(--soft)}  /* 面板字最小 13 px（#1258；修前 12.5 px，PR #2029 第一輪審查記的那一處） */
 
-/* 03 貼什麼定稿（#1342）：這一頁是 03 的第一層。右欄沒選區時是每一面的清單；選了一區是二選一（最佳化材料／指定材料），
-   「不圈，用初始材質」是旁邊一個小選項。往下走的鈕是白框（真的開始算的橘色鈕在挑材料那一頁）。直角、白框＝可以按。 */
+/* 03 材料定稿（#1342）：這一頁是 03 的第一層。右欄沒選區時是每一面的清單；選了一區是二選一（最佳化材料／指定材料），
+   「不圈，用初始材質」是旁邊一個小選項。往下走的鈕是白框（真的開始算的橘色鈕在最佳化材料那一頁）。直角、白框＝可以按。 */
 #zone-page .zv-segment:has(:checked){background-color:var(--ink);background-image:linear-gradient(135deg,var(--panel) 0 var(--notch),var(--ink) var(--notch));color:var(--sunk)}
 #zone-page .zv-mode-row{display:flex;align-items:stretch;gap:8px;margin-top:7px}
 #zone-page .zv-mode-row .zv-modes{flex:1;margin-top:0}
@@ -552,7 +552,7 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page .zv-opening-row[data-state="sealed"] .zv-face-count{color:var(--warn);font-weight:600}
 #zone-page .zv-neighbour{fill:var(--soft);font-size:12px}
 #zone-page .mp-zone-size{white-space:nowrap}
-/* ───── #2025 03 貼什麼修整 ───── */
+/* ───── #2025 03 材料修整 ───── */
 /* 第 2 項：右欄頂上那一排分兩層——「全部」與 A–H 一層，工具三格（展開圖、切區、尺寸表）另起一排在下面。
    18 欄：「全部」2 欄寬、跨兩排，每一面 4 欄（一排 4 面），工具一格 6 欄（三格剛好一排）；面再多，工具照樣自己一排。 */
 #zone-methods-row .zv-tabs{display:grid;grid-auto-flow:row;grid-template-columns:repeat(18,minmax(0,1fr));line-height:1.45}
@@ -605,7 +605,7 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page #zone-panel .zv-find{padding-block:3px}
 #zone-page #zone-panel > .zv-editfoot button{padding-block:3px}
 
-/* ───── 固定骨架（#2099，zone_frame.js 與 zone_mini_plan.js；挑材料那一頁之後在自己最外層掛 .zf-page 就能共用） ───── */
+/* ───── 固定骨架（#2099，zone_frame.js 與 zone_mini_plan.js；最佳化材料那一頁之後在自己最外層掛 .zf-page 就能共用） ───── */
 html.zone-page-open{overflow:hidden;scrollbar-gutter:auto!important}   /* 這一頁剛好一屏，不留整頁捲軸的位置（home.css 替尺寸表留的） */
 #zone-page:not([hidden]){height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)}
