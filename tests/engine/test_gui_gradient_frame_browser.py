@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
@@ -46,6 +46,7 @@ from tests.engine.test_gui_zone_frame_browser import _BOOTED, _BOXES, _ORANGE, _
 Record = dict[str, object]
 NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED = "opt-new", "opt-wait", "opt-stopped", "opt-failed", "opt-next", "opt-in04", "opt-edited"
 CARRY = "opt-carry"  # 做完自動接著做（#2114）那一題自己的一間
+RECUT = "opt-recut"  # 人在最佳化材料頁時房間被改成沒有斜牆（#2116）那一題自己的一間
 PAIR = "opt-pair"  # 真的按開始、會留下紀錄的那一題自己一間：別題查的「還沒開始過」不受先後影響
 RED = "rgb(232, 143, 134)"
 OF_03 = {"head": "#zone-head", "keys": "#zone-keys", "nav": "#zone-mini-plan", "foot": "#zone-result", "go": "#zone-page-search"}
@@ -167,8 +168,8 @@ def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator
 
         patch.setattr(GradientJobs, "_wall_names", wall_names)
         eight, box = eight_faces(), shoebox()
-        for name in (NEW, PAIR, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED, CARRY):
-            _put_room(site, name, eight if name in (NEW, PAIR) else box)
+        for name in (NEW, PAIR, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED, CARRY, RECUT):
+            _put_room(site, name, eight if name in (NEW, PAIR, RECUT) else box)
         _put_records(site)
         with _serve(site.folder, site.launcher, 2) as site.base, _open(browser, "about:blank") as site.watched:
             site.page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
@@ -264,6 +265,104 @@ def test_coming_from_03_nothing_jumps_and_it_opens_on_the_flat_drawing(site: Sit
     page.wait_for_function(_BOOTED)
     expect(page.locator("#zone-3d")).to_be_visible()
     expect(page.locator("#zone-3d-perspective")).to_have_attribute("aria-pressed", "true")
+    _quiet(site)
+
+
+SLANT = "B 右前斜牆"
+# 03 這一刻的看法：標題、單面圖在不在、按著的是哪一種、記的那一筆還在不在。一次讀完，不等、不重試。
+_SEEN_03 = """() => ({title: document.getElementById('zone-head-title').textContent, face: document.getElementById('zone-face-map') !== null,
+    view: document.querySelector('#zone-head .zf-seg [aria-pressed=true]').textContent, kept: sessionStorage.getItem('aosr.zoneLeftFace')})"""
+ONE_FACE = {"title": SLANT, "face": True, "view": "單面", "kept": None}
+WHOLE_FLAT = {"title": "全部", "face": False, "view": "展開圖", "kept": None}
+
+
+def _enter_03(page: Page) -> None:
+    """03 開好、面名也回來了：斜牆的面跟著限制判決才有，要不要回到那一面到這時才定案。"""
+    page.wait_for_function(_BOOTED)
+    expect(page.locator("#zone-page")).to_be_visible()
+    page.wait_for_function("() => zoneFacesReady()")
+
+
+def _look_at(site: Site, name: str, tab: str) -> Page:
+    """打開這一間的 03，從展開圖按右上小圖的一面進單面。"""
+    page = site.page
+    page.goto(f"{site.base}/?step=03&scheme={name}")
+    _enter_03(page)
+    page.locator("#zone-tab-flat").click()
+    page.locator(f"#zone-tab-{tab}").click()
+    expect(page.locator("#zone-face-map")).to_be_visible()
+    return page
+
+
+def _to_optimising(page: Page) -> None:
+    page.locator("#zone-page-search").click()
+    page.wait_for_url("**/gradient?**")
+    page.wait_for_function(_READY)
+
+
+def _back_to_03(page: Page) -> None:
+    page.locator("#back-to-input").click()
+    page.wait_for_url("**/?scheme=**")
+    _enter_03(page)
+
+
+def test_going_back_to_03_returns_to_the_same_face_once(site: Site) -> None:
+    """#2116：03 單面看切角斜牆，前往最佳化材料再回來，還是那一面；記的那一筆用過就丟，之後重新整理是整間房。看展開圖去的回來還是展開圖。"""
+    page = _look_at(site, NEW, "front_right")
+    expect(page.locator("#zone-head-title")).to_have_text(SLANT)
+    _to_optimising(page)
+    _back_to_03(page)
+    assert page.evaluate(_SEEN_03) == ONE_FACE
+    page.locator("#zone-tab-all").click()
+    page.reload()
+    _enter_03(page)
+    assert page.evaluate(_SEEN_03) == WHOLE_FLAT | {"view": "3D"}
+    page.locator("#zone-tab-flat").click()
+    _to_optimising(page)
+    _back_to_03(page)
+    assert page.evaluate(_SEEN_03) == WHOLE_FLAT
+    expect(page.locator("#zone-map")).to_be_visible()
+    _quiet(site)
+
+
+def test_going_back_to_another_room_or_a_missing_face_opens_the_usual_view(site: Site) -> None:
+    """#2116：在最佳化材料頁換了房間，回來是新房間的整間房（兩間都有前牆，不是靠找不到那一面）；那一面不在了也是整間房，都不報錯。"""
+    page = _look_at(site, NEW, "x0")
+    _to_optimising(page)
+    page.locator("#run-options > summary").click()
+    page.locator("#scheme-pick").select_option(STOPPED)
+    expect(page.locator("#back-to-input")).to_have_attribute("href", f"/?scheme={STOPPED}&step=03")
+    page.wait_for_function(_READY)
+    _back_to_03(page)
+    expect(page.locator("#save-id")).to_have_value(STOPPED)
+    assert page.locator("#zone-tab-x0").count() == 1 and page.evaluate(_SEEN_03) == WHOLE_FLAT
+
+    page = _look_at(site, RECUT, "front_right")
+    _to_optimising(page)
+    shoebox().named(RECUT).write(site.folder)  # 別的分頁把兩個斜角拿掉了
+    _back_to_03(page)
+    assert page.locator("#zone-tab-front_right").count() == 0 and page.evaluate(_SEEN_03) == WHOLE_FLAT
+    _quiet(site)
+
+
+def test_choosing_a_view_while_the_faces_are_on_the_way_is_not_overruled(site: Site) -> None:
+    """#2116：斜牆的面名還在路上時先是整間房；等的時候自己按了展開圖，面名回來也不把人拉去那一面。"""
+    page, held, holding = _look_at(site, NEW, "front_right"), list[Route](), [False]
+    page.route("**/api/zone-limits", lambda route: held.append(route) if holding[0] else route.continue_())
+    _to_optimising(page)
+    holding[0] = True
+    with page.expect_request("**/api/zone-limits"):
+        page.locator("#back-to-input").click()
+    page.wait_for_url("**/?scheme=**")
+    page.wait_for_function(_BOOTED)
+    expect(page.locator("#zone-page")).to_be_visible()
+    assert held and page.evaluate(_SEEN_03) == WHOLE_FLAT
+    page.locator("#zone-tab-flat").click()
+    holding[0] = False
+    for route in held:
+        route.continue_()
+    _enter_03(page)
+    assert page.locator("#zone-tab-front_right").count() == 1 and page.evaluate(_SEEN_03) == WHOLE_FLAT
     _quiet(site)
 
 

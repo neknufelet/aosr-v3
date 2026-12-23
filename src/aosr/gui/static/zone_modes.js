@@ -386,15 +386,17 @@ async function leaveForSearch(url, name) {
     // 搜尋讀到的是先前存的那一份（Astra 補審 #1196-2）。
     timer = setTimeout(() => { window.stop(); window.leavingAsked = false; resolve(true); }, window.LEAVE_WAIT_MS);
     window.leavingAsked = true;  // 存好了才走：app.js 的離頁那一問不跳（搬回來時 pageshow 放掉）
+    window.zoneLeaveFace?.(name);  // 單面正在看哪一面：回 03 時回到那一面（zone_overview.js，#2116）
     window.location.href = url;
   });
+  if (stayed) window.zoneLeaveFace?.(null);  // 沒走成：這一趟不算
   if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「前往最佳化材料」", "notice", false); return; }
   // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
   // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
   // 讀不到（伺服器一時連不上）就留著手上這一份，不換成「讀不到、全部固定」：走之前剛存好的就是它，只是版本可能舊了。
   // 換上之後限制要重問一次（applyZoneDesign 把判決清掉了）：不問的話回來直接再按「開始最佳化材料」會說限制還沒檢查。
   const fresh = await fetchZoneDesign(name);
-  if (generation !== zoneDesignGeneration || openedId !== name || fresh.broken) return;
+  if (generation !== zoneDesignGeneration || openedId !== name || fresh.broken) { window.zoneLeaveFace?.(null); return; }
   applyZoneDesign(fresh);
   renderWalls();
   refreshZoneLimits();
