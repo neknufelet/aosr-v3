@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import cast
 
@@ -15,7 +16,7 @@ from tests.engine._input_page_steps import open_scheme, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
-from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _write
+from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _ready_pixel, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
 from tests.engine._input_step import in_step
 
@@ -47,9 +48,33 @@ def _shape(page: Page, zone: str) -> list[float] | None:
         if (!fill) return null; const box = fill.getBBox(); return [box.x, box.y, box.width, box.height]; }""", zone))
 
 
-def _cut_front_inside_auto2(page: Page) -> None:
-    """前牆（yL）的自動補滿格 auto2（兩塊吸音中間、上半那一格）裡拖一個框；鏡不鏡像都落在那一格裡。"""
-    _drag(page, *FRONT_SIZE, (2.25, 2.25), (2.95, 2.95))
+def _box(page: Page, width: float, height: float, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """03 原地切區拖一個框（#2112）：放開只是收著，還沒切。"""
+    pixel = _ready_pixel(page, width, height)
+    page.mouse.move(*pixel(start))
+    page.mouse.down()
+    page.mouse.move(*pixel(end), steps=6)
+    page.mouse.up()
+    expect(page.locator("#cut-title")).to_have_text("這一塊貼什麼？")
+
+
+def _cut_done(page: Page) -> None:
+    """切區按下去之後等它做完（切、存檔、圖面檢查都回來，成不成都算）：機器忙的時候這一段不只 5 秒。"""
+    page.wait_for_function("document.getElementById('zone-tab-cut').getAttribute('aria-disabled') !== 'true'")
+
+
+def _cut_here(page: Page, width: float, height: float, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """03 原地切區拖一個框、按「先切下來，再切一塊」，等切好。"""
+    _box(page, width, height, start, end)
+    with page.expect_response("**/api/zone-cut") as response:
+        page.locator("#cut-land").click()
+    assert response.value.ok, response.value.text()
+    _cut_done(page)
+    expect(page.locator("#cut-title")).to_contain_text("切好 ")
+    _settled(page)
+
+
+AUTO2 = (*FRONT_SIZE, (2.25, 2.25), (2.95, 2.95))  # 前牆（yL）的自動補滿格 auto2（兩塊吸音中間、上半那一格）裡的一個框；鏡不鏡像都落在那一格裡
 
 
 def test_every_face_has_a_cut_link_that_opens_its_elevation(tmp_path: Path, browser: Browser) -> None:
@@ -78,7 +103,7 @@ def test_every_face_has_a_cut_link_that_opens_its_elevation(tmp_path: Path, brow
         expect(page.locator("#zone-tab-cut")).to_be_focused()  # 鍵盤焦點進到立面圖工具列
         expect(in_step(page, "#elevation-wall-floor")).to_have_attribute("aria-pressed", "false")
         expect(in_step(page, "#elevation-frame")).to_be_in_viewport()
-        _cut_front_inside_auto2(page)
+        _cut_here(page, *AUTO2)
         page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-map")).to_be_visible()
         _settled(page)
@@ -99,7 +124,7 @@ def _back_to_overview(page: Page) -> None:
 def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: Path, browser: Browser) -> None:
     """切過那一面再回來：選到的區代號不在了、或同一個代號換成另一塊長方形（自動補滿的區重新編號），就不再算選著，
     訊息列講一句（不然小框還沒套用的改動會套到另一塊上）；同一面沒動到的區、別一面的區照樣選著。
-    小框的草稿只在一區都不剩時才丟，那時那一句才加「還沒套用的改動放掉了」。"""
+    這是尺寸表那一頁切的；03 原地切區（#2112）有還沒套用的改動會先擋下，切完改選新切的那幾塊。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -113,7 +138,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         shape = _shape(page, "yL/auto2")
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-yL").click()
-        _cut_front_inside_auto2(page)
+        _drag(page, *AUTO2)
         _back_to_overview(page)
         after = _shape(page, "yL/auto2")
         assert after is not None and after != shape  # 這一刀切下去，auto2 這個代號確實換了一塊（不然這一題考不到）
@@ -121,16 +146,20 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         expect(page.locator("#zone-panel")).to_be_visible()
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()  # 還有一區選著：草稿留著
         assert _said(page) == "剛才選的區有 1 區那一面重切過，已經不是原來那一塊，不再算選著，要的話重新選"
-        # 二、整面一區被切開（代號不在了），小框動過：一區都不剩，草稿也丟，那一句多半句。
+        # 二、03 原地切整面那一區，小框動過：先擋下、草稿留著。改到尺寸表那一頁切開它（代號不在了）：
+        # 一區都不剩，草稿也丟，那一句多半句。
         page.locator("#zone-panel-cancel").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert _said(page) == ""  # 下一次按東西就收掉
         _click_zone(page, "x0/whole_wall")
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-cut-x0").click()
+        expect(page.locator("#zone-page #elevation-panel")).to_have_count(0)
+        expect(page.locator("#zone-panel-mode-search")).to_be_checked()
+        page.locator("#zone-page-close").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.locator("#zone-tab-flat").click()
-        _settled(page)
+        _back_to_overview(page)
         expect(page.locator("#zone-map [data-wall='x0'][data-zone='z1']")).to_have_count(1)
         assert page.evaluate(_SELECTED) == []
         expect(page.locator("#zone-panel")).to_have_count(0)
@@ -139,9 +168,10 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         _click_zone(page, "xL/auto3")
         expect(page.locator("#zone-panel")).to_be_visible()
         expect(page.locator("#zone-panel-mode-search")).not_to_be_checked()  # 上一段丟掉的草稿沒有帶過來
-        page.locator("#zone-cut-yL").click()
+        page.locator("#zone-page-close").click()
+        in_step(page, "#elevation-wall-yL").click()
         _drag(page, *FRONT_SIZE, (2.35, 0.2), (2.85, 0.6))
-        page.locator("#zone-tab-flat").click()
+        _back_to_overview(page)
         _settled(page)
         assert page.evaluate(_SELECTED) == ["xL/auto3"]
         expect(page.locator("#zone-panel")).to_be_visible()
@@ -157,10 +187,10 @@ def test_all_dropped_with_an_untouched_panel_says_nothing_about_changes(tmp_path
         _settled(page)
         _click_zone(page, "x0/whole_wall")
         expect(page.locator("#zone-panel")).to_be_visible()
-        page.locator("#zone-cut-x0").click()
+        page.locator("#zone-page-close").click()
+        in_step(page, "#elevation-wall-x0").click()
         _drag(page, 5.5, 3.15, (2.0, 1.0), (3.0, 2.0))
-        page.locator("#zone-tab-flat").click()
-        _settled(page)
+        _back_to_overview(page)
         assert page.evaluate(_SELECTED) == []
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert _said(page) == "剛才選的區有 1 區那一面重切過，已經不是原來那一塊，不再算選著，要的話重新選"
@@ -298,10 +328,11 @@ def test_cut_entry_returns_to_the_current_face(tmp_path: Path, browser: Browser,
         trigger.click()
         panel = page.locator("#zone-page #elevation-panel")
         expect(panel).to_be_visible()
-        expect(page.locator(".zv-facebar #elevation-size b")).to_have_text(wall)
-        expect(page.locator(".zv-facebar .zv-cut-title")).to_have_text("切區中")
+        expect(page.locator("#zone-head-title")).to_have_text(f"正在切 {FACE_BUTTONS[wall]}")
+        expect(page.get_by_text("切區中")).to_have_count(0)
         expect(page.get_by_role("button", name="切好了，回貼什麼")).to_have_count(0)
         done = tabs.locator("#zone-tab-cut")
+        expect(done).to_have_text("取消切區")
         expect(done).to_be_in_viewport()
         expect(done).to_have_attribute("aria-pressed", "true")
         done.click()
@@ -372,7 +403,7 @@ def test_stable_toolbar_bounds(tmp_path: Path, browser: Browser, height: int) ->
         dimension = []
         for name in ("全部", "A 前牆", "展開圖", "切區", "尺寸表", "E 地板", "C 後牆", "D 左牆", "尺寸表", "B 右牆", "F 天花"):
             tabs.get_by_role("button", name=name, exact=True).click()
-            expect(tabs.get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(tabs.get_by_role("button", name="取消切區" if name == "切區" else name, exact=True)).to_have_attribute("aria-pressed", "true")
             if name == "尺寸表":  # 尺寸表是另一頁：它自己那一排與標題每次都在同一處
                 dimension.append([tabs.bounding_box(), page.locator("#wall-step-title").bounding_box()])
                 continue
@@ -389,7 +420,7 @@ def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
         _open_overview(page)
         _settled(page)
         tabs = page.locator(BARS)
-        cut = tabs.get_by_role("button", name="切區", exact=True)
+        cut = tabs.get_by_role("button", name=re.compile("^(切區|取消切區|切好了)$"))  # 同一顆鈕：沒在切、切區中、切過
         face = page.locator("#zone-face-map")
         for name in ("前牆", "左牆", "右牆", "地板", "天花", "後牆"):
             tabs.get_by_role("button", name=FACE_BUTTONS[name], exact=True).click()
@@ -402,7 +433,7 @@ def test_stable_cut_navigation(tmp_path: Path, browser: Browser) -> None:
         expect(cut).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#elevation-svg")).to_have_attribute("data-wall", "y0")
         expect(page.locator("#elevation .zone[data-zone-id=z2]")).to_have_count(0)
-        _drag(page, *FRONT_SIZE, (1.0, 2.5), (2.0, 2.95))
+        _cut_here(page, *FRONT_SIZE, (1.0, 2.5), (2.0, 2.95))
         cut.click()
         expect(cut).to_have_attribute("aria-pressed", "false")
         expect(face).to_have_attribute("aria-label", "後牆正視")
@@ -436,9 +467,8 @@ def test_toolbar_with_classic_scrollbar(tmp_path: Path, browser: Browser) -> Non
         tabs = page.locator(BARS)
         boxes: dict[str, object] = {}
         for name in ("全部", "A 前牆", "切區", "尺寸表", "E 地板"):
-            button = tabs.get_by_role("button", name=name, exact=True)
-            button.click()
-            expect(button).to_have_attribute("aria-pressed", "true")
+            tabs.get_by_role("button", name=name, exact=True).click()
+            expect(tabs.get_by_role("button", name="取消切區" if name == "切區" else name, exact=True)).to_have_attribute("aria-pressed", "true")
             if name != "尺寸表":
                 boxes[name] = page.evaluate(_BAR_BOXES)
             if name == "切區":
