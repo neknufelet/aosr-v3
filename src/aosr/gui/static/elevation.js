@@ -744,13 +744,17 @@ function drawHeld(svg, wall, g, box, twin, bad) {
   const view = zoneView(wall), bounds = svgBox(view, g, box), group = node("g", {class: `zone-held${bad ? " bad" : ""}`});
   if (twin) group.append(node("rect", {class: "zone-held-twin", ...svgBox(view, g, twin)}));
   const [a0, a1, b0, b1] = screenBox(view, g.width, g.height, box), words = `${(a1 - a0).toFixed(2)} × ${(b1 - b0).toFixed(2)}`;
-  const inside = bounds.width > 104 && bounds.height > 34, half = 47, limit = svg.viewBox.baseVal.width;
+  // 尺寸牌在螢幕上一律同一個大小：圖縮放多少，牌子就反過來放多少。
+  const unit = 1 / (svg.getScreenCTM()?.a || 1), half = 47 * unit, tall = 12 * unit, limit = svg.viewBox.baseVal.width;
+  const inside = bounds.width > 2 * half + 10 * unit && bounds.height > 2 * tall + 10 * unit;
   const x = Math.min(Math.max(bounds.x + bounds.width / 2, half + 2), limit - half - 2);
-  const y = inside ? bounds.y + bounds.height / 2 : bounds.y > 34 ? bounds.y - 16 : bounds.y + bounds.height + 16;
-  group.append(node("rect", {class: "zone-held-box", ...bounds}), node("rect", {class: "zone-held-tag", x: x - half, y: y - 12, width: 2 * half, height: 24}),
-    node("text", {class: "zone-held-size", x, y, "text-anchor": "middle", "dominant-baseline": "central"}, words));
+  // 框裡放不下就放上面、再不行放下面，都在牆面裡；整面高的窄框上下都沒地方，還是放中間。
+  const above = bounds.y - g.pad > 30 * unit, below = g.pad + g.height * g.scale - bounds.y - bounds.height > 30 * unit;
+  const y = inside || !(above || below) ? bounds.y + bounds.height / 2 : above ? bounds.y - 16 * unit : bounds.y + bounds.height + 16 * unit;
+  group.append(node("rect", {class: "zone-held-box", ...bounds}), node("rect", {class: "zone-held-tag", x: x - half, y: y - tall, width: 2 * half, height: 2 * tall}),
+    node("text", {class: "zone-held-size", x, y, "font-size": 13 * unit, "text-anchor": "middle", "dominant-baseline": "central"}, words));
   svg.append(group);
-  coverWords(svg, {left: x - half, right: x + half, top: y - 12, bottom: y + 12});
+  coverWords(svg, {left: x - half, right: x + half, top: y - tall, bottom: y + tall});
 }
 // 尺寸牌底下壓到的區號、喇叭與主位的字先收起來，不疊字；牌子移開或沒有框就放回來。
 function coverWords(svg, tag = null) {

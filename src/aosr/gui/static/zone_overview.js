@@ -1068,8 +1068,8 @@ async function landCut() {
     if (cutting !== editor) return false;
     const stuck = broken ? "" : window.autosaveStuck();
     if (stuck) {
+      editor.why = `沒有切成，存不進去：${stuck}`;  // 先寫原因再放回去：放回去之後還要等圖面重查一次
       try { await window.zoneCutting.restore(before.snapshot); } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
-      editor.why = `沒有切成，存不進去：${stuck}`;
       return false;
     }
     editor.history.push(before);

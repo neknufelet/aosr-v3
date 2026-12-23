@@ -929,5 +929,6 @@ body.app #zone-page #elevation-panel.zf-canvas #elevation svg{width:100%;height:
 #zone-page .zone-held-box{fill:rgba(255,255,255,.14);stroke:#fff;stroke-width:2}
 #zone-page .zone-held-twin{fill:rgba(255,255,255,.07);stroke:#fff;stroke-width:1.5;stroke-dasharray:6 4}
 #zone-page .zone-held-tag{fill:var(--sunk);stroke:var(--soft);stroke-width:1}
-#zone-page .zone-held-size{fill:var(--ink);font-size:13px}
+#zone-page .zone-held-size{fill:var(--ink)}
+#zone-page .zf-canvas .elevation-marker text{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 #zone-page .zone-held.bad :is(.zone-held-box,.zone-held-twin){fill:none;stroke:var(--err)}
