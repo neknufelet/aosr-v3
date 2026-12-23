@@ -96,7 +96,8 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
 
 def test_each_card_of_a_pair_offers_only_what_it_can_do(browser: Browser, tmp_path: Path) -> None:
     """一份接不起來、另一份接得起來（#2132）：接不起來的那張卡沒有「接著跑」、講為什麼；另一張照舊接得了。頁底先接還接得起來的那一份；
-    點開接不起來的那一份才是另開一次，另開之前先問，因為另一份還在。"""
+    點開接不起來的那一份才是另開一次，另開之前先問，因為另一份還在。
+    清單是更新前問的、按了才被擋：頁底換成另開一次，不說可以再按一次；檔案換回來又接得了。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known(data_dir)
     _auto(_jobs(data_dir, launcher))
@@ -111,6 +112,18 @@ def test_each_card_of_a_pair_offers_only_what_it_can_do(browser: Browser, tmp_pa
         expect(cards.nth(1).locator("[data-action=resume]")).to_have_count(0)
         expect(cards.nth(0).locator("[data-action=resume]")).to_be_enabled()
         expect(go).to_have_text("接著跑")
+        page.clock.pause_at(page.evaluate("Date.now()") + 1000)  # 停住每 5 秒的更新：按下去時清單還是更新前的
+        page.wait_for_function("!polling")
+        write_project(data_dir, alive, physics_identity=OLD_PHYSICS)
+        go.click()
+        expect(go).to_have_text("另開一次最佳化材料")
+        expect(page.locator("#plan-foot .finish-say")).to_contain_text("程式更新過，這一次接不下去，要另開一次")
+        expect(page.locator("#plan-foot .finish-say")).not_to_contain_text("可以再按一次")
+        write_project(data_dir, alive)
+        page.clock.resume()
+        page.clock.run_for(6000)
+        expect(go).to_have_text("接著跑")
+        assert len(launcher.launched) == 2
         cards.nth(1).locator("[data-action=open]").click()
         expect(go).to_have_text("另開一次最佳化材料")
         _shot(page, "pair-one-cannot-go-on")
@@ -121,6 +134,7 @@ def test_each_card_of_a_pair_offers_only_what_it_can_do(browser: Browser, tmp_pa
         cards.nth(0).locator("[data-action=resume]").click()
         expect(page.locator("#pair-message")).to_contain_text("接著跑了")
         assert [unit for unit, *_ in launcher.launched[2:]] == [f"aosr-gradient-{alive['job_id']}-1-gpu0"]
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
 
 

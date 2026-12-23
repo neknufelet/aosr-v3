@@ -958,12 +958,13 @@ function jobSeen(id) {
   const job = lost ? null : viewOf(id), facts = jobFacts.get(id);
   if (!job) return {...window.finishSteps.judge({listing: lost ? "failed" : "wait"}), where: "job", job: id};
   const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad && seen.button?.act !== "again";
-  const note = sendingJob === id ? "送出中…" : facts?.problem ? `${facts.problem}　可以再按一次。` :
+  const problem = job.cannot_resume ? "" : facts?.problem;  // 接不起來的那一次不說「再按一次」
+  const note = sendingJob === id ? "送出中…" : problem ? `${problem}　可以再按一次。` :
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
   // 兩份一起開的：下一步接的是哪一份要講明。
   const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
-  const back = seen.button?.act === "zones" && sendingJob !== id && !facts?.problem ? "　核對完回來就能重新開始。" : "";
-  return {...seen, note: `${which}${note}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(facts?.problem) && sendingJob !== id};
+  const back = seen.button?.act === "zones" && sendingJob !== id && !problem ? "　核對完回來就能重新開始。" : "";
+  return {...seen, note: `${which}${note}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(problem) && sendingJob !== id};
 }
 const OLD_IDS = {start: "start", resume: "job-resume", endpoint: "job-endpoint", adopt: "job-adopt"};
 function paintFoot() {
@@ -1046,7 +1047,9 @@ function anew(id, owner) {
 function askAgain(id = null) {
   const [newest] = hereJobs(), at = id || (look.runs ? null : followed()) || newest?.job_id, job = at && (viewOf(at) || knownJobs.find((item) => item.job_id === at));
   const seen = job ? judgeJob(job) : null, time = job ? dayWords(job.created_at) : "";
-  byId("again-kept").textContent = seen?.button?.act === "again" ? `${time} 那一次會留在「最佳化過的紀錄」。這一份接不下去${window.finishSteps.partnerOf(job, pairOf(at)) ? "，另一份還能接著做" : "了"}。` :
+  const other = job && window.finishSteps.partnerOf(job, pairOf(at)), left = !other ? "了" : other.completion_unknown ? "，另一份說不定已經算完了" : "，另一份還能接著做";
+  byId("again-kept").textContent = seen?.button?.act === "again" ? `${time} 那一次會留在「最佳化過的紀錄」。這一份接不下去${left}。` :
+    job?.completion_unknown ? `${time} 那一次會留在「最佳化過的紀錄」。它說不定已經算完了，只是完成狀態一時核不出來。` :
     !job || seen.kind === "done" ? "已經放進 04 的結果不會動。" : seen.running ? `${time} 那一次照樣繼續跑，也會留在「最佳化過的紀錄」。` :
     `${time} 那一次（${recordWords(seen)}）會留在「最佳化過的紀錄」，之後還能接著做。`;
   byId("again-ask").showModal();
@@ -1556,6 +1559,17 @@ async function sendJob(id, path, waiting, done) {
   paintFoot();
   const reply = await api(path, {}, "job-message");
   sendingJob = null;
+  if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
+    ++stateEpoch;
+    const now = (job) => (job?.job_id === id ? window.finishSteps.refusedWith(job, reply.body) : job);
+    knownJobs = knownJobs.map(now);
+    if (shownJob?.id === id && shownJob.view) shownJob = {...shownJob, view: now(shownJob.view)};
+    say("job-message", "");
+    paintPage(); showPair();
+    if (id === selectedJob) await refreshJob();
+    refreshJobs();
+    return;
+  }
   if (!reply.ok) {
     say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底

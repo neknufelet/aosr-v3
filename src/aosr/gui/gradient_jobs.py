@@ -70,7 +70,7 @@ from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
     write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
 )
-from aosr.gui.gradient_resumable import dead_end, dead_text, program_now
+from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
     Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
 )
@@ -491,11 +491,11 @@ class GradientJobs:
         log = self._log_path(job.job_id, len(job.steps) - 1)
         return log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
 
-    def _actions(self, job: GradientJob, state: str, folder: Path | None, dead: str | None = None) -> dict[str, bool]:
+    def _actions(self, job: GradientJob, state: str, folder: Path | None, dead: DeadEnd | None = None) -> dict[str, bool]:
         """``dead``：注定接不起來的原因（:func:`dead_end`）；有就不給接續。"""
         running = state in ("checking", "searching", "stopping", "endpoint_running", "endpoint_stopping")
         return {"stop": running,
-                "resume": folder is not None and state in ("stopped", "interrupted", "failed") and dead is None,
+                "resume": folder is not None and state in RESUMABLE_STATES and dead is None,
                 "endpoint": folder is not None and state in ("searched", "endpoint_stopped", "endpoint_interrupted",
                                                              "endpoint_failed")}
 
@@ -545,7 +545,7 @@ class GradientJobs:
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
-        dead, text = dead_end(self, job, state, folder), self._state_text(job, state)
+        dead, text = dead_end(job, state, folder, self._completion), self._state_text(job, state)
         groups, text, actions = groups or read_groups(self, self._jobs()), dead_text(text, dead) if dead else text, self._actions(job, state, folder, dead)
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
@@ -553,7 +553,7 @@ class GradientJobs:
                 "state": state, "state_text": text, "actions": actions,
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
-                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **({"cannot_resume": dead} if dead else {}),
+                "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **(dead.fields() if dead else {}),
                 **job_extras(self, job, folder, progress, state, groups), **carry_extras(self, job, state, text, actions, groups)}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
@@ -590,7 +590,7 @@ class GradientJobs:
         if job.steps and state in ("failed", "interrupted", "stopped", "endpoint_failed", "endpoint_interrupted", "endpoint_stopped", "surrogate_refused"):
             check = self._completion.check(folder_snapshot(self.folder(job), endpoint=job.steps[-1].kind == "endpoint"), probe=False)
             if check.unavailable:
-                return f"{text}；完成狀態一時核不出來"
+                return f"{text}；{UNCHECKED_TEXT}"
         return text
 
     def _jobs(self) -> list[GradientJob]:
@@ -868,10 +868,11 @@ class GradientJobs:
                 raise ActionRefused(GOING_TEXT)
             folder = self.folder(job)
             state = self._state(job, folder, probe=False)
-            dead = dead_end(self, job, state, folder) if action == "resume" else None
-            if not self._actions(job, state, folder, dead)[action] or folder is None:
+            if action == "resume" and (dead := dead_end(job, state, folder, self._completion)) is not None:
+                raise CannotResume(dead)
+            if not self._actions(job, state, folder)[action] or folder is None:
                 word = "接續" if action == "resume" else "跑終點"
-                raise ActionRefused(dead or f"現在是「{self._plain_text(job, state)}」，不能{word}")
+                raise ActionRefused(f"現在是「{self._plain_text(job, state)}」，不能{word}")
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
             if action == "resume":
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
@@ -922,6 +923,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 409, **error.extra())
     except RepeatFound as error:
         return _error(str(error), 409, **error.extra())
+    except CannotResume as error:
+        return _error(str(error), 409, **error.dead.fields())
     except ActionRefused as error:
         return _error(str(error), 409)
     except LaunchFailed as error:

@@ -4,7 +4,8 @@
    - 記著伺服器最近一次回的清單與細節（清單由 app_shell.js 每 5 秒問一次，這裡不另外輪詢清單）；
    - 送出：完整重算、接著跑、放進 04、停止。同一跑同時只送一個，回覆就地更新；送出以前問的舊清單晚到就丟掉；
    - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
-   能不能接著跑、接哪一步一律照後端回的 actions，注定接不起來的原因照 cannot_resume 那一句（#2132），這裡不自己推；讀不到就寫讀不到，不猜。 */
+   能不能接著跑、接哪一步一律照後端回的 actions，注定接不起來的原因照 cannot_resume 那一句（#2132），這裡不自己推；讀不到就寫讀不到，不猜。
+   接不起來、可是說不定早就算完了的（completion_unknown）不叫人另開一次，也沒有下一步可以按。 */
 (() => {
 const NAMES = ["1 最佳化材料", "2 計算完整數據", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
@@ -75,6 +76,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   const next = act => button(act, "接著跑", busy);
   // 注定接不起來的那一次：主按鈕是另開一次。只是回到開始前那一頁，別的在跑時也按得到。
   const dead = job.cannot_resume, cannot = (kind, head) => shape(kind, head, dead, steps("stop", "todo", "todo"), button("again", ANEW), {...id, bad: kind === "bad"});
+  if (dead && job.completion_unknown) return {...unread(dead), head: "還不確定算完了沒", button: null, ...id};
   const held = job.carry?.state === "held" ? `沒有自動接下去：${plain(job.carry.text)}。` : "";
   const note = text => `${held}${busy ? WAIT_TURN : held ? "" : text}`;
   const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
@@ -147,10 +149,14 @@ function listed(data, asked = 0) {
   changed();
 }
 // 同一次開的兩份：這一份接不起來、另一份還有下一步可按（或還在跑）就看那一份，不叫人整次重開。
+// 另一份說不定已經算完了（completion_unknown）也先看它。
 function partnerOf(job, all) {
   const same = item => item.job_id !== job.job_id && (item.group || item.job_id) === (job.group || job.job_id);
-  return job?.cannot_resume ? all.find(item => same(item) && Object.values(item.actions || {}).some(Boolean)) || null : null;
+  const open = item => Object.values(item.actions || {}).some(Boolean) || Boolean(item.completion_unknown && !job.completion_unknown);
+  return job?.cannot_resume ? all.find(item => same(item) && open(item)) || null : null;
 }
+// 送接續被擋、伺服器回了接不起來的原因：清單是舊的，照那個回覆把這一份換成現在的樣子。
+const refusedWith = (job, {cannot_resume, completion_unknown}) => ({...job, cannot_resume, completion_unknown, actions: {...job.actions, resume: false}});
 function factsOf(scheme) {
   const newest = rows => rows.filter(item => item?.scheme_id === scheme).sort((a, b) => b.created_at - a.created_at)[0] || null;
   const last = newest(listing?.jobs || []);
@@ -175,7 +181,7 @@ function view(scheme, known = {}) {
   if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
   const {facts, seen} = judged(scheme, known);
   if (seen.job && facts.job?.state === "done") askDetail(seen.job, false, facts.job.carry?.state === "adopted");
-  const busyHere = sending.get(seen.job), problem = problems.get(seen.job);
+  const busyHere = sending.get(seen.job), problem = facts.job?.cannot_resume ? "" : problems.get(seen.job);  // 接不起來的不說「再按一次」
   return {...seen, of: scheme, created: facts.job?.created_at ?? facts.prepare?.created_at ?? null, sending: Boolean(busyHere),
     note: busyHere ? "送出中…" : problem ? `${problem}　可以再按一次。` : seen.note, trouble: Boolean(problem && !busyHere)};
 }
@@ -187,7 +193,7 @@ async function read(path, body) {
   } catch { throw new Error("連不上本機的網頁伺服器，請確認它還開著"); }
   let data;
   try { data = await response.json(); } catch { throw new Error(`伺服器沒有做成（狀態碼 ${response.status}）`); }
-  if (!response.ok) throw new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`);
+  if (!response.ok) throw Object.assign(new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`), {reply: data});
   return data;
 }
 // placed：清單說已經放進 04 了，手上的細節還沒跟上就不用等滿那段時間。
@@ -238,7 +244,9 @@ async function send(id, act) {
     } else replaceJob(await read(`/api/gradient/jobs/${encodeURIComponent(id)}/${act}`, {}));
     return true;
   } catch (error) {
-    problems.set(id, error.message);
+    const job = jobs().find(item => item.job_id === id);
+    if (job && error.reply?.cannot_resume) replaceJob(refusedWith(job, error.reply));
+    else problems.set(id, error.message);
     return false;
   } finally {
     acted = ticket(); sending.delete(id);
@@ -436,7 +444,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, press, partnerOf, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, press, partnerOf, refusedWith, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);
