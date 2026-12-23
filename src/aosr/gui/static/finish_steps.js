@@ -4,12 +4,12 @@
    - 記著伺服器最近一次回的清單與細節（清單由 app_shell.js 每 5 秒問一次，這裡不另外輪詢清單）；
    - 送出：完整重算、接著跑、放進 04、停止。同一跑同時只送一個，回覆就地更新；送出以前問的舊清單晚到就丟掉；
    - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
-   能不能接著跑、接哪一步一律照後端回的 actions，這裡不自己推；讀不到就寫讀不到，不猜。 */
+   能不能接著跑、接哪一步一律照後端回的 actions，注定接不起來的原因照 cannot_resume 那一句（#2132），這裡不自己推；讀不到就寫讀不到，不猜。 */
 (() => {
 const NAMES = ["1 最佳化材料", "2 計算完整數據", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
 const RECALC = "下一步：計算完整數據", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。", ON_ITS_OWN = "關掉網頁也會自己做完。";
-const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
+const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。", ANEW = "另開一次最佳化材料";
 const steps = (...states) => states.map((state, index) => ({name: NAMES[index], state, word: WORDS[state]}));
 const button = (act, text, disabled = false, href = "") => ({act, text, disabled, href});
 
@@ -73,6 +73,8 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   const id = {job: job.job_id}, actions = job.actions || {};
   // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
   const next = act => button(act, "接著跑", busy);
+  // 注定接不起來的那一次：主按鈕是另開一次。只是回到開始前那一頁，別的在跑時也按得到。
+  const dead = job.cannot_resume, cannot = (kind, head) => shape(kind, head, dead, steps("stop", "todo", "todo"), button("again", ANEW), {...id, bad: kind === "bad"});
   const held = job.carry?.state === "held" ? `沒有自動接下去：${plain(job.carry.text)}。` : "";
   const note = text => `${held}${busy ? WAIT_TURN : held ? "" : text}`;
   const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
@@ -90,12 +92,12 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
       return shape("running", "正在計算完整數據", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
         button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
     case "stopped": case "interrupted":
-      return shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
+      return dead ? cannot("stop", "最佳化到一半停了") : shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
         actions.resume ? next("resume") : button("zones", "回去核對分區"), id);
     case "endpoint_stopped": case "endpoint_interrupted":
       return shape("stop", "完整數據算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
         actions.endpoint ? next("endpoint") : button("zones", "回去核對分區"), id);
-    case "failed": case "surrogate_refused": return broke(steps("stop", "todo", "todo"), "resume");
+    case "failed": case "surrogate_refused": return dead ? cannot("bad", "沒算成") : broke(steps("stop", "todo", "todo"), "resume");
     case "endpoint_failed": case "endpoint_blocked": return broke(steps("done", "stop", "todo"), "endpoint");
     case "done": break;
     default: return {...unread(), ...id};
@@ -144,11 +146,17 @@ function listed(data, asked = 0) {
   else if ((misses += 1) >= 2 || listingState !== "ok") listingState = "failed";
   changed();
 }
+// 同一次開的兩份：這一份接不起來、另一份還有下一步可按（或還在跑）就看那一份，不叫人整次重開。
+function partnerOf(job, all) {
+  const same = item => item.job_id !== job.job_id && (item.group || item.job_id) === (job.group || job.job_id);
+  return job?.cannot_resume ? all.find(item => same(item) && Object.values(item.actions || {}).some(Boolean)) || null : null;
+}
 function factsOf(scheme) {
   const newest = rows => rows.filter(item => item?.scheme_id === scheme).sort((a, b) => b.created_at - a.created_at)[0] || null;
   const last = newest(listing?.jobs || []);
   // 自動接著做的那一次開了兩份時，跟後端說的那一份（正在做的、或接下去的）；沒開自動的照舊看最近一份。
-  const job = last?.carry?.follow ? listing.jobs.find(item => item.job_id === last.carry.follow) || last : last;
+  const lead = last?.carry?.follow ? listing.jobs.find(item => item.job_id === last.carry.follow) || last : last;
+  const job = partnerOf(lead, listing?.jobs || []) || lead;
   // 先準備資料：這一間自己的那一段；準備好已經接著開跑的（started）看那一跑就好。
   const builds = (listing?.running_builds || []).map(item => ({...item, state: "preparing"}));
   const prepare = newest([listing?.prepare?.state === "started" ? null : listing?.prepare, ...builds]);
@@ -285,6 +293,7 @@ function press(seen, more = {}) {
   if (["endpoint", "resume", "adopt"].includes(act)) return send(seen.job, act);
   if (act === "reread") return refresh();
   if (act === "zones") return goStep("03", seen.scheme || seen.of);
+  if (act === "again") return (window.aosrGo || (href => location.assign(href)))(`/gradient?scheme=${encodeURIComponent(seen.of || "")}&again=1`);
   if (act === "start") return (window.aosrGo || (href => location.assign(href)))(gradientPage(seen));
 }
 // 頁底一條。內容沒變就不重畫（每 5 秒一次輪詢不動到正在按、正在看的那一顆）；重畫時游標留在原本那一顆。
@@ -355,8 +364,8 @@ function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}
   if (seen.steps && seen.kind !== "none") home.append(drawSteps(seen.steps));
   if (held) home.querySelector(".room-direct")?.focus({preventScroll: true});
 }
-// 房間名旁的小方點：正在跑、等你按、停在半路。沒算成、後端又不給接續的不亮（沒有下一步可以按）。
-const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && seen.button?.act !== "zones"));
+// 房間名旁的小方點：正在跑、等你按、停在半路。後端不給接續的不亮（那一次沒有下一步可以按）。
+const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && !["zones", "again"].includes(seen.button?.act)));
 // 「等你收尾」「沒算成」這種一句短的（切換別間那一列）：{text, bad}。bad 是紅字。
 // running：這一間有一般計算在跑；finished：這一間有沒有算好的結果，null 是結果清單還沒讀到。
 // 只有清單、細節、結果都讀到了、真的什麼都沒有，才寫「還沒算過」。
@@ -427,7 +436,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, press, partnerOf, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);

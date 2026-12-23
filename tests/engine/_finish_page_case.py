@@ -1,6 +1,7 @@
 """04 結果與房間選單考卷共用（#2089）：自編的房、停在各步的最佳化材料工作、假的清單回覆。名字與數字全是編的，不是哪一間真的房間。"""
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -10,16 +11,26 @@ from typing import cast
 
 from playwright.sync_api import Page, Route
 
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.paths import config_path
 from aosr.gradient import folder_files
+from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.zone_design import write_design
+from aosr.physics.fem_reduced_receipt import receipt_path
+from aosr.physics.fem_reduced_store import manifest_path
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
+from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
 from tests.engine.test_gui_gradient_jobs import NAME, SEARCH, FakeLauncher, Record, _design, _finish, _folder, _jobs
 
 ROOM = NAME          # 有最佳化材料紀錄的那一間
 OTHER = "demo-other"  # 別間：沒最佳化過
+DIGEST = "d" * 64    # 自編的替身摘要
+OLD_PHYSICS = "phys-v1:" + "0" * 64  # 舊程式的物理身分（自編）
 
 
 def two_rooms(tmp_path: Path) -> Path:
@@ -50,6 +61,48 @@ def started(data_dir: Path, launcher: FakeLauncher) -> None:
 def failed(data_dir: Path, launcher: FakeLauncher) -> None:
     """這一間最佳化材料沒算成（那一支程式自己結束，代號 1）。"""
     _finish(data_dir, launcher, _jobs(data_dir, launcher).start(ROOM, GradientRequest()), 1)
+
+
+@functools.cache
+def current_program() -> tuple[str, str]:
+    """現在這一份程式的物理身分與計算程式指紋（整輪考卷不會變，算一次）。"""
+    table = config_path("capabilities.toml")
+    return (physics_identity(capabilities=load_capabilities(table),
+                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml"))),
+            calculation_fingerprint(capabilities_path=table))
+
+
+def write_project(data_dir: Path, view: Record, **changes: object) -> Path:
+    """替這一跑寫一份格式完整的 ``project.json``，記的每一樣都跟現在相同（接得起來）；``changes`` 換掉其中幾格。
+    替身說明檔補成有摘要的。回搜尋資料夾。"""
+    directory = data_dir / "gradient" / str(view["job_id"])
+    job = json.loads((directory / "job.json").read_text(encoding="utf-8"))
+    surrogate = Path(job["surrogate"])
+    manifest_path(surrogate).write_text(json.dumps({"manifest_sha256": DIGEST}), encoding="utf-8")
+    folder = directory / "root" / ("f" * 32)
+    folder.mkdir(parents=True, exist_ok=True)
+    physics, program = current_program()
+    project: Record = {
+        "format_version": "aosr.material_gradient_project.v1", "gradient_id": "f" * 32,
+        "scheme_path": str(directory / "scheme.json"),
+        "scheme_sha256": hashlib.sha256((directory / "scheme.json").read_bytes()).hexdigest(),
+        "surrogate_path": str(surrogate), "surrogate_manifest_sha256": DIGEST,
+        "receipt_path": str(receipt_path(surrogate)),
+        "receipt_sha256": hashlib.sha256(receipt_path(surrogate).read_bytes()).hexdigest(),
+        "presets": ["x"] * 6, "purpose": "stereo", "settings_path": str(config_path("material_gradient.toml")),
+        "settings_fingerprint": "1" * 64, "template_settings_fingerprint": "2" * 64, "program_fingerprint": program,
+        "capabilities_path": str(config_path("capabilities.toml")), "physics_identity": physics, "mesh_hash": "mesh",
+        "source_points": {}, "receiver_points": {}, "engine_commit": None, "started_at": "2026-12-22T09:25:00+08:00"}
+    (folder / folder_files.PROJECT_FILE).write_text(json.dumps(project | changes), encoding="utf-8")
+    return folder
+
+
+def halted(data_dir: Path, launcher: FakeLauncher, *, code: int = EXIT_STOPPED, changes: Record | None = None) -> str:
+    """這一間最佳化到一半停了（``code`` 1 是沒算成）；``project.json`` 照 :func:`write_project`。"""
+    view = _jobs(data_dir, launcher).start(ROOM, GradientRequest())
+    write_project(data_dir, view, **(changes or {}))
+    _finish(data_dir, launcher, view, code)
+    return str(view["job_id"])
 
 
 def add_rooms(data_dir: Path, names: list[str]) -> None:

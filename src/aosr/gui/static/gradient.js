@@ -21,6 +21,8 @@ let schemeId = params.get("scheme");
 let selectedJob = params.get("job");
 // 按「看這一跑」時記下工作所屬的方案，重整後不用等工作詳情回來就能點返回。
 const restoredJobScheme = selectedJob && params.get("jobScheme");
+// 04 頁底按了「另開一次」過來：清單讀到之後直接回到開始前（只做一次）。
+let openAnew = Boolean(schemeId) && params.get("again") === "1";
 // 舊書籤只記開跑方案與工作。除非使用者明確讀了開跑方案，返回就跟工作。
 let returnToJob = Boolean(selectedJob && !(schemeId && params.get("returnTo") === "scheme"));
 // 每次明確選擇開跑方案或工作都加一，還在等回覆的開跑用它辨認後來的選擇。
@@ -683,12 +685,12 @@ const backLink = el("a", {id: "back-to-input", class: "g-back"}, "‹ 回 03 改
   for (const button of byId("plan-views").children) button.addEventListener("click", () => showView(button.dataset.view));
   byId("plan-runs").addEventListener("click", () => (look.runs ? leaveRecords() : openRecords()));
   for (const button of byId("zones-by").children) button.addEventListener("click", () => { look.by = button.dataset.by; drawZones(); });
-  byId("again").addEventListener("click", askAgain);
+  byId("again").addEventListener("click", () => askAgain());
   const ask = byId("again-ask");
   // 這一問不能順手按掉：Esc 不作用，要按兩顆之一（keydown 擋住，瀏覽器才不會自己關）。
   ask.addEventListener("cancel", (event) => event.preventDefault());
   ask.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); } });
-  byId("again-no").addEventListener("click", () => { ask.close(); byId("again").focus({preventScroll: true}); });
+  byId("again-no").addEventListener("click", () => { ask.close(); (byId("again-line").hidden ? page.querySelector(".finish-go") : byId("again")).focus({preventScroll: true}); });
   byId("again-yes").addEventListener("click", startOver);
 }
 
@@ -747,7 +749,7 @@ function paintPage() {
   byId("run-options").hidden = runs;
   drawZones();
   const before = runs ? earlierHere() : Boolean(at);
-  byId("again-line").hidden = !schemeId || !previewHolds() || !before;
+  byId("again-line").hidden = !schemeId || !previewHolds() || !before || seen.button?.act === "again";  // 頁底那一顆就是這條路時不放第二顆
 }
 
 function drawKeys(data) {
@@ -904,7 +906,7 @@ function earlierHere() { return knownJobs.some((job) => job.scheme_id === scheme
 // 做完、也進 04 了，或走不下去而 03 已經改過、已經回去核對過：不用收尾，進來就是新的一次。
 function settled(job) {
   const seen = judgeJob(job);
-  return seen.kind === "done" || (seen.kind === "bad" && seen.button?.act === "zones" && (jobFacts.get(job.job_id)?.edited === true || reviewed.has(job.job_id)));
+  return seen.kind === "done" || ((seen.kind === "bad" && seen.button?.act === "zones" || seen.button?.act === "again") && (jobFacts.get(job.job_id)?.edited === true || reviewed.has(job.job_id)));
 }
 // 圖這邊頁底跟著哪一次：選著的（這一間的）；沒選就是這一間最近那一次，兩份一起開的先看還在跑的、再看較好的。
 function followed() {
@@ -915,7 +917,7 @@ function followed() {
   const [newest] = hereJobs();
   if (!newest) return null;
   const members = pairOf(newest.job_id), better = betterOf(members);
-  const job = viewOf(newest.carry?.follow) || members.find((item) => judgeJob(item).kind === "running") || members.find((item) => item.job_id === better) || newest;
+  const job = viewOf(newest.carry?.follow) || members.find((item) => judgeJob(item).kind === "running") || members.find((item) => item.job_id === better) || window.finishSteps.partnerOf(newest, members) || newest;
   return settled(job) ? null : job.job_id;
 }
 function listPrepare(at) {
@@ -955,7 +957,7 @@ function jobSeen(id) {
   const lost = jobLost(id) || (id === selectedJob && shownJob?.failed);
   const job = lost ? null : viewOf(id), facts = jobFacts.get(id);
   if (!job) return {...window.finishSteps.judge({listing: lost ? "failed" : "wait"}), where: "job", job: id};
-  const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad;
+  const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad && seen.button?.act !== "again";
   const note = sendingJob === id ? "送出中…" : facts?.problem ? `${facts.problem}　可以再按一次。` :
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
   // 兩份一起開的：下一步接的是哪一份要講明。
@@ -968,7 +970,7 @@ function paintFoot() {
   const seen = footSeen(), home = byId("plan-foot");
   const owner = viewOf(seen.job)?.scheme_id || schemeId;
   window.finishSteps.renderFoot(home, {...seen, of: owner}, {start: () => start(), endpoint: () => jobAction("endpoint", seen.job), resume: () => jobAction("resume", seen.job),
-    adopt: () => adopt(seen.job), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => { reviewed.add(seen.job); window.finishSteps.goStep("03", owner); }});
+    adopt: () => adopt(seen.job), again: () => anew(seen.job, owner), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => { reviewed.add(seen.job); window.finishSteps.goStep("03", owner); }});
   // 頁底由 finish_steps.js 畫；回 03 那一顆、停止與紀錄連到這一頁自己的地方（重複叫沒關係）。
   const foot = home.firstElementChild, go = foot.querySelector(".finish-go"), stop = foot.querySelector(".finish-stop"), log = foot.querySelector(".finish-log");
   if (foot.firstElementChild !== backLink) foot.prepend(backLink);
@@ -1036,10 +1038,16 @@ function askFacts() {
 
 // ---- 另開一次：先問，預設留著這次；按了也只是回到開始前那一頁，看過「會開哪幾份」才按開始 ----
 
-function askAgain() {
-  const [newest] = hereJobs(), at = (look.runs ? null : followed()) || newest?.job_id, job = at && (viewOf(at) || knownJobs.find((item) => item.job_id === at));
+// 頁底那一顆（這一次接不起來）：沒有東西好留就不問，直接回到開始前；同一次的另一份還有路才先問。別間的那一次到它自己那一間開。
+function anew(id, owner) {
+  if (owner !== schemeId) return window.finishSteps.press({of: owner, button: {act: "again"}});
+  return window.finishSteps.partnerOf(viewOf(id), pairOf(id)) ? askAgain(id) : startOver();
+}
+function askAgain(id = null) {
+  const [newest] = hereJobs(), at = id || (look.runs ? null : followed()) || newest?.job_id, job = at && (viewOf(at) || knownJobs.find((item) => item.job_id === at));
   const seen = job ? judgeJob(job) : null, time = job ? dayWords(job.created_at) : "";
-  byId("again-kept").textContent = !job || seen.kind === "done" ? "已經放進 04 的結果不會動。" : seen.running ? `${time} 那一次照樣繼續跑，也會留在「最佳化過的紀錄」。` :
+  byId("again-kept").textContent = seen?.button?.act === "again" ? `${time} 那一次會留在「最佳化過的紀錄」。這一份接不下去${window.finishSteps.partnerOf(job, pairOf(at)) ? "，另一份還能接著做" : "了"}。` :
+    !job || seen.kind === "done" ? "已經放進 04 的結果不會動。" : seen.running ? `${time} 那一次照樣繼續跑，也會留在「最佳化過的紀錄」。` :
     `${time} 那一次（${recordWords(seen)}）會留在「最佳化過的紀錄」，之後還能接著做。`;
   byId("again-ask").showModal();
   byId("again-no").focus();
@@ -1260,6 +1268,7 @@ async function refreshJobs() {
   ++busyEpoch;
   if ("prepare" in reply.body) applyPrepare(reply.body.prepare);
   else refreshStart();
+  if (openAnew) { openAnew = false; startOver(); }
   maybeRefreshRefusedPreview(jobs);
   if (byId("gpu-index").value !== cardPicked) markStale();
   else if (previewHolds() && previewing !== planSeq && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();

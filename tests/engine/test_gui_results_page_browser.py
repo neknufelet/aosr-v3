@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 from aosr.gui.jobs import JobManager
 from aosr.gui.zone_result import derive_baseline
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, answer_results, hold, mark_baseline, named_result, recalculated,
+from tests.engine._finish_page_case import (OLD_PHYSICS, OTHER, ROOM, add_rooms, answer_results, halted, hold, mark_baseline, named_result, recalculated,
                                             row, save_named_result, searched, two_rooms, wait_held)
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
@@ -66,6 +66,39 @@ def test_the_next_step_is_pressed_here_and_sent_once(browser: Browser, tmp_path:
         assert len(sent) == 1 and len(launcher.launched) == before + 1
         assert jobs.get(job_id)["state"] == "endpoint_running"
         assert "step=04" in page.url and page.evaluate("document.body.dataset.step") == "04"
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_a_run_that_cannot_go_on_opens_a_new_one_instead(browser: Browser, tmp_path: Path) -> None:
+    """程式更新過、接不起來的那一次（#2132）：04 與最佳化材料頁的主按鈕都是另開一次，寫得出為什麼；按了回到開始前那一頁，
+    不送接續、不開任何服務，那一次還在紀錄裡。長代碼只在出錯紀錄。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    job_id = halted(data_dir, launcher, code=1, changes={"physics_identity": OLD_PHYSICS})
+    (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(f"物理身分跟開始時不同（開始時 {OLD_PHYSICS}），不接續\n", encoding="utf-8")
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        sent, go = _posts(page, "/resume"), page.locator("#plan-foot .finish-go")
+        _on_04(page, base)
+        expect(page.locator(GO)).to_have_text("另開一次最佳化材料")
+        expect(page.locator("#results-foot")).to_contain_text("程式更新過，這一次接不下去，要另開一次")
+        page.locator(GO).click()
+        expect(page.locator("#start-block")).to_be_visible()
+        expect(go).to_have_text("開始最佳化材料")
+        expect(go).to_be_enabled()
+        page.goto(f"{base}/gradient?scheme={ROOM}")
+        expect(go).to_have_text("另開一次最佳化材料")
+        expect(page.locator("#plan-foot .finish-say")).to_contain_text("程式更新過，這一次接不下去，要另開一次")
+        assert OLD_PHYSICS not in page.locator("#plan-foot").inner_text()
+        expect(page.locator("#again-line")).to_be_hidden()  # 主按鈕就是這條路，右欄不放第二顆
+        page.locator("#plan-foot .finish-log").click()
+        expect(page.locator("#job-failures pre")).to_contain_text(OLD_PHYSICS)
+        expect(page.get_by_role("button", name="接著跑")).to_have_count(0)
+        go.click()
+        expect(page.locator("#start-block")).to_be_visible()
+        expect(go).to_have_text("開始最佳化材料")
+        page.locator("#plan-runs").click()
+        expect(page.locator(f'#job-list tr[data-job="{job_id}"]')).to_be_visible()
+        assert sent == [] and len(launcher.launched) == 1
         assert watched.page_errors == [] and watched.console_errors == []
 
 

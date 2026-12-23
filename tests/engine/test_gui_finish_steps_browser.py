@@ -71,6 +71,14 @@ def _job(state: str, **more: object) -> Record:
             "state_text": STATE_TEXTS[state], "actions": actions, "progress": None, "steps": []} | more
 
 
+CANNOT, ANEW = "程式更新過，這一次接不下去，要另開一次", "另開一次最佳化材料"
+
+
+def _dead(state: str, **more: object) -> Record:
+    """伺服器說接不起來的那一次（#2132）。"""
+    return _job(state, actions={"stop": False, "resume": False, "endpoint": False}, cannot_resume=CANNOT) | more
+
+
 def _adopted(status: str, error: str | None = None) -> Record:
     return {"adopted": {"scheme_id": "demo-search-aaaaaaaa", "run_id": "b" * 32, "run_status": status, "run_error": error,
                         "result_url": "/results/" + "b" * 32}}
@@ -118,6 +126,9 @@ TABLE: list[Case] = [
     ("failed 給接續", {"job": _job("failed")}, "沒算成", [STOP, TODO, TODO], ("resume", "接著跑", False), True),
     ("failed 不給接續", {"job": _job("failed", actions={"stop": False, "resume": False, "endpoint": False})},
      "沒算成", [STOP, TODO, TODO], ("zones", "回去核對分區", False), True),
+    ("stopped 接不起來", {"job": _dead("stopped")}, "最佳化到一半停了", [STOP, TODO, TODO], ("again", ANEW, False), False),
+    ("interrupted 接不起來", {"job": _dead("interrupted")}, "最佳化到一半停了", [STOP, TODO, TODO], ("again", ANEW, False), False),
+    ("failed 接不起來", {"job": _dead("failed")}, "沒算成", [STOP, TODO, TODO], ("again", ANEW, False), True),
     ("endpoint_failed", {"job": _job("endpoint_failed")}, "沒算成", [DONE, STOP, TODO], ("endpoint", "接著跑", False), True),
     ("surrogate_refused", {"job": _job("surrogate_refused")}, "沒算成", [STOP, TODO, TODO],
      ("zones", "回去核對分區", False), True),
@@ -183,6 +194,33 @@ def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Lo
         assert _button(view)[2] is True and "等正在跑的那一次做完，才能接這一次。" in str(view["note"])
     put = _judge(page, job=_job("done"), detail={"adopted": None}, detailState="ok", busy=True)
     assert _button(put) == ("adopt", PUT, False)
+
+
+def test_a_run_that_cannot_go_on_says_why_and_opens_a_new_one(page: Logic) -> None:
+    """接不起來的那一次（#2132）：說明就是伺服器那一句，出錯紀錄的長代碼不上來；別的在跑時也按得到（只是回到開始前）。
+    選單那一句照舊，房名旁不亮著叫人收尾；04、別頁按了去最佳化材料頁開新的一次，不送接續。"""
+    log = [{"error": None, "log_tail": ["物理身分跟開始時不同（現在 phys-v1:41，開始時 phys-v1:87），不接續"]}]
+    for state in ("stopped", "interrupted", "failed"):
+        for busy in (False, True):
+            view = _judge(page, job=_dead(state, steps=log), busy=busy)
+            assert view["note"] == CANNOT and _button(view) == ("again", ANEW, False)
+        assert page.evaluate("seen => window.finishSteps.needsYou(seen)", view) is False
+    went = page.evaluate("""data => { const gone = [], sent = [], kept = globalThis.fetch;
+        window.aosrGo = href => gone.push(href); globalThis.fetch = path => { sent.push(path); return Promise.reject(new Error("不准送")); };
+        const steps = window.finishSteps; steps.listed(data, steps.ticket());
+        steps.press(steps.view("demo")); globalThis.fetch = kept; delete window.aosrGo; return [gone, sent]; }""",
+                         {"jobs": [_dead("failed")], "prepare": None, "busy": None})
+    assert went == [["/gradient?scheme=demo&again=1"], []]
+
+
+def test_of_two_together_the_one_that_can_go_on_is_followed(page: Logic) -> None:
+    """同一次開的兩份，最近那一份接不起來、另一份還接得起來：這一間的下一步是接那一份，不叫人整次重開。"""
+    ask = "data => { const steps = window.finishSteps; steps.listed(data, steps.ticket()); const {job, button} = steps.view('demo'); return [job, button.act]; }"
+    other: Record = {"job_id": "e" * 32, "created_at": 9.0, "group": "g"}
+    dead = _dead("stopped", group="g")
+    for jobs, wanted in (([dead, _job("stopped") | other], ["e" * 32, "resume"]), ([dead, _dead("failed") | other], [JOB, "again"]),
+                         ([dead, _job("stopped") | other | {"group": "別次"}], [JOB, "again"])):
+        assert page.evaluate(ask, {"jobs": jobs, "prepare": None, "busy": None}) == wanted
 
 
 def test_the_newer_of_prepare_and_job_wins(page: Logic) -> None:
