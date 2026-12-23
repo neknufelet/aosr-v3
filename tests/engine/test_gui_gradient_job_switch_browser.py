@@ -6,11 +6,14 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Browser, Request, Route, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
+from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.gradient_plan import GradientRequest
+from tests.engine._gradient_page_steps import back_to_map, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _data, _serve
+from tests.engine.test_gui_gradient_browser import _data, _serve, _tick
+from tests.engine.test_gui_gradient_gpu_cards_browser import _serve as _serve_cards
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _finish, _folder, _jobs
 
 
@@ -39,12 +42,13 @@ def test_a_job_that_cannot_be_read_does_not_inherit_the_last_jobs_resume(browser
                 resumes.append(urlsplit(request.url).path)
 
         page.on("request", sent)
-        page.locator(f'#job-list tr[data-job="{second}"]').get_by_role("button").click()
-        expect(page.locator("#job-state")).to_contain_text("讀不到這一跑")
+        pick_record(page, second)
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
         expect(page.locator("#job-resume")).to_be_hidden()
         expect(page.locator("#job-title")).not_to_contain_text(first[:8])
         # 就算鈕被別的路叫到（鍵盤、舊畫面），畫面上不是這一跑也不送。
-        page.evaluate("() => document.getElementById('job-resume').click()")
+        expect(page.locator("#job-resume")).to_have_count(0)
+        page.evaluate("id => jobAction('resume', id)", second)
         expect(page.locator("#job-message")).to_contain_text("還沒讀到")
         page.evaluate("() => fetch('/api/schemes').then((reply) => reply.json())")
         assert resumes == []
@@ -62,7 +66,7 @@ def test_switching_to_a_readable_job_shows_its_own_buttons(browser: Browser, tmp
         held: list[Route] = []
         page.route(f"**/api/gradient/jobs/{second}", lambda route: held.append(route), times=1)
         with page.expect_request(lambda request: urlsplit(request.url).path == f"/api/gradient/jobs/{second}"):
-            page.locator(f'#job-list tr[data-job="{second}"]').get_by_role("button").click()
+            pick_record(page, second)
         # 乙還在路上：甲的鈕不留著讓人按。
         expect(page.locator("#job-resume")).to_be_hidden()
         held[0].continue_()
@@ -71,4 +75,152 @@ def test_switching_to_a_readable_job_shows_its_own_buttons(browser: Browser, tmp
         with page.expect_request(lambda request: request.method == "POST") as posted:
             page.locator("#job-resume").click()
         assert urlsplit(posted.value.url).path == f"/api/gradient/jobs/{second}/resume"
-        expect(page.locator("#job-message")).to_have_text("接續了。")
+        expect(page.locator("#job-message")).to_have_text("接著跑了。")
+
+
+_ACTIONS = "button:is([data-action=stop], [data-action=resume], [data-action=endpoint])"
+
+
+class _Reads:
+    """讀某一份的那條路：照常、回 503、或扣住不回。"""
+
+    def __init__(self, page: Page, job: str) -> None:
+        self.mode, self.path = "ok", f"/api/gradient/jobs/{job}"
+        self.held: list[Route] = []
+        page.route(f"**{self.path}", self._answer)
+
+    def _answer(self, route: Route) -> None:
+        if self.mode == "ok":
+            route.continue_()
+        elif self.mode == "hold":
+            self.held.append(route)
+        else:
+            self._fail(route)
+
+    def _fail(self, route: Route) -> None:
+        route.fulfill(status=503, content_type="application/json", body='{"error": "壞掉了"}')
+
+    def release_as_failed(self) -> None:
+        self.mode = "broken"
+        for route in self.held:
+            self._fail(route)
+
+
+def _stopped_pair(page: Page, data_dir: Path, launcher: FakeLauncher) -> list[str]:
+    """自動開兩份，都停在半路。"""
+    page.locator("#start").click()
+    cards = page.locator("#pair-cards .pair-card")
+    expect(cards).to_have_count(2)
+    jobs = [str(card.get_attribute("data-job")) for card in cards.all()]
+    for job in jobs:
+        view = _jobs(data_dir, launcher).get(job)
+        _folder(data_dir, view)
+        _finish(data_dir, launcher, view, EXIT_STOPPED)
+    _tick(page)
+    return jobs
+
+
+def test_an_unreadable_card_of_a_pair_sends_nothing_while_the_other_card_still_works(browser: Browser, tmp_path: Path) -> None:
+    """#2111 終審第 1 項：兩份一起開、都停在半路，選著的那一份讀不到時，並排那一塊不准還照清單給「接著跑」；
+    另一份讀得到，照常能按；讀不到的那一份讀回來了，鈕也跟著回來。"""
+    data_dir, launcher, posts = _data(tmp_path), FakeLauncher(), list[str]()
+
+    def note(request: Request) -> None:
+        if request.method == "POST" and "/api/gradient/jobs/" in request.url:
+            posts.append(urlsplit(request.url).path)
+
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.on("request", note)
+        lost, other = _stopped_pair(page, data_dir, launcher)
+        at_lost, at_other = (page.locator(f'#pair-cards [data-job="{job}"]') for job in (lost, other))
+        expect(at_lost.locator("[data-action=resume]")).to_be_enabled()
+        reads = _Reads(page, lost)
+        reads.mode = "broken"
+        pick_record(page, lost)
+        expect(page.locator("#plan-foot .finish-go")).to_have_text("重新讀取")
+        expect(at_lost.locator(_ACTIONS)).to_have_count(0)
+        expect(at_lost).to_contain_text("這一刻讀不到")
+        # 就算鈕被別的路叫到（鍵盤、舊畫面），讀不到的那一份也不送。
+        page.evaluate("id => pairAction(id, 'resume')", lost)
+        expect(page.locator("#pair-message")).to_contain_text("還沒讀到")
+        # 再點同一列重讀：回覆還在路上時，舊狀態的鈕也不准冒出來。
+        reads.mode = "hold"
+        with page.expect_request(lambda request: urlsplit(request.url).path == reads.path):
+            pick_record(page, lost)
+        expect(at_lost.locator("[data-action=open]")).to_be_visible()
+        expect(at_lost.locator(_ACTIONS)).to_have_count(0)
+        reads.release_as_failed()
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
+        assert posts == [] and len(launcher.launched) == 2
+
+        with page.expect_response(lambda reply: urlsplit(reply.url).path.endswith("/resume")) as sent:
+            at_other.locator("[data-action=resume]").click()
+        assert sent.value.ok and posts == [f"/api/gradient/jobs/{other}/resume"] and len(launcher.launched) == 3
+        expect(at_other).to_contain_text("最佳化中")
+        expect(at_lost.locator(_ACTIONS)).to_have_count(0)  # 清單更新過一輪，讀不到的那一份照樣沒有鈕
+
+        reads.mode = "ok"
+        _tick(page)
+        expect(at_lost.locator("[data-action=resume]")).to_be_visible()
+        assert len(posts) == 1
+
+
+def _both_stay_shut(page: Page, jobs: list[str]) -> None:
+    """兩份都讀不到：並排那一塊沒有鈕；鈕被別的路叫到也不送。"""
+    for job in jobs:
+        card = page.locator(f'#pair-cards [data-job="{job}"]')
+        expect(card).to_contain_text("這一刻讀不到")
+        expect(card.locator(_ACTIONS)).to_have_count(0)
+        page.evaluate("id => pairAction(id, 'resume')", job)
+        expect(page.locator("#pair-message")).to_contain_text("還沒讀到")
+        page.evaluate("id => jobAction('resume', id)", job)
+
+
+def test_each_unreadable_card_stays_shut_until_that_one_is_read_back(browser: Browser, tmp_path: Path) -> None:
+    """#2111 複審：兩份先後都讀不到時，切去看第二份、切回來、回到圖，第一份都不准又給「接著跑」；
+    只有自己讀回來的那一份才能按，另一份仍然不送。"""
+    data_dir, launcher, posts = _data(tmp_path), FakeLauncher(), list[str]()
+
+    def note(request: Request) -> None:
+        if request.method == "POST" and "/api/gradient/jobs/" in request.url:
+            posts.append(urlsplit(request.url).path)
+
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.on("request", note)
+        first, second = jobs = _stopped_pair(page, data_dir, launcher)
+        reads = {job: _Reads(page, job) for job in jobs}
+        for read in reads.values():
+            read.mode = "broken"
+        pick_record(page, first)
+        expect(page.locator(f'#pair-cards [data-job="{first}"]')).to_contain_text("這一刻讀不到")
+        for job in (second, first, second):  # 切過去、切回來、再切過去
+            with page.expect_response(f"**{reads[job].path}") as reply:
+                page.locator(f'#pair-cards [data-job="{job}"] [data-action=open]').click()
+            assert reply.value.status == 503
+            expect(page.locator("#plan-foot .finish-go")).to_have_text("重新讀取")
+            _both_stay_shut(page, jobs)
+        _tick(page)  # 清單更新過一輪也一樣
+        _both_stay_shut(page, jobs)
+        back_to_map(page)  # 回到圖：沒有選著哪一份，頁底跟著這一次，也不准照清單給鈕
+        expect(page.locator("#plan-foot .finish-go")).to_have_text("重新讀取")
+        _both_stay_shut(page, jobs)
+        assert posts == [] and len(launcher.launched) == 2
+
+        # 看著第二份時，第一份自己讀回來了：只有第一份能按。
+        page.locator(f'#pair-cards [data-job="{second}"] [data-action=open]').click()
+        expect(page.locator("#job-state")).to_contain_text("讀不到這一次")
+        reads[first].mode = "ok"
+        _tick(page)
+        at_first, at_second = (page.locator(f'#pair-cards [data-job="{job}"]') for job in jobs)
+        expect(at_first.locator("[data-action=resume]")).to_be_enabled()
+        expect(at_second).to_contain_text("這一刻讀不到")
+        expect(at_second.locator(_ACTIONS)).to_have_count(0)
+        page.evaluate("id => pairAction(id, 'resume')", second)
+        expect(page.locator("#pair-message")).to_contain_text("還沒讀到")
+        with page.expect_response(lambda reply: urlsplit(reply.url).path.endswith("/resume")) as sent:
+            at_first.locator("[data-action=resume]").click()
+        assert sent.value.ok and posts == [f"/api/gradient/jobs/{first}/resume"] and len(launcher.launched) == 3
+        expect(at_first).to_contain_text("最佳化中")
+        expect(at_second.locator(_ACTIONS)).to_have_count(0)

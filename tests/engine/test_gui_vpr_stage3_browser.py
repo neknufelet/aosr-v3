@@ -40,7 +40,7 @@ _NOTE_STYLE = "node => { const s = getComputedStyle(node); return [s.borderLeftS
 def _ready(page: Page) -> None:
     """頁面開好之後把瀏覽器的時鐘停住：這一頁每 5 秒自己重讀一次、把這一跑的清單整個重畫，考卷連讀幾步的中間被它換掉
     就讀到舊的那一個。停住之後只有考卷自己快轉（``_tick``）才會重讀。"""
-    expect(page.locator("#plan-summary")).to_contain_text("程式挑")
+    expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
     expect(page.locator("#start")).to_be_enabled()
     page.clock.pause_at(datetime.now() + timedelta(seconds=1))
 
@@ -83,9 +83,9 @@ def test_the_stage_three_page_says_it_above_the_preview_and_in_the_notes_of_the_
         expect(page.locator("#plan-reference .ref-say")).to_have_text(LINE)
         _preview(page, 46)
         expect(page.locator("#plan-reference .ref-say")).to_have_text(LINE)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑")
-        order = page.evaluate("() => [...document.getElementById('plan-block').children].map(node => node.id || node.tagName)")
-        assert cast(list[str], order)[:3] == ["H2", "plan-summary", "plan-reference"] and page.locator("#plan-reference").count() == 1
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
+        order = page.evaluate("() => [...document.getElementById('start-block').parentElement.children].map(node => node.id || node.tagName)")
+        assert cast(list[str], order)[:3] == ["scheme-message", "plan-reference", "start-block"] and page.locator("#plan-reference").count() == 1
         _opens(page, "#plan-reference")
         _shot(page, "vpr-stage3-preview")
         page.locator("#start").click()
@@ -135,9 +135,9 @@ def test_the_stage_three_page_without_such_a_construction_has_neither(browser: B
         page = watched.page
         _ready(page)
         _preview(page, 45)
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑")
-        order = page.evaluate("() => [...document.getElementById('plan-block').children].map(node => node.id || node.tagName)")
-        assert cast(list[str], order)[:2] == ["H2", "plan-summary"]
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
+        order = page.evaluate("() => [...document.getElementById('start-block').parentElement.children].map(node => node.id || node.tagName)")
+        assert cast(list[str], order)[:2] == ["scheme-message", "start-block"]
         _shot(page, "vpr-stage3-plain-preview")
         page.locator("#start").click()
         expect(page.locator("#job-state")).to_contain_text("開跑前核對中")

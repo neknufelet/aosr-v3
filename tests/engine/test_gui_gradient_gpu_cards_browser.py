@@ -21,6 +21,7 @@ from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
+from tests.engine._gradient_page_steps import open_another
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _data, _shot
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
@@ -59,16 +60,14 @@ def test_second_card_starts_while_the_first_is_busy(browser: Browser, tmp_path: 
     holder = _busy_on_card_zero(data_dir, launcher)
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}") as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
-        page.locator("#run-options summary").click()
-        expect(page.locator("#gpu-index-field")).to_be_visible()
+        open_another(page)
+        expect(page.locator("#gpu-index-field")).to_be_visible()  # 選卡就在「會開哪幾份」旁邊，不用展開
         expect(page.locator("#gpu-index option")).to_have_text(["自動", "卡 1（在用）", "卡 2"])
         page.select_option("#gpu-index", "0")
         expect(page.locator("#start")).to_be_hidden()
         expect(page.locator("#busy-line")).to_be_visible()
         expect(page.locator("#busy-free-card")).to_have_text("改用卡 2")
         _shot(page, "gpu-card-zero-busy")
-        page.locator("#run-options summary").click()
         page.locator("#busy-free-card").click()
         expect(page.locator("#gpu-index")).to_have_value("1")
         expect(page.locator("#busy-line")).to_be_hidden()
@@ -94,11 +93,10 @@ def test_one_card_page_is_unchanged(browser: Browser, tmp_path: Path) -> None:
     with _serve(data_dir, launcher, 1) as url, _open(browser, f"{url}/gradient?scheme={NAME}") as watched:
         page = watched.page
         page.on("request", record)
-        expect(page.locator("#form-block")).to_be_visible()
-        page.locator("#run-options summary").click()
+        expect(page.locator("#start")).to_be_enabled()
         expect(page.locator("#gpu-index-field")).to_be_hidden()
         page.locator("#start").click()
-        expect(page.locator("#job-list")).to_contain_text("開跑前核對中")
+        expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
         (unit, argv, _, _), = launcher.launched
         assert not unit.endswith(("gpu0", "gpu1")) and "--gpu-index" not in argv
         assert sent and not any("gpu_index" in json.dumps(body) for body in sent)

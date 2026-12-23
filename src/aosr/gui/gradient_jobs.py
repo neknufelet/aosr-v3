@@ -107,6 +107,7 @@ from aosr.gui.zone_design import NAME, WHOLE_WALL_KEY, DesignSettings, moved_tex
 from aosr.gui import reference_only
 from aosr.gui.zone_result import baseline_warning
 from aosr.gui.zone_limits import DepthTargets, zone_words
+from aosr.gui.zone_block_names import face_labels
 from aosr.gui.zone_map import zone_map
 from aosr.gui.material_names import family_display_name
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
@@ -703,6 +704,8 @@ class GradientJobs:
                 "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan), "labels": labels,
                 # 牆名跟著方案走（#1134）：定得出前牆時叫前後左右。
                 "wall_names": face_words(scheme),
+                # 每一面的字母、名字與在平面上的那一段（#2110）：小俯視圖與可轉的 3D 用，跟 03 同一份。
+                "face_labels": face_labels(scheme.model_dump(mode="json"), scheme.scene.room_m),
                 "fixed_depths": fixed_depths(plan, scheme, design, targets),
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
@@ -779,7 +782,19 @@ class GradientJobs:
             snapshot = self._completion_snapshot(self._job(job_id))
         self._completion.check(snapshot)
         with self.lock:
-            return self.view(self._job(job_id))
+            view = self.view(self._job(job_id))
+        return {**view, "edited_since": self._edited_since(job_id, str(view["scheme_id"]))}
+
+    def _edited_since(self, job_id: str, scheme_id: str) -> bool | None:
+        """開跑之後那一份方案或設計設定改過沒有（#2110）：跟這一次的快照比，只讀；原本那份或快照讀不到就是 None（不知道）。"""
+        directory = self._dir(job_id)
+        try:
+            text, _, design = self.inputs(scheme_id)
+            kept = (directory / "design.json").read_bytes() if (directory / "design.json").is_file() else None
+            now = None if design is None else design.model_dump_json().encode("utf-8")
+            return (directory / "scheme.json").read_bytes() != text.encode("utf-8") or kept != now
+        except (OSError, ValueError):
+            return None
 
     def listing(self) -> dict[str, object]:
         """清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。

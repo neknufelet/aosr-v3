@@ -22,6 +22,7 @@ from aosr.gui.gradient_plan import GradientRequest
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.surrogate_slots import surrogate_path
 from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_page_steps import open_another, open_options, open_records, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import REFUSED, _axis_scheme, _clean, _data, _shot, _tick
 from tests.engine.test_gui_gradient_card_reminders_browser import ELSEWHERE, FlakyLauncher, _jobs
@@ -75,19 +76,19 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         _shot(page, "two-running")
         cards.nth(1).locator("[data-action=open]").click()
         expect(page.locator("#job-title")).to_contain_text("卡 2，")
-        expect(page.locator("#job-title")).to_be_in_viewport()
+        expect(page.locator("#job-head")).to_be_in_viewport()
         cards.nth(0).locator("[data-action=open]").click()
         expect(page.locator("#job-title")).to_contain_text("卡 1，")
         cards.nth(1).locator("[data-action=stop]").click()
         expect(page.locator("#pair-message")).to_contain_text("已送出停止")
         expect(cards.nth(1)).to_contain_text("停止中")
-        expect(cards.nth(0)).to_contain_text("搜尋中")
+        expect(cards.nth(0)).to_contain_text("最佳化中")
         assert (tmp_path / "data" / "gradient" / str(second["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).is_file()
         assert not (tmp_path / "data" / "gradient" / str(first["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).exists()
         _finish(data_dir, launcher, second, EXIT_STOPPED)
         _tick(page)
         cards.nth(1).locator("[data-action=resume]").click()  # 停掉的那份在原來那張卡接續，另一份照跑
-        expect(page.locator("#pair-message")).to_contain_text("接續了")
+        expect(page.locator("#pair-message")).to_contain_text("接著跑了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{second['job_id']}-1-gpu1"
         _clean(page, watched.console_errors + watched.page_errors)
 
@@ -103,7 +104,7 @@ def test_when_both_finish_the_lower_score_is_marked(browser: Browser, tmp_path: 
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={view['job_id']}", fake_clock=True) as watched:
         page = watched.page
         cards = page.locator("#pair-cards .pair-card")
-        expect(cards.nth(0)).to_contain_text("搜尋做完了")
+        expect(cards.nth(0)).to_contain_text("最佳化好了")
         expect(page.locator(".pair-better, .pair-same")).to_have_count(0)
         cards.nth(0).locator("[data-action=endpoint]").click()  # 另一份還在搜尋：終點要整台，講清楚、不開
         expect(page.locator("#pair-message")).to_contain_text("整台機器同時只跑一件")
@@ -120,7 +121,7 @@ def test_when_both_finish_the_lower_score_is_marked(browser: Browser, tmp_path: 
         expect(page.locator("#job-progress")).to_contain_text(f"目前合分（越小越好）：{values[0]:.4f}")
         _shot(page, "two-finished")
         cards.nth(0).locator("[data-action=endpoint]").click()
-        expect(page.locator("#pair-message")).to_contain_text("終點開跑了")
+        expect(page.locator("#pair-message")).to_contain_text("完整重算開始了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{first['job_id']}-1"
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
@@ -133,6 +134,7 @@ def test_the_same_search_asks_before_running_again(browser: Browser, tmp_path: P
     _done(data_dir, launcher, _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0)), 3.4)
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
+        open_another(page)
         page.locator("#start").click()
         ask = page.locator("#repeat-ask")
         expect(ask).to_contain_text("開始的那份跑過了，再跑會得到一樣的結果")
@@ -148,6 +150,7 @@ def test_the_same_search_asks_before_running_again(browser: Browser, tmp_path: P
         _done(data_dir, launcher, next(view for view in _by_card(data_dir, launcher) if view["state"] == "checking"), 3.3)
         _tick(page)
         expect(page.locator(".pair-better")).to_have_count(1)
+        open_another(page)
         page.locator("#start").click()
         expect(ask).to_contain_text("兩份都跑過了")
         expect(page.locator("#repeat-new")).to_have_count(0)
@@ -173,8 +176,9 @@ def test_one_that_did_not_open_is_explained_and_can_be_added(browser: Browser, t
         expect(missing.locator("pre")).to_contain_text("第 1 號卡的服務開不起來")
         _tick(page)
         expect(missing.locator("pre")).to_be_visible()  # 每 5 秒更新不會把點開的原因關掉
-        expect(page.locator("#two-runs-line")).to_contain_text("卡 1 正在跑另一個起點，只跑一份：卡 2 從")
         _shot(page, "one-not-opened")
+        open_another(page)
+        expect(page.locator("#two-runs-line")).to_contain_text("卡 1 正在跑另一個起點，只跑一份：卡 2 從")
         launcher.refuse.clear()
         page.locator("#start").click()
         expect(missing).to_have_count(0)
@@ -214,7 +218,7 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
         page.on("request", record)
         expect(page.locator("#start")).to_be_enabled()
         page.locator("#start").click()
-        expect(page.locator("#job-list")).to_contain_text("開跑前核對中")
+        expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
         expect(page.locator("#pair-block")).to_be_hidden()
         expect(page.locator("#two-runs-line")).to_be_hidden()
         expect(page.locator("#job-stop")).to_be_visible()
@@ -223,6 +227,7 @@ def test_one_card_page_only_gains_the_question(browser: Browser, tmp_path: Path)
         (view,) = _by_card(data_dir, launcher)
         _done(data_dir, launcher, view)
         _tick(page)
+        open_another(page)
         page.locator("#start").click()
         expect(page.locator("#repeat-ask")).to_contain_text("這一份跑過了，再跑會得到一樣的結果")
         expect(page.locator("#repeat-ask")).not_to_contain_text("null")
@@ -264,7 +269,7 @@ def test_an_old_run_beside_a_new_one_is_judged_by_its_result(browser: Browser, t
         expect(mine.locator("h3")).to_have_text("卡未指定" if card is None else "卡 2")
         starts = page.locator(".pair-from").all_inner_texts()
         assert len(set(starts)) == 2 and all(start.startswith("從 ") and len(start) > len("從  開始") for start in starts), starts
-        expect(page.locator("#job-list tbody")).to_contain_text("卡未指定：搜尋做完了" if card is None else "卡 2：搜尋做完了")
+        expect(page.locator("#job-list tbody")).to_contain_text("卡未指定：最佳化好了" if card is None else "卡 2：最佳化好了")
         expect(page.locator("#job-progress")).to_contain_text("目前合分（越小越好）：3.1000")
         assert "NaN" not in page.locator("body").inner_text()
         _shot(page, f"old-run-{'no-card' if card is None else 'card'}")
@@ -304,6 +309,7 @@ def test_the_question_is_asked_again_when_a_card_frees_up(browser: Browser, tmp_
     _done(data_dir, launcher, second, 3.1)
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
+        open_another(page)
         page.locator("#start").click()
         ask = page.locator("#repeat-ask")
         expect(ask).to_contain_text("這一份跑過了")
@@ -350,9 +356,11 @@ def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, 
         expect(page.locator(".pair-card.missing summary")).to_be_focused()
         expect(page.locator(".pair-card.missing pre")).to_be_visible()
         launcher.refuse.clear()
+        open_another(page)
         expect(page.locator("#two-runs-line")).to_contain_text("只跑一份：卡 2 從")  # 畫面列的換成補開那一份了才按
         page.locator("#start").click()
         cards = page.locator("#pair-cards .pair-card")
+        expect(cards).to_have_count(2)
         expect(page.locator(".missing")).to_have_count(0)
         first, second = _by_card(data_dir, launcher)
         folders = [_running(data_dir, run, 12, 3.2) for run in (first, second)]
@@ -369,9 +377,9 @@ def test_the_keyboard_stays_on_the_same_button_across_updates(browser: Browser, 
         _tick(page)
         expect(cards.nth(1).locator("[data-action=stop]")).to_have_count(0)
         expect(cards.nth(1).locator("[data-action=open]")).to_be_focused()
-        page.locator("#scheme-pick").focus()
+        page.locator("#run-options summary").focus()
         _tick(page)
-        expect(page.locator("#scheme-pick")).to_be_focused()  # 人已經移到別處：不搶回來
+        expect(page.locator("#run-options summary")).to_be_focused()  # 人已經移到別處：不搶回來
         _clean(page, watched.console_errors + watched.page_errors)
 
 
@@ -436,8 +444,9 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         _tick(page)
         rows = page.locator("#job-list tbody tr")
         expect(rows).to_have_count(1)
-        expect(rows).to_contain_text("卡 1：開跑前核對中")
-        expect(rows).to_contain_text("卡 2：一時查不到有沒有在跑")
+        expect(rows).to_contain_text("卡 1：正在最佳化材料")
+        expect(rows).to_contain_text("卡 2：還沒取得進度")
+        open_another(page)
         expect(page.locator("#start")).to_be_disabled()
         _shot(page, "second-unknown")
         # 第二份準備好了、還沒送出站台就中斷的樣子：第一份的紀錄記著它，它自己的資料夾沒有紀錄檔。改檔時頁面先離開，不跟它搶
@@ -452,6 +461,7 @@ def test_the_list_shows_what_was_never_sent_and_what_cannot_be_checked(browser: 
         page.goto(f"{url}/gradient?scheme={NAME}&job={first['job_id']}")
         expect(page.locator(".pair-card.missing")).to_contain_text("還沒送出，另一份照跑")
         expect(rows).to_contain_text("卡 2：還沒送出")
+        open_another(page)
         expect(page.locator("#start")).to_be_enabled()
         _shot(page, "second-not-sent")
         page.locator("#start").click()
@@ -491,7 +501,7 @@ def test_a_late_reply_never_moves_the_keyboard_to_another_pair(browser: Browser,
         _tab_to(page, f".pair-card[data-job='{mine}'] [data-action=stop]")
         page.keyboard.press("Enter")
         expect(page.locator("#pair-message")).to_have_text("送出中…")
-        page.locator(f"#job-list tr[data-job='{other}'] button").click()
+        pick_record(page, other)
         stop_other = page.locator(f".pair-card[data-job='{other}'] [data-action=stop]")
         expect(stop_other).to_be_visible()
         page.clock.run_for(15_000)
@@ -499,7 +509,7 @@ def test_a_late_reply_never_moves_the_keyboard_to_another_pair(browser: Browser,
         assert len(held) == 1
         page.on("request", lambda request: again.append(request.url) if request.url.endswith("/stop") else None)
         held[0].continue_()
-        expect(page.locator("#job-list")).to_contain_text("停止中")  # 回覆到了，並排與清單都重畫過
+        expect(page.locator("#job-list")).to_contain_text("正在停")  # 回覆到了，並排與清單都重畫過
         expect(stop_other).to_be_enabled()
         told.append(page.locator("#pair-message").inner_text())
         page.keyboard.press("Enter")
@@ -535,6 +545,7 @@ def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_
         page = watched.page
         page.route(f"**/schemes/{NAME}/plan", lambda route: held.append(route) if holding[0] else route.continue_())
         start, line, message = page.locator("#start"), page.locator("#two-runs-line"), page.locator("#start-message")
+        open_another(page)
         _pause(page)
         page.on("request", lambda request: plans.append(1) if request.url.endswith("/plan") else None)
         page.on("requestfinished", lambda request: plans.append(-1) if request.url.endswith("/plan") else None)
@@ -550,7 +561,7 @@ def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_
         holding[0] = answer == "slow"
         launcher.broken = answer == "failed"
         page.locator("#repeat-new").click()
-        expect(message).to_contain_text("替身要重建，這次沒有開跑")
+        expect(message).to_contain_text("先準備的資料要重建，這次沒有開跑")
         if answer != "ok":
             expect(line).to_contain_text("只跑一份")  # 還是舊的那一行
             launcher.broken = False
@@ -558,7 +569,7 @@ def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_
             with page.expect_response(lambda reply: "/start?" in reply.url) as pressed:
                 start.click()
             assert pressed.value.status == 409 and len(launcher.launched) == 2
-            expect(message).to_contain_text("替身要重建，這次沒有開跑")
+            expect(message).to_contain_text("先準備的資料要重建，這次沒有開跑")
             expect(message).not_to_contain_text("已重新預覽")  # 新的還沒回來
             _shot(page, f"old-line-{answer}")
             holding[0] = False
@@ -762,10 +773,12 @@ def test_switching_the_card_or_the_scheme_sends_only_what_is_shown(browser: Brow
         expect(page.locator("#job-list tbody tr")).to_have_count(1)
         assert _cards_used(launcher) == [1] and sent[0]["gpu_index"] == 1 and not {"seen", "auto_cards"} & set(sent[0])
         before = list(sent)
+        open_options(page)
         page.select_option("#scheme-pick", "second")
         settle([0])
         with page.expect_request(lambda request: "/schemes/second/start?" in request.url):
             start.click()
+        open_records(page)
         expect(page.locator("#job-list tbody tr")).to_have_count(2)
         assert _cards_used(launcher) == [1, 0] and [run["card"] for run in cast(list[Record], sent[-1]["seen"])] == [0]
         _clean(page, watched.console_errors + watched.page_errors)

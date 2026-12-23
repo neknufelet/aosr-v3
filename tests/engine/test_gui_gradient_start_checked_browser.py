@@ -21,14 +21,14 @@ def test_start_after_another_tab_changed_the_search_zones_is_refused_and_the_pre
     launcher = FakeLauncher()
     with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 2 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 2 區")
         expect(page.locator("#start")).to_be_enabled()
         write_design(data_dir, _design({"x0": {"r0_c0": "search", "r1_c1": "keep_original"},
                                         "ceiling": {"r0_c1": "keep_original"}}), _axis_scheme())
         page.locator("#start").click()
         expect(page.locator("#start-message")).to_contain_text("預覽之後改過了")
         assert launcher.launched == []
-        expect(page.locator("#plan-summary")).to_contain_text("程式挑 1 區")
+        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料 1 區")
         expect(page.locator("#start")).to_be_enabled()
         # 重新預覽畫好之後，拒收的原因還在（不能只看到按鈕又亮了、範圍默默變了）。
         expect(page.locator("#start-message")).to_contain_text("預覽之後改過了")

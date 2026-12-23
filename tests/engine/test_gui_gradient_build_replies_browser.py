@@ -210,7 +210,7 @@ def test_switching_to_a_scheme_without_a_build_names_whose_build_is_still_shown(
         _switch(page, SECOND)
         _tick(page)
         _flush(page)
-        expect(page.locator("#busy-line")).to_contain_text(f"「{NAME}」正在先準備")
+        expect(page.locator("#busy-line")).to_contain_text(f"「{NAME}」正在先準備資料")
         _open_advanced(page)
         expect(page.locator("#max-full-solves")).to_be_enabled()
         expect(page.locator("#max-full-solves")).not_to_have_value("99")
@@ -312,7 +312,7 @@ def test_late_empty_jobs_listing_does_not_clear_active_prepare(browser: Browser,
         page.locator("#start").click()
         expect(page.locator("#prepare-progress")).to_be_visible()
         expect(page.locator("#stop-prepare")).to_be_visible()
-        expect(page.locator("#start")).to_be_disabled()
+        expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
 
         for route in held:  # 先把扣住的舊清單全部放回去，再拿掉攔截（守衛 tests/test_browser_release_before_unroute.py）
             route.fulfill(status=200, json={"jobs": [], "busy": None, "busy_problem": None, "prepare": None})
@@ -320,7 +320,7 @@ def test_late_empty_jobs_listing_does_not_clear_active_prepare(browser: Browser,
         page.evaluate("() => window.__lateJobs")
         expect(page.locator("#prepare-progress")).to_be_visible()
         expect(page.locator("#stop-prepare")).to_be_visible()
-        expect(page.locator("#start")).to_be_disabled()
+        expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
         _clean(page, watched.page_errors + watched.console_errors)
 
 
