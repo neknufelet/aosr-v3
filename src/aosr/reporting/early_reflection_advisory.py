@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -495,7 +495,9 @@ def early_reflection_advisory(scheme: Scheme, *, openings: Sequence[WallOpening]
     chosen = scheme_openings(scheme) if openings is None else tuple(openings)
     _check_openings(chosen, scheme.scene.room_m)
     scene, plan, primary = scheme.scene, _plan_of(scheme), scheme.receiver_set.primary
-    room = PlanRoom.of(plan, scene.room_m)  # 不帶分區：路徑只看牆面，門窗另外用精確座標量
+    # 不帶分區：路徑只看牆面，門窗另外用精確座標量。斜牆分區 PlanRoom.of 會自己從平面帶進來，也要拿掉，不然反射面叫
+    # 「角名.區代號」，跟這裡用牆名記的座標對不上（#2117）。
+    room = replace(PlanRoom.of(plan, scene.room_m), zones=())
     faces, shell = _wall_faces(room, chosen), plan_faces(room)
     left_id, right_id = speaker_pair_ids(scheme)
     speakers: tuple[tuple[SpeakerRole, str], ...] = (("left", left_id), ("right", right_id))
