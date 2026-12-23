@@ -454,9 +454,9 @@ def test_toolbar_with_repair_banner(tmp_path: Path, browser: Browser, height: in
         bars = page.locator(BARS)
         frame: object = None
         for name in ("全部", "A 前牆", "展開圖", "切區", "E 地板"):
-            button = bars.get_by_role("button", name=name, exact=True)
-            button.click()
-            expect(button).to_have_attribute("aria-pressed", "true")
+            bars.get_by_role("button", name=name, exact=True).click()
+            pressed = "取消切區" if name == "切區" else name  # 切區中右上角那一顆寫「取消切區」（#2112）
+            expect(bars.get_by_role("button", name=pressed, exact=True)).to_have_attribute("aria-pressed", "true")
             now = page.evaluate(_BAR_BOXES)
             frame = frame or now
             assert now == frame, name

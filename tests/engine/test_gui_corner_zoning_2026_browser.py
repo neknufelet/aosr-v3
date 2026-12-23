@@ -35,6 +35,7 @@ from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_browser import _serve
+from tests.engine.test_gui_zone_cut_link_browser import _cut_done
 from tests.engine.test_gui_zone_03_polish_2025_browser import _PANEL_ROOM, ALSO_SHOT, SIZES, _shot
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme
 from tests.engine.test_gui_zone_overview_tasks_browser import _apply, _settled
@@ -110,11 +111,10 @@ def _face(page: Page, corner: str) -> None:
 
 
 def _drag(page: Page, corner: str, start: tuple[float, float], end: tuple[float, float]) -> int:
-    """在這一面斜牆的切區編輯器從 ``start`` 拖到 ``end``（畫面座標換成公尺：左下角是 0、往右往上量），放開就切。"""
+    """在這一面斜牆的切區編輯器從 ``start`` 拖到 ``end``（畫面座標換成公尺：左下角是 0、往右往上量），再按「先切下來」（#2112）。"""
     _face(page, corner)
     page.locator("#zone-tab-cut").click()
     _settled(page)
-    page.locator("#zone-face-cut").click()
     page.evaluate("document.activeElement?.blur()")
     page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
     frame = page.locator("#elevation-frame").bounding_box()
@@ -127,9 +127,11 @@ def _drag(page: Page, corner: str, start: tuple[float, float], end: tuple[float,
     page.mouse.move(*pixel(start))
     page.mouse.down()
     page.mouse.move(*pixel(end), steps=6)
+    page.mouse.up()
+    expect(page.locator("#cut-title")).to_have_text("這一塊貼什麼？")
     with page.expect_response("**/api/corner-zone-cut") as response:
-        page.mouse.up()
-    page.wait_for_function("!document.querySelector('main').inert")
+        page.locator("#cut-land").click()
+    _cut_done(page)
     _settled(page)
     return response.value.status
 
@@ -184,16 +186,17 @@ def test_a_low_cut_on_B_is_drawn_on_F_too_and_one_piece_puts_B_back(tmp_path: Pa
     with _corner_page(tmp_path, browser) as page:
         width = 1.2728
         assert _drag(page, "front_right", (0.01, 0.01), (width - 0.01, 1.2)) == 200
-        expect(page.locator("#elevation-note")).to_have_text("右前斜牆切成 2 區；左前斜牆切成 2 區")
+        expect(page.locator("#cut-title")).to_have_text("切好 2 塊：B-1、F-1")
         assert _zones(page) == _expected(zoned_document())
         _tidy(page, "切完")
         _shot(page, "03-corner-cut-horizontal", ALSO_SHOT)
         with page.expect_response("**/api/corner-zone-cut"):
-            page.locator("#zone-face-whole").click()
+            page.locator("#cut-whole").click()
+        _cut_done(page)
         _settled(page)
         assert _zones(page) == {"front_right": [("auto1", [0.0, width], [0.0, 2.8])],
                                 "front_left": _expected(zoned_document())["front_left"]}
-        expect(page.locator("#elevation-cleared")).to_have_text("已清掉右前斜牆 2 區｜復原")
+        expect(page.locator("#cut-undo")).to_be_enabled()  # 留一顆「復原」
         _tidy(page, "整面一塊")
 
 
@@ -223,8 +226,7 @@ def test_corners_of_different_widths_cut_one_side_and_say_why_in_one_line(tmp_pa
     cast(dict[str, object], cast(dict[str, object], odd["scene"])["plan"])["back_left"] = {"along_end_m": 0.6, "along_side_m": 0.6}
     with _corner_page(tmp_path, browser, name=ODD, extra=(odd,)) as page:
         assert _drag(page, "back_right", (0.01, 0.01), (0.6, 2.79)) == 200
-        expect(page.locator("#elevation-banner")).to_have_text("左後斜牆跟這一面寬度不一樣，只切了右後斜牆")
-        expect(page.locator("#elevation-note")).to_have_text("右後斜牆切成 2 區。左後斜牆跟這一面寬度不一樣，只切了右後斜牆")
+        expect(page.locator("#cut-why")).to_contain_text("左後斜牆跟這一面寬度不一樣，只切了右後斜牆")
         assert list(_zones(page)) == ["back_right"]
         _tidy(page, "寬度不一樣")
 
