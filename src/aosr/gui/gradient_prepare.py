@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from stat import S_ISREG
 from typing import IO, Final, Literal, NoReturn, Self
@@ -559,10 +560,11 @@ class GradientPrepare:
         blocked = "stale" if record.auto_cards else "failed"
         try:
             try:
-                job_view = self.jobs.start(
+                # 沒開自動接著做的，開跑的叫法跟以前一樣。
+                opening = partial(self.jobs.start, carry_on=True) if record.carry_on else self.jobs.start
+                job_view = opening(
                     record.scheme_id, record.request, checked=record.input_version,
                     before_launch=before_launch, after_job_lock=after_job_lock, auto=record.auto_cards, seen=record.seen,
-                    carry_on=record.carry_on,
                 )
             except _AutoStartAborted:
                 return

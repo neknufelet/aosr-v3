@@ -41,12 +41,13 @@ function spent(job) {
 }
 // 做完自動接著做（#2114）：開著的那一次才有 job.carry（後端給的，這裡不自己推）。正在接下一步、等另一張卡都算正在做；
 // 接下去的是另一份（passed）、沒接下去（held）才輪到人按。還沒做完的、已經放進 04 的照舊判，回 null。
-function carried(job, id, put) {
+function carried(job, id, detail, known) {
   const now = job.carry?.state, going = (head, list, text, note = ON_ITS_OWN) =>
     shape("running", head, note, list, button("none", text, true), {...id, running: true, stop: Boolean(job.actions?.stop)});
   if (job.state === "searched" && now === "going") return going("正在完整重算", steps("done", "run", "todo"), PUT);
   if (job.state === "searched" && now === "waiting") return going("最佳化好了，等另一張卡做完", steps("done", "todo", "todo"), RECALC);
-  if (job.state === "done" && !put && ["going", "adopted"].includes(now)) return going("正在放進 04 結果", steps("done", "done", "run"), "看結果");
+  // 放好了、手上的細節還是之前問的：等它跟上。細節還沒讀到的不算，照樣寫讀取中。
+  if (job.state === "done" && !detail?.adopted && (now === "going" || (now === "adopted" && known))) return going("正在放進 04 結果", steps("done", "done", "run"), "看結果");
   return null;
 }
 // facts：listing（wait 還沒讀到／ok／failed）、job（這一間最近一次最佳化材料）、prepare（這一間正在或剛才先準備資料的那一段）、
@@ -70,7 +71,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   const note = text => `${held}${busy ? WAIT_TURN : held ? "" : text}`;
   const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
     actions[act] ? next(act) : button("zones", "回去核對分區"), {...id, bad: true});
-  const onItsOwn = carried(job, id, detail?.adopted);
+  const onItsOwn = carried(job, id, detail, detailState === "ok");
   if (onItsOwn) return onItsOwn;
   switch (job.state) {
     case "checking": case "searching": case "stopping":

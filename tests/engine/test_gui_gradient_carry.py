@@ -538,6 +538,7 @@ CARRIED: list[Case] = [
     ("正在放進 04", _on("done", "going"), "正在放進 04 結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("放好了、細節還沒跟上", _on("done", "adopted") | {"detail": {"adopted": None}, "detailState": "ok"},
      "正在放進 04 結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
+    ("放好了、細節還沒讀到", _on("done", "adopted"), "讀取中…", None, ("none", "", False), False),
     ("放好了", _on("done", "adopted") | {"detail": _detail("done"), "detailState": "ok"}, "都做完了", [DONE] * 3, ("result", "看結果", False), False),
     ("接的是另一份", _on("searched", "passed"), "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     ("重算沒接下去", _on("searched", "held", "考卷說的"), "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
@@ -551,7 +552,7 @@ def test_while_it_goes_on_by_itself_the_steps_say_doing_not_your_turn(page: Logi
     for name, facts, *wanted in CARRIED:
         view = _judge(page, **facts)
         notes[name] = str(view["note"])
-        if [view["head"], _steps(view), _button(view), view["bad"]] != wanted:
+        if [view["head"], _steps(view), _button(view) if view["button"] else ("none", "", False), view["bad"]] != wanted:
             wrong.append((name, view, wanted))
     assert wrong == []
     assert "關掉網頁也會自己做完" in notes["還在最佳化"] and "關掉網頁也會自己做完" in notes["正在重算"]
