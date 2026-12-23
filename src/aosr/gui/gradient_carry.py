@@ -6,7 +6,9 @@
 
 - ``carry.json`` 在工作資料夾裡就是開著（開跑時寫）；沒有這個檔的（關掉的、舊紀錄）一切照舊。裡面另記沒接下去的原因。
 - 同一次的兩份：都結束了才接，只接分數較好的那一份（:func:`better_of`，畫面標「較好」用的也是它）；一份沒算成就接算成的那一份。
-- 停止：被停的那一步不接下一步。剛好在兩步之間按停止，記在做完的那一步上，接續那一支開下一步之前在開跑鎖裡會看到。
+- 停止：被停的那一步不接下一步。剛好在兩步之間按停止，記在正要接下去的那一份上（:func:`stop_target`，跟畫面同一個判斷）；
+  停掉還在跑的那一份，已經做完、在等它的另一份也記下不接（:func:`hold_waiting`）。接續那一支在開跑鎖裡重讀，看到就不開。
+- 同一步只自動試一次：沒接下去的原因寫好了，另一份的接續就不再替它開；人按了接著跑（:func:`new_round`）才重新算起。
 """
 from __future__ import annotations
 
@@ -129,6 +131,23 @@ def ended_well(jobs: GradientJobs, job: GradientJob) -> bool:
     return record is not None and record.exit_code == 0 and not job.steps[-1].stop_requested
 
 
+def _problem(jobs: GradientJobs, job: GradientJob) -> CarryProblem | None:
+    """最後一步做完之後記下的「沒接下去」；較早那幾步的不算。"""
+    carry = read_carry(jobs._dir(job.job_id))
+    return carry.problem if carry is not None and carry.problem is not None and carry.problem.step == len(job.steps) - 1 else None
+
+
+def still_wanted(jobs: GradientJobs, job: GradientJob, members: Sequence[GradientJob] = ()) -> bool:
+    """這一份還准不准自動接：上一步正常結束、沒人按停止、這一步也還沒試過或取消。拿著開跑鎖讀才算數。
+    ``members``：同一次的那幾份；選哪一份之前就失敗的，原因記在試的那一份身上，一樣算試過。"""
+    return ended_well(jobs, job) and all(_problem(jobs, one) is None for one in (job, *_searches(members)))
+
+
+def _searches(members: Sequence[GradientJob]) -> list[GradientJob]:
+    """還停在搜尋那一步、沒往下走的那幾份。"""
+    return [one for one in members if one.steps[-1].kind != "endpoint"]
+
+
 def is_running(jobs: GradientJobs, job: GradientJob) -> bool:
     return bool(job.steps) and jobs._step_state(job, len(job.steps) - 1)[0] == "running"
 
@@ -142,17 +161,64 @@ def chain_alive(jobs: GradientJobs, members: Sequence[GradientJob]) -> bool:
     return any(jobs._exit(job.job_id, len(job.steps) - 1) is not None and jobs.launcher.is_active(job.steps[-1].unit) for job in members)
 
 
+def going_next(jobs: GradientJobs, members: Sequence[GradientJob], chosen: GradientJob | None) -> GradientJob | None:
+    """搜尋都結束了、服務還在，正要替它開下一步的是哪一份；沒有就是 None。接續由最後結束的那一份的服務來做，被停掉的那一份不接。"""
+    if chosen is None or chosen.steps[-1].kind == "endpoint" or not still_wanted(jobs, chosen, members):
+        return None
+    if any(is_running(jobs, one) for one in members):
+        return None
+    return chosen if chain_alive(jobs, [one for one in members if not one.steps[-1].stop_requested]) else None
+
+
+# ---- 停止與接著跑（呼叫端拿著開跑鎖） ----
+
+def stop_target(jobs: GradientJobs, job: GradientJob, groups: Groups) -> GradientJob | None:
+    """沒有在算的這一份按了停止，要記在哪一份：同一次正要接下去的那一份（可能是另一份的服務在替它接），
+    或這一份自己剛做完、服務還在。都不是就是 None，沒有東西可以停。"""
+    directory = jobs._dir(job.job_id)
+    if read_carry(directory) is None or not job.steps:
+        return None
+    members = carried_members(jobs, job, groups)
+    following = going_next(jobs, members, chosen_of(jobs, members, member_states(jobs, members)))
+    if following is not None:
+        return following
+    return job if between_steps(jobs, job) and not (directory / ADOPTED_FILE).is_file() else None
+
+
+def _others(jobs: GradientJobs, job: GradientJob, groups: Groups) -> list[GradientJob]:
+    """同一次裡還停在搜尋那一步的另外那幾份；這一份沒開自動、或已經在完整重算就沒有。"""
+    if read_carry(jobs._dir(job.job_id)) is None or job.steps[-1].kind == "endpoint":
+        return []
+    return _searches([one for one in carried_members(jobs, job, groups) if one.job_id != job.job_id])
+
+
+def hold_waiting(jobs: GradientJobs, stopped: GradientJob, groups: Groups) -> None:
+    """停掉這一份：已經做完、在等它的另一份這次也不接。還在算的那一份不記，它自己好好做完照樣接下去。"""
+    for one in _others(jobs, stopped, groups):
+        if still_wanted(jobs, one):
+            write_carry(jobs._dir(one.job_id), CarryProblem(step=len(one.steps) - 1, text=PARTNER_STOPPED_TEXT))
+
+
+def new_round(jobs: GradientJobs, resumed: GradientJob, groups: Groups) -> None:
+    """人按了接著跑：這一次又要等兩份都結束再選，先前記下的「不接」不再擋。"""
+    for one in _others(jobs, resumed, groups):
+        write_carry(jobs._dir(one.job_id))
+
+
 # ---- 畫面 ----
 
 def _held(jobs: GradientJobs, job: GradientJob, members: Sequence[GradientJob]) -> str:
-    carry = read_carry(jobs._dir(job.job_id))
-    if carry is not None and carry.problem is not None and carry.problem.step == len(job.steps) - 1:
-        return carry.problem.text
+    problem = _problem(jobs, job)
+    if problem is not None:
+        return problem.text
     if job.steps[-1].stop_requested:
         return STOPPED_TEXT
     if not ended_well(jobs, job):
         return ABNORMAL_TEXT
-    return PARTNER_STOPPED_TEXT if any(one.steps[-1].stop_requested for one in members if one is not job) else LOST_TEXT
+    others = [one for one in members if one.job_id != job.job_id]
+    if any(one.steps[-1].stop_requested for one in others):
+        return PARTNER_STOPPED_TEXT
+    return next((found.text for one in others if (found := _problem(jobs, one)) is not None), LOST_TEXT)
 
 
 def standing(jobs: GradientJobs, job: GradientJob, state: str, groups: Groups) -> Standing | None:
@@ -171,15 +237,15 @@ def standing(jobs: GradientJobs, job: GradientJob, state: str, groups: Groups) -
     if state == "done" and (directory / ADOPTED_FILE).is_file():
         return Standing("adopted", None, seen)
     if state == "done":
-        alive = chain_alive(jobs, [job]) and ended_well(jobs, job)
+        alive = chain_alive(jobs, [job]) and still_wanted(jobs, job)
         return Standing("going", None, seen) if alive else Standing("held", _held(jobs, job, [job]), seen)
     if going is not None and going.steps[-1].kind != "endpoint":
         return Standing("waiting", None, seen)
     if chosen is not None and chosen.job_id != job.job_id and chosen.steps[-1].kind == "endpoint":
         return Standing("passed", None, seen)
-    # 接續由最後結束的那一份的服務來做；被停掉的那一份不接。
-    if chosen is not None and ended_well(jobs, chosen) and chain_alive(jobs, [one for one in members if not one.steps[-1].stop_requested]):
-        return Standing("going" if chosen.job_id == job.job_id else "passed", None, seen)
+    following = going_next(jobs, members, chosen)
+    if following is not None:
+        return Standing("going" if following.job_id == job.job_id else "passed", None, seen)
     return Standing("held", _held(jobs, job, members), seen)
 
 

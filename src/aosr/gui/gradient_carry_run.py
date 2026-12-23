@@ -5,10 +5,11 @@
 - 最佳化那一步（開始、接著跑）做完：同一次的都結束了，就替較好的那一份開完整重算。走的是手動按「完整重算」那一支
   （:meth:`GradientJobs.endpoint`），服務名、佔哪張卡、查忙、只開一次全部跟手動一樣。
 - 完整重算做完：放進 04 結果，走的是手動按「放進 04 結果」那一支（:meth:`GradientFollow.adopt`）。
-- 上一步不是正常結束、或有人按過停止，什麼都不開。開不了就把原因記在 ``carry.json``，不重試。
+- 上一步不是正常結束、或有人按過停止，什麼都不開。開不了就把原因記在 ``carry.json``，不重試；兩張卡各一份時另一份的接續也不重試。
 
 叫這一支的服務這時候還在，查忙會看到它自己：:class:`Finished` 把已經做完、只剩接續的那幾個服務當成不在，別人的照算。
-開新服務、放進 04 都在開跑鎖裡做，跟網頁那一邊的手動動作與停止排隊，誰先拿到誰算數。
+從讀這一步的紀錄、選哪一份、開服務（放進 04）到記下沒接成的原因，整段只拿一次開跑鎖（:func:`carry_on`），跟網頁那一邊的手動動作、
+停止、另一份的接續排隊，誰先拿到誰算數，後到的看得到前一個寫了什麼。
 
 一般計算平常是網頁的子行程；這裡的服務一結束，系統會把它底下的行程全部收掉，所以計算包一層 ``systemd-run --scope`` 放到
 自己的範圍（行程代號、組號、環境都不變，網頁照樣認得、停得掉）。
@@ -23,7 +24,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Final
 
@@ -35,14 +36,14 @@ from aosr.config.paths import config_path
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.fem_device import FemDeviceSetting
 from aosr.gui.gradient_carry import (
-    CarryProblem, carried_members, chosen_of, ended_well, is_running, member_states, read_carry, write_carry,
+    CarryProblem, carried_members, chosen_of, is_running, member_states, read_carry, still_wanted, write_carry,
 )
 from aosr.gui.gradient_follow import GradientFollow
-from aosr.gui.gradient_jobs import ActionRefused, GradientJob, GradientJobs, JobBusy, Launcher, SystemdLauncher
+from aosr.gui.gradient_jobs import GradientJob, GradientJobs, JobBusy, Launcher, SystemdLauncher
 from aosr.gui.gradient_start import read_groups
 from aosr.gui.jobs import JobManager
 from aosr.gui.problem_text import plain_problems
-from aosr.gui.systemd_launcher import USER_RUNTIME_ROOT
+from aosr.gui.systemd_launcher import USER_RUNTIME_ROOT, LaunchFailed
 from aosr.gui.zone_result_routes import BaselineDeps, start_baseline_alongside
 from aosr.reporting.physics_identity import physics_identity
 
@@ -51,10 +52,12 @@ _LOG = logging.getLogger(__name__)
 RUN_SCHEME: Final = (sys.executable, "-m", "aosr.reporting.scheme_cli", "run")
 BUSY_TEXT: Final = "整台機器同時只跑一件，那時候別的計算正在跑"
 BROKEN_TEXT: Final = "接續的程式出錯了，原因在這一次的紀錄裡"
+# 這幾種照錯誤自己那一句寫給人看，其餘是程式出錯（:data:`BROKEN_TEXT`）。
+EXPECTED: Final = (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired)
 
 
 class Finished:
-    """同一個開服務的層，只是 ``units`` 這幾個（步驟做完了、正在接續）查起來是不在。"""
+    """同一個開服務的層，只是 ``units`` 這幾個（步驟做完了、正在接續）查起來是不在；開跑鎖 :func:`carry_on` 已經拿著，不再拿一次。"""
 
     def __init__(self, launcher: Launcher, units: frozenset[str]) -> None:
         self._launcher, self._units = launcher, units
@@ -72,7 +75,7 @@ class Finished:
         self._launcher.stop(unit)
 
     def starting(self) -> AbstractContextManager[object]:
-        return self._launcher.starting()
+        return nullcontext()
 
 
 def _beside(jobs: GradientJobs, units: frozenset[str]) -> GradientJobs:
@@ -82,6 +85,8 @@ def _beside(jobs: GradientJobs, units: frozenset[str]) -> GradientJobs:
 
 
 def _why(error: Exception) -> str:
+    if not isinstance(error, EXPECTED):
+        return BROKEN_TEXT
     if isinstance(error, JobBusy):
         return BUSY_TEXT
     if isinstance(error, subprocess.TimeoutExpired):
@@ -92,53 +97,43 @@ def _why(error: Exception) -> str:
 
 
 def _hold(jobs: GradientJobs, job: GradientJob, error: Exception) -> None:
-    """沒接下去：原因記在做完的那一步上。已經走了新的一步（開服務那一刻才失敗、或別人先開了）就由那一步自己講。"""
+    """沒接下去：原因記在做完的那一步上（還拿著開跑鎖）。已經走了新的一步（開服務那一刻才失敗）就由那一步自己講。"""
     now = jobs._job(job.job_id)
     if len(now.steps) == len(job.steps):
         write_carry(jobs._dir(job.job_id), CarryProblem(step=len(job.steps) - 1, text=_why(error)))
-    _LOG.warning("%s 第 %d 步做完，沒有自動接下去：%s", job.job_id, len(job.steps) - 1, error)
+    _LOG.warning("%s 第 %d 步做完，沒有自動接下去：%s", job.job_id, len(job.steps) - 1, error, exc_info=not isinstance(error, EXPECTED))
 
 
 def _recalculate(jobs: GradientJobs, job: GradientJob) -> None:
-    """同一次的都結束了：替較好的那一份開完整重算。還有一份在跑就什麼都不做，由最後結束的那一份來接。"""
+    """同一次的都結束了：替較好的那一份開完整重算。還有一份在跑就什麼都不做，由最後結束的那一份來接；
+    選中的那一份被停過、或這一次已經試過沒接成（不管記在哪一份），也不再開。"""
     members = carried_members(jobs, job, read_groups(jobs, jobs._jobs()))
     if any(is_running(jobs, one) for one in members):
         return
     chosen = chosen_of(jobs, members, member_states(jobs, members))
-    if chosen is None or chosen.steps[-1].kind == "endpoint":
+    if chosen is None or chosen.steps[-1].kind == "endpoint" or not still_wanted(jobs, chosen, members):
         return
-    beside = _beside(jobs, frozenset(one.steps[-1].unit for one in members))
-
-    def still_wanted(now: GradientJob) -> None:
-        if len(now.steps) != len(chosen.steps) or not ended_well(beside, now):
-            raise ActionRefused("上一步沒有正常結束，或剛按了停止")
-
     try:
-        beside.endpoint(chosen.job_id, still_wanted)
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        _beside(jobs, frozenset(one.steps[-1].unit for one in members)).endpoint(chosen.job_id)
+    except Exception as error:
         _hold(jobs, chosen, error)
 
 
-def _put_in_04(follow: GradientFollow, job: GradientJob) -> None:
-    jobs = follow.gradient
-    try:
-        with jobs.launcher.starting():
-            if ended_well(jobs, jobs._job(job.job_id)):
-                follow.adopt(job.job_id)
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        _hold(jobs, job, error)
-
-
 def carry_on(follow: GradientFollow, job_id: str, index: int) -> None:
-    """第 ``index`` 步的服務做完了：照這一步是哪一種接下一步。沒開自動、已經走了別的一步、被停掉的都不動。"""
+    """第 ``index`` 步的服務做完了：照這一步是哪一種接下一步。沒開自動、已經走了別的一步、被停掉的都不動。
+    從頭到尾拿著開跑鎖，沒接成的原因也在鎖裡寫好才放。"""
     jobs = follow.gradient
-    job = jobs._job(job_id)
-    if read_carry(jobs._dir(job_id)) is None or len(job.steps) != index + 1 or job.steps[-1].stop_requested:
-        return
-    if job.steps[-1].kind != "endpoint":
-        _recalculate(jobs, job)
-    elif ended_well(jobs, job):
-        _put_in_04(follow, job)
+    with jobs.launcher.starting():
+        job = jobs._job(job_id)
+        if read_carry(jobs._dir(job_id)) is None or len(job.steps) != index + 1 or job.steps[-1].stop_requested:
+            return
+        try:
+            if job.steps[-1].kind != "endpoint":
+                _recalculate(jobs, job)
+            elif still_wanted(jobs, job):
+                follow.adopt(job_id)
+        except Exception as error:
+            _hold(jobs, job, error)
 
 
 def own_scope(command: Sequence[str]) -> tuple[str, ...]:
@@ -180,9 +175,9 @@ def main(argv: Sequence[str]) -> int:
         follow = build_follow(job_dir.parent.parent, engine_commit=given.engine_commit, capabilities=given.capabilities,
                               settings=given.settings)
         carry_on(follow, job_dir.name, given.index)
-    except Exception:
+    except Exception as error:
         _LOG.exception("自動接著做出錯")
-        write_carry(job_dir, CarryProblem(step=given.index, text=BROKEN_TEXT))
+        write_carry(job_dir, CarryProblem(step=given.index, text=_why(error) if isinstance(error, LaunchFailed) else BROKEN_TEXT))
         return 1
     return 0
 
