@@ -538,7 +538,8 @@ def test_special_edit_selects_its_group_when_off(tmp_path: Path, browser: Browse
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-apply").click()
         _settled(page)
-        page.locator("#zone-special-edit-0").click()
+        open_groups(page)
+        page.locator("#zone-slot .zv-method-row[data-zones='yL/z1']").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z1")
 
 

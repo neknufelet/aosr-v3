@@ -91,15 +91,20 @@ def test_far_and_near_walls_are_equally_bright_and_the_list_row_lights_up(tmp_pa
         faces = page.locator("#zone-3d .zv3-face")
         shades = cast(list[str], faces.evaluate_all("nodes => nodes.map(node => getComputedStyle(node).opacity)"))
         assert len(shades) >= 5 and set(shades) == {"1"}, shades
+        page.locator("#zone-list-by-wall").click()
         page.locator("#zone-3d-near").click()  # 收掉靠近的牆：剩下的牆就是遠的那幾面
         far = page.locator("#zone-3d .zv3-face:not([data-wall=floor], [data-wall=ceiling])").first
         wall = cast(str, far.get_attribute("data-wall"))
-        far.locator("polygon.zv3-zone").first.hover()
+        zone = far.locator("polygon.zv3-zone").first
+        key = zone.get_attribute("data-zone")
+        zone.hover()
         expect(far).to_have_css("opacity", "1")
-        expect(page.locator(f"#zone-face-row-{wall}")).to_have_class("zv-face-row zv-hot")
+        expect(page.locator(f"#zone-list-row-{wall}-{key}")).to_have_class("zv-zone-row zv-hot")  # 清單上亮的是那一區那一列
         page.locator("#zone-3d-ceiling").hover()
         page.locator(f"#zone-face-row-{wall}").hover()
-        expect(page.locator(f"#zone-3d .zv3-face[data-wall={wall}]")).to_have_class(re.compile(r"\bzv3-hot\b"))
+        lit = cast(list[bool], page.locator(f"#zone-3d .zv3-face[data-wall={wall}] [data-zone]").evaluate_all(
+            "nodes => nodes.map(node => node.classList.contains('zv-lit'))"))
+        assert lit and all(lit), lit  # 滑過面名那一列，那一面每一區都亮
         expect(page.locator(f"#zone-3d .zv3-face[data-wall={wall}]")).to_have_css("opacity", "1")
 
 

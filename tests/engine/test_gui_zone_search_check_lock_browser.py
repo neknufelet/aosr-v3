@@ -33,6 +33,7 @@ def test_search_press_blocks_other_clicks_while_limits_are_pending(
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
+        page.locator("#zone-list-by-wall").click()
         search = page.locator("#zone-page-search")
         expect(search).to_have_text("前往最佳化材料")
         expect(page.locator(opened)).to_be_hidden()

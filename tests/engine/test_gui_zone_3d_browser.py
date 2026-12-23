@@ -13,6 +13,11 @@ from tests.engine._input_step import show_step
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 
 
+def _open_face_row(page: Page, wall: str | None) -> None:
+    page.locator("#zone-list-by-wall").click()
+    page.locator(f"#zone-face-row-{wall}").click()
+
+
 def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser: Browser) -> None:
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -49,7 +54,7 @@ def test_the_3d_room_picks_a_zone_and_remembers_the_view(tmp_path: Path, browser
         expect(picture.locator("polygon[data-selected=true]")).to_have_count(0)
         expect(page.locator("#zone-tab-all")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#zone-head #zone-tab-cut, #zone-keys #zone-page-close")).to_have_text(["切區", "尺寸表"])
-        page.locator(f"#zone-face-row-{name}").click()  # 右欄每一面那一列也打開那一面，不選區
+        _open_face_row(page, name)  # 右欄每一面那一列也打開那一面，不選區
         expect(face).to_be_visible()
         expect(page.locator("#zone-panel")).to_have_count(0)
         expect(page.locator(f"#zone-tab-{name}")).to_have_attribute("aria-pressed", "true")

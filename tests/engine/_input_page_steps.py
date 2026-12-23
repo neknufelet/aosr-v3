@@ -451,7 +451,7 @@ def limits_all_clear(page: Page) -> None:
     expect(page.locator("#zone-limits-summary")).to_have_count(0)
 
 
-LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始挑材料"
+LIMITS_RED_WORDS = "標紅的區超過限制，改好才能開始最佳化材料"
 
 
 def limits_summary(page: Page) -> list[str]:

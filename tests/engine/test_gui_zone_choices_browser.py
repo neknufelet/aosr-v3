@@ -67,7 +67,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         page = watched.page
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
-        assert mode_words(page, "x0", "whole_wall") == ["最佳化材料", "指定材料", "不貼（原本的牆）"]
+        assert mode_words(page, "x0", "whole_wall") == ["最佳化材料", "指定", "初始材質"]
         # 指定材料：牆上能貼的固定成品（含合成的 VPR），門、窗、天花構造、地毯、示範房一筆都沒有；原牆不寫阻抗數字。
         fixed = material_values(page, "x0", "whole_wall")
         assert "glass_wool_48k_50mm" in fixed and "pet60_vpr_steel1p2mm_foam90_sample" in fixed
@@ -75,7 +75,7 @@ def test_menus_list_only_what_this_face_can_take(tmp_path: Path, browser: Browse
         assert {DOOR, "side_window_glass_12mm_single", "side_window_glass_table_upper"} <= set(fixed)
         expect(in_step(page, "#zone-numbers-x0-whole_wall")).to_contain_text("原牆：固定阻抗")
         choose_mode(page, "x0", "whole_wall", "search")
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
+        assert _chips(page, "x0", "whole_wall") == ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
         # 舊表方塊上「可調：…」那幾個字跟著表走：48K、24K 兩句同字在那一頁清單卡（test_gui_zone_overview_browser.py 的
         # test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chose_differently，乙）；96K 那一句、
         # 「不含（可調厚度與空腔）」沒有題逐字考（丙，回報第 5 節）。
@@ -168,7 +168,7 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
         choose_fixed(page, "x0", "whole_wall", "glass_wool_48k_50mm")
         choose_mode(page, "x0", "whole_wall", "search")
         three = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
-        assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
+        assert _chips(page, "x0", "whole_wall") == [*three[:-1], "none"]
         assert _modes(page, "x0")["whole_wall"] == {"mode": "search", "allowed": three}
         # 舊表方塊上的說明字跟著表走：24K 那一句同字在那一頁清單卡（test_gui_zone_overview_browser.py 同上，乙）；
         # 「不貼」方塊「初始材質，程式可以決定這裡不貼」只有舊表寫（丙）。
@@ -180,12 +180,12 @@ def test_search_starts_from_a_ready_list_and_panel_edits_carry_to_the_next_face(
         # 回到「48K 或不貼」：先留下 48K，再加不貼。
         edit_candidates(page, "x0", "whole_wall", remove=("none",), add=("glass_wool_48k",), only="glass_wool_48k")
         edit_candidates(page, "x0", "whole_wall", add=("none",))
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k"]
+        assert _chips(page, "x0", "whole_wall") == ["glass_wool_48k", "none"]
         # 改成不貼再改回來：這一區已經不是那一筆了，「只讓程式決定：這一筆」那一顆不再出現；清單照上一次的組合。
         choose_mode(page, "x0", "whole_wall", "keep_original")
         choose_mode(page, "x0", "whole_wall", "search")
         expect(page.locator("#zone-preset-x0-whole_wall-this_or_none")).to_have_count(0)
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_48k"]
+        assert _chips(page, "x0", "whole_wall") == ["glass_wool_48k", "none"]
 
         # 下一面改成最佳化材料：照這一頁上一次的組合（48K＋不貼）。
         in_step(page, "#elevation-wall-y0").click()
@@ -220,7 +220,7 @@ def test_the_ready_list_is_always_the_three_wools_even_with_more_tunable_materia
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         three = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
-        assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]  # 也就是沒有 own_rock_wool_free
+        assert _chips(page, "x0", "whole_wall") == [*three[:-1], "none"]  # 也就是沒有 own_rock_wool_free
         edit_candidates(page, "x0", "whole_wall", add=("own_rock_wool_free",))
         assert _modes(page, "x0")["whole_wall"]["allowed"] == [*three, "own_rock_wool_free"]
         assert watched.page_errors == [] and watched.console_errors == []
@@ -239,7 +239,7 @@ def test_the_bottom_message_follows_the_list_and_clears_on_another_face(tmp_path
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_48k",), said="1 區改成「最佳化材料」")
-        assert _chips(page, "x0", "whole_wall") == ["none", "glass_wool_24k", "glass_wool_96k"]
+        assert _chips(page, "x0", "whole_wall") == ["glass_wool_24k", "glass_wool_96k", "none"]
         in_step(page, "#elevation-wall-floor").click()
         in_step(page, "#zone-page-open").click()
         expect(page.locator("#zone-map")).to_be_visible()
@@ -264,17 +264,17 @@ def test_the_last_combination_does_not_follow_into_another_scheme(tmp_path: Path
         edit_candidates(page, "x0", "whole_wall", only="glass_wool_48k")
         in_step(page, "#elevation-wall-y0").click()
         choose_mode(page, "y0", "whole_wall", "search")
-        assert _chips(page, "y0", "whole_wall") == ["none", "glass_wool_48k"]  # 同一份方案：照上一次的組合
+        assert _chips(page, "y0", "whole_wall") == ["glass_wool_48k", "none"]  # 同一份方案：照上一次的組合
         _open_scheme(page, "room109-b")
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
-        assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
+        assert _chips(page, "x0", "whole_wall") == [*three[:-1], "none"]
         # 這一份也改成 48K＋不貼，再從範本開一份新的（#1265 單元 5b 取代載入範本）：一樣從頭。
         edit_candidates(page, "x0", "whole_wall", only="glass_wool_48k")
         new_from_template(page, "fresh-room")
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
-        assert _chips(page, "x0", "whole_wall") == ["none", *three[:-1]]
+        assert _chips(page, "x0", "whole_wall") == [*three[:-1], "none"]
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -297,7 +297,7 @@ def test_an_old_zone_without_a_list_shows_and_saves_what_the_server_means(tmp_pa
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
         candidates = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
-        assert _chips(page, "x0", "whole_wall") == ["none", *candidates[:-1]]
+        assert _chips(page, "x0", "whole_wall") == [*candidates[:-1], "none"]
         # 5-06：不能用在 x0 的示範房材料不列進候選，也不寫進存檔。
         assert page.evaluate("zoneDesign.zones.x0.whole_wall") == {"mode": "search"}  # 打開不改設計，存檔才寫
         _save(page, "room109")
@@ -435,7 +435,7 @@ def test_send_to_search_waits_until_every_red_box_is_handled(tmp_path: Path, bro
         in_step(page, "#elevation-wall-x0").click()
         edit_candidates(page, "x0", "whole_wall", add=("none",))
         expect(in_step(page, "#zone-to-search")).to_be_enabled()
-        expect(note).to_have_text("交出 2 區最佳化材料；下一頁按「開始挑材料」才開始算")
+        expect(note).to_have_text("交出 2 區最佳化材料；下一頁按下開始才會算")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -592,7 +592,7 @@ def test_floor_and_ceiling_are_never_called_the_original_wall(tmp_path: Path, br
         choose_fixed(page, "floor", "rug", "carpet_on_concrete")
         expect(said).to_have_text("1 區改成「指定材料：地毯直接鋪混凝土（文獻擬合）」")
         expect(said).not_to_contain_text("原牆")
-        assert mode_words(page, "floor", "rug") == ["最佳化材料", "指定材料", "不貼（原本的地板）"]
+        assert mode_words(page, "floor", "rug") == ["最佳化材料", "指定", "初始材質"]
         assert "原牆" not in zones.inner_text()
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "floor-words.png"))
 
@@ -674,7 +674,7 @@ def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str
                     show_more.click()
                 # 兩大類預設先列四種，展開後還是原本照面別列出的候選。
                 selected = page.locator("#zone-panel-list .zv-candidate[data-choice]")
-                assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR]
+                assert selected.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k", WOOL, VPR, "none"]
                 row = page.locator(f"#zone-panel-list .zv-candidate[data-choice='{VPR}']")
                 if curve_order == "detail_first":
                     assert held, "沒扣到任何縮圖曲線，這一組沒有排除縮圖先取"
@@ -686,6 +686,7 @@ def _check_tunable_vpr_choice(tmp_path: Path, browser: Browser, curve_order: str
         expect(row).to_contain_text("鋼板 VPR（自編）")
         expect(row).to_contain_text("可調")
         page.locator("#zone-panel").screenshot(path=str(tmp_path / "vpr-zone-panel.png"))
+        page.locator("#zone-panel-cancel").click()  # 只看不改：先取消，才換得到下一面（#2103）
         page.locator("#zone-page-close").click()
         in_step(page, "#elevation-wall-floor").click()
         assert VPR not in _chips(page, "floor", "whole_wall")
@@ -753,11 +754,15 @@ def test_expanding_door_depth_edit_preserves_methods_until_a_material_is_chosen(
             in_step(page, "#zone-page-open").click()
             _click_zone(page, "x0/whole_wall")
             expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
-            page.locator("#zone-panel-depth").fill("240" if replace else "220")
-            _click_zone(page, "xL/whole_wall")
-            expect(page.locator("#zone-panel [role=radio][aria-checked=true]")).to_have_count(0)
-            if replace:
+            if replace:  # 兩區做法不同一起選：先不替使用者選哪一種，選了材料才一起換
+                _click_zone(page, "xL/whole_wall")
+                expect(page.locator("#zone-panel [role=radio][aria-checked=true]")).to_have_count(0)
                 pick_fixed_row(page, DOOR)
+            else:  # 只改了最深就點另一面：不加進來（#2103），套用只寫原本那一區
+                page.locator("#zone-panel-depth").fill("220")
+                _click_zone(page, "xL/whole_wall")
+                expect(page.locator("#zone-panel-hold")).to_be_visible()
+                expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/whole_wall")
             apply_and_return(page)
             _save(page, "room109")
             saved = json.loads((tmp_path / "schemes" / "room109.json").read_bytes())["scene"]["surface_zones_by_wall"]
@@ -825,8 +830,8 @@ def test_depth_only_keeps_mounted_door_and_replacement_window(tmp_path: Path, br
         in_step(page, "#zone-page-open").click()
         _click_zone(page, "x0/whole_wall")
         expect(page.locator(f"#zone-panel-material-{DOOR}")).to_be_checked()
-        page.locator("#zone-panel-depth").fill("220")
         _click_zone(page, "xL/whole_wall")
+        page.locator("#zone-panel-depth").fill("220")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         apply_and_return(page)

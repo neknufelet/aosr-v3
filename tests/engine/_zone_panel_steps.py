@@ -115,6 +115,7 @@ def _peek(page: Page, wall: str, key: str, script: str, *, fixed: bool = False, 
     if show_all:
         show_fixed_rows(page)
     found = panel.evaluate(script)
+    page.locator("#zone-panel-cancel").click()  # 只看不改：先取消，不然下一次換不到別區（#2103）
     page.locator("#zone-page-close").click()
     expect(page.locator("#zone-page")).to_be_hidden()
     return found
