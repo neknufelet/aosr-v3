@@ -61,7 +61,7 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
   return row;
 }
 /* 頁底狀態表。facts：
-   - cutting 切區中；calc 直接算一次到哪（idle／running／done／failed）；calcOff 那一顆現在按不下去；
+   - cutting 切區中（true 剛進來、box 有一個框還沒切、cut 切過了）；calc 直接算一次到哪（idle／running／done／failed）；calcOff 那一顆現在按不下去；
    - pairs 左右成對的幾對（一句話，沒有就空的）；
    - pending 右欄改過還沒套用、cannotApply 那一份還套用不了；count 有幾區要最佳化；
    - block 擋著不准去最佳化的那一件 {head, bad（紅字，放不下）}；有還沒套用的改動時照舊不擋（套用完、存檔前會再核一次）；
@@ -79,7 +79,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
     return {head, note, bad, why, left: one, right: two};
   };
   const either = count ? "right" : "left";  // 沒有要最佳化的，下一步就是直接算一次
-  if (cutting) return say("切完或取消後即可繼續", "", {off: true});
+  if (cutting) return say("切完或取消後即可繼續", "", {off: true, note: {box: "還有一個框沒切下來。", cut: "切好的都留著，按「切好了」。"}[cutting] ?? ""});
   if (calc === "running") return say("正在照牆上貼的算", "", {left: {act: "stop", text: "停止"}, note: "關掉網頁也會繼續。"});
   if (stuck) return say("先完成這幾區的設定", "", {why: true});
   if (pending) return say("改過，還沒套用", either, {note: "按任一顆都會先套用。"});

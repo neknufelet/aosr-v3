@@ -724,6 +724,238 @@ function showSymmetry(svg, wall, g, layout) {
     svg.append(group);
   }
 }
+// 拖出來的四條邊（畫面方向，公尺）吸過格點與鄰框之後的那一塊。
+function snappedBox(wall, view, {width, height}, others, [a0, a1, b0, b1]) {
+  // 格點量的是畫面上離左緣、離下緣的距離（鏡像的牆也一樣），選取後四格數字才是整數格。
+  const [g0, g1] = [a0, a1].map(value => gridSnap(value, width));
+  const [h0, h1] = [b0, b1].map(value => gridSnap(value, height));
+  return snapEdges(wallBox(view, width, height, g0, g1, h0, h1, newBoxId(wall)), others, width, height);
+}
+const tooSmallWords = () => `框太小：寬與高都要至少 ${cutSpec().min_side_m * 100} 公分`;
+/* ───── 03 就地切區的框（#2112，流程在 zone_overview.js、右欄在 zone_cut_flow.js） ─────
+   那一頁拖完先不切，框由它收著（cutHost.box()，牆面座標），點了貼什麼才送；立面圖不管重畫幾次都照它畫。
+   cutHost：box() 現在那個框、twin() 同一面上另一邊那個、bad() 擋著嗎、busy() 正在送嗎、moving(box 或 null) 拖到哪、drop(box, 為什麼不要) 放開。 */
+let cutHost = null;
+window.holdElevationBox = host => { cutHost = host; elevationSelected = null; elevationThin = []; };
+// 框與框裡那塊小牌（寬 × 高，公尺）；框太小放不下，牌子就放到框的上面（貼著上緣時放下面）。
+function drawHeld(svg, wall, g, box, twin, bad) {
+  svg.querySelector(".zone-held")?.remove();
+  if (!box) { coverWords(svg); return; }
+  const view = zoneView(wall), bounds = svgBox(view, g, box), group = node("g", {class: `zone-held${bad ? " bad" : ""}`});
+  if (twin) group.append(node("rect", {class: "zone-held-twin", ...svgBox(view, g, twin)}));
+  const [a0, a1, b0, b1] = screenBox(view, g.width, g.height, box), words = `${(a1 - a0).toFixed(2)} × ${(b1 - b0).toFixed(2)}`;
+  const inside = bounds.width > 104 && bounds.height > 34, half = 47, limit = svg.viewBox.baseVal.width;
+  const x = Math.min(Math.max(bounds.x + bounds.width / 2, half + 2), limit - half - 2);
+  const y = inside ? bounds.y + bounds.height / 2 : bounds.y > 34 ? bounds.y - 16 : bounds.y + bounds.height + 16;
+  group.append(node("rect", {class: "zone-held-box", ...bounds}), node("rect", {class: "zone-held-tag", x: x - half, y: y - 12, width: 2 * half, height: 24}),
+    node("text", {class: "zone-held-size", x, y, "text-anchor": "middle", "dominant-baseline": "central"}, words));
+  svg.append(group);
+  coverWords(svg, {left: x - half, right: x + half, top: y - 12, bottom: y + 12});
+}
+// 尺寸牌底下壓到的區號、喇叭與主位的字先收起來，不疊字；牌子移開或沒有框就放回來。
+function coverWords(svg, tag = null) {
+  for (const word of svg.querySelectorAll(".zone-number,.elevation-marker text,.mirror-axis text")) {
+    const {x, y, width, height} = word.getBBox();
+    word.toggleAttribute("data-covered", Boolean(tag) && boxesOverlap(tag, {left: x, right: x + width, top: y, bottom: y + height}));
+  }
+}
+// 只換框那一層，不重畫整張圖（示範那一下、拖著的時候）。
+let heldOn = null;
+function drawHeldNow() { if (cutHost) drawHeld(heldOn.svg, heldOn.wall, heldOn.geometry, cutHost.box(), cutHost.twin(), cutHost.bad()); }
+function startHolding(svg, event, geometry, view, wall) {
+  if (cutHost.busy()) return;
+  const start = pointerMetres(svg, event, geometry), others = drawnBoxes(wall);
+  const corners = end => [Math.min(start[0], end[0]), Math.max(start[0], end[0]), Math.min(start[1], end[1]), Math.max(start[1], end[1])];
+  const far = ended => { const [a0, a1, b0, b1] = corners(pointerMetres(svg, ended, geometry)); return Math.max(a1 - a0, b1 - b0) * geometry.scale >= 4; };
+  const landing = moved => snappedBox(wall, view, geometry, others, corners(pointerMetres(svg, moved, geometry)));
+  trackDrag(svg, event, moved => {
+    if (!far(moved)) return;
+    cutHost.moving(landing(moved));
+    drawHeldNow();
+  }, ended => {
+    if (!far(ended)) { cutHost.moving(null); renderElevation(); return; }  // 只點一下：原本那個框照舊
+    const box = landing(ended);
+    if (boxTooSmall(box)) cutHost.drop(null, `${tooSmallWords()}（離牆邊或鄰框不到這麼近會自動貼齊）。`); else cutHost.drop(box);
+  }, () => cutHost?.moving(null));
+}
+// 畫面方向的四條邊 → 牆面座標的框，邊貼近牆邊或鄰框的吸過去（打數字、示範）；太小回 {why}。
+function typedBox(wall, edges, moved = [0, 1, 2, 3]) {
+  const [width, height] = wallSize(wall), view = zoneView(wall), typed = wallBox(view, width, height, ...edges, newBoxId(wall));
+  const near = screenBox(view, width, height, snapEdges(typed, drawnBoxes(wall), width, height));
+  // 只吸這一次動到的邊（同 editSelected）：沒動的邊照原值。
+  const box = wallBox(view, width, height, ...edges.map((edge, index) => moved.includes(index) ? near[index] : edge), typed.id);
+  return boxTooSmall(box) ? {why: `${tooSmallWords()}。`} : {box};
+}
+// 切之前的樣子（分區、做法），「復原」「全部取消」與存不進去時原樣放回去：不再交伺服器重切（重切會重編代號，貼的材料也回不來）。
+function zoneSnapshot() {
+  const {scene} = scheme, keep = value => value === undefined ? undefined : structuredClone(value);
+  return {zones: keep(scene.surface_zones_by_wall), impedance: keep(scene.impedance_pa_s_per_m_by_wall), corners: keep(scene.plan?.corner_zones),
+          cornerMaterials: keep(scene.plan?.corner_materials), design: keep(zoneDesign?.zones)};
+}
+function redrawAfterZones() {
+  resizeProblems.clear(); elevationSelected = null; elevationThin = [];
+  renderWalls();
+  markStale();
+  action(updateMultiples);
+  action(updateInputPreview);
+}
+async function restoreZones(saved) {
+  const {scene} = scheme, put = (owner, key, value) => { if (value === undefined) delete owner[key]; else owner[key] = structuredClone(value); };
+  staleZoneLimits();  // 同 applyCut：先標舊、再改寫、先畫後問
+  put(scene, "surface_zones_by_wall", saved.zones); put(scene, "impedance_pa_s_per_m_by_wall", saved.impedance);
+  if (scene.plan) { put(scene.plan, "corner_zones", saved.corners); put(scene.plan, "corner_materials", saved.cornerMaterials); }
+  if (zoneDesign) put(zoneDesign, "zones", saved.design ?? {});
+  redrawAfterZones();
+  await refreshPlan();
+}
+// 只切一面、不帶鏡像：回這一面切好的那一份（還沒寫進方案）；切不成丟白話原因。settings 是這一面每一區記的做法。
+async function postCut(document_, wall, boxes, settings) {
+  const corner = isCornerFace(wall), kept = settings && Object.keys(settings).length ? {zone_settings: {[wall]: settings}} : {};
+  const {response, data} = await reply(fetch(corner ? "/api/corner-zone-cut" : "/api/zone-cut", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({scheme: document_, ...(corner ? {corner: wall, mirror: false} : {wall}), boxes, ...kept})}));
+  if (!response.ok) { elevationThin = data.thin ?? []; throw new Error(data.display_error || data.error || problemLines(data.problems)); }
+  return corner ? data.walls[wall] : data;
+}
+// 幾面一起切（切開既有的區、整面變回一塊）：每一面都切得成才一次寫進方案，有一面不成就一面都不動。
+async function cutFaces(walls, cut) {
+  if (inputBusy) return {why: "上一個改動還在處理，請稍等再切。"};
+  const drafted = walls.find(wall => measuredDrafts[wall]);
+  if (drafted) return {why: `沒有切：${sourceDraftWords(drafted)}。`};
+  const draft = wallDocument(), changes = {};
+  inputBusy = true;
+  document.querySelector("main").inert = true;
+  try {
+    for (const wall of walls) changes[wall] = await cut(draft, wall);
+  } catch (error) {
+    renderElevation();
+    return {why: `沒有切：${errorText(error)}`};
+  } finally {
+    document.querySelector("main").inert = false;
+    inputBusy = false;
+  }
+  staleZoneLimits();
+  if (!scheme.scene.surface_zones_by_wall && walls.some(wall => !isCornerFace(wall))) {
+    scheme.scene.surface_zones_by_wall = draft.scene.surface_zones_by_wall;
+    delete scheme.scene.impedance_pa_s_per_m_by_wall;
+  }
+  acceptCornerCut(changes);
+  redrawAfterZones();
+  return {};
+}
+const drawnHere = wall => drawnBoxes(wall).map(box => box.id);
+// 「兩邊一起畫」那一塊在哪一面、哪裡（牆面座標）；沒開、自己對稱、或這一面沒有另一邊回 null。斜牆照對面那一角同一個座標。
+function twinOf(wall, box) {
+  if (!window.zoneSymmetry.isOn()) return null;
+  if (isCornerFace(wall)) return {wall: CORNER_TWIN[wall], box: {...box}};
+  return selfMirrored(wall, box) ? null : mirrorBox(wall, box);
+}
+// 要自己分面送的那一種：框（或另一邊那一塊）壓到已經畫好的區，得先把那一區換成剩下的幾塊。回 null 就照原本那一條（伺服器一起切兩邊）。
+function carved(wall, box, twin) {
+  const maker = face => { const used = new Set([...wallZones(face).map(zone => zone.id), box.id]); let n = 1;
+    return () => { while (used.has(`z${n}`)) n += 1; used.add(`z${n}`); return `z${n}`; }; };
+  const fresh = maker(wall), own = window.zoneCutFlow.carve(drawnBoxes(wall), box, fresh);
+  if (!twin) return own.touched.length ? {plans: {[wall]: own.boxes}, twin: null, dropped: ""} : null;
+  const partner = {...twin.box, id: twin.wall === wall ? fresh() : newBoxId(twin.wall)}, other = maker(twin.wall);
+  const second = window.zoneCutFlow.carve(twin.wall === wall ? own.boxes : drawnBoxes(twin.wall), partner, twin.wall === wall ? fresh : () => { let id = other(); while (id === partner.id) id = other(); return id; });
+  const same = second.touched.length === 1 && drawnBoxes(twin.wall).find(zone => zone.id === second.touched[0] && sameBox(zone, partner));
+  const onItself = twin.wall === wall && second.touched.includes(box.id), hits = second.touched.filter(id => twin.wall !== wall || id !== box.id);
+  if (!own.touched.length && (!hits.length || same)) return null;
+  const alone = why => ({plans: {[wall]: own.boxes}, twin: null, dropped: why});
+  if (same) return {plans: {[wall]: own.boxes}, twin: {wall: twin.wall, id: same.id}, dropped: ""};
+  const dropped = twinRefusal(wall, box, {...twin, box: partner}, onItself);
+  if (dropped) return alone(dropped);
+  return {plans: twin.wall === wall ? {[wall]: second.boxes} : {[wall]: own.boxes, [twin.wall]: second.boxes}, twin: {wall: twin.wall, id: partner.id}, dropped: ""};
+}
+function sameBox(first, second) {
+  const tolerance = cutSpec().edge_merge_tol_m;
+  return ["u_m", "v_m"].every(key => first[key].every((value, index) => Math.abs(value - second[key][index]) <= tolerance));
+}
+// 自己分面送時另一邊放不放得下（原本那一條由伺服器判）：碰到門窗、超出牆面、跟自己疊到就只切這一邊，照講。
+function twinRefusal(wall, box, twin, onItself) {
+  const [width, height] = wallSize(twin.wall) ?? [], tolerance = cutSpec().edge_merge_tol_m, {u_m, v_m} = twin.box;
+  if (onItself) return "這一塊跨過鏡子，翻過去會跟自己疊到";
+  if (!width || Math.min(u_m[0], v_m[0]) < -tolerance || u_m[1] > width + tolerance || v_m[1] > height + tolerance) return `${zoneFaceNaturalName(twin.wall)}那邊放不下這麼大一塊`;
+  if (isCornerFace(wall) && Math.abs(width - wallSize(wall)[0]) > tolerance) return "兩邊斜牆寬度不一樣";
+  const {doors} = window.zoneCutFlow.touches(window.zoneFaceZones(twin.wall), screenBox(zoneView(twin.wall), width, height, twin.box));
+  return doors.length ? `${zoneFaceNaturalName(twin.wall)}那邊碰到${doors.map(item => item.label.name).join("、")}` : "";
+}
+// 把那個框切下來。回 {why}（沒切成，方案沒動）或 {landed: [{wall, id, partner}], said}（said：切成了、但另一邊沒跟著）。
+async function landBox(wall, box) {
+  const twin = twinOf(wall, box), plan = carved(wall, box, twin), landed = [{wall, id: box.id, partner: false}];
+  if (plan) {
+    const result = await cutFaces(Object.keys(plan.plans), (draft, face) => postCut(draft, face, plan.plans[face], zoneDesign?.zones?.[face]));
+    if (result.why) return result;
+    await refreshPlan().catch(() => {});  // 連不上：圖面沒檢查成的那一句已經記了；切區的人接著就存檔，存不進去會整個放回去
+    if (plan.twin) landed.push({...plan.twin, partner: true});
+    return {landed, said: plan.dropped ? `只切了這一邊：${plan.dropped}。` : ""};
+  }
+  const face = twin?.wall, before = new Set(face ? drawnHere(face) : []);
+  let done = false;
+  try {
+    await cutWall(wall, [...drawnBoxes(wall), box], null, {before: null, after: box}, {cut: () => { done = true; }});
+  } catch (error) { if (!done) return {why: `沒有切：${errorText(error)}`}; }
+  if (!done) return {why: $("elevation-note").textContent || "沒有切成，再按一次。"};
+  if (face) {
+    const drawn = drawnBoxes(face).filter(zone => face !== wall || zone.id !== box.id);
+    const other = drawn.find(zone => !before.has(zone.id)) ?? drawn.find(zone => sameBox(zone, twin.box));
+    if (other) landed.push({wall: face, id: other.id, partner: true});
+  }
+  const kind = $("elevation-note").className;
+  return {landed, said: kind === "notice" ? $("elevation-note").textContent : ""};
+}
+// 「兩邊一起畫」開著時，另一邊切不切得成：先問好寫在勾選底下。回 {why, repair（修好的框）}；切得成 why 是空的。
+async function twinCheck(wall, box) {
+  const nothing = {why: "", repair: null};
+  if (!window.zoneSymmetry.isOn()) return nothing;
+  while (!zoneLimitsFresh()) {
+    const verdict = await settledZoneLimits();
+    if (verdict?.late) return nothing;
+    if (!zoneLimitsFresh()) await new Promise(resolve => requestAnimationFrame(resolve));
+  }
+  const twin = twinOf(wall, box), plan = carved(wall, box, twin);
+  if (plan) return {why: plan.dropped ? `另一邊不會跟著切：${plan.dropped}。` : "", repair: null};
+  const document_ = wallDocument(), boxes = [...drawnBoxes(wall), box];
+  if (isCornerFace(wall)) {
+    const data = await requestCornerCut(document_, wall, boxes, true);
+    return {why: data.error ? `這樣切不下來：${data.error}` : data.message ?? "", repair: null};
+  }
+  const data = await checkPlacement(document_, wall, boxes, null, box);
+  let reason = data.reason ?? "";
+  if (data.other) reason = reason.replaceAll("{other}", zoneCalled(...data.other.split("@")));
+  if (reason.startsWith("的")) reason = `這一塊${reason}`;
+  if (!reason) return nothing;
+  const repair = data.repairs?.[0], shown = repair ? `${data.cause}。${repairWords(wall, box, repair)}` : reason;
+  return {why: `${data.source_refused ? "這樣切不下來：" : twin ? "另一邊不會跟著切：" : ""}${shown}`,
+          repair: repair ? {id: box.id, u_m: repair.u_m, v_m: repair.v_m} : null};
+}
+// 整面變回一塊：畫的框全部拿掉。門窗留著（各自的材料、做法、鎖都不動），其餘照伺服器拿掉所有框時挑的那一種。
+async function wholeWall(wall, openings) {
+  const design = structuredClone(zoneDesign?.zones?.[wall] ?? {}), old = new Map(wallZones(wall).map(zone => [zoneKey(zone), structuredClone(zone)]));
+  const result = await cutFaces([wall], async (draft, face) => {
+    const whole = await postCut(draft, face, [], design), [[root, source]] = Object.entries(whole.inherited);
+    const kept = openings.map(key => old.get(key)).filter(zone => zone?.area === "rectangle");
+    if (!kept.length) return whole;
+    const bare = structuredClone(draft), taken = new Set(old.keys());
+    if (isCornerFace(face)) {
+      bare.scene.plan.corner_zones = {...(bare.scene.plan.corner_zones ?? {}), [face]: whole.zones};
+      if (bare.scene.plan.corner_materials) delete bare.scene.plan.corner_materials[face];
+    } else bare.scene.surface_zones_by_wall[face] = whole.zones;
+    let n = 1;
+    const named = kept.map(zone => {
+      if (!isFillId(zone.id, cutSpec().fill_prefix)) return {id: zone.id, zone};
+      while (taken.has(`z${n}`)) n += 1;
+      taken.add(`z${n}`);
+      return {id: `z${n}`, zone};
+    });
+    const cut = await postCut(bare, face, named.map(({id, zone}) => ({id, u_m: zone.u_m, v_m: zone.v_m})), design[source] ? {[root]: design[source]} : null);
+    const own = new Map(named.map(({id, zone}) => [id, zone]));
+    return {...cut, zones: cut.zones.map(zone => own.has(zone.id) ? {...own.get(zone.id), id: zone.id, u_m: zone.u_m, v_m: zone.v_m} : zone),
+            inherited: Object.fromEntries(Object.keys(cut.inherited).map(id => [id, own.has(id) ? own.get(id).id : source]))};
+  });
+  if (!result.why) await refreshPlan().catch(() => {});
+  return result;
+}
+window.zoneCutting = {snapshot: zoneSnapshot, restore: restoreZones, land: landBox, twinCheck, twinOf, whole: wholeWall, typed: typedBox, draw: drawHeldNow, clearThin: () => { elevationThin = []; }};
 function startDrawing(svg, event, geometry, view, wall) {
   const start = pointerMetres(svg, event, geometry);
   const preview = node("rect", {class: "zone-preview", x: 0, y: 0, width: 0, height: 0});
@@ -734,13 +966,7 @@ function startDrawing(svg, event, geometry, view, wall) {
   const corners = end => [Math.min(start[0], end[0]), Math.max(start[0], end[0]), Math.min(start[1], end[1]), Math.max(start[1], end[1])];
   const others = drawnBoxes(wall);
   const previewMirror = mirrorPreview(svg, wall, geometry);
-  const snapped = (a0, a1, b0, b1) => {
-    // 格點量的是畫面上離左緣、離下緣的距離（鏡像的牆也一樣），選取後四格數字才是整數格。
-    const [g0, g1] = [a0, a1].map(value => gridSnap(value, geometry.width));
-    const [h0, h1] = [b0, b1].map(value => gridSnap(value, geometry.height));
-    return snapEdges(wallBox(view, geometry.width, geometry.height, g0, g1, h0, h1, newBoxId(wall)),
-                     others, geometry.width, geometry.height);
-  };
+  const snapped = (...edges) => snappedBox(wall, view, geometry, others, edges);
   const move = moved => {
     // 畫的就是吸過格點與邊、放開後要交出去的那一塊（#1274：不然鏡像預覽照吸過的框算，跟眼睛看到的對不上）。
     const box = snapped(...corners(pointerMetres(svg, moved, geometry)));
@@ -1171,10 +1397,6 @@ function renderClearSlot(wall) {
   // 斜牆切成一區蓋滿整面也算整面（拍板 B 換成的那一區）：只有兩區以上才清得掉。
   const count = isCornerFace(wall) ? (cornerLooksWhole(wall) ? 0 : wallZones(wall).length)
     : wallZones(wall).filter(zone => zone.area === "rectangle").length;
-  if ($("zone-face-whole")) {
-    $("zone-face-whole").setAttribute("aria-pressed", String(!count));
-    $("zone-face-cut").setAttribute("aria-pressed", String(Boolean(count)));
-  }
   if (clearedWall?.wall === wall && clearUndoable()) {
     const said = document.createElement("span"); said.id = "elevation-cleared"; said.setAttribute("role", "status");
     said.textContent = `已清掉${zoneFaceNaturalName(wall)} ${clearedWall.count} 區｜`;
@@ -1185,7 +1407,7 @@ function renderClearSlot(wall) {
     return;
   }
   const clear = document.createElement("button"); clear.type = "button"; clear.id = "elevation-clear"; clear.className = "danger";
-  clear.textContent = slot.closest("#zone-page") ? "清掉這一面" : "清掉這一面的切法";
+  clear.textContent = "清掉這一面的切法";
   clear.disabled = !count;
   clear.onclick = () => action(async () => {
     const zones = structuredClone(wallZones(wall)), design = structuredClone(zoneDesign?.zones?.[wall] ?? null);
@@ -1227,12 +1449,6 @@ function showElevationWall(name) {
   renderElevation();
 }
 window.showElevationWall = showElevationWall;
-window.startElevationBox = () => {
-  elevationSelected = null;
-  renderElevation();
-  $("zone-face-cut").setAttribute("aria-pressed", "true");
-  $("zone-face-whole").setAttribute("aria-pressed", "false");
-};
 // 打開一份方案時第 2 段先看前牆（#1265 單元 5c）：牆名照伺服器依喇叭與座位排的那一套（WALL_ROLES 認的「前牆」）。
 // 分不出前後（牆名是座標名）就不換：開頁那一份沒選任何一面，換方案時留著上一份選的那一面。只在打開那一下叫，
 // 之後搬喇叭、牆名換了都不搶使用者選的那一面。回選了哪一面，沒換回 null。
@@ -1349,15 +1565,18 @@ function renderElevation() {
   }
   drawWallEnds(svg, wall, pad, pad + width * scale, pad + height * scale + 42);
   svg.append(faceHeading(wall, pad, 18));
+  heldOn = {svg, wall, geometry};
   svg.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     event.preventDefault();
+    if (cutHost) { startHolding(svg, event, geometry, view, wall); return; }  // 03 切區：哪裡按下都是拖新的一框
     const zone = event.target.closest?.("[data-zone-id]");
     // 畫好的框：按住拖＝整塊搬，按一下沒拖＝選取（#1168）；空白處與「自動」格：拖曳畫新框。
     if (zone && zone.classList.contains("zone-drawn")) { startMoving(svg, event, geometry, view, wall, zone); return; }
     startDrawing(svg, event, geometry, view, wall);
   });
   area.append(svg);
+  drawHeldNow();  // 接上頁面之後才量得到字
   // 選中那一面的一行（#1265 單元 3）：牆名、寬高；幾區寫在上面那一排牆名鈕上。
   const name = document.createElement("b"); name.textContent = zoneFaceNaturalName(wall);
   $("elevation-size").replaceChildren(name, ` 寬 ${metres(width)} × 高 ${metres(height)} 公尺` +
