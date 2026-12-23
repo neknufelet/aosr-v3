@@ -8,12 +8,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, expect
 
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -34,7 +34,7 @@ const jobs = JSON.parse(require('fs').readFileSync(0, 'utf8')); let n = 0;
 console.log(JSON.stringify(jobs.map(([name, ...args]) => name === 'carve' ? flow.carve(...args, () => `new${++n}`) : flow[name](...args))));"""
 
 
-def _flow(*jobs: list[object]) -> list[Record]:
+def _flow(*jobs: Sequence[object]) -> list[Record]:
     done = subprocess.run(["node", "-e", _NODE, str(FLOW)], input=json.dumps(jobs), capture_output=True, text=True, encoding="utf-8",
                           timeout=30, check=False, env=forward_cpu_pins(child_process_env()))
     assert done.returncode == 0, done.stderr[-400:]
@@ -85,7 +85,7 @@ def test_four_numbers_move_or_resize_and_never_leave_the_wall() -> None:
 
 def test_the_right_column_says_one_thing_for_each_moment() -> None:
     door, split, gone = {"name": "C-3（門）"}, {"name": "A-1"}, {"name": "A-2"}
-    hits = {"doors": [], "split": [], "gone": []}
+    hits: Record = {"doors": [], "split": [], "gone": []}
     said = _flow(["guide", {}], ["guide", {"box": True, "hits": hits}], ["guide", {"box": True, "hits": hits | {"split": [split], "gone": [gone]}}],
                  ["guide", {"box": True, "hits": hits | {"doors": [door], "split": [split]}}], ["guide", {"box": True, "hits": hits, "busy": True}],
                  ["guide", {"landed": [{"name": "A-3"}, {"name": "A-4"}], "changed": True}])
@@ -198,11 +198,11 @@ def test_numbers_cut_alone_and_a_box_over_other_zones_says_so_first(shared: Shar
         assert page.evaluate(BOX, ["x0", "z3"]) == pytest.approx([1.75, 2.25, 0.5, 1.6])
         # 接著切開已經有材料的 A-1，再碰窗。
         note, total, before = page.locator("#cut-note"), page.evaluate(AREAS, "x0"), page.evaluate(BOX, ["x0", "z1"])
-        drag(page, 0.8, 0.6, 1.2, 1.8)
+        drag(page, 0.8, 0.5, 1.2, 1.8)  # 下緣跟旁邊那一塊齊
         expect(note).to_have_text("會把 A-1 切開。")
         land(page, 2)
         assert page.evaluate(AREAS, "x0") == pytest.approx(total, abs=1e-6)  # 面積是伺服器回的，加起來還是整面牆
-        assert page.evaluate(BOX, ["x0", "z1"]) != before and [0.8, 1.2, 0.6, 1.8] in page.evaluate("() => zoneFaceZones('x0').map(item => item.box.map(edge => Number(edge.toFixed(6))))")
+        assert page.evaluate(BOX, ["x0", "z1"]) != before and [0.8, 1.2, 0.5, 1.8] in page.evaluate("() => zoneFaceZones('x0').map(item => item.box.map(edge => Number(edge.toFixed(6))))")
         # 切開後每一塊都還是原本那一種（最佳化材料）。
         assert page.evaluate("() => zoneFaceZones('x0').filter(item => item.box[1] <= 1.5 && item.box[0] >= 0.45).every(item => item.shown === 'search')")
         page.locator("#zone-mini-plan [data-face=yL]").first.click()  # 右牆有窗

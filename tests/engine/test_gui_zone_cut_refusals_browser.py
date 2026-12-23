@@ -2,7 +2,6 @@
 ``test_gui_zone_cut_flow_browser.py``，底座共用 ``_zone_cut_flow_room``。"""
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -11,6 +10,7 @@ import pytest
 from playwright.sync_api import Browser, Route, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_cut_flow_room import (
     ASK, AREAS, BOX, START, ZONES, Shared, cutting, drag, land, numbers, opened, saved, selected, served, title,
 )
