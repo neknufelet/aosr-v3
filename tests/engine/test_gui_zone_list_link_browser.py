@@ -4,7 +4,8 @@
 圖上亮的剛好是那幾區、其他變淡，3D 看不到的牆會自己轉過來；滑過圖，清單那一列亮；點一列就是選那幾區、換成「改一區」；
 改到一半去點別區，草稿還在；沒有答案時不報數字。房間是考卷自己編的 8 面 34 區（``_zone_tally_room``）。
 整支共用一台伺服器、一個分頁、一次開頁：這間房開一次伺服器要重算判決與平面圖好幾趟，沒有一題存檔，所以前一題綠了就接著用，
-用之前核對整頁跟剛開好時逐字相同（``_room``）；差一個字、前一題紅了、或那一題考的就是開頁途中，就重新開。"""
+用之前核對整頁跟剛開好時逐字相同（``_room``）；差一個字、前一題紅了、或那一題考的就是開頁途中，就重新開。
+每次一般開頁，按任何鈕之前先核一次預設的樣子（``_untouched``）：之後的還原動作會按排序鈕，只有剛開頁才有的錯會被它蓋掉。"""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -35,8 +36,8 @@ _ROWS = """() => [...document.querySelectorAll('#zone-slot .zv-zone-row')].map(r
 _BOXES = """() => ['#zone-mini-plan', '#zone-side', '#zone-slot', '#zone-list', '#zone-result'].map(selector => {
     const box = document.querySelector(selector).getBoundingClientRect(); return [box.x, box.y, box.width, box.height]; })"""
 _OVERFLOW = "() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]"
-# 剛開好的樣子：設計設定與整頁的內容（按下的鈕、點亮的區、清單、面板、提示句都在裡面），下一題要逐字相同才接著用。
-_LOOK = "() => [JSON.stringify(zoneDesign), ...document.getElementById('zone-page').outerHTML.split('<')]"
+# 剛開好的樣子：設計設定、右欄五塊的位置與整頁的內容（按下的鈕、點亮的區、清單、面板、提示句都在裡面），下一題要逐字相同才接著用。
+_LOOK = f"() => [JSON.stringify(zoneDesign), JSON.stringify(({_BOXES})()), ...document.getElementById('zone-page').outerHTML.split('<')]"
 _TURN_BACK = "() => window.zone3d.turn(-2.35, 0.55)"  # 3D 剛開頁的角度（zone_3d.js 的 state）
 
 
@@ -55,9 +56,34 @@ def shared(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterat
         yield _Shared(base, watched)
 
 
+def _untouched(page: Page) -> None:
+    """剛開頁、一個鈕都還沒按：清單照貼法、34 區一區不少，計數那一行寫全房，看法是瀏覽器記著的展開圖（``_open`` 先記好的）。"""
+    tally = _tally()
+    everything = [f"{wall}/{key}" for wall, zones in tally.items() for key in zones]
+    groups = cast(list[str], page.evaluate("() => [...document.querySelectorAll('#zone-slot .zv-method-row')].map(row => row.dataset.zones)"))
+    assert sorted(" ".join(groups).split()) == sorted(everything) and len(groups) < 12
+    kinds = {f"{wall}/{key}": zone["kind"] for wall, zones in tally.items() for key, zone in zones.items()}
+    assert all(len({kinds[zone] for zone in group.split()}) == 1 for group in groups)
+    assert page.locator("#zone-list-title").inner_text() == "現在貼的" and _status(page) == f"選一面　{ROOM}"
+    pressed = page.evaluate("() => [...document.querySelectorAll('#zone-head [aria-pressed=true], #zone-list [aria-pressed=true]')].map(node => node.id)")
+    assert pressed == ["zone-tab-flat", "zone-list-by-method"]
+    assert page.locator("#zone-head-title").inner_text() == "全部" and page.locator("#zone-panel").count() == 0
+
+
+def _first_3d(page: Page) -> None:
+    """第一次切到 3D 就是還原時轉回去的那個角度；要在 ``_TURN_BACK`` 之前核，不然預設角度錯了會被它蓋掉。"""
+    picture = "() => document.getElementById('zone-3d').innerHTML.split('<')"
+    page.locator("#zone-3d-perspective").click()
+    page.mouse.move(2, 2)
+    opened = page.evaluate(picture)
+    page.evaluate(_TURN_BACK)
+    assert page.evaluate(picture) == opened
+
+
 def _load(shared: _Shared, *, settled: bool) -> None:
     """真的開一次頁，並核對剛開好的樣子（清單預設照貼法、什麼都沒選）。"""
     page = shared.watched.page
+    page.evaluate("() => window.zone3d?.chooseFlat(true)")  # 前一題紅在 3D 時瀏覽器記著 3D；記回展開圖，下一題不跟著誤紅
     page.goto(f"{shared.base}/?step=03&scheme={EIGHT}")
     # goto 只等到 load；開頁那一串伺服器真的算的請求還在後面，擠的機器會超過 5 秒（#2105）。先等頁面自己說開頁判定完了，
     # expect 只量開好之後看不看得到。
@@ -69,17 +95,20 @@ def _load(shared: _Shared, *, settled: bool) -> None:
     if settled:
         wait_settled(page)
     page.mouse.move(2, 2)
+    if settled:
+        _untouched(page)
     page.locator("#zone-tab-flat").click()
     assert page.locator("#zone-list-by-method").get_attribute("aria-pressed") == "true" and page.locator("#zone-panel").count() == 0
     shared.watched.console_errors.clear()
     shared.watched.page_errors.clear()
 
 
-def _look(page: Page) -> list[str]:
-    """按畫面上的鈕回到剛開頁的看法（展開圖、照貼法、3D 剛開頁的角度、滑鼠移開）、等頁面靜下來，再讀頁面的樣子。"""
-    page.locator("#zone-tab-flat").click()
-    page.locator("#zone-list-by-method").click()
-    page.evaluate(_TURN_BACK)
+def _look(page: Page, *, reset: bool = True) -> list[str]:
+    """等頁面靜下來，讀頁面的樣子；``reset`` 先按畫面上的鈕回到剛開頁的看法（展開圖、照貼法、3D 剛開頁的角度）。"""
+    if reset:
+        page.locator("#zone-tab-flat").click()
+        page.locator("#zone-list-by-method").click()
+        page.evaluate(_TURN_BACK)
     page.mouse.move(2, 2)
     wait_settled(page)
     page.wait_for_function("() => document.getElementById('zone-surrogate')")  # 右下「要先建計算資料」那一行最後才從伺服器回來
@@ -98,7 +127,9 @@ def _room(shared: _Shared, view: str = "#zone-tab-flat", *, settled: bool = True
         kept = None
     elif kept is None or _look(page) != kept:
         _load(shared, settled=True)
-        kept = _look(page)
+        kept = _look(page, reset=False)  # 只按過「展開圖」，還沒按過排序鈕
+        _first_3d(page)
+        assert _look(page) == kept  # 還原動作按完要跟沒按過排序鈕時一模一樣，不替產品補東西
     page.locator(view).click()
     yield page
     assert watched.page_errors == [] and watched.console_errors == []
