@@ -3,9 +3,8 @@
 只在接手整個專案時讀。平常開工只讀 `AGENTS.md`。進度看 GitHub 票 <https://github.com/neknufelet/aosr-v3/issues> 與狀態頁 <https://neknufelet.github.io/aosr-v3/>。
 要老闆拍板的題看 GitHub 票的 `decision` 標籤。現行規則以決策紙與 `docs/decisions/five-seats.md` 為準；引擎背景、分工沿革與踩過的坑的舊紀錄在流水帳 `docs/cairn/lessons-and-standing-context-2026-10.md`，只剩標題、全文去 git 查，不再往裡加。
 
-## 派工者用（專案外的工作區）
+## 派工者用
 
-- 自己定的事逐列記在工作區 `material-system/` 的決定表；派工、審查、量測範本在工作區 `_templates/`。
 - 已拍板（照做，不重問）：#309、#557、#558、#461、#705 這幾題 10 月拍的細節，原話在各票；cairn 那份的「10 月拍板摘要」是當時的摘要，只剩標題、全文去 git 查。
 
 ## 動手前要知道（現行規則住 `docs/decisions/five-seats.md`，這裡只指路）
@@ -18,7 +17,7 @@
 
 ## 備查
 
-- 立卡見 `DIRECTION.md` 的「鐵律」，必紅樣本含控制樣本。加考卷的合併請求順手把 `green-must-be-real-green.toml` 那一籃的地板調到實跑數；外部模型走 calling-other-models 並留收據，主對話逐條重跑；派工單、終審與合併照 `docs/decisions/five-seats.md`；工人沙箱沒網路、看不到 GPU；共用零件：`governance/loader.py`、`governance/exit_codes.py`、`tests/test_fixture_runner.py`。
+- 立卡見 `DIRECTION.md` 的「鐵律」，必紅樣本含控制樣本。加考卷的合併請求順手把 `green-must-be-real-green.toml` 那一籃的地板調到實跑數；派工單、終審與合併照 `docs/decisions/five-seats.md`；工人沙箱看不到 GPU；共用零件：`governance/loader.py`、`governance/exit_codes.py`、`tests/test_fixture_runner.py`。
 
 ## 這份怎麼寫
 
