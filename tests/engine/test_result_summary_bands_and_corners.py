@@ -3,6 +3,7 @@
 6-02：500 Hz 太短、1000 Hz 太長時，殘響卡只說「太短」、數字寫兩帶平均（可能落在目標內），照著減吸音會讓太長那帶更長；
 只剩一帶量得到時，那一帶的值還標在「500–1000 Hz」底下。
 6-03：切角房最強反射打在斜牆（front_left…）時，反射卡寫成「家具」。
+#1843：淘汰（同時缺測也算）時第一句說「沒有超過警戒線的地方」；顫動只有部分頻帶量得到時寫「沒有」。
 """
 from __future__ import annotations
 
@@ -10,12 +11,13 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
-from aosr.gui.result_summary import NOTHING_OVER, _reflection, build_summary
+from aosr.gui.result_summary import NOTHING_OVER, ResultSummary, _reflection, build_summary
 from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory, ReverberationMetric, ReverberationPayload
 from aosr.scoring.contract_base import MetricState, ReasonCode
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
+from tests.engine._gui_best_cases import reevaluated, run_in_page
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 
@@ -106,7 +108,7 @@ def test_b_6_08_all_flutter_bands_unmeasurable_says_so(result: SchemeResult) -> 
     changed = _b_unmeasurable_flutter(result)
     view = build_result_view(result, quality_targets_path=targets).model_copy(
         update={"ranking_status": "rankable", "flutter_groups": ()})
-    assert _flutter(changed, view).value_text == "量不到"
+    assert _flutter(changed, view, load_quality_targets(targets)).value_text == "量不到"
 
 
 def test_b_6_26_unassessed_category_does_not_hide_primary_peak(result: SchemeResult) -> None:
@@ -164,3 +166,97 @@ def test_fix_6_26_unassessed_without_any_peak_is_not_nothing_over(result: Scheme
     summary = build_summary(changed, view, registry)
     assert not summary.issues_text.startswith(NOTHING_OVER)
     assert "還沒評估" in summary.issues_text
+
+
+def _summary(changed: SchemeResult) -> tuple[str, ResultSummary]:
+    targets = config_path("quality_targets.toml")
+    view = build_result_view(changed, quality_targets_path=targets)
+    return view.ranking_status, build_summary(changed, view, load_quality_targets(targets))
+
+
+def test_1843_a_clean_scheme_keeps_the_same_first_sentence(result: SchemeResult) -> None:
+    status, summary = _summary(reevaluated(result))
+    flutter = summary.figures[-1]
+    assert status == "rankable"
+    assert summary.issues_text == "沒有超過警戒線的地方"
+    assert (flutter.value_text, flutter.detail_text, flutter.verdict) == ("沒有", "", "within")
+
+
+@pytest.mark.parametrize(("missing", "sentence"), [
+    ((), "被淘汰（聲道音量差超線）"), ((125.0,), "被淘汰（聲道音量差超線），有項目還沒評估")])
+def test_1843_an_eliminated_scheme_says_so_first(result: SchemeResult, missing: tuple[float, ...], sentence: str) -> None:
+    from aosr.reporting.compare import compare_results
+
+    changed = reevaluated(result, mismatch_db=8.0, missing_reverberation=missing)
+    ranking = compare_results((changed,), quality_targets=load_quality_targets(config_path("quality_targets.toml")),
+                              run_date=changed.run_date)
+    # 淘汰優先：缺測留在淘汰那一列，「還沒評估」那一組是空的（#1843 漏讀的就是這裡）。
+    assert ranking.not_evaluated == () and bool(ranking.eliminated[0].missing) is bool(missing)
+    status, summary = _summary(changed)
+    assert status == "eliminated"
+    assert summary.issues_text == sentence
+
+
+def test_1843_flutter_bands_not_judged_are_shown(result: SchemeResult) -> None:
+    status, summary = _summary(reevaluated(result, missing_flutter=(1000,)))
+    flutter = summary.figures[-1]
+    assert status == "rankable"
+    assert (flutter.value_text, flutter.detail_text, flutter.verdict) == ("部分未判", "還有 1 個頻帶量不到", "none")
+    assert summary.issues_text == "顫動回音還有 1 個頻帶量不到"
+    # 每一帶都量不到：卡片照舊「量不到」，第一句也不說沒有超線。
+    _, summary = _summary(reevaluated(result, missing_flutter=None))
+    flutter = summary.figures[-1]
+    assert (flutter.value_text, flutter.detail_text, flutter.verdict) == ("量不到", "", "none")
+    assert summary.issues_text == "顫動回音量不到"
+
+
+@pytest.mark.parametrize("missing", [(), (125.0,)])
+def test_1843_a_flutter_alert_keeps_its_walls_and_the_bands_not_judged(
+        result: SchemeResult, missing: tuple[float, ...]) -> None:
+    """有警報照舊列牆，另有沒判的頻帶一起寫；有類別還沒評的方案也一樣，不能把看得到的警報藏成「部分未判」。"""
+    plain = _summary(reevaluated(result, third_octave_t20_s=0.001))[1].figures[-1]
+    assert plain.verdict == "above" and plain.detail_text and "量不到" not in plain.detail_text
+    status, summary = _summary(reevaluated(result, third_octave_t20_s=0.001, missing_flutter=(1000,),
+                                           missing_reverberation=missing))
+    flutter = summary.figures[-1]
+    assert status == ("not_evaluated" if missing else "rankable")
+    assert (flutter.value_text, flutter.verdict) == (plain.value_text, "above")
+    assert flutter.detail_text == f"{plain.detail_text}（另有 1 個頻帶量不到）"
+    assert f"{plain.value_text}有顫動回音" in summary.issues_text.split("，")
+
+
+def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(result: SchemeResult) -> None:
+    status, summary = _summary(reevaluated(result, missing_reverberation=(125.0,), missing_flutter=(1000,)))
+    assert status == "not_evaluated"
+    assert (summary.figures[-1].value_text, summary.figures[-1].detail_text) == ("部分未判", "還有 1 個頻帶量不到")
+    assert summary.issues_text == "有項目還沒評估，顫動回音還有 1 個頻帶量不到"
+
+
+@pytest.mark.parametrize(("verdicts", "clean", "bad"), [
+    (("better", "worse"), "低頻改善，殘響變差。", "被淘汰（聲道音量差超線），低頻改善，殘響變差，有項目還沒評估，顫動回音還有 1 個頻帶量不到。"),
+    (("same", "same"), "可比的項目沒有變化，沒有超過警戒線的地方。",
+     "被淘汰（聲道音量差超線），可比的項目沒有變化，有項目還沒評估，顫動回音還有 1 個頻帶量不到。"),
+])
+def test_1843_the_sentence_with_an_original_wall_says_eliminated_first(
+        result: SchemeResult, verdicts: tuple[str, str], clean: str, bad: str) -> None:
+    """分區方案有原牆可比時第一句改講改善多少，淘汰、還沒評估、顫動沒判一個字都沒帶（#1843）。"""
+    rows = [{"category": name, "verdict": verdict} for name, verdict in zip(("低頻", "殘響"), verdicts, strict=True)]
+
+    def headline(changed: SchemeResult) -> object:
+        return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
+            "view": {"summary": _summary(changed)[1].model_dump(mode="json")}, "baseline": {},
+            "zones": {"build": {}, "improvement": {"rows": rows}}})
+
+    assert headline(reevaluated(result)) == clean
+    assert headline(reevaluated(result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,))) == bad
+
+
+def test_1843_many_elimination_reasons_stay_short() -> None:
+    from aosr.gui.result_summary import _eliminated_text
+    from aosr.scoring.category_registry import EliminationReason
+
+    level, ripple = (EliminationReason.CHANNEL_MATCHING_LEVEL_WORST_BEYOND_LIMIT,
+                     EliminationReason.CHANNEL_MATCHING_RIPPLE_WORST_BEYOND_LIMIT)
+    assert _eliminated_text((level,)) == "被淘汰（聲道音量差超線）"
+    assert _eliminated_text((ripple, level)) == "被淘汰（聲道起伏差超線等 2 項）"
+    assert _eliminated_text(()) == ""

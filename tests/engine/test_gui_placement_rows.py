@@ -15,7 +15,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
-from tests.engine._gui_best_cases import best_result as best_result, best_store
+from tests.engine._gui_best_cases import best_result as best_result, best_store, reevaluated, run_in_page
 
 Record = dict[str, object]
 
@@ -337,3 +337,33 @@ def test_fix_6_08_plot_summary_really_says_unmeasurable() -> None:
             "flutter_unassessed_bands": 1, "window_ms": 20.0, "threshold_db": -10.0}
     summary = cast(Record, _fix_render("reflectionChart", data)["pr-refl-sum"])
     assert "顫動回音 量不到" in str(summary["textContent"])
+
+
+@pytest.mark.parametrize(("missing", "room_t20_s", "ending"), [
+    ((), 10.0, "顫動回音 無"),
+    ((1000,), 10.0, "顫動回音 部分未判（還有 1 個頻帶量不到）"),
+    (None, 10.0, "顫動回音 量不到"),
+    ((), 0.001, "{walls}"),
+    ((1000,), 0.001, "{walls}（另有 1 個頻帶量不到）"),
+])
+def test_1843_page_02_shows_the_flutter_bands_not_judged(
+        best_result: SchemeResult, missing: tuple[int, ...] | None, room_t20_s: float, ending: str) -> None:
+    """後端早就回了幾帶量不到，前端卻只在全部量不到時講；部分量不到時寫「無」（#1843）。"""
+    from aosr.config.paths import config_path
+    from aosr.config.quality_targets import load_quality_targets
+    from aosr.gui.placement_rows import _reflections
+
+    changed = reevaluated(best_result, missing_flutter=missing, third_octave_t20_s=room_t20_s)
+    detail = _reflections({"candidate": changed.candidate, "scheme": changed.scheme},
+                          load_quality_targets(config_path("quality_targets.toml")).purpose(changed.scheme.purpose))
+    assert detail["flutter_unassessed_bands"] == (15 if missing is None else len(missing))  # 顫動警戒帶共 15 個
+    flutter = cast(list[str], detail["flutter"])
+    assert bool(flutter) is (room_t20_s < 1.0)
+    summary = cast(Record, _fix_render("reflectionChart", detail)["pr-refl-sum"])
+    assert str(summary["textContent"]).endswith(ending.format(walls="顫動回音 " + "、".join(flutter)))
+    # 搜完的結果區藏掉上面那一行，改寫在「早期反射」分頁的標題列；沒事就不多出字（#2009 之後那裡完全沒講顫動）。
+    note = run_in_page(("search_results.js", "placement_view.js"),
+                       'tab = "refl"; legend({detail: {reflections: given}}, null, null); return byId("pv-chart-note").textContent;',
+                       detail)
+    words = str(summary["textContent"]).split("\u3000")[-1]
+    assert str(note).endswith("門檻" if ending == "顫動回音 無" else f"門檻，{words}")

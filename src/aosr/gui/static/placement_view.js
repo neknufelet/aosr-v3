@@ -484,7 +484,7 @@ function legend(state, counts, low) {
     box.replaceChildren(...[key("line main", "主位"), key("line around", curves), low?.original ? key("line original", "原本位置") : null].filter(Boolean));
   } else {
     const look = viewing(state);
-    note.textContent = `照${look.label}門檻`;
+    note.textContent = [`照${look.label}門檻`, window.placementFlutterText?.(state.detail?.reflections)].filter(Boolean).join("，");
     box.replaceChildren(key("stem", "一次反射"), key("stem faint", "二次以上"), key("limit", "門檻"), key("stem over", "超過門檻"));
   }
 }
