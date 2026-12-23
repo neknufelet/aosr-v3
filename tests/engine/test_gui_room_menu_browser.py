@@ -251,7 +251,7 @@ def test_a_recalculated_room_is_never_called_not_calculated(browser: Browser, tm
         for request in held:
             request.continue_()
         page.unroute("**/api/gradient/runs/*/detail")
-        expect(said).to_contain_text("重算好，還差 1 步")
+        expect(said).to_contain_text("完整數據算好了，還差 1 步")
         assert page.request.post(f"{base}/api/gradient/runs/{job_id}/adopt", data={}).ok
         # 那一跑的方案自己也是一列：還在算就寫「正在算」，算完自己換成「算過」，不必收起來再打開。
         rows = page.locator(_spread(page, f"{base}/search-start?scheme={OTHER}")).locator(".room-other")

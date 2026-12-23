@@ -87,7 +87,7 @@ def _why(error: Exception) -> str:
     if isinstance(error, subprocess.TimeoutExpired):
         return "開服務沒有回應"
     if isinstance(error, ValidationError):
-        return "重算匯出的方案讀不進來"
+        return "完整數據匯出的方案讀不進來"
     return str(error).strip().splitlines()[0] if str(error).strip() else type(error).__name__
 
 

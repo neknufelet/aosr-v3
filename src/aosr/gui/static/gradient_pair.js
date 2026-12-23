@@ -75,7 +75,7 @@ function pairCard(job, better) {
     el("p", {class: "actions"},
       button("stop", "停止", actions.stop, () => pairAction(job.job_id, "stop"), "danger"),
       button("resume", "接著跑", actions.resume, () => pairAction(job.job_id, "resume"), null),
-      button("endpoint", "完整重算", actions.endpoint, () => pairAction(job.job_id, "endpoint"), null),
+      button("endpoint", "計算完整數據", actions.endpoint, () => pairAction(job.job_id, "endpoint"), null),
       button("open", "看細節", true, () => openDetail(job.job_id), "quiet")));
 }
 
@@ -149,7 +149,7 @@ async function pairAction(jobId, action) {
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
   const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message", here);
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
-  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "完整重算開始了。"}[action]
+  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來

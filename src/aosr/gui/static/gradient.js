@@ -102,11 +102,10 @@ function referenceNote(tag, id, reference) {
 
 // 伺服器與命令列的用詞換成畫面上的用詞；「看出錯紀錄」裡的原文不經過這一支。
 const WORDS_OF_PAGE = [["第三階段搜尋", "最佳化材料"], ["梯度搜尋", "最佳化材料"], ["開始挑材料", "開始最佳化材料"], ["挑材料", "最佳化材料"], ["程式挑", "最佳化材料"],
-  ["終點計算中（完整模型重算）", "完整重算中"], ["終點計算中", "完整重算中"], ["終點的服務", "完整重算的服務"], ["可以跑終點", "可以完整重算"],
-  ["重跑終點", "再完整重算一次"], ["跑終點", "完整重算"], ["做完了：終點算好、方案已匯出", "完整重算好了"], ["終點", "完整重算"], ["要先建替身", "要先準備資料"], ["替身", "先準備的資料"],
+  ["要先建替身", "要先準備資料"], ["替身", "先準備的資料"],
   ["接續", "接著跑"], ["這一跑", "這一次"], ["那一跑", "那一次"], ["開一跑", "開一次"], ["搜尋中", "最佳化中"], ["搜尋做完", "最佳化好"], ["搜尋失敗", "沒算成"],
   ["搜尋本體", "程式"], ["一般計算", "整理結果"]];
-function plainWords(text) { return WORDS_OF_PAGE.reduce((said, [inside, shown]) => said.replaceAll(inside, shown), String(text ?? "")); }
+function plainWords(text) { return WORDS_OF_PAGE.reduce((said, [inside, shown]) => said.replaceAll(inside, shown), window.finishSteps.stepWords(text)); }
 
 function say(id, text, bad = false) {
   const node = byId(id);
@@ -1503,7 +1502,7 @@ function showJob(job, detail, detailError) {
       " ", el("a", {href: adopted.result_url, id: "result-link", text: "看結果（每一塊貼了什麼、改善多少）"}));
   }
   byId("job-steps").replaceChildren(...job.steps.map((step, index) => el("div", {},
-    el("h4", {text: `第 ${index + 1} 步：${{start: "開始", resume: "接著跑", endpoint: "完整重算"}[step.kind]}（${when(step.launched_at)}）` +
+    el("h4", {text: `第 ${index + 1} 步：${{start: "開始", resume: "接著跑", endpoint: "計算完整數據"}[step.kind]}（${when(step.launched_at)}）` +
       (step.exit_code === null || step.exit_code === undefined ? "" : `，離開碼 ${step.exit_code}`)}),
     el("pre", {text: step.log_tail.join("\n")}))));
   paintPage();
@@ -1541,7 +1540,7 @@ async function sendJob(id, path, waiting, done) {
 
 function jobAction(action, id = selectedJob) {
   return sendJob(id, `/api/gradient/jobs/${id}/${action}`, "送出中…",
-    {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "完整重算開始了。"}[action]);
+    {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
 }
 
 function adopt(id = selectedJob) {

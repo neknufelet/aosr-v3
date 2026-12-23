@@ -199,12 +199,12 @@ def _legend(page: Page, keys: str) -> list[str]:
 # 每一間停在哪 → 頁底那一句、三步、右下角那一顆、句子紅不紅。
 FOOTS: dict[str, tuple[str, list[str], str, bool]] = {
     NEW: ("14 區還沒最佳化過", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),
-    WAIT: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
+    WAIT: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：計算完整數據", False),
     STOPPED: ("最佳化到一半停了", ["停在半路", "還沒", "還沒"], "接著跑", False),
     FAILED: ("沒算成", ["停在半路", "還沒", "還沒"], "接著跑", True),
-    NEXT04: ("重算好，還差 1 步", ["好了", "好了", "等你按"], "下一步：放進 04 結果", False),
+    NEXT04: ("完整數據算好了，還差 1 步", ["好了", "好了", "等你按"], "下一步：放進 04 結果", False),
     IN04: ("12 區要最佳化材料", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),  # 上一次已經做完：進來就是新的一次
-    EDITED: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：完整重算", False),
+    EDITED: ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：計算完整數據", False),
 }
 
 
@@ -328,7 +328,7 @@ def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_s
     page.locator("#plan-runs").click()
     page.locator("#job-list tr").click()
     expect(cards).to_have_count(2)
-    expect(page.locator("#plan-foot .finish-go")).to_have_text("下一步：完整重算")
+    expect(page.locator("#plan-foot .finish-go")).to_have_text("下一步：計算完整數據")
     expect(page.locator("#plan-foot .finish-go")).to_be_enabled()
     _quiet(site)
 
@@ -378,7 +378,7 @@ def test_records_start_with_this_room_and_group_by_what_is_left_to_do(site: Site
     red = cast(list[str], page.evaluate(_RED_GROUPS, RED))
     assert red and set(red) == {"沒算成"}, red
     # 點哪一筆，右欄與頁底就換成那一筆；沒算成的看得到出錯紀錄。
-    for name, button in ((STOPPED, "接著跑"), (NEXT04, "下一步：放進 04 結果"), (WAIT, "下一步：完整重算"), (FAILED, "接著跑")):
+    for name, button in ((STOPPED, "接著跑"), (NEXT04, "下一步：放進 04 結果"), (WAIT, "下一步：計算完整數據"), (FAILED, "接著跑")):
         page.locator(f'#job-list tr[data-job="{site.jobs[name]}"]').click()
         expect(page.locator("#job-facts")).to_contain_text(name)
         expect(page.locator("#plan-foot .finish-go")).to_have_text(button)
@@ -407,7 +407,7 @@ def test_going_on_by_itself_is_on_by_default_and_the_page_says_doing(site: Site)
     switch, head, small = page.locator("#carry-on"), page.locator("#plan-foot .finish-say b"), page.locator("#plan-foot small")
     page.locator("#run-options > summary").click()
     assert switch.is_visible() and switch.is_checked()
-    assert switch.evaluate("node => node.closest('label').textContent.trim()") == "做完自動接著完整重算、放進 04 結果"
+    assert switch.evaluate("node => node.closest('label').textContent.trim()") == "做完自動接著計算完整數據、放進 04 結果"
     sent, view = _start_on_card_1(site, page)
     unit, argv = site.launcher.launched[-1][:2]
     assert sent["carry_on"] is True and "--then" in argv
@@ -417,7 +417,7 @@ def test_going_on_by_itself_is_on_by_default_and_the_page_says_doing(site: Site)
     site.scored(view, 3.0)
     site.launcher.active.add(unit)  # 這一步做完、服務還在：正在開下一步
     page = _go(site, CARRY)
-    expect(head).to_have_text("正在完整重算")
+    expect(head).to_have_text("正在計算完整數據")
     assert page.locator("#plan-foot .finish-steps > div > span").all_inner_texts() == ["好了", "正在做", "還沒"]
     expect(page.locator("#plan-foot .finish-go")).to_have_text("下一步：放進 04 結果")
     expect(page.locator("#plan-foot .finish-go")).to_be_disabled()

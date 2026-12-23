@@ -298,11 +298,11 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     expect(page.locator("#busy-line")).to_be_hidden()
     pick_record(page, job_id)
     page.locator("#job-endpoint").click()
-    expect(page.locator("#job-state")).to_contain_text("完整重算中")
+    expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
     # 終點在算時（#1119，109 示範看到開始鈕還亮著）：開始鈕停用、忙碌行點名是這一跑的終點。
     _tick(page)
     expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
-    expect(page.locator("#busy-line")).to_contain_text("正在跑・完整重算中")
+    expect(page.locator("#busy-line")).to_contain_text("正在跑・計算完整數據中")
     _shot(page, "1119-endpoint-running-start-disabled")
     _finish(data_dir, launcher, _view(jobs, job_id), 0)
     exported = cast(Record, json.loads(_axis_scheme().model_dump_json())) | {"scheme_id": f"{NAME}-gradient-0123abcd"}
@@ -310,7 +310,7 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     sha = hashlib.sha256((folder / folder_files.EXPORTED_SCHEME_FILE).read_bytes()).hexdigest()
     (folder / folder_files.ENDPOINT_FILE).write_text(json.dumps({"exported_scheme_sha256": sha}), encoding="utf-8")
     _tick(page)
-    expect(page.locator("#job-state")).to_contain_text("完整重算好了")
+    expect(page.locator("#job-state")).to_contain_text("完整數據算好了")
     expect(page.locator("#job-endpoint-note")).to_contain_text("改善多少以結果頁算的為準")
     page.locator("#job-adopt").click()
     link = page.locator("#result-link")

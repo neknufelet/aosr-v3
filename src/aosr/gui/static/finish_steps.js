@@ -6,20 +6,26 @@
    - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
    能不能接著跑、接哪一步一律照後端回的 actions，這裡不自己推；讀不到就寫讀不到，不猜。 */
 (() => {
-const NAMES = ["1 最佳化材料", "2 完整重算", "3 放進 04 結果"];
+const NAMES = ["1 最佳化材料", "2 計算完整數據", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
-const RECALC = "下一步：完整重算", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。", ON_ITS_OWN = "關掉網頁也會自己做完。";
+const RECALC = "下一步：計算完整數據", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。", ON_ITS_OWN = "關掉網頁也會自己做完。";
 const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
 const steps = (...states) => states.map((state, index) => ({name: NAMES[index], state, word: WORDS[state]}));
 const button = (act, text, disabled = false, href = "") => ({act, text, disabled, href});
 
 // ---- 判定 ----
+// 第 2 步伺服器與命令列叫「終點」，畫面上叫「計算完整數據」；整句的排前面，換完才通順。最佳化材料頁也用這一份。
+const STEP_WORDS = [["做完了：終點算好、方案已匯出", "完整數據算好了"], ["終點計算中（完整模型重算）", "計算完整數據中"], ["終點計算中", "計算完整數據中"],
+  ["完整模型重算", "完整模型"], ["終點停止中", "正在停止計算完整數據"], ["終點已停止", "完整數據算到一半停了"], ["終點的服務", "計算完整數據的服務"],
+  ["梯度搜尋終點失敗", "完整數據沒算成"], ["終點失敗", "完整數據沒算成"], ["終點被中斷", "完整數據算到一半停了"], ["終點做完", "完整數據算好"], ["可以重跑終點", "可以再算一次"], ["再重試終點", "再算一次"], ["重跑終點", "再算一次完整數據"],
+  ["跑終點", "計算完整數據"], ["終點", "完整數據"]];
+function stepWords(text) { return STEP_WORDS.reduce((said, [inside, shown]) => said.replaceAll(inside, shown), String(text ?? "")); }
 // 命令列與伺服器的原因換成看得懂的話：拿掉「…失敗：<例外名>：」那一段開頭，內部用詞換成畫面上的用詞。
 function plain(text) {
   const said = String(text || "").split("\n").filter(line => line.trim()).at(-1) || "";
   const cut = said.replace(/^.*?失敗：(?:[A-Za-z_][\w.]*：)?/u, "") || said;
   if (/\.json/.test(cut)) return "上次留下的檔案核對不過，不能接著用。";
-  return cut.replaceAll("替身", "先準備的資料").replaceAll("終點", "完整重算").trim();
+  return stepWords(cut.replaceAll("替身", "先準備的資料")).trim();
 }
 function reason(job) {
   const last = job.steps?.at(-1);
@@ -44,7 +50,7 @@ function spent(job) {
 function carried(job, id, detail, known) {
   const now = job.carry?.state, going = (head, list, text, note = ON_ITS_OWN) =>
     shape("running", head, note, list, button("none", text, true), {...id, running: true, stop: Boolean(job.actions?.stop)});
-  if (job.state === "searched" && now === "going") return going("正在完整重算", steps("done", "run", "todo"), PUT);
+  if (job.state === "searched" && now === "going") return going("正在計算完整數據", steps("done", "run", "todo"), PUT);
   if (job.state === "searched" && now === "waiting") return going("最佳化好了，等另一張卡做完", steps("done", "todo", "todo"), RECALC);
   // 放好了、手上的細節還是之前問的：等它跟上。細節還沒讀到的不算，照樣寫讀取中。
   if (job.state === "done" && !detail?.adopted && (now === "going" || (now === "adopted" && known))) return going("正在放進 04 結果", steps("done", "done", "run"), "看結果");
@@ -78,16 +84,16 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
       return shape("running", "正在最佳化材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
         button("none", RECALC, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "stopping"});
     case "searched":
-      return shape("wait", job.carry?.state === "passed" ? "最佳化好了，先留著" : "最佳化好了，還差 2 步", note(job.carry?.state === "passed" ? "自動接著做的是另一份，這一份要按才會接。" : "下一步把最佳化好的材料再算準一遍。"),
+      return shape("wait", job.carry?.state === "passed" ? "最佳化好了，先留著" : "最佳化好了，還差 2 步", note(job.carry?.state === "passed" ? "自動接著做的是另一份，這一份要按才會接。" : "下一步用最佳化好的材料，把完整的數據算出來。"),
         steps("done", "wait", "todo"), button("endpoint", RECALC, busy || !actions.endpoint), {...id, passed: job.carry?.state === "passed"});
     case "endpoint_running": case "endpoint_stopping":
-      return shape("running", "正在完整重算", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
+      return shape("running", "正在計算完整數據", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
         button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
     case "stopped": case "interrupted":
       return shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
         actions.resume ? next("resume") : button("zones", "回去核對分區"), id);
     case "endpoint_stopped": case "endpoint_interrupted":
-      return shape("stop", "重算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
+      return shape("stop", "完整數據算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
         actions.endpoint ? next("endpoint") : button("zones", "回去核對分區"), id);
     case "failed": case "surrogate_refused": return broke(steps("stop", "todo", "todo"), "resume");
     case "endpoint_failed": case "endpoint_blocked": return broke(steps("done", "stop", "todo"), "endpoint");
@@ -98,7 +104,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   if (detailState === "failed") return {...unread(), ...id};
   if (detailState !== "ok" || !detail) return {...reading(), ...id};
   const put = detail.adopted;
-  if (!put) return shape("wait", "重算好，還差 1 步", held || "放進去就能跟以前的結果比。", steps("done", "done", "wait"), button("adopt", PUT), id);
+  if (!put) return shape("wait", "完整數據算好了，還差 1 步", held || "放進去就能跟以前的結果比。", steps("done", "done", "wait"), button("adopt", PUT), id);
   const adopted = {...id, scheme: put.scheme_id, run: put.run_id};
   if (put.run_status === "running") return shape("running", "正在整理結果", "快好了。", steps("done", "done", "run"),
     button("none", "看結果", true), {...adopted, running: true});
@@ -421,7 +427,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, view, jobs, brief, sayBrief, lookInto, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);

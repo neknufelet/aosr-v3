@@ -579,8 +579,8 @@ def _on(state: str, now: str, text: str | None = None) -> Record:
 CARRIED: list[Case] = [
     ("還在最佳化", _on("searching", "ahead"), "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
     ("等另一張卡", _on("searched", "waiting"), "最佳化好了，等另一張卡做完", [DONE, TODO, TODO], ("none", RECALC, True), False),
-    ("正在開完整重算", _on("searched", "going"), "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True), False),
-    ("正在重算", _on("endpoint_running", "ahead"), "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True), False),
+    ("正在開完整重算", _on("searched", "going"), "正在計算完整數據", [DONE, RUN, TODO], ("none", PUT, True), False),
+    ("正在重算", _on("endpoint_running", "ahead"), "正在計算完整數據", [DONE, RUN, TODO], ("none", PUT, True), False),
     ("正在放進 04", _on("done", "going"), "正在放進 04 結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("放好了、細節還沒跟上", _on("done", "adopted") | {"detail": {"adopted": None}, "detailState": "ok"},
      "正在放進 04 結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
@@ -589,7 +589,7 @@ CARRIED: list[Case] = [
     ("接的是另一份", _on("searched", "passed"), "最佳化好了，先留著", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     ("重算沒接下去", _on("searched", "held", "考卷說的"), "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     ("沒放進 04", _on("done", "held", "考卷說的") | {"detail": {"adopted": None}, "detailState": "ok"},
-     "重算好，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
+     "完整數據算好了，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
 ]
 
 
@@ -612,7 +612,7 @@ def test_04_and_the_room_menu_follow_the_one_that_goes_on(page: Logic) -> None:
     jobs = [_job("endpoint_running", carry={"state": "ahead", "text": None, "follow": JOB}),
             _job("searched", job_id=other, created_at=11.0, carry={"state": "passed", "text": None, "follow": JOB})]
     seen = cast(Record, page.evaluate("jobs => { window.finishSteps.listed({jobs, busy: null}, 1); return window.finishSteps.view('demo'); }", jobs))
-    assert seen["job"] == JOB and seen["head"] == "正在完整重算" and seen["running"] is True
+    assert seen["job"] == JOB and seen["head"] == "正在計算完整數據" and seen["running"] is True
 
 
 def test_a_pair_going_on_by_itself_is_not_listed_as_waiting_for_you() -> None:

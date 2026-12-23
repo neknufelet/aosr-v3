@@ -53,7 +53,7 @@ def test_the_next_step_is_pressed_here_and_sent_once(browser: Browser, tmp_path:
         _on_04(page, base)
         expect(page.locator(HEAD)).to_have_text("最佳化好了，還差 2 步")
         expect(page.locator("#results-pending")).to_contain_text("最佳化材料，等你收尾")
-        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        expect(page.locator(GO)).to_have_text("下一步：計算完整數據")
         sent, held = _posts(page, "/endpoint"), hold(page, "**/api/gradient/jobs/*/endpoint")
         page.locator(GO).click()
         wait_held(page, held)
@@ -61,7 +61,7 @@ def test_the_next_step_is_pressed_here_and_sent_once(browser: Browser, tmp_path:
         page.locator(GO).evaluate("node => { node.click(); node.click(); }")
         assert len(sent) == 1
         held[0].continue_()
-        expect(page.locator(HEAD)).to_have_text("正在完整重算")
+        expect(page.locator(HEAD)).to_have_text("正在計算完整數據")
         expect(page.locator(GO)).to_be_disabled()
         assert len(sent) == 1 and len(launcher.launched) == before + 1
         assert jobs.get(job_id)["state"] == "endpoint_running"
@@ -81,7 +81,7 @@ def test_pressing_put_in_again_does_not_make_a_second_scheme(browser: Browser, t
     with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         _on_04(page, base)
-        expect(page.locator(HEAD)).to_have_text("重算好，還差 1 步")
+        expect(page.locator(HEAD)).to_have_text("完整數據算好了，還差 1 步")
         monkeypatch.setattr(JobManager, "start", broken)
         page.locator(GO).click()
         expect(page.locator("#results-foot small.trouble")).to_contain_text("可以再按一次")
@@ -91,7 +91,7 @@ def test_pressing_put_in_again_does_not_make_a_second_scheme(browser: Browser, t
         expect(page.locator(GO)).to_have_text("下一步：放進 04 結果")
         monkeypatch.setattr(JobManager, "start", real)
         page.locator(GO).click()
-        expect(page.locator(HEAD)).not_to_have_text("重算好，還差 1 步")
+        expect(page.locator(HEAD)).not_to_have_text("完整數據算好了，還差 1 步")
         expect(page.locator("#results-foot small.trouble")).to_have_count(0)
         assert (data_dir / "gradient" / job_id / "adopted.json").is_file()
         assert {path.stem for path in (data_dir / "schemes").glob("*.json") if "-search-" in path.stem} == {f"{ROOM}-search-{job_id[:8]}"}
@@ -195,7 +195,7 @@ def test_while_finishing_compare_is_a_small_link(browser: Browser, tmp_path: Pat
             page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
         expect(page.locator("#compare-go")).to_be_visible()
         expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}")
-        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        expect(page.locator(GO)).to_have_text("下一步：計算完整數據")
         tops = page.evaluate("""() => ['#results-pending', '#results-table', '.results-under', '#results-foot'].map(
             name => document.querySelector(name).getBoundingClientRect().top)""")
         assert tops == sorted(tops)
@@ -216,7 +216,7 @@ def test_the_page_keeps_its_measurements(browser: Browser, tmp_path: Path, width
         page.set_viewport_size({"width": width, "height": height})
         answer_results(page, base, lambda: [row("a"), row("c", when="2026-12-19 08:00")])
         _on_04(page, base)
-        expect(page.locator(GO)).to_have_text("下一步：完整重算")
+        expect(page.locator(GO)).to_have_text("下一步：計算完整數據")
         page.locator("#scheme-menu-button").click()
         seen = json.loads(page.evaluate("""() => {
             const box = name => document.querySelector(name).getBoundingClientRect();
