@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
@@ -264,6 +264,74 @@ def test_coming_from_03_nothing_jumps_and_it_opens_on_the_flat_drawing(site: Sit
     page.wait_for_function(_BOOTED)
     expect(page.locator("#zone-3d")).to_be_visible()
     expect(page.locator("#zone-3d-perspective")).to_have_attribute("aria-pressed", "true")
+    _quiet(site)
+
+
+SLANT = "B 右前斜牆"
+# 03 這一刻的看法：標題、單面圖在不在、按著的是哪一種、記的那一筆還在不在。一次讀完，不等、不重試。
+_SEEN_03 = """() => ({title: document.getElementById('zone-head-title').textContent, face: document.getElementById('zone-face-map') !== null,
+    view: document.querySelector('#zone-head .zf-seg [aria-pressed=true]').textContent, kept: sessionStorage.getItem('aosr.zoneLeftFace')})"""
+ONE_FACE = {"title": SLANT, "face": True, "view": "單面", "kept": None}
+WHOLE_FLAT = {"title": "全部", "face": False, "view": "展開圖", "kept": None}
+
+
+def _enter_03(page: Page) -> None:
+    """03 開好、面名也回來了：斜牆的面跟著限制判決才有，要不要回到那一面到這時才定案。"""
+    page.wait_for_function(_BOOTED)
+    expect(page.locator("#zone-page")).to_be_visible()
+    page.wait_for_function("() => zoneFacesReady()")
+
+
+def _reopened(page: Page, name: str, left: tuple[str, str] | None = None) -> None:
+    """在同一頁重開一份方案，走的是整頁載入也走的那一支（openScheme），省掉一趟換頁。left：先放好離開時記的那一筆（哪一間、哪一面）。"""
+    if left:
+        page.evaluate("([scheme, wall]) => sessionStorage.setItem('aosr.zoneLeftFace', JSON.stringify({scheme, wall}))", list(left))
+    assert page.evaluate("name => openScheme(name)", name) is True
+
+
+def test_going_back_to_03_returns_to_the_same_face_once(site: Site) -> None:
+    """#2116：03 單面看切角斜牆，前往最佳化材料再回來，還是那一面。真的換頁只走這一趟（要考的就是跨頁記得住），
+    其餘在回來的那一頁重開方案核：用過就丟、從整間房離開不留舊的、換了房間、那一面不在了、等面名時自己換了看法，都是預設的看法、不報錯。"""
+    page, held, holding = site.page, list[Route](), [False]
+    page.goto(f"{site.base}/?step=03&scheme={NEW}")
+    _enter_03(page)
+    page.locator("#zone-tab-flat").click()
+    page.locator("#zone-tab-front_right").click()
+    expect(page.locator("#zone-head-title")).to_have_text(SLANT)
+    page.locator("#zone-page-search").click()
+    page.wait_for_url("**/gradient?**")
+    page.wait_for_function(_READY)
+    page.locator("#back-to-input").click()
+    page.wait_for_url("**/?scheme=**")
+    _enter_03(page)
+    assert page.evaluate(_SEEN_03) == ONE_FACE
+
+    page.locator("#zone-tab-all").click()  # 用過就丟：再開同一間是整間房（「全部」換成 3D，記在這台瀏覽器）
+    _reopened(page, NEW)
+    _enter_03(page)
+    assert page.evaluate(_SEEN_03) == WHOLE_FLAT | {"view": "3D"}
+    page.locator("#zone-tab-flat").click()
+    page.evaluate("name => { sessionStorage.setItem('aosr.zoneLeftFace', JSON.stringify({scheme: name, wall: 'x0'})); zoneLeaveFace(name); }", NEW)
+    assert page.evaluate(_SEEN_03) == WHOLE_FLAT  # 看展開圖時離開：上一趟留下的也清掉
+
+    for left in ((NEW, "x0"), (STOPPED, "front_right")):  # 換了房間（兩間都有前牆，不是靠找不到那一面）；同一間、斜角被拿掉了
+        _reopened(page, STOPPED, left)
+        _enter_03(page)
+        expect(page.locator("#save-id")).to_have_value(STOPPED)
+        assert (page.locator("#zone-tab-x0").count(), page.locator("#zone-tab-front_right").count()) == (1, 0)
+        assert page.evaluate(_SEEN_03) == WHOLE_FLAT, left
+
+    page.route("**/api/zone-limits", lambda route: held.append(route) if holding[0] else route.continue_())
+    holding[0] = True
+    with page.expect_request("**/api/zone-limits"):
+        _reopened(page, NEW, (NEW, "front_right"))
+    assert page.evaluate("zoneFacesReady()") is False and page.evaluate(_SEEN_03) == WHOLE_FLAT
+    page.locator("#zone-tab-flat").click()  # 面名還在路上時自己按了展開圖：面名回來也不把人拉去那一面
+    holding[0] = False
+    for route in held:
+        route.continue_()
+    _enter_03(page)
+    assert page.locator("#zone-tab-front_right").count() == 1 and page.evaluate(_SEEN_03) == WHOLE_FLAT
     _quiet(site)
 
 

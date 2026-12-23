@@ -31,7 +31,7 @@ from tests.engine._input_step import in_step, show_setup_tab
 from tests.engine._zone_03_polish_room import library_entries
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._zone_view import flat_context
-from tests.engine.test_gui_browser import _serve
+from tests.engine.test_gui_browser import NEVER_MATCHES, _serve
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_corner_zoning_2026_browser import _chamfer, _drag, _face, _input_settled
 from tests.engine.test_gui_corner_zoning_2026_r1 import four_corners
@@ -99,6 +99,9 @@ def _page(tmp_path: Path, browser: Browser, doc: Doc, design: Doc | None = None,
 
             page.on("response", answered)
             page.on("request", asked)
+            # 攔截從頭開到尾（同 test_gui_browser._open）：連改失敗那一題的 times=1 用完就是最後一條 route，沒有這一條墊著，
+            # 頁面收到 500 那一刻剛發出的兩個檢查可能永遠卡住（#2128 雲端逾時 30 秒）。
+            page.route(NEVER_MATCHES, lambda route: route.continue_())
             page.goto(base)
             page.wait_for_function("document.body.dataset.inputReady === 'true'")
             _open_scheme(page, name)
