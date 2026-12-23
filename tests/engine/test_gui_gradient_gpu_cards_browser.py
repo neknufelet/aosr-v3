@@ -1,5 +1,6 @@
-"""#2080 真瀏覽器考第三階段搜尋頁的「用哪張卡」：兩張卡、0 號卡上已有一跑時，選 1 號卡（或按忙碌那一行的
-「改用 1 號卡」）就能開，開出去的命令列帶 ``--gpu-index 1``；選 0 號卡照舊被擋。一張卡時那一格不出現、請求不多一格。
+"""#2080 真瀏覽器考第三階段搜尋頁的「用哪張卡」：兩張卡、0 號卡上已有一跑時，選卡 2（或按忙碌那一行的「改用卡 2」）
+就能開，開出去的命令列帶 ``--gpu-index 1``；選卡 1 照舊被擋。畫面從 1 數、命令列從 0 數（#2081）。
+一張卡時那一格不出現、請求不多一格。預設的「自動」在 ``test_gui_gradient_two_starts_browser``。
 
 開服務那一層與卡數都是假的（``FakeLauncher``、``gpu_cards``），不碰顯卡。截圖存 ``AOSR_SHOTS``（有給才存）。
 """
@@ -9,7 +10,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -26,9 +27,9 @@ from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
 
 
 @contextmanager
-def _serve(data_dir: Path, launcher: FakeLauncher, cards: int) -> Iterator[str]:
+def _serve(data_dir: Path, launcher: FakeLauncher, cards: int | Callable[[], int | None]) -> Iterator[str]:
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher,
-                                 runner=(sys.executable, "-c", "pass"), gpu_cards=lambda: cards))
+                                 runner=(sys.executable, "-c", "pass"), gpu_cards=cards if callable(cards) else lambda: cards))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -59,15 +60,13 @@ def test_second_card_starts_while_the_first_is_busy(browser: Browser, tmp_path: 
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}") as watched:
         page = watched.page
         expect(page.locator("#form-block")).to_be_visible()
-        # 沒選卡：照舊整台一次一跑；忙碌那一行多一顆「改用 1 號卡」（選卡那一格收在進階裡）。
-        expect(page.locator("#busy-line")).to_be_visible()
-        expect(page.locator("#start")).to_be_hidden()
-        expect(page.locator("#busy-free-card")).to_have_text("改用 1 號卡")
         page.locator("#run-options summary").click()
         expect(page.locator("#gpu-index-field")).to_be_visible()
-        expect(page.locator("#gpu-index option")).to_have_text(["不指定", "0 號卡（在用）", "1 號卡"])
+        expect(page.locator("#gpu-index option")).to_have_text(["自動", "卡 1（在用）", "卡 2"])
         page.select_option("#gpu-index", "0")
         expect(page.locator("#start")).to_be_hidden()
+        expect(page.locator("#busy-line")).to_be_visible()
+        expect(page.locator("#busy-free-card")).to_have_text("改用卡 2")
         _shot(page, "gpu-card-zero-busy")
         page.locator("#run-options summary").click()
         page.locator("#busy-free-card").click()

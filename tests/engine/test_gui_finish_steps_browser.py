@@ -126,6 +126,7 @@ TABLE: list[Case] = [
      "沒算成", [STOP, TODO, TODO], ("zones", "回去核對分區", False), True),
     ("一般計算沒算完", {"job": _job("done"), "detail": _adopted("failed", "結果檔寫不出來"), "detailState": "ok"},
      "沒算成", [DONE, DONE, STOP], ("zones", "回去核對分區", False), True),
+    ("這一跑一時查不到", {"job": _job("unknown")}, "還沒取得進度", None, ("reread", "重新讀取", False), False),
     ("清單讀不到", {"listing": "failed"}, "還沒取得進度", None, ("reread", "重新讀取", False), False),
     ("進度細節讀不到", {"job": _job("done"), "detailState": "failed"}, "還沒取得進度", None,
      ("reread", "重新讀取", False), False),
@@ -202,7 +203,8 @@ def test_the_short_words_beside_other_rooms(page: Logic) -> None:
     said = {"checking": "正在最佳化材料", "searching": "正在最佳化材料", "stopping": "正在最佳化材料", "searched": "等你收尾",
             "endpoint_running": "正在最佳化材料", "endpoint_stopping": "正在最佳化材料", "done": "讀取中…",
             "stopped": "停在半路", "interrupted": "停在半路", "endpoint_stopped": "停在半路", "endpoint_interrupted": "停在半路",
-            "failed": "沒算成", "surrogate_refused": "沒算成", "endpoint_failed": "沒算成", "endpoint_blocked": "沒算成"}
+            "failed": "沒算成", "surrogate_refused": "沒算成", "endpoint_failed": "沒算成", "endpoint_blocked": "沒算成",
+            "unknown": "還沒取得進度"}
     assert set(said) == set(STATE_TEXTS)
     ask = """([data, known]) => { window.finishSteps.listed(data, window.finishSteps.ticket());
         const {text, bad} = window.finishSteps.brief('demo', known); return [text, bad]; }"""

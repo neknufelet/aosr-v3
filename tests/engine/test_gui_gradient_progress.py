@@ -5,8 +5,8 @@ import json
 import os
 from pathlib import Path
 
-from aosr.gradient.folder_files import LEDGER_FILE, STATUS_FILE, TEMPLATES_FILE
-from aosr.gui.gradient_progress import live_progress
+from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, TEMPLATES_FILE
+from aosr.gui.gradient_progress import live_progress, search_score
 
 STARTED = {"state": "running", "started_at": "1970-01-01T00:16:40+00:00", "updated_at": "1970-01-01T00:16:40+00:00",
            "evaluations": 0, "rounds_done": 0, "last_value": None, "stop_reason": None, "template_evaluations": 0,
@@ -87,3 +87,22 @@ def test_update_time_is_the_later_of_status_and_ledger(tmp_path: Path) -> None:
     folder = _folder(tmp_path)
     resumed = {**STARTED, "updated_at": "2026-11-29T07:00:00+00:00"}
     assert live_progress(folder, resumed)["updated_at"] == resumed["updated_at"]
+
+
+def test_the_score_to_compare_is_the_one_after_swapping_materials(tmp_path: Path) -> None:
+    """抓並排比高低時拿到換材料之前的分數（#2081）：依序是狀態檔、庚二帳本、換樣板最後一筆決定、結果檔。"""
+    status = {**STARTED, "state": "finished", "last_value": 5.5}
+    assert search_score(tmp_path, None) is None
+    assert search_score(tmp_path, status) == 5.5
+    folder = _folder(tmp_path)
+    assert search_score(folder, status) == 4.967
+    decided = {"phase": "round_decision", "value": 4.2, "decision": {"total_evaluations": 36}}
+    trying = {"phase": "quick_score", "value": 3.9, "decision": None}  # 還在試的候選不算數
+    _write(folder / TEMPLATES_FILE, [trying], mtime=3_000.0)
+    assert search_score(folder, status) == 4.967
+    _write(folder / TEMPLATES_FILE, [decided, trying], mtime=3_000.0)
+    assert search_score(folder, status) == 4.2
+    (folder / RESULT_FILE).write_text(json.dumps({"value": 4.1}), encoding="utf-8")
+    assert search_score(folder, status) == 4.1
+    (folder / RESULT_FILE).write_text("{寫到一半", encoding="utf-8")
+    assert search_score(folder, status) == 4.2

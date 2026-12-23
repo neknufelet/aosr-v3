@@ -35,6 +35,7 @@ class CardRefused(ActionRefused):
 # 指定了卡的搜尋步驟，服務名是「工作代號-第幾步-gpu卡號」；建替身（aosr-gradient-surrogate-…）對不上這一條。
 CARD_UNIT: Final = re.compile(rf"{re.escape(UNIT_PREFIX)}[0-9a-f]{{32}}-[0-9]+-gpu([0-9]+)\Z")
 UNKNOWN_CARDS_TEXT: Final = "不知道這台有幾張顯卡（網頁沒查），不能指定用第幾張"
+UNCOUNTED_TEXT: Final = "這一刻數不出這台有幾張顯卡，沒辦法自動分卡，這次沒有開跑；等一下再按一次"
 # 畫面上「有哪幾張卡」最多沿用幾秒（清單 5 秒輪詢一次，不必每次都叫 nvidia-smi；問不到也只記這麼久）。
 CARD_VIEW_S: Final = 30.0
 # 現在有哪幾號卡；只回張數（整數 n）就是 0 到 n-1 號；None＝數不出來。
@@ -96,8 +97,8 @@ class CardRules:
         self._numbers, self._running, self._whole = numbers, running, whole
         self._seen: tuple[float, tuple[int, ...] | None] | None = None  # 上次什麼時候問的、答案
 
-    def _ask(self) -> tuple[int, ...] | None:
-        """現在就問一次（不沿用），順手留給畫面用。"""
+    def now(self) -> tuple[int, ...] | None:
+        """現在就問一次有哪幾號卡（不沿用），順手留給畫面用。"""
         found = None if self._numbers is None else self._numbers()
         cards = tuple(range(found)) if isinstance(found, int) else found
         self._seen = (time.monotonic(), cards)
@@ -107,18 +108,22 @@ class CardRules:
         """畫面用的那一份：:data:`CARD_VIEW_S` 秒內問過就沿用（問不到也一樣，到期就再問），否則現問。
         nvidia-smi 卡住時最久等十秒，所以在工作鎖外先叫這一支，:meth:`view` 才在鎖裡用。"""
         seen = self._seen
-        return seen[1] if seen is not None and time.monotonic() - seen[0] < CARD_VIEW_S else self._ask()
+        return seen[1] if seen is not None and time.monotonic() - seen[0] < CARD_VIEW_S else self.now()
 
     def conflicting(self, card: int | None) -> str | None:
         """要在第 ``card`` 號卡上開搜尋步驟時擋住它的那一件；沒指定卡照整台一次一件。"""
         return self._whole() if card is None else blocker(self._running(), card)
+
+    def blocked_on(self, card: int | None) -> int | None:
+        """擋住第 ``card`` 號卡的那一件就在那張卡上時回那張卡；它佔整台（或沒人擋、沒指定卡）回 None。"""
+        return next((used for _who, used in self._running() if used is None or used == card), None) if card is not None else None
 
     def check(self, request: GradientRequest) -> None:
         """動作前核請求指定的卡，一律現問；用不了丟 :class:`CardRefused`。沒指定不數卡。"""
         card = request.gpu_index
         if card is None:
             return
-        problem = refusal(card, self._ask(), known=self._numbers is not None)
+        problem = refusal(card, self.now(), known=self._numbers is not None)
         if problem is not None:
             raise CardRefused(problem)
 

@@ -61,6 +61,9 @@ _WALL_BY_LETTER = """() => { const box = document.querySelector('#zone-mini-plan
     const far = node => { const [x, y] = middle(node); return Math.hypot(x - box.x - box.width / 2, y - box.y - box.height / 2); };
     const walls = [...document.querySelectorAll('#zone-mini-plan .zf-wall')].sort((a, b) => far(a) - far(b));
     return walls[0].classList.contains('on'); }"""
+# 開頁那道門判定完了（app.js 的 showInputPage／enterEmptyStart 收掉 loading），或寫明這一頁沒有讀完。
+_BOOTED = """() => document.body.dataset.inputStart !== 'loading'
+    || document.getElementById('boot-note').classList.contains('notice')"""
 _TOP_AT = "([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.dataset.face ?? null"
 
 
@@ -104,6 +107,9 @@ def _room(shared: tuple[str, Watched], name: str, *, settled: bool = True) -> It
     page = watched.page
     page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
     page.goto(f"{base}/?step=03&scheme={name}")
+    # goto 只等到 load；載完才開始的開頁那一串（約 30 個請求、伺服器真的算判決與平面圖）閒機器就要兩秒多，擠的機器超過 5 秒（#2105）。
+    # 先等頁面自己說開頁判定完了（_open 開別頁時等 networkidle，這裡有題扣著請求，不能等那個），expect 只量開好之後看不看得到。
+    page.wait_for_function(_BOOTED)
     expect(page.locator("#zone-page")).to_be_visible()
     # 先便宜地核一次新骨架在不在，舊程式在這裡就紅，不等到逾時。
     assert page.evaluate("[typeof window.zoneFrame, typeof window.zoneMiniPlan]") == ["object", "object"]
@@ -268,11 +274,25 @@ def test_legend_counts_filter_one_kind_and_far_walls_stay_as_bright_as_near_ones
         assert page.evaluate(LIT) == everything
 
 
-def _refuse(page: Page, held: list[Route]) -> None:
-    """扣住的全部回 503 放掉，再拆攔截；考卷中途紅了也會走到這裡，不留給下一題。"""
+def _refuse(page: Page, held: list[Route]) -> int:
+    """扣住的全部回 503 放掉，再拆攔截，回放了幾個；考卷中途紅了也會走到這裡，不留給下一題。"""
+    refused = 0
     while held:
         held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
+        refused += 1
     page.unroute("**/api/zone-limits")
+    return refused
+
+
+def _forget_refusals(watched: Watched, refused: int) -> None:
+    """收掉考卷自己造的 503 主控台記錄。記錄跟回覆分頭送到考卷這邊，可能比回覆晚：等到齊了才收，早收一步，晚到的那一條
+    就會算成頁面自己的錯（#2105 第 117 行）。只准有考卷造的那幾條，多一條或不是 503 都紅。"""
+    for _ in range(250):
+        if len(watched.console_errors) >= refused:
+            break
+        watched.page.wait_for_timeout(20)
+    assert len(watched.console_errors) == refused and all("503" in text for text in watched.console_errors), watched.console_errors
+    watched.console_errors.clear()
 
 
 def test_legend_says_so_while_the_answer_is_missing(shared: tuple[str, Watched], request: pytest.FixtureRequest) -> None:
@@ -285,11 +305,11 @@ def test_legend_says_so_while_the_answer_is_missing(shared: tuple[str, Watched],
         assert _legend(page) == [None] * 4
         assert not any(char.isdigit() for char in page.locator("#zone-keys").inner_text() + page.locator("#zone-foot-head").inner_text())
         expect(page.locator("#zone-page-search")).to_be_enabled()
-        _refuse(page, held)
+        refused = _refuse(page, held)
         expect(page.locator("#zone-keys-total")).to_have_text("區數無法確認")
         assert _legend(page) == [None] * 4
         assert not any(char.isdigit() for char in page.locator("#zone-keys").inner_text())
-        shared[1].console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        _forget_refusals(shared[1], refused)
 
 
 # 頁底狀態表（final-spec 第四節「03」）：狀況 → 左邊那句、紅不紅、左格、右格（字、按不按得下去）、橘色在哪一格。
@@ -395,7 +415,7 @@ def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared
             with page.expect_response(detail):
                 held.pop().fulfill(status=503, json={"error": "考卷故意回的"})
         page.unroute(detail)
-        watched.console_errors.clear()  # 503 那一條主控台記錄是考卷自己造的
+        _forget_refusals(watched, 1 if asks else 0)
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")  # 晚到的那一份處理完才量
         look("晚到的明細不算到別間")
         assert page.locator("#zone-page-search").is_disabled()  # 沒有要最佳化的：只有直接算一次可按

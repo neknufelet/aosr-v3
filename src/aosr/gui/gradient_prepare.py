@@ -23,9 +23,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from stat import S_ISREG
-from typing import IO, Final, Literal, NoReturn
+from typing import IO, Final, Literal, NoReturn, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -35,9 +35,10 @@ from aosr.config.material_gradient import Mount
 from aosr.gui import reference_only
 from aosr.gui.gradient_cards import CardRefused
 from aosr.gui.gradient_jobs import (
-    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
+    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, changed_since_preview, input_version, write_text_atomic,
 )
 from aosr.gui.gradient_plan import DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused
+from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun, seen_before_build
 from aosr.gui.surrogate_builds import RUNNING_STATES, SurrogateBuilds, SurrogateRequest
 from aosr.gui.surrogate_slots import SURROGATE_FILE, slot_dir
 
@@ -47,6 +48,7 @@ PREPARE_FILE: Final = "prepare.json"
 PREPARE_LOCK_FILE: Final = "prepare.lock"
 PREPARE_VERSION: Final = "aosr.gui.gradient_prepare.v1"
 STALE_MESSAGE: Final = "準備好了，但方案在準備時改過，看過再按一次"
+MOVED_MESSAGE: Final = "準備好了，但能開的跟按下去時列的不一樣了，沒有開跑；看過現在列的再按一次"
 RESTART_INTERRUPTED_MESSAGE: Final = "上次準備到一半被中斷"
 LAUNCH_BUILD_FAILED_MESSAGE: Final = "準備服務啟動失敗，沒有開跑；請稍後再試或請維護的人檢查服務設定"
 LAUNCH_BUILD_STILL_RUNNING_MESSAGE: Final = "寫入準備紀錄失敗，且停不掉剛啟動的準備服務；建替身還在跑，不會自動接續挑材料"
@@ -98,6 +100,8 @@ class PendingPrepare(BaseModel):
     state: PrepareState = "preparing"
     stop_requested: bool = False
     start_attempted: bool = False
+    auto_cards: bool = Field(default=False, exclude_if=lambda value: not value)  # 建好照空著的卡開一份或兩份（#2081）
+    seen: tuple[SeenRun, ...] | None = Field(default=None, exclude_if=lambda value: value is None)  # 按下去時畫面列的那幾份（#2097）
     job_id: str | None = None
     message: str = ""
     build_state: str | None = None
@@ -124,9 +128,20 @@ class PrepareStartBody(BaseModel):
     frequency_batch: int | None = Field(default=None, ge=1, strict=True)
     max_depths: dict[str, dict[str, float]] = Field(default_factory=dict)
     gpu_index: int | None = Field(default=None, ge=0, strict=True)  # 只用第幾張顯卡（#2080），檢查在 GradientRequest
+    auto_cards: bool = False  # 照空著的卡開一份或兩份起點不同的（#2081）
+    repeat: Repeat = "all"  # 同樣的搜尋已經跑完時：先問、只跑沒跑過的、照樣再跑
+    seen: tuple[SeenRun, ...] | None = None  # 畫面列給人看的那幾份：現在分到的不一樣就再問一次；自動分卡一定要帶
     prepare: bool = False
     max_full_solves: int | None = Field(default=None, ge=1, strict=True)
     stop_residual: float | None = Field(default=None, gt=0.0, lt=1.0)
+
+    @model_validator(mode="after")
+    def _auto_picks_the_card(self) -> Self:
+        if self.auto_cards and (self.gpu_index is not None or self.device != "gpu"):
+            raise ValueError("「自動」分卡只能用顯卡算，也不能同時指定第幾張")
+        if self.auto_cards and not self.seen:
+            raise ValueError("「自動」分卡要帶畫面列的那幾份，伺服器才核對得了")
+        return self
 
     def gradient_request(self) -> GradientRequest:
         return GradientRequest(
@@ -538,19 +553,22 @@ class GradientPrepare:
         before_launch: Callable[[], None],
         after_job_lock: Callable[[], None],
     ) -> None:
+        # 自動分卡開不了多半是列的那幾份變了：不說「準備失敗」，讓畫面重列、人看過再按（#2097）。
+        blocked = "stale" if record.auto_cards else "failed"
         try:
             try:
                 job_view = self.jobs.start(
                     record.scheme_id, record.request, checked=record.input_version,
-                    before_launch=before_launch, after_job_lock=after_job_lock,
+                    before_launch=before_launch, after_job_lock=after_job_lock, auto=record.auto_cards, seen=record.seen,
                 )
             except _AutoStartAborted:
                 return
-            except CardRefused as error:  # 建替身的這段時間卡不見了（#2080）：講卡，不講「方案改過」
+            except (CardRefused, RepeatFound) as error:  # 建替身的這段時間卡不見了（#2080）、分到的不一樣了：不講「方案改過」
                 base = claimed_box[0] if claimed_box else record
                 self._commit_after_launch(record.build_id, base.model_copy(update={
-                    "state": "failed", "build_state": "installed",
-                    "message": f"準備好了，但沒有自動開跑：{error}", "log_tail": log_tail,
+                    "state": blocked, "build_state": "installed",
+                    "message": MOVED_MESSAGE if isinstance(error, RepeatFound) else f"準備好了，但沒有自動開跑：{error}",
+                    "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
             except ActionRefused:
@@ -567,11 +585,12 @@ class GradientPrepare:
                     "message": "準備好了，但還是缺能用的模型，沒有開跑", "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
-            except JobBusy:
+            except JobBusy as error:
                 base = claimed_box[0] if claimed_box else record
                 self._commit_after_launch(record.build_id, base.model_copy(update={
-                    "state": "failed", "build_state": "installed",
-                    "message": "整台機器同時只跑一件，現在別的計算在算，沒有自動開跑", "log_tail": log_tail,
+                    "state": blocked, "build_state": "installed",
+                    "message": (f"準備好了，但沒有自動開跑：{error.text}" if error.text
+                                else "整台機器同時只跑一件，現在別的計算在算，沒有自動開跑"), "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
             except (PlanRefused, LaunchFailed, subprocess.TimeoutExpired, ValueError, FileNotFoundError):
@@ -668,6 +687,8 @@ class GradientPrepare:
         replace: bool,
         max_full_solves: int | None,
         stop_residual: float | None,
+        auto: bool,
+        seen: tuple[SeenRun, ...] | None,
     ) -> dict[str, object]:
         surrogate_request = SurrogateRequest(
             max_full_solves=max_full_solves,
@@ -690,6 +711,8 @@ class GradientPrepare:
             created_at=time.time(),
             state="preparing",
             build_state=str(build_view["state"]),
+            auto_cards=auto,
+            seen=seen if auto else None,
             max_full_solves=max_full_solves,
             stop_residual=stop_residual,
         )
@@ -712,25 +735,29 @@ class GradientPrepare:
         checked: str | None = None,
         max_full_solves: int | None = None,
         stop_residual: float | None = None,
+        auto: bool = False,
+        repeat: Repeat = "all",
+        seen: tuple[SeenRun, ...] | None = None,
     ) -> dict[str, object]:
-        """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。"""
+        """有能用的替身就直接開挑材料；沒有或需要重建就先建替身並排定伺服器端自動接續。``auto``、``repeat``、``seen`` 見
+        :meth:`GradientJobs.start`；替身重建過就不算跑過同樣的，建好接續時不再問。要重建時，畫面列的就是建好會開的那幾份才先建；
+        沒列、列的不一樣、或按的是提醒裡的選法（不是第一次按），不建也不開，請人重看再按。列的那幾份跟著準備紀錄走，建好開跑前
+        在開跑鎖裡再核一次：不一樣就一份都不開，替身留著，請人看過現在列的再按。"""
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
         self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
         entries_pre = self.jobs._library_entries()
         if checked is not None and checked != input_version(text, design, entries_pre):
-            raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                "已照現在的內容重新預覽，看過再按一次")
-        _plan, _materials, entries = self.jobs.plan(scheme, design, request)
+            raise changed_since_preview(auto)
+        plan, materials, entries = self.jobs.plan(scheme, design, request)
         if checked is not None and checked != input_version(text, design, entries):
-            raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                                "已照現在的內容重新預覽，看過再按一次")
+            raise changed_since_preview(auto)
         reference_only.scheme_stage_three_block(scheme)
         current_version = input_version(text, design, entries)
         slot = slot_dir(self.jobs.data_dir, scheme)
         if not self.slot_refused(slot):
             try:
-                started = self.jobs.start(scheme_id, request, checked=checked)
+                started = self.jobs.start(scheme_id, request, checked=checked, auto=auto, repeat=repeat, seen=seen)
                 with self._lock:
                     if self.path.is_file() or self._committed is not None:
                         with self._file_lock():
@@ -741,9 +768,11 @@ class GradientPrepare:
             except (LaunchFailed, subprocess.TimeoutExpired) as error:
                 _LOG.warning("啟動挑材料服務失敗：%s", error)
                 raise LaunchFailed(LAUNCH_SEARCH_FAILED_MESSAGE) from error
+        if (auto and not seen) or repeat == "new" or (seen is not None and (repeat != "ask" or seen != seen_before_build(self.jobs, plan, materials.settings))):
+            raise ActionRefused("替身要重建，這次沒有開跑；重新看過再按一次")
         return self._start_build(
             scheme_id, request, current_version=current_version, replace=slot.exists(),
-            max_full_solves=max_full_solves, stop_residual=stop_residual,
+            max_full_solves=max_full_solves, stop_residual=stop_residual, auto=auto, seen=seen,
         )
 
     def _mark_stopped(self, record: PendingPrepare, final_view: dict[str, object] | None = None) -> dict[str, object]:
@@ -839,7 +868,9 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
     except NeedsSurrogate as error:
         return _error(str(error), 409, needs="surrogate", slot=str(error.slot))
     except JobBusy as error:
-        return _error(str(error), 409, busy=error.job_id)
+        return _error(str(error), 409, **error.extra())
+    except RepeatFound as error:
+        return _error(str(error), 409, **error.extra())
     except ActionRefused as error:
         return _error(str(error), 409)
     except LaunchFailed as error:
@@ -904,8 +935,10 @@ class GradientPrepareHandlers:
             return await self._respond(lambda: self.prepare.start(
                 name, grad_request, checked=checked,
                 max_full_solves=body.max_full_solves, stop_residual=body.stop_residual,
+                auto=body.auto_cards, repeat=body.repeat, seen=body.seen,
             ))
-        return await self._respond(lambda: self.prepare.jobs.start(name, grad_request, checked))
+        return await self._respond(lambda: self.prepare.jobs.start(
+            name, grad_request, checked, auto=body.auto_cards, repeat=body.repeat, seen=body.seen))
 
 
 def gradient_prepare_routes(prepare: GradientPrepare) -> list[Route]:

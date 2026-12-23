@@ -31,13 +31,17 @@ let previewedRequest = null;
 // 每按一次「讀這份方案的開跑選項」加一：換方案那一刻起，之前的預覽與還在路上的回覆都不算數（#1188 第 1 條）。
 let planSeq = 0;
 let previewSeq = 0;
+let previewing = 0;  // 最新一筆預覽還沒回來時是它的 planSeq：每 5 秒的更新與「替身核不過」先不重問，回來採用後下一輪再比
 let installsDuringPlan = null;
 let surrogateFor = null;
 let previewedFor = null;
 // 伺服器最後一次說的整機忙碌（一跑代號或服務名）。
 let machineBusy = null;
 // 兩張卡以上才有（#2080）：{count, busy: [每張卡要開會被誰擋]}；選了卡就照那張卡的忙碌，沒選照整機。
+// 看過兩張卡之後就一直留著：查服務清單失敗、或一時數不到卡的那幾次不清掉使用者選的卡（#2081）。
 let gpuCards = null;
+// 最後一次預覽時每張卡的忙碌：變了就重新預覽，畫面寫的「哪張卡從哪種材料開始」才跟按下去一樣。
+let previewCards = null;
 let surrogateDefaults = null;
 let busyProblem = null;
 let budgetHeldByBuild = false;
@@ -131,37 +135,81 @@ function busyWho(busy) {
 
 function busyText(body) {
   if (!body.busy) return body.error;
-  const card = chosenCard();
-  const where = card === null ? "整台機器同時只跑一件" : `${card} 號卡同時只跑一件`;
+  if (body.busy_text) return body.busy_text;
+  // 擋住的那一件在哪張卡由伺服器講：接續用的是原來那張，不是現在下拉選的那張（#2081）。
+  const where = Number.isInteger(body.busy_card) ? `卡 ${body.busy_card + 1} 同時只跑一件` : "整台機器同時只跑一件";
   return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
 }
 
-// 選了第幾張卡（#2080）：只在伺服器說有兩張卡以上、而且用顯卡算時算數；否則 null（照舊整台一次一跑）。
+// 選了第幾張卡（#2080）：只在伺服器說有兩張卡以上、而且用顯卡算時算數；「自動」與其他情況是 null。
 function chosenCard() {
   const value = byId("gpu-index").value;
-  return gpuCards && value !== "" && byId("device").value === "gpu" ? Number(value) : null;
+  return gpuCards && value !== "auto" && byId("device").value === "gpu" ? Number(value) : null;
 }
 
-// 選了卡就看那張卡會被誰擋，沒選照整機忙碌。
+// 「自動」（#2081）：兩張卡以上、用顯卡算、沒指定哪一張。
+function autoCards() {
+  return Boolean(gpuCards) && byId("device").value === "gpu" && byId("gpu-index").value === "auto";
+}
+
+function freeCards() {
+  return gpuCards ? gpuCards.busy.map((who, card) => (who ? null : card)).filter((card) => card !== null) : [];
+}
+
+// 這一份要先建替身：建的時候要整台空著，選哪張卡都一樣（#2081）。
+function mustBuildFirst() { return previewHolds() && !lastPreview.surrogate.found; }
+
+// 選了卡就看那張卡會被誰擋；自動是每張都在用才擋；要先建替身、或沒有兩張卡時照整機忙碌。
 function startBusy() {
+  if (mustBuildFirst()) return machineBusy;
   const card = chosenCard();
-  return card === null ? machineBusy : (gpuCards.busy[card] || null);
+  if (card !== null) return gpuCards.busy[card] || null;
+  if (autoCards()) return freeCards().length ? null : machineBusy;
+  return machineBusy;
 }
 
-// 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到不指定）。
+// 自動時按鈕上方那一行（#2081 預覽）：兩張空卡各從哪裡開始；只剩一張空卡或沒有第 2 個起點就講只跑一份在哪張卡。
+function materialName(id) {
+  return id === "none" ? "不貼" : materialLabel(id).replace(/（.*）$/, "");
+}
+
+function startsText(families) { return namesText(families.filter((id) => id !== null).map(materialName)); }
+
+function showTwoRuns() {
+  const line = byId("two-runs-line");
+  const auto = previewHolds() ? lastPreview.auto : null;
+  const show = autoCards() && Boolean(auto) && !startBusy() && !ownPreparing();
+  line.hidden = !show;
+  if (!show) return;
+  if (auto.runs.length < 2) {
+    const only = auto.runs[0];
+    line.replaceChildren(el("span", {class: "grow", text: `${auto.why || ""}，` +
+      (only ? `只跑一份：卡 ${only.card + 1} 從 ${startsText(only.start)} 開始` : "不用再開")}));
+    return;
+  }
+  const [one, two] = auto.runs.map((run) => run.start);
+  const same = two.filter((id, index) => id !== null && id === one[index]).length;
+  line.replaceChildren(el("span", {class: "grow", text: runsLine(auto.runs) + (same ? `（${same} 區兩張一樣）` : "")}));
+}
+
+// 會開哪幾份：哪張卡、從哪種材料開始。
+function runsLine(runs) { return runs.map((run) => `卡 ${run.card + 1} 從 ${startsText(run.start)}`).join("、") + " 開始"; }
+
+// 兩張卡以上才出現「用哪張卡」；選項照卡數排，已選的留著（卡數變少時選的那張不見了就回到自動）。
+// 這一次沒有卡的資料而之前有：選項與選的卡都留著，忙碌照整機算（不猜哪張空著），開跑時伺服器會再數一次卡。
 function showCards(info) {
-  gpuCards = info || null;
+  gpuCards = info || (gpuCards ? {...gpuCards, busy: gpuCards.busy.map(() => machineBusy)} : null);
   const pick = byId("gpu-index");
   byId("gpu-index-field").hidden = !gpuCards;
-  if (!gpuCards) { pick.value = ""; return; }
-  const texts = ["不指定"];
-  for (let card = 0; card < gpuCards.count; card++) texts.push(gpuCards.busy[card] ? `${card} 號卡（在用）` : `${card} 號卡`);
+  if (!gpuCards) { pick.value = "auto"; return; }
+  const texts = ["自動"];
+  for (let card = 0; card < gpuCards.count; card++) texts.push(gpuCards.busy[card] ? `卡 ${card + 1}（在用）` : `卡 ${card + 1}`);
   pick.disabled = byId("device").value !== "gpu";
   // 每次輪詢都會叫到：字沒變就不重建，免得人正在拉選單時被關掉。
   if ([...pick.options].map((option) => option.textContent).join("\n") === texts.join("\n")) return;
   const kept = pick.value;
-  pick.replaceChildren(...texts.map((text, index) => el("option", {value: index ? String(index - 1) : "", text})));
-  pick.value = Number(kept) < gpuCards.count ? kept : "";
+  pick.replaceChildren(...texts.map((text, index) => el("option", {value: index ? String(index - 1) : "auto", text})));
+  pick.value = kept !== "auto" && Number(kept) < gpuCards.count ? kept : "auto";
 }
 
 // 機器在忙是狀態、不是錯：一般顏色、一小行；忙的正是這份方案在搜尋就收起按鈕，先準備中則留著停用按鈕與下一行進度。
@@ -172,12 +220,14 @@ function showBusy(busy) {
   byId("start").hidden = Boolean(busy);
   if (!busy) { line.replaceChildren(...(busyProblem ? [busyProblem] : [])); return; }
   const who = busyWho(busy);
-  line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}), el("span", {class: "grow", text: who.short}));
+  const waits = mustBuildFirst();
+  line.replaceChildren(el("span", {class: "dot", "aria-hidden": "true"}),
+    el("span", {class: "grow", text: waits ? `這份要先準備，得等整台空著（${who.short}）` : who.short}));
   if (who.job) line.append(el("button", {type: "button", class: "quiet", id: "busy-open", text: "看那一跑",
     on: {click: () => selectJob(who.job)}}));
   // 兩張卡、要開的被擋而另一張空著（#2080）：一鍵改用空著的那張（選卡那一格收在「進階」裡，不點開看不到）。
-  const free = gpuCards && byId("device").value === "gpu" ? gpuCards.busy.indexOf(null) : -1;
-  if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用 ${free} 號卡`,
+  const free = gpuCards && !waits && byId("device").value === "gpu" ? gpuCards.busy.indexOf(null) : -1;
+  if (free >= 0) line.append(el("button", {type: "button", class: "quiet", id: "busy-free-card", text: `改用卡 ${free + 1}`,
     on: {click: () => { byId("gpu-index").value = String(free); markStale(); }}}));
 }
 
@@ -261,6 +311,7 @@ function loadPlan() {
   const name = pick.value;
   if (!name) { pick.value = schemeId || ""; return false; }
   ++selectionSeq;
+  hideRepeat();
   if (name !== schemeId) {
     budgetTyped = false;
     shownPrepareKey = null;
@@ -317,7 +368,7 @@ async function readPlan() {
   byId("family").value = defaults.family;
   byId("mount").value = defaults.mount;
   byId("device").value = defaults.device;
-  byId("gpu-index").value = "";
+  byId("gpu-index").value = "auto";
   markDefault("mount", defaults.mount);
   markDefault("device", defaults.device);
   byId("frequency-batch").value = "";
@@ -359,16 +410,25 @@ function depthText(plan, surface, mode) {
 
 async function preview() {
   if (!previewHolds()) return false;
+  clearTimeout(previewTimer);  // 排著要送的就是這一筆
   const body = request();
-  const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
+  const read = previewing = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(schemeId)}/plan`, body, "form-message", wanted);
+  if (seq === previewSeq) previewing = 0;
   if (!wanted()) return false;
   if (!reply.ok) { say("form-message", errorText(reply), true); return false; }
   say("form-message", "");
   showPreview(reply.body, body, bEpoch);
   markStale();
   return true;
+}
+
+let afterInstall = {};  // 哪一份替身裝好、裝好後送的預覽從第幾筆起、哪一輪更新看到的
+// 替身裝好、接續有結果，兩處都要重問：裝好後送的還沒回來，或同一輪剛答完，就用它；裝好之前送的不算。
+function previewInstalled(buildId) {
+  if (afterInstall.buildId !== buildId) afterInstall = {buildId, seq: previewSeq + 1, cycle: pollCycle};
+  if (previewSeq < afterInstall.seq || !(previewing === planSeq || (afterInstall.cycle === pollCycle && lastPreview.surrogate.found))) preview();
 }
 
 function ownPreparing() {
@@ -481,12 +541,14 @@ function refreshStart() {
   byId("gpu-index").disabled = byId("device").value !== "gpu";
   showPrepareProgress(ownPrep);
   showBusy(ownPrep ? null : busy);
+  showTwoRuns();
   if (ownPrep) holdBudgetForPrepare(ownPrep); else releaseBudget();
   updateHints();
   if (!previewHolds()) { byId("start").disabled = true; return; }
   const stale = JSON.stringify(request()) !== previewedRequest;
+  const nothing = autoCards() && Boolean(lastPreview.auto) && !lastPreview.auto.runs.length;  // 同樣的正在跑、沒有別的起點
   // 沒有替身也能按「開始挑材料」，只在別的在算、正在先準備或預覽過期時灰。
-  byId("start").disabled = stale || blocked;
+  byId("start").disabled = stale || blocked || nothing;
 }
 
 let previewTimer = null;
@@ -495,13 +557,14 @@ function markStale() {
   const stale = JSON.stringify(request()) !== previewedRequest;
   refreshStart();
   clearTimeout(previewTimer);
-  if (stale) previewTimer = setTimeout(preview, 300);
+  if (stale) { hideRepeat(); previewTimer = setTimeout(preview, 300); }
 }
 
 function showPreview(data, sent, bEpoch = busyEpoch) {
   lastPreview = data;
   previewedRequest = JSON.stringify(sent);
   previewedFor = {scheme: schemeId, seq: planSeq};
+  previewCards = JSON.stringify(data.gpu_cards || null);
   if (bEpoch === busyEpoch) { machineBusy = data.busy || null; showCards(data.gpu_cards); }
   restoreStartMessage();
   const plan = data.plan;
@@ -547,17 +610,14 @@ function applyPrepare(prep) {
   if (prep.state === "started" && prep.job_id) {
     if (previous === "preparing") {
       selectJob(prep.job_id, prep.scheme_id);
-      if (previewHolds() && !lastPreview.surrogate.found) preview();
+      if (previewHolds() && !lastPreview.surrogate.found) previewInstalled(prep.build_id);
     }
     return;
   }
   if (prep.state === "stale") {
     const message = prep.message || "準備好了，但方案在準備時改過，看過再按一次";
     say("start-message", message, true);
-    if (previous === "preparing" && previewHolds()) {
-      const plan = planSeq, shown = selectionSeq;
-      preview().then(() => { if (plan === planSeq && shown === selectionSeq) say("start-message", message, true); });
-    }
+    if (previous === "preparing" && previewHolds()) previewInstalled(prep.build_id);  // 回來時原因照樣留著（restoreStartMessage）
     return;
   }
   if (prep.state === "failed" || prep.state === "interrupted") {
@@ -629,8 +689,9 @@ window.addEventListener("resize", () => { if (previewHolds()) drawMap(); });
 
 // ---- 4. 開跑（沒有替身時伺服器自己先準備並接續開跑） ----
 
-function startPayload() {
-  const body = {...JSON.parse(previewedRequest), prepare: true};
+function startPayload(repeat, seen) {
+  const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {}),
+    ...(seen ? {seen} : {})};
   // 預算兩格只有跟這一份的預設值不同時才送；若預設還沒回來但使用者已先打字，仍要照送（#1742 審查 A7）。
   const haveDefaults = Boolean(surrogateFor && surrogateFor.scheme === schemeId && surrogateFor.seq === planSeq && surrogateDefaults);
   if (haveDefaults || budgetTyped) {
@@ -646,20 +707,35 @@ function startPayload() {
   return body;
 }
 
-async function start() {
+// repeat：同樣的搜尋跑過了怎麼辦（ask 先問、new 只跑沒跑過的、all 照樣再跑）；seen：畫面列給人看的那幾份——提醒那一格的，
+// 或自動分卡時「開始」上面那一行的。伺服器這一刻分到的不一樣就不開、照現在的再問（#2097）；讀不到會開哪幾份就不送。
+async function start(repeat = "ask", seen = null) {
+  hideRepeat();
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq;
+  const listed = () => lastPreview.auto?.runs?.length ? lastPreview.auto.runs : null;
+  if (autoCards() && !(seen ||= listed())) {
+    if (await preview()) say("start-message", listed() ? "會開的剛列出來，這次沒有開跑；看過再按一次" :
+      "還讀不到會開在哪張卡，這次沒有開跑；等一下再按一次，還是一樣就重新整理這一頁", true);
+    return;
+  }
   const wanted = () => target === schemeId && seq === selectionSeq;
   ++stateEpoch;
   say("start-message", "正在開跑…");
   byId("start").disabled = true;
   const version = lastPreview.input_version;
   const checked = version ? `?checked=${encodeURIComponent(version)}` : "";
-  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start${checked}`, startPayload(), "start-message", wanted);
+  const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start${checked}`, startPayload(repeat, seen), "start-message", wanted);
   if (!reply.ok) {
     if (target !== schemeId) return;
     refreshStart();
     if (plan !== planSeq) return;
+    if (reply.body.repeat) {
+      say("start-message", "");
+      askRepeat(reply.body.error, reply.body.repeat);
+      if (seen) preview();  // 空著的卡可能變了：上面那一列也照現在的重列，兩處不各說各話
+      return;
+    }
     say("start-message", errorText(reply), true);
     if (reply.status === 409 && reply.body.needs !== "surrogate") {
       const shown = selectionSeq;
@@ -689,7 +765,7 @@ async function start() {
 // ---- 清單與這一跑 ----
 
 function triggerRefusedPreview(jobId) {
-  if (!previewHolds() || !lastPreview.surrogate.found) return;
+  if (!previewHolds() || !lastPreview.surrogate.found || previewing === planSeq) return;
   if (refusedRefreshed.has(jobId) || refusedRefreshing.has(jobId)) return;
   if (polling && refusedTriedCycle.get(jobId) === pollCycle) return;
   if (polling) refusedTriedCycle.set(jobId, pollCycle);
@@ -723,18 +799,30 @@ async function refreshJobs() {
   rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
   busyProblem = reply.body.busy_problem || null;
-  showCards(reply.body.gpu_cards);
+  const cardPicked = byId("gpu-index").value;
+  if (!busyProblem) showCards(reply.body.gpu_cards);
   ++busyEpoch;
   if ("prepare" in reply.body) applyPrepare(reply.body.prepare);
   else refreshStart();
   maybeRefreshRefusedPreview(jobs);
+  if (byId("gpu-index").value !== cardPicked) markStale();
+  else if (previewHolds() && previewing !== planSeq && reply.body.gpu_cards && JSON.stringify(reply.body.gpu_cards) !== previewCards) preview();
+  showPair();
   if (!jobs.length) { byId("job-list").replaceChildren(el("p", {text: "還沒有第三階段搜尋。"})); return; }
   const body = el("tbody");
-  for (const job of jobs) {
-    body.append(el("tr", {"data-job": job.job_id, class: job.job_id === selectedJob ? "selected" : null},
-      el("td", {text: when(job.created_at)}), el("td", {text: job.scheme_id}),
-      el("td", {text: job.state_text, class: ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked"].includes(job.state) ? "notice" : null}),
-      el("td", {}, el("button", {type: "button", text: "看這一跑", on: {click: () => selectJob(job.job_id)}}))));
+  const LIST_BAD = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_blocked", "unknown"];
+  for (const group of groupRows(jobs)) {
+    const shown = group.find((job) => job.job_id === selectedJob);
+    const job = shown || group[group.length - 1];
+    const missing = group.length === 1 ? job.not_opened : null;  // 另一份沒真的開始：清單也要看得出來
+    const alone = group.length === 1 && !missing;
+    const states = alone ? [el("td", {text: job.state_text, class: LIST_BAD.includes(job.state) ? "notice" : null})] :
+      [el("td", {}, ...pairOf(job.job_id).map((item) => el("span", {class: "block" + (LIST_BAD.includes(item.state) ? " notice" : ""),
+        text: `${cardText(cardOf(item))}：${item.state_text}`})),
+      missing ? el("span", {class: "block notice", text: `${cardText(missing.card)}：${missingText(missing)}`}) : null)];
+    body.append(el("tr", {"data-job": job.job_id, class: shown ? "selected" : null},
+      el("td", {text: when(job.created_at)}), el("td", {text: job.scheme_id}), ...states,
+      el("td", {}, el("button", {type: "button", text: alone ? "看這一跑" : "看這一次", on: {click: () => selectJob(job.job_id)}}))));
   }
   const head = el("tr", {}, ...["開始", "方案", "狀態", ""].map((text) => el("th", {text})));
   byId("job-list").replaceChildren(el("table", {}, el("thead", {}, head), body));
@@ -779,6 +867,7 @@ function selectJob(jobId, jobScheme = jobOwner(jobId) || schemeId) {
   if (jobScheme) query.set("jobScheme", jobScheme);
   history.replaceState(null, "", `/gradient?${query}`);
   say("job-message", "");
+  showPair();
   refreshJob();
   refreshJobs();
 }
@@ -822,13 +911,14 @@ function searchingWords(job) {
   const progress = job.progress;
   if (progress && Number.isFinite(progress.rounds_done)) parts.push(`做完 ${progress.rounds_done} 輪`);
   if (Number.isFinite(job.elapsed_s)) parts.push(`跑了 ${window.durationWords(job.elapsed_s)}`);
-  if (progress && Number.isFinite(progress.last_value)) parts.push(`目前分數 ${progress.last_value.toFixed(4)}（越小越好）`);
+  if (lastValue(job) !== null) parts.push(`目前分數 ${lastValue(job).toFixed(4)}（越小越好）`);
   return parts.length ? parts.join(" · ") : null;
 }
 
 function progressLines(job, detail) {
   const summary = searchingWords(job);
-  const lines = summary ? [summary] : [];
+  const lines = job.start_from ? [`${cardText(cardOf(job))}，${startLine(job.start_from)}`] : [];
+  if (summary) lines.push(summary);
   if (detail && detail.descent_steps === 0 && job.state === "searching") {
     lines.push(`往下走（上限 ${job.max_steps} 步）：這一段整段算完才一次記帳，正在算；算完會直接跳到實際走了幾步`);
   } else if (detail && detail.descent_steps !== null && detail.descent_steps !== undefined) {
@@ -840,7 +930,8 @@ function progressLines(job, detail) {
   if (progress) {
     lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
-    if (progress.last_value !== null) lines.push(`目前合分（越小越好）：${progress.last_value.toFixed(4)}`);
+    if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
+    else if (job.score && job.score.unreadable) lines.push("分數：讀不到結果");
     if (progress.stop_reason) lines.push(`停止原因：${progress.stop_reason}`);
     if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${progress.message}`);
     lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
@@ -923,7 +1014,7 @@ function showJob(job, detail, detailError) {
   if (job.scheme_id === schemeId && job.state === "surrogate_refused") {
     triggerRefusedPreview(job.job_id);
   }
-  byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
+  byId("job-title").textContent = `這一跑：${job.scheme_id}（${job.start_from ? `${cardText(cardOf(job))}，` : ""}${job.job_id.slice(0, 8)}，開始 ${when(job.created_at)}）`;
   byId("job-state").textContent = job.state_text;
   byId("job-state").className = ["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked"].includes(job.state) ? "notice" : "";
   const lines = progressLines(job, detail);
@@ -942,9 +1033,10 @@ function showJob(job, detail, detailError) {
   byId("job-failures").hidden = !raw.length;
   byId("job-failure-summary").textContent = raw.length ? failureSummary(raw, job.state) : "";
   byId("job-failures").querySelector("pre").textContent = raw.join("\n");
-  byId("job-stop").hidden = !job.actions.stop;
-  byId("job-resume").hidden = !job.actions.resume;
-  byId("job-endpoint").hidden = !job.actions.endpoint;
+  const paired = pairOf(job.job_id).length > 0;  // 並排那一塊已經有這三顆，不放兩份
+  byId("job-stop").hidden = paired || !job.actions.stop;
+  byId("job-resume").hidden = paired || !job.actions.resume;
+  byId("job-endpoint").hidden = paired || !job.actions.endpoint;
   const adopted = detail ? detail.adopted : null;
   byId("job-adopt").hidden = job.state !== "done" || Boolean(adopted);
   byId("job-endpoint-note").hidden = !job.endpoint;
@@ -1001,7 +1093,7 @@ async function refreshBuilds() {
     seenBuildStates.set(build.build_id, build.state);
     if (build.state === "installed" && RUNNING_BUILD.has(before)) {
       installsDuringPlan?.add(build.slot);
-      if (previewHolds() && !lastPreview.surrogate.found && lastPreview.surrogate.slot === build.slot) preview();
+      if (previewHolds() && !lastPreview.surrogate.found && lastPreview.surrogate.slot === build.slot) previewInstalled(build.build_id);
     }
   }
 }
@@ -1025,7 +1117,7 @@ async function poll() {
 window.addEventListener("DOMContentLoaded", async () => {
   if (!returnToJob || restoredJobScheme) linkToInput(returnToJob ? restoredJobScheme : schemeId);
   byId("scheme-pick").addEventListener("change", loadPlan);
-  byId("start").addEventListener("click", start);
+  byId("start").addEventListener("click", () => start());
   byId("job-stop").addEventListener("click", () => jobAction("stop"));
   byId("job-resume").addEventListener("click", () => jobAction("resume"));
   byId("job-endpoint").addEventListener("click", () => jobAction("endpoint"));
