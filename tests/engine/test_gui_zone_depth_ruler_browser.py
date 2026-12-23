@@ -144,8 +144,8 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
-    write_room(folder, ruler_room())
     plain_room().write(folder)
+    write_room(folder, ruler_room())  # 後寫：兩間共用一份材料庫，薄岩棉板在這一份裡
     wait = "import time\ntime.sleep(600)"  # 「算一次」開的是假計算：考的是送出去的材料，不是結果
     with _serve(folder, (sys.executable, "-c", wait)) as base, _open(browser, "about:blank") as watched:
         try:
