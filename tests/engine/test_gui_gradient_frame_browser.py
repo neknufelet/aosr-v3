@@ -29,6 +29,7 @@ from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.materials import library
 from aosr.physics.fem_reduced_store import manifest_path
+from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -153,8 +154,7 @@ def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator
         # 內建型錄材料與程式指紋只看程式自己的檔，跑的期間不會變，卻佔每次開頁與開跑一大半時間：各真算一次，整支共用（同 _gui_cache 的做法）。
         catalog = library.catalog_entries()
         patch.setattr(library, "catalog_entries", lambda: catalog)
-        program = functools.cache(gradient_same.calculation_fingerprint)
-        patch.setattr(gradient_same, "calculation_fingerprint", lambda *, capabilities_path: program(capabilities_path=capabilities_path))
+        patch.setattr(gradient_same, "calculation_fingerprint", functools.cache(calculation_fingerprint))
         # 每一筆紀錄的牆名看它自己那份方案快照，存下就不會變；清單每更新一次卻整份重讀，佔伺服器一半時間：每一筆真算一次。
         names, kept = GradientJobs._wall_names, dict[str, dict[str, str]]()
 
