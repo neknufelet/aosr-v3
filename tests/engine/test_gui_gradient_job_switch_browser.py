@@ -269,14 +269,16 @@ def test_the_footer_shuts_with_the_card_while_the_details_are_still_on_the_way(b
     with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         chosen, _ = _stopped_pair(page, data_dir, launcher)
-        pick_record(page, chosen)
+        # 按那一筆自己也會讀一趟：等它整趟回來才開始擋，不然它晚到的 200 與重畫會混進底下要看的那一刻。
+        with page.expect_response(f"**/api/gradient/runs/{chosen}/detail") as settled:
+            pick_record(page, chosen)
+        settled.value.finished()
         expect(page.locator("#plan-foot .finish-go")).to_have_text("接著跑")
         page.wait_for_function("!polling", polling=20)
         posts, reads, details = _action_posts(page), _Reads(page, chosen), _Reads(page, chosen, "/api/gradient/runs/{}/detail")
         reads.mode, details.mode = "broken", "hold"
-        with page.expect_response(f"**{reads.path}") as reply:
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == reads.path and reply.status == 503):
             _tick(page)
-        assert reply.value.status == 503
         _shut_everywhere(page, chosen)
         assert details.held and "讀不到這一次" not in page.locator("#job-state").inner_text()  # 細節真的還沒回來
         page.evaluate("id => jobAction('resume', id)", chosen)
