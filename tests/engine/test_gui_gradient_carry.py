@@ -463,6 +463,18 @@ def test_stopping_the_last_of_two_does_not_open_anything(tmp_path: Path, chain: 
     assert state == "held" and "另一份被停掉" in str(text)
 
 
+def test_stopping_the_first_of_two_lets_the_other_go_on(tmp_path: Path, chain: Chain) -> None:
+    """只停掉一張卡：另一張自己好好做完就照樣接下去，兩步之間畫面也寫正在接，不寫停掉了。"""
+    data_dir, jobs, (first, second) = _two(tmp_path, chain)
+    for one in (first, second):
+        _searched(data_dir, one)
+    jobs.stop(first)
+    chain.ends(first, EXIT_STOPPED)
+    seen: list[object] = []
+    chain.ends(second, between=lambda: seen.append(_carry(jobs.get(second))))
+    assert seen == [("going", None)] and [unit for unit, *_ in chain.launched[2:]] == [f"aosr-gradient-{second}-1"]
+
+
 # 搬到伺服器之前那一頁自己判的（gradient_pair.js，提交 7c8cfc849），照抄、不改。
 _OLD_BETTER = r"""
 const SEARCHED = new Set(["searched", "endpoint_running", "endpoint_stopping", "endpoint_stopped", "endpoint_interrupted",

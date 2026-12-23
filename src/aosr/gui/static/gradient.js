@@ -1070,7 +1070,8 @@ function openRecords(jobId = null) {
   if (other || (jobId && jobOwner(jobId) !== schemeId)) look.all = true;
   showZoneCard(null);
   const listed = recordJobs(), pick = listed.find((job) => job.job_id === at) || listed.find((job) => job.job_id === selectedJob) || listed.at(-1);
-  if (pick) selectJob(pick.job_id, pick.scheme_id); else if (selectedJob) forgetJob();
+  const lead = !jobId && listed.find((job) => job.job_id === pick?.carry?.follow) || pick;  // 兩份一起開、自動接著做的是另一份：先看那一份
+  if (lead) selectJob(lead.job_id, lead.scheme_id); else if (selectedJob) forgetJob();
   askFacts(); paintPage(); drawRecords(); showPair();
 }
 function leaveRecords() {

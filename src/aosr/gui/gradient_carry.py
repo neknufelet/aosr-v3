@@ -177,8 +177,8 @@ def standing(jobs: GradientJobs, job: GradientJob, state: str, groups: Groups) -
         return Standing("waiting", None, seen)
     if chosen is not None and chosen.job_id != job.job_id and chosen.steps[-1].kind == "endpoint":
         return Standing("passed", None, seen)
-    stopped = any(one.steps[-1].stop_requested for one in members)
-    if chosen is not None and not stopped and ended_well(jobs, chosen) and chain_alive(jobs, members):
+    # 接續由最後結束的那一份的服務來做；被停掉的那一份不接。
+    if chosen is not None and ended_well(jobs, chosen) and chain_alive(jobs, [one for one in members if not one.steps[-1].stop_requested]):
         return Standing("going" if chosen.job_id == job.job_id else "passed", None, seen)
     return Standing("held", _held(jobs, job, members), seen)
 
