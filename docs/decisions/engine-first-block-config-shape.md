@@ -1,7 +1,7 @@
 ---
 title: v3 從事故重啟與自建規矩本，引擎依房間流程交付和第一塊設定
 date_created: 2026-09-11
-date_modified: 2026-12-20
+date_modified: 2026-12-23
 status: accepted
 kind: governance
 supersedes: "reset-from-v2-fresh-history-own-rulebook.md, engine-grows-by-room-workflow.md"
@@ -62,7 +62,7 @@ summary: "治理層從 v2 事故重建，版本庫以無父節點歷史重啟，
 
 **git 歷史重來，GitHub repo 刪掉重建（2026-09-09）。** 採第二個選項：用 `git checkout --orphan` 建無父節點的 initial commit（初始提交），刪掉整個 GitHub repo（遠端版本庫）後同名重建，藉此清掉舊的 5 個提交與 3 張已合併 PR（合併請求）。主線 ruleset（規則組）id `22615925` 重新設成不准刪分支、不准改寫歷史、只能透過 PR 進主線。唯一刻意差異是先拿掉 required status check（必要狀態檢查）`verify`，避免檢查程式已清空時所有 PR 永遠卡住；第一張有牙的卡由 PR #19 合入，主線 `verify` 跑綠後，2026-09-09 已加回。
 
-**v3 自建規矩本，跑順再上提（2026-09-09）。** 採第二個選項。v3 在 `governance/` 自建規矩卡、平台慣例、範本三區，內容全新、版號從 3.0.0 起；舊 BASELINE 2.1.1 與其他專案不動。9 個 skill（流程技能）留在 AI_TOOLS（共用工具庫）作唯一來源，v3 使用但不複製進 repo；要改就改共用來源。派工工具 `calling-other-models` 照用，其餘流程技能在 v3 先不呼叫，以分工五席取代，但不搬、不改。跑順後把整個規矩資料夾搬到 standards repo（共用標準版本庫）成為新版；每個專案明寫所釘版本，升版用一個 PR，不自動跟進。
+**v3 自建規矩本，跑順再上提（2026-09-09）。** 採第二個選項。v3 在 `governance/` 自建規矩卡、平台慣例、範本三區，內容全新、版號從 3.0.0 起；舊 BASELINE 2.1.1 與其他專案不動。9 個 skill（流程技能）留在 AI_TOOLS（共用工具庫）作唯一來源，v3 使用但不複製進 repo；要改就改共用來源。流程技能在 v3 先不呼叫，以分工五席取代，但不搬、不改。跑順後把整個規矩資料夾搬到 standards repo（共用標準版本庫）成為新版；每個專案明寫所釘版本，升版用一個 PR，不自動跟進。
 目前（2026-12-10 核對，#1779）只建了規矩卡這一區（`governance/rules/`、`governance/checks/`、`governance/fixtures/`），平台慣例與範本兩區還沒建。
 
 ### 併入：引擎依可操作的房間流程逐步重建（原 2026-09-12）
