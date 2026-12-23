@@ -30,18 +30,23 @@ def test_a_wall_material_is_not_carried_onto_the_floor(tmp_path: Path, browser: 
         _open_overview(page)
         wall_only = cast(str, page.evaluate(_WALL_ONLY, None))
         assert wall_only
+        # 選好牆的材料再點地板：地板沒加進來、材料沒丟，講先按套用或取消（#2103），牆那一區照樣能套用。
         _click_zone(page, "yL/auto1")
         pick_fixed_row(page, wall_only)
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _click_zone(page, "floor/auto1")
-        _expect_selected(page, ["yL/auto1", "floor/auto1"])
-        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在 E-4")
-        expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        # 拿掉地板就又能套用（只擋用不上的那一面，不是把選的材料丟掉）。
-        _click_zone(page, "floor/auto1")
+        expect(page.locator("#zone-panel-hold")).to_have_text("這裡改的還沒套用，先按套用或取消，再選別區。")
         _expect_selected(page, ["yL/auto1"])
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         expect(page.locator(f"#zone-panel-material-{wall_only}")).to_have_attribute("aria-checked", "true")
+        # 先把牆和地板一起選好：地板用不上的那一筆列不出來，貼不到地板上。
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "yL/auto1")
+        _click_zone(page, "floor/auto1")
+        _expect_selected(page, ["yL/auto1", "floor/auto1"])
+        page.locator("#zone-panel-mode-fixed").check()
+        page.locator("#zone-panel-picker-search").fill(wall_only)
+        expect(page.locator(f"#zone-panel-material-{wall_only}")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -51,15 +56,21 @@ def test_a_chosen_backing_survives_adding_a_zone(tmp_path: Path, browser: Browse
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto1")
+        _click_zone(page, "yL/auto2")
         page.locator("#zone-panel-mode-search").check()
         listed = cast(list[str], page.locator("#zone-panel-backing-pick option").evaluate_all(_BACKINGS))
         backing = cast(str, page.evaluate(_WALL_ONLY, listed))
         assert backing
         page.locator("#zone-panel-backing-pick").select_option(backing)
-        _click_zone(page, "yL/auto2")
+        # 選好背後再點地板：地板沒加進來、背後沒丟（#2103）。
+        _click_zone(page, "floor/auto1")
+        expect(page.locator("#zone-panel-hold")).to_have_text("這裡改的還沒套用，先按套用或取消，再選別區。")
         _expect_selected(page, ["yL/auto1", "yL/auto2"])
         expect(page.locator("#zone-panel-backing-pick")).to_have_value(backing)
+        # 牆和地板一起選：地板用不上的那一筆不在背後的下拉裡。
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "yL/auto1")
         _click_zone(page, "floor/auto1")
-        expect(page.locator("#zone-panel-problem")).to_contain_text("不能用在 E-4")
-        expect(page.locator("#zone-panel-apply")).to_be_disabled()
+        page.locator("#zone-panel-mode-search").check()
+        assert backing not in cast(list[str], page.locator("#zone-panel-backing-pick option").evaluate_all(_BACKINGS))
         assert watched.page_errors == [] and watched.console_errors == []

@@ -301,7 +301,8 @@ window.zoneMaterialPicker = (() => {
           chip.id = `zone-material-${key}-${family}`;
           chips.append(chip);
         }
-        section.append(chips);
+        const alone = chips.childElementCount < 2;  // 只有一種構造，沒得挑：排在材料後面，不佔最上面一行（#2103）
+        if (!alone) section.append(chips);
         const rank = ({entry}) => {
           if (state.recent) return prefs.recent.indexOf(entry.id);
           if (!single && picked.has(entry.id)) return 0;
@@ -326,6 +327,7 @@ window.zoneMaterialPicker = (() => {
           if (query) searchStatus(row, entry.id, picked, beforeEdits, prefs.recent, single ? "剛選的" : "剛勾的");
           section.append(row);
         }
+        if (alone) section.append(chips);
         if (ordered.length > firstBatchSize) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - firstBatchSize} 種 ▾`, () => {
           shownAll[key] = !shownAll[key];
           paint();
@@ -362,10 +364,13 @@ window.zoneMaterialPicker = (() => {
         document.getElementById(input.id)?.focus({preventScroll: true});
       }
     };
-    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single, state), input, quick, found);
-    if (beforeGroups) choices.append(beforeGroups);
+    // 面板一打開就要看得到材料（#2103）：上面只留找材料那一格，接著就是清單；已選的、收藏與材料組排在清單後面。
+    root.append(input, found);
+    if (single && beforeGroups) choices.append(beforeGroups);
     choices.append(listing);
+    if (!single && beforeGroups) choices.append(beforeGroups);
     if (single) root.append(choices);
+    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single, state), quick);
     paint();
     return root;
   }

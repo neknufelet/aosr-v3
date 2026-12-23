@@ -32,7 +32,7 @@ FLOOR_ONLY = "sample_carpet_11mm"  # 假材料庫裡只有地板能用的那一�
 # 一筆一般的固定成品（內建）：沒被哪一種可調玻璃棉包含、也不是「鋼板直接貼在棉上」的構造（#1208 起那一類勾不進清單，另有考卷）。
 PLAIN_PRODUCT = "slotted_wood_typ9_absorber40_gap98"
 OLD_WORDS = "交給" + "電腦挑"  # 舊的那一句（拆開寫：改字時整個 repo 搜這一句要是 0 筆）
-# 小框與清單卡裡每一段看得到的字（清單卡按鈕除外）：字級（px）、字色對它底下那一層底色的對比。
+# 小框與右欄清單裡每一段看得到的字（#2103 起清單每一列都是按鈕，按鈕裡的字也量）：字級（px）、字色對它底下那一層底色的對比。
 # 字色照實際畫出來的算：字色自己的透明度、從這一層往上每一層的 opacity 都乘進去，跟底色混過再比（灰掉的列不准靠調淡）。
 _TEXT_STYLES = """root => {
     const channel = value => { const share = value / 255; return share <= 0.03928 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4; };
@@ -51,7 +51,7 @@ _TEXT_STYLES = """root => {
     const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const rows = [];
     for (const element of root.querySelectorAll('*')) {
-        if ((!root.matches('#zone-panel') && element.closest('button')) || !element.getClientRects().length) continue;
+        if ((!root.matches('#zone-panel, #zone-list') && element.closest('button')) || !element.getClientRects().length) continue;
         const words = [...element.childNodes].filter(node => node.nodeType === 3 && node.textContent.trim()).map(node => node.textContent.trim()).join('');
         if (!words) continue;
         const style = getComputedStyle(element);
@@ -254,8 +254,9 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 5 區")
         # 右欄把這五區寫成一行「前牆整面」，清單卡只剩 48K 玻璃棉與也可以不貼。
         open_groups(page)
-        expect(page.locator("#zone-special [data-whole='yL']")).to_have_text("A 前牆整面 A-1、A-2、A-3、A-4、A-5")
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：A 前牆整面 A-1、A-2、A-3、A-4、A-5")
+        expect(page.locator("#zone-group-who")).to_have_text("A 前牆整面")
+        expect(page.locator("#zone-group-who")).to_have_attribute("title", "A-1、A-2、A-3、A-4、A-5")
+        expect(page.locator("#zone-group")).to_have_attribute("data-count", "5")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == ONLY_48K
         _send_to_search(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -373,8 +374,11 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
         expect(page.locator("#zone-panel-pick-none")).to_have_text("也可以不貼")
         expect(page.locator("#zone-panel-depth")).to_be_visible()
         expect(page.locator("#zone-panel-deepest label")).to_have_text("這一區最深")
+        page.locator("#zone-panel-cancel").click()  # 改到一半不能加選（#2103）：取消後兩區一起選
+        _click_zone(page, "yL/auto1")
         _click_zone(page, "yL/auto2")
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 2 區")
+        _pick_search(page)
         # 「材料的勾全拿掉」不動「也可以不貼」；一種都沒勾（連不貼也拿掉）就不能套用。
         row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-only-glass_wool_48k").click()
@@ -512,7 +516,8 @@ def test_the_page_says_optimized_by_the_program_everywhere(tmp_path: Path, brows
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("#zone-page .zv-legend")).to_contain_text("最佳化")  # #1342 圖例照稿只寫兩個字
-        expect(page.locator("#zone-rule-mode option[value=search]")).to_have_text("最佳化材料")
+        page.locator("#zone-list-by-wall").click()
+        expect(page.locator("#zone-list-row-yL-z3 .zv-how")).to_have_text("最佳化材料")
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")
         _click_zone(page, "yL/z1")
@@ -533,8 +538,8 @@ def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to
         open_groups(page)
         # 地圖看得到就開量，雲端慢的時候清單卡還沒排好版，量到零段字（PR #1252 第一跑）；等量得到字再量。
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
-        page.wait_for_function(f"() => ({_TEXT_STYLES})(document.getElementById('zone-group')).length > 5")
-        card = cast(list[dict[str, object]], page.evaluate(f"() => ({_TEXT_STYLES})(document.getElementById('zone-group'))"))
+        page.wait_for_function(f"() => ({_TEXT_STYLES})(document.getElementById('zone-list')).length > 5")
+        card = cast(list[dict[str, object]], page.evaluate(f"() => ({_TEXT_STYLES})(document.getElementById('zone-list'))"))
         page.locator("#zone-whole-yL").click()
         _pick_search(page)
         # 清單先照勾選畫暫定版，伺服器逐區判決回來才整塊重畫；「目前範圍含 4 款」要判決後那一版才有（#2001 雲端判決晚到，

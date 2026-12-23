@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast
 import pytest
 from playwright.sync_api import Browser, Locator, expect
-from tests.engine._zone_material_steps import open_groups
+from tests.engine._zone_material_steps import APART as _APART, open_groups, set_other_walls
 from tests.engine._zone_material_steps import pick_fixed_row, row_options
 from tests.engine._zone_panel_steps import choose_fixed, choose_mode
 from tests.engine._construction_cases import construction
@@ -100,9 +100,6 @@ def test_a_half_ticked_material_follows_each_click_and_can_be_taken_off(tmp_path
         assert watched.page_errors == [] and watched.console_errors == []
 
 
-CARD_HINT = "只看；要改就點圖上的區，或按卡上的「選這幾區」"
-
-
 def test_cards_show_their_choices_depth_and_only_a_group_selection_button(tmp_path: Path, browser: Browser) -> None:
     front: dict[str, object] = {key: {"mode": "search", "allowed": ["none", WOOLS[0]], "max_depth_m": 0.125}
                                 for key in ("z1", "z2", "z3", "auto1", "auto2")}
@@ -113,34 +110,27 @@ def test_cards_show_their_choices_depth_and_only_a_group_selection_button(tmp_pa
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        hint = page.locator("#zone-groups .zv-editing")
         cards = page.locator("#zone-page .zv-search-group")
         expect(cards).to_have_count(3)
         expected = [(set(FRONT), ONLY_48K, "最深 125 mm"), ({"ceiling/z1", "ceiling/auto1"}, WOOLS, "最深各區不同"),
                     ({"floor/auto1"}, ["none"], "最深不限")]
         for card, (zones, choices, depth) in zip(cards.all(), expected, strict=True):
             assert set((card.get_attribute("data-zones") or "").split()) == zones
-            expect(card.locator(".zv-who").first).to_contain_text(f"{len(zones)} 區")
+            expect(card.locator(".zv-row-count")).to_have_text(f"{len(zones)} 區")
             assert card.locator("[data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == choices
             expect(card.locator("input,select")).to_have_count(0)
-            expect(card.get_by_text(depth, exact=True)).to_be_visible()
+            expect(card.locator(".zv-group-choices")).to_contain_text(f" · {depth}")
             expect(card.locator("button")).to_have_id(f"{card.get_attribute('id')}-select")
-            expect(card.locator("button")).to_have_text("選這幾區")
-        expect(hint).to_have_count(0)
         for index, panel_depth in enumerate(("125", "")):
-            card = cards.nth(index)
-            card.get_by_role("button", name="選這幾區").click()
+            cards.nth(index).locator("button").click()  # 點那一列就選整組，下半換成「改一區」
             _expect_selected(page, expected[index][0])
             expect(page.locator("#zone-panel-mode-search")).to_be_checked()
             expect(page.locator("#zone-panel-depth")).to_have_value(panel_depth)
             expect(page.locator("#zone-panel-notice")).to_have_count(0)
-            assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == sorted(expected[index][1], key=lambda choice: choice != "none")
-            expect(card.locator(".zv-group-summary")).to_have_text(expected[index][2])
-            expect(card.locator("button")).to_have_count(0)
-            expect(card.locator(f"span#{card.get_attribute('id')}-select")).to_have_text("正在改")
-            expect(cards.locator("input,select")).to_have_count(0)
-            expect(cards.locator("button")).to_have_count(2)
-            expect(hint).to_have_count(1)
+            assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == sorted(expected[index][1], key=lambda choice: choice == "none")
+            expect(page.locator("#zone-list")).to_have_count(0)  # 一次只做一件事
+            if index == 0:
+                page.locator("#zone-panel-cancel").click()
         row_options(page, "glass_wool_96k")
         page.locator("#zone-panel-remove-glass_wool_96k").click()
         _apply(page)
@@ -162,7 +152,7 @@ def test_no_search_zone_has_no_card_instructions(tmp_path: Path, browser: Browse
         open_groups(page)
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "0")
         expect(page.locator(".zv-search-group")).to_have_count(0)
-        page.locator("#zone-rule-mode").select_option("search")
+        set_other_walls(page, "search")  # 整組選起來改成最佳化材料
         _settled(page)
         expect(page.locator(".zv-search-group")).to_have_count(1)
 
@@ -243,9 +233,8 @@ def test_the_front_wall_is_set_to_48k_only_and_no_zone_on_another_face_changes(t
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        before = cast(dict[str, list[str]], page.evaluate(_ALLOWED))
-        rule = page.locator("#zone-rule").get_attribute("data-key")
-        expect(page.locator("#zone-special")).to_have_attribute("data-count", "4")
+        before, apart = cast(dict[str, list[str]], page.evaluate(_ALLOWED)), cast(list[str], page.evaluate(_APART))
+        assert len(apart) == 4
         page.locator("#zone-whole-yL").click()
         _pick_search(page)
         row_options(page, "glass_wool_24k")
@@ -254,9 +243,8 @@ def test_the_front_wall_is_set_to_48k_only_and_no_zone_on_another_face_changes(t
         page.locator("#zone-panel-remove-glass_wool_96k").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {**before, **dict.fromkeys(FRONT, ONLY_48K)}
-        # 守門（複查 r2 植錯 M1）：「其他牆面」那條規則還是同一份；另外指定只多了前牆原本跟著規則的那三區，別面沒有被算成另外指定。
-        assert rule is not None and page.locator("#zone-rule").get_attribute("data-key") == rule
-        expect(page.locator("#zone-special")).to_have_attribute("data-count", "7")
+        # 守門（複查 r2 植錯 M1）：「其他牆面」那條規則還是同一份：圖上虛線框（另外指定）只多了前牆原本跟著規則的那三區，別面沒有被算進去。
+        assert page.evaluate(_APART) == sorted({*apart, *FRONT})
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -278,7 +266,7 @@ def test_the_panel_opens_on_the_picked_zones_own_lists_and_a_half_ticked_materia
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         _add_candidate(page, "glass_wool_24k")
         _add_candidate(page, "glass_wool_96k")
-        expect(page.locator("#zone-panel-option-search #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=search]")).to_have_text("＝其他牆面")
         page.locator("#zone-panel-cancel").click()
         _click_zone(page, "y0/auto1")
         # 再加選清單比較長的那一區。
@@ -322,8 +310,8 @@ def test_zones_with_different_lists_get_one_list_card_each_and_a_tick_on_a_card_
         expect(page.locator("#zone-group-2")).to_have_attribute("data-count", "1")
         assert set(cast(str, page.locator("#zone-group").get_attribute("data-zones")).split()) == set(FRONT)
         assert page.locator("#zone-group-2").get_attribute("data-zones") == "ceiling/z1"
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 5 區：A 前牆整面 A-1、A-2、A-3、A-4、A-5")
-        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：F-1")
+        expect(page.locator("#zone-group-who")).to_have_text("A 前牆整面")
+        expect(page.locator("#zone-group-2-who")).to_have_text("F-1")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all(choices) == ONLY_48K
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all(choices) == WOOLS
         # 前牆那張拿掉「也可以不貼」：只有前牆五區少一種，天花那一區的「不貼」還在；再加回去。
@@ -591,11 +579,12 @@ def test_fixed_only_card_explains_how_to_fix_it_in_both_views(tmp_path: Path, br
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        for compact in (False, True):
-            if compact:
+        for again in (False, True):  # 點進小框再取消回來，那一句照樣在
+            if again:
                 page.locator("#zone-group-select").click()
+                expect(page.locator("#zone-panel-problem")).to_contain_text("程式要從一個能調的東西開始：勾一種可調的材料，或勾「也可以不貼」")
+                page.locator("#zone-panel-cancel").click()
             expect(page.locator("#zone-group-problem")).to_have_text(
-                "只放了固定成品，程式沒得選。加可調材料或「也可以不貼」，或"
-                + ("在選區" if compact else "選這幾區") + "改成「指定材料」。")
+                "只放了固定成品，程式沒得選。加可調材料或「也可以不貼」，或選這幾區改成「指定」。")
             # 那一頁的紅框是一出來就要唸給讀螢幕的人聽的那一種（role=alert；舊做法表那一格原本也考這一條，#1265 單元 3 之二收尾 J）。
             expect(page.locator("#zone-group-problem")).to_have_attribute("role", "alert")

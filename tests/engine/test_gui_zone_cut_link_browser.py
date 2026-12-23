@@ -122,7 +122,7 @@ def test_a_selection_whose_rectangle_changed_after_cutting_is_dropped(tmp_path: 
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()  # 還有一區選著：草稿留著
         assert _said(page) == "剛才選的區有 1 區那一面重切過，已經不是原來那一塊，不再算選著，要的話重新選"
         # 二、整面一區被切開（代號不在了），小框動過：一區都不剩，草稿也丟，那一句多半句。
-        _click_zone(page, "yL/z1")
+        page.locator("#zone-panel-cancel").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         assert _said(page) == ""  # 下一次按東西就收掉
         _click_zone(page, "x0/whole_wall")
