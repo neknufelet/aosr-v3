@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>aosr-v3 現況（2026-12-23 10:25）</title>
+<title>aosr-v3 現況（2026-12-23 12:03）</title>
 <style>
 :root{--ink:#1b1c1e;--dim:#5b6068;--line:#d9dce1;--bg:#fbfbfc;--card:#ffffff;
 --ok:#1a7f52;--bad:#b3261e;--warn:#8a6100;--dot:#2b5d9b;--bad-bg:#fbe9e7;--warn-bg:#fff3e0;}
@@ -62,7 +62,7 @@ border:1px solid var(--line);border-radius:10px}
 <div class="wrap">
 <h1>aosr-v3 現況</h1>
 <div class="meta">這頁由機器算出，不要手改；手改會被下一次合併蓋掉</div>
-<div class="today">今天：主線最近一次雲端檢查（verify）綠（過了）。最新合進去的是「Merge pull request #2118 from neknufelet/fix/2117-early-reflection-corner-zones」（2026-12-23 10:02）。有 4 題要老闆拍板。</div>
+<div class="today">今天：主線最近一次雲端檢查（verify）綠（過了）。最新合進去的是「Merge pull request #2108 from neknufelet/neknufelet/holistic-b3-list-edit-ruler-2103」（2026-12-23 11:22）。有 4 題要老闆拍板。</div>
 <h2>要你回的</h2>
 <p>要老闆拍板的題（標籤 decision）：</p>
 <ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/831">#831</a>　第三階段材料最佳化：細算發現漏峰或名次翻轉時怎麼回頭修正（做法、判準、額外成本提案）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">decision</span></li>
@@ -71,28 +71,32 @@ border:1px solid var(--line);border-radius:10px}
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/249">#249</a>　候選：材料最佳化上 GPU 前要改的六格規矩（答案檔出身、自架 runner 掛載點、GPU 考卷分籃、逾時、收據權威、JAX 版本）　<span class="meta">最後動過 2026-12-08 08:57</span>　<span class="tag">deferred-cards</span><span class="tag">decision</span></li></ul>
 <h2>最近做完的</h2>
 <p>最近關掉的票（issue，待辦票），新的在前。一張票要串得起三樣東西：一個把它關掉的PR（合併請求）、那個 PR 併出來的那一顆 commit、以及那一顆 commit 的雲端檢查（verify）在機器分支上留下的一份綠收據（雲端那一跑留下的成績單）。串不起來的用紅字寫問題。</p>
-<p class="bad">有 PR 做掉它、但收據串不起來：#2099、#2089——落地的那一顆 commit 對不到一份綠收據。</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2117">#2117</a>　斜牆有分區時，02 頁的早反射提醒算不出來（KeyError） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2118">#2118</a>（合併請求）合進主線，關掉時間 2026-12-23 10:02</li>
+<p class="bad">有 PR 做掉它、但收據串不起來：#2099——落地的那一顆 commit 對不到一份綠收據。</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2103">#2103</a>　03 貼什麼清單聯動、每面數字、改一區面板與厚度尺（整體版面重整第 3 棒，#1386） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2108">#2108</a>（合併請求）合進主線，關掉時間 2026-12-23 11:22</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2117">#2117</a>　斜牆有分區時，02 頁的早反射提醒算不出來（KeyError） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2118">#2118</a>（合併請求）合進主線，關掉時間 2026-12-23 10:02</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2097">#2097</a>　兩張卡並排頁收尾：切換後可能停錯、預覽沒更新就能按、查不到服務時狀態與清單不對 — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2098">#2098</a>（合併請求）合進主線，關掉時間 2026-12-23 06:23</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2081">#2081</a>　按一次就在兩張卡上跑不同起點的搜尋：顯卡選單加「自動」，第二個起點由系統產生 — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2091">#2091</a>（合併請求）合進主線，關掉時間 2026-12-23 06:23</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2104">#2104</a>　test(gui): 雲端偶發紅 test_gui_gradient_build_replies_browser::test_an_older_reply_of_the_same_build_does_not_turn_installed_back_into_building（攔截未區分來源致自我互等） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2106">#2106</a>（合併請求）合進主線，關掉時間 2026-12-23 05:38</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2105">#2105</a>　test(gui): 主線與 PR 連紅 test_gui_zone_frame_browser.py（第 107 行 #zone-page 停在讀取中 5 秒逾時） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2106">#2106</a>（合併請求）合進主線，關掉時間 2026-12-23 05:38</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2065">#2065</a>　test(gui): 雲端偶發紅 test_gui_gradient_build_replies_browser::test_build_status_and_result_explain_skips_and_read_old_files（開跑前核對中 #2001 後再現） — 由 PR <a href="https://github.com/neknufelet/aosr-v3/pull/2106">#2106</a>（合併請求）合進主線，關掉時間 2026-12-23 05:38</li>
-<li class="bad"><a href="https://github.com/neknufelet/aosr-v3/issues/2099">#2099</a>　03 貼什麼固定骨架與小俯視圖選面（整體版面重整第 2 棒，#1386）　<span class="bad">收據 run 51150451009 不是綠的（那一跑或某一支檢查沒過）</span></li>
-<li class="bad"><a href="https://github.com/neknufelet/aosr-v3/issues/2089">#2089</a>　全站右上角精簡房間選單與 04 結果頁重排、共用三步收尾頁底（整體版面重整第 5 棒，#1386）　<span class="bad">收據 run 51126736502 不是綠的（那一跑或某一支檢查沒過）</span></li></ul>
+<li class="bad"><a href="https://github.com/neknufelet/aosr-v3/issues/2099">#2099</a>　03 貼什麼固定骨架與小俯視圖選面（整體版面重整第 2 棒，#1386）　<span class="bad">收據 run 51150451009 不是綠的（那一跑或某一支檢查沒過）</span></li></ul>
 <h2>正在做</h2>
-<p>開著的合併請求（PR，等人看等人合）（2 張）</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/pull/2111">#2111</a>　feat(gui): 「最佳化材料」頁換成跟 03 同一個固定骨架，紀錄照要做的事分組（#2110）　<span class="meta">最後動過 2026-12-23 08:27</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/pull/2108">#2108</a>　feat(gui): 03 一份清單跟圖對照、每面數字、改一區小面板與厚度尺（#2103）　<span class="meta">最後動過 2026-12-23 10:02</span>　—</li></ul><p>其他開著的票（含等條件才立得起來的卡，標籤 deferred-cards）（227 張）</p>
-<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2116">#2116</a>　從最佳化材料頁回 03 時，回到原本看的那一面（單面）　<span class="meta">最後動過 2026-12-23 08:52</span>　—</li>
+<p>開著的合併請求（PR，等人看等人合）（4 張）</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/pull/2123">#2123</a>　docs(design): 架構圖正本對齊目前主線（#2121）　<span class="meta">最後動過 2026-12-23 11:37</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/pull/2120">#2120</a>　feat(gui): 03 原地切區：拖完框先問貼什麼，點一種就切下接到貼法（整體版面重整第 4 棒 #2112）　<span class="meta">最後動過 2026-12-23 11:45</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/pull/2119">#2119</a>　feat(gui): 最佳化材料做完自動完整重算、放進 04 結果（#2114、#1382）　<span class="meta">最後動過 2026-12-23 12:03</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/pull/2111">#2111</a>　feat(gui): 「最佳化材料」頁換成跟 03 同一個固定骨架，紀錄照要做的事分組（#2110）　<span class="meta">最後動過 2026-12-23 11:35</span>　—</li></ul><p>其他開著的票（含等條件才立得起來的卡，標籤 deferred-cards）（229 張）</p>
+<ul><li><a href="https://github.com/neknufelet/aosr-v3/issues/2124">#2124</a>　03 能搬、改、刪切好的框之後，收掉尺寸表舊入口（原第 7 棒，延後）　<span class="meta">最後動過 2026-12-23 11:55</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2122">#2122</a>　03 清單考卷抓不到剛開頁的位置偏移（先點看法分頁才量）　<span class="meta">最後動過 2026-12-23 11:11</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2121">#2121</a>　架構圖正本對齊目前主線（上次整體核對停在 12-15）　<span class="meta">最後動過 2026-12-23 11:31</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2116">#2116</a>　從最佳化材料頁回 03 時，回到原本看的那一面（單面）　<span class="meta">最後動過 2026-12-23 08:52</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2115">#2115</a>　03：從「指定」改回「最佳化材料」時保留牆上原貼層（第 3 棒審查留下的）　<span class="meta">最後動過 2026-12-23 08:51</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2114">#2114</a>　最佳化材料做完自動接著完整重算、放進 04 結果（整體版面重整第 8 棒，#1382、#1386）　<span class="meta">最後動過 2026-12-23 08:41</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/2113">#2113</a>　全站把第 3 步的名稱「貼什麼」改成「材料」（頂列寫「03 材料」）　<span class="meta">最後動過 2026-12-23 08:40</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/2112">#2112</a>　03 貼什麼原地切區：拖框放開就選貼什麼、切區期間防誤離（整體版面重整第 4 棒，#1386）　<span class="meta">最後動過 2026-12-23 08:26</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2113">#2113</a>　全站把第 3 步的名稱「貼什麼」改成「材料」（頂列寫「03 材料」）　<span class="meta">最後動過 2026-12-23 11:25</span>　—</li>
+<li><a href="https://github.com/neknufelet/aosr-v3/issues/2112">#2112</a>　03 貼什麼原地切區：拖框放開就選貼什麼、切區期間防誤離（整體版面重整第 4 棒，#1386）　<span class="meta">最後動過 2026-12-23 11:10</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2110">#2110</a>　最佳化材料頁與紀錄統一骨架、圖例與共用收尾頁底，保留雙顯卡並排（整體版面重整第 6 棒，#1386）　<span class="meta">最後動過 2026-12-23 08:13</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2109">#2109</a>　挑材料頁：替身建好後，沒開跑的原因偶爾被清掉；預覽剛好失敗時不會自己再問　<span class="meta">最後動過 2026-12-23 05:32</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2107">#2107</a>　挑材料頁：打字後按 Tab 會送兩筆一樣的預覽，慢的時候要多等一筆　<span class="meta">最後動過 2026-12-23 05:12</span>　—</li>
-<li><a href="https://github.com/neknufelet/aosr-v3/issues/2103">#2103</a>　03 貼什麼清單聯動、每面數字、改一區面板與厚度尺（整體版面重整第 3 棒，#1386）　<span class="meta">最後動過 2026-12-23 05:23</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2102">#2102</a>　建替身途中改了搜尋設定檔的數字，開跑前看不出來　<span class="meta">最後動過 2026-12-23 01:50</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2101">#2101</a>　原牆基準執行紀錄保存完整母房名，防 180 字同名房在長房設計封存後跨房誤列（#2089 後續）　<span class="meta">最後動過 2026-12-23 01:31</span>　—</li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/2096">#2096</a>　並排的兩份搜尋設定不同時不該標「較好」（只在自訂設定檔時發生）　<span class="meta">最後動過 2026-12-22 19:33</span>　—</li>
@@ -312,283 +316,283 @@ border:1px solid var(--line);border-radius:10px}
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/15">#15</a>　shell-scripts-in-repo: repo 裡零支 shell 腳本，這張卡沒有對象　<span class="meta">最後動過 2026-12-08 10:21</span>　<span class="tag">deferred-cards</span></li>
 <li><a href="https://github.com/neknufelet/aosr-v3/issues/10">#10</a>　design-report-exists: v3 自己的設計報告還沒產出，這張卡沒有對象　<span class="meta">最後動過 2026-12-08 10:21</span>　<span class="tag">deferred-cards</span></li></ul>
 <h2>健康燈</h2>
-<div class="light ok">主線最近一次雲端檢查（verify）：綠——綠（過了）。那一跑從首個工作開始到末個工作結束共 約 22 分鐘（1356 秒）。</div>
+<div class="light ok">主線最近一次雲端檢查（verify）：綠——綠（過了）。那一跑從首個工作開始到末個工作結束共 約 31 分鐘（1877 秒）。</div>
 <details><summary>看那一跑每一步（中文那幾步就是一支一支的檢查）</summary><div class="fold"><div class="scroll"><table>
 <tr><th>工作（job）</th><th>那一步</th><th>結論</th><th>跑了多久</th></tr>
-<tr><td>timing-history</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>timing-history</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>timing-history</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>timing-history</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>timing-history</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>timing-history</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>timing-history</td><td>固定本跑共用的歷史耗時快照</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
+<tr><td>timing-history</td><td>固定本跑共用的歷史耗時快照</td><td><span class="ok">綠（過了）</span></td><td>16 秒</td></tr>
 <tr><td>timing-history</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>timing-history</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>timing-history</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>timing-history</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>timing-history</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-c</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-c</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-c</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
-<tr><td>shard-c</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-c</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
-<tr><td>shard-c</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>62 秒</td></tr>
-<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1042 秒</td></tr>
-<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-c</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-i</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-i</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-i</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-i</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>27 秒</td></tr>
-<tr><td>shard-i</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-i</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
-<tr><td>shard-i</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>60 秒</td></tr>
-<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>769 秒</td></tr>
-<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-i</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-b</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-b</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-b</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-b</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-b</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>25 秒</td></tr>
-<tr><td>shard-b</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>13 秒</td></tr>
-<tr><td>shard-b</td><td>密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>87 秒</td></tr>
-<tr><td>shard-b</td><td>寫法警衛——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>25 秒</td></tr>
-<tr><td>shard-b</td><td>型別警衛——型別對不上就紅、公開函式一律要有標註、逃生門一律紅——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>83 秒</td></tr>
-<tr><td>shard-b</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-b</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-b</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
-<tr><td>shard-b</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>58 秒</td></tr>
-<tr><td>shard-b</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>670 秒</td></tr>
-<tr><td>shard-b</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-b</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-b</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-e</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-e</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-e</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-e</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-e</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>13 秒</td></tr>
-<tr><td>shard-e</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>75 秒</td></tr>
-<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1162 秒</td></tr>
-<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-e</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-a</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-a</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
+<tr><td>shard-a</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>把 status 分支上的機器收據鏡到被忽略的目錄（三張收據卡與後設測試讀這裡；不上網，checkout 已帶 origin/status）</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-a</td><td>規矩卡——驗欄位、掛載、血債編號、票號；附的樣本真的會咬由後設測試第 2 回守</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-a</td><td>離開碼誠實——驗靜態、GIT_DIR、空集合與外殼；其餘三針由後設測試第 3、4、5 回守</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-a</td><td>進度待辦不准手寫進版控——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>入口檔的規矩節等於重生結果、指路牌等於登記的那一段、生成段不留佔位、不超過行數上限——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>決策紙一題一檔、取代關係雙向、鏈不成環——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>決策紙總目錄必須等於重生結果</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>docs 的標頭要齊、逐類與總量份數有上限、每一行有字元上限、三類裡面不准再分層——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>文件標記的設定值必須跟 TOML 設定表一致</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>每次開工會載入的檔不准出現模型名、CLI 名、用量字樣——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>檔案放哪裡走白名單、路徑純 ASCII——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>雲端工作不准無聲死掉——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>路徑與連結都要解析得到、不准指到 repo 外——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-a</td><td>測試不准依賴環境現況、不准寫進真 repo——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-a</td><td>提交身分在名單裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>環境交給 uv 管、uv run 是唯一入口——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
+<tr><td>shard-a</td><td>能力與驗證範圍表要有證據撐——validated 指名的考卷與答案檔都在、入口都有模組、狀態只認三個值——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>基礎物理量單一來源——產品不准手寫聲速那幾個數、凍結答案要記自己的條件、設定檔不准存 ρc——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>精度契約的尺只住一份登記簿——產品不准契約常數、改值要帶新紙、每條指得到紙與考卷——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>門檻數字只准住在卡的登記簿——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>合併門口的設定從伺服器回讀比對——兩支具名准上網檢查之一（決策紙 main-branch-two-required-checks）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>關掉的票都要有一個合進主線的關票 PR——第二支准上網的檢查（決策紙 issue-lifecycle-backlog-status-and-closing）</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-a</td><td>雲端收據欄位齊全、每個數字有證據——讀鏡像（上面那一步鏡的）自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>算數的收據來自雲端那一跑、自報離開碼不算——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>收據不准由被查的那一跑寫、不准由人寫——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>文件裡的 commit sha 與雲端 run id 必須解析得到——自己跑一次乾淨樹（sha 對本機物件庫，run id 對鏡像）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>從上一代抓來的答案檔要帶出身，donor 三格與 env 要等於登記的那一顆——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>FEniCS 凍結答案要帶出身、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>TMM 凍結答案要帶出身、原套件提交要對上、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>開子行程的考卷要帶三格處理器釘選——child_process_env(...) 要直接包在共用小工具裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-a</td><td>每筆放行都要有理由與到期日——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-a</td><td>ruff——寫法警衛的另一半（規則集與它的數字住在 pyproject.toml 的 [tool.ruff]）</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>新家的 import 只准往下流、不准成環、只有最底一層准碰機器設定——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-a</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-a</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-a</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
+<tr><td>shard-a</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>47 秒</td></tr>
+<tr><td>shard-a</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>677 秒</td></tr>
+<tr><td>shard-a</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-a</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-a</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-d</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-d</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-d</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-d</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-d</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
 <tr><td>shard-d</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-d</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-d</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>shard-d</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-d</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-d</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-d</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
-<tr><td>shard-d</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-d</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-d</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-d</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
+<tr><td>shard-d</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-d</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-d</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>80 秒</td></tr>
-<tr><td>shard-d</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>964 秒</td></tr>
+<tr><td>shard-d</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>65 秒</td></tr>
+<tr><td>shard-d</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>715 秒</td></tr>
 <tr><td>shard-d</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-d</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-d</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-d</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-d</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-d</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-f</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-f</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-f</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>shard-f</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>shard-f</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
 <tr><td>shard-f</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-f</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-f</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
 <tr><td>shard-f</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-f</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-f</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-f</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
 <tr><td>shard-f</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
-<tr><td>shard-f</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-f</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>70 秒</td></tr>
-<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1030 秒</td></tr>
-<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-f</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>76 秒</td></tr>
+<tr><td>shard-f</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1215 秒</td></tr>
+<tr><td>shard-f</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-f</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-f</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-a</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-a</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-a</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
-<tr><td>shard-a</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>把 status 分支上的機器收據鏡到被忽略的目錄（三張收據卡與後設測試讀這裡；不上網，checkout 已帶 origin/status）</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
-<tr><td>shard-a</td><td>規矩卡——驗欄位、掛載、血債編號、票號；附的樣本真的會咬由後設測試第 2 回守</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-a</td><td>離開碼誠實——驗靜態、GIT_DIR、空集合與外殼；其餘三針由後設測試第 3、4、5 回守</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-a</td><td>進度待辦不准手寫進版控——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>入口檔的規矩節等於重生結果、指路牌等於登記的那一段、生成段不留佔位、不超過行數上限——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>決策紙一題一檔、取代關係雙向、鏈不成環——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>決策紙總目錄必須等於重生結果</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>docs 的標頭要齊、逐類與總量份數有上限、每一行有字元上限、三類裡面不准再分層——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>文件標記的設定值必須跟 TOML 設定表一致</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>每次開工會載入的檔不准出現模型名、CLI 名、用量字樣——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>檔案放哪裡走白名單、路徑純 ASCII——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>雲端工作不准無聲死掉——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>路徑與連結都要解析得到、不准指到 repo 外——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-a</td><td>測試不准依賴環境現況、不准寫進真 repo——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-a</td><td>提交身分在名單裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>環境交給 uv 管、uv run 是唯一入口——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
-<tr><td>shard-a</td><td>能力與驗證範圍表要有證據撐——validated 指名的考卷與答案檔都在、入口都有模組、狀態只認三個值——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>基礎物理量單一來源——產品不准手寫聲速那幾個數、凍結答案要記自己的條件、設定檔不准存 ρc——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-a</td><td>精度契約的尺只住一份登記簿——產品不准契約常數、改值要帶新紙、每條指得到紙與考卷——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>門檻數字只准住在卡的登記簿——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>合併門口的設定從伺服器回讀比對——兩支具名准上網檢查之一（決策紙 main-branch-two-required-checks）</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>關掉的票都要有一個合進主線的關票 PR——第二支准上網的檢查（決策紙 issue-lifecycle-backlog-status-and-closing）</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-a</td><td>雲端收據欄位齊全、每個數字有證據——讀鏡像（上面那一步鏡的）自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-a</td><td>算數的收據來自雲端那一跑、自報離開碼不算——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-a</td><td>收據不准由被查的那一跑寫、不准由人寫——讀鏡像自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-a</td><td>文件裡的 commit sha 與雲端 run id 必須解析得到——自己跑一次乾淨樹（sha 對本機物件庫，run id 對鏡像）</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>從上一代抓來的答案檔要帶出身，donor 三格與 env 要等於登記的那一顆——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>FEniCS 凍結答案要帶出身、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>TMM 凍結答案要帶出身、原套件提交要對上、題目雜湊要重算、重錄不准只換數字——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>開子行程的考卷要帶三格處理器釘選——child_process_env(...) 要直接包在共用小工具裡——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-a</td><td>每筆放行都要有理由與到期日——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>11 秒</td></tr>
-<tr><td>shard-a</td><td>ruff——寫法警衛的另一半（規則集與它的數字住在 pyproject.toml 的 [tool.ruff]）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>新家的 import 只准往下流、不准成環、只有最底一層准碰機器設定——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-a</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-a</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
-<tr><td>shard-a</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-a</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>70 秒</td></tr>
-<tr><td>shard-a</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>799 秒</td></tr>
-<tr><td>shard-a</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-a</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-a</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-l</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-l</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-l</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-l</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-l</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-l</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-l</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-l</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>13 秒</td></tr>
-<tr><td>shard-l</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>72 秒</td></tr>
-<tr><td>shard-l</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>783 秒</td></tr>
-<tr><td>shard-l</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-l</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-l</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-l</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-k</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-f</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-f</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-e</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-e</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-e</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-e</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-e</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-e</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>16 秒</td></tr>
+<tr><td>shard-e</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>84 秒</td></tr>
+<tr><td>shard-e</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1227 秒</td></tr>
+<tr><td>shard-e</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-e</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-e</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-b</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-b</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-b</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-b</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-b</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-b</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>16 秒</td></tr>
+<tr><td>shard-b</td><td>密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>115 秒</td></tr>
+<tr><td>shard-b</td><td>寫法警衛——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>31 秒</td></tr>
+<tr><td>shard-b</td><td>型別警衛——型別對不上就紅、公開函式一律要有標註、逃生門一律紅——自己跑一次乾淨樹</td><td><span class="ok">綠（過了）</span></td><td>102 秒</td></tr>
+<tr><td>shard-b</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-b</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-b</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
+<tr><td>shard-b</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>72 秒</td></tr>
+<tr><td>shard-b</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>883 秒</td></tr>
+<tr><td>shard-b</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-b</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-b</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-j</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-j</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-j</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>10 秒</td></tr>
+<tr><td>shard-j</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-j</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
+<tr><td>shard-j</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>75 秒</td></tr>
+<tr><td>shard-j</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>958 秒</td></tr>
+<tr><td>shard-j</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-j</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-j</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-c</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-c</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-c</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-c</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-c</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>20 秒</td></tr>
+<tr><td>shard-c</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-c</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-c</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
+<tr><td>shard-c</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>60 秒</td></tr>
+<tr><td>shard-c</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>763 秒</td></tr>
+<tr><td>shard-c</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-c</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-k</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-k</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
 <tr><td>shard-k</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
 <tr><td>shard-k</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-k</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
 <tr><td>shard-k</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-k</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
 <tr><td>shard-k</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-k</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-k</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
+<tr><td>shard-k</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-k</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>12 秒</td></tr>
 <tr><td>shard-k</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-k</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>74 秒</td></tr>
-<tr><td>shard-k</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1136 秒</td></tr>
+<tr><td>shard-k</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>51 秒</td></tr>
+<tr><td>shard-k</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>846 秒</td></tr>
 <tr><td>shard-k</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-k</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-k</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-k</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-k</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-k</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-g</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-g</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-g</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-g</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-g</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>shard-g</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
-<tr><td>shard-g</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>76 秒</td></tr>
-<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1159 秒</td></tr>
-<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-g</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>shard-h</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
-<tr><td>shard-h</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-i</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-i</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-i</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-i</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
+<tr><td>shard-i</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-i</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
+<tr><td>shard-i</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>72 秒</td></tr>
+<tr><td>shard-i</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>910 秒</td></tr>
+<tr><td>shard-i</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-i</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-l</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-l</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-l</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-l</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-l</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-l</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-l</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-l</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>14 秒</td></tr>
+<tr><td>shard-l</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>74 秒</td></tr>
+<tr><td>shard-l</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1211 秒</td></tr>
+<tr><td>shard-l</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-l</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-l</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-l</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-h</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-h</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>shard-h</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>4 秒</td></tr>
 <tr><td>shard-h</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-h</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
 <tr><td>shard-h</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-h</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
+<tr><td>shard-h</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
 <tr><td>shard-h</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
@@ -596,52 +600,53 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td>shard-h</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>15 秒</td></tr>
 <tr><td>shard-h</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>shard-h</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>76 秒</td></tr>
-<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>865 秒</td></tr>
-<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-h</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>80 秒</td></tr>
+<tr><td>shard-h</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>1079 秒</td></tr>
+<tr><td>shard-h</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
 <tr><td>shard-h</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>shard-h</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-h</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-j</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
-<tr><td>shard-j</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
-<tr><td>shard-j</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>8 秒</td></tr>
-<tr><td>shard-j</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>25 秒</td></tr>
-<tr><td>shard-j</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-j</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>shard-j</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>16 秒</td></tr>
-<tr><td>shard-j</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>56 秒</td></tr>
-<tr><td>shard-j</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>745 秒</td></tr>
-<tr><td>shard-j</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-j</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>shard-j</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>shard-j</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
-<tr><td>verify</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
-<tr><td>verify</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
-<tr><td>verify</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-h</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>5 秒</td></tr>
+<tr><td>shard-g</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-g</td><td>停用執行器預裝的微軟套件源</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-g</td><td>計算 gmsh 系統函式庫快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>讀取 gmsh 系統函式庫快取</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>shard-g</td><td>裝 gmsh 載入要的系統圖形函式庫</td><td><span class="ok">綠（過了）</span></td><td>3 秒</td></tr>
+<tr><td>shard-g</td><td>儲存 gmsh 系統函式庫快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>計算瀏覽器安裝包快取鑰匙</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>讀取瀏覽器安裝包快取</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-g</td><td>放回瀏覽器安裝包並記下先前清單</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
+<tr><td>shard-g</td><td>裝無頭瀏覽器（畫面考卷用；版本跟著 dev 群組釘的 playwright 走）</td><td><span class="ok">綠（過了）</span></td><td>13 秒</td></tr>
+<tr><td>shard-g</td><td>封存瀏覽器安裝包並記錄實裝版本</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>儲存瀏覽器安裝包快取（僅未命中）</td><td><span class="warn">跳過</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>全套清點與分片參數</td><td><span class="ok">綠（過了）</span></td><td>71 秒</td></tr>
+<tr><td>shard-g</td><td>正式分片考卷與結束當下的 junit 綁定</td><td><span class="ok">綠（過了）</span></td><td>947 秒</td></tr>
+<tr><td>shard-g</td><td>封存本片來源與證據</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>2 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>shard-g</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>verify</td><td>Set up job</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
+<tr><td>verify</td><td>Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
+<tr><td>verify</td><td>Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>verify</td><td>裝依賴</td><td><span class="ok">綠（過了）</span></td><td>7 秒</td></tr>
-<tr><td>verify</td><td>下載本跑本次各片的證據包</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
-<tr><td>verify</td><td>綠必須是真的綠——收據不准有 skip、收集數不准低於地板</td><td><span class="ok">綠（過了）</span></td><td>9 秒</td></tr>
+<tr><td>verify</td><td>下載本跑本次各片的證據包</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
+<tr><td>verify</td><td>綠必須是真的綠——收據不准有 skip、收集數不准低於地板</td><td><span class="ok">綠（過了）</span></td><td>6 秒</td></tr>
 <tr><td>verify</td><td>上傳收據片段（前面紅了也要傳——那正是要留證據的時候）</td><td><span class="ok">綠（過了）</span></td><td>1 秒</td></tr>
 <tr><td>verify</td><td>Post Run astral-sh/setup-uv@v5</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>verify</td><td>Post Run actions/checkout@v4</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 <tr><td>verify</td><td>Complete job</td><td><span class="ok">綠（過了）</span></td><td>0 秒</td></tr>
 </table></div>
-<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/51224062750">雲端那一跑（run 51224062750）</a>，狀態 completed　開始 2026-12-23 10:02　對著提交（commit）6b79fb6fd363　收工 2026-12-23 10:24。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light ok">收據（雲端那一跑留下的成績單）齊全：最近 20 跑每一跑都有收據。</div>
-<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（3123 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
-<p class="ok">每一跑都有收據。</p></div></details><div class="light bad">關掉的票串不起綠收據的有 2 張：有 PR 做掉它、但收據串不起來的有 2 張（#2099、#2089）——票關了，東西有沒有進主線只能靠人記得。</div>
-<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（3123 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
+<p class="meta">那一跑是 <a href="https://github.com/neknufelet/aosr-v3/actions/runs/51237055233">雲端那一跑（run 51237055233）</a>，狀態 completed　開始 2026-12-23 11:22　對著提交（commit）162bbc2d516e　收工 2026-12-23 11:54。這一頁只認雲端那一跑的結論，本機跑綠不算數。</p></div></details><div class="light ok">收據（雲端那一跑留下的成績單）齊全：最近 20 跑每一跑都有收據。</div>
+<details><summary>看缺收據的那幾跑</summary><div class="fold"><p class="meta">收據讀自 origin/status（3128 份收據）。收據是雲端那一跑留下的成績單。比對的是收據裡的 run id；還在跑的那一跑不算（它本來就還沒有收據）。</p>
+<p class="ok">每一跑都有收據。</p></div></details><div class="light bad">關掉的票串不起綠收據的有 1 張：有 PR 做掉它、但收據串不起來的有 1 張（#2099）——票關了，東西有沒有進主線只能靠人記得。</div>
+<details><summary>看逐票三格（做掉的 PR、那顆提交（commit）、綠收據）</summary><div class="fold"><p class="meta">收據讀自 origin/status（3128 份收據）。綠是從收據的欄位重算的：那一跑綠、verify 那個工作（job）綠、而且每一支檢查的離開碼都是 0——不看收據自報的那一欄。</p>
 <div class="scroll"><table>
 <tr><th>票</th><th>標題</th><th>關掉的時間</th><th>做掉它的 PR</th><th>併出來那一顆提交（commit）</th><th>綠收據</th></tr>
+<tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2103">#2103</a></td><td>03 貼什麼清單聯動、每面數字、改一區面板與厚度尺（整體版面重整第 3 棒，#1386）</td><td>2026-12-23 11:22</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2108">#2108</a></td><td><code>162bbc2d516e</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51237055233">雲端那一跑（run 51237055233）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2117">#2117</a></td><td>斜牆有分區時，02 頁的早反射提醒算不出來（KeyError）</td><td>2026-12-23 10:02</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2118">#2118</a></td><td><code>6b79fb6fd363</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51224062750">雲端那一跑（run 51224062750）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2097">#2097</a></td><td>兩張卡並排頁收尾：切換後可能停錯、預覽沒更新就能按、查不到服務時狀態與清單不對</td><td>2026-12-23 06:23</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2098">#2098</a></td><td><code>c11fb0400f48</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51185622839">雲端那一跑（run 51185622839）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2081">#2081</a></td><td>按一次就在兩張卡上跑不同起點的搜尋：顯卡選單加「自動」，第二個起點由系統產生</td><td>2026-12-23 06:23</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2091">#2091</a></td><td><code>c11fb0400f48</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51185622839">雲端那一跑（run 51185622839）</a></td></tr>
@@ -649,7 +654,6 @@ border:1px solid var(--line);border-radius:10px}
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2105">#2105</a></td><td>test(gui): 主線與 PR 連紅 test_gui_zone_frame_browser.py（第 107 行 #zone-page 停在讀取中 5 秒逾時）</td><td>2026-12-23 05:38</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2106">#2106</a></td><td><code>7d3a1dca156e</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51176620743">雲端那一跑（run 51176620743）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2065">#2065</a></td><td>test(gui): 雲端偶發紅 test_gui_gradient_build_replies_browser::test_build_status_and_result_explain_skips_and_read_old_files（開跑前核對中 #2001 後再現）</td><td>2026-12-23 05:38</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2106">#2106</a></td><td><code>7d3a1dca156e</code></td><td><span class="ok">綠</span>　<a href="https://github.com/neknufelet/aosr-v3/actions/runs/51176620743">雲端那一跑（run 51176620743）</a></td></tr>
 <tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2099">#2099</a></td><td>03 貼什麼固定骨架與小俯視圖選面（整體版面重整第 2 棒，#1386）</td><td>2026-12-23 03:34</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2100">#2100</a></td><td><code>95cb8a0a2695</code></td><td><span class="bad">收據 run 51150451009 不是綠的（那一跑或某一支檢查沒過）</span></td></tr>
-<tr><td><a href="https://github.com/neknufelet/aosr-v3/issues/2089">#2089</a></td><td>全站右上角精簡房間選單與 04 結果頁重排、共用三步收尾頁底（整體版面重整第 5 棒，#1386）</td><td>2026-12-23 01:44</td><td><a href="https://github.com/neknufelet/aosr-v3/pull/2093">#2093</a></td><td><code>6f05a0a9254d</code></td><td><span class="bad">收據 run 51126736502 不是綠的（那一跑或某一支檢查沒過）</span></td></tr>
 </table></div></div></details>
 <h2>路線走到哪（里程碑 milestone，一段路線）</h2>
 <div class="ms"><a href="https://github.com/neknufelet/aosr-v3/milestone/1">batch-1</a>　<span class="meta">關了</span>　關掉 1／還開著 0　<span class="meta">100%</span><div class="bar"><span style="width:100%"></span></div></div>
@@ -742,8 +746,8 @@ border:1px solid var(--line);border-radius:10px}
 </details>
 <h2>主線（repo：neknufelet/aosr-v3）</h2>
 <p>算這一頁的那棵樹在 <strong>main</strong>：比 origin/main（GitHub 上的主線）領先 0 筆、落後 0 筆。</p>
-<p>最新一筆（提交）：<code>6b79fb6fd363</code>　Merge pull request #2118 from neknufelet/fix/2117-early-reflection-corner-zones　（2026-12-23 10:02）</p>
-<p class="foot">算出時間：2026-12-23 10:25（台北時間）。算這一頁的是：雲端 run 51227767270（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/51227767270。這一頁反映的是：main 的 6b79fb6fd363（Merge pull request #2118 from neknufelet/fix/2117-early-reflection-corner-zones）；接在 verify run 51224062750 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
+<p>最新一筆（提交）：<code>162bbc2d516e</code>　Merge pull request #2108 from neknufelet/neknufelet/holistic-b3-list-edit-ruler-2103　（2026-12-23 11:22）</p>
+<p class="foot">算出時間：2026-12-23 12:03（台北時間）。算這一頁的是：雲端 run 51241925247（第 1 次嘗試）：https://github.com/neknufelet/aosr-v3/actions/runs/51241925247。這一頁反映的是：main 的 162bbc2d516e（Merge pull request #2108 from neknufelet/neknufelet/holistic-b3-list-edit-ruler-2103）；接在 verify run 51237055233 之後算的。這頁由機器算出，不要手改；手改會被下一次合併蓋掉。這一頁由機器算出，每次併入主線由雲端重算重推；算不出資料的時候它回離開碼 2（工具自壞），不產一頁沒資料的。固定網址：<a href="https://neknufelet.github.io/aosr-v3/">https://neknufelet.github.io/aosr-v3/</a></p>
 </div>
 </body>
 </html>
