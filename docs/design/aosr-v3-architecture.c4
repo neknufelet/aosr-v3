@@ -375,7 +375,7 @@ model {
 
   // ═══════════════════════ 關係：資料流 ═══════════════════════
 
-  florian -[flow]-> aosr.gui '在網頁填房間、材料、喇叭座位'
+  florian -[flow]-> aosr.gui '填一份方案'
   room_file -[flow]-> aosr.geometry '讀成外殼'
   settings_files -[flow]-> aosr.config '讀規定'
   aosr.config -[flow]-> aosr.physics '頻率軸、物理常數、精度'
@@ -397,7 +397,7 @@ model {
   aosr.gradient -[flow]-> coder.data '搜尋與終點'
   aosr.reporting -[flow]-> coder.data '結果'
   coder.data -[flow]-> aosr.gui '讀回結果'
-  aosr.gui -[flow]-> florian '平面圖、側面圖、結果與比較'
+  aosr.gui -[flow]-> florian '圖與結果'
 
   // ═══════════════════════ 關係：跑在哪裡 ═══════════════════════
 
