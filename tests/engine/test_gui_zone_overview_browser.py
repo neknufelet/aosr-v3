@@ -18,7 +18,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import open_zone_page, wait_settled
-from tests.engine._zone_material_steps import open_groups
+from tests.engine._zone_material_steps import APART_GROUPS as _GROUPS, expect_other_walls, open_groups
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_tally_room import CASES, NAME as TALLY_NAME, Case, folded_numbers
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
@@ -50,8 +50,6 @@ _LIST = """([zones, ruleKey]) => { const list = zoneSearchList(zones, ruleKey);
 # 圖上每一區畫成哪一種：「牆/區代號」→ search／fixed／still／opening。
 _SHOWN = """() => Object.fromEntries([...document.querySelectorAll('#zone-map [data-zone]')].map(zone =>
     [`${zone.dataset.wall}/${zone.dataset.zone}`, zone.dataset.shown]))"""
-_GROUPS = """() => [...document.querySelectorAll('#zone-special .zv-group')].map(group =>
-    ({zones: group.dataset.zones.split(' '), what: group.querySelector('.zv-what').textContent}))"""
 _STATE = "() => JSON.stringify([zoneDesign, scheme])"
 
 
@@ -192,17 +190,13 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("main")).to_be_hidden()
         expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
-        # 規則：沒貼東西的那 13 區，畫面上叫不貼（下拉顯示「沒圈，用初始材質」，沒有材料那一格）。
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
-        expect(page.locator("#zone-rule-mode")).to_have_value("keep_original")
-        expect(page.locator("#zone-rule-mode option:checked")).to_have_text("沒圈，用初始材質")
-        expect(page.locator("#zone-rule-material")).to_have_count(0)
+        # 沒貼東西的那 13 區牆：畫面上叫初始材質，沒畫虛線框；貼著東西的 4 區各是另外指定。
+        expect_other_walls(page, "still", 4)
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
         assert [group["zones"] for group in groups] == [["yL/z1", "yL/z2"], ["yL/z3"], ["y0/z1"]]
-        assert all(cast(str, group["what"]).startswith("指定材料：") for group in groups)
-        expect(page.locator("#zone-special h2")).to_have_text("另外指定的 4 區")
-        expect(page.locator("#zone-special-reset")).to_have_text("這 4 區改回跟其他牆面一樣")
-        expect(page.locator("#zone-special .zv-group").first.locator(".zv-where-line").first).to_have_text("A-1")
+        assert all(cast(str, group["what"]).startswith("指定：") for group in groups)
+        expect(page.locator("#zone-slot .zv-method-row[data-zones='yL/z1 yL/z2'] .zv-where")).to_have_text("A-1、A-2")
+        expect(page.locator("#zone-slot .zv-method-row[data-zones='yL/z1 yL/z2'] .zv-row-count")).to_have_text("2 區")
         # 圖：貼了東西的六塊是指定材料的顏色，門窗畫斜線，沒有哪一區最佳化材料；地毯算初始材質。
         assert _shown(page, "fixed") == {"yL/z1", "yL/z2", "yL/z3", "y0/z1", "ceiling/z1", "ceiling/z2"}
         assert _shown(page, "opening") == {"xL/door", "xL/window"}
@@ -217,12 +211,12 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         assert page.locator("#zone-result-still, #zone-result-opening").all_text_contents() == [
             "初始材質 21 區：牆面 13 區、天花 4 區、地板", "門窗 2 區：門 1 扇、窗 1 扇"]
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        # 區名與尺寸平常收著，點開才有。
-        expect(page.locator("#zone-details table")).to_be_hidden()
-        page.locator("#zone-details summary").click()
-        detail = page.locator("#zone-details tr[data-zone='yL/z3']")
-        expect(detail).to_contain_text("A-3")
-        expect(detail).to_contain_text("公尺")
+        # 每一區的號碼與尺寸在「照牆面」。
+        expect(page.locator("#zone-list-row-yL-z3")).to_have_count(0)
+        page.locator("#zone-list-by-wall").click()
+        detail = page.locator("#zone-list-row-yL-z3")
+        expect(detail.locator("b")).to_have_text("A-3")
+        expect(detail.locator(".zv-size")).to_have_text("1.20 × 1.30")
         expect(detail).not_to_contain_text("z3")
         page.screenshot(path=str(tmp_path / "overview-as-saved.png"))
         # 只看不改；回到原本那一頁照樣在。
@@ -237,7 +231,12 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
 
 
 def _check_group_candidate_explanation(page: Page) -> None:
-    page.locator("#zone-group").get_by_role("button", name="選這幾區").click()
+    page.locator("#zone-group-select").click()
+    # 可調的各自能調多少寫在小框那一列；名字拿掉「（可調厚度與空腔）」（adjustableDescription、shortLabel）。
+    for wool, words in (("glass_wool_48k", "棉厚 50–200 mm背後空腔 0–250 mm"), ("glass_wool_24k", "棉厚 50–200 mm背後空腔 沒有（直接貼牆）"),
+                        ("glass_wool_96k", "棉厚 50–200 mm背後空腔 沒有（直接貼牆）")):
+        expect(page.locator(f"#zone-panel-row-{wool} .zv-range")).to_contain_text(words)
+        expect(page.locator(f"#zone-panel-row-{wool}")).not_to_contain_text("（可調")
     page.locator("#zone-panel-candidate-info > summary").click()
     explanation = page.locator("#zone-panel-search-from")
     expect(explanation).to_be_visible()
@@ -255,14 +254,11 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        # 規則：最佳化材料（13 區同一份清單）。另外指定照最先出現的順序：前牆兩塊指定材料、後牆清單不一樣的那一區、左牆不貼。
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
-        expect(page.locator("#zone-rule-mode")).to_have_value("search")
-        expect(page.locator("#zone-rule-material")).to_have_count(0)
+        # 最佳化材料的 13 區牆同一份清單，沒畫虛線框。另外指定的 4 區照貼法排：後牆清單不一樣的那一區、前牆兩塊指定材料、左牆初始材質。
+        expect_other_walls(page, "search", 4)
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
-        assert [group["zones"] for group in groups] == [["yL/z1", "yL/z2"], ["y0/auto1"], ["x0/whole_wall"]]
-        assert [cast(str, group["what"]).split("：")[0] for group in groups] == ["指定材料", "最佳化材料", "沒圈，用初始材質"]
-        expect(page.locator("#zone-special h2")).to_have_text("另外指定的 4 區")
+        assert [group["zones"] for group in groups] == [["y0/auto1"], ["yL/z1", "yL/z2"], ["x0/whole_wall"]]
+        assert [cast(str, group["what"])[:2] for group in groups] == ["48", "指定", "初始"]
         searching = ({f"yL/{key}" for key in ("z3", "auto1", "auto2")} | {f"y0/{key}" for key in ("z1", "auto1", "auto2", "auto3", "auto4")}
                      | {f"xL/auto{n}" for n in range(1, 7)} | {"ceiling/z1"})
         assert _shown(page, "search") == searching
@@ -275,22 +271,17 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
         expect(page.locator("#zone-group")).to_have_attribute("data-count", "14")
         expect(page.locator("#zone-result-search")).to_contain_text("最佳化材料 15 區")
         expect(page.locator("#zone-group-who")).to_be_visible()
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 14 區：沒另外指定的牆區、F-1")
+        expect(page.locator("#zone-group-who")).to_contain_text("、F-1")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
-        expect(page.locator("#zone-group-choices > [data-choice]").last).to_have_text("也可以不貼（初始材質）")
+        expect(page.locator("#zone-group-choices > [data-choice]").last).to_have_text("可不貼")
         assert _dataset_zones(page, "#zone-group") == searching - {"y0/auto1"}
         expect(page.locator("#zone-result-search")).to_have_attribute("data-count", "15")
         expect(page.locator("#zone-group-2")).to_have_attribute("data-count", "1")
-        expect(page.locator("#zone-group-2-who")).to_have_text("這組有 1 區：C-5")
+        expect(page.locator("#zone-group-2-who")).to_have_text("C-5")
         assert _dataset_zones(page, "#zone-group-2") == {"y0/auto1"}
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == SHORT
-        # 可調的各自能調多少直接寫在那一列底下（#1199：不再收在「玻璃棉各自能調多厚」後面）。
+        # 沒改過範圍就不寫範圍；各自能調多少在小框那一列（見 _check_group_candidate_explanation）。
         expect(page.locator("#zone-group [data-ranged]")).to_have_count(0)
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_48k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔 0～250 mm，加起來最深 300 mm")
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_24k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
-        # 96K 那一句、名字拿掉「（可調厚度與空腔）」：舊做法表方塊上那兩條的新家是這張清單卡（adjustWords、shortLabel；
-        # #1265 單元 3 之二收尾追加設計洞：第二趟判成丙，src 裡兩支都還在用，補回來）。
-        expect(page.locator("#zone-group-choices > [data-choice=glass_wool_96k] .zv-range")).to_have_text("可調：厚 50～200 mm、空腔：沒有（直接貼牆）")
         for wool in ("glass_wool_48k", "glass_wool_24k", "glass_wool_96k"):
             expect(page.locator(f"#zone-group-choices > [data-choice={wool}]")).not_to_contain_text("（可調")
         expect(page.locator("#zone-map [data-wall=ceiling][data-shown=fixed]")).to_have_count(1)
@@ -307,15 +298,17 @@ def test_a_design_with_a_search_rule_shows_the_list_card_and_the_zones_that_chos
 # 03 每一區：「牆/區代號」→［號碼, 分類］；分類照伺服器那一份的字（這一頁內部叫 still 的就是初始材質 keep）。
 _PAGE_ZONES = """() => Object.fromEntries(zoneFaceKeys().flatMap(wall => zoneFaceZones(wall)).map(item =>
     [item.id, [item.label.name.split('（')[0], item.shown === 'still' ? 'keep' : item.shown]]))"""
-_SIZE_ROWS = """() => [...document.querySelectorAll('#zone-details tr[data-zone]')].map(row =>
-    [row.dataset.zone, row.cells[0].textContent.split('（')[0], row.cells[2].textContent, row.cells[1].textContent])"""
+# 右欄「照牆面」一區一列：［牆/區代號、號碼、怎麼貼、尺寸、上面那一列的面名］。
+_SIZE_ROWS = """() => { let face = ''; return [...document.querySelectorAll('#zone-slot :is(.zv-face-row, .zv-zone-row)')].flatMap(row => {
+    if (row.classList.contains('zv-face-row')) { face = row.querySelector('.zv-face-name').textContent; return []; }
+    return [[row.dataset.zones, row.querySelector('b').textContent, row.querySelector('.zv-how').textContent.split('：')[0], row.querySelector('.zv-size').textContent, face]]; }); }"""
 # 挑材料頁的圖：「牆/區代號」→［號碼, 分類（class 那一個字）］。
 _MAP_ZONES = """() => Object.fromEntries([...document.querySelectorAll('.zm-map .zm-zone')].map(zone =>
     [zone.dataset.zone, [zone.querySelector('.zm-num').textContent, zone.classList[1]]]))"""
 _CLASS_WORDS = {"search": "最佳化材料", "fixed": "指定", "keep": "初始材質", "opening": "門窗", "unknown": "待確認"}
-# 「每一區的尺寸」最後一欄：「牆/區代號」→ 那一格的字；圖上那一區滑過去的說明。
-_ROW_WORDS = """() => Object.fromEntries([...document.querySelectorAll('#zone-details tr[data-zone]')].map(row =>
-    [row.dataset.zone, row.cells[2].textContent]))"""
+# 右欄「照牆面」：「牆/區代號」→ 那一列怎麼貼；圖上那一區滑過去的說明。
+_ROW_WORDS = """() => Object.fromEntries([...document.querySelectorAll('#zone-slot .zv-zone-row')].map(row =>
+    [row.dataset.zones, row.querySelector('.zv-how').textContent]))"""
 _HOVER = """() => Object.fromEntries([...document.querySelectorAll('#zone-map [data-zone]')].map(zone =>
     [`${zone.dataset.wall}/${zone.dataset.zone}`, zone.querySelector('title').textContent]))"""
 _VERDICT_IN = "zoneLimitsFresh() && zoneLimitsShown === zoneLimitsGeneration"
@@ -330,7 +323,7 @@ def _answer(case: Case) -> dict[str, list[str]]:
 
 
 def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Path, browser: Browser) -> None:
-    """#2088：合成切角房 8 面 34 區。03 圖上、03「每一區的尺寸」、挑材料頁的圖，每一區的號碼與分類都跟手寫的答案一樣
+    """#2088：合成切角房 8 面 34 區。03 圖上、03 右欄「照牆面」、挑材料頁的圖，每一區的號碼與分類都跟手寫的答案一樣
     （兩個斜牆 B-1、F-1 也在）。開頁第一次限制檢查還沒回來、回 503 時不報全房幾區（R1，同一頁接著考，省一次開頁）。"""
     case = CASES["eight-faces"]()
     case.write(tmp_path)
@@ -345,24 +338,39 @@ def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Pa
         drawn = {name: "keep" if shown == "still" else shown for name, shown in cast(dict[str, str], page.evaluate(_SHOWN)).items()}
         assert drawn == {name: kind for name, (_, kind) in answer.items()}
         rows = cast(list[list[str]], page.evaluate(_SIZE_ROWS))
-        assert [row[:3] for row in rows] == [[name, label, _CLASS_WORDS[kind]] for name, (label, kind) in answer.items()]
-        assert all("公尺" in row[3] for row in rows)
-        total = page.locator("#zone-details-count")
-        expect(total).to_have_text("共 34 區：最佳化材料 14｜指定 1｜初始材質 17｜門窗 2")
+        assert len(rows) == 34 and _listed(rows) == _listed_answer(answer)
+        assert all(re.fullmatch(r"\d+\.\d\d × \d+\.\d\d", row[3]) for row in rows), rows
+        _check_class_counts(page, answer)
         # R1：斜牆讀不出來的草稿（同一角又寫整面一種材質、又寫分區），伺服器不給分類：講無法確認與原因，不拿剩下的六面報全房；改好就回來。
         page.evaluate("""() => { const plan = scheme.scene.plan;
             plan.corner_materials = {front_right: {material: plan.corner_zones.front_right[0].material}}; refreshZoneLimits(); }""")
         wait_settled(page)
         _check_unconfirmed(page, case, "無法確認")
-        expect(total).to_contain_text("斜牆的切角或分區讀不出來")
+        expect(page.locator("#zone-result-search")).to_contain_text("斜牆的切角或分區讀不出來")
         page.evaluate("() => { delete scheme.scene.plan.corner_materials; refreshZoneLimits(); }")
         wait_settled(page)
-        expect(total).to_have_text("共 34 區：最佳化材料 14｜指定 1｜初始材質 17｜門窗 2")
+        _check_class_counts(page, answer)
         page.goto(f"{base}/gradient?scheme={TALLY_NAME}")
         expect(page.locator(".zm-map")).to_be_visible()
         assert page.evaluate(_MAP_ZONES) == answer
         expect(page.locator(".zm-map .zm-face")).to_have_count(8)
         assert watched.page_errors == [] and watched.console_errors == []
+
+
+def _listed(rows: list[list[str]]) -> dict[str, tuple[str, str]]:
+    """右欄每一列 →［號碼、分類］：門、窗兩個字都算門窗。"""
+    return {row[0]: (row[1], {"門": "門窗", "窗": "門窗"}.get(row[2], row[2])) for row in rows}
+
+
+def _listed_answer(answer: dict[str, list[str]]) -> dict[str, tuple[str, str]]:
+    return {name: (label, _CLASS_WORDS[kind]) for name, (label, kind) in answer.items()}
+
+
+def _check_class_counts(page: Page, answer: dict[str, list[str]]) -> None:
+    """頁底四類各幾區，跟手寫的答案一樣（加起來就是全房）。"""
+    kinds = [kind for _, kind in answer.values()]
+    for kind, key in (("search", "search"), ("fixed", "fixed"), ("keep", "still"), ("opening", "opening")):
+        expect(page.locator(f"#zone-result-{key}")).to_have_text(re.compile(rf"^{_CLASS_WORDS[kind]}(?:材料)? {kinds.count(kind)} 區"))
 
 
 def _check_replaced_openings(page: Page) -> None:
@@ -412,8 +420,7 @@ def _open_direct(page: Page, base: str, name: str) -> None:
 
 def _check_unconfirmed(page: Page, case: Case, word: str) -> None:
     """判決不在手上：摘要與頁底都講明，不報區數；交給程式的照寫，其餘每一列都寫還沒確認，沒有一列寫成初始材質。"""
-    expect(page.locator("#zone-details-count")).to_contain_text(word)
-    expect(page.locator("#zone-details-count")).not_to_contain_text(re.compile(r"\d"))
+    page.locator("#zone-list-by-wall").click()
     rows = cast(dict[str, str], page.evaluate(_ROW_WORDS))
     searched = {name for name, (_, kind) in _answer(case).items() if kind == "search"}
     assert rows and rows == {name: "最佳化材料" if name in searched else word for name in rows}
@@ -440,11 +447,10 @@ def _refuse(route: Route) -> None:
 
 
 def _check_no_total_before_the_first_answer(page: Page, base: str, case: Case) -> None:
-    """開那一份、第一次限制檢查先扣住、再回 503、最後放行重問；回來時判決已經做成，「每一區的尺寸」開著。"""
+    """開那一份、第一次限制檢查先扣住、再回 503、最後放行重問；回來時判決已經做成，右欄停在「照牆面」。"""
     held = _hold_checks(page)
     _open_direct(page, base, case.name)
     assert not page.evaluate(_VERDICT_IN)
-    page.locator("#zone-details summary").click()
     _check_unconfirmed(page, case, "檢查中")
     page.route("**/api/zone-limits", _refuse)  # 後掛的先接：扣著的放掉時才剛送出的那一次也照樣 503
     for route in held:
@@ -502,9 +508,7 @@ def test_no_total_is_reported_until_the_server_has_answered(tmp_path: Path, brow
             answer = _answer(case)
             assert page.evaluate(_PAGE_ZONES) == answer, name
             rows = cast(list[list[str]], page.evaluate(_SIZE_ROWS))
-            assert {row[0]: [row[1], row[2].split("：")[0]] for row in rows} == {
-                zone: [label, _CLASS_WORDS[kind]] for zone, (label, kind) in answer.items()}, name
-            expect(page.locator("#zone-details-count")).to_contain_text(f"共 {len(answer)} 區：")
+            assert len(rows) == len(answer) and _listed(rows) == _listed_answer(answer), name
             expect(page.locator("#zone-result-still")).to_have_text(re.compile(r"^初始材質 \d+ 區：.+"))
             if name == "unknown":
                 _check_symmetry_change_waits_for_the_answer(page, case)
@@ -526,7 +530,7 @@ def _split_ceiling(split: float) -> Case:
 
 
 def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(tmp_path: Path, browser: Browser) -> None:
-    """#2088 R1：左右兩塊的邊差 1 微米（剛好落在同一條邊的容差上）時，03 尺寸表、03 切區那張圖、挑材料頁的圖叫同一個號碼、同一類。
+    """#2088 R1：左右兩塊的邊差 1 微米（剛好落在同一條邊的容差上）時，03 右欄「照牆面」、03 切區那張圖、挑材料頁的圖叫同一個號碼、同一類。
     容差與切法不動：差 0、差 1 微米算同一條邊（左邊先），差 2 微米右邊先。"""
     level = {"ceiling/L0": ["F-1", "keep"], "ceiling/R0": ["F-2", "keep"], "ceiling/L1": ["F-3", "search"], "ceiling/R1": ["F-4", "keep"]}
     apart = level | {"ceiling/R1": ["F-3", "keep"], "ceiling/L1": ["F-4", "search"]}
@@ -539,9 +543,10 @@ def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(tmp_path: Path,
         for case, answer in cases:
             _open_direct(page, base, case.name)
             wait_settled(page)
+            page.locator("#zone-list-by-wall").click()
             rows = [row for row in cast(list[list[str]], page.evaluate(_SIZE_ROWS)) if row[0].startswith("ceiling/")]
-            assert [row[:3] for row in rows] == [[name, label, _CLASS_WORDS[kind]] for name, (label, kind) in
-                                                 sorted(answer.items(), key=lambda item: item[1][0])], f"{case.name}：03 尺寸表"
+            assert [(row[0], row[1]) for row in rows] == [(name, label) for name, (label, _) in
+                                                          sorted(answer.items(), key=lambda item: item[1][0])] and _listed(rows) == _listed_answer(answer), f"{case.name}：03 右欄照牆面"
             in_step(page, "#elevation-wall-ceiling").click()
             assert page.evaluate(_BADGES) == {name.split("/")[1]: int(label.split("-")[1]) for name, (label, _) in answer.items()}, (
                 f"{case.name}：03 切區那張圖")

@@ -25,7 +25,7 @@ from tests.engine.test_gui_gradient_browser import _clean, _data, _serve, _tick
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
 
 PATH_LIKE = re.compile(r"/tmp/|/home/|/data/|surrogates/slots|surrogate\.npz|替身放在")
-PREPARE_HINT = "這份切法第一次挑，會先自己準備（要多花一些時間），之後就直接開始。"
+PREPARE_HINT = "這份切法第一次最佳化，會先自己準備資料（要多花一些時間），之後就直接開始。"
 
 
 PLAN = f"**/api/gradient/schemes/{NAME}/plan"
@@ -257,7 +257,7 @@ def test_prepare_failure_shows_plain_reason_and_collapsed_log_without_paths(brow
         details = page.locator("#prepare-failure-details")
         expect(details).to_be_visible()
         expect(details).not_to_have_attribute("open", "")
-        expect(details.locator("summary")).to_have_text("輸出最後幾行")
+        expect(details.locator("summary")).to_have_text("看出錯紀錄")
         details.locator("summary").click()
         expect(page.locator("#prepare-log")).to_contain_text("留出驗證第 3 組超出門檻")
         for extra_route, extra_body in held_plans:
@@ -354,9 +354,9 @@ def test_gate_refusal_on_same_page_immediately_shows_rebuild_note(browser: Brows
         (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
         _finish(data_dir, launcher, job_view, 1)
         _tick(page)
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         expect(page.locator("#rebuild-note")).to_be_visible()
-        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
+        expect(page.locator("#rebuild-note")).to_have_text("資料要重新準備，按「開始最佳化材料」就會先準備")
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -371,8 +371,8 @@ def test_external_busy_unit_shows_plain_chinese_without_service_code(browser: Br
             status=200, json={"jobs": [], "busy": busy_state["busy"], "busy_problem": None, "prepare": None}))
         routes.add("**/api/gradient/surrogates", lambda route: route.fulfill(status=200, json={"builds": []}))
         cases = [
-            (f"aosr-gradient-surrogate-{'a' * 32}", "別處正在建替身"),
-            (f"aosr-gradient-{'b' * 32}-0", "別處正在挑材料"),
+            (f"aosr-gradient-surrogate-{'a' * 32}", "別處正在先準備資料"),
+            (f"aosr-gradient-{'b' * 32}-0", "別處正在最佳化材料"),
             ("external-unknown-worker-99", "別處的計算正在跑"),
         ]
         for raw_unit, expected_text in cases:
@@ -438,14 +438,14 @@ def test_gate_refusal_auto_preview_retries_after_transient_503(browser: Browser,
 
         # 第一次輪詢：看到拒收，首次自動重新預覽吃到 503
         _tick(page)
-        expect(page.locator("#job-state")).to_contain_text("替身核不過")
+        expect(page.locator("#job-state")).to_contain_text("先準備的資料核不過")
         expect(page.locator("#form-message")).to_contain_text("暫時連不到預覽服務")
         assert plan_hits == 1
 
         # 第二次輪詢：服務已恢復，會再次自動重新預覽並顯示重建提示
         _tick(page)
         expect(page.locator("#rebuild-note")).to_be_visible()
-        expect(page.locator("#rebuild-note")).to_have_text("替身要重建，按開始挑材料就會先重建")
+        expect(page.locator("#rebuild-note")).to_have_text("資料要重新準備，按「開始最佳化材料」就會先準備")
         assert plan_hits >= 2
 
 

@@ -118,7 +118,8 @@ function layout(faces, marks = []) {
           walls: items.map(({wall, a, b}) => ({key: wall.key, a, b}))};
 }
 // current：正在看哪一面（沒有是 null，總覽時由 whole 把「全部」點亮）；ready 是假時面名還沒回來，先不給按。
-function build({faces, current = null, whole = false, ready = true, title, note = "", marks = [], prefix = "zone-tab-", pick, all}) {
+// hover(面, 真假)：滑過、鍵盤走到那一面的字母或牆線，離開再叫一次假的；那一行寫什麼由呼叫的人決定（say）。
+function build({faces, current = null, whole = false, ready = true, title, note = "", marks = [], prefix = "zone-tab-", pick, all, hover = () => {}}) {
   const nav = el("div", "zf-nav");
   const {cells, leads, walls, small, marks: placed} = layout(faces, marks);
   const map = el("div", `zf-plan${small ? " small" : ""}`); map.setAttribute("role", "group"); map.setAttribute("aria-label", "選哪一面");
@@ -131,6 +132,7 @@ function build({faces, current = null, whole = false, ready = true, title, note 
     const ends = {x1: a[0], y1: a[1], x2: b[0], y2: b[1]};
     const line = svg("line", {class: `zf-wall${key === current ? " on" : ""}`, ...ends}), hit = svg("line", {class: "zf-hit", ...ends});
     if (ready) hit.addEventListener("click", event => pick(key, event));
+    for (const [type, on] of [["pointerenter", true], ["pointerleave", false]]) hit.addEventListener(type, () => { line.classList.toggle("hot", on); hover(key, on); });
     lines.set(key, line); picture.append(line, hit);
   }
   map.append(picture);
@@ -145,11 +147,11 @@ function build({faces, current = null, whole = false, ready = true, title, note 
     if (!ready) item.title = "正在讀這間房的面名";
     item.onclick = event => pick(face.key, event);
     const line = lines.get(face.key), hot = on => line?.classList.toggle("hot", on);
-    for (const [type, on] of [["pointerenter", true], ["pointerleave", false], ["focus", true], ["blur", false]]) item.addEventListener(type, () => hot(on));
+    for (const [type, on] of [["pointerenter", true], ["pointerleave", false], ["focus", true], ["blur", false]]) item.addEventListener(type, () => { hot(on); hover(face.key, on); });
     map.append(item);
   });
   const side = el("div", "zf-now"), name = el("b", null, title), some = el("span", null, note);
-  name.id = prefix === "zone-tab-" ? "zone-mini-now" : `${prefix}now`;
+  name.id = prefix === "zone-tab-" ? "zone-mini-now" : `${prefix}now`; some.id = prefix === "zone-tab-" ? "zone-mini-note" : `${prefix}note`;
   const every = el("button", "zf-all", "全部"); every.type = "button"; every.id = `${prefix}all`; every.onclick = all;
   every.setAttribute("aria-pressed", String(whole));
   side.append(name, some, every, el("span", "zf-rule", RULE));

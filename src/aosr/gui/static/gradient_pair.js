@@ -1,5 +1,6 @@
 "use strict";
-// 同一次按下去的兩份搜尋（#2081）：並排顯示起點、進度、分數，各自停止、接續、跑終點；跟「同樣的跑過了」那一塊。
+// 同一次按下去的兩份（#2081）：並排顯示起點、進度、分數，各自停止、接著跑、完整重算；跟「同樣的跑過了」那一塊；
+// 紀錄怎麼分組（#2110，arrangeRecords，只算不畫，考卷直接拿來核）。
 // 哪兩份算同一次、開不開得了都由伺服器給（job.group、start_from、not_opened，回覆的 repeat），這裡照實排。
 // 共用 gradient.js 的 byId、el、say、api、materialShort 等；載入排在它前面，函式要等頁面好了才叫。
 
@@ -61,25 +62,27 @@ function ranFor(job) {
 }
 
 function pairCard(job, better) {
+  // 這一份自己讀不到（不管現在看的是哪一份）：清單上的舊狀態不能拿來按，跟頁底、jobAction 同一個讀取結果。
+  const lost = jobLost(job.job_id), actions = lost ? {} : job.actions;
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
   const button = (id, text, shown, action, css) => shown
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
   return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id},
     el("h3", {text: cardText(cardOf(job))}),
     el("p", {class: "pair-from", text: startLine(job.start_from)}),
-    el("p", {class: "pair-state" + (PAIR_BAD.has(job.state) ? " notice" : ""), text: job.state_text}),
+    el("p", {class: "pair-state" + (!lost && PAIR_BAD.has(job.state) ? " bad-word" : ""), text: lost ? "這一刻讀不到" : plainWords(job.state_text)}),
     el("p", {class: "pair-progress", text: [rounds, ranFor(job)].filter(Boolean).join(" · ")}),
     el("p", {class: "pair-score"}, el("span", {text: "分數 "}), el("b", {text: scoreText(job)}),
       better === job.job_id ? el("span", {class: "pair-better", text: "較好（分數較低）"}) :
         better === "same" ? el("span", {class: "pair-same", text: "兩份一樣"}) : null),
     el("p", {class: "actions"},
-      button("stop", "停止", job.actions.stop, () => pairAction(job.job_id, "stop"), "danger"),
-      button("resume", "接續", job.actions.resume, () => pairAction(job.job_id, "resume"), null),
-      button("endpoint", "跑終點", job.actions.endpoint, () => pairAction(job.job_id, "endpoint"), null),
+      button("stop", "停止", actions.stop, () => pairAction(job.job_id, "stop"), "danger"),
+      button("resume", "接著跑", actions.resume, () => pairAction(job.job_id, "resume"), null),
+      button("endpoint", "完整重算", actions.endpoint, () => pairAction(job.job_id, "endpoint"), null),
       button("open", "看細節", true, () => openDetail(job.job_id), "quiet")));
 }
 
-// 細節在同一頁的下面（房間圖與清單之後），按了捲過去。
+// 細節在右欄同一塊的下面，按了捲過去。
 function openDetail(jobId) {
   if (jobId !== selectedJob) selectJob(jobId);
   byId("job-block").scrollIntoView({block: "start"});
@@ -93,8 +96,8 @@ function missingCard(missing, other) {
   return el("div", {class: "pair-card missing", "data-job": `missing:${other.job_id}`},
     el("h3", {text: cardText(missing.card)}),
     el("p", {class: "pair-from", text: startLine(missing.start_from)}),
-    el("p", {class: "pair-state notice", text: missingText(missing) + (running ? "，另一份照跑" : "")}),
-    running || SEARCHED.has(other.state) ? el("p", {class: "hint", text: "再按一次「開始挑材料」可以補開這一份。"}) : null,
+    el("p", {class: "pair-state bad-word", text: missingText(missing) + (running ? "，另一份照跑" : "")}),
+    running || SEARCHED.has(other.state) ? el("p", {class: "hint", text: "按「另開一次最佳化材料…」再開始，可以補開這一份。"}) : null,
     el("details", {}, el("summary", {text: "原因"}), el("pre", {text: missing.detail})));
 }
 
@@ -122,14 +125,14 @@ function restoreSpot(spot) {
 }
 
 function showPair() {
-  const members = pairOf(selectedJob);
+  const members = pairOf(selectedJob || (look.runs ? null : followed()));
   const block = byId("pair-block");
   const changed = block.dataset.group !== (members.length ? groupOf(members[0]) : "");
   block.hidden = !members.length;
   block.dataset.group = members.length ? groupOf(members[0]) : "";
   if (changed) { say("pair-message", ""); heldSpot = null; }  // 換看別的一次：送出時記的焦點作廢
   if (!members.length) { byId("pair-cards").replaceChildren(); return; }
-  byId("pair-title").textContent = `這一次：${members[0].scheme_id}`;
+  byId("pair-title").textContent = `這一次開了 ${members.length + (members[0].not_opened ? 1 : 0)} 份`;
   const better = betterOf(members);
   const missing = members.length === 1 ? members[0].not_opened : null;
   const spot = pairSpot();
@@ -141,6 +144,7 @@ function showPair() {
 }
 
 async function pairAction(jobId, action) {
+  if (jobLost(jobId)) { say("pair-message", "這一份還沒讀到，等畫面換好再按", true); showPair(); return; }
   const group = byId("pair-block").dataset.group;
   const here = () => byId("pair-block").dataset.group === group;  // 回覆到的時候還看著同一次，才把話寫上去
   const spot = heldSpot = spotOn(jobId, action);
@@ -148,7 +152,7 @@ async function pairAction(jobId, action) {
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
   const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message", here);
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
-  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止（下一次求值之前停）。", resume: "接續了。", endpoint: "終點開跑了。"}[action]
+  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "完整重算開始了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來
@@ -163,6 +167,40 @@ function groupRows(jobs) {
   return [...groups.values()];
 }
 
+// ---- 紀錄分組（#2110） ----
+// 五組照這個順序，空的不列；細節還在讀、讀不到的不猜，另外排在最後。
+const RECORD_GROUPS = [["wait", "等你收尾"], ["running", "正在跑"], ["stop", "停在半路"], ["done", "已進 04"], ["bad", "沒算成"], ["reading", "讀取中"], ["unread", "這一刻讀不到"]];
+// 一份的狀態怎麼寫：照三步收尾那張表（finish_steps.js 的 judge）；停在半路、還能接的講一聲。
+function recordWords(seen) {
+  if (seen.kind === "done") return "在 04 結果";
+  if (seen.running && seen.note === "正在停。") return `${seen.head}，正在停`;
+  if (seen.kind === "stop") return ["resume", "endpoint"].includes(seen.button?.act) ? `${seen.head}，能接著跑` : seen.head;
+  return seen.head;
+}
+// 一共花了多久：每一步跑的加起來；正在跑的那一步照伺服器給的已經多久。
+function spentWords(job) {
+  let total = 0, known = false;
+  for (const step of job.steps || []) {
+    const seconds = Number.isFinite(step.finished_at) ? step.finished_at - step.launched_at : step === job.steps.at(-1) ? job.elapsed_s : null;
+    if (Number.isFinite(seconds)) { total += Math.max(0, seconds); known = true; }
+  }
+  if (!known) return "";
+  return total < 60 ? "不到 1 分" : window.durationWords(Math.round(total));
+}
+// found：[{members: 同一次的一份或兩份, seen: 每一份的判定}]。兩份不在同一組時照還要人管的那一份排：等你按 > 正在跑 > 停在半路 > 已進 04 > 沒算成。
+function arrangeRecords(found) {
+  const order = RECORD_GROUPS.map(([key]) => key), rows = found.map((group) => {
+    const kept = group.members.map((job, index) => ({job, one: group.seen[index]})).sort((a, b) => (cardOf(a.job) ?? -1) - (cardOf(b.job) ?? -1));
+    const members = kept.map(({job}) => job), seen = kept.map(({one}) => one);
+    const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : at; });
+    const lead = ranks.indexOf(Math.min(...ranks)), missing = members.length === 1 ? members[0].not_opened : null, alone = members.length === 1 && !missing;
+    const words = members.map((job, index) => ({text: `${alone ? "" : `${cardText(cardOf(job))}：`}${recordWords(seen[index])}`, bad: seen[index].kind === "bad"}));
+    if (missing) words.push({text: `${cardText(missing.card)}：${missingText(missing)}`, bad: true});
+    return {members, lead, key: order[ranks[lead]], words, at: members[0].created_at, time: dayWords(members[0].created_at), spent: spentWords(members[lead])};
+  }).sort((a, b) => b.at - a.at);
+  return RECORD_GROUPS.map(([key, title]) => ({key, title, rows: rows.filter((row) => row.key === key)})).filter((group) => group.rows.length);
+}
+
 // ---- 同樣的跑過了 ----
 
 function hideRepeat() { byId("repeat-ask").hidden = true; }
@@ -174,8 +212,9 @@ function askRepeat(message, repeat) {
   const choice = (id, text, css, action) => el("button", {type: "button", id, class: css, text, on: {click: action}});
   const done = repeat.done[0];
   const ran = done && knownJobs.find((job) => job.job_id === done.job_id);
+  const said = plainWords(message);
   const text = repeat.done.length === 1 && repeat.fresh.length && ran && Object.keys(ran.start_from || {}).length
-    ? message.replace("其中一份", `從 ${startFromText(ran.start_from)} 開始的那份`) : message;
+    ? said.replace("其中一份", `從 ${startFromText(ran.start_from)} 開始的那份`) : said;
   // 沒有一份跑過（按下去那一刻空著的卡變了）：只剩「照這樣開始」。
   const again = choice("repeat-all", done ? "照樣再跑" : "照這樣開始", done ? null : "primary", () => start("all", runs.all));
   // 沒有的選法要先拿掉：空的直接放進去，畫面會印出「null」。

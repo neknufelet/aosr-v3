@@ -55,7 +55,8 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # #1373：預覽多了 zone_map（房間圖）與 original_scheme_id 兩格；拿掉這兩格重算等於 d3120314…，其餘逐位元組不變
         # #1108 r1-2（#1468 第十一批）：預覽多了 input_version（開跑時帶回來核的輸入版本）一格；拿掉這格重算等於 fafcbcaf…，其餘逐位元組不變
         # #2088：zone_map 多了 tally（每一區的分類與號碼）與 faces（每一面的字母，含斜牆）兩格；拿掉這兩格重算等於 69799afa…，其餘逐位元組不變
-        "preview": "199ceeb67b2cd051b9582b0e0f910379a27cbd90e33d2d46245af0a1ecc1dac1",
+        # #2110：預覽多了 face_labels（每一面的字母、名字與在平面上的那一段，小俯視圖與可轉的 3D 用）一格；拿掉這格重算等於 199ceeb6…，其餘逐位元組不變
+        "preview": "4e5ed6dc157feaa898580063d70bfc8c55cf1a3976031344bdd7269ffe4ccddb",
         "limits": "634c0333b9cdda95b933e4c21ffc2ecbd07e6f047b8265a2f5fa48ee0d008aa8"}
 
 

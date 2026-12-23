@@ -19,7 +19,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
-from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
+from tests.engine._zone_material_steps import APART, APART_GROUPS as _GROUPS, CANDIDATES_SHOWN, open_groups
+from tests.engine._zone_material_steps import expect_other_walls, pick_group, set_other_walls
 from tests.engine._zone_material_steps import pick_fixed_row, row_options, show_fixed_rows
 from tests.engine._input_page_steps import open_scheme, open_zone_page, press_save
 from tests.engine._construction_cases import construction
@@ -56,8 +57,6 @@ def _expect_selected(page: Page, zones: Iterable[str]) -> None:
     _expect_value(page, _SELECTED, sorted(zones), sort=True)
 
 
-_GROUPS = """() => [...document.querySelectorAll('#zone-special .zv-group')].map(group =>
-    ({zones: group.dataset.zones.split(' '), what: group.querySelector('.zv-what').textContent}))"""
 _ALLOWED = """() => Object.fromEntries(Object.entries(zoneDesign.zones).flatMap(([wall, zones]) => Object.entries(zones)
     .filter(([, setting]) => setting.mode === 'search').map(([key, setting]) => [`${wall}/${key}`, setting.allowed])))"""
 _SHOWN_OPTION = """document.querySelector('#zone-panel-material [aria-checked=true] strong').textContent"""
@@ -150,7 +149,7 @@ def test_batch_material_pick_shows_the_recorded_construction_note(tmp_path: Path
 
 def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
     """「前牆兩塊板指定材料（合成庫裡名字以 VPR 開頭的那一筆），其他牆面最佳化材料（三種內建玻璃棉、也可以不貼）；
-    門、窗、天花、地板不動」：點前牆兩塊 → 指定材料 → 套用；「其他牆面」下拉改成最佳化材料；剩下兩塊原本貼著別的，
+    門、窗、天花、地板不動」：點前牆兩塊 → 指定材料 → 套用；清單「照貼法」把沒貼的那一組牆區整組選起，改成最佳化材料；剩下兩塊原本貼著別的，
     點它們 → 最佳化材料（標著「＝其他牆面」的那一項）→ 套用；開始挑材料（先存檔）。"""
     _prepare(tmp_path)
     before = _materials_before()
@@ -172,25 +171,25 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
         assert groups[0]["zones"] == ["yL/z1", "yL/z2"]
         # VPR 第一次出現帶中文；圖上那一塊「VPR」底下一行小字。
-        assert cast(str, groups[0]["what"]).startswith("指定材料：VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
+        assert cast(str, groups[0]["what"]).startswith("指定：VPR（鋼板共振吸音）＋前面聚酯棉 60 mm")
         words = page.locator("#zone-map [data-wall='yL'][data-zone='z1'] .zv-fixed-words text").all_text_contents()
         assert words[:2] == ["VPR", "鋼板共振吸音"], words
-        # 改規則：一次寫到所有沒另外指定的區。
-        page.locator("#zone-rule-mode").select_option("search")
+        # 整組選起來改：一次寫到所有沒另外指定的牆區。
+        set_other_walls(page, "search")
         _settled(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        expect_other_walls(page, "search")
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [
             ["yL/z1", "yL/z2"], ["yL/z3"], ["y0/z1"]]
         # 原本貼著別的那兩塊：選「＝其他牆面」那一項，就不再另外指定。
         _click_zone(page, "yL/z3")
         _click_zone(page, "y0/z1")
         expect(page.locator("#zone-panel-same")).to_have_count(1)
-        expect(page.locator("#zone-panel-option-search #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=search]")).to_have_text("＝其他牆面")
         page.locator("#zone-panel-mode-search").check()
         page.screenshot(path=str(tmp_path / "task-one-same-as-rule.png"))
         _apply(page)
         assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"]]
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 15 區：沒另外指定的牆區")
+        expect(page.locator("#zone-group")).to_have_attribute("data-count", "15")
         assert page.locator("#zone-group-choices > [data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
         expect(page.locator("#zone-result-fixed")).to_contain_text("指定 4 區")
         page.screenshot(path=str(tmp_path / "task-one-done.png"))
@@ -218,8 +217,8 @@ def test_task_one_front_panels_fixed_and_the_other_walls_handed_to_the_computer(
 
 
 def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面都不貼，只有右牆③最佳化材料；前牆兩塊照舊」：從其他牆面最佳化材料的那份設計開始。「其他牆面」下拉改成
-    不貼（前牆兩塊是另外指定的，不動）；後牆清單不一樣的那一區還是另外指定，點它 → 不貼（＝其他牆面）；點右牆③ →
+    """「其他牆面都不貼，只有右牆③最佳化材料；前牆兩塊照舊」：從其他牆面最佳化材料的那份設計開始。最佳化材料的那一組牆區
+    整組選起改成不貼（前牆兩塊是另外指定的，不動）；後牆清單不一樣的那一區還是另外指定，點它那一列 → 不貼；點右牆③ →
     最佳化材料 → 套用（清單照畫面上那一份，也就是天花那一區用的）；開始挑材料。"""
     _prepare(tmp_path, SAMPLE_DESIGN)
     before = _materials_before()
@@ -227,14 +226,14 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("keep_original")
+        set_other_walls(page, "keep_original")
         _settled(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
-        assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"], ["y0/auto1"]]
-        page.locator("#zone-special-edit-1").click()
+        expect_other_walls(page, "still")
+        assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["y0/auto1"], ["yL/z1", "yL/z2"]]
+        assert pick_group(page, "y0/auto1") == ["y0/auto1"]
         assert page.evaluate(_SELECTED) == ["y0/auto1"]
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
-        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("不貼（原本的牆）")
+        expect(page.locator("#zone-panel-option-keep_original")).to_have_text("初始材質")
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
@@ -243,8 +242,8 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         expect(page.locator("#zone-panel-mode-keep_original")).to_be_checked()
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
-        assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["yL/z1", "yL/z2"], ["xL/auto4"]]
-        expect(page.locator("#zone-group-who")).to_have_text("這組有 2 區：B-3、F-1")
+        assert [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))] == [["xL/auto4"], ["yL/z1", "yL/z2"]]
+        expect(page.locator("#zone-group-who")).to_have_text("B-3、F-1")
         expect(page.locator("#zone-result-still")).to_contain_text("牆面 14 區")
         page.screenshot(path=str(tmp_path / "task-two-done.png"))
         _send_to_search(page)
@@ -294,7 +293,7 @@ def test_opening_the_page_and_saving_without_changes_leaves_both_files_byte_iden
             page.locator("#zone-panel-mode-search").check()
             page.locator("#zone-panel-cancel").click()
             expect(page.locator("#zone-panel")).to_have_count(0)
-            page.locator("#zone-details summary").click()
+            page.locator("#zone-list-by-wall").click()
             page.locator("#zone-page-close").click()
             _save(page, design=design is not None)
             assert watched.page_errors == [] and watched.console_errors == []
@@ -362,7 +361,7 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
         open_groups(page)
         expect(page.locator("#zone-group-problem")).to_have_text(
             "只放了固定成品，程式沒得選。加可調材料或「也可以不貼」，或"
-            "選這幾區改成「指定材料」。")
+            "選這幾區改成「指定」。")
         expect(page.locator("#zone-group-problem button")).to_have_count(0)
         expect(page.locator("#zone-page-search")).to_be_disabled()
         expect(page.locator("#zone-page-blocked")).to_contain_text("的紅框（只放了固定成品，程式沒得選），處理好才能前往最佳化材料")
@@ -383,7 +382,7 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
 
 def test_a_late_server_reply_redraws_the_page_but_keeps_the_selection_and_the_option_just_picked(tmp_path: Path, browser: Browser) -> None:
     """限制檢查的回覆晚到會整塊重畫（做法表與這一頁一起）。多選到一半、面板上剛點了選項時它才回來：選的兩區、剛點的做法、
-    剛選的材料都還在。"""
+    剛選的材料都還在；改到一半點別區也不換選區、不動草稿（#2103）。"""
     _prepare(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -392,28 +391,29 @@ def test_a_late_server_reply_redraws_the_page_but_keeps_the_selection_and_the_op
         held: list[Route] = []
         page.route("**/api/zone-limits", lambda route: held.append(route))
         _click_zone(page, "yL/z1")
+        _click_zone(page, "yL/z2")
         page.locator("#zone-panel-mode-keep_original").check()
         page.evaluate("void refreshZoneLimits()")
         page.wait_for_function("zoneLimitsShown !== zoneLimitsGeneration")
-        # 回覆還在路上：再加選一區、改點指定材料並選好材料。
-        _click_zone(page, "yL/z2")
+        # 回覆還在路上：改點指定材料並選好材料。
         pick_fixed_row(page, VPR)
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
-        page.evaluate("document.getElementById('zone-panel').dataset.before = 'yes'")
+        page.evaluate("document.querySelector('#zone-panel .zv-panel-head').dataset.before = 'yes'")
         while not held:
             page.wait_for_timeout(20)
         held[0].continue_()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
-        # 真的重畫過（面板是新的一塊），選取與剛點的都在。
-        expect(page.locator("#zone-panel")).not_to_have_attribute("data-before", "yes")
+        # 真的重畫過（面板裡面是新的），選取與剛點的都在。
+        expect(page.locator("#zone-panel .zv-panel-head")).not_to_have_attribute("data-before", "yes")
         assert page.evaluate(_SELECTED) == ["yL/z1", "yL/z2"]
         expect(page.locator("#zone-map .zv-ring")).to_have_count(2)
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 2 區")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_attribute("value", VPR)
-        # 再點一次取消那一區；剛點的選項照留。
+        # 還沒套用就再點一次那一區：不拿掉它，講先按套用或取消；剛點的選項照留。
         _click_zone(page, "yL/z1")
-        assert page.evaluate(_SELECTED) == ["yL/z2"]
+        expect(page.locator("#zone-panel-hold")).to_have_text("這裡改的還沒套用，先按套用或取消，再選別區。")
+        assert page.evaluate(_SELECTED) == ["yL/z1", "yL/z2"]
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_attribute("value", VPR)
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -458,8 +458,11 @@ def test_picking_the_ceiling_or_the_floor_lists_only_what_can_go_there_and_has_n
         page.locator("#zone-panel-mode-fixed").check()
         show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == on_floor
-        # 地板與牆一起選：只列兩面都能貼的。
+        # 地板與牆一起選（先取消剛才沒套用的，再一起選起來）：只列兩面都能貼的。
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "floor/auto1")
         _click_zone(page, "yL/auto1")
+        page.locator("#zone-panel-mode-fixed").check()
         show_fixed_rows(page)
         assert page.locator("#zone-panel-material [role=radio]").evaluate_all(options) == cast(list[str], page.evaluate(usable, ["floor", "yL"]))
         expect(page.locator("#zone-panel-same")).to_have_count(0)
@@ -476,10 +479,9 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
         _open_overview(page)
         open_groups(page)
         wool = cast(str, page.evaluate("zoneLibrary.find(entry => entry.label === '48K 玻璃棉 50 mm 貼牆').id"))
-        page.locator("#zone-rule-mode").select_option("fixed")
-        page.locator("#zone-rule-material").select_option(VPR)
+        set_other_walls(page, "fixed", VPR)
         _settled(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "fixed")
+        expect_other_walls(page, "fixed")
         # 原本貼著別的那一塊（另外指定）：現在貼的不是規則那一筆。
         _click_zone(page, "yL/z3")
         expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
@@ -491,7 +493,7 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
         pick_fixed_row(page, wool)
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         pick_fixed_row(page, VPR)
-        expect(page.locator("#zone-panel-option-fixed #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=fixed]")).to_have_text("＝其他牆面")
         # 列上已經標了：下拉裡那一筆不再帶「（＝其他牆面）」（收起來那一格顯示的就是它）；整個名字另外寫一次、會折行。
         assert "＝其他牆面" not in cast(str, page.evaluate(_SHOWN_OPTION))
         expect(page.locator("#zone-panel-material [aria-checked=true] strong")).to_have_text(
@@ -510,10 +512,10 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
         assert page.locator(words.format("z3")).all_text_contents() == []
         page.screenshot(path=str(tmp_path / "wrapped-name.png"))
         # 規則換成名字短的那一筆，點一塊跟著規則的區：收起來那一格就是材料名本身，沒被截掉（量字寬比格子寬）。
-        page.locator("#zone-rule-material").select_option(wool)
+        set_other_walls(page, "fixed", wool)
         _settled(page)
         _click_zone(page, "xL/auto2")
-        expect(page.locator("#zone-panel-option-fixed #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=fixed]")).to_have_text("＝其他牆面")
         assert page.evaluate(_SHOWN_OPTION) == "48K 玻璃棉 50 mm 貼牆"
         text_width, box_width = cast(list[float], page.evaluate(_SHOWN_WIDTHS))
         assert text_width + 40 <= box_width, (text_width, box_width)
@@ -521,7 +523,7 @@ def test_same_as_rule_needs_the_same_material_and_a_long_name_wraps_on_the_map(t
 
 
 def test_a_rule_pasted_with_something_outside_the_library_still_marks_its_followers_as_same(tmp_path: Path, browser: Browser) -> None:
-    """規則貼的不是材料庫裡的成品（下拉裡沒有那一筆）：點一塊跟著規則的區，「指定材料」那一列照樣標「＝其他牆面」
+    """最多牆區貼的那一種不是材料庫裡的成品（清單裡沒有那一筆）：點一塊跟著規則的區，「指定材料」那一列照樣標「＝其他牆面」
     （下拉停在「照現在貼的，不換」）；下拉換成別筆就不標，換回來又標。
     假房間改一份：右牆六塊空牆都貼上前牆兩塊板那一種（合成的、不在材料庫裡），它就成了牆面裡最多區的做法。"""
     scheme = json.loads(json.dumps(ZONE_NAMING_SCHEME))
@@ -536,11 +538,10 @@ def test_a_rule_pasted_with_something_outside_the_library_still_marks_its_follow
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "fixed")
-        expect(page.locator("#zone-rule-material")).to_have_value("")
+        expect_other_walls(page, "fixed")
         _click_zone(page, "xL/auto2")
         expect(page.locator("#zone-panel-material [aria-checked=true]")).to_have_attribute("value", "")
-        expect(page.locator("#zone-panel-option-fixed #zone-panel-same")).to_have_text("＝其他牆面")
+        expect(page.locator("#zone-panel-same[data-mode=fixed]")).to_have_text("＝其他牆面")
         pick_fixed_row(page, VPR)
         expect(page.locator("#zone-panel-same")).to_have_count(0)
         pick_fixed_row(page, "")
@@ -560,9 +561,9 @@ def test_changes_made_on_the_page_are_stored_by_the_ordinary_save_after_going_ba
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        page.locator("#zone-rule-mode").select_option("keep_original")
+        set_other_walls(page, "keep_original")
         _settled(page)
-        page.locator("#zone-special-edit-1").click()
+        assert pick_group(page, "y0/auto1") == ["y0/auto1"]
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
         _click_zone(page, "xL/auto4")
@@ -607,15 +608,15 @@ def test_changes_made_on_the_page_are_stored_by_the_ordinary_save_after_going_ba
 
 
 def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_at_a_time(tmp_path: Path, browser: Browser) -> None:
-    """「其他牆面」是這次打開後定下來的那一種，使用者沒碰下拉它就不變：一組一組把牆區改成最佳化材料，改到跟「不貼」剛好一樣多、
-    再改到比它多，下拉都還是「沒圈，用初始材質」，改掉的那幾區列在另外指定；存檔後重新打開方案才重推（這時最佳化材料最多）。"""
+    """「其他牆面」是這次打開後定下來的那一種，那一組還有區照著它就不變：一組一組把牆區改成最佳化材料，改到跟「不貼」剛好一樣多、
+    再改到比它多，都還是「初始材質」那一組，改掉的那幾區畫虛線框（另外指定）；把剩下那一組整組改掉，只動那幾區；存檔後重新打開方案才重推（這時最佳化材料最多）。"""
     _prepare(tmp_path)
     count = "key => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.dataset.shown === key && !['floor', 'ceiling'].includes(zone.dataset.wall)).length"
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        expect(page.locator("#zone-rule-mode")).to_have_value("keep_original")
+        expect_other_walls(page, "still")
         # 先讓一塊空牆指定材料：剩 12 區不貼。
         _click_zone(page, "yL/auto1")
         pick_fixed_row(page, VPR)
@@ -627,16 +628,12 @@ def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_a
             page.locator("#zone-panel-mode-search").check()
             _apply(page)
             assert (page.evaluate(count, "still"), page.evaluate(count, "search")) == (still, search)
-            expect(page.locator("#zone-rule-mode")).to_have_value("keep_original")
-            expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "keep_original")
+            expect_other_walls(page, "still")
         groups = [group["zones"] for group in cast(list[dict[str, object]], page.evaluate(_GROUPS))]
         assert [f"xL/auto{n}" for n in range(1, 7)] + ["y0/auto1", "y0/auto2"] in [sorted(cast(list[str], zones)) for zones in groups]
-        # 使用者自己在下拉改規則：規則就是剛設的那一種（照著它的只有 4＋1 區，比最佳化材料的 8 區少，也不會被搶走）。
-        page.locator("#zone-rule-mode").select_option("fixed")
-        page.locator("#zone-rule-material").select_option(VPR)
+        # 剩下那一組（4 區，比最佳化材料的 8 區少）整組選起改掉：只寫那 4 區，最佳化材料的 8 區一區都不動。
+        assert len(set_other_walls(page, "fixed", VPR)) == 4
         _settled(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "fixed")
-        expect(page.locator("#zone-rule-material")).to_have_value(VPR)
         assert (page.evaluate(count, "fixed"), page.evaluate(count, "search")) == (9, 8)
         # 重新打開方案才重推：這時最佳化材料的區最多。
         page.locator("#zone-page-close").click()
@@ -644,7 +641,7 @@ def test_other_walls_never_changes_by_itself_while_zones_are_changed_one_group_a
         _open_scheme(page, SAMPLE)
         in_step(page, "#zone-page-open").click()
         open_groups(page)
-        expect(page.locator("#zone-rule")).to_have_attribute("data-mode", "search")
+        expect_other_walls(page, "search")
         assert watched.page_errors == [] and watched.console_errors == []
 
 
@@ -683,7 +680,6 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
     旁邊講為什麼；右欄摘要直接點名正在改的是哪一區（號碼塗黑、另起一句），不用跟在清單尾巴的括號；選到最佳化材料時，
     選項底下講程式從哪幾種裡選，套用後寫進去的就是那幾種。"""
     _prepare(tmp_path)
-    framed = "() => [...document.querySelectorAll('#zone-map .zv-zone')].filter(zone => zone.querySelector('.zv-apart')).map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"
     marked = _SELECTED
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -691,7 +687,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         open_groups(page)
         # 另外指定的四區（前牆兩塊板、原本貼著別的兩塊）都有虛線框，跟著規則的區、天花、地板都沒有。
         apart = sorted(zone for group in cast(list[dict[str, list[str]]], page.evaluate(_GROUPS)) for zone in group["zones"])
-        assert apart == ["y0/z1", "yL/z1", "yL/z2", "yL/z3"] and page.evaluate(framed) == apart
+        assert apart == ["y0/z1", "yL/z1", "yL/z2", "yL/z3"] and page.evaluate(APART) == apart
         expect(page.locator("#zone-legend-apart")).to_have_text("虛線框：另外指定（跟其他牆面不同）")
         # 沒有最佳化材料的區：按鈕灰掉，旁邊講為什麼。
         expect(page.locator("#zone-page-search")).to_be_disabled()
@@ -713,7 +709,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 4 種裡選，每一區各自最佳化。")
         expect(page.locator("#zone-panel-search-from")).to_be_visible()
         assert page.locator("#zone-panel-list [data-state=all]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == [
-            "none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
+            "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
         page.screenshot(path=str(tmp_path / "first-time-reader.png"))
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED))["yL/z3"] == WOOLS
@@ -721,12 +717,11 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-page-search")).to_be_enabled()
         assert page.evaluate(marked) == []
         # 規則改成指定材料：跟著規則的區也是指定材料的顏色，但沒有虛線框；有框的還是只有另外指定的那幾區。
-        page.locator("#zone-rule-mode").select_option("fixed")
-        page.locator("#zone-rule-material").select_option(VPR)
+        set_other_walls(page, "fixed", VPR)
         _settled(page)
         assert page.locator("#zone-map [data-wall='xL'][data-zone='auto2']").get_attribute("data-shown") == "fixed"
         apart = sorted(zone for group in cast(list[dict[str, list[str]]], page.evaluate(_GROUPS)) for zone in group["zones"])
-        assert apart == ["y0/z1", "yL/z1", "yL/z2", "yL/z3"] and page.evaluate(framed) == apart
+        assert apart == ["y0/z1", "yL/z1", "yL/z2", "yL/z3"] and page.evaluate(APART) == apart
         assert watched.page_errors == [] and watched.console_errors == []
 
 

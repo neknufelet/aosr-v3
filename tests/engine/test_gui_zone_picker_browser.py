@@ -35,7 +35,7 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
         _click_zone(page, "yL/z3")
         rows = page.locator("#zone-panel-list .zv-candidate[data-choice]")
         _expect_value(page, "() => [...document.querySelectorAll('#zone-panel-list .zv-candidate[data-choice]')].map(row => row.dataset.choice)",
-                      ["none", WOOLS[0], WOOLS[1]])
+                      [WOOLS[0], WOOLS[1], "none"])
         expect(page.locator("#zone-panel-picker")).to_be_visible()
         page.locator("#zone-panel-picker-search").focus()
         search = page.locator("#zone-panel-picker-search")
@@ -61,7 +61,7 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
         search.fill("96k")
         search.press("Enter")
         expect(search).to_have_value("")
-        assert rows.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", *WOOLS[:-1]]
+        assert rows.evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
         assert watched.page_errors == []
 
 
@@ -340,7 +340,7 @@ def test_stored_covered_product_can_be_removed_after_unchecking_family(tmp_path:
         assert page.evaluate(_ALLOWED) == {"yL/z3": ONLY_48K}
 
 
-DISCARDED = "換了選區，剛才清單上還沒套用的改動放掉了；要的話再做一次，會套到全部選中的區"
+HELD = "這裡改的還沒套用，先按套用或取消，再選別區。"
 
 
 def _prepare_two_cards(tmp_path: Path) -> None:
@@ -348,7 +348,7 @@ def _prepare_two_cards(tmp_path: Path) -> None:
     _prepare(tmp_path, _design({"yL": front, "ceiling": {"z1": {"mode": "search", "allowed": WOOLS}}}))
 
 
-def test_picking_another_card_keeps_draft_depth_and_method_and_loads_its_saved_list(tmp_path: Path, browser: Browser) -> None:
+def test_another_group_cannot_be_picked_over_a_draft_and_loads_its_own_list_after_cancel(tmp_path: Path, browser: Browser) -> None:
     _prepare_two_cards(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -360,13 +360,19 @@ def test_picking_another_card_keeps_draft_depth_and_method_and_loads_its_saved_l
         page.locator("#zone-panel-depth").fill("125")
         fixed = page.locator("#zone-panel-mode-fixed")
         fixed.check()
-        page.locator("#zone-group-select").click()
-        assert set(page.evaluate(_SELECTED)) == set(FRONT)
+        picked = page.evaluate(_SELECTED)
+        expect(page.locator("#zone-group-select")).to_have_count(0)  # 改一區開著：清單收起來，點不到另一組
+        _click_zone(page, FRONT[0])
+        expect(page.locator("#zone-panel-hold")).to_have_text(HELD)
+        assert page.evaluate(_SELECTED) == picked
         expect(fixed).to_be_checked()
         page.locator("#zone-panel-mode-search").check()
         expect(page.locator("#zone-panel-depth")).to_have_value("125")
-        expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
-        assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == ["none", WOOLS[0]]
+        page.locator("#zone-panel-cancel").click()
+        page.locator("#zone-group-select").click()  # 取消後整組選另一列：清單是那一組存著的，不是剛才的草稿
+        assert set(page.evaluate(_SELECTED)) == set(FRONT)
+        expect(page.locator("#zone-panel-depth")).not_to_have_value("125")
+        assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == [WOOLS[0], "none"]
         _apply(page)
         assert page.evaluate(_ALLOWED) == {**dict.fromkeys(FRONT, ONLY_48K), "ceiling/z1": WOOLS}
 
@@ -393,7 +399,7 @@ def test_picking_a_card_scrolls_the_panel_heading_into_view(tmp_path: Path, brow
 
 
 @pytest.mark.parametrize("action", ["remove-glass_wool_24k", "only-glass_wool_48k"])
-def test_changing_selection_discards_the_old_list_action(tmp_path: Path, browser: Browser, action: str) -> None:
+def test_a_list_action_holds_the_selection_and_cancel_discards_it(tmp_path: Path, browser: Browser, action: str) -> None:
     _boss_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -402,16 +408,21 @@ def test_changing_selection_discards_the_old_list_action(tmp_path: Path, browser
         before = page.evaluate(_ALLOWED)
         row_options(page, action.split("-", 1)[1])
         page.locator(f"#zone-panel-{action}").click()
+        _click_zone(page, "yL/auto1")  # 改到一半點別區：選區不換、剛才那一下還在
+        expect(page.locator("#zone-panel-hold")).to_have_text(HELD)
+        assert page.evaluate(_SELECTED) == ["yL/z3"]
+        expect(page.locator("#zone-panel-undo")).to_have_count(1)
+        page.locator("#zone-panel-cancel").click()  # 取消就放掉，不帶到新選的區
+        _click_zone(page, "yL/z3")
         _click_zone(page, "yL/auto1")
         expect(page.locator("#zone-panel-row-glass_wool_24k")).to_be_visible()
-        expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
         expect(page.locator("#zone-panel-undo")).to_have_count(0)
         _apply(page)
         assert page.evaluate(_ALLOWED) == before
 
 
 @pytest.mark.parametrize("change", ["add", "panel-drop", "wall-whole"])
-def test_changing_selection_in_fixed_mode_reports_the_discarded_list(
+def test_a_list_draft_holds_the_selection_in_fixed_mode_too(
     tmp_path: Path, browser: Browser, change: str,
 ) -> None:
     allowed = {"z1": ONLY_48K, "z2": ["none"], "z3": WOOLS, "auto1": [WOOLS[1], "none"], "auto2": ONLY_48K}
@@ -432,9 +443,13 @@ def test_changing_selection_in_fixed_mode_reports_the_discarded_list(
             page.locator("#zone-whole-yL").click()
         else:
             _click_zone(page, "yL/auto1")
-        _click_zone(page, "yL/auto2")
+        expect(page.locator("#zone-panel-hold")).to_have_text(HELD)
+        assert page.evaluate(_SELECTED) == (["yL/z3", "yL/auto1"] if change == "panel-drop" else ["yL/z3"])
+        expect(page.locator("#zone-panel-mode-fixed")).to_be_checked()
+        page.locator("#zone-panel-cancel").click()
+        for zone in ("yL/z3", "yL/auto1", "yL/auto2"):
+            _click_zone(page, zone)
         page.locator("#zone-panel-mode-search").check()
-        expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
         expect(page.locator("#zone-panel-undo")).to_have_count(0)
         expect(page.locator("#zone-panel-row-glass_wool_24k")).to_be_visible()
         _apply(page)
@@ -442,7 +457,7 @@ def test_changing_selection_in_fixed_mode_reports_the_discarded_list(
 
 
 @pytest.mark.parametrize("change", ["drop", "whole"])
-def test_selection_change_drops_range_only_draft_but_keeps_depth_and_mode(
+def test_a_range_only_draft_holds_the_selection_until_cancelled(
     tmp_path: Path, browser: Browser, change: str,
 ) -> None:
     _boss_room(tmp_path)
@@ -462,9 +477,14 @@ def test_selection_change_drops_range_only_draft_but_keeps_depth_and_mode(
             page.locator("#zone-panel-whole").click()
         else:
             _click_zone(page, "yL/auto1")
-        expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
+        expect(page.locator("#zone-panel-hold")).to_have_text(HELD)
+        assert sorted(page.evaluate(_SELECTED)) == ["yL/auto1", "yL/z3"]
         expect(page.locator("#zone-panel-depth")).to_have_value("160")
         expect(page.locator("#zone-panel-mode-search")).to_be_checked()
+        expect(high).to_have_value("0.1")
+        page.locator("#zone-panel-cancel").click()  # 取消才放掉：重新選起來是存著的那一份
+        _click_zone(page, "yL/z3")
+        row_options(page, "glass_wool_48k")
         expect(toggle).to_have_attribute("aria-expanded", "false")
         toggle.click()
         expect(high).to_have_value("0.2")
@@ -572,7 +592,10 @@ def test_depth_limit_is_shown_only_when_it_restricts_the_stack(tmp_path: Path, b
             depth.fill(limit)
             expect(direct).to_have_text(direct_words)
             expect(cavity).to_have_text(cavity_words + f"兩個加起來最多 {limit} mm（這一區最深）")
+        page.locator("#zone-panel-cancel").click()
+        _click_zone(page, "yL/z3")
         _click_zone(page, "yL/auto2")
+        depth.fill("250")
         expect(cavity).to_have_text(cavity_words + "兩個加起來最多 250 mm（這幾區最深）")
 
 
@@ -782,7 +805,7 @@ def test_starting_list_groups_two_pasted_zones_by_the_ineligible_wall(tmp_path: 
         expect(reason).to_have_text("A-1、A-2 原本指定材料的 自編前牆吸音板 沒放進清單，前牆那一面貼不了這一筆")
 
 
-def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_path: Path, browser: Browser) -> None:
+def test_table_links_select_one_zone_once_another_zones_list_draft_is_cancelled(tmp_path: Path, browser: Browser) -> None:
     _prepare_two_cards(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
@@ -815,9 +838,15 @@ def test_table_links_select_one_zone_and_discard_another_zones_list_draft(tmp_pa
         where = page.evaluate("window.scrollY")
         assert where > 0
         third.locator(f"#zone-goto-xL-{key}").click()
+        # 上一區改到一半還沒套用：從切區那一頁點別區過來也一樣不換，先取消（#2103）；取消後再點就是那一區。
+        expect(page.locator("#zone-panel-hold")).to_have_text(HELD)
+        expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "yL/z1")
+        page.locator("#zone-panel-cancel").click()
+        page.locator("#zone-page-close").click()
+        third.locator(f"#zone-goto-xL-{key}").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", f"xL/{key}")
         expect(page.locator("#zone-panel h2")).to_be_in_viewport()
-        expect(page.locator("#zone-panel-notice")).to_have_text(DISCARDED)
+        expect(page.locator("#zone-panel-hold")).to_be_hidden()
         page.evaluate("window.openZoneOverview('missing/id')")
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", f"xL/{key}")
         # 回輸入頁捲回剛才那一列（#1258 2b 審查：不然每改一區都要重新捲回舊表）。
@@ -857,35 +886,44 @@ def test_only_fixed_card_points_to_the_editor_while_selected(tmp_path: Path, bro
         _open_overview(page)
         open_groups(page)
         problem = page.locator("#zone-group-problem")
-        expect(problem).to_contain_text("選這幾區改成「指定材料」。")
+        expect(problem).to_contain_text("或選這幾區改成「指定」。")
         page.locator("#zone-group-select").click()
-        expect(problem).to_contain_text("在選區改成「指定材料」。")
+        expect(page.locator("#zone-panel-problem")).to_contain_text("程式要從一個能調的東西開始：勾一種可調的材料，或勾「也可以不貼」")
 
 
-def test_card_hint_names_the_editor_only_for_an_exact_selection(tmp_path: Path, browser: Browser) -> None:
+def test_the_list_gives_way_to_the_editor_and_comes_back_after_cancel(tmp_path: Path, browser: Browser) -> None:
     _prepare_two_cards(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        hint = page.locator("#zone-groups .zv-editing")
-        expect(hint).to_have_count(0)
+        listed = page.locator("#zone-list")
+        expect(listed).to_be_visible()
         page.locator("#zone-group-select").click()
-        expect(hint).to_have_text("正在改")
-        _click_zone(page, "yL/auto1")
-        expect(hint).to_have_count(0)
+        expect(listed).to_have_count(0)  # 改一區開著就是在改它：清單讓位，不用另外標「正在改」
+        assert set((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == set(FRONT)
+        _click_zone(page, "yL/auto1")  # 還沒動草稿：點圖上照樣加減選區
+        assert set((page.locator("#zone-panel").get_attribute("data-zones") or "").split()) == set(FRONT) - {"yL/auto1"}
+        page.locator("#zone-panel-cancel").click()
+        expect(listed).to_be_visible()
+        expect(page.locator("#zone-map .zv-ring")).to_have_count(0)
 
 
-def test_changing_a_card_selection_on_the_map_restores_its_button(tmp_path: Path, browser: Browser) -> None:
+def test_changing_a_group_selection_on_the_map_leaves_the_group_pickable_again(tmp_path: Path, browser: Browser) -> None:
     _prepare_two_cards(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_overview(page)
         open_groups(page)
-        page.locator("button#zone-group-select").click()
-        expect(page.locator("span#zone-group-select")).to_have_text("正在改")
+        group = page.locator("button#zone-group-select")
+        zones = group.get_attribute("data-zones")
+        group.click()
         _click_zone(page, "ceiling/z1")
-        expect(page.locator("button#zone-group-select")).to_have_text("選這幾區")
+        assert "ceiling/z1" in cast(list[str], page.evaluate(_SELECTED))
+        page.locator("#zone-panel-cancel").click()
+        expect(group).to_be_enabled()
+        group.click()
+        assert set(cast(list[str], page.evaluate(_SELECTED))) == set((zones or "").split())
 
 
 def test_clicking_a_visible_map_zone_moves_nothing_and_the_panel_keeps_its_scroll(tmp_path: Path, browser: Browser) -> None:

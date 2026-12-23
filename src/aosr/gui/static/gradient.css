@@ -1,5 +1,6 @@
-/* 挑材料頁（第三階段搜尋，#1082 段 1-6b；#1287 換新外框）：左欄選方案與開跑選項，中間預覽、替身、開跑與搜尋清單。
-   顏色全用 app.css 的色票。喇叭座位頁（search_start）也連這一份。 */
+/* 最佳化材料頁（#1082 段 1-6b；#2110 起跟 03 同一個固定骨架，格子與圖的樣式借 zone_overview.css，這裡只補這一頁自己的）。
+   顏色全用 app.css 的色票，橘色只給頁底那一顆與房間名旁的小點，紅色只給「沒算成」。喇叭座位頁（search_start）也連這一份，
+   前半段沒有圈在 [data-page="gradient"] 裡的是兩頁共用的。 */
 .app [hidden]{display:none!important}
 .app-cols{--left:400px}
 [data-top-tools]{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--soft)}
@@ -38,96 +39,116 @@ button.quiet{color:var(--soft)}
 .ref-note summary::after{content:" ▸"}
 .ref-note details[open] summary::after{content:" ▾"}
 .ref-note details p{margin:.35rem 0 .1rem;color:var(--soft);max-width:62em}
-/* 老闆 11-29 收字：左欄小標、一行狀態、警告色只給「會影響結果」的那一行，真的錯才用紅。 */
-[data-page="gradient"] .app-left h6{margin-top:14px}
-[data-page="gradient"] .app-left h6:first-of-type{margin-top:2px}
-[data-page="gradient"] .app-left select{max-width:100%}
-[data-page="gradient"] #scheme-pick{width:100%}
-[data-page="gradient"] .warn-line{color:var(--warn);font-size:13px}
-[data-page="gradient"] .pick-row{display:flex;gap:8px;align-items:center}
-[data-page="gradient"] .pick-row select{flex:1;min-width:0}
-[data-page="gradient"] .pick-row button.quiet{margin-left:auto;padding:2px 10px}
-[data-page="gradient"] .ok{color:var(--good)}
-[data-page="gradient"] button.wide{width:100%;padding:8px}
-[data-page="gradient"] .status-line{display:flex;gap:8px;align-items:center;padding:7px 10px;background:var(--sunk);border:1px solid var(--line);border-radius:3px;font-size:13px}
-[data-page="gradient"] .status-line .dot{width:8px;height:8px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--line);flex:none}
+/* ───── 最佳化材料頁（#2110） ───── */
+#zone-page .bad-word{color:var(--err)}
+[data-page="gradient"] .notice{margin:0;padding:0 0 0 10px;border:0;border-left:3px solid var(--ctl-line);background:none;color:var(--ink)}
+[data-page="gradient"] .app-top [data-top-tools]{max-width:34vw}
+[data-page="gradient"] #connection{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-page="gradient"] .notice:empty,[data-page="gradient"] #plan-side p:empty{display:none}
+[data-page="gradient"] #plan-keys{padding-right:24px}
+[data-page="gradient"] #plan-summary{display:flex;align-items:center;gap:4px;flex:1;min-width:0}
+[data-page="gradient"] #runs-filter{margin-left:8px}
+[data-page="gradient"] .zf-seg button:disabled{opacity:1;color:var(--faint);cursor:default}
+[data-page="gradient"] :is(#plan-block,#plan-table){width:100%;height:100%;margin:0}
+[data-page="gradient"] #jobs-block{height:100%;margin:0;overflow:auto;padding:0 24px 24px;scrollbar-width:thin}
+#zone-page .zm-zone{cursor:pointer;outline:none}
+#zone-page .zv-face > :not(.zm-zone,g){pointer-events:none}
+#zone-page .zm-zone .zm-fill{fill:none;stroke:var(--faint);stroke-width:.9;stroke-dasharray:4 3;pointer-events:all}
+#zone-page .zm-zone > :not(.zm-fill){pointer-events:none}
+#zone-page .zm-zone.search .zm-fill{fill:var(--soft);stroke:var(--bg);stroke-width:1.2;stroke-dasharray:none}
+#zone-page .zm-zone.fixed .zm-fill{fill:url(#zm-hatch);stroke:var(--soft);stroke-dasharray:none}
+#zone-page .zm-zone.opening .zm-fill{stroke:var(--ink);stroke-width:1.4;stroke-dasharray:none}
+#zone-page .zm-zone.unknown .zm-fill{stroke-dasharray:1 3}
+#zone-page .zm-inner{fill:none;stroke:var(--ink);stroke-width:1}
+#zone-page .zm-zone:is(:hover,:focus-visible) .zm-fill{stroke:var(--ink);stroke-width:2.5;stroke-dasharray:none}
+#zone-page .zm-num{fill:var(--ink);font-size:13px;font-weight:500;text-anchor:middle}
+#zone-page .zm-num.small{font-size:10.5px}
+#zone-page .zm-sub{fill:var(--ink);font-size:12px;text-anchor:middle}
+#zone-page .zm-zone.search text{fill:var(--sunk)}
+#zone-page .zm-zone.fixed text{paint-order:stroke;stroke:var(--bg);stroke-width:6px;stroke-linejoin:round}
+/* 右欄：下半自己捲，最底一列「另開一次」不跟著捲 */
+[data-page="gradient"] #plan-side{display:flex;flex-direction:column;overflow:hidden}
+[data-page="gradient"] .g-scroll{flex:1;min-height:0;overflow:hidden auto;padding:12px 20px 16px;scrollbar-width:thin}
+[data-page="gradient"] .g-scroll>*{margin:0 0 14px}
+[data-page="gradient"] .g-scroll :is(p,ul,dl){margin:0 0 8px}
+[data-page="gradient"] .g-scroll h2{margin:0 0 8px;padding:0;border:0;font-size:18px;font-weight:600}
+[data-page="gradient"] .g-scroll h3{margin:0;font-size:15px;font-weight:600}
+[data-page="gradient"] .g-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:30px;margin-bottom:6px}
+[data-page="gradient"] #gpu-index-field{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;color:var(--soft)}
+[data-page="gradient"] #gpu-index-field select{width:auto;color:var(--ink)}
+[data-page="gradient"] .runs-line{padding:8px 12px;border:1px solid var(--ctl-line);background:var(--sunk);font-size:14px;line-height:1.55}
+[data-page="gradient"] .status-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 10px;background:var(--sunk);border:1px solid var(--line);font-size:13px}
+[data-page="gradient"] .status-line .dot{width:8px;height:8px;background:var(--soft);flex:none}
 [data-page="gradient"] .status-line .grow{flex:1;min-width:0}
 [data-page="gradient"] .status-line button{padding:2px 10px;font-size:12.5px}
+[data-page="gradient"] .g-link{margin:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+[data-page="gradient"] button.g-link:hover:not(:disabled){box-shadow:none}
+[data-page="gradient"] #again-line{flex:none;height:40px;margin:0;padding:0 28px;display:flex;align-items:center;border-top:1px solid var(--line)}
+[data-page="gradient"] .g-zone{display:flex;gap:10px;padding:9px 0 10px 8px;border-top:1px solid var(--line);font-size:14px;line-height:1.45}
+[data-page="gradient"] .g-zone .zf-sw{margin-top:3px}
+[data-page="gradient"] .g-zone>div{flex:1;min-width:0}
+[data-page="gradient"] .g-zone p.g-zone-top{display:flex;justify-content:space-between;gap:10px;margin:0}
+[data-page="gradient"] .g-zone-top b{font-weight:400}
+[data-page="gradient"] .g-zone-top span{flex:none;color:var(--soft);font-size:12.5px}
+[data-page="gradient"] .g-zone p.g-zone-under{margin:0;color:var(--soft);font-size:12.5px}
+[data-page="gradient"] #run-options>summary{padding:9px 0;border-top:1px solid var(--line);color:var(--soft);cursor:pointer}
 [data-page="gradient"] #run-options .option-grid{grid-template-columns:1fr}
 [data-page="gradient"] #run-options .option-grid label{flex-direction:row;justify-content:space-between;align-items:center;color:var(--ink);font-size:13px}
-[data-page="gradient"] #run-options .option-grid input,[data-page="gradient"] #run-options .option-grid select{width:170px}
+[data-page="gradient"] #run-options .option-grid :is(input,select){width:170px}
+[data-page="gradient"] #plan-side pre{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+[data-page="gradient"] #plan-side summary{cursor:pointer;color:var(--soft);font-size:13px}
+/* 這一次的細節 */
+[data-page="gradient"] #job-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13.5px}
+[data-page="gradient"] #job-facts dt{color:var(--soft)}
+[data-page="gradient"] #job-facts dd{margin:0;text-align:right;overflow-wrap:anywhere}
+[data-page="gradient"] #job-state{color:var(--soft);font-size:13px}
+[data-page="gradient"] #job-progress{padding:0;list-style:none;font-size:13px;line-height:1.6;color:var(--soft)}
+[data-page="gradient"] #job-template-tries{overflow-x:auto;font-size:13px}
+[data-page="gradient"] .g-cross{width:14px;height:14px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:1.6;vertical-align:-1px}
 /* 同一次的兩份並排（#2081）；較好的那份左邊加粗線、字也寫出來，不只靠顏色。 */
-[data-page="gradient"] #pair-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-[data-page="gradient"] .pair-card{border:1px solid var(--line);border-left:3px solid var(--line);background:var(--sunk);border-radius:3px;padding:10px 14px}
-[data-page="gradient"] .pair-card.better{border-left-color:var(--good)}
-[data-page="gradient"] .pair-card h3{margin:0;font-size:15px}
-[data-page="gradient"] .pair-card p{margin:4px 0}
-[data-page="gradient"] .pair-card .pair-progress{color:var(--soft);font-size:13px;min-height:1.3em}
-[data-page="gradient"] .pair-card .pair-score b{font-size:18px;font-variant-numeric:tabular-nums}
-[data-page="gradient"] .pair-card .pair-better{color:var(--good);font-weight:600;margin-left:10px}
-[data-page="gradient"] .pair-card .pair-same{color:var(--soft);margin-left:10px}
-[data-page="gradient"] .pair-card .actions{margin-top:8px}
-[data-page="gradient"] .pair-card pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:12px;font-family:var(--mono)}
-[data-page="gradient"] .repeat-ask{border:1px solid var(--warn);border-radius:3px;padding:8px 10px;margin:0 0 8px;font-size:13px}
-[data-page="gradient"] .repeat-ask p{margin:0 0 6px}
-[data-page="gradient"] .repeat-ask .actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 6px}
+[data-page="gradient"] #pair-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+[data-page="gradient"] .pair-card{min-width:0;padding:9px 11px;border:1px solid var(--line);border-top:3px solid var(--line-strong);background:var(--sunk);font-size:13px;line-height:1.5}
+[data-page="gradient"] .pair-card.better{border-top-color:var(--ink)}
+[data-page="gradient"] .pair-card p{margin:0 0 4px}
+[data-page="gradient"] .pair-card .pair-from{min-height:3em}
+[data-page="gradient"] .pair-card .pair-state{min-height:1.5em}
+[data-page="gradient"] .pair-card .pair-progress{color:var(--soft);min-height:1.5em}
+[data-page="gradient"] .pair-card .pair-score b{font-size:17px;font-variant-numeric:tabular-nums}
+[data-page="gradient"] .pair-card :is(.pair-better,.pair-same){display:block;color:var(--soft)}
+[data-page="gradient"] .pair-card .pair-better{color:var(--ink);font-weight:600}
+[data-page="gradient"] .pair-card .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+[data-page="gradient"] .pair-card .actions button{margin:0;padding:3px 9px;font-size:12.5px}
+[data-page="gradient"] button.danger{color:var(--ink);border-color:var(--ctl-line)}
+[data-page="gradient"] #pair-message:not(:empty){margin-top:8px}
+[data-page="gradient"] .repeat-ask{margin:0 0 8px;padding:8px 10px;border:1px solid var(--ctl-line);font-size:13px}
+[data-page="gradient"] .repeat-ask .actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 [data-page="gradient"] .repeat-ask .hint{margin:0}
-[data-page="gradient"] .repeat-ask button{padding:3px 10px;font-size:12.5px}
-/* 每一區：三種做法各幾區＋房間圖（顏色同「這間房貼什麼」：程式挑橘、指定青綠、保留灰） */
-[data-page="gradient"] #plan-summary{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px}
-[data-page="gradient"] .sum-item{display:inline-flex;align-items:center;gap:6px}
-[data-page="gradient"] .sw{display:inline-block;width:12px;height:12px;border-radius:2px;border:1px solid}
-[data-page="gradient"] .sw.search{background:var(--search-fill);border-color:var(--opt)}
-[data-page="gradient"] .sw.fixed{background:var(--fixed-fill);border-color:var(--fix)}
-[data-page="gradient"] .sw.keep{background:var(--still);border-color:var(--still-mark)}
-[data-page="gradient"] #plan-reference{margin:0 0 8px}
-[data-page="gradient"] .zone-map svg.zm-map{display:block;background:var(--sunk);border:1px solid var(--line);border-radius:2px;padding:6px 0 0 8px}
-[data-page="gradient"] .zm-map text{font-family:var(--sans)}
-[data-page="gradient"] .zm-face-name{fill:var(--ink)!important;font-size:14px;font-weight:600}
-[data-page="gradient"] .zm-edge{fill:var(--faint)!important;font-size:11px}
-[data-page="gradient"] .zm-outline{fill:none;stroke:var(--line-strong);stroke-width:1}
-[data-page="gradient"] .zm-zone{cursor:pointer;outline:none}
-[data-page="gradient"] .zm-zone .zm-fill{stroke-width:1.1}
-[data-page="gradient"] .zm-zone.search .zm-fill{fill:var(--search-fill);stroke:var(--opt)}
-[data-page="gradient"] .zm-zone.fixed .zm-fill{fill:var(--fixed-fill);stroke:var(--fix)}
-[data-page="gradient"] .zm-zone.keep .zm-fill,[data-page="gradient"] .zm-zone.opening .zm-fill{fill:var(--still);stroke:var(--still-mark)}
-[data-page="gradient"] .zm-zone:hover .zm-fill,[data-page="gradient"] .zm-zone:focus-visible .zm-fill{stroke-width:2}
-[data-page="gradient"] .zm-hatch{fill:url(#zm-hatch);stroke:none;pointer-events:none}
-[data-page="gradient"] .zm-hatch-line{stroke:var(--soft);stroke-width:1.4}
-[data-page="gradient"] .zm-ring{fill:none;stroke:#fff;stroke-width:2.4;pointer-events:none}
-[data-page="gradient"] .zm-num{fill:var(--ink)!important;font-size:15px;text-anchor:middle;pointer-events:none}
-[data-page="gradient"] .zm-num.small{font-size:11px}
-[data-page="gradient"] .zm-sub{fill:var(--ink)!important;font-size:11.5px;text-anchor:middle;pointer-events:none}
-/* 右欄：點到的那一區 */
-[data-page="gradient"] #zone-card h3{margin:2px 0 0;font-size:17px}
-[data-page="gradient"] #zone-card dl{display:grid;grid-template-columns:3.6em 1fr;gap:7px 8px;margin:12px 0;font-size:13.5px}
+[data-page="gradient"] .repeat-ask button{margin:0;padding:3px 10px;font-size:12.5px}
+[data-page="gradient"] .repeat-ask button.primary{border-color:var(--ink);background:var(--ink);color:var(--bg)}   /* 橘色整頁只給頁底那一顆 */
+/* 點到的那一區 */
+[data-page="gradient"] #zone-card dl{display:grid;grid-template-columns:3.6em 1fr;gap:7px 8px;margin:10px 0;font-size:13.5px}
 [data-page="gradient"] #zone-card dt{color:var(--soft)}
 [data-page="gradient"] #zone-card dd{margin:0}
-[data-page="gradient"] #zone-card .tag{display:inline-block;padding:1px 8px;border-radius:2px;font-size:12.5px;font-weight:600}
-[data-page="gradient"] #zone-card .tag.search{background:var(--opt-t);color:var(--ink);border:1px solid var(--opt)}
-[data-page="gradient"] #zone-card .tag.fixed{background:var(--fixed-soft);color:var(--ink);border:1px solid var(--fix)}
-[data-page="gradient"] #zone-card .tag.keep{background:var(--line);color:var(--soft)}
-[data-page="gradient"] #zone-card a{color:var(--fix);font-size:13px}
+[data-page="gradient"] #zone-card .blocked{color:var(--soft);text-decoration:line-through}
 [data-page="gradient"] .block{display:block}
-[data-page="gradient"] .hint.block{margin:2px 0 0}
-[data-page="gradient"] #zone-section{margin:14px 0 4px}
-[data-page="gradient"] .zs-map{display:block;overflow:visible}
+[data-page="gradient"] .zs-map{display:block;overflow:visible;margin:10px 0}
 [data-page="gradient"] .zs-map text{font-family:var(--sans);font-size:11px}
 [data-page="gradient"] .zs-map text:not([text-anchor]){text-anchor:middle}
 [data-page="gradient"] .zs-wall{fill:url(#zs-hatch);stroke:var(--still-mark);stroke-width:1}
 [data-page="gradient"] .zs-hatch-line{stroke:var(--still-mark);stroke-width:1.3}
 [data-page="gradient"] .zs-layer rect{stroke-width:1}
-[data-page="gradient"] .zs-layer.porous rect{fill:var(--fixed-fill);stroke:var(--fix)}
+[data-page="gradient"] .zs-layer.porous rect{fill:var(--ctl);stroke:var(--ctl-line)}
 [data-page="gradient"] .zs-layer.air rect{fill:none;stroke:var(--line-strong);stroke-dasharray:3 2}
-[data-page="gradient"] .zs-layer.facing rect,[data-page="gradient"] .zs-layer.sheet rect{fill:var(--soft);stroke:var(--soft)}
+[data-page="gradient"] :is(.zs-layer.facing,.zs-layer.sheet) rect{fill:var(--soft);stroke:var(--soft)}
 [data-page="gradient"] .zs-layer.backing.porous rect{fill:var(--ctl);stroke:var(--still-mark)}
 [data-page="gradient"] .zs-layer.backing.air rect{stroke:var(--still-mark)}
 [data-page="gradient"] .zs-word{fill:var(--ink)}
-[data-page="gradient"] .zs-layer.facing .zs-word,[data-page="gradient"] .zs-layer.sheet .zs-word{fill:var(--bg)}   /* 淺色的面板層上寫深字 */
+[data-page="gradient"] :is(.zs-layer.facing,.zs-layer.sheet) .zs-word{fill:var(--bg)}   /* 淺色的面板層上寫深字 */
 [data-page="gradient"] .zs-under{fill:var(--soft)}
-[data-page="gradient"] .zs-band{fill:var(--acc-t);stroke:var(--acc);stroke-width:1}
-[data-page="gradient"] .zs-band.open{stroke-dasharray:5 3}
-[data-page="gradient"] .zs-band-word{fill:var(--acc);font-weight:600}
+[data-page="gradient"] .zs-band{fill:var(--soft);stroke:var(--ink);stroke-width:1}
+[data-page="gradient"] .zs-band.open{fill:var(--ctl);stroke-dasharray:5 3}
+[data-page="gradient"] .zs-band-word{fill:var(--bg);font-weight:600}
+[data-page="gradient"] .zs-band.open+.zs-band-word{fill:var(--ink)}
 [data-page="gradient"] .zs-limit{stroke:var(--ink);stroke-width:1.2;stroke-dasharray:4 3}
 [data-page="gradient"] .zs-limit-word{fill:var(--ink)}
 [data-page="gradient"] .zs-limit-word.none{fill:var(--soft)}
@@ -135,17 +156,39 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .zs-bracket{fill:none;stroke:var(--still-mark);stroke-width:1}
 [data-page="gradient"] .zs-backing-word{fill:var(--soft)}
 [data-page="gradient"] .zs-dim{fill:none;stroke:var(--ink);stroke-width:1}
-[data-page="gradient"] .zs-dim.over{stroke:var(--warn)}
-[data-page="gradient"] .zs-limit.over{stroke:var(--warn)}
+[data-page="gradient"] :is(.zs-dim,.zs-limit).over{stroke:var(--warn)}
 [data-page="gradient"] .zs-limit-word.over{fill:var(--warn)}
-[data-page="gradient"] #zone-card .blocked{color:var(--soft);text-decoration:line-through}
-/* 「看原因」那張卡（#2010，surrogate_reason.js）：左欄窄，卡就地往下展開，不蓋住別的。 */
-[data-page="gradient"] .sr-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:.2rem 0 .4rem;font-size:13px;color:var(--soft)}
-[data-page="gradient"] .sr-line button.sr-why{background:transparent;color:var(--ink);border:1px solid var(--line-strong);border-radius:0;font:inherit;
-  font-size:13px;padding:2px 10px;cursor:pointer}
-[data-page="gradient"] .sr-line .sr-card{flex-basis:100%;background:var(--sunk);border:1px solid var(--line);padding:10px 12px;line-height:1.6}
+/* 最佳化過的紀錄：分組，一筆一行 */
+#zone-page.runs .zf-side{grid-template-rows:minmax(0,1fr)}
+#zone-page.runs :is(#plan-nav,#plan-block){display:none}
+[data-page="gradient"] #job-list table{width:100%;margin:0;border:0;border-collapse:collapse;table-layout:fixed;font-size:14px}
+[data-page="gradient"] #job-list caption{padding:14px 8px 5px;border-bottom:1px solid var(--line);color:var(--soft);font-size:12.5px;text-align:left}
+[data-page="gradient"] #job-list td{padding:9px 8px;border:0;border-bottom:1px solid var(--line);background:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+[data-page="gradient"] #job-list td:first-child{width:34px}
+[data-page="gradient"] #job-list tr{cursor:pointer}
+[data-page="gradient"] #job-list tr:hover td{background:var(--ctl)}
+[data-page="gradient"] #job-list tr.selected td{background:var(--ink);color:var(--bg)}
+[data-page="gradient"] #job-list tr.selected .bad-word{color:var(--err-on-light)}   /* 白底選取列上用深的那個紅 */
+[data-page="gradient"] .g-sign svg{display:block;width:14px;height:14px;margin-top:3px;fill:none;stroke:currentColor;stroke-width:1.6}
+[data-page="gradient"] #job-list button.g-row{display:block;width:100%;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+[data-page="gradient"] #job-list button.g-row:hover:not(:disabled){box-shadow:none}
+/* 頁底左邊那一顆；格子跟 03 的頁底同高同邊 */
+[data-page="gradient"] .finish-foot .g-back{display:flex;align-items:center;justify-content:center;flex:none;width:130px;height:44px;border:1.5px solid var(--ctl-line);background:var(--ctl);color:var(--ink);font-size:14px;text-decoration:none}
+[data-page="gradient"] .finish-foot .g-back:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
+[data-page="gradient"] #again-ask{width:440px;max-width:calc(100vw - 48px)}
+[data-page="gradient"] #again-no{background:var(--ink);color:var(--bg);font-weight:600}
+[data-page="gradient"] #again-no:focus{outline:2px solid #fff;outline-offset:2px}
+/* 「看原因」那張卡（#2010，surrogate_reason.js）：右欄窄，卡就地往下展開，不蓋住別的。 */
+[data-page="gradient"] .sr-line{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 6px;font-size:13px;white-space:normal}
+[data-page="gradient"] .sr-line .sr-card{position:static;flex-basis:100%;width:auto;background:var(--sunk);border:1px solid var(--line);box-shadow:none;padding:10px 12px}
 [data-page="gradient"] .sr-line .sr-card[hidden]{display:none}
-[data-page="gradient"] .sr-card .sr-part + .sr-part{margin-top:8px;padding-top:6px;border-top:1px solid var(--line)}
-[data-page="gradient"] .sr-card h3{margin:0 0 2px;font-size:12.5px;font-weight:600;color:var(--soft)}
-[data-page="gradient"] .sr-card p{margin:0}
-[data-page="gradient"] .sr-card ul{margin:0;padding-left:1.2em}
+[data-page="gradient"] #plan-foot .finish-say small{display:flex;align-items:baseline;gap:14px}
+[data-page="gradient"] #plan-foot .finish-say small>.g-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-page="gradient"] #plan-foot .finish-link{flex:none}
+/* 03 的樣式表也有 .ref-note（左邊細線那一種）：這一頁照舊是一行短句。 */
+#zone-page .ref-note{margin:.3rem 0 .6rem;padding:0;border:0;color:var(--warn)}
+#zone-page .ref-note details{margin:0}
+#zone-page .ref-note summary{color:var(--soft)}
+/* 同 zone_overview.css 給 body.zone-page-open 的兩條：那個 class 由 gradient.js 加，先畫出來時就要是一整欄。 */
+body.app[data-page="gradient"]{grid-template-columns:minmax(0,1fr);background:var(--bg)}
+body.app[data-page="gradient"]>#zone-page{grid-column:1}

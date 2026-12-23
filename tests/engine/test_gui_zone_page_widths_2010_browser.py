@@ -146,6 +146,7 @@ def _tools_apart(page: Page, size: str) -> None:
 
 def _check_views(page: Page, size: str) -> None:
     """鎖著的窗、3D、圖例只看門窗、3D 選到窗、單牆視圖也一樣排得下。"""
+    page.locator("#zone-panel-cancel").click()  # 前一段小框改過沒套用：先取消才換得了區（#2103）
     page.evaluate("window.openZoneOverview('x0/a')")
     expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
     _settled(page)

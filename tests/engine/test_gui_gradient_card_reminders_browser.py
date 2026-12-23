@@ -14,6 +14,7 @@ from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_page_steps import open_another, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import _clean, _data, _shot, _tick
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve
@@ -50,10 +51,12 @@ def test_a_blocked_resume_names_the_card_it_needs(browser: Browser, tmp_path: Pa
     launcher.active.add(ELSEWHERE)
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={old['job_id']}") as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
-        page.locator("#run-options summary").click()
+        expect(page.locator("#plan-block")).to_be_visible()
+        open_another(page)
         page.select_option("#gpu-index", "1")
-        page.locator("#job-resume").click()
+        pick_record(page, str(old["job_id"]))
+        expect(page.locator("#job-resume")).to_be_disabled()  # 別的在跑時按不下去；別的分頁剛開跑、這一頁還不知道時照樣送得出去
+        page.evaluate("id => jobAction('resume', id)", str(old["job_id"]))
         expect(page.locator("#job-message")).to_contain_text("正在算，等它做完或先停掉")
         expect(page.locator("#job-message")).to_have_text(re.compile(r"^(卡 1 |0 號卡)同時只跑一件"))
         assert len(launcher.launched) == 1
@@ -68,7 +71,7 @@ def test_a_scheme_that_must_build_first_waits_for_the_whole_machine(browser: Bro
     launcher.active.add(ELSEWHERE)
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#plan-block")).to_be_visible()
         expect(page.locator("#busy-line")).to_contain_text("等整台空著")
         expect(page.locator("#busy-free-card")).to_have_count(0)
         page.locator("#run-options summary").click()
@@ -88,7 +91,7 @@ def test_the_chosen_card_survives_one_failed_poll(browser: Browser, tmp_path: Pa
     data_dir, launcher = _data(tmp_path), FlakyLauncher()
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#plan-block")).to_be_visible()
         page.locator("#run-options summary").click()
         page.select_option("#gpu-index", "1")
         page.clock.run_for(400)

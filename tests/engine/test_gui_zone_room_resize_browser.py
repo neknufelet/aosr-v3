@@ -172,18 +172,19 @@ def _write_newer_scheme(tmp_path: Path, target: str) -> None:
     os.utime(folder / f"{name}.json", (stamp, stamp))
 
 
-def _returned(page: Page, name: str = SAMPLE) -> None:
-    back = page.locator("#back-to-input")  # 結果頁寫「回 01 改方案」、第三階段頁寫「回方案輸入頁」，同一個代號
-    href = f"/?scheme={quote(name, safe='')}"
+def _returned(page: Page, name: str = SAMPLE, *, step: str = "01") -> None:
+    """按返回，開的是存的那一份：結果頁回 01，最佳化材料頁回 03（#2110）；回到哪一步都核房名、三軸尺寸與選單。"""
+    back = page.locator("#back-to-input")  # 結果頁寫「回 01 改方案」、最佳化材料頁寫「‹ 回 03 改貼法」，同一個代號
+    href = f"/?scheme={quote(name, safe='')}" + ("" if step == "01" else f"&step={step}")
     expect(back).to_have_attribute("href", href)
     destination = urljoin(page.url, href)
     back.click()
     expect(page).to_have_url(destination)
     body = page.locator("body")
     expect(body).to_have_attribute("data-input-ready", "true")
-    expect(body).to_have_attribute("data-step", "01")
-    expect(page.locator("#zone-page")).to_have_js_property("hidden", True)
-    expect(page.locator("#zone-page")).to_be_hidden()
+    expect(body).to_have_attribute("data-step", step)
+    expect(page.locator("#zone-page")).to_have_js_property("hidden", step != "03")
+    expect(page.locator("#zone-page")).to_be_visible(visible=step == "03")
     expect(page.locator("#save-id")).to_have_value(name)
     for axis, value in (("Lx", "5.2"), ("Ly", "5.5"), ("Lz", "3.15")):
         expect(page.locator("#room-" + axis)).to_have_value(value)
@@ -202,9 +203,9 @@ def test_return_from_gradient_opens_saved_input(tmp_path: Path, browser: Browser
         page = watched.page
         _open_overview(page)
         _send_to_search(page)
-        expect(page.locator("#form-block")).to_be_visible()
+        expect(page.locator("#start-block")).to_be_visible()  # 這一間的開跑預覽回來了（參數那幾格收在「進階設定」裡）
         _write_newer_scheme(tmp_path, SAMPLE)
-        _returned(page)
+        _returned(page, step="03")
         page.screenshot(path=tmp_path / "returned-input.png")
 
 
