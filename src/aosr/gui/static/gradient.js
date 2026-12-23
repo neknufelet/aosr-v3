@@ -71,8 +71,14 @@ const look = {view: "flat", wall: null, lastWall: null, only: null, runs: false,
 let listingState = "wait", listingMisses = 0;
 // 現在選著的那一次讀到的樣子（{view} 或讀不到的 {failed}）；每一次另外要知道的：細節（放進 04 了沒）、03 之後改過沒有。
 let shownJob = null;
+let lostJob = null;  // 選著的那一次最後一次沒讀到：重讀的途中也算，讀到了才放開
 const jobFacts = new Map();
 const skipped = new Map();  // 按過「另開一次」：這一間這個時間以前開始的都留在紀錄裡，頁底從頭開始
+// 按過「回去核對分區」的那一次：記在這個分頁，從 03 回來就是新的一次（舊的留在紀錄），不會一直被叫回去核對。
+const reviewed = {
+  has(id) { try { return sessionStorage.getItem(`aosr-gradient-reviewed:${id}`) !== null; } catch { return false; } },
+  add(id) { try { sessionStorage.setItem(`aosr-gradient-reviewed:${id}`, "1"); } catch { /* 記不住還有「另開一次」 */ } },
+};
 const startFoot = {off: true, busy: false, sending: null, problem: ""};
 let sendingJob = null;  // 頁底那一顆正在送的那一次
 
@@ -733,8 +739,9 @@ function paintPage() {
   byId("plan-table").hidden = runs;
   byId("jobs-block").hidden = !runs;
   drawNav(data);
-  // 還沒開始才有「會開哪幾份」那一塊；先準備資料也在這裡看進度。
-  byId("start-block").hidden = runs || planTrouble || !previewHolds() || !["none", "prepare"].includes(seen.where);
+  // 還沒開始才有「會開哪幾份」那一塊；先準備資料也在這裡看進度；準備好的資料核不過時，要重新準備也寫在這裡。
+  const refused = viewOf(at)?.state === "surrogate_refused" && viewOf(at).scheme_id === schemeId;
+  byId("start-block").hidden = runs || planTrouble || !previewHolds() || !(refused || ["none", "prepare"].includes(seen.where));
   byId("job-block").hidden = !selectedJob;
   byId("run-options").hidden = runs;
   drawZones();
@@ -893,10 +900,10 @@ function hereJobs() {
   return knownJobs.filter((job) => job.scheme_id === schemeId && job.created_at > from).sort((a, b) => b.created_at - a.created_at);
 }
 function earlierHere() { return knownJobs.some((job) => job.scheme_id === schemeId); }
-// 做完、也進 04 了，或走不下去而 03 已經改過：不用收尾，進來就是新的一次。
+// 做完、也進 04 了，或走不下去而 03 已經改過、已經回去核對過：不用收尾，進來就是新的一次。
 function settled(job) {
   const seen = judgeJob(job);
-  return seen.kind === "done" || (seen.kind === "bad" && seen.button?.act === "zones" && jobFacts.get(job.job_id)?.edited === true);
+  return seen.kind === "done" || (seen.kind === "bad" && seen.button?.act === "zones" && (jobFacts.get(job.job_id)?.edited === true || reviewed.has(job.job_id)));
 }
 // 圖這邊頁底跟著哪一次：選著的（這一間的）；沒選就是這一間最近那一次，兩份一起開的先看還在跑的、再看較好的。
 function followed() {
@@ -917,11 +924,11 @@ function listPrepare(at) {
   return prep.state === "preparing" || !job || prep.created_at > job.created_at ? prep : null;
 }
 // 還沒開始：幾區要做、按不下去時講原因。
-function readySeen(prep, refused = null) {
+function readySeen(prep) {
   const count = previewHolds() ? window.zoneMapItems(lastPreview.zone_map ?? {faces: []}).filter((item) => item.kind === "search").length : null;
   const seen = window.finishSteps.judge({listing: "ok", prepare: null, job: null, count});
-  const failed = Boolean(refused) || (prep && ["failed", "interrupted"].includes(prep.state) && prep.build_state !== "stopped");
-  const base = failed ? {...(refused ? judgeJob(refused) : window.finishSteps.judge({listing: "ok", prepare: prep, count})), button: seen.button} : seen;
+  const failed = prep && ["failed", "interrupted"].includes(prep.state) && prep.build_state !== "stopped";
+  const base = failed ? {...window.finishSteps.judge({listing: "ok", prepare: prep, count}), button: seen.button} : seen;
   const busy = startBusy(), who = busy ? busyWho(busy).short : "";
   const head = failed ? base.head : planTrouble ? "這一間還不能最佳化材料" : count === null ? (schemeId ? "讀取中…" : "先選一間") :
     count === 0 && lastPreview.zone_map ? "沒有要最佳化材料的地方" : lastPreview.zone_map && !earlierHere() ? seen.head : `${count || ""} 區要最佳化材料`.trim();
@@ -938,9 +945,6 @@ function footSeen() {
   if (listingState === "wait") return {...window.finishSteps.judge({listing: "wait"}), where: "job"};
   const at = followed(), prep = listPrepare(at);
   if (prep?.state === "preparing") return {...window.finishSteps.judge({listing: "ok", prepare: prep}), where: "prepare", stop: Boolean(prep.can_stop), build: prep.build_id};
-  // 先準備的資料核不過、那一次一步都還沒算：下一步就是再按一次開始（會先重新準備），不用先「另開一次」。
-  const refused = !prep && at ? viewOf(at) : null;
-  if (refused?.state === "surrogate_refused" && !refused.actions?.resume && refused.scheme_id === schemeId && previewHolds()) return readySeen(null, refused);
   if (at && !prep) return jobSeen(at);
   if (listingState === "failed" && !previewHolds()) return {...window.finishSteps.judge({listing: "failed"}), where: "job"};
   return readySeen(prep);
@@ -953,17 +957,19 @@ function jobSeen(id) {
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
   // 兩份一起開的：下一步接的是哪一份要講明。
   const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
-  return {...seen, note: `${which}${note}`, where: "job", sending: sendingJob === id, trouble: Boolean(facts?.problem) && sendingJob !== id};
+  const back = seen.button?.act === "zones" && sendingJob !== id && !facts?.problem ? "　核對完回來就能重新開始。" : "";
+  return {...seen, note: `${which}${note}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(facts?.problem) && sendingJob !== id};
 }
 const OLD_IDS = {start: "start", resume: "job-resume", endpoint: "job-endpoint", adopt: "job-adopt"};
 function paintFoot() {
   const seen = footSeen(), home = byId("plan-foot");
   const owner = viewOf(seen.job)?.scheme_id || schemeId;
   window.finishSteps.renderFoot(home, {...seen, of: owner}, {start: () => start(), endpoint: () => jobAction("endpoint", seen.job), resume: () => jobAction("resume", seen.job),
-    adopt: () => adopt(seen.job), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => window.finishSteps.goStep("03", owner)});
+    adopt: () => adopt(seen.job), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => { reviewed.add(seen.job); window.finishSteps.goStep("03", owner); }});
   // 頁底由 finish_steps.js 畫；回 03 那一顆、停止與紀錄連到這一頁自己的地方（重複叫沒關係）。
   const foot = home.firstElementChild, go = foot.querySelector(".finish-go"), stop = foot.querySelector(".finish-stop"), log = foot.querySelector(".finish-log");
   if (foot.firstElementChild !== backLink) foot.prepend(backLink);
+  backLink.onclick = seen.job && seen.button?.act === "zones" ? () => reviewed.add(seen.job) : null;  // 從左邊那一顆回去核對也算
   const act = seen.button?.act, paired = seen.job && pairOf(seen.job).length > 0;
   // 說明太長時縮的是那一句，停止與看出錯紀錄永遠看得到。
   const link = stop || log;
@@ -1318,18 +1324,23 @@ async function refreshJob() {
   if (view.ok) rememberJobOwner(view.body.scheme_id);
   const detail = await detailRequest;
   if (job !== selectedJob) return;
+  const unread = pairUnread(job);
   byId("job-block").hidden = false;
   if (!view.ok) {
     clearJobView();
     shownJob = {id: job, failed: true};
+    lostJob = job;
     byId("job-head").textContent = "還沒取得進度";
     say("job-state", `讀不到這一次：${errorText(view)}`, true);
     if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
+    if (!unread) showPair();  // 並排那一塊的鈕也收掉
     paintPage();
     return;
   }
+  if (unread) lostJob = null;
   jobFacts.set(job, {...jobFacts.get(job), state: detail.ok ? "ok" : "failed", detail: detail.ok ? detail.body : null, at: Date.now(), edited: view.body.edited_since ?? null});
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
+  if (unread) showPair();  // 讀回來了：並排那一塊的鈕放回來
 }
 
 const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"];

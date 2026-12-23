@@ -36,7 +36,7 @@ from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
-from tests.engine._gradient_page_steps import open_another, pick_record
+from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
 from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
@@ -338,7 +338,8 @@ def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(brow
 
 
 def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser, tmp_path: Path) -> None:
-    """替身被准用閘門拒收時左欄講「替身要重建，按開始挑材料就會先重建」，按開始會帶 --replace 重建。"""
+    """替身被准用閘門拒收：圖這邊與紀錄那邊的右下角都是「回去核對分區」（#2111 終審第 2 項），右欄講資料要重新準備；
+    到 03 核對過再回來才是「開始最佳化材料」，按下去會帶 --replace 重建。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
@@ -355,6 +356,20 @@ def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser,
         expect(page.locator("#rebuild-note")).to_be_visible()
         expect(page.locator("#rebuild-note")).to_have_text("資料要重新準備，按「開始最佳化材料」就會先準備")
         _shot(page, "1-6b-6-surrogate-refused-rebuild")
+        go = page.locator("#plan-foot .finish-go")
+        expect(go).to_have_text("回去核對分區")
+        said = page.locator("#plan-foot small").inner_text()
+        pick_record(page, job_id)
+        expect(go).to_have_text("回去核對分區")
+        assert page.locator("#plan-foot small").inner_text() == said
+        back_to_map(page)
+        expect(go).to_have_text("回去核對分區")
+        assert len(launcher.launched) == 1
+        go.click()
+        page.wait_for_url(f"**/?scheme={NAME}&step=03")
+        page.goto(f"{url}/gradient?scheme={NAME}")
+        expect(go).to_have_text("開始最佳化材料")
+        expect(page.locator("#rebuild-note")).to_be_visible()
         page.locator("#start").click()
         expect(page.locator("#prepare-progress")).to_contain_text("先準備中")
         _, argv, _, _ = launcher.launched[-1]
