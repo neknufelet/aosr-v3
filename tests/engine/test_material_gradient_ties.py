@@ -55,14 +55,15 @@ Ties = tuple[tuple[str, str], ...]
 TIES: Ties = probe.TIES
 CELLS = ((0, 4), (1, 5))
 GAP50 = probe.GAP50
-# 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名：改產品程式之前在主線 7d73a450 用同一支探針量的。
-# 零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
+# 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名。資料夾名與 project.json 是在主線 7d73a450 用同一支探針量的；
+# 兩本帳與 result.json 在 #995 重錄：零目標走不動，八段重調各拿掉三步假步。改前那三個摘要與「差別只有假步」的證明在
+# test_material_gradient_ties_guards 的 OLD_PLAIN_DIGESTS 那一題。零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
 MAIN_PLAIN_ID = "2cd514b43a544bba9f235517b56485a2"
 MAIN_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
-    "ledger.jsonl": "55b44499515ee10924aa66ba48033bdf07e18dae473ff16744edf8128c2557a8",
-    "templates.jsonl": "7690d66ddc3a8031e3771c67872e3f7bc4194cd6bc698fc851798aa0d10c849a",
-    "result.json": "0181ca21af5d91b9af08bba0f1758534340f11a07032495383fa1d80ef985b78"}
+    "ledger.jsonl": "cd56d68aee788b4e59669c037e186d3af4c1a6e669c7d3c6ef5330f5d31d46ae",
+    "templates.jsonl": "87eff04cd374a744e1ff5db19715ebdda5439ecc6174b8b74051d260d82b9f75",
+    "result.json": "377a464065ab86a2995047f48a46837ae35a8f313c04d160f043092401c9c083"}
 
 
 # ---- 共用小工具 ----
@@ -587,7 +588,8 @@ def _pair_values(row: Record, surface: str) -> list[str]:
 
 
 def test_empty_table_writes_the_same_bytes_as_before(plain: tuple[Path, Record]) -> None:
-    """抓空表時也寫鍵、或加這一格改到了不綁的位元組：不給綁定表，資料夾名與四個檔跟主線 7d73a450 逐位相同。"""
+    """抓空表時也寫鍵、或加這一格改到了不綁的位元組：不給綁定表，資料夾名與四個檔跟釘住的逐位相同
+    （兩本帳與結果檔含 #995 拿掉假步的重錄）。"""
     folder, output = plain[0] / "plain", cast(Record, plain[1]["plain"])
     assert output["gradient_id"] == MAIN_PLAIN_ID
     assert {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in MAIN_PLAIN_DIGESTS} == (
