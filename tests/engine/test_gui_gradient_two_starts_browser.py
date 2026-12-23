@@ -114,6 +114,13 @@ def test_each_card_of_a_pair_offers_only_what_it_can_do(browser: Browser, tmp_pa
         expect(go).to_have_text("接著跑")
         page.clock.pause_at(page.evaluate("Date.now()") + 1000)  # 停住每 5 秒的更新：按下去時清單還是更新前的
         page.wait_for_function("!polling")
+        said = page.evaluate("""id => { const jobs = knownJobs, facts = jobFacts.get(id);
+            knownJobs = jobs.map(job => job.job_id === id ? window.finishSteps.refusedWith(job, {cannot_resume: "核不出來", completion_unknown: true}) : job);
+            jobFacts.set(id, {...facts, edited: true});
+            const {note} = jobSeen(id);
+            knownJobs = jobs; if (facts) jobFacts.set(id, facts); else jobFacts.delete(id);
+            return note; }""", dead["job_id"])
+        assert said == "核不出來"  # 03 後來改過也不准蓋掉接不起來的原因
         write_project(data_dir, alive, physics_identity=OLD_PHYSICS)
         go.click()
         expect(go).to_have_text("另開一次最佳化材料")

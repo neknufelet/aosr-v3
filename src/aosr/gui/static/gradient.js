@@ -957,7 +957,7 @@ function jobSeen(id) {
   const lost = jobLost(id) || (id === selectedJob && shownJob?.failed);
   const job = lost ? null : viewOf(id), facts = jobFacts.get(id);
   if (!job) return {...window.finishSteps.judge({listing: lost ? "failed" : "wait"}), where: "job", job: id};
-  const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad && seen.button?.act !== "again";
+  const seen = judgeJob(job), going = seen.pending && facts?.edited === true && !seen.bad && !job.cannot_resume;
   const problem = job.cannot_resume ? "" : facts?.problem;  // 接不起來的那一次不說「再按一次」
   const note = sendingJob === id ? "送出中…" : problem ? `${problem}　可以再按一次。` :
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
