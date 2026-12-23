@@ -5,18 +5,20 @@
 這一題掃 ``tests/``，三條：①``_open`` 在 ``goto`` 之前掛那一條；②沒有人拿掉它（``unroute_all``、``unroute(NEVER_MATCHES``）；
 ③不走 ``_open``、自己開頁（``new_page``／``new_context``／``flat_context``）的考卷函式不准拿掉 route，因為那種頁沒有那一條墊著；
 經小工具開頁的也算（#2128：同一檔的 ``_page`` 開頁、考題自己用 ``times=1``，雲端紅過）。小工具在 ``goto`` 之前自己掛了那一條就放過。
-哪一支小工具照「這一檔定義的、或從哪一檔匯入的」認，不照名字：樹裡有另一支也叫 ``_open``、自己開頁沒掛那一條的。
-看不到的：頁經 pytest 夾具交給考題（考題自己沒呼叫開頁的小工具）；拿掉 route 的小工具住在別的檔。"""
+哪一支小工具照「這一檔定義的、或從哪一檔匯入的」認，名字照 Python 的作用域找，不只看叫什麼：樹裡有另一支也叫 ``_open``、自己開頁沒掛那一條的。
+看不到的：頁經 pytest 夾具交給考題（考題自己沒呼叫開頁的小工具）；拿掉 route 的小工具住在別的檔；小工具先存進變數、或當成物件的方法再叫。"""
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 OPENER = TESTS / "engine" / "test_gui_browser.py"
 OWN_PAGE = ("new_page", "new_context", "flat_context")
-Function = tuple[str, str]  # 哪一檔（模組名）、哪一支
-ANCHORED_OPENER: Function = ("tests.engine.test_gui_browser", "_open")  # 只有這一支 _open 掛了那一條（第①條守著）
+ANCHORED_OPENER = "tests.engine.test_gui_browser._open"  # 只有這一支 _open 掛了那一條（第①條守著）
+Def = ast.FunctionDef | ast.AsyncFunctionDef
+Names = dict[str, set[str]]  # 一個作用域裡，名字對它是哪一檔的哪一支（全名；同一個名字綁了好幾次就全收）
 
 
 def _calls(node: ast.AST) -> list[ast.Call]:
@@ -52,10 +54,6 @@ def _anchor_dropped(text: str) -> list[int]:
         _name(call) == "unroute" and call.args and _is_anchor(call.args[0]))]
 
 
-def _functions(tree: ast.AST) -> list[ast.FunctionDef]:
-    return [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
-
-
 def _anchored(calls: list[ast.Call]) -> bool:
     """一支函式的這些呼叫裡，``goto`` 之前掛了那一條（沒有 ``goto`` 就是有沒有掛）。"""
     anchors = [call.lineno for call in calls if _name(call) == "route" and call.args and _is_anchor(call.args[0])]
@@ -63,57 +61,110 @@ def _anchored(calls: list[ast.Call]) -> bool:
     return bool(anchors) and (not gotos or min(anchors) < min(gotos))
 
 
-def _origins(tree: ast.AST, module: str) -> dict[str, Function]:
-    """這一檔裡每個叫得到的函式名是哪一檔的哪一支：這一檔定義的，或 ``from 某檔 import 某支 as 別名``。"""
-    found = {alias.asname or alias.name: (node.module or "", alias.name)
-             for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
-    return found | {node.name: (module, node.name) for node in _functions(tree)}
+def _own_scope(scope: ast.Module | ast.ClassDef | Def) -> list[ast.AST]:
+    """這一層作用域自己的節點：碰到裡面的函式或類別只收它本身與它的裝飾器、預設值（那些在外層算），不進它的內容。"""
+    found, waiting = list[ast.AST](), list[ast.AST](scope.body)
+    while waiting:
+        node = waiting.pop()
+        found.append(node)
+        if isinstance(node, ast.ClassDef):
+            waiting += [*node.decorator_list, *node.bases, *node.keywords]
+        elif isinstance(node, Def):
+            waiting += [*node.decorator_list, node.args]
+        else:
+            waiting += ast.iter_child_nodes(node)
+    return found
 
 
-def _origin(call: ast.Call, origins: dict[str, Function]) -> Function | None:
-    """這一個呼叫叫的是哪一檔的哪一支；``模組.小工具(...)`` 照模組是從哪裡匯入的認。認不出來是 None。"""
-    if isinstance(call.func, ast.Name):
-        return origins.get(call.func.id)
-    if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) and call.func.value.id in origins:
-        package, name = origins[call.func.value.id]
-        return f"{package}.{name}", call.func.attr
-    return None
+def _bound(nodes: list[ast.AST], module: str, path: str) -> Names:
+    """這一層綁了哪些名字：這裡定義的、``from 某檔 import 某支 as 別名``、``import 某檔 as 別名``（沒有別名時綁的是最前面那一段）。"""
+    found: Names = {}
+    for node in nodes:
+        if isinstance(node, Def | ast.ClassDef):
+            found.setdefault(node.name, set()).add(f"{path}.{node.name}")
+        elif isinstance(node, ast.ImportFrom):
+            above = module.split(".")[:-node.level] if node.level else []
+            for alias in node.names:
+                found.setdefault(alias.asname or alias.name, set()).add(".".join([*above, *filter(None, [node.module]), alias.name]))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                first = alias.name.split(".")[0]
+                found.setdefault(alias.asname or first, set()).add(alias.name if alias.asname else first)
+    return found
 
 
-def _bare_openers(texts: dict[str, str]) -> set[Function]:
-    """整棵樹裡開了頁、卻沒掛那一條的小工具（模組名、函式名）；叫了這種小工具、自己也沒掛的也是。``texts`` 是模組名對內容。"""
-    asked: dict[Function, set[Function | None]] = {}
-    bare, passed_on = set[Function](), dict[Function, Function]()
+def _called(func: ast.expr, names: Names) -> set[str]:
+    """叫的是哪一檔的哪一支（全名）；``模組.小工具``、``套件.模組.小工具`` 一路接下去。認不出來是空的。"""
+    rest = ""
+    while isinstance(func, ast.Attribute):
+        rest = f".{func.attr}{rest}"
+        func = func.value
+    return {origin + rest for origin in names.get(func.id, set())} if isinstance(func, ast.Name) else set()
+
+
+@dataclass
+class _Read:
+    """讀完一檔：每支函式（全名）、每個呼叫照它所在的作用域叫的是哪一支、這一檔最外層綁的名字（別檔可以從這裡再匯入）。"""
+
+    functions: list[tuple[str, Def]] = field(default_factory=list)
+    calls: dict[ast.Call, set[str]] = field(default_factory=dict)
+    top: Names = field(default_factory=dict)
+
+
+def _read(text: str, module: str) -> _Read:
+    """照 Python 的規則找名字：先找自己這一層，沒有才往外；別的函式裡綁的看不到，類別裡綁的它的方法也看不到。"""
+    read = _Read()
+
+    def enter(scope: ast.Module | ast.ClassDef | Def, path: str, outside: Names) -> Names:
+        nodes = _own_scope(scope)
+        own = _bound(nodes, module, path)
+        names = outside | own
+        for node in nodes:
+            if isinstance(node, ast.Call):
+                read.calls[node] = _called(node.func, names)
+            elif isinstance(node, Def | ast.ClassDef):
+                if isinstance(node, Def):
+                    read.functions.append((f"{path}.{node.name}", node))
+                enter(node, f"{path}.{node.name}", outside if isinstance(scope, ast.ClassDef) else names)
+        return own
+
+    read.top = enter(ast.parse(text), module, {})
+    return read
+
+
+def _bare_openers(texts: dict[str, str]) -> set[str]:
+    """整棵樹裡開了頁、卻沒掛那一條的小工具（全名）；叫了這種小工具、自己也沒掛的也是。``texts`` 是模組名對內容。"""
+    asked: Names = {}
+    bare = set[str]()
     for module, text in texts.items():
-        tree = ast.parse(text)
-        origins = _origins(tree, module)
-        passed_on |= {(module, name): origin for name, origin in origins.items() if origin != (module, name)}
-        for node in _functions(tree):
+        read = _read(text, module)
+        for name, origins in read.top.items():  # 從這一檔再匯入的，等於匯入原來那一支
+            asked.setdefault(f"{module}.{name}", set()).update(origins - {f"{module}.{name}"})
+        for path, node in read.functions:
             calls = _calls(node)
             if _anchored(calls):
                 continue
-            asked.setdefault((module, node.name), set()).update(_origin(call, origins) for call in calls)
+            asked.setdefault(path, set()).update(*(read.calls[call] for call in calls))
             if any(_name(call) in OWN_PAGE for call in calls):
-                bare.add((module, node.name))
-    while more := ({one for one, others in asked.items() if others & bare} | {one for one, origin in passed_on.items() if origin in bare}) - bare:
+                bare.add(path)
+    while more := {one for one, others in asked.items() if others & bare} - bare:
         bare |= more
     return bare
 
 
-def _own_pages_dropping_routes(text: str, module: str = "", bare: set[Function] | None = None) -> list[int]:
+def _own_pages_dropping_routes(text: str, module: str = "", bare: set[str] | None = None) -> list[int]:
     """自己開頁、或經沒掛那一條的小工具（``bare``，沒給就只看這一檔的）開頁的函式裡拿掉 route 的那幾行；
     呼叫同一檔裡會拿掉 route 的小工具也算（拿掉寫在小工具裡一樣會卡）。"""
     if "unroute" not in text and "times" not in text:
         return []  # 沒有一種拿掉的寫法（見 _drops_a_route），不必剖
-    tree = ast.parse(text)
-    functions, origins = _functions(tree), _origins(tree, module)
+    read = _read(text, module)
     openers = _bare_openers({module: text}) if bare is None else bare
-    droppers = {node.name for node in functions if any(_drops_a_route(call) for call in _calls(node))}
+    droppers = {node.name for _, node in read.functions if any(_drops_a_route(call) for call in _calls(node))}
     found = []
-    for node in functions:
+    for path, node in read.functions:
         calls = _calls(node)
-        own = (module, node.name) != ANCHORED_OPENER and any(_name(call) in OWN_PAGE for call in calls)
-        if own or any(_origin(call, origins) in openers for call in calls):
+        own = path != ANCHORED_OPENER and any(_name(call) in OWN_PAGE for call in calls)
+        if own or any(read.calls[call] & openers for call in calls):
             found += [call.lineno for call in calls if _drops_a_route(call) or _name(call) in droppers]
     return sorted(set(found))
 
@@ -128,8 +179,8 @@ def test_nothing_drops_the_anchor_and_pages_without_it_never_drop_routes() -> No
     texts = {".".join(path.relative_to(TESTS.parent).with_suffix("").parts): path.read_text(encoding="utf-8") for path in files}
     openers = _bare_openers(texts)
     # 量錯了會變成「查了 0 支、0 個違規」：掃得到樹裡現有那幾支沒掛那一條的，也認得 _open 有掛。
-    assert {("tests.engine._zone_view", "flat_context"), ("tests.engine.test_gui_corner_zoning_2026_browser", "_corner_page"),
-            ("tests.engine.test_gui_result_stage_marks_browser", "_open")} <= openers and ANCHORED_OPENER not in openers
+    assert {"tests.engine._zone_view.flat_context", "tests.engine.test_gui_corner_zoning_2026_browser._corner_page",
+            "tests.engine.test_gui_result_stage_marks_browser._open"} <= openers and ANCHORED_OPENER not in openers
     bare = {module: hits for module, text in texts.items() if (hits := _own_pages_dropping_routes(text, module, openers))}
     assert (dropped, bare) == ({}, {})
 
@@ -186,3 +237,35 @@ def test_a_page_opened_through_a_helper_is_followed_to_where_the_helper_comes_fr
     openers = _bare_openers(texts)
     found = {module.rsplit(".", 1)[-1]: hits for module, text in texts.items() if (hits := _own_pages_dropping_routes(text, module, openers))}
     assert found == {"test_marks": [7], "test_from_bad": [4], "test_alias": [4], "test_passed_on": [4], "test_module": [4], "test_wrapped": [6]}
+
+
+def test_where_a_helper_comes_from_follows_python_names_and_scopes() -> None:
+    """審查抓到的兩種漏抓（#2128）：``import 某檔 as 別名``；別的函式裡同名的匯入蓋掉全域那一個的來源。用樹裡真的那兩支同名 ``_open`` 考，
+    並核反過來的：自己函式裡匯入掛了的那一支就放過。"""
+    bad, good = "tests.engine.test_gui_result_stage_marks_browser", "tests.engine.test_gui_browser"
+    real = {module: TESTS.parent.joinpath(*module.split(".")).with_suffix(".py").read_text(encoding="utf-8") for module in (bad, good)}
+
+    def hits(first: str, call: str = "_open", local: str = "pass") -> list[int]:
+        """拿掉 route 的那兩行抓到幾行（回離檔尾的行數）。"""
+        code = (f"{first}\ndef test_drop(base, browser):\n    {local}\n    page = {call}(base, browser)\n"
+                "    page.route('**/a', f, times=1)\n    page.unroute('**/b')\n")
+        found = _own_pages_dropping_routes(code, "tests.engine.sample", _bare_openers(real | {"tests.engine.sample": code}))
+        return [len(code.splitlines()) - line for line in found]
+
+    unrelated = "\ndef unrelated():\n    from {} import _open"
+    caught = {
+        "模組別名": hits(f"import {bad} as marks", "marks._open"),
+        "模組全名": hits(f"import {bad}", f"{bad}._open"),
+        "套件": hits("from tests import engine", "engine.test_gui_result_stage_marks_browser._open"),
+        "別的函式匯入掛了的那一支": hits(f"from {bad} import _open" + unrelated.format(good)),
+        "別的函式定義同名的": hits(f"from {bad} import _open\ndef unrelated():\n    def _open():\n        pass"),
+        "類別裡同名的": hits(f"from {bad} import _open\nclass Unrelated:\n    from {good} import _open"),
+        "自己函式裡匯入沒掛的": hits(f"from {good} import _open", local=f"from {bad} import _open"),
+    }
+    assert caught == dict.fromkeys(caught, [1, 0])
+    let_go = {
+        "模組別名": hits(f"import {good} as opening", "opening._open"),
+        "別的函式匯入沒掛的那一支": hits(f"from {good} import _open" + unrelated.format(bad)),
+        "自己函式裡匯入掛了的": hits(f"from {bad} import _open", local=f"from {good} import _open"),
+    }
+    assert let_go == dict.fromkeys(let_go, [])
