@@ -305,7 +305,7 @@ async function loadSchemes() {
   window.aosrRunning?.().then((running) => {
     for (const option of pick.options) {
       if (!option.value) continue;
-      option.textContent = running && running.scheme === option.value ? `${option.value}　· 正在${running.doing}` : option.value;
+      option.textContent = running && running.scheme === option.value ? `${option.value}　· 正在${plainWords(running.doing)}` : option.value;
     }
   });
   if (schemeId && reply.body.schemes.includes(schemeId)) pick.value = schemeId;

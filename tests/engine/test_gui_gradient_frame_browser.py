@@ -292,6 +292,10 @@ def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_s
     expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
     assert page.evaluate(_NEAR) == [] and page.locator("#plan-foot button:not(.finish-stop, .finish-go)").count() == 0
 
+    page = _go(site, NEW)  # 正在跑時重新整理：選房間那一格會寫誰正在跑，用語也要是新的
+    expect(page.locator("#scheme-pick option", has_text=NEW)).to_contain_text("正在最佳化材料")
+    assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS)]
+
     views = [job for job in cast(list[Record], _jobs(site.folder, site.launcher).listing()["jobs"]) if job["scheme_id"] == NEW]
     views.sort(key=lambda view: str(cast(list[Record], view["steps"])[0]["unit"])[-1])
     site.scored(views[0], 3.4)
