@@ -2,11 +2,14 @@
 
 考看得到的行為：滑過字母或面名寫那一面幾區、離開回全房；清單「照貼法｜照牆面」兩種排法，右欄一個像素都不跳；滑過清單一列，
 圖上亮的剛好是那幾區、其他變淡，3D 看不到的牆會自己轉過來；滑過圖，清單那一列亮；點一列就是選那幾區、換成「改一區」；
-改到一半去點別區，草稿還在；沒有答案時不報數字。房間是考卷自己編的 8 面 34 區（``_zone_tally_room``）。整支共用一台伺服器、一個分頁。"""
+改到一半去點別區，草稿還在；沒有答案時不報數字。房間是考卷自己編的 8 面 34 區（``_zone_tally_room``）。
+整支共用一台伺服器、一個分頁、一次開頁：這間房開一次伺服器要重算判決與平面圖好幾趟，沒有一題存檔，所以前一題綠了就接著用，
+用之前核對整頁跟剛開好時逐字相同（``_room``）；差一個字、前一題紅了、或那一題考的就是開頁途中，就重新開。"""
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -15,11 +18,11 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
-from tests.engine._zone_tally_room import Case, eight_faces, shoebox
+from tests.engine._zone_tally_room import eight_faces
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
 from tests.engine.test_gui_zone_frame_browser import _BOOTED, _forget_refusals, _refuse
 
-EIGHT, SIX = "list-eight", "list-six"
+EIGHT = "list-eight"
 ROOM = "8 面，14 / 34 區最佳化材料"
 WORDS = {"search": "最佳化材料", "fixed": "指定", "still": "初始材質", "opening": "門窗"}
 # 圖上每一區現在幾分亮（攤平的圖、單面、3D 三張同一種問法）；亮的回來，淡掉的不回。
@@ -32,23 +35,30 @@ _ROWS = """() => [...document.querySelectorAll('#zone-slot .zv-zone-row')].map(r
 _BOXES = """() => ['#zone-mini-plan', '#zone-side', '#zone-slot', '#zone-list', '#zone-result'].map(selector => {
     const box = document.querySelector(selector).getBoundingClientRect(); return [box.x, box.y, box.width, box.height]; })"""
 _OVERFLOW = "() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]"
+# 剛開好的樣子：設計設定與整頁的內容（按下的鈕、點亮的區、清單、面板、提示句都在裡面），下一題要逐字相同才接著用。
+_LOOK = "() => [JSON.stringify(zoneDesign), ...document.getElementById('zone-page').outerHTML.split('<')]"
+_TURN_BACK = "() => window.zone3d.turn(-2.35, 0.55)"  # 3D 剛開頁的角度（zone_3d.js 的 state）
+
+
+@dataclass
+class _Shared:
+    base: str
+    watched: Watched
+    kept: list[str] | None = None  # 剛開好的樣子（_LOOK）；None＝下一題要重新開頁
 
 
 @pytest.fixture(scope="module")
-def shared(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator[tuple[str, Watched]]:
+def shared(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator[_Shared]:
     folder = tmp_path_factory.mktemp("list")
-    for case in (eight_faces().named(EIGHT), shoebox().named(SIX)):
-        case.write(folder)
+    eight_faces().named(EIGHT).write(folder)
     with _serve(folder) as base, _open(browser, "about:blank") as watched:
-        yield base, watched
+        yield _Shared(base, watched)
 
 
-@contextmanager
-def _room(shared: tuple[str, Watched], view: str = "#zone-tab-flat", name: str = EIGHT, *, settled: bool = True) -> Iterator[Page]:
-    base, watched = shared
-    page = watched.page
-    page.set_viewport_size({"width": 1280, "height": 720})
-    page.goto(f"{base}/?step=03&scheme={name}")
+def _load(shared: _Shared, *, settled: bool) -> None:
+    """真的開一次頁，並核對剛開好的樣子（清單預設照貼法、什麼都沒選）。"""
+    page = shared.watched.page
+    page.goto(f"{shared.base}/?step=03&scheme={EIGHT}")
     # goto 只等到 load；開頁那一串伺服器真的算的請求還在後面，擠的機器會超過 5 秒（#2105）。先等頁面自己說開頁判定完了，
     # expect 只量開好之後看不看得到。
     page.wait_for_function(_BOOTED)
@@ -59,11 +69,40 @@ def _room(shared: tuple[str, Watched], view: str = "#zone-tab-flat", name: str =
     if settled:
         wait_settled(page)
     page.mouse.move(2, 2)
+    page.locator("#zone-tab-flat").click()
+    assert page.locator("#zone-list-by-method").get_attribute("aria-pressed") == "true" and page.locator("#zone-panel").count() == 0
+    shared.watched.console_errors.clear()
+    shared.watched.page_errors.clear()
+
+
+def _look(page: Page) -> list[str]:
+    """按畫面上的鈕回到剛開頁的看法（展開圖、照貼法、3D 剛開頁的角度、滑鼠移開）、等頁面靜下來，再讀頁面的樣子。"""
+    page.locator("#zone-tab-flat").click()
+    page.locator("#zone-list-by-method").click()
+    page.evaluate(_TURN_BACK)
+    page.mouse.move(2, 2)
+    wait_settled(page)
+    page.wait_for_function("() => document.getElementById('zone-surrogate')")  # 右下「要先建計算資料」那一行最後才從伺服器回來
+    return cast(list[str], page.evaluate(_LOOK))
+
+
+@contextmanager
+def _room(shared: _Shared, view: str = "#zone-tab-flat", *, settled: bool = True) -> Iterator[Page]:
+    """這間房開好、停在 ``view``。前一題綠的、頁面又回得到跟剛開好時逐字相同，就接著用同一頁；差一個字就重新開頁。"""
+    watched, kept = shared.watched, shared.kept
+    page = watched.page
+    page.set_viewport_size({"width": 1280, "height": 720})
+    shared.kept = None  # 這一題綠了才留給下一題
+    if not settled:
+        _load(shared, settled=False)
+        kept = None
+    elif kept is None or _look(page) != kept:
+        _load(shared, settled=True)
+        kept = _look(page)
     page.locator(view).click()
-    watched.console_errors.clear()
-    watched.page_errors.clear()
     yield page
     assert watched.page_errors == [] and watched.console_errors == []
+    shared.kept = kept
 
 
 def _status(page: Page) -> str:
@@ -74,12 +113,11 @@ def _away(page: Page) -> None:
     page.locator("#zone-keys-total").hover()
 
 
-def _tally(name: str = EIGHT) -> dict[str, dict[str, dict[str, str]]]:
-    case: Case = eight_faces() if name == EIGHT else shoebox()
-    return case.tally
+def _tally() -> dict[str, dict[str, dict[str, str]]]:
+    return eight_faces().tally
 
 
-def test_hovering_a_face_says_its_own_count_and_leaving_goes_back_to_the_room(shared: tuple[str, Watched]) -> None:
+def test_hovering_a_face_says_its_own_count_and_leaving_goes_back_to_the_room(shared: _Shared) -> None:
     with _room(shared) as page:
         assert _status(page) == f"選一面　{ROOM}"
         tally = _tally()
@@ -107,7 +145,7 @@ def test_hovering_a_face_says_its_own_count_and_leaving_goes_back_to_the_room(sh
         assert _status(page) == "D 後牆　3 / 13 區最佳化材料"
 
 
-def test_both_orders_list_every_zone_and_the_column_never_jumps(shared: tuple[str, Watched]) -> None:
+def test_both_orders_list_every_zone_and_the_column_never_jumps(shared: _Shared) -> None:
     with _room(shared) as page:
         boxes = page.evaluate(_BOXES)
         assert page.locator("#zone-list-title").inner_text() == "現在貼的"
@@ -158,7 +196,7 @@ def _hover_rows(page: Page, view: str) -> None:
         assert page.evaluate(_LIT) == page.evaluate(_DRAWN), view
 
 
-def test_hovering_a_group_lights_exactly_its_zones_on_all_three_pictures(shared: tuple[str, Watched]) -> None:
+def test_hovering_a_group_lights_exactly_its_zones_on_all_three_pictures(shared: _Shared) -> None:
     with _room(shared) as page:
         _hover_rows(page, "flat")
         page.locator("#zone-3d-perspective").click()
@@ -171,7 +209,7 @@ _YAW = """([wall, near]) => { for (let step = 0; step < 24; step++) { window.zon
     if (Boolean(document.querySelector(`#zone-3d .zv3-zone[data-wall="${wall}"]`)) !== near) return true; } return false; }"""
 
 
-def test_3d_turns_by_itself_until_the_hovered_wall_is_there(shared: tuple[str, Watched]) -> None:
+def test_3d_turns_by_itself_until_the_hovered_wall_is_there(shared: _Shared) -> None:
     with _room(shared, "#zone-3d-perspective") as page:
         page.locator("#zone-list-by-wall").click()
         for wall in ("x0", "yL", "xL", "y0"):
@@ -199,7 +237,7 @@ def test_3d_turns_by_itself_until_the_hovered_wall_is_there(shared: tuple[str, W
         page.locator("#zone-list-by-method").click()
 
 
-def test_hovering_the_picture_lights_its_row_and_clicking_a_row_opens_the_panel(shared: tuple[str, Watched]) -> None:
+def test_hovering_the_picture_lights_its_row_and_clicking_a_row_opens_the_panel(shared: _Shared) -> None:
     hot = "() => [...document.querySelectorAll('#zone-slot .zv-hot')].map(row => row.dataset.zones)"
     with _room(shared) as page:
         page.locator('#zone-map [data-wall="xL"][data-zone="z2"] .zv-fill').hover()
@@ -234,7 +272,7 @@ def test_hovering_the_picture_lights_its_row_and_clicking_a_row_opens_the_panel(
         page.locator("#zone-list-by-method").click()
 
 
-def test_an_unapplied_change_survives_clicking_another_zone(shared: tuple[str, Watched]) -> None:
+def test_an_unapplied_change_survives_clicking_another_zone(shared: _Shared) -> None:
     with _room(shared) as page:
         page.locator('#zone-map [data-wall="x0"][data-zone="z1"] .zv-fill').click()
         # 還沒改：點別區照舊一起選，不擋。
@@ -272,7 +310,7 @@ def test_an_unapplied_change_survives_clicking_another_zone(shared: tuple[str, W
         page.locator("#zone-panel-cancel").click()
 
 
-def test_one_zone_on_a_face_shows_where_it_sits_and_its_neighbours_are_buttons(shared: tuple[str, Watched]) -> None:
+def test_one_zone_on_a_face_shows_where_it_sits_and_its_neighbours_are_buttons(shared: _Shared) -> None:
     """尺寸照方案手算：前牆寬 4.0，A-1 是 u 0.45～1.5、高 0～2.3；從房間裡看前牆，左邊是 v3 方案的哪一端由產品的方向決定，
     所以離左只能是 0.45 或 4.0−1.5＝2.50，跟圖上那一塊的位置對得上才算。"""
     with _room(shared, "#zone-tab-xL") as page:
@@ -304,8 +342,8 @@ def test_one_zone_on_a_face_shows_where_it_sits_and_its_neighbours_are_buttons(s
         expect(page.locator("#zone-head-title")).not_to_have_text("A 前牆")
 
 
-def test_no_count_is_made_up_while_the_answer_is_missing(shared: tuple[str, Watched], request: pytest.FixtureRequest) -> None:
-    page = shared[1].page
+def test_no_count_is_made_up_while_the_answer_is_missing(shared: _Shared, request: pytest.FixtureRequest) -> None:
+    page = shared.watched.page
     held: list[Route] = []
     page.route("**/api/zone-limits", lambda route: held.append(route))
     request.addfinalizer(lambda: _refuse(page, held))
@@ -327,4 +365,4 @@ def test_no_count_is_made_up_while_the_answer_is_missing(shared: tuple[str, Watc
         refused = _refuse(page, held)
         expect(page.locator("#zone-mini-note")).to_have_text("無法確認")
         silent("無法確認")
-        _forget_refusals(shared[1], refused)
+        _forget_refusals(shared.watched, refused)
