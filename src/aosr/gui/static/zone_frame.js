@@ -1,5 +1,5 @@
 /* 固定骨架（#2099）：標頭 56、圖例列 36、右欄 380（上半小俯視圖 172）、頁底 76，右下角兩顆位置固定。
-   03 貼什麼的三種看法都裝進同一個骨架，挑材料那一頁之後也用同一支。這一支不知道房間長什麼樣，只管兩件事：
+   03 材料的三種看法都裝進同一個骨架，最佳化材料那一頁之後也用同一支。這一支不知道房間長什麼樣，只管兩件事：
    - shell／keyRow／foot：把呼叫的人給的東西擺到固定的格子裡；會變高的內容都關在畫布、右欄下半或頁底左邊，不推動別人；
    - footState：頁底狀態表（哪一種狀況寫哪一句、兩顆各寫什麼、橘色給哪一顆），純函式，考卷整張表逐列比。
    橘色整頁只給頁底那一顆，一種狀態最多一顆；按不下去的那一顆不給橘色。 */
@@ -61,7 +61,7 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
   return row;
 }
 /* 頁底狀態表。facts：
-   - cutting 切區中；calc 直接算一次到哪（idle／running／done／failed）；calcOff 那一顆現在按不下去；
+   - cutting 切區中（true 剛進來、box 有一個框還沒切、cut 切過了）；calc 直接算一次到哪（idle／running／done／failed）；calcOff 那一顆現在按不下去；
    - pairs 左右成對的幾對（一句話，沒有就空的）；
    - pending 右欄改過還沒套用、cannotApply 那一份還套用不了；count 有幾區要最佳化；
    - block 擋著不准去最佳化的那一件 {head, bad（紅字，放不下）}；有還沒套用的改動時照舊不擋（套用完、存檔前會再核一次）；
@@ -79,7 +79,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
     return {head, note, bad, why, left: one, right: two};
   };
   const either = count ? "right" : "left";  // 沒有要最佳化的，下一步就是直接算一次
-  if (cutting) return say("切完或取消後即可繼續", "", {off: true});
+  if (cutting) return say("切完或取消後即可繼續", "", {off: true, note: {box: "還有一個框沒切下來。", cut: "切好的都留著，按「切好了」。"}[cutting] ?? ""});
   if (calc === "running") return say("正在照牆上貼的算", "", {left: {act: "stop", text: "停止"}, note: "關掉網頁也會繼續。"});
   if (stuck) return say("先完成這幾區的設定", "", {why: true});
   if (pending) return say("改過，還沒套用", either, {note: "按任一顆都會先套用。"});
@@ -90,7 +90,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   if (missing) return say(missing === "檢查中" ? "還在檢查每一區" : `${missing}每一區`, "right");
   if (job === "running") return say("正在最佳化材料", "", {note: "關掉網頁也會繼續。"});
   if (job === "wait") return say("最佳化好了，還差 2 步", "right", {note: "過去就能接著做。"});
-  if (job === "last") return say("重算好，還差 1 步", "right", {note: "過去就能接著做。"});
+  if (job === "last") return say("完整數據算好了，還差 1 步", "right", {note: "過去就能接著做。"});
   if (job === "tidy") return say("正在整理結果", "", {note: "快好了，好了就在 04 結果。"});
   if (job === "untidy") return {...say("最佳化好了，整理結果沒算成", "right", {bad: true, note: "原因在 04 結果。"}), to04: true};
   if (job === "unread") return say("還沒取得最佳化材料的進度", "", {note: "這一刻讀不到，不代表沒有做完。"});

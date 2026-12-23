@@ -1,0 +1,162 @@
+"""03 原地切區（#2112）：切不成時框留在原地，斜牆直切橫切，兩邊一起切，整面變回一塊。拖框到接上貼法的流程在
+``test_gui_zone_cut_flow_browser.py``，底座共用 ``_zone_cut_flow_room``。"""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import cast
+
+import pytest
+from playwright.sync_api import Browser, Route, expect
+
+from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._input_page_steps import wait_settled
+from tests.engine._zone_cut_flow_room import (
+    ASK, AREAS, BOX, START, ZONES, Shared, cutting, drag, land, numbers, opened, saved, selected, served, title,
+)
+from tests.engine.test_gui_browser import browser as browser
+from tests.engine.test_gui_input_clear_undo_browser import _release
+from tests.engine.test_gui_zone_cut_link_browser import _cut_done
+
+
+@pytest.fixture(scope="module")
+def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("cut-refusals")
+
+
+@pytest.fixture(scope="module")
+def shared(folder: Path, browser: Browser) -> Iterator[Shared]:
+    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair",)) as found:
+        yield found
+
+
+def test_whatever_goes_wrong_the_same_box_stays_until_it_is_cut(shared: Shared, folder: Path) -> None:
+    """伺服器拒收、斷線、檔案存不進去、慢慢才回：框一直在、牆面與檔案都沒動、原因寫在右欄同一處；同一個框再按一次就切成。"""
+    pattern, store, why = "**/api/zone-cut", "**/api/schemes/refused", "#cut-why"
+    with cutting(shared, "refused", wanted_errors="Failed to load resource") as page:
+        held: list[Route] = []
+        before, on_disk = page.evaluate(ZONES), saved(folder, "refused", "x0")
+        page.route(pattern, lambda route: held.append(route))
+        drag(page, 1.7, 0.6, 2.3, 1.8)
+        box = numbers(page)
+
+        def press(selector: str) -> Route:
+            with page.expect_request(pattern):
+                page.locator(selector).click()
+            page.wait_for_function("document.getElementById('cut-land').disabled")
+            page.keyboard.press("Escape")  # 送出去了：Esc 不作用
+            page.locator(".app-steps a").first.click()
+            title(page, ASK)
+            return held[-1]
+
+        def still(words: str) -> None:
+            _cut_done(page)
+            expect(page.locator(why)).to_contain_text(words)
+            expect(page.locator("#cut-land")).to_be_enabled()
+            assert numbers(page) == box and page.evaluate(ZONES) == before and saved(folder, "refused", "x0") == on_disk
+            expect(page.locator(".zone-held-box")).to_be_visible()
+
+        press("#cut-land").fulfill(status=400, json={"error": "考卷故意不收這一刀", "problems": [], "thin": []})
+        still("考卷故意不收這一刀")
+        press("#cut-as-search").abort()
+        still("沒有切")
+        broken = ["PUT"]
+        page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method in broken else route.fallback())
+        press("#cut-as-fixed").continue_()
+        still("考卷故意存不進去")
+        broken.clear()
+        press("#zone-tab-cut").continue_()  # 慢慢才回，最後切成了
+        _cut_done(page)
+        expect(page.locator("#zone-panel")).to_be_visible()
+        assert selected(page) == ["x0/z3"] and "z3" in {zone.get("id") for zone in saved(folder, "refused", "x0")}
+        _release(held)
+        page.unroute(pattern)
+        page.unroute(store)
+
+
+def test_a_slanted_wall_cuts_upright_and_level(shared: Shared, folder: Path) -> None:
+    """切角斜牆：直切左右各剩一條、橫切上下各剩一條，兩次的面積加起來都還是整面牆。"""
+    with cutting(shared, "slanted", "front_right") as page:
+        expect(page.locator("#zone-head-title")).to_have_text("正在切 B 右前斜牆")
+        total, before = page.evaluate(AREAS, "front_right"), page.evaluate(ZONES)
+        for turn, box in enumerate(((0.35, 0.0, 0.85, 2.8), (0.0, 1.0, 1.27, 1.8))):
+            if turn:
+                page.locator("#cut-undo-all").click()  # 全部取消：回到進來的樣子
+                _cut_done(page)
+                assert page.evaluate(ZONES) == before
+            drag(page, *box)
+            four = numbers(page)
+            land(page, 1)
+            assert page.evaluate(AREAS, "front_right") == pytest.approx(total, abs=1e-6)
+            zones = saved(folder, "slanted", "front_right")
+            assert len(zones) == 3
+            made, = [zone for zone in zones if not cast(str, zone["id"]).startswith("auto")]
+            (u0, u1), (v0, v1) = cast(tuple[list[float], list[float]], (made["u_m"], made["v_m"]))
+            assert [v0, u1 - u0, v1 - v0] == pytest.approx(four[1:], abs=2e-3)
+        assert u1 - u0 == pytest.approx(0.9 * 2 ** 0.5, abs=1e-3)  # 差幾公釐到牆邊的那一條邊吸過去，整條橫著切
+
+
+def test_both_sides_cut_together_and_say_why_when_the_other_side_cannot(shared: Shared) -> None:
+    with cutting(shared, "pair") as page:
+        tick, why = page.locator("#cut-mirror"), page.locator("#cut-mirror-why")
+        expect(tick).to_be_checked()
+        drag(page, 0.9, 0.6, 1.2, 1.8)  # 壓在 A-1 上：另一邊壓到 A-2，兩邊一起切開
+        expect(page.locator("#cut-note")).to_have_text("會把 A-1、A-2 切開。")
+        expect(page.locator(".zone-held-twin")).to_be_visible()
+        land(page, 2)
+        page.locator("#cut-finish").click()
+        boxes = [page.evaluate(BOX, zone.split("/")) for zone in selected(page)]
+        assert sorted(boxes) == [pytest.approx([0.9, 1.2, 0.6, 1.8]), pytest.approx([2.8, 3.1, 0.6, 1.8])]
+        page.locator("#zone-panel-cancel").click()
+        page.locator("#zone-tab-cut").click()
+        page.locator("#zone-mini-plan [data-face=y0]").first.click()  # 左牆：對面同一個位置是窗
+        expect(page.locator(".zc-both label")).to_have_text("C 右牆也照樣切")
+        drag(page, 3.0, 1.0, 3.6, 1.6)
+        expect(why).to_contain_text("另一邊不會跟著切")
+        assert "窗" in why.inner_text()
+        right = page.evaluate("() => JSON.stringify(zoneList('yL'))")
+        land(page, 1)
+        assert page.evaluate("() => JSON.stringify(zoneList('yL'))") == right
+        tick.uncheck()
+        expect(why).to_be_hidden()
+        assert page.evaluate("window.zoneSymmetry.isOn()") is False
+
+
+def test_the_whole_wall_goes_back_to_one_and_the_door_stays(shared: Shared) -> None:
+    with cutting(shared, "whole", "xL") as page:
+        before, total = page.evaluate(ZONES), page.evaluate(AREAS, "xL")
+        door = page.evaluate("() => JSON.stringify(zoneList('xL').find(zone => zone.id === 'door'))")
+        page.locator("#cut-whole").click()
+        _cut_done(page)
+        expect(page.locator("#cut-undo")).to_be_enabled()
+        wait_settled(page)
+        zones = page.evaluate("() => zoneList('xL').map(zone => zone.id)")
+        assert "door" in zones and "z1" not in zones and len(zones) == 4
+        assert page.evaluate("() => JSON.stringify(zoneList('xL').find(zone => zone.id === 'door'))") == door
+        assert page.evaluate("() => zoneFaceZones('xL').filter(item => item.opening).map(item => item.key)") == ["door"]
+        assert page.evaluate(AREAS, "xL") == pytest.approx(total, abs=1e-6)
+        page.locator("#cut-undo").click()
+        _cut_done(page)
+        title(page, START)
+        assert page.evaluate(ZONES) == before
+
+
+def test_a_late_line_about_preparing_data_waits_until_the_cut_is_over(shared: Shared) -> None:
+    """切區前問的「開始前要不要先建計算資料」晚到：切區中頁底只寫「切完或取消後即可繼續」，離開才補上那一行。"""
+    page, where, held = shared[1].page, "**/api/gradient/surrogate-reason", cast(list[Route], [])
+    page.goto("about:blank")  # 前一題的頁面可能正要問：先離開，扣住的那一筆才確定是這一頁問的
+    page.route(where, lambda route: held.append(route))
+    try:
+        with page.expect_request(where):
+            opened(shared, "late")
+        page.locator("#zone-tab-cut").click()
+        title(page, START)
+        with page.expect_response(where):
+            held[0].fulfill(json={"state": "new", "line": "考卷自編：開始前要先建計算資料", "known": [], "unsure": [], "next": "建"})
+        page.evaluate("() => new Promise(done => setTimeout(done))")  # 回覆收下、輪到畫的那一下過去
+        expect(page.locator("#zone-surrogate")).to_have_count(0)
+        page.locator("#zone-tab-cut").click()
+        expect(page.locator("#zone-result #zone-surrogate")).to_contain_text("考卷自編：開始前要先建計算資料")
+    finally:
+        _release(held)
+        page.unroute(where)

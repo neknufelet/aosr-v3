@@ -13,6 +13,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser
 
+from aosr.gradient.folder_files import ENDPOINT_PHASE_TEXTS
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_jobs import STATE_TEXTS
 from aosr.runtime import child_process_env
@@ -22,7 +23,7 @@ from tests.engine.test_gui_browser import browser as browser
 Record = dict[str, object]
 JOB = "a" * 32
 TODO, RUN, DONE, WAIT, STOP = "還沒", "正在做", "好了", "等你按", "停在半路"
-RECALC, PUT = "下一步：完整重算", "下一步：放進 04 結果"
+RECALC, PUT = "下一步：計算完整數據", "下一步：放進 04 結果"
 
 
 # 不開瀏覽器：把那一支腳本載進 node，一行問一次、一行答一次；一支考卷共用同一個行程（判定是純函式，不碰畫面）。
@@ -105,15 +106,15 @@ TABLE: list[Case] = [
      "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
     *_each(("checking", "searching", "stopping"), "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True)),
     ("searched", {"job": _job("searched")}, "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
-    *_each(("endpoint_running", "endpoint_stopping"), "正在完整重算", [DONE, RUN, TODO], ("none", PUT, True)),
+    *_each(("endpoint_running", "endpoint_stopping"), "正在計算完整數據", [DONE, RUN, TODO], ("none", PUT, True)),
     ("重算好還沒放進 04", {"job": _job("done"), "detail": {"adopted": None}, "detailState": "ok"},
-     "重算好，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
+     "完整數據算好了，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
     ("一般計算在跑", {"job": _job("done"), "detail": _adopted("running"), "detailState": "ok"},
      "正在整理結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("都做完", {"job": _job("done"), "detail": _adopted("done"), "detailState": "ok"},
      "都做完了", [DONE] * 3, ("result", "看結果", False), False),
     *_each(("stopped", "interrupted"), "最佳化到一半停了", [STOP, TODO, TODO], ("resume", "接著跑", False)),
-    *_each(("endpoint_stopped", "endpoint_interrupted"), "重算到一半停了", [DONE, STOP, TODO], ("endpoint", "接著跑", False)),
+    *_each(("endpoint_stopped", "endpoint_interrupted"), "完整數據算到一半停了", [DONE, STOP, TODO], ("endpoint", "接著跑", False)),
     ("failed 給接續", {"job": _job("failed")}, "沒算成", [STOP, TODO, TODO], ("resume", "接著跑", False), True),
     ("failed 不給接續", {"job": _job("failed", actions={"stop": False, "resume": False, "endpoint": False})},
      "沒算成", [STOP, TODO, TODO], ("zones", "回去核對分區", False), True),
@@ -192,6 +193,32 @@ def test_the_newer_of_prepare_and_job_wins(page: Logic) -> None:
     assert "新的這次" in str(_judge(page, job=_job("searched"), prepare=new)["note"])
 
 
+def test_the_server_words_become_words_people_read(page: Logic) -> None:
+    """伺服器說的「終點」「完整模型重算」在畫面上都叫「完整數據」：每一種狀態、每一段進度、拒絕的原因逐句核，換完要是通順的一句。"""
+    said = {
+        STATE_TEXTS["searched"]: "搜尋做完了，可以計算完整數據",
+        STATE_TEXTS["endpoint_running"]: "計算完整數據中",
+        STATE_TEXTS["endpoint_stopping"]: "正在停止計算完整數據",
+        STATE_TEXTS["endpoint_stopped"]: "完整數據算到一半停了，可以再算一次",
+        STATE_TEXTS["endpoint_interrupted"]: "計算完整數據的服務不見了、沒留下離開碼，可以再算一次",
+        STATE_TEXTS["endpoint_failed"]: "完整數據沒算成，可以再算一次",
+        STATE_TEXTS["endpoint_blocked"]: "已有完整數據檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再算一次",
+        STATE_TEXTS["done"]: "完整數據算好了",
+        f"終點計算中（{ENDPOINT_PHASE_TEXTS['endpoint']}）": "計算完整數據中（完整模型：改後）",
+        f"終點計算中（{ENDPOINT_PHASE_TEXTS['baseline']}）": "計算完整數據中（完整模型：原牆）",
+        "搜尋做完了，正在自動接著跑終點": "搜尋做完了，正在自動接著計算完整數據",
+        "現在是「搜尋做完了」：終點做完、方案匯出之後才能拿去算結果頁": "現在是「搜尋做完了」：完整數據算好、方案匯出之後才能拿去算結果頁",
+        "舊版或壞掉的終點檔：重跑終點再拿去算結果頁": "舊版或壞掉的完整數據檔：再算一次完整數據再拿去算結果頁",
+        "喇叭 1 算不出分數，這一次終點不寫": "喇叭 1 算不出分數，這一次完整數據不寫",
+        "梯度搜尋終點失敗：RuntimeError：記憶體不夠": "完整數據沒算成：RuntimeError：記憶體不夠",
+        "終點被中斷": "完整數據算到一半停了",
+    }
+    turn = "texts => texts.map(text => window.finishSteps.stepWords(text))"
+    assert dict(zip(said, cast(list[str], page.evaluate(turn, list(said))), strict=True)) == said
+    left = [text for text in (*STATE_TEXTS.values(), *ENDPOINT_PHASE_TEXTS.values()) if text not in said]
+    assert [text for text in cast(list[str], page.evaluate(turn, left)) if "重算" in text or "終點" in text] == []
+
+
 def test_a_put_away_scheme_does_not_keep_the_foot(page: Logic) -> None:
     """放進 04 的那一份後來刪掉了：這一間算收尾完，不永遠停在「還沒取得進度」。"""
     view = _judge(page, job=_job("done"), detail=_adopted("unknown"), detailState="ok", gone=True)
@@ -240,7 +267,7 @@ def test_the_04_foot_priority(page: Logic) -> None:
     nothing = _judge(page)
     waiting = _judge(page, job=_job("searched"))
     unread = _judge(page, listing="failed")
-    latest = {"label": "挑材料後計算", "when": "2026-12-22 10:00", "href": "/results/x"}
+    latest = {"label": "最佳化材料後計算", "when": "2026-12-22 10:00", "href": "/results/x"}
     picks = {"href": "/compare/a/b"}
     assert foot(unread, latest=latest, picks=picks)["head"] == "還沒取得進度"
     assert foot(waiting, results="failed")["head"] == "還沒取得結果清單"
@@ -250,9 +277,9 @@ def test_the_04_foot_priority(page: Logic) -> None:
     two = foot(nothing, latest=latest, picks=picks)
     assert (two["head"], _button(two)[1]) == ("勾了 2 份", "比較這 2 份") and not two["compareAside"]
     one = foot(nothing, latest=latest)
-    assert (one["head"], one["note"], _button(one)[1]) == ("最新一份：挑材料後計算", "2026-12-22 10:00", "看最新結果")
+    assert (one["head"], one["note"], _button(one)[1]) == ("最新一份：最佳化材料後計算", "2026-12-22 10:00", "看最新結果")
     blank = foot(nothing)
-    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先決定貼什麼", "算完就會出現在這裡。", "前往 03 貼什麼")
+    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先決定貼什麼", "算完就會出現在這裡。", "前往 03 材料")
     assert foot(nothing, results="wait")["button"] is None
     assert _button(foot(nothing, opened=False))[1] == "開新房間"
 

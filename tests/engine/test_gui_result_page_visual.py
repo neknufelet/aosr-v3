@@ -254,7 +254,7 @@ def test_old_format_result_says_so_and_offers_rerun(tmp_path: Path, browser: Bro
         assert "schema_version" not in page.locator("#rejection").inner_text()
         page.locator("#reject-detail summary").click()
         assert page.locator("#reject-technical").inner_text() == rejected["reason"]
-        assert page.get_by_role("button", name="用現在的程式重算", exact=True).is_visible()
+        assert page.get_by_role("button", name="用現在的程式計算完整數據", exact=True).is_visible()
         # 頁首的「技術細節（版本碼）」只在讀到結果時才有東西：拒收頁不畫那個空的摺疊區。
         assert page.locator("#header-details").is_hidden()
         requested = _check_rerun_starts_once(page, "#rerun", "#rerun-state")

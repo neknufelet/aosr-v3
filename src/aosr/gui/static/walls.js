@@ -156,7 +156,7 @@ function renderWalls() {
     if (backed) {
       const label = libraryEntry(backed.backing_entry)?.label ?? backed.backing_entry;
       const said = document.createElement("p"); said.id = `backed-wall-${name}`; said.className = "note";
-      said.textContent = `${wallNames[name]}原本的牆：${wallText(backed.backing_wall)}。這一面在「貼什麼」把背後換成「${label}」；`
+      said.textContent = `${wallNames[name]}原本的牆：${wallText(backed.backing_wall)}。這一面在「03 材料」把背後換成「${label}」；`
         + "要換原本的牆，先在那裡把背後換回原牆。";
       row.append(said); $("walls").append(row); continue;
     }

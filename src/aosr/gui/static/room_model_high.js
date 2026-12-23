@@ -249,7 +249,7 @@
     generation += 1; stop(); result = null;
     $("high-body").hidden = true;
     $("run-high").disabled = !($("model").dataset.ok === "true" && $("model").dataset.id);
-    if (had) $("high-state").textContent = "材料改了，按「算高音」重算";
+    if (had) $("high-state").textContent = "材料改了，按「算高音」重新算";
   });
   $("run-high").addEventListener("click", async () => {
     const forModel = $("model").dataset.id, materials = Object.create(null), versions = Object.create(null), mine = ++generation;

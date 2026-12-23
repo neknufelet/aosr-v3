@@ -419,7 +419,7 @@ class SurrogateBuilds:
 
     def reason(self, body: object) -> dict[str, object]:
         """開始鍵左邊那一行與「看原因」那張卡（#2010，:mod:`aosr.gui.surrogate_reason`）：帶 ``scheme_id`` 讀存好的那一份，
-        帶 ``scheme`` 是畫面上還沒存的草稿（03 貼什麼頁底）。草稿還驗不過回 ``{"state": None}``（還不能判斷、網頁就不寫這一行）：
+        帶 ``scheme`` 是畫面上還沒存的草稿（03 材料頁底）。草稿還驗不過回 ``{"state": None}``（還不能判斷、網頁就不寫這一行）：
         那是頁面在改的過程，不是請求錯，不回 400 讓瀏覽器記成失敗（方案檢查那一句由平面圖檢查講）。"""
         given = body if isinstance(body, dict) else {}
         name = given.get("scheme_id")

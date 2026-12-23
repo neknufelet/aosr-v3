@@ -152,7 +152,7 @@ def test_summary_names_same_or_different_calculation_and_registry(tmp_path: Path
     assert same.calculation_text == "跟現在相同"
     assert "相同" in same.registry_text
     other = summarize_result(path, "phys-v1:" + "1" * 64, {"dedicated_two_channel_listening_room": "另一份設定的指紋"})
-    assert other.calculation_text == "物理改過，要重算"
+    assert other.calculation_text == "物理改過，要再計算完整數據"
     assert "改過" in other.registry_text
     for summary in (same, other):
         assert not re.search(r"[0-9a-f]{7}|指紋|引擎|提交", summary.calculation_text), summary.calculation_text
@@ -362,7 +362,7 @@ def test_result_list_refreshes_summary_when_purpose_settings_change(tmp_path: Pa
     assert old in text
     registry.write_text(text.replace(old, 'name = "timbre_balance"\nvalue = 2.0', 1), encoding="utf-8")
     after = summaries.list([path], lambda _: ResultStatus())[0]
-    assert after.registry_text == "改過：打開時自動重新排名或重量，不用重算"
+    assert after.registry_text == "改過：打開時自動重新排名或重量，不用再計算完整數據"
     assert after.calculation_text == before.calculation_text
     assert path.read_bytes() == result_bytes
 

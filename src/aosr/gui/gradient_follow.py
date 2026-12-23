@@ -9,7 +9,8 @@
   ``<原方案>-search-<這一跑代號前 8 碼>``，開跑那一刻的設計設定跟著帶過去（區代號不變；有指原方案就照指），再開一般計算；
   結果頁（#1092）的逐區表與「改善多少」照它自己的規則算，這裡不算改善；
 - 查開過沒有：同一跑只開一次，記在這一跑資料夾的 ``adopted.json``，再按就回同一筆；開了計算、紀錄還沒落盤就中斷的，
-  重按時找這份新方案已經開過的那一筆接回來（網頁伺服器是單一行程，``JobManager`` 也這樣假設，不防兩個行程同時按）。
+  重按時找這份新方案已經開過的那一筆接回來。手動按的在網頁行程、自動接著做的在上一步的服務裡（#2114），兩邊同時來時用
+  這一跑資料夾的 ``adopt.lock`` 排隊，後到的拿到同一筆。
 
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
@@ -22,13 +23,15 @@
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -42,6 +45,7 @@ from starlette.routing import Route
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
+from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.jobs import JobManager
@@ -59,7 +63,6 @@ from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.reporting.scheme import Scheme
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
-ADOPTED_FILE: Final = "adopted.json"
 ADOPTED_FROM: Final = "adopted_from_gradient_job"
 """一般計算狀態檔裡記「由第三階段哪一跑的採用開的」那一格：重按採用只接回這種計算。"""
 DESCENT_PHASE: Final = "descent"
@@ -428,9 +431,19 @@ class GradientFollow:
             raise UnfinishedSwapRefused(words)
         return job_design
 
+    @contextmanager
+    def _adopting(self, job_id: str) -> Iterator[None]:
+        """一次只有一個行程在放這一跑；先拿這把再拿存方案的鎖，等別的行程時不卡住整個網頁。"""
+        folder = self._job_dir(job_id)
+        if not folder.is_dir():
+            raise FileNotFoundError(f"沒有這一跑：{job_id}")
+        with (folder / "adopt.lock").open("a", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
     def adopt(self, job_id: str) -> dict[str, object]:
         """終點做完的這一跑：匯出的方案存成新方案、帶設計設定、開一般計算；開過就回同一筆。"""
-        with self.gradient.scheme_lock:
+        with self._adopting(job_id), self.gradient.scheme_lock:
             done = self._adoption(job_id)
             if done is not None:
                 return self.detail(job_id)

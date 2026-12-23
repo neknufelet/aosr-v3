@@ -141,7 +141,7 @@ function limitLinesBlock(lines, idPrefix) {
   return block;
 }
 
-// 填公分的深度格共用的換算（#1265：輸入頁兩格與「這間房貼什麼」那一頁的「最深」同一支）：先驗原數，再記到公釐，
+// 填公分的深度格共用的換算（#1265：輸入頁兩格與「03 材料」那一頁的「最深」同一支）：先驗原數，再記到公釐，
 // 回公尺；不收（不是數字、不到 0.1 公分、0 或負的）回 NaN。空白怎麼算由各格自己定，這裡不收空白。
 function depthFromCentimetres(text) {
   const centimetres = Number(text);
@@ -152,7 +152,7 @@ function depthFromCentimetres(text) {
 // 數字格裡的公分（#1265 單元 3 審查真錯 1）：數字格收不下千分位逗號（「1,000」會變空白、又被當成正在打字），
 // 格子的值一律用這一支；給人看的字照用 centimetres（帶千分位）。
 function centimetresBox(metres) { return String(Math.round(metres * 1000) / 10); }
-// 公分深度格填的是什麼（「這間房貼什麼」小框的「最深」用這一支判法，#1265 單元 3 審查真錯 2）：
+// 公分深度格填的是什麼（「03 材料」小框的「最深」用這一支判法，#1265 單元 3 審查真錯 2）：
 // 瀏覽器讀不出來（unreadable＝validity.badInput，例如打了 --1，這時 value 是空字串）NaN，不當成空白；
 // 空白 null；其餘照 depthFromCentimetres（不收回 NaN）。
 function depthBoxValue(text, unreadable) {
@@ -228,7 +228,7 @@ function limitsRedHead(count) {
   if (!missing || missing > count) return `${count} 條超過限制`;
   return over > 0 ? `${over} 條超過限制、${missing} 條材料庫找不到` : `${missing} 條材料庫找不到`;
 }
-// 「這間房貼什麼」那一頁「開始最佳化材料」底下那一小句（zone_overview.js）同一種分法。
+// 「03 材料」那一頁「開始最佳化材料」底下那一小句（zone_overview.js）同一種分法。
 function limitsRedWhy() {
   const codes = redLineCodes(), missing = codes.filter(code => code === MISSING_RED_CODE).length;
   return !missing ? "有超過限制的區要先改" : missing === codes.length ? "准用清單有找不到的材料要先處理" : "有超過限制或找不到材料的區要先改";

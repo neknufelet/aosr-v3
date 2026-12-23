@@ -530,7 +530,7 @@ async function changeInputScheme(load, held = false) {
 // 「儲存」「另存新名字」「計算這個方案」跟換表單（打開、從範本開新的、編輯、切牆、換材料）共用同一道鎖（#1187）：
 // 存到伺服器回覆之前整頁鎖住、換不了表單，換表單的時候也存不了。呼叫的人先看 inputBusy、自己講被擋的那一句。
 // 「儲存」「另存新名字」的鎖只包到伺服器收下方案與做法為止；之後重讀幾份清單不鎖：訊息列已經寫「存好了」，下一下要按得到。
-// 「計算」把重讀清單與開算也包在鎖裡；「開始挑材料」（zone_modes.js 的 sendToSearch）一路包到離開這一頁（#1188 第 5 條）。
+// 「計算」把重讀清單與開算也包在鎖裡；「開始最佳化材料」（zone_modes.js 的 sendToSearch）一路包到離開這一頁（#1188 第 5 條）。
 // 鎖頁會讓游標離開原本那一格：解鎖後放回去（那一格還在、游標也沒被放到別處才放）。
 // 鎖著的時候晚到的預覽一律作廢（updateInputPreview 的 stale）：解鎖後替目前這份補問一次。
 const busyWords = "上一個動作還沒做完";
@@ -538,7 +538,7 @@ let refusedBeside = null;
 async function holdInput(work) {
   inputBusy = true;
   refusedBeside = null;
-  // 「這間房貼什麼」那一頁（#zone-page，zone_overview.js）不在 main 裡：一起鎖，存檔途中那一頁也點不了、套用不了。
+  // 「03 材料」那一頁（#zone-page，zone_overview.js）不在 main 裡：一起鎖，存檔途中那一頁也點不了、套用不了。
   // 先鎖再等自動存檔：等的那一段畫面要是還點得到，那一頁的套用會自己拿旗子、做完又把它放掉（審查 #1443 第 1 條）。
   const main = document.querySelector("main"), page = $("zone-page"), focused = document.activeElement;
   main.inert = true; page.inert = true;
@@ -633,7 +633,7 @@ function say(text, kind, besides = true) {
   if (samePlanProblems(text)) $("messages").dataset.echo = "check";
   $("messages").textContent = text;
   $("messages").className = kind;
-  // 「這間房貼什麼」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
+  // 「03 材料」那一頁開著時這一列是藏起來的：警示照抄一份到那一頁（zone_overview.js）。
   window.zonePageSay?.(text, kind);
   // 結果抽屜開著時訊息列被遮住：封存、搬回、刪除的回話照抄一份到抽屜上方（#1265 單元 4）。
   // 「檢查通過」是 01、03 的事，不抄（#2089：04 只講結果，也不拿它蓋掉剛才那一句回話）。
@@ -924,7 +924,7 @@ async function storeScheme(quiet = false) {
     openedId = document.scheme_id;
     openedVersion = version ?? (sameOpened && openedVersion ? openedVersion : "unknown");
     linkFollowsOpened(openedId);
-    // 按下去的存檔（計算、開始挑材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
+    // 按下去的存檔（計算、開始最佳化材料）存好了：「清掉這一面的切法」的復原只到下一個改動之前（#1265 單元 3 審查真錯 3）。
     // 自動存檔不收：清掉之後一秒內就存了，復原那一句要留到下一個改動（復原了再自動存一次就好）。
     if (!quiet) window.forgetClearUndo();
   }
@@ -1046,7 +1046,7 @@ async function openScheme(name, held = false, quiet = false) {
   try { planned = await refreshPlan(); } catch (error) {
     throw followFailed === null ? error : new Error(`${followFailed}；${errorText(error)}`);
   }
-  // 只有進度讀不到：方案已經打開好了，照樣回 true（?zones= 連結照樣進「這間房貼什麼」，審查設計洞 2），原因寫在訊息列。
+  // 只有進度讀不到：方案已經打開好了，照樣回 true（?zones= 連結照樣進「03 材料」，審查設計洞 2），原因寫在訊息列。
   if (followFailed !== null) say(planned ? followFailed : `${followFailed}；${planProblems}`, "notice");
   return true;
 }
@@ -1158,7 +1158,7 @@ function leaveEmptyStart() {
 }
 // 開頁的那道門（#1265 單元 5b 第二趟，審查第 5 條；單元 5c 用同一道）：body 的 data-input-start 開頁就是 "loading"
 // （index.html 寫好的），判定完才換——"empty" 是空畫面，拿掉是照常的輸入頁。藏哪些東西只看這一格（home.css 一條規則：
-// 第 1、2 段、頁底、頂條按鈕、「這間房貼什麼」），還沒判定時只有「讀取中…」那一行。
+// 第 1、2 段、頁底、頂條按鈕、「03 材料」），還沒判定時只有「讀取中…」那一行。
 // 拿掉的那一刻第 1 段剛看得到：藏著時畫的平面圖量不到字框（字疊在收音點上），照同一份重畫一次（審查第 2 條）。
 function showInputPage() {
   delete document.body.dataset.inputStart;
@@ -1406,7 +1406,7 @@ async function deleteHeld(name, current, release) {
     // 清單先在本機拿掉這一份：等一下重讀失敗，也不會照舊清單去開剛刪掉的那一份（審查 #1456 第 6 條）。
     schemeNames = schemeNames.filter(item => item !== name);
     if (current) {
-      // 刪掉的那一份沒存的改動跟著丟：「這間房貼什麼」那一頁的「還沒存」也一起拿掉（zone_overview.js 的 zonePageSaved 不帶號碼＝整個清掉）。
+      // 刪掉的那一份沒存的改動跟著丟：「03 材料」那一頁的「還沒存」也一起拿掉（zone_overview.js 的 zonePageSaved 不帶號碼＝整個清掉）。
       // 不清的話一份都打不開、回到空畫面時世代號沒變，那一頁照舊說有改動，從空畫面開範本又被「改的還沒存好」攔住（審查 #1456 第 8 條）。
       openedId = null; openedVersion = null; runEdited = false; dirtyField = "";
       window.zonePageSaved?.();
@@ -1436,7 +1436,7 @@ async function deleteHeld(name, current, release) {
   if (document.body.dataset.inputStart === "empty") { $("empty-list-note").textContent = text; $("empty-list-note").hidden = false; }
   else say(text, "notice");
 }
-// 刪掉開著的那一份之後（呼叫的人拿著鎖）：先關掉「這間房貼什麼」（它畫的是刪掉的那一份，審查 #1456 第 2 條），
+// 刪掉開著的那一份之後（呼叫的人拿著鎖）：先關掉「03 材料」（它畫的是刪掉的那一份，審查 #1456 第 2 條），
 // 照開頁同一個排序（最近存的先）打開剩下的一份；一份都打不開就回空畫面，卡片上寫每一份為什麼沒打開。
 async function openAfterDelete(listProblem) {
   window.closeZoneOverview?.();
@@ -1939,7 +1939,7 @@ async function checkPlan(sent, latest, settle, auto, quiet, said, designPayload 
   return true;
 }
 // 輸入頁上那幾張平面圖現在畫的是哪一份（沒畫是 null）。圖上的字靠量寬度避開彼此，輸入頁藏著的時候量不到：
-// 「這間房貼什麼」那一頁關掉、輸入頁重新看得到時照同一份再畫一次（zone_overview.js），不必再問伺服器。
+// 「03 材料」那一頁關掉、輸入頁重新看得到時照同一份再畫一次（zone_overview.js），不必再問伺服器。
 let shownPlan = null;
 function drawShownPlan() {
   // 01 搜房型時圖上換成搜出來的那一間（room_search.js 排好那一間的圖才給），不然照表單這一份。
@@ -2110,7 +2110,7 @@ async function bootInputPage() {
   }
   await openStartScheme();
 }
-// 網址帶的那一份（?scheme=、?zones=；?zones= 開好之後再進「這間房貼什麼」）。
+// 網址帶的那一份（?scheme=、?zones=；?zones= 開好之後再進「03 材料」）。
 function linkedScheme() {
   const params = new URLSearchParams(location.search);
   const zones = params.get("zones");
@@ -2153,7 +2153,7 @@ async function openStartScheme() {
     // 先寫「打開」旁邊那一句、開該開的那一頁，最後才開門、設 inputReady——inputReady 是「全部就緒」（5c 第二趟，設計洞 4）。
     const said = [...missing, ...unopened];
     if (said.length) sayBeside("open-note", `${said.join("；")}。先開了「${name}」；要別份按頂條房間名字另選`, "notice");
-    // 網址停在 03（重新整理、從別頁點「03 貼什麼」）也進「這間房貼什麼」：那是 03 的第一層（#1342）。
+    // 網址停在 03（重新整理、從別頁點「03 材料」）也進「03 材料」：那是 03 的第一層（#1342）。
     // 開的不是指定的那一份時停在輸入頁：「打開」旁邊那一句寫著換了哪一份，總覽會把它整個蓋住。
     const toZones = !said.length && ((name === asked && zones) || document.body.dataset.step === "03");
     if (toZones) window.openZoneOverview();

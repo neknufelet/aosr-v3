@@ -96,11 +96,11 @@ RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 SERVER_UPDATED = "程式已更新，網頁伺服器要重開才看得了結果（請助理重開）"
 STANDING_TEXT = {
     ResultStanding.CURRENT: "物理與評分設定都跟現在相同",
-    ResultStanding.RERANKED: "評分的權重或設定改過：已用存下的指標重新排名，數字跟存檔時相同，不用重算",
-    ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用重算物理",
-    ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較",
+    ResultStanding.RERANKED: "評分的權重或設定改過：已用存下的指標重新排名，數字跟存檔時相同，不用再計算完整數據",
+    ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用再計算完整數據",
+    ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要再計算完整數據（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_corners.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_depth_ruler.js", "zone_frame.js", "zone_mini_plan.js", "zone_openings.js", "zone_opening_panel.js", "surrogate_reason.js", "finish_steps.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_corners.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_depth_ruler.js", "zone_frame.js", "zone_cut_flow.js", "zone_mini_plan.js", "zone_openings.js", "zone_opening_panel.js", "surrogate_reason.js", "finish_steps.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
                 "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient_pair.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "placement_view.js", "search_openings.js", "search_tabs.js", "search_start.css", "placement_progress.js", "placement_history.js",

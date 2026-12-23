@@ -731,7 +731,7 @@ def _check_rerun_starts_once(page: Page, button: str, state: str) -> list[str]:
 
     page.route("**/api/results/*/rerun", capture)
     page.locator(button).click()
-    page.locator(state).filter(has_text="已開始重算").wait_for()
+    page.locator(state).filter(has_text="已開始計算完整數據").wait_for()
     assert page.locator(button).is_disabled()
     # 老闆再按一次（真的滑鼠點，不管按鈕停用沒）：不准再起一份好幾分鐘的計算。
     page.locator(button).click(force=True)
@@ -828,11 +828,11 @@ def test_result_page_shows_fingerprint_rerun_only_when_different(
             page = watched.page
             page.locator("#fingerprint-rerun").wait_for(state="visible")
             # 按鈕字跟舊格式頁那一顆同一句白話（不寫「引擎」）。
-            assert page.locator("#fingerprint-rerun").inner_text() == "用現在的程式重算"
+            assert page.locator("#fingerprint-rerun").inner_text() == "用現在的程式計算完整數據"
             # 不一樣時那一行本身就是提醒（紅字），講白話；指紋的碼只在技術細節裡。
             status = page.locator("#fingerprint-status")
             assert status.inner_text() == (
-                "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要重算物理（約 6 分鐘）才能跟現在算的結果比較")
+                "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要再計算完整數據（約 6 分鐘）才能跟現在算的結果比較")
             assert "notice" in (status.get_attribute("class") or "")
             # 舊頁首含兩則提醒；#1350 提醒搬到中間最上面，範圍照舊連提醒一起看。
             assert "1" * 12 not in "\n".join(page.locator("#page-head, #server-notice, #run-notice").all_inner_texts())

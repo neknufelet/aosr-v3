@@ -1,4 +1,4 @@
-"""真瀏覽器考「這間房貼什麼」那一頁（#1176 第 C 支）的推法與看到什麼：「其他牆面」那條規則怎麼從各區推，以及打開那一頁
+"""真瀏覽器考「03 材料」那一頁（#1176 第 C 支）的推法與看到什麼：「其他牆面」那條規則怎麼從各區推，以及打開那一頁
 看到什麼（照畫面按、比存檔的那幾題在 ``test_gui_zone_overview_tasks_browser``）。
 
 推法（``zone_rules.js`` 的純函式，在頁面裡餵手造的區）：出現最多次的做法是規則、平手取最先出現的（跨牆照交進來的順序）、
@@ -189,7 +189,7 @@ def test_the_sample_room_opens_as_saved_with_a_rule_its_exceptions_and_nothing_w
         open_groups(page)
         expect(page.locator("#zone-map")).to_be_visible()
         expect(page.locator("main")).to_be_hidden()
-        expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
+        expect(page.locator("#zone-page h1")).to_have_text("材料")
         # 沒貼東西的那 13 區牆：畫面上叫初始材質，沒畫虛線框；貼著東西的 4 區各是另外指定。
         expect_other_walls(page, "still", 4)
         groups = cast(list[dict[str, object]], page.evaluate(_GROUPS))
@@ -302,7 +302,7 @@ _PAGE_ZONES = """() => Object.fromEntries(zoneFaceKeys().flatMap(wall => zoneFac
 _SIZE_ROWS = """() => { let face = ''; return [...document.querySelectorAll('#zone-slot :is(.zv-face-row, .zv-zone-row)')].flatMap(row => {
     if (row.classList.contains('zv-face-row')) { face = row.querySelector('.zv-face-name').textContent; return []; }
     return [[row.dataset.zones, row.querySelector('b').textContent, row.querySelector('.zv-how').textContent.split('：')[0], row.querySelector('.zv-size').textContent, face]]; }); }"""
-# 挑材料頁的圖：「牆/區代號」→［號碼, 分類（class 那一個字）］。
+# 最佳化材料頁的圖：「牆/區代號」→［號碼, 分類（class 那一個字）］。
 _MAP_ZONES = """() => Object.fromEntries([...document.querySelectorAll('.zm-map .zm-zone')].map(zone =>
     [zone.dataset.zone, [zone.querySelector('.zm-num').textContent, zone.classList[1]]]))"""
 _CLASS_WORDS = {"search": "最佳化材料", "fixed": "指定", "keep": "初始材質", "opening": "門窗", "unknown": "待確認"}
@@ -323,7 +323,7 @@ def _answer(case: Case) -> dict[str, list[str]]:
 
 
 def test_the_zone_page_and_the_material_page_show_the_same_34_zones(tmp_path: Path, browser: Browser) -> None:
-    """#2088：合成切角房 8 面 34 區。03 圖上、03 右欄「照牆面」、挑材料頁的圖，每一區的號碼與分類都跟手寫的答案一樣
+    """#2088：合成切角房 8 面 34 區。03 圖上、03 右欄「照牆面」、最佳化材料頁的圖，每一區的號碼與分類都跟手寫的答案一樣
     （兩個斜牆 B-1、F-1 也在）。開頁第一次限制檢查還沒回來、回 503 時不報全房幾區（R1，同一頁接著考，省一次開頁）。"""
     case = CASES["eight-faces"]()
     case.write(tmp_path)
@@ -388,7 +388,7 @@ def _check_replaced_openings(page: Page) -> None:
 
 def test_the_zone_page_follows_the_servers_class_and_label(tmp_path: Path, browser: Browser) -> None:
     """#2088：會走到不同規則的房，03 每一區都跟手寫的答案一樣；伺服器那一份在的時候號碼與分類都照它（把它改掉一區，
-    畫面兩樣一起改）。挑材料頁的圖也是同一份答案。看不出原牆的那一間在下一題；七間全比在 test_gui_zone_tally。"""
+    畫面兩樣一起改）。最佳化材料頁的圖也是同一份答案。看不出原牆的那一間在下一題；七間全比在 test_gui_zone_tally。"""
     cases = {name: CASES[name]().named(f"tally-{name}") for name in ("four-corners", "swapped-openings", "known-original")}
     for case in cases.values():
         case.write(tmp_path)
@@ -404,7 +404,7 @@ def test_the_zone_page_follows_the_servers_class_and_label(tmp_path: Path, brows
         for name, case in cases.items():
             page.goto(f"{base}/gradient?scheme={case.name}")
             expect(page.locator(".zm-map")).to_be_visible()
-            assert page.evaluate(_MAP_ZONES) == _answer(case), f"{name}：挑材料頁"
+            assert page.evaluate(_MAP_ZONES) == _answer(case), f"{name}：最佳化材料頁"
             if name == "swapped-openings":
                 _check_replaced_openings(page)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -514,7 +514,7 @@ def test_no_total_is_reported_until_the_server_has_answered(tmp_path: Path, brow
                 _check_symmetry_change_waits_for_the_answer(page, case)
             page.goto(f"{base}/gradient?scheme={case.name}")
             expect(page.locator(".zm-map")).to_be_visible()
-            assert page.evaluate(_MAP_ZONES) == answer, f"{name}：挑材料頁"
+            assert page.evaluate(_MAP_ZONES) == answer, f"{name}：最佳化材料頁"
         assert watched.page_errors == []
 
 
@@ -530,7 +530,7 @@ def _split_ceiling(split: float) -> Case:
 
 
 def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(tmp_path: Path, browser: Browser) -> None:
-    """#2088 R1：左右兩塊的邊差 1 微米（剛好落在同一條邊的容差上）時，03 右欄「照牆面」、03 切區那張圖、挑材料頁的圖叫同一個號碼、同一類。
+    """#2088 R1：左右兩塊的邊差 1 微米（剛好落在同一條邊的容差上）時，03 右欄「照牆面」、03 切區那張圖、最佳化材料頁的圖叫同一個號碼、同一類。
     容差與切法不動：差 0、差 1 微米算同一條邊（左邊先），差 2 微米右邊先。"""
     level = {"ceiling/L0": ["F-1", "keep"], "ceiling/R0": ["F-2", "keep"], "ceiling/L1": ["F-3", "search"], "ceiling/R1": ["F-4", "keep"]}
     apart = level | {"ceiling/R1": ["F-3", "keep"], "ceiling/L1": ["F-4", "search"]}
@@ -553,5 +553,5 @@ def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(tmp_path: Path,
             page.goto(f"{base}/gradient?scheme={case.name}")
             expect(page.locator(".zm-map")).to_be_visible()
             drawn = cast(dict[str, list[str]], page.evaluate(_MAP_ZONES))
-            assert {name: zone for name, zone in drawn.items() if name.startswith("ceiling/")} == answer, f"{case.name}：挑材料頁"
+            assert {name: zone for name, zone in drawn.items() if name.startswith("ceiling/")} == answer, f"{case.name}：最佳化材料頁"
         assert watched.page_errors == [] and watched.console_errors == []

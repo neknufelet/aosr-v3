@@ -1,4 +1,4 @@
-"""真瀏覽器考每一區的做法（#1105，#1082 第 1-3 段）：「這間房貼什麼」的小框選指定材料／不貼／最佳化材料並改程式可以挑的清單（#1265 單元 3 之二第二趟起舊逐區表拆了）
+"""真瀏覽器考每一區的做法（#1105，#1082 第 1-3 段）：「03 材料」的小框選指定材料／不貼／最佳化材料並改程式可以挑的清單（#1265 單元 3 之二第二趟起舊逐區表拆了）
 （#1176 起改成最佳化材料就帶好一份明確清單，存檔也寫明確清單）；再切同一面別處，沒動到的區做法照留（跟著自動補滿重編的代號走）；
 存檔再打開，切法、做法、清單、原方案都在；沒設過做法的舊方案存檔不多寫一份設計設定。房間一律用 109 號房的長寬高。"""
 import json
@@ -93,7 +93,7 @@ def _first_cut(page: Page, tmp_path: Path) -> tuple[dict[str, dict[str, object]]
     # 舊做法表底下那一行（#zone-note）講的那一句，表拆了改看那一頁結果列上面那一行（#zone-page-note），回輸入頁前讀。
     apply_and_return(page, said="1 區改成「最佳化材料」")
     # 用號碼與位置名叫那一區（#1176）：109 號房的兩支喇叭都投影在右邊那一大塊。
-    expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「這間房貼什麼」改A-3")
+    expect(in_step(page, "#zone-goto-x0-auto1")).to_have_attribute("aria-label", "到「03 材料」改A-3")
     reveal(page, "#original-scheme").select_option("room109-original")  # #1265 起在第 1 段「指定一份方案當改造前」裡
     expect(in_step(page, "#elevation [data-zone-id=auto1]")).to_have_class("zone zone-auto zone-mode-search")
 
@@ -304,18 +304,18 @@ def test_opening_a_scheme_swaps_the_form_only_after_its_zone_design_arrives(tmp_
 
 def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_search_page(tmp_path: Path,
                                                                                          browser: Browser) -> None:
-    """「開始挑材料」：有一區交給搜尋才出現、改回去就收掉；按下去先照畫面存方案與做法，兩樣都存成才跳到
+    """「開始最佳化材料」：有一區交給搜尋才出現、改回去就收掉；按下去先照畫面存方案與做法，兩樣都存成才跳到
     /gradient?scheme=<方案>；存不成就留在這頁照講（搜尋頁讀的是存好的那一份，不准帶著舊做法過去）。
     #1468 起做法跟方案一起送：存檔那一個請求斷掉就是兩樣都沒存成（以前斷的是另外那一支做法）。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
+        no_autosave(page)  # 考的是「開始最佳化材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         expect(in_step(page, "#zone-to-search")).to_be_visible()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("「03 材料」")
         choose_mode(page, "x0", "whole_wall", "search")
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出 1 區最佳化材料")
         in_step(page, "#elevation-panel").screenshot(path=str(tmp_path / "to-search.png"))
@@ -323,7 +323,7 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
         choose_mode(page, "x0", "whole_wall", "keep_original")
         expect(in_step(page, "#zone-to-search")).to_be_visible()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
-        expect(in_step(page, "#zone-to-search-note")).to_contain_text("這間房貼什麼")
+        expect(in_step(page, "#zone-to-search-note")).to_contain_text("「03 材料」")
         choose_mode(page, "x0", "whole_wall", "search")
 
         scheme_before = (tmp_path / "schemes" / "room109.json").read_bytes()
@@ -351,14 +351,14 @@ def test_send_to_search_appears_only_with_a_search_zone_saves_then_opens_the_sea
 
 def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_jump_goes_to_the_saved_one(
         tmp_path: Path, browser: Browser) -> None:
-    """按「開始挑材料」存檔途中（存檔的回覆還沒到；#1468 起方案與設計設定一起送）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
+    """按「開始最佳化材料」存檔途中（存檔的回覆還沒到；#1468 起方案與設計設定一起送）去按「打開」另一份：整頁鎖著、打開被擋下照講（#1187，
     之前是放它換、晚到的回覆再自己作廢）；放行後存的與跳去的都是按下那一刻那一份。"""
     _write(tmp_path, room109_document())
     _write(tmp_path, room109_document("other"))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
+        no_autosave(page)  # 考的是「開始最佳化材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
         open_other = scheme_open_button(page, "other")
@@ -387,7 +387,7 @@ def test_opening_another_scheme_while_send_to_search_saves_is_refused_and_the_ju
 
 def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_the_jump(
         tmp_path: Path, browser: Browser) -> None:
-    """「開始挑材料」（舊做法表那一顆）存好、結果清單還在重讀的那一段，頁面還鎖著（#1188 第 5 條；#1187 那時鎖已放開、
+    """「開始最佳化材料」（舊做法表那一顆）存好、結果清單還在重讀的那一段，頁面還鎖著（#1188 第 5 條；#1187 那時鎖已放開、
     真人點得到「打開」）：這時連頁面程式自己發的「打開」也被擋下、旁邊照講，表單還是原本那一份。
     清單回來後照常跳到原本那一份的搜尋頁，它的做法存好了，另一份沒被寫到。"""
     _write(tmp_path, room109_document())
@@ -397,7 +397,7 @@ def test_another_scheme_cannot_be_opened_between_the_save_of_send_to_search_and_
         _open_scheme(page, "room109")
         in_step(page, "#elevation-wall-x0").click()
         choose_mode(page, "x0", "whole_wall", "search")
-        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
+        no_autosave(page)  # 考的是「開始最佳化材料」先存再跳頁那一段；自動存檔另有考卷
         held: list[Route] = []
         page.route("**/api/results",
                    lambda route: held.append(route) if route.request.method == "GET" and not held else route.continue_())
@@ -568,7 +568,7 @@ def test_a_footer_reply_is_dropped_once_a_later_verdict_comes_back(tmp_path: Pat
 
 
 def test_a_footer_reply_written_after_the_save_survives_the_verdict_that_save_asked_for(tmp_path: Path, browser: Browser) -> None:
-    """同一條的另一半：「開始挑材料」自己存檔時就問了一次限制判決，做法沒存成那一句寫在那一次問了之後；那一次判決晚一點回來，
+    """同一條的另一半：「開始最佳化材料」自己存檔時就問了一次限制判決，做法沒存成那一句寫在那一次問了之後；那一次判決晚一點回來，
     那一句不准被收掉（收的是之後又問的判決，不是按下之後的第一份回覆）。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}})
@@ -639,7 +639,7 @@ def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_sa
 
 
 def test_the_zone_page_reply_goes_with_the_footer_reply_once_a_later_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """#1265 單元 3 之二收尾第二趟 D2：在「這間房貼什麼」按「開始挑材料」、限制沒檢查成，那一頁寫原因；回輸入頁恢復連線重問一次（改定一格），
+    """#1265 單元 3 之二收尾第二趟 D2：在「03 材料」按「開始最佳化材料」、限制沒檢查成，那一頁寫原因；回輸入頁恢復連線重問一次（改定一格），
     新判決回來，頁底那一句收掉——那一頁的回話（#zone-page-note）是同一句，要一起收，不准再打開那一頁時還掛著。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}})
@@ -664,18 +664,18 @@ def test_the_zone_page_reply_goes_with_the_footer_reply_once_a_later_verdict_com
         assert watched.page_errors == []
 
 
-NO_SEARCH_ZONE = "先到「這間房貼什麼」選區"
+NO_SEARCH_ZONE = "先到「03 材料」選區"
 
 
 def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_path: Path, browser: Browser) -> None:
     """#1265 單元 3 之二收尾第三趟 E1：沒存過設計檔的方案，按「交給程式最佳化 ▸」時做法存檔失敗；再清掉那一面的切法，
     設計設定空了。這時頁底鈕沒有要交的區、已經停用，底下不准再寫「…再按一次」（審查設計洞 1）。
-    接著按「儲存」成功——沒內容也沒存過就不寫檔，這一次也算做法存好了：頁底與「這間房貼什麼」那一頁的那一句都要收。"""
+    接著按「儲存」成功——沒內容也沒存過就不寫檔，這一次也算做法存好了：頁底與「03 材料」那一頁的那一句都要收。"""
     _write(tmp_path, room109_document())
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         _open_scheme(page, "room109")
-        no_autosave(page)  # 考的是「開始挑材料」先存再跳頁那一段；自動存檔另有考卷
+        no_autosave(page)  # 考的是「開始最佳化材料」先存再跳頁那一段；自動存檔另有考卷
         in_step(page, "#elevation-wall-x0").click()
         page.wait_for_function("zoneLimitsShown === zoneLimitsGeneration")
         _drag(page, LY, LZ, (0.02, 0.02), (0.8, 1.0))

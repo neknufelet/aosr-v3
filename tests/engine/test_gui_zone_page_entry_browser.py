@@ -1,13 +1,13 @@
-"""從首頁、結果頁、打開方案之後，找得到「這間房貼什麼」那一頁（#1198）。
+"""從首頁、結果頁、打開方案之後，找得到「03 材料」那一頁（#1198）。
 
 資料全是合成的：區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample，5.2 × 5.5 × 3.15 m，牆面切了區）、
 109 號房沒切區的那一份（存成 a-whole-room：名字排在清單第一個，沒指定開哪一份時開到的會是它）。
 視窗一律 1440 × 900；「在第一屏」＝按之前、沒捲過，整顆落在視窗裡（``getBoundingClientRect``）。
 
-- 開頁就開最近存的那一份（#1265 單元 5c 拿掉首頁「挑材料」大卡），頂上「這間房貼什麼」一下就進它那一頁；沒切區的方案一樣進得去。
+- 開頁就開最近存的那一份（#1265 單元 5c 拿掉首頁「最佳化材料」大卡），頂上「03 材料」一下就進它那一頁；沒切區的方案一樣進得去。
 - 「打開來改」或「打開」之後，方案那一節的入口就在視窗裡，再一下進那一頁。
 - 帶著名字進來但那一份打不開（存著的檢查不過、清單裡沒有）：原因寫在「打開」旁邊，不開那一頁。
-- 結果頁「這一間挑材料」連到同一條路。
+- 結果頁「這一間的材料」連到同一條路。
 - 帶著名字進來、輪到打開那一份時輸入頁正忙（開頁還沒完就改了表單，那一筆還在路上）：不把那一頁開在範本上；等那一筆回來才開那一份、進那一頁。
 """
 from __future__ import annotations
@@ -66,10 +66,10 @@ def _opened(page: Page, name: str) -> None:
 
 
 def _on_zone_page(page: Page, name: str, room: str) -> None:
-    """「這間房貼什麼」開著，開的是那一份：方案代號是它、頁首那句房間尺寸是它的。"""
+    """「03 材料」開著，開的是那一份：方案代號是它、頁首那句房間尺寸是它的。"""
     expect(page.locator("#zone-page")).to_be_visible()
     expect(page.locator("#zone-map")).to_be_visible()
-    expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
+    expect(page.locator("#zone-page h1")).to_have_text("材料")
     expect(page.locator("#save-id")).to_have_value(name)
     expect(page.locator("#zone-page .zv-head")).to_contain_text(room)
 
@@ -77,8 +77,8 @@ def _on_zone_page(page: Page, name: str, room: str) -> None:
 @pytest.mark.parametrize(("latest", "room"), [(SAMPLE, SAMPLE_ROOM), (WHOLE, WHOLE_ROOM)], ids=["zoned", "whole"])
 def test_home_first_screen_goes_straight_to_the_zone_page_of_the_latest_scheme(
         tmp_path: Path, browser: Browser, latest: str, room: str) -> None:
-    """#1265 單元 5c 拿掉首頁「挑材料」那張大卡：開頁就開最近存的那一份（這裡把 ``latest`` 存成最近的；它也是最近算的那一份），
-    第一屏頂上導覽列「這間房貼什麼」一下就進它的那一頁（不是清單第一份、不是第三階段頁）；沒切區的方案一樣進得去。"""
+    """#1265 單元 5c 拿掉首頁「最佳化材料」那張大卡：開頁就開最近存的那一份（這裡把 ``latest`` 存成最近的；它也是最近算的那一份），
+    第一屏頂上導覽列「03 材料」一下就進它的那一頁（不是清單第一份、不是第三階段頁）；沒切區的方案一樣進得去。"""
     _prepare(tmp_path, latest)
     for name, stamp in ((SAMPLE, 1_000_000_000), (WHOLE, 1_000_000_000)):
         os.utime(tmp_path / "schemes" / f"{name}.json", (stamp, stamp))
@@ -88,8 +88,8 @@ def test_home_first_screen_goes_straight_to_the_zone_page_of_the_latest_scheme(
         _first_screen(page)
         _opened(page, latest)
         expect(page.locator("#home-materials")).to_have_count(0)
-        link = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 貼什麼」（#1342 起頁內那一排拿掉）
-        expect(link).to_contain_text("貼什麼")
+        link = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 材料」（#1342 起頁內那一排拿掉）
+        expect(link).to_contain_text("材料")
         assert "第三階段" not in link.inner_text() and "/gradient" not in (link.get_attribute("href") or "")
         assert _inside(page, '.app-steps a[href="/?step=03"]')
         link.click()  # 第一下，也是唯一的一下
@@ -114,11 +114,11 @@ def test_after_opening_a_scheme_the_way_in_is_on_the_first_screen(tmp_path: Path
             open_scheme(page, SAMPLE)
         _opened(page, SAMPLE)
         # 碰那顆入口之前量：Playwright 的 click 會自己捲，量在後面就量不出「不用捲」。
-        # #1265 單元 3 拿掉方案那一列那顆（派工單細節裁決 5）；第一屏上進那一頁的是頂上導覽列的「這間房貼什麼」
+        # #1265 單元 3 拿掉方案那一列那顆（派工單細節裁決 5）；第一屏上進那一頁的是頂上導覽列的「03 材料」
         # （第 2 段右欄那顆在第一屏外，見回報量值）。
-        top03 = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 貼什麼」（#1342 起頁內那一排拿掉）
+        top03 = page.locator('.app-steps a[href="/?step=03"]')  # 頂列「03 材料」（#1342 起頁內那一排拿掉）
         assert _inside(page, '.app-steps a[href="/?step=03"]')
-        expect(top03).to_contain_text("貼什麼")
+        expect(top03).to_contain_text("材料")
         top03.click()
         _on_zone_page(page, SAMPLE, SAMPLE_ROOM)
         _assert_quiet(watched)
@@ -162,7 +162,7 @@ def test_a_link_to_a_scheme_that_cannot_open_says_why_and_stays_off_the_zone_pag
 
 def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_path: Path, browser: Browser) -> None:
     """帶著 ?zones=<名> 開頁，清單還沒載完就勾了沙發，那一筆改動還沒回來：輪到打開那一份時頁面正忙。這時不准開
-    「這間房貼什麼」——表單上還是範本，開了就是開在範本上。#1265 單元 5c 起開頁等那一筆回來才開那一份（門一直關著），
+    「03 材料」——表單上還是範本，開了就是開在範本上。#1265 單元 5c 起開頁等那一筆回來才開那一份（門一直關著），
     開好了才進它的那一頁。"""
     _prepare(tmp_path, SAMPLE)
     held: dict[str, Route] = {}
@@ -194,7 +194,7 @@ def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_
             expect(page.locator("#zone-page")).to_be_hidden()
             expect(page.locator("#save-id")).to_have_value(template)
             held["edit"].continue_()
-            # 那一筆回來之後才開帶名字的那一份，再進它的「這間房貼什麼」——從頭到尾沒有開在範本上。
+            # 那一筆回來之後才開帶名字的那一份，再進它的「03 材料」——從頭到尾沒有開在範本上。
             page.wait_for_function("document.body.dataset.inputReady === 'true'")
             _opened(page, SAMPLE)
             _on_zone_page(page, SAMPLE, SAMPLE_ROOM)
@@ -234,7 +234,7 @@ def test_opening_a_saved_scheme_does_not_autosave_the_startup_edit_while_loading
 
 def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, browser: Browser,
                                                                result: SchemeResult) -> None:
-    """結果頁「這一間挑材料」：字不再寫第三階段搜尋，連到首頁帶名字的那條路，按下去進那一份的那一頁。
+    """結果頁「這一間的材料」：字不再寫第三階段搜尋，連到首頁帶名字的那條路，按下去進那一份的那一頁。
     那個連結只在分區附表畫出來時才給；這裡的結果是整面牆的，附表那一支回覆用考卷自己編的一份（只為了讓它畫）。"""
     name = result.scheme.scheme_id
     _prepare(tmp_path, None)
@@ -253,7 +253,7 @@ def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, b
         page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
         link = page.locator("#next-materials")
         expect(link).to_be_visible()
-        expect(link).to_have_text("這一間挑材料：每一面牆貼什麼")
+        expect(link).to_have_text("這一間的材料：每一面牆貼什麼")
         expect(link).to_have_attribute("href", f"/?zones={name}")
         assert _inside(page, "#next-materials")
         link.click()

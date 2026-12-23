@@ -397,7 +397,7 @@ def test_old_format_side_rejection_names_side_in_plain_words(
     assert response.json()["rerun_url"].split("/")[-2] == ids[old_side]
     assert response.json()["reason_kind"] == "old_format"
     assert response.json()["reason_text"] == (
-        f"{old_side.upper()} 那份是舊格式的結果（程式更新前算的），要用現在的程式重算才能比較")
+        f"{old_side.upper()} 那份是舊格式的結果（程式更新前算的），要用現在的程式計算完整數據才能比較")
 
 
 def test_bad_missing_or_same_run_id(tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
@@ -434,12 +434,12 @@ def test_unreadable_file_is_not_offered_a_rerun(tmp_path: Path,
 
 
 def test_compare_page_uses_the_shared_words() -> None:
-    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式重算」），輸入頁叫方案輸入頁（回去的連結寫「回方案輸入頁」）。
+    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」），輸入頁叫方案輸入頁（回去的連結寫「回方案輸入頁」）。
     page = (STATIC / "compare.html").read_text(encoding="utf-8")
     script = (STATIC / "compare.js").read_text(encoding="utf-8")
     assert "引擎" not in page + script
     assert '<a href="/">回方案輸入頁</a>' in page
-    assert "用現在的程式重算" in script
+    assert "用現在的程式計算 ${side.toUpperCase()} 這一份的完整數據" in script
     # 拒收那一份不說「讀回被拒收」（老闆看不懂），瀏覽器的英文錯誤不直接印上主畫面。
     assert "讀回被拒收" not in script
     assert 'textContent = String(error)' not in script

@@ -282,13 +282,13 @@ function drawFurniture() {
 async function rerun(url, stateId, trigger) {
   const target = $(stateId);
   trigger.disabled = true;
-  target.textContent = "正在送出重算…";
+  target.textContent = "正在送出…";
   let response;
   try {
     response = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
   } catch {
     trigger.disabled = false;
-    target.textContent = "重算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次";
+    target.textContent = "計算沒有送出：連不上網頁伺服器；確認伺服器開著再按一次";
     return;
   }
   const data = await response.json().catch(() => ({}));
@@ -296,14 +296,14 @@ async function rerun(url, stateId, trigger) {
   trigger.disabled = false;
   target.textContent = data.error || (data.problems ?
     `這份結果的方案過不了現在的檢查；請在方案輸入頁打開這個方案、改好下面幾項，另存新名字再算：\n${
-      (data.problems || []).map((item) => item.text).join("\n")}` : `重算沒有開始（網頁伺服器回應 ${response.status}）`);
+      (data.problems || []).map((item) => item.text).join("\n")}` : `計算沒有開始（網頁伺服器回應 ${response.status}）`);
 }
 // 開始了：說要等多久（伺服器給的參考秒數）、新結果去哪裡看；計算代號不印。
 function rerunStarted(target, data) {
   const wait = Number.isFinite(data.reference_s) ? `，參考時間約 ${Math.round(data.reference_s / 60)} 分鐘` : "";
   const link = node("a", "前往方案輸入頁");
   link.href = "/";
-  target.replaceChildren(`已開始重算${wait}。\n計算進度和算好的新結果都在方案輸入頁看（新結果會列在「結果清單」）；這一頁不會自己換成新結果。`, link);
+  target.replaceChildren(`已開始計算完整數據${wait}。\n計算進度和算好的新結果都在方案輸入頁看（新結果會列在「結果清單」）；這一頁不會自己換成新結果。`, link);
 }
 // 「回 01 改方案」按下去先問伺服器：現在存著的同名方案還是不是算這份結果的那一版（另一個分頁可能封存後另建了同名）。
 // 不是就先說清楚、留在這一頁，再按一次才去；問不到就照常去（審查 4a 21）。

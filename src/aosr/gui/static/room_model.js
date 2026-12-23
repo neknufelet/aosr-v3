@@ -187,7 +187,7 @@
     stopPolling();
     $("result").hidden = true;
     $("run").disabled = !model.ok || Boolean(model.low_problem);
-    if (had) $("state").textContent = "材料改了，按「算低頻」重算";
+    if (had) $("state").textContent = "材料改了，按「算低頻」重新算";
     document.dispatchEvent(new CustomEvent("room-model-materials"));
   });
 
@@ -238,7 +238,7 @@
       const notes = [];
       if (carried) notes.push("同名圖層選好的材料照上一版帶過來");
       if (lost.length) notes.push(`帶不過來：${lost.join("、")}，這幾層回到硬牆`);
-      if (turned) notes.push("材料改了，按「算低頻」重算");
+      if (turned) notes.push("材料改了，按「算低頻」重新算");
       if (data.ok && notes.length) $("state").textContent = `「${file.name}」改過了：${notes.join("；")}，請再核對`;
     } catch (error) {
       if (mine !== upload) return;

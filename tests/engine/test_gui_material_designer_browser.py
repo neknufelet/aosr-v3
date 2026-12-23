@@ -617,7 +617,7 @@ def test_old_plot_stays_while_waiting(tmp_path: Path, browser: Browser) -> None:
         page.route("**/api/material-curve", lambda route: held.append(route))
         with page.expect_request("**/api/material-curve"):
             page.locator('[name="thickness_m"]').fill("57.8")
-        expect(page.locator("#curve-state")).to_have_text("改過了，停手後重算")
+        expect(page.locator("#curve-state")).to_have_text("改過了，停手後重新算")
         assert canvas.evaluate("c => c.toDataURL()") == previous
         assert panel.evaluate("n => n.offsetHeight") == height
         held[0].continue_()

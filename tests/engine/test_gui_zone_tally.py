@@ -1,6 +1,6 @@
-"""#2088：03 貼什麼與挑材料頁每一區算哪一類、叫什麼號碼，兩頁要逐區一樣（四類：程式挑、指定、初始材質、門窗；判不出的標待確認）。
+"""#2088：03 材料與最佳化材料頁每一區算哪一類、叫什麼號碼，兩頁要逐區一樣（四類：程式挑、指定、初始材質、門窗；判不出的標待確認）。
 
-03 頁拿 ``/api/zone-limits`` 回的 ``zone_tally``，挑材料頁拿預覽的 ``zone_map``。兩邊都跟 ``_zone_tally_room`` 手寫的答案逐區比，
+03 頁拿 ``/api/zone-limits`` 回的 ``zone_tally``，最佳化材料頁拿預覽的 ``zone_map``。兩邊都跟 ``_zone_tally_room`` 手寫的答案逐區比，
 不只比總數。考卷房全是合成的。03 畫面本身的格子在 ``test_gui_zone_overview_browser`` 真瀏覽器比同一份答案。
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from tests.engine import _zone_tally_room as room
 from tests.engine._zone_tally_room import CASES, NAME, Case, Record, Tally
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 
-# 挑材料頁每一列自己的做法：門窗在那一頁的列裡是保留原牆（門窗另由 tally 講）。
+# 最佳化材料頁每一列自己的做法：門窗在那一頁的列裡是保留原牆（門窗另由 tally 講）。
 ROW_MODE = {"search": "search", "fixed": "fixed", "keep": "keep", "opening": "keep", "unknown": "unknown"}
 
 
@@ -42,8 +42,8 @@ def test_both_pages_put_every_zone_in_the_same_class_under_the_same_label(name: 
     data = _from_material_page(tmp_path)
     rows = cast(dict[str, list[Record]], data["walls"])
     assert {(wall, row["key"]): row["mode"] for wall, items in rows.items() for row in items} == {
-        (wall, key): ROW_MODE[item["kind"]] for wall, zones in case.tally.items() for key, item in zones.items()}, "挑材料頁每一列"
-    assert data["tally"] == case.tally, "挑材料頁的號碼與分類"
+        (wall, key): ROW_MODE[item["kind"]] for wall, zones in case.tally.items() for key, item in zones.items()}, "最佳化材料頁每一列"
+    assert data["tally"] == case.tally, "最佳化材料頁的號碼與分類"
     limits = _from_zone_page(tmp_path, case)
     assert limits.get("zone_tally") == case.tally, "03 頁的號碼與分類"
     # 兩頁的面照同一個字母順序排。

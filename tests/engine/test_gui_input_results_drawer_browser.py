@@ -116,7 +116,7 @@ def test_a_direct_04_load_does_not_flash_empty_and_04_leaves_the_zone_page(tmp_p
             route.continue_()
         page.unroute("**/api/results")
         expect(result_row(page, FIRST)).to_be_visible()
-        # 03「這間房貼什麼」開著時到 04、上一頁、下一頁：那一頁關掉，結果清單看得到（Fable 審查第 2 條）。
+        # 「03 材料」開著時到 04、上一頁、下一頁：那一頁關掉，結果清單看得到（Fable 審查第 2 條）。
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         show_step(page, "03", zones=True)
         page.locator('.app-steps a[href="/?step=04"]').click()
@@ -138,7 +138,7 @@ def test_empty_drawer_says_so_without_compare_row(tmp_path: Path, browser: Brows
         open_example_scheme(page, base, tmp_path)
         open_results(page)
         expect(page.locator("#results-empty-title")).to_have_text("這一間還沒有結果")
-        expect(page.locator("#results-foot .finish-go")).to_have_text("前往 03 貼什麼")
+        expect(page.locator("#results-foot .finish-go")).to_have_text("前往 03 材料")
         expect(page.locator("#results-list tr")).to_have_count(0)
         expect(page.locator("#compare-row")).to_be_hidden()
         expect(page.locator("#compare-go")).to_be_hidden()

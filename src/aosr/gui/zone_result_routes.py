@@ -1,7 +1,7 @@
 """結果頁分區附表的兩個入口（#1092）：查（GET）與開算原牆基準（POST）。
 
 原牆自動算（KKT 12-01 定）：開算設計的那一刻同時開原牆基準（:func:`start_baseline_alongside`，第三階段「拿去算結果頁」、
-首頁開算與「用現在的程式重算」都走它）；結果頁打開時要是還沒有可比的那一份，頁面自己送一次 POST（``auto_start``），
+首頁開算與「用現在的程式計算完整數據」都走它）；結果頁打開時要是還沒有可比的那一份，頁面自己送一次 POST（``auto_start``），
 沒有按鈕。查（GET）本身照舊不開算。同一份內容、同一版物理的原牆最多自動開 :data:`AUTO_ATTEMPTS` 次（紀錄記
 ``attempt`` 與 ``physics_identity``；次數在鎖裡再數一次），再不行就照講原因、不一直重開；使用者自己停掉的不自動重開。
 頁面送來它看到的那一筆（``seen``），跟現在不同就不開。
@@ -226,7 +226,7 @@ def _original(deps: BaselineDeps | ZoneResultDeps, settings: DesignSettings | No
     except OSError as exc:
         raise BaselineRefused(f"設計設定指的原方案「{name}」讀不到或不在了") from exc
     if kept and not document:
-        raise BaselineRefused(f"這一跑開算時，設計設定指的原方案「{name}」就不在了；要跟現在那一份比，按「用現在的程式重算」")
+        raise BaselineRefused(f"這一跑開算時，設計設定指的原方案「{name}」就不在了；要跟現在那一份比，按「用現在的程式計算完整數據」")
     resolve = partial(resolve_original_walls, design=design, capabilities=deps.capabilities, directivity=deps.directivity)
     original = read_original_document(document, name, resolve)
     if isinstance(original, OriginalProblem):
@@ -293,7 +293,7 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
     if not baseline.changed:
         return "same", "每一區都跟原牆基準一樣，沒有東西可比。", None
     if design.physics_identity != deps.physics_identity:
-        return ("design_stale", "這一份是舊版程式算的，原牆要跟它同一版才比得；按上面「用現在的程式重算」，原牆會跟著一起算。",
+        return ("design_stale", "這一份是舊版程式算的，原牆要跟它同一版才比得；按上面「用現在的程式計算完整數據」，原牆會跟著一起算。",
                 None)
     found = _find(deps, baseline)
     if found is None:
@@ -315,7 +315,7 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
     if found.result is None:
         return "baseline_rejected", f"原牆基準的結果讀不出來：{found.rejected}", found
     if found.result.physics_identity != design.physics_identity:
-        return "baseline_stale", "原牆基準是舊版物理算的，要重算才比得。", found
+        return "baseline_stale", "原牆基準是舊版物理算的，要再計算完整數據才比得。", found
     shared = found.result.scheme.scheme_id
     if shared != baseline.scheme.scheme_id:
         return "done", (f"原牆基準跟「{shared}」那一份逐欄相同（同一套切法、同一份牆），共用它算好的那一次，不用再算。"), found
@@ -508,7 +508,7 @@ def _original_moved(deps: ZoneResultDeps, settings: DesignSettings | None, run_i
         return (f"原方案「{settings.original_scheme_id}」現在的檔案過不了完整檢查，比不出來有沒有改過；"
                 "這裡照開算當時那一份比。",)
     return (f"原方案「{settings.original_scheme_id}」在這一跑開算之後改過或刪掉了；"
-            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式重算」。",)
+            "這裡照開算當時那一份比。要跟現在那一份比，按「用現在的程式計算完整數據」。",)
 
 
 def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: str) -> str | None:
@@ -542,7 +542,7 @@ def start_baseline_alongside(deps: BaselineDeps, scheme: Scheme, design_run_id: 
 
 
 def with_baseline(deps: BaselineDeps, scheme: Scheme, started: dict[str, object]) -> dict[str, object]:
-    """首頁開算與「用現在的程式重算」開了設計那一跑之後同時開原牆基準（KKT 12-01：原牆自動算），回設計那一跑的狀態。
+    """首頁開算與「用現在的程式計算完整數據」開了設計那一跑之後同時開原牆基準（KKT 12-01：原牆自動算），回設計那一跑的狀態。
     沒開成不擋設計那一跑：結果頁打開時看到還沒有可比的那一份會自己再開（``auto_start``）。"""
     run_id = started.get("run_id")
     if isinstance(run_id, str):

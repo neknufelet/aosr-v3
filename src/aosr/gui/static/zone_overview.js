@@ -138,7 +138,7 @@ function faceZones(wall) {
     // 直接取代牆面的那一種（內建實心木門）處理器記的是 replaced_entry、不是 picked_entry，一樣是選上去的（Astra M4）。
     const assigned = mode === "fixed" && (!special || (opening && Boolean(setting.picked_entry || setting.replaced_entry)));
     const own = mode === "unknown" || mode === "search" ? mode : assigned ? "fixed" : opening ? "opening" : "still";
-    // 每一區算哪一類，跟挑材料頁同一份（zone_tally.py，#2088）。判決還在路上或查失敗時，圖照上面這一頁自己的規則先畫著；
+    // 每一區算哪一類，跟最佳化材料頁同一份（zone_tally.py，#2088）。判決還在路上或查失敗時，圖照上面這一頁自己的規則先畫著；
     // 那不是答案（原牆要判決才認得出來），報區數與分類的地方另看 tallyMissing。
     const tally = zoneLimitsFresh() ? zoneLimits.zone_tally?.[wall]?.[key]?.kind : null;
     item.shown = !tally ? own : tally === "keep" ? "still" : tally;
@@ -896,129 +896,323 @@ function faceTools(places, W, H) {
     return tools;
   });
 }
-// 整塊搬，讓原有的拖曳、數字格與延後重畫監聽仍共用同一個立面圖。
+/* ───── 原地切區（#2112） ─────
+   立面圖（elevation.js）整塊搬進畫布，右欄換成 zone_cut_flow.js 那一塊。拖完先不切：框收在 cutting.box，點了貼什麼、「先切下來」或
+   「切好了」才送伺服器；送出、存檔有一步沒成就放回原樣、框還在、原因寫在右欄同一處。框還沒落定時換看法、換面、頂列都不動。
+   cutting：wall 正在切哪一面、box 收著的框（牆面座標）、ghost 拖到一半或示範的那一個、landed 這次切好的（{wall, id, partner}）、
+   history 每切一次之前的樣子（復原、全部取消用）、busy 正在送、why 擋下的原因、said 切成了但有話要講、twin 另一邊切不切得成。 */
+const CUT_HOLD = "先選這一塊貼什麼，或清掉框。";
+let cutNumbersOpen = true;
+const cutEdges = (box, wall = cutting.wall) => window.elevationGeometry.screenBox(zoneView(wall), ...window.elevationGeometry.wallSize(wall), box);
 function cutFace(wall, returnId = `zone-cut-${wall}`) {
+  if (cutting || holdDraft()) return;  // 小框有沒套用的改動：先講一句，不切（切完選取會換掉，那一份就不見了）
   const page = $("zone-page"), map = page.querySelector(".zv-mapwrap");
-  const panel = $("elevation-panel"), home = document.createComment("立面圖原位");
-  const side = page.querySelector(".zv-side");
-  const done = $("zone-tab-cut"), bar = page.querySelector(".zv-facebar");
-  const prior = el("div", "zv-prior");
-  prior.append(...side.children);
-  side.append($("elevation-symmetry"), $("elevation-clear-slot"), prior);
-  side.scrollTop = 0;
+  const elevation = $("elevation-panel"), home = document.createComment("立面圖原位");
+  const done = $("zone-tab-cut"), bar = page.querySelector(".zv-facebar"), title = el("strong", null, ""); title.id = "zone-head-title";
+  const panel = window.zoneCutFlow.panel({as: kind => action(() => cutAs(kind)), land: () => action(landCut), clear: () => setCutBox(null), demo: demoCut,
+    quit: () => action(finishCut), finish: () => action(finishCut), "undo-all": () => action(() => undoCut(true)), number: cutNumber,
+    mirror: on => { setSymmetry(on); askCutTwin(); }, repair: () => { if (cutting.twin.repair) setCutBox(cutting.twin.repair); },
+    fold: open => { cutNumbersOpen = open; updateCutPanel(); }}, $("elevation-symmetry"));
   cutGeneration++;
-  cutting = {returnId, map, home, done, wall, revision: editRevision, pending: false};
-  panel.before(home);
-  map.replaceWith(panel);
-  panel.classList.add("zf-canvas");
-  const how = el("span", "zv-seg zv-cut-seg"); how.setAttribute("role", "group"); how.setAttribute("aria-label", "切法");
-  const drag = button("zv-seg-item", "拖框切塊", "zone-face-cut", window.startElevationBox);
-  const whole = button("zv-seg-item", "整面一塊", "zone-face-whole", () => $("elevation-clear")?.click());
-  how.append(drag, whole);
-  bar.replaceChildren(el("strong", "zv-cut-title", "切區中"), $("elevation-size"), el("span", "zv-facebar-gap"), how);
-  $("zone-result").replaceWith(resultBar($("zone-panel-apply")?.disabled));
-  // 舊選取顯示到切完，再按新座標核對；這段時間不能把草稿套到已重編的代號。篩選與 3D 的轉法也等切完再用。
-  for (const region of [prior, page.querySelector(".zv-foot"), ...page.querySelectorAll("#zone-keys .zf-key, #zone-keys .zf-tool")]) {
-    region.inert = true;
-    region.setAttribute("aria-disabled", "true");
-  }
+  cutting = {returnId, map, home, done, title, panel, wall, revision: editRevision, box: null, ghost: null, landed: [], history: [], busy: false,
+             why: "", said: "", twin: {why: "", repair: null}, asked: 0, demo: 0};
+  elevation.before(home);
+  map.replaceWith(elevation);
+  elevation.classList.add("zf-canvas");
+  bar.replaceChildren(title, $("elevation-size"));
+  page.querySelector(".zv-side").replaceChildren(panel.node);
+  page.querySelector(".zv-side").classList.add("zc-side");
+  for (const item of page.querySelectorAll("#zone-head .zf-seg button")) item.setAttribute("aria-pressed", String(item.id === "zone-view-face"));
+  done.setAttribute("aria-pressed", "true");
+  window.holdElevationBox({box: () => cutting?.ghost ?? cutting?.box ?? null, bad: () => cutHits().doors.length > 0, busy: () => Boolean(cutting?.busy),
+    twin: () => { const box = cutting?.ghost ?? cutting?.box, twin = box && window.zoneCutting.twinOf(cutting.wall, box); return twin?.wall === cutting?.wall ? twin.box : null; },
+    moving: box => { cutting.demo++; cutting.ghost = box; updateCutPanel(); }, drop: (box, why = "") => { cutting.ghost = null; if (box) setCutBox(box); else sayCut(why, true); }});
   switchCutWall(wall);
   done.focus({preventScroll: true});
 }
-// 切區中按標頭、圖例列、小俯視圖：等完整點擊才讓數字格失焦，拒收時不換頁。
+// 切區中按標頭、圖例列、小俯視圖：不搶數字格的焦點，按的那一顆自己先收數字（搶走焦點會先重畫，點擊就落空）。
 function holdCutPress(event) {
-  if (!cutting) return;
-  cutting.pendingAtPress = cutting.pending;
-  if (document.activeElement?.matches("#elevation-selected input")) event.preventDefault();
+  if (cutting) cutting.pressBusy = cutting.busy;  // 送出中就按住的那一下，回覆到了才放開也不算
+  if (cutting?.panel.node.contains(document.activeElement)) event.preventDefault();
 }
-// 換看法、換面、去尺寸表：切區中先把那一刀收好再走（nextWall 有給就留在切區、換切那一面）。
+// 換看法、換面、去尺寸表：切區中框還沒落定就停下來講；沒有框就照走（nextWall 有給就留在切區、換切那一面）。
 function steer(navigate, nextWall = null) {
-  return event => cutting ? requestCutNavigation(event, navigate, nextWall) : navigate();
+  return event => {
+    if (!cutting) return navigate();
+    if (cutHeld()) return;
+    if (nextWall) switchCutWall(nextWall); else endCut({navigate, focus: event?.currentTarget?.id});
+  };
 }
-
+// 頂列（換步驟、開房間、材料庫）：框還沒落定就停在這裡。頂列自己的接手在 document 的 capture，這裡掛在更外面一層才先接到。
+window.addEventListener("click", event => {
+  if (!cutting || !overviewOpen || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (!event.target.closest?.(".app-top") || !cutHeld()) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+}, true);
+function cutHeld() {
+  if (cutting.busy) return true;
+  if (!flushCutNumber()) return true;
+  if (!cutting.box) return false;
+  sayCut(CUT_HOLD);
+  return true;
+}
+function sayCut(why, redraw = false) {
+  cutting.why = why; cutting.said = "";
+  if (redraw) renderElevation(); else { updateCutPanel(); refreshCutFoot(); }
+}
+// 框碰到哪幾區（門窗、會被切開的、整塊蓋掉的），帶右欄要寫的名字。
+function cutHits() {
+  const box = cutting?.ghost ?? cutting?.box;
+  if (!box) return {doors: [], split: [], gone: []};
+  const {touches} = window.zoneCutFlow, hits = touches(view.faces[cutting.wall], cutEdges(box)), twin = cutting.twin.why ? null : window.zoneCutting.twinOf(cutting.wall, box);
+  // 另一邊跟著切的也講；那一邊碰到門窗就不會切，不算（原因寫在勾選底下）。
+  const others = twin ? touches(view.faces[twin.wall], cutEdges(twin.box, twin.wall)) : null, also = key => others && !others.doors.length ? others[key] : [];
+  const named = list => [...new Map(list.map(item => [item.id, {...item, name: item.opening ? item.label.name : item.label.numberText}])).values()];
+  return {doors: named(hits.doors), split: named([...hits.split, ...also("split")]), gone: named([...hits.gone, ...also("gone")])};
+}
+function setCutBox(box) {
+  Object.assign(cutting, {box, ghost: null, why: "", said: "", twin: {why: "", repair: null}});
+  cutting.demo++;
+  window.zoneCutting.clearThin();
+  renderElevation();
+  askCutTwin();
+}
+// 「另一邊也照樣切」切不切得成，先問好寫在勾選底下；框又動了、換了面，晚到的那一句就不算。
+async function askCutTwin() {
+  const editor = cutting, asked = ++editor.asked;
+  editor.twin = {why: "", repair: null};
+  if (editor.box && symmetryIsOn() && !cutHits().doors.length) {  // 這一邊就擋下了，不必問另一邊
+    let twin;
+    try { twin = await window.zoneCutting.twinCheck(editor.wall, editor.box); } catch (error) { twin = {why: `另一邊切不切得成沒問到：${errorText(error)}`, repair: null}; }
+    if (cutting !== editor || asked !== editor.asked) return;
+    editor.twin = twin;
+  }
+  updateCutPanel();
+}
+// 四格數字改了一格：還沒有框就從示範那一塊起頭，其餘三格跟著填好。
+function cutNumber(field, input) {
+  if (input.value === "" && !input.validity.badInput) { input.value = input.defaultValue; return; }
+  const size = window.elevationGeometry.wallSize(cutting.wall), start = cutting.box ? {box: cutting.box} : cutSample();
+  const next = start.box ? window.zoneCutFlow.withNumber(cutEdges(start.box), field, input.valueAsNumber, size) : start;
+  const typed = next.why ? next : window.zoneCutting.typed(cutting.wall, next.box, {left: [0, 1], width: [1], floor: [2, 3], height: [3]}[field]);
+  if (typed.why) { input.setAttribute("aria-invalid", "true"); sayCut(typed.why); return; }
+  input.defaultValue = input.value;
+  setCutBox(typed.box);
+}
+// 正在打的那一格先收下來；收不下（不成數字、超出牆面）回 false，原因已經寫了。
+function flushCutNumber() {
+  const [field, input] = Object.entries(cutting.panel.inputs).find(([, node]) => node === document.activeElement) ?? [];
+  if (input && (input.value !== input.defaultValue || input.validity.badInput)) cutNumber(field, input);
+  return !input?.matches('[aria-invalid="true"]');
+}
+function cutSample() {
+  const edges = window.zoneCutFlow.sample(view.faces[cutting.wall], inputDefaults.zone_cut.min_side_m);
+  if (!edges) return {why: "這一面都是門窗，沒有地方可以切。"};
+  const step = inputDefaults.zone_cut.snap_m;
+  return window.zoneCutting.typed(cutting.wall, edges.map(value => Math.round(value / step) * step));
+}
+// 示範：框從左上角長到定位，長好就是一個真的框（還沒切），接著點貼什麼就行。
+function demoCut() {
+  if (cutHeld()) return;
+  const {box, why} = cutSample();
+  if (why) { sayCut(why); return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setCutBox(box); return; }
+  const editor = cutting, turn = ++editor.demo, began = performance.now(), [a0, a1, b0, b1] = cutEdges(box);
+  const frame = now => {
+    if (cutting !== editor || editor.demo !== turn) return;
+    const part = Math.min(1, Math.max(.06, (now - began) / 420));
+    if (part === 1) { setCutBox(box); return; }
+    const size = window.elevationGeometry.wallSize(editor.wall);
+    editor.ghost = window.elevationCut.wallBox(zoneView(editor.wall), ...size, a0, a0 + (a1 - a0) * part, b1 - (b1 - b0) * part, b1, box.id);
+    updateCutPanel(); window.zoneCutting.draw();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
 function switchCutWall(wall) {
-  cutting.wall = wall;
-  cutting.done.setAttribute("aria-pressed", "true");
-  const focused = document.activeElement?.id;
-  $("zone-mini-plan").replaceWith(miniPlanNav(wall));
-  if (focused?.startsWith("zone-tab-") && document.activeElement?.id !== focused) $(focused)?.focus({preventScroll: true});
-  cutting.done.title = `收起切區，設定${zoneFaceNaturalName(wall)}貼什麼`;
+  Object.assign(cutting, {wall, box: null, ghost: null, why: "", said: "", twin: {why: "", repair: null}});
+  cutting.demo++; cutting.asked++;
   window.showElevationWall(wall);
 }
-
+// 正在送：右欄、工具列、圖都不收別的；做完（成不成）放開。
+async function cutStep(run) {
+  const editor = cutting;
+  editor.busy = true; editor.why = ""; editor.said = "";
+  renderElevation();
+  try { return await run(editor); } finally {
+    editor.busy = false;
+    if (cutting === editor) renderElevation();
+  }
+}
+// 這一次切的、還在牆上的那幾塊；號碼每切一次就重排，用的時候才查。
+function cutLanded() {
+  return cutting.landed.filter(({wall, id}) => view.byId.has(`${wall}/${id}`)).map(piece => ({...piece, key: `${piece.wall}/${piece.id}`, name: view.byId.get(`${piece.wall}/${piece.id}`).label.numberText}))
+    .sort((left, right) => left.name.localeCompare(right.name, "en", {numeric: true}));
+}
+// 把收著的框切下來、存進檔案。成了回 true；沒成方案原樣、框還在、原因寫在右欄。
+async function landCut() {
+  if (cutting.busy || !flushCutNumber() || !cutting.box) return false;
+  if (cutHits().doors.length) return false;
+  return cutStep(async editor => {
+    const before = {snapshot: window.zoneCutting.snapshot(), landed: [...editor.landed]};
+    if (symmetryIsOn() && !zoneLimitsFresh()) {  // 另一邊在哪照最新的判決
+      const verdict = await settledZoneLimits();
+      if (cutting !== editor) return false;
+      if (verdict?.late) { editor.why = "左右對稱還沒確認好，這次沒有切；等一下再按一次。"; return false; }
+    }
+    const broken = planVerdict.state === "problem";  // 切之前平面圖就有別的問題、本來就存不進去：不算這一刀的錯
+    const {why, landed, said} = await window.zoneCutting.land(editor.wall, editor.box);
+    if (cutting !== editor) return false;
+    if (why) { editor.why = why; return false; }
+    await window.flushAutosave();
+    if (cutting !== editor) return false;
+    const stuck = broken ? "" : window.autosaveStuck();
+    if (stuck) {
+      editor.why = `沒有切成，存不進去：${stuck}`;  // 先寫原因再放回去：放回去之後還要等圖面重查一次
+      try { await window.zoneCutting.restore(before.snapshot); } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
+      return false;
+    }
+    editor.history.push(before);
+    selected = []; draft = null; draftTouched = false; followed = [];  // 之前選的區可能重編了；離開時改選新切的
+    editor.box = null; editor.said = said;
+    editor.landed = [...before.landed, ...landed].filter(({wall, id}) => zoneList(wall).some(zone => zoneKey(zone) === id));
+    return true;
+  });
+}
+async function cutAs(kind) { if (await landCut()) endCut({kind}); }
+async function undoCut(all) {
+  if (cutHeld() || !cutting.history.length) return;
+  await cutStep(async editor => {
+    const at = all ? 0 : editor.history.length - 1, {snapshot, landed} = editor.history[at];
+    editor.history.length = at; editor.landed = landed;
+    await window.zoneCutting.restore(snapshot);
+  });
+}
+// 整面變回一塊：門窗留著，其餘畫的框都拿掉。
+async function wholeCut() {
+  if (cutHeld()) return;
+  await cutStep(async editor => {
+    const {wall} = editor, before = {snapshot: window.zoneCutting.snapshot(), landed: [...editor.landed]}, doors = view.faces[wall].filter(item => item.opening);
+    const {why} = await window.zoneCutting.whole(wall, doors.map(item => item.key));
+    if (cutting !== editor) return;
+    if (why) { editor.why = why; return; }
+    editor.history.push(before);
+    selected = []; draft = null; draftTouched = false; followed = [];
+    editor.landed = editor.landed.filter(piece => piece.wall !== wall);
+    if (doors.length) editor.said = `${zoneFaceName(wall)}畫的框都拿掉了，${doors.map(item => openingWord(zoneOpeningKind(wall, item.key, item.entry))).join("、")}留著。`;
+  });
+}
+// 切區中的重畫：標題、圖例數字、小俯視圖、右欄、頁底照現在的分區換；立面圖由 elevation.js 自己畫（畫完會叫到這裡）。
+function refreshCut() {
+  const roles = overviewRoles(), faces = Object.fromEntries(overviewFaceKeys().map(wall => [wall, faceZones(wall)]));
+  const byId = new Map(Object.values(faces).flat().map(item => [item.id, item]));
+  view = {...view, roles, faces, byId}; pairing = readPairing(byId);
+  const {title, done, wall, box, history, busy} = cutting, held = Boolean(box) || busy, focused = document.activeElement?.id;
+  title.textContent = `正在切 ${zoneFaceName(wall)}`;
+  done.textContent = box || history.length ? "切好了" : "取消切區"; done.setAttribute("aria-disabled", String(busy));
+  done.title = box || history.length ? "切好的留著，接著選貼什麼" : `收起切區，回到${zoneFaceName(wall)}`;
+  const undo = button("zf-tool", "復原", "cut-undo", () => action(() => undoCut(false))), whole = button("zf-tool", "整面變回一塊", "cut-whole", () => action(wholeCut));
+  undo.disabled = held || !history.length; whole.disabled = held || faces[wall].filter(item => !item.opening).length < 2; whole.title = "畫的框都拿掉，門窗留著";
+  const {back} = pageHead(); back.classList.add("zf-tool-link");
+  const keys = legendRow(faces, roles, [undo, whole, back]); keys.classList.add("zf-keys");
+  for (const key of keys.querySelectorAll(".zf-key")) { key.inert = true; key.setAttribute("aria-disabled", "true"); }  // 篩選等切完再用
+  const nav = miniPlanNav(wall); nav.classList.add("zf-nav");
+  $("zone-keys").replaceWith(keys); $("zone-mini-plan").replaceWith(nav);
+  paintCutZones();
+  updateCutPanel(true); refreshCutFoot();
+  if (focused && !document.activeElement?.id) $(focused)?.focus({preventScroll: true});
+}
+// 立面圖每一區照 03 其他圖的四種樣子上色（同一份分類）：指定斜線、門窗雙框、最佳化材料淺灰、其餘細虛線。
+function paintCutZones() {
+  const picture = $("elevation-svg");
+  if (!picture) return;
+  picture.prepend(hatchDefs());
+  for (const item of view.faces[cutting.wall]) {
+    const zone = [...picture.querySelectorAll("[data-zone-id]")].find(node => node.dataset.zoneId === item.key), box = zone?.querySelector("rect");
+    (zone ?? $("elevation-frame")).dataset.shown = item.shown;
+    if (!box || !item.opening) continue;
+    const at = name => Number(box.getAttribute(name));
+    if (at("width") > 14 && at("height") > 14) box.after(svg("rect", {class: "zc-open-in", x: at("x") + 5, y: at("y") + 5, width: at("width") - 10, height: at("height") - 10}));
+  }
+}
+function refreshCutFoot() {
+  const bar = resultBar(false);
+  bar.inert = true; bar.setAttribute("aria-disabled", "true");
+  $("zone-result").replaceWith(bar);
+}
+function updateCutPanel(full = false) {
+  const {wall, box, ghost, busy, why, said, twin, history} = cutting, shown = ghost ?? box, corner = isCornerFace(wall), {left, right} = view.roles;
+  const pair = corner ? CORNER_TWIN[wall] : wall === left ? right : wall === right ? left : null;
+  cutting.panel.update({box: Boolean(box), hits: cutHits(), landed: cutLanded(), changed: history.length > 0, busy, why, said,
+    four: shown ? window.zoneCutFlow.numbers(cutEdges(shown)) : null, flat: ["floor", "ceiling"].includes(wall), open: cutNumbersOpen,
+    mirror: {words: `${pair ? zoneFaceName(pair) : "另一邊"}也照樣切`, on: symmetryIsOn(), why: twin.why, repair: Boolean(twin.repair)}, rows: full ? cutRows(wall) : null});
+}
+// 右欄底下：這一面現在每一區貼什麼、多大。
+function cutRows(wall) {
+  const missing = tallyMissing(), fresh = new Set(cutting.landed.map(piece => `${piece.wall}/${piece.id}`));
+  return view.faces[wall].map(item => {
+    const row = el("div", "zc-item"), unknown = missing && item.shown !== "search"; row.dataset.zones = item.id;
+    if (fresh.has(item.id)) row.dataset.fresh = "";
+    row.append(window.zoneFrame.swatch(unknown ? "unknown" : item.shown), el("b", null, item.label.numberText),
+      el("span", null, unknown ? missing.word : item.shown === "opening" ? item.special : item.shown === "fixed" ? `指定：${vprWords(pastedWords(item))}` : KIND_WORDS[item.shown]),
+      el("span", "zv-size", item.box ? `${(item.box[1] - item.box[0]).toFixed(2)} × ${(item.box[3] - item.box[2]).toFixed(2)}` : ""));
+    return row;
+  });
+}
 // switched：切區中換了方案才收（renderZoneOverview）：那一刀是上一份的，不把新開的這一份標成沒存（agy N3）。
 // 收的途中重畫立面圖會繞回 renderZoneOverview：先記「正在收」，那一次照舊不重畫，收完才照新的這一份畫。
 function restoreElevation(switched = false) {
   const {map, home, revision} = cutting;
   cutting.closing = true;
-  if (window.elevationDrawing()) renderElevation();  // 中途離開：撤掉指標監聽，放開不會送出
+  if (window.elevationDrawing()) renderElevation();  // 中途離開：撤掉指標監聽，放開不會留下框
+  window.holdElevationBox(null);
   const panel = $("elevation-panel");
   panel.classList.remove("zf-canvas");
   panel.replaceWith(map);
   home.replaceWith(panel);
-  $("dimension-controls").append($("elevation-symmetry"), $("elevation-clear-slot"));
+  $("dimension-controls").prepend($("elevation-symmetry"));
   $("elevation-wall-line").prepend($("elevation-size"));
   if (!switched && revision !== editRevision) markUnsaved();
   renderElevation();
   cutting = null;
 }
-
-// 送出中保留切區開關，解鎖時保留原本就鎖住的草稿與底列。
-window.lockZoneCut = () => {
-  const page = $("zone-page"), editor = cutting;
-  if (!editor) {
-    page.inert = true;
-    return () => { page.inert = false; };
+// 右上角那一顆：還有框就先切下來（切不成就留在這裡），再離開。
+async function finishCut() {
+  if (cutting.busy) return;
+  if (cutting.box || cutting.history.length) {  // 一塊都還沒切、也沒有框：這一顆是「取消切區」，打到一半的數字也不要了
+    if (!flushCutNumber() || (cutting.box && !await landCut())) return;
   }
-  const request = {};
-  editor.pending = request;
-  const locked = [];
-  for (let branch = editor.done; branch !== page; branch = branch.parentElement) {
-    for (const sibling of branch.parentElement.children) {
-      if (sibling === branch || sibling.inert) continue;
-      sibling.inert = true;
-      locked.push(sibling);
-    }
-  }
-  return canFinish => {
-    request.canFinish = canFinish;
-    for (const element of locked) element.inert = false;
-    editor.pending = false;
-    if (cutting !== editor) return;
-    if (canFinish && editor.finishRequested) finishCut(editor.finishRequested);
-    else editor.done.focus({preventScroll: true});
-    editor.finishRequested = false;
-  };
-};
-
-function requestCutNavigation(event, navigate, nextWall = null) {
-  if (event.detail && cutting.pendingAtPress?.canFinish === false) return;
-  finishCut({navigate, nextWall});
+  endCut();
 }
-
-function finishCut(destination = {}) {
-  const field = document.activeElement;
-  if (field?.matches("#elevation-selected input") && field.value !== field.defaultValue) {
-    cutting.done.focus({preventScroll: true});  // 失焦會送出數字；格子本身拒收時留下原因
-    if (!cutting.pending) return;
-  }
-  if (cutting.pending) { cutting.finishRequested = destination; return; }
-  const invalid = $("elevation-selected").querySelector('[aria-invalid="true"]');
-  if (invalid) { invalid.focus(); return; }
-  if (inputBusy) return;
-  const {navigate, nextWall} = destination;
-  if (nextWall) { switchCutWall(nextWall); return; }
-  const {returnId} = cutting, focus = document.activeElement?.id;
+// 離開切區。切過就選中新切的那幾塊（連另一邊），kind 有給就點上那一種貼法、接著選材料；navigate 是要換去的看法。
+// back（Esc）：一塊都沒切就回到進切區之前的看法與按的那一顆。
+function endCut({navigate = null, kind = null, focus = "zone-tab-cut", back = false} = {}) {
+  if (cutting.busy) return;
+  const {wall, said, returnId} = cutting, landed = cutLanded(), stay = back && !landed.length;
   restoreElevation();
-  if (navigate) navigate(); else renderZoneOverview();
-  $(navigate ? focus : returnId)?.focus({preventScroll: true});
+  if (navigate) navigate(); else if (stay) renderZoneOverview(); else openFace(wall);
+  if (!overviewOpen) return;
+  if (said) zoneNote(said, "notice");
+  if (!landed.length) { $(stay ? returnId : focus)?.focus({preventScroll: true}); return; }
+  chooseZones(landed.map(piece => piece.key), landed.filter(piece => piece.partner).map(piece => piece.key));
+  const radio = kind && $(`zone-panel-mode-${kind}`);
+  if (radio && !radio.checked) radio.click();
+  ($(`zone-panel-mode-${kind}`) ?? $("zone-panel"))?.focus({preventScroll: true});
 }
-
+// 立面圖送出一刀時叫（elevation.js 的 cutWall）：切區中由 cutStep 自己鎖；尺寸表那一頁沒有切區，照舊鎖這一頁。
+window.lockZoneCut = () => {
+  if (cutting) return () => {};
+  const page = $("zone-page");
+  page.inert = true;
+  return () => { page.inert = false; };
+};
 document.addEventListener("keydown", event => {
-  if (cutting && event.key === "Escape") {
-    event.preventDefault();
-    if (!event.repeat) finishCut();
-  }
+  if (!cutting || event.key !== "Escape") return;
+  event.preventDefault();
+  if (event.repeat || cutting.busy) return;
+  if (!cutting.box && !cutting.ghost && !window.elevationDrawing()) { endCut({back: true}); return; }
+  for (const input of Object.values(cutting.panel.inputs)) input.value = input.defaultValue;
+  setCutBox(null);
 });
 // 牆名那一行讓出右邊那組鈕（#1262）：「面向它站…」壓到鈕就換短句，還壓到就不寫。量畫出來的字（字型各台不同，估的不準）。
 // 這一面最佳化材料時寫哪一份清單：照畫面上那一份，這一面貼不了的拿掉（材料庫找不到的代號原樣留著）；一種都不剩就只放不貼。
@@ -3411,11 +3605,11 @@ function footFacts(cannotApply) {
       : {head: limitsRedWhy(), bad: false, red: true};
   }
   return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
-          cutting: Boolean(cutting), missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
+          cutting: !cutting ? false : cutting.box ? "box" : cutting.history.length ? "cut" : true, missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
 }
 function resultBar(cannotApply) {
   const facts = footFacts(cannotApply), state = window.zoneFrame.footState(facts), {pending} = facts;
-  const notes = noteLines(), lines = [];
+  const notes = cutting?.why ? el("div", "zv-notes") : noteLines(), lines = [];  // 切區擋下的原因只寫在右欄那一處
   // 小字：為什麼按不下去；沒有就寫這個狀況的一句說明（下面那幾行已經有話要講時讓給它們）。
   const why = !pending && !cutting ? facts.block?.why ?? (state.head.includes("檢查") || state.head.includes("確認") ? facts.why : "") : "";
   const said = [...notes.children].some(node => node.textContent.trim());
@@ -3424,7 +3618,7 @@ function resultBar(cannotApply) {
   if (facts.calcOff && !pending && !cutting) lines.push(el("p", null, "改的正在存成新的一份，存好就能算。"));
   lines.push(notes);
   if (!why && said && facts.pairs && state.note.startsWith(facts.pairs)) lines.push(el("p", null, facts.pairs));  // 有別句話時，幾對一起調照樣寫
-  const beside = el("span", "zv-gobox"), reason = surrogateLine();
+  const beside = el("span", "zv-gobox"), reason = cutting ? null : surrogateLine();
   if (state.to04) {
     const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
     link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
@@ -3529,7 +3723,7 @@ function surrogateLine() {
 function showSurrogate(card) {
   surrogateAsk.card = card;
   const box = $("zone-result")?.querySelector(".zv-gobox");
-  if (!box) return;
+  if (!box || cutting) return;  // 切區中頁底不寫這一行，切完重畫會補上
   box.querySelector("#zone-surrogate")?.remove();
   if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
 }
@@ -3609,13 +3803,9 @@ function openDimensions(wall) {
 
 function pageHead() {
   const head = el("div", "zv-head");
-  head.append(el("h1", null, "這間房貼什麼"));
+  head.append(el("h1", null, "材料"));
   // 尺寸表留在詳細頁；切區一律在 03 就地打開立面圖。
-  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", event => {
-    if (!cutting) return openDimensions(faceOpen);
-    const wall = cutting.wall;
-    requestCutNavigation(event, () => openDimensions(wall));
-  });
+  const back = button("zv-link zv-deeper", "尺寸表", "zone-page-close", steer(() => openDimensions(cutting?.wall ?? faceOpen)));
   back.title = "每一區的位置與尺寸";
   return {head, back};
 }
@@ -3632,6 +3822,7 @@ function renderZoneOverview() {
   document.documentElement.classList.toggle("zone-page-open", overviewOpen);
   // 切區中從頂列換了方案（打開別間、開新房間）：切區收掉，照新的這一份畫（agy N3：修前一直跳過重畫，外框、右欄、底列都留著上一份）。
   if (overviewOpen && cutting && !cutting.closing && seenGeneration !== zoneDesignGeneration) restoreElevation(true);
+  if (overviewOpen && cutting && !cutting.closing) refreshCut();
   if (!overviewOpen || cutting) return;  // 切完才換掉選取快照與右欄草稿
   const scrolled = window.scrollY;
   const mapScroll = page.querySelector(".zv-mapwrap")?.scrollTop ?? 0;
@@ -3814,9 +4005,8 @@ function viewSwitch(now, roles) {
 function cutButton(roles) {
   const wall = faceOpen ?? roles.front;
   const cut = button("zf-cut", "切區", "zone-tab-cut", event => {
-    if (!cutting) return cutFace(wall, "zone-tab-cut");
-    const now = cutting.wall;
-    requestCutNavigation(event, () => openFace(now));
+    if (!cutting) cutFace(wall, "zone-tab-cut");
+    else if (!(event.detail && cutting.pressBusy)) action(finishCut);
   });
   cut.setAttribute("aria-pressed", "false");
   cut.title = `在${zoneFaceName(wall)}畫框切區`;
@@ -3842,7 +4032,7 @@ function miniPlanNav(wall) {
   const marks = Object.keys(known).length ? [...Object.values(scheme.speakers ?? {}).filter(item => [item?.x, item?.y].every(Number.isFinite)).map(item => ({kind: "speaker", point: [item.x, item.y]})),
     ...(seat ? [{kind: "seat", point: seat}] : [])] : [];
   const nav = window.zoneMiniPlan.build({faces, marks, current: wall, whole: !wall && !cutting, ready: zoneFacesReady(), title, note, hover: hoverFace,
-    pick: (key, event) => steer(() => openFace(key), key)(event), all: steer(() => showWhole(false))});
+    pick: key => steer(() => openFace(key), key)(), all: steer(() => showWhole(false))});
   nav.id = "zone-mini-plan"; nav.onmousedown = holdCutPress;
   return nav;
 }
@@ -4016,7 +4206,7 @@ window.zoneCandidatesSettled = () => candidatePreview === null || candidatePrevi
 window.openZoneOverview = id => {
   // 還沒開任何方案（空畫面）：沒有房間可以貼，頂列點 03 也停在「從一份範本開始」，不露開機範本的房間。
   if (document.body.dataset.inputStart === "empty") return;
-  window.showInputStep?.("03");  // 「這間房貼什麼」屬於 03 貼什麼：關掉回來停在 03
+  window.showInputStep?.("03");  // 這一頁屬於 03 材料：關掉回來停在 03
   if (!overviewOpen) {
     overviewReturnY = window.scrollY;
     window.materialPreferences.load();
@@ -4031,7 +4221,7 @@ window.openZoneOverview = id => {
 // 方案與每一區的做法都存進檔案了（自動存檔，或「前往最佳化材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
 // 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
 // 右欄有沒套用的改動（換方案、離頁前要問；逐塊審主線第五步 H4）。
-window.zoneDraftPending = () => hasPendingDraft();
+window.zoneDraftPending = () => hasPendingDraft() || Boolean(cutting?.box);  // 切區收著、還沒切下來的框也算
 window.zonePageHasEdits = () => unsaved && (seenGeneration === zoneDesignGeneration || symmetryEditGeneration === zoneDesignGeneration);
 window.zonePageSaved = (mark) => {
   if (mark !== undefined && mark !== unsavedMark) return;
@@ -4048,8 +4238,7 @@ window.zonePageSay = (text, kind) => {
   const next = kind === "notice" ? text : "";
   if (next === pageSaid) return;
   pageSaid = next;
-  if (cutting) $("zone-page").querySelector(".zv-notes").replaceWith(noteLines());
-  else renderZoneOverview();
+  if (cutting) refreshCutFoot(); else renderZoneOverview();
 };
 // 「前往最佳化材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。

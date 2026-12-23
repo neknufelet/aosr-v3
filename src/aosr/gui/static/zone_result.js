@@ -84,8 +84,8 @@ function zoneImprovementNote(reference) {
   note.append(say, folded(reference.why_label, node("p", reference.why)));
   return note;
 }
-// 「這一間挑材料」只給存著的方案；讀不到清單就不給，不猜（#1134）。連到輸入頁、帶著方案名：
-// 那一頁打開這一份再開「這間房貼什麼」（app.js 的 openZonesFromLink，#1198）；第三階段搜尋從那一頁的「開始挑材料」進。
+// 「這一間的材料」只給存著的方案；讀不到清單就不給，不猜（#1134）。連到輸入頁、帶著方案名：
+// 那一頁打開這一份再開「03 材料」（app.js 的 openZonesFromLink，#1198）；第三階段搜尋從那一頁的「開始最佳化材料」進。
 async function showMaterialsLink() {
   try {
     const listing = await (await fetch("/api/schemes")).json();

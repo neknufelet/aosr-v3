@@ -8,6 +8,10 @@
 收好工作行程、回「已停止」），自己不先走，等子行程收完才照實寫離開碼。不對整組送：命令列收到兩次 SIGTERM
 會在收尾一半時再被打斷。子行程被訊號殺掉時離開碼記成負的訊號號碼（照 ``subprocess`` 的慣例）；
 若已轉送停止、子行程卻以 Python 未處理的 KeyboardInterrupt 離開，記成停止碼。
+
+``--then``（#2114「做完自動接著做」才有）：``… <離開碼檔> <輸出檔> --then <另一支…> -- <命令列…>``，命令列結束、離開碼寫好之後，
+在同一個服務裡再叫另一支，由它決定下一步開不開。收過訊號、或命令列回「已停止」就不叫。它的離開碼與輸出另寫
+``<n>.carry.exit.json``、``<n>.carry.log``，這一步自己的兩份不動。
 """
 from __future__ import annotations
 
@@ -125,11 +129,28 @@ def run_step(record: Path, log: Path, command: list[str], *, received: list[int]
     return 0
 
 
+def run_then(record: Path, log: Path, command: list[str], then: list[str]) -> int:
+    """先跑這一步，沒被停掉才叫另一支；兩支收到的訊號記在同一份，步與步之間收到的停止也算數。"""
+    received: list[int] = []
+    code = run_step(record, log, command, received=received)
+    ended = StepExit.model_validate_json(record.read_text(encoding="utf-8"))
+    if received or ended.exit_code == EXIT_STOPPED:
+        return code
+    index = record.name.removesuffix(".exit.json")
+    run_step(record.with_name(f"{index}.carry.exit.json"), log.with_name(f"{index}.carry.log"), then, received=received)
+    return code
+
+
 def main(argv: list[str]) -> int:
+    then: list[str] = []
+    if argv[2:3] == ["--then"] and "--" in argv:
+        cut = argv.index("--")
+        then, argv = argv[3:cut], [*argv[:2], *argv[cut:]]
     if len(argv) < 4 or argv[2] != "--":
-        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> -- <命令列…>\n")
+        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--then <另一支…>] -- <命令列…>\n")
         return 2
-    return run_step(Path(argv[0]), Path(argv[1]), argv[3:])
+    record, log, command = Path(argv[0]), Path(argv[1]), argv[3:]
+    return run_then(record, log, command, then) if then else run_step(record, log, command)
 
 
 if __name__ == "__main__":

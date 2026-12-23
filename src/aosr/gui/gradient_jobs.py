@@ -64,6 +64,7 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
+from aosr.gui.gradient_carry import GOING_TEXT, between_steps, carry_extras, hold_waiting, new_round, read_carry, stop_target, then_arguments
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
@@ -542,14 +543,15 @@ class GradientJobs:
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
+        groups, text, actions = groups or read_groups(self, self._jobs()), self._state_text(job, state), self._actions(job, state, folder)
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
                 "elapsed_s": round(max(0.0, time.time() - (job.steps[-1].launched_at if job.steps else job.created_at))),
-                "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
+                "state": state, "state_text": text, "actions": actions,
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
                 "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job),
-                **job_extras(self, job, folder, progress, state, groups or read_groups(self, self._jobs()))}
+                **job_extras(self, job, folder, progress, state, groups), **carry_extras(self, job, state, text, actions, groups)}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
@@ -629,7 +631,7 @@ class GradientJobs:
     def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str], card: int | None = None) -> GradientJob:
         index = len(job.steps)
         argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(job.job_id, index)),
-                str(self._log_path(job.job_id, index)), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
+                str(self._log_path(job.job_id, index)), *then_arguments(self, job.job_id, index), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
         step = JobStep(kind=kind, unit=step_unit(job.job_id, index, card), launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
@@ -651,7 +653,7 @@ class GradientJobs:
         return job
 
     def set_baseline(self, scheme_id: str, original: str) -> dict[str, object]:
-        """挑材料頁「原本的房間」那一格：只改設計設定的 ``original_scheme_id``，在存檔那一把鎖裡讀、改、寫——
+        """最佳化材料頁「原本的房間」那一格：只改設計設定的 ``original_scheme_id``，在存檔那一把鎖裡讀、改、寫——
         頁面手上那一份設計設定可能已經舊了（別的分頁剛存了深度、准用），整份送回去會把它蓋掉（審查 #1374）。"""
         for name in (scheme_id, original):
             if not NAME.fullmatch(name):
@@ -710,9 +712,9 @@ class GradientJobs:
                 # 開跑之前先講結果頁會把哪些區當成沒動（#1128）：要指原方案就在跑幾個小時之前指。
                 "baseline_warning": baseline_warning(scheme, design, rigid=request.mount == MOUNT_RIGID,
                                                      library=(*builtin_entries(), *entries), planned=plan.allowed),
-                # 原本的房間指了哪一份（挑材料頁左欄那一行；沒指是 None）。
+                # 原本的房間指了哪一份（最佳化材料頁左欄那一行；沒指是 None）。
                 "original_scheme_id": design.original_scheme_id if design is not None else None,
-                # 房間圖（跟「這間房貼什麼」同一套號碼，取代代號表；老闆 11-29）。
+                # 房間圖（跟「03 材料」同一套號碼，取代代號表；老闆 11-29）。
                 "zone_map": zone_map(scheme, design, plan, (*builtin_entries(), *entries),
                                      frozenset(entry.id for entry in builtin_entries()), labels,
                                      reader(design.original_scheme_id)
@@ -728,11 +730,11 @@ class GradientJobs:
                 "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
-              *, auto: bool = False, repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None,
+              *, auto: bool = False, repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None, carry_on: bool = False,
               before_launch: Callable[[], None] | None = None,
               after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
         """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
-        ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問。
+        ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問；``carry_on``：做完自動接著做（#2114）。
 
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
@@ -763,7 +765,7 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:  # 數卡、查忙、分卡、寫工作、開服務都在這兩把鎖裡（:mod:`aosr.gui.gradient_start`）
-                return {**open_searches(self, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock),
+                return {**open_searches(self, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock, carry_on=carry_on),
                         **({"material_warnings": warnings} if warnings else {})}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
@@ -831,24 +833,34 @@ class GradientJobs:
 
     def stop(self, job_id: str) -> dict[str, object]:
         """記號停得到（:meth:`_marker_holds`）就放停止記號（下一次求值之前停、回「已停止」）；其餘（開跑前核對、
-        接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。"""
-        with self.lock:
+        接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。
+        自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只在正要接的那一份記下要停，下一步不會開。"""
+        with self.launching() if read_carry(self._dir(job_id)) is not None else self.lock:
             job = self._job(job_id)
-            if not job.steps or self._step_state(job, len(job.steps) - 1)[0] != "running":
+            going = bool(job.steps) and self._step_state(job, len(job.steps) - 1)[0] == "running"
+            groups = read_groups(self, self._jobs())
+            target = job if going else stop_target(self, job, groups)
+            if target is None:
                 raise ActionRefused("這一跑沒有在算，不用停")
+            job = target
             step, folder = job.steps[-1], self.folder(job)
-            if folder is not None and self._marker_holds(step, folder):
+            if not going:
+                pass
+            elif folder is not None and self._marker_holds(step, folder):
                 (folder / STOP_FILE).touch()
             else:
                 self.launcher.stop(step.unit)
             job = job.model_copy(update={"steps": (*job.steps[:-1], step.model_copy(update={"stop_requested": True}))})
             self._save(job)
-            return self.view(job)
+            hold_waiting(self, job, groups)
+            return self.view(self._job(job_id))
 
     def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:
         self.get(job_id)  # 完成核對在開服務與工作鎖之外；鎖內只採用仍符合內容鍵的快取。
         with self.launching():
             job = self._job(job_id)
+            if between_steps(self, job):
+                raise ActionRefused(GOING_TEXT)
             folder = self.folder(job)
             state = self._state(job, folder, probe=False)
             if not self._actions(job, state, folder)[action] or folder is None:
@@ -859,7 +871,9 @@ class GradientJobs:
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
             refuse_busy(self, card)
             if action == "resume":
-                return self.view(self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card))
+                job = self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card)
+                new_round(self, job, read_groups(self, self._jobs()))
+                return self.view(job)
             # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
             (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
             return self.view(self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request.device)))

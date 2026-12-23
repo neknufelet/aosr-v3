@@ -25,7 +25,7 @@
   標「警告」、不擋（計畫段 2-2b 寫的是「超出可信範圍警告」，物理那邊也照算）。沒傳檢查函式就不判這一項；
   網頁的限制檢查、開跑預覽、開跑與建替身都傳材料頁那一支（正式入口開機釘中央處理器＋雙精度）。
 
-紅的會擋「開始挑材料」與開跑（``refusals``，``gradient_plan.plan_search`` 也照它擋）；警告與說明只顯示。
+紅的會擋「開始最佳化材料」與開跑（``refusals``，``gradient_plan.plan_search`` 也照它擋）；警告與說明只顯示。
 
 「鋼板直接貼在棉上」的構造不進程式最佳化（#1208，判斷與字句在 ``reference_only``）：准用清單裡有這種固定材料的區，
 :func:`reference_only_refusals` 照清單分組、一組一句列出開跑會拒收的那一句（開跑計畫丟的就是第一句）；限制檢查的介面有才多回一格
@@ -447,7 +447,7 @@ def _saved_depth_problems(material: ComparisonMaterial, cap: DepthCap, blocked: 
                   else "看不出這一區現在的材料有多深")
         first = f"原方案比不了（{blocked}），先把上面「原方案」清掉或重選，再" if blocked else "請"
         return [Problem(code="depth_unknown", level="red",
-                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。{first}回「這間房貼什麼」重選一筆材料")]
+                        text=f"{reason}，無法確認是否符合上限 {cap.words()}。{first}回「03 材料」重選一筆材料")]
     depth = f"這一區現在的構造總深 {metres_words(fit.material_m, cap.value_m)}"
     if fit.usable:
         return [Problem(code="depth_fits", level="note", text=f"{depth}，放得進深度上限 {cap.words()}")]
@@ -463,7 +463,7 @@ def _replaced_problems(material: ComparisonMaterial, cap: DepthCap) -> list[Prob
         if under.material_m is None:
             return [Problem(code="depth_unknown", level="red",
                             text=f"貼層背後那一塊是之前選上去取代牆面的，看不出它有多深，無法確認是否符合上限 {cap.words()}。"
-                                 "請回「這間房貼什麼」重選一筆材料")]
+                                 "請回「03 材料」重選一筆材料")]
         total = under.material_m + layers_total_m(material.layers)
         if total > cap.value_m + EDGE_MERGE_TOL:
             return [Problem(code="depth_over", level="red",
@@ -664,7 +664,7 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
                 include_candidate_rows: bool = False, range_mm: bool = False) -> dict[str, object]:
     """一份方案（草稿也可以）逐面逐區的限制檢查；回 ``zones``（牆 → 區 → 幾條）、``walls``（整面的）、``caps``（每區生效上限；
     搜尋區另有 ``targets``：每一組的生效上限與哪一條擋住）、``red``（擋下的條數）與 ``refusals``（擋下的每一條，給開跑與
-    「開始挑材料」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
+    「開始最佳化材料」照講）。``depth_targets`` 用來查裸構造的身分（即使沒有深度上限），也查固定區和搜尋區的深度、可調範圍。
     這次逐區檢查最多讀一次材料庫。"""
     scheme_id = str(document.get("scheme_id", ""))
     design, top = _design_of(design_value, scheme_id, document)
@@ -941,7 +941,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
         faces = show_limit_faces(scheme, result, snapshot, opening_records(design)) if result["status"] == "checked" else {}
         if include_face_labels and faces:
             result["face_labels"] = faces
-            result.update(draft_tally(scheme, design, result, snapshot, faces))  # 每一區算哪一類，跟挑材料頁同一份；讀不全給原因（#2088）
+            result.update(draft_tally(scheme, design, result, snapshot, faces))  # 每一區算哪一類，跟最佳化材料頁同一份；讀不全給原因（#2088）
         refused = _draft_reference_only(scheme, design, snapshot, faces)
         if refused:
             result["reference_only"] = refused

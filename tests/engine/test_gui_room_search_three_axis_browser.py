@@ -23,7 +23,7 @@ from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _roo
 from tests.engine.test_gui_search_results_late_browser import _until
 
 AXES = ("low", "mid", "seat")
-STARTUP = "搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重算對照；進 02 會照真實原牆算"
+STARTUP = "搜尋房型時六面與門窗先統一用 0.1 吸音空殼，決賽前 5 間自動換回真實原牆重新算來對照；進 02 會照真實原牆算"
 LIST, DETAIL = "#room-search-list", "#room-search-detail"
 PLAN, WALLS, CHART, EARLY, NEARBY = (f"#room-search-part-{name}" for name in ("plan", "walls", "chart", "early", "nearby"))
 SHORT = 8000  # 毫秒：等畫面出來的上限；沒有這個畫面的舊版要快點紅，不是每一題卡半分鐘
@@ -251,7 +251,7 @@ def test_real_wall_table_says_the_truth_for_each_kind_of_room(folder: Path, tmp_
             else:
                 word = "沒算成" if real else "沒算"
                 assert [row[2:] for row in rows] == [[word, ""]] * 3
-                expect(page.locator(WALLS)).to_contain_text("照樣留在決賽" if real else "沒有換回真實原牆重算")
+                expect(page.locator(WALLS)).to_contain_text("照樣留在決賽" if real else "沒有換回真實原牆重新算")
                 assert lines == ["shell"]
                 expect(page.locator(CHART)).to_contain_text("只畫 0.1 空殼")
         _assert_quiet(watched)

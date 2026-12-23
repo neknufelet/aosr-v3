@@ -118,7 +118,7 @@ def test_the_home_note_points_at_buttons_that_are_really_on_the_bar(tmp_path: Pa
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         expect(page.locator("#home-materials")).to_have_count(0)
         assert "設定每一區貼什麼" not in NO_SCHEME_MATERIALS_NOTE
-        assert "打開別間" in NO_SCHEME_MATERIALS_NOTE and "這間房貼什麼" in NO_SCHEME_MATERIALS_NOTE
+        assert "打開別間" in NO_SCHEME_MATERIALS_NOTE and "「03 材料」" in NO_SCHEME_MATERIALS_NOTE
         page.locator("#scheme-menu-button").click()
         # #2089 起那一顆的字是「切換別間」；伺服器那一句還寫舊名字（home_view.py 這一棒不能動），滑過去看得到舊名字，對得起來。
         expect(page.locator("#open-other")).to_contain_text("切換別間 ▸")
@@ -127,7 +127,7 @@ def test_the_home_note_points_at_buttons_that_are_really_on_the_bar(tmp_path: Pa
         page.keyboard.press("Escape")
         # 那一句講的「這間房貼什麼」是 03 的第一層：頂列「03 貼什麼」那一格（#1342 起頁內那一排連結拿掉）。
         nav = page.locator('.app-steps a[href="/?step=03"]')
-        expect(nav).to_contain_text("貼什麼")
+        expect(nav).to_contain_text("材料")
         expect(nav).to_be_visible()
         shots = Path(os.environ.get("AOSR_SHOTS") or tmp_path)
         page.locator(".app-top").screenshot(path=str(shots / "u3b-home-note.png"))

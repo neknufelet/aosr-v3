@@ -612,8 +612,8 @@ def test_problems_show_reasons_and_outdated_side_rerun(
             folded = page.locator("#reject-reason details.technical")
             assert folded.evaluate("el => el.open") is False
             assert all(reason in (folded.text_content() or "") for reason in response.json()["problems"])
-            assert "A（wall-1）存下的物理結果跟現在不同，要重算物理" in page.locator("#reject-reason").inner_text()
-            assert "B（wall-1）存下的物理結果跟現在不同，要重算物理" not in page.locator("#reject-reason").inner_text()
+            assert "A（wall-1）存下的物理結果跟現在不同，要再計算完整數據" in page.locator("#reject-reason").inner_text()
+            assert "B（wall-1）存下的物理結果跟現在不同，要再計算完整數據" not in page.locator("#reject-reason").inner_text()
             assert not page.locator("#rerun-holder button").all()
             assert page.locator("#reject-reason").is_visible()
             assert watched.page_errors == []
@@ -633,9 +633,9 @@ def test_problems_show_reasons_and_outdated_side_rerun(
         with _open(browser, f"{base}/compare/{same_a}/{stale_b}") as watched:
             page = watched.page
             page.locator("#rejection").wait_for(state="visible")
-            assert "B（wall-2）存下的物理結果跟現在不同，要重算物理" in page.locator("#reject-reason").inner_text()
-            assert page.get_by_role("button", name="用現在的程式重算 B 這一份").is_visible()
-            assert not page.get_by_role("button", name="用現在的程式重算 A 這一份").all()
+            assert "B（wall-2）存下的物理結果跟現在不同，要再計算完整數據" in page.locator("#reject-reason").inner_text()
+            assert page.get_by_role("button", name="用現在的程式計算 B 這一份的完整數據").is_visible()
+            assert not page.get_by_role("button", name="用現在的程式計算 A 這一份的完整數據").all()
 
 
 def test_successful_comparison_still_names_both_old_results(
@@ -650,8 +650,8 @@ def test_successful_comparison_still_names_both_old_results(
             page = watched.page
             page.locator("#content").wait_for(state="visible")
             text = page.locator("#fingerprints").inner_text()
-            assert "A（wall-1）存下的物理結果跟現在不同，要重算物理" in text
-            assert "B（wall-2）存下的物理結果跟現在不同，要重算物理" in text
+            assert "A（wall-1）存下的物理結果跟現在不同，要再計算完整數據" in text
+            assert "B（wall-2）存下的物理結果跟現在不同，要再計算完整數據" in text
             assert "兩份物理身分相同，彼此可以比較" in text
 
 
@@ -687,11 +687,11 @@ def _rejected_side_offers_rerun(tmp_path: Path, browser: Browser, base: str,
             status, body = replies.pop(0)
             route.fulfill(status=status, content_type="application/json", body=body)
         page.route("**/api/results/*/rerun", capture)
-        button = page.get_by_role("button", name="用現在的程式重算 B 這一份")
+        button = page.get_by_role("button", name="用現在的程式計算 B 這一份的完整數據")
         button.click()
-        page.locator("#rerun-state").filter(has_text="重算沒有開始").wait_for()
+        page.locator("#rerun-state").filter(has_text="計算沒有開始").wait_for()
         assert page.locator("#rerun-state").inner_text() == (
-            "重算沒有開始：這份結果檔找不到（可能已被移走），請回方案輸入頁的結果清單重新選")
+            "計算沒有開始：這份結果檔找不到（可能已被移走），請回方案輸入頁的結果清單重新選")
         assert button.is_enabled()
         button.click()
         page.locator("#rerun-state").filter(has_text="這份結果檔讀不了").wait_for()
@@ -699,7 +699,7 @@ def _rejected_side_offers_rerun(tmp_path: Path, browser: Browser, base: str,
         assert english in (page.locator("#rerun-detail details.technical").text_content() or "")
         assert button.is_enabled()
         button.click()
-        page.locator("#rerun-state").filter(has_text="已開始重算").wait_for()
+        page.locator("#rerun-state").filter(has_text="已開始計算完整數據").wait_for()
         assert not page.locator("#rerun-detail > *").all()
         rerun_url = f"{base}{response.json()['rerun_url']}"
         assert requested == [rerun_url, rerun_url, rerun_url]
@@ -729,9 +729,9 @@ def _old_format_side_shows_plain_sentence_and_rerun(tmp_path: Path, browser: Bro
         assert response.status == 409 and response.json()["reason_kind"] == "old_format"
         page.locator("#rejection").wait_for(state="visible")
         assert page.locator("#reject-reason").inner_text() == response.json()["reason_text"]
-        assert page.locator("#rejection-title").inner_text() == "要先重算才能比較"
+        assert page.locator("#rejection-title").inner_text() == "要先計算完整數據才能比較"
         assert "schema_version" not in page.locator("#rejection").inner_text()
-        assert page.get_by_role("button", name="用現在的程式重算 B 這一份").is_visible()
+        assert page.get_by_role("button", name="用現在的程式計算 B 這一份的完整數據").is_visible()
         assert watched.page_errors == []
         assert all("409" in error for error in watched.console_errors)
 
@@ -766,7 +766,7 @@ def _rejection_page_says_each_problem_in_plain_words(tmp_path: Path, browser: Br
             "A 和 B 的物理不同", "A 和 B 的方案代號相同", "A 和 B 的方案用途不同",
             "A 和 B 的聲道設定不同", "A 和 B 有一項固定設定對不上，不能直接比較"}
         shown = page.locator("#rejection").inner_text()
-        assert "B（wall-1）存下的物理結果跟現在不同，要重算物理" in shown
+        assert "B（wall-1）存下的物理結果跟現在不同，要再計算完整數據" in shown
         assert not re.search(r"[0-9a-f]{7,}|[a-z]+_[a-z]+|物理身分|第 1 份|purpose|候選代號", shown)
         folded = page.locator("#reject-reason details.technical")
         assert folded.evaluate("el => el.open") is False
@@ -799,7 +799,7 @@ def test_rerun_that_fails_the_check_prints_the_plain_problem_lines(
         path.write_text(json.dumps(document))
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
             page = watched.page
-            button = page.get_by_role("button", name="用現在的程式重算 B 這一份")
+            button = page.get_by_role("button", name="用現在的程式計算 B 這一份的完整數據")
             with page.expect_response(f"**/api/results/{B_ID}/rerun") as answer:
                 button.click()
             assert answer.value.status == 422

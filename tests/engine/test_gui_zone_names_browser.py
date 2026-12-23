@@ -178,10 +178,13 @@ def test_five_zones_show_distinct_names_without_codes(tmp_path: Path, browser: B
         else:
             in_step(page, "#zone-page-open").click()
             page.locator("#zone-cut-yL").click()
+            internal_code = re.compile(r"\b(?:z|auto)\d+\b")
+            expect(page.locator("#cut-list")).to_contain_text("A-1")  # 03 切區中右欄列這一面每一區
+            expect(page.locator("#cut-panel")).not_to_contain_text(internal_code)
+            page.locator("#zone-page-close").click()  # 選框、改既有框的數字在尺寸表那一頁（#2112）
             page.locator("#elevation .zone[data-zone-id=z1]").click()
             selection = page.locator("#elevation-selected-name")
             expect(selection).to_contain_text("選取：A-1")
-            internal_code = re.compile(r"\b(?:z|auto)\d+\b")
             expect(selection).not_to_contain_text(internal_code)
             expect(page.locator("#zoned-list-yL")).not_to_contain_text(internal_code)
             expect(page.locator("#elevation .zone[data-zone-id=z1] title")).not_to_contain_text(internal_code)

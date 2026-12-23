@@ -689,7 +689,7 @@ def test_a_zones_link_to_a_running_scheme_whose_progress_cannot_be_read_still_op
             _settled(page)
             _verdict_shown(page)
             expect(page.locator("#zone-page")).to_be_visible()
-            expect(page.locator("#zone-page h1")).to_have_text("這間房貼什麼")
+            expect(page.locator("#zone-page h1")).to_have_text("材料")
             page.locator("#zone-page-close").click()
             expect(page.locator("#messages")).to_contain_text("考卷編的：讀不到進度")
             assert errors == []

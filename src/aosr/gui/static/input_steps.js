@@ -1,11 +1,11 @@
-// 方案輸入頁分三步（#1342 定稿）：01 房間（房間、喇叭、座位）、03 貼什麼（第一層「這間房貼什麼」，第三層牆上切區、算一次）
+// 方案輸入頁分三步（#1342 定稿）：01 房間（房間、喇叭、座位）、03 材料（第一層「03 材料」，第三層牆上切區、算一次）
 // 與 04 結果（算過的結果與比較，#1264 IA01c 第三刀從 01 的抽屜搬來）。
 // 同一頁只露現在那一步；網址記 ?step=03／04（01 不寫），重新整理或從別頁點頂列回來還在那一步。
 // 頂列 01／03／04 在這一頁按下去不重新載入（沒存的改動不會丟），只換露出的那一段。
 (() => {
 const STEPS = ["01", "03", "04"];
 function stepFromUrl() {
-  // ?zones= 直接打開「這間房貼什麼」時由 zone_overview.js 打開那一頁的時候換到 03；那一份沒打開就留在 01。
+  // ?zones= 直接打開「03 材料」時由 zone_overview.js 打開那一頁的時候換到 03；那一份沒打開就留在 01。
   const step = new URLSearchParams(location.search).get("step");
   return STEPS.includes(step) ? step : "01";
 }
@@ -25,7 +25,7 @@ function placeDocBar(step) {
   if (bar && home && bar.parentElement !== home) home.prepend(bar);
 }
 // 換到那一步：網址照著改（01 不寫 step）；01 藏著的時候畫的平面圖量不到寬度，回到 01 照同一份再畫一次（app.js 的 drawShownPlan）。
-// 換到 03 以外那一步就拿掉 ?zones=（不然重新整理又打開「這間房貼什麼」），它指的那一份改記成 ?scheme=，重新整理還是那一份
+// 換到 03 以外那一步就拿掉 ?zones=（不然重新整理又打開「03 材料」），它指的那一份改記成 ?scheme=，重新整理還是那一份
 // （逐塊審主線第五步 Astra 5a L1：修前只有換回 01 才拿掉，到 04 再重新整理又回 03）。
 function showInputStep(step, {push = false} = {}) {
   if (!STEPS.includes(step)) return;
@@ -46,7 +46,7 @@ function showInputStep(step, {push = false} = {}) {
 }
 // 04 結果：換到那一步就打開「算過的結果與比較」（重讀現在那一份的列），換走就收起來（home.js）。
 function showResults(step) {
-  // 「這間房貼什麼」那一頁開著時整個 main 藏著，結果清單也住在 main 裡：到 04 先關那一頁（上一頁／下一頁、選單「救回刪掉的」，Fable 審查第 2 條）。
+  // 「03 材料」那一頁開著時整個 main 藏著，結果清單也住在 main 裡：到 04 先關那一頁（上一頁／下一頁、選單「救回刪掉的」，Fable 審查第 2 條）。
   if (step === "04") window.closeZoneOverview?.();
   const open = !document.getElementById("results-drawer")?.hidden;
   if (step === "04" && !open) window.openResults?.();
@@ -67,11 +67,11 @@ window.addEventListener("DOMContentLoaded", () => {
     if (url.pathname !== "/") return;
     event.preventDefault();
     event.stopPropagation();
-    // 頂列換步驟直接關掉「這間房貼什麼」，避免被「尺寸表」的切區欄位檢查擋住。
+    // 頂列換步驟直接關掉「03 材料」，避免被「尺寸表」的切區欄位檢查擋住。
     window.closeZoneOverview?.();
     const step = url.searchParams.get("step") || "01";
     showInputStep(step, {push: true});
-    // 03 的第一層是「這間房貼什麼」（#1342）；切區與尺寸是第三層，從那一頁進去。
+    // 03 的第一層是「03 材料」（#1342）；切區與尺寸是第三層，從那一頁進去。
     // 還沒判定有沒有方案（讀取中）、或一份都沒有：不開；讀好以後 app.js 照網址的 step=03 自己開。
     if (step === "03" && !document.body.dataset.inputStart) window.openZoneOverview?.();
     window.scrollTo({top: 0});

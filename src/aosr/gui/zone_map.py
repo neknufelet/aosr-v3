@@ -1,6 +1,6 @@
-"""挑材料頁那張房間圖要的資料（老闆 11-29「為什麼不是直接出房間模型點、auto1 auto2 誰知道是哪一面」）。
+"""最佳化材料頁那張房間圖要的資料（老闆 11-29「為什麼不是直接出房間模型點、auto1 auto2 誰知道是哪一面」）。
 
-圖跟「這間房貼什麼」同一套畫法、同一份分類與號碼（``tally``：每一區算哪一類、叫 A-1 還是 B-1，見 ``zone_tally``，#2088）；
+圖跟「03 材料」同一套畫法、同一份分類與號碼（``tally``：每一區算哪一類、叫 A-1 還是 B-1，見 ``zone_tally``，#2088）；
 切出來的斜牆也在圖上（``faces``）。位置名在瀏覽器照 ``zone_names.js`` 的 ``nameZones`` 算，這裡只把它要的原料排好——房間尺寸、
 牆名、切區容差與自動補格的前綴、喇叭與主位、每一區的框與材料庫那一筆，再加上這一跑每一區的做法、准用材料、背後換上去的
 那一筆、最深。
@@ -114,7 +114,7 @@ _ROW_MODE = {"search": "search", "fixed": "fixed", "keep": "keep", "opening": "k
 def _tally(scheme: Scheme, document: Mapping[str, object], design: DesignSettings | None, library: Sequence[LibraryEntry],
            builtin_ids: frozenset[str], original: ComparisonWalls | OriginalProblem | None,
            faces: Mapping[str, FaceLabel]) -> Tally:
-    """每一區算哪一類：跟「這間房貼什麼」那一頁同一支（``zone_tally``），聽同一把限制判決。"""
+    """每一區算哪一類：跟「03 材料」那一頁同一支（``zone_tally``），聽同一把限制判決。"""
     targets = library_depth_targets(load_material_gradient_settings(config_path("material_gradient.toml")),
                                     [entry for entry in library if entry.id not in builtin_ids],
                                     read_original=None if original is None else lambda _: original)

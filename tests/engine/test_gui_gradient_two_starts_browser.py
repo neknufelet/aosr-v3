@@ -121,7 +121,7 @@ def test_when_both_finish_the_lower_score_is_marked(browser: Browser, tmp_path: 
         expect(page.locator("#job-progress")).to_contain_text(f"目前合分（越小越好）：{values[0]:.4f}")
         _shot(page, "two-finished")
         cards.nth(0).locator("[data-action=endpoint]").click()
-        expect(page.locator("#pair-message")).to_contain_text("完整重算開始了")
+        expect(page.locator("#pair-message")).to_contain_text("開始計算完整數據了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{first['job_id']}-1"
         watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
