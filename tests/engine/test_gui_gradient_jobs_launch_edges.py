@@ -6,12 +6,15 @@
 - 非逾時的失敗不准去查離開碼與服務（直接算失敗）；
 - 接續與終點兩條路都走同一套判斷。
 
+注定接不起來的那一次（#2132）：不給接續、講一句人話；命令列照樣拒收的也不再給第二次；接得起來的照舊。
+
 同一次兩份的（#2097）另考：查不到服務時，明確被拒、逾時、有離開碼的各照已知的事實講；按下去開的就是畫面列的那幾份。
 
 開服務那一層一律換成假的（不碰本機的 systemd），搜尋命令列不真的跑；小工具借 test_gui_gradient_jobs 那一支的。
 """
 from __future__ import annotations
 
+import argparse
 import functools
 import json
 import re
@@ -25,10 +28,11 @@ from typing import Literal, cast
 import pytest
 
 from aosr.config.paths import config_path
-from aosr.gradient import folder_files
+from aosr.gradient import cli, folder_files
 from aosr.gradient.surrogate_files import EXIT_INSTALLED, EXIT_STOPPED
-from aosr.gui import gradient_exec, gradient_same
+from aosr.gui import gradient_completion, gradient_exec, gradient_resumable, gradient_same
 from aosr.gui.gradient_cards import ActionRefused, CardRefused
+from aosr.gui.gradient_completion import FolderCheck
 from aosr.gui.gradient_exec import StepExit
 from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, StepKind
 from aosr.gui.gradient_plan import GradientRequest
@@ -41,6 +45,7 @@ from aosr.materials import library
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._finish_page_case import OLD_PHYSICS, current_program, halted
 from tests.engine.test_gui_gradient_browser import _axis_scheme, _data as _bare_data
 from tests.engine.test_gui_gradient_gpu_recheck import Cards, _files, _jobs as _card_jobs
 from tests.engine.test_gui_gradient_jobs import NAME, _data, _finish, _folder, _jobs, _place_surrogate, _scheme
@@ -695,3 +700,199 @@ def test_a_card_that_disappeared_opens_nothing(page: Page, cards: int | tuple[in
     with pytest.raises(CardRefused, match="能用的卡剛變了"):
         jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=seen)
     assert launcher.launched == [] and _files(data_dir) == before
+
+
+# ---- 注定接不起來的那一次（#2132） ----
+
+LONG_CODE = re.compile(r"[0-9a-f]{12}|phys-v1|calc-v1|sha256", re.IGNORECASE)
+PROGRAM_CHANGED = "程式更新過，這一次接不下去，要另開一次"
+OLD_RECORD, OLD_REFUSED = "當時的舊版程式沒有記全，這一次接不下去，要另開一次", "這份是舊版算的"
+INPUT_CHANGED = "當時留下的房間或材料檔變了，這一次接不下去，要另開一次"
+SURROGATE_CHANGED = "先準備的資料重做過，這一次接不下去，要另開一次"
+# （換掉 project.json 的哪幾格、命令列拒收那一句、畫面講的那一句）
+DEAD: dict[str, tuple[Record, str, str]] = {
+    "物理身分": ({"physics_identity": OLD_PHYSICS}, "物理身分跟開始時不同", PROGRAM_CHANGED),
+    "評分程式": ({"program_fingerprint": "calc-v1:" + "0" * 64}, "評分程式跟開始時不同", PROGRAM_CHANGED),
+    "方案快照": ({"scheme_sha256": "0" * 64}, "scheme_sha256 變了", INPUT_CHANGED),
+    "舊版沒記評分程式": ({"program_fingerprint": None}, OLD_REFUSED, OLD_RECORD),
+    "舊版沒記換樣板設定": ({"template_settings_fingerprint": None}, OLD_REFUSED, OLD_RECORD),
+    "替身換過": ({"surrogate_manifest_sha256": "0" * 64}, "", SURROGATE_CHANGED),
+    "收據換過": ({"receipt_sha256": "0" * 64}, "", SURROGATE_CHANGED),
+    "材料快照": ({"materials_path": __file__, "materials_sha256": "0" * 64}, "", INPUT_CHANGED),
+}
+
+
+def _job_view(jobs: GradientJobs, job_id: str) -> Record:
+    return next(view for view in _views(jobs) if view["job_id"] == job_id)
+
+
+def _can_resume(view: Record) -> bool:
+    return cast(dict[str, bool], view["actions"])["resume"]
+
+
+@pytest.mark.parametrize("code", [cli.EXIT_STOPPED, 1])
+@pytest.mark.parametrize("why", DEAD)
+def test_a_run_that_cannot_go_on_says_so_and_never_launches(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+                                                            why: str, code: int) -> None:
+    """抓命令列一定拒收的還給「接著跑」、原因露出長代碼、狀態那一句還說可以接續，或硬送接續時真的開了服務。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    changes, refusal, words = DEAD[why]
+    job_id = halted(data_dir, launcher, code=code, changes=changes)
+    jobs = _jobs(data_dir, launcher)
+    view = _job_view(jobs, job_id)
+    assert not _can_resume(view)
+    said = str(view["cannot_resume"])
+    assert said == words and not LONG_CODE.search(said)
+    assert said in str(view["state_text"]) and "可以接續" not in str(view["state_text"])
+    assert jobs.get(job_id)["cannot_resume"] == said
+    launched = len(launcher.launched)
+    with pytest.raises(ActionRefused, match=said):
+        jobs.resume(job_id)
+    assert len(launcher.launched) == launched and len(cast(list[object], jobs.get(job_id)["steps"])) == 1
+    if refusal:  # 同一個資料夾交給命令列：它也拒收，不是網頁自己多擋
+        folder = Path(str(view["folder"]))
+        if refusal == OLD_REFUSED:  # 舊版缺欄命令列最後才看；前面要真的替身，考卷只有假的，放它過去才考得到這一條
+            monkeypatch.setattr("aosr.gradient.run.check_inputs", lambda _project: None)
+        try:
+            assert cli._resume(argparse.Namespace(folder=folder, gpu_index=None, compute_check=False)) == cli.EXIT_FAILED
+            assert refusal in capsys.readouterr().err
+        except ValueError as error:
+            assert refusal in str(error)
+
+
+@pytest.mark.parametrize("how", ["stopped", "failed", "vanished", "unchecked"])
+def test_a_run_whose_records_still_match_goes_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """抓把接得起來的停止、中斷、沒算成也擋掉；完成狀態一時核不出來的也照舊給。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    job_id = halted(data_dir, launcher, code=1 if how == "failed" else cli.EXIT_STOPPED)
+    if how == "vanished":
+        (data_dir / "gradient" / job_id / "steps" / "0.exit.json").unlink()
+    if how == "unchecked":
+        monkeypatch.setattr(gradient_completion, "_checked_folder", lambda _snapshot: FolderCheck(unavailable=True))
+        (data_dir / "gradient" / job_id / "root" / ("f" * 32) / folder_files.RESULT_FILE).write_text("{}", encoding="utf-8")
+    jobs = _jobs(data_dir, launcher)
+    view = _job_view(jobs, job_id)
+    assert view["state"] == {"vanished": "interrupted", "unchecked": "stopped"}.get(how, how)
+    assert _can_resume(view) and "cannot_resume" not in view
+    jobs.resume(job_id)
+    assert len(launcher.launched) == 2
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{", '{"physics_identity": 3}', '{"scheme_sha256": "x"}'])
+def test_a_record_that_cannot_be_read_is_not_called_dead(tmp_path: Path, text: str) -> None:
+    """抓紀錄讀不懂就猜它接不起來：不知道的照舊給接續，由命令列自己核。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    job_id = halted(data_dir, launcher)
+    (data_dir / "gradient" / job_id / "root" / ("f" * 32) / folder_files.PROJECT_FILE).write_text(text, encoding="utf-8")
+    assert _can_resume(_job_view(_jobs(data_dir, launcher), job_id))
+
+
+# 接續那一步被命令列拒收時留在紀錄裡的話（那時候檔案是錯的，現在都對了）。
+OLD_REFUSALS = {
+    "設定": "梯度搜尋接續失敗：ValueError：搜尋設定跟開始時不同（設定指紋變了），不接續",
+    "檔案那一刻不在": "梯度搜尋接續失敗：FileNotFoundError：[Errno 2] No such file or directory: 'scheme.json'",
+    "物理身分": f"物理身分跟開始時不同（現在 phys-v1:1，開始時 {OLD_PHYSICS}），替身是舊程式建的，不接續",
+}
+
+
+@pytest.mark.parametrize("line", OLD_REFUSALS)
+def test_a_past_refusal_does_not_lock_a_run_whose_files_are_right_now(tmp_path: Path, line: str) -> None:
+    """抓以前被拒過一次就永遠不給：檔案換回來了，清單照舊給「接著跑」，直接送也真的開得了。只看現在的檔案，不看紀錄裡的話。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    job_id = halted(data_dir, launcher)
+    jobs = _jobs(data_dir, launcher)
+    refused = jobs.resume(job_id)
+    (data_dir / "gradient" / job_id / "steps" / "1.log").write_text(f"第三階段搜材料 用處理器\n{OLD_REFUSALS[line]}\n", encoding="utf-8")
+    _finish(data_dir, launcher, refused, 1)
+    view = _job_view(jobs, job_id)
+    assert view["state"] == "failed" and _can_resume(view) and "cannot_resume" not in view
+    jobs.resume(job_id)
+    assert len(launcher.launched) == 3
+
+
+UNCHECKED = "完成狀態一時核不出來"
+
+
+@pytest.mark.parametrize("code", [cli.EXIT_STOPPED, 1])
+def test_a_dead_run_that_may_be_finished_waits_for_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    """抓結果檔已經在、算完了沒卻一時核不出來時，還給必敗的「接著跑」，或叫人另開一次（說不定早就算完了）。
+    核出沒算完才是另開一次；核出算完了照舊走下一步。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    job_id = halted(data_dir, launcher, code=code, changes={"physics_identity": OLD_PHYSICS})
+    result = data_dir / "gradient" / job_id / "root" / ("f" * 32) / folder_files.RESULT_FILE
+    answer = [FolderCheck(unavailable=True)]
+    monkeypatch.setattr(gradient_completion, "_checked_folder", lambda _snapshot: answer[0])
+    jobs = _jobs(data_dir, launcher)
+    result.write_text("{}", encoding="utf-8")
+    view = _job_view(jobs, job_id)
+    assert not _can_resume(view) and view["completion_unknown"] is True
+    said, state_text = str(view["cannot_resume"]), str(view["state_text"])
+    assert UNCHECKED in said and "程式更新過" in said and "另開一次" not in said and not LONG_CODE.search(said)
+    assert said in state_text and state_text.count(UNCHECKED) == 1 and "可以接續" not in state_text
+    with pytest.raises(ActionRefused, match=UNCHECKED):
+        jobs.resume(job_id)
+    assert len(launcher.launched) == 1
+    answer[0] = FolderCheck()
+    result.write_text("{ }", encoding="utf-8")
+    view = _job_view(jobs, job_id)
+    assert not _can_resume(view) and view["cannot_resume"] == PROGRAM_CHANGED and "completion_unknown" not in view
+    answer[0] = FolderCheck(completed=True)
+    result.write_text("{  }", encoding="utf-8")
+    view = _job_view(jobs, job_id)
+    assert view["state"] == "searched" and "cannot_resume" not in view and cast(dict[str, bool], view["actions"])["endpoint"]
+
+
+@pytest.mark.parametrize("error", [SyntaxError("'(' was never closed"), KeyError("source_directivity")], ids=["half-written", "missing-entry"])
+def test_a_program_that_cannot_be_weighed_keeps_the_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+                                                         error: Exception) -> None:
+    """抓程式檔正寫到一半（語法不通）、能力表缺格時整張清單讀不到；或每一筆各量一次、各記一則；或修好了還記著壞的。
+    量不出來就不猜：照舊給接續。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    alive = [halted(data_dir, launcher) for _ in range(2)]
+    dead = halted(data_dir, launcher, changes={"physics_identity": OLD_PHYSICS})
+    broken, tries, clock = [True], [0], [0.0]
+
+    def physics(**_inputs: object) -> str:
+        tries[0] += 1
+        if broken[0]:
+            raise error
+        return current_program()[0]
+
+    monkeypatch.setattr(gradient_resumable, "physics_identity", physics)
+    monkeypatch.setattr(gradient_resumable, "_program_files", lambda: (("a.py", 1, 1),))
+    monkeypatch.setattr(gradient_resumable, "_clock", lambda: clock[0])
+    monkeypatch.setattr(gradient_resumable, "_SEEN", {})
+    jobs = _jobs(data_dir, launcher)
+    with caplog.at_level("WARNING", logger=gradient_resumable.__name__):
+        assert {str(view["job_id"]) for view in _views(jobs) if _can_resume(view)} == {*alive, dead}
+        assert _can_resume(jobs.get(dead))
+        assert tries == [1] and len(caplog.records) == 1
+    broken[0] = False
+    clock[0] += 5.0
+    assert {str(view["job_id"]) for view in _views(jobs) if _can_resume(view)} == set(alive)
+    assert tries == [2]
+
+
+def test_polling_does_not_weigh_the_program_again_every_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """抓清單每次輪詢、每一筆都重算身分（各約 80 毫秒）：程式檔沒變就只算一次；程式檔變了要重算、當場改口。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    job_ids = [halted(data_dir, launcher) for _ in range(3)]
+    weighed: list[str] = []
+    answer, files, clock = [current_program()[0]], [("a.py", 1, 1)], [0.0]
+
+    def physics(**_inputs: object) -> str:
+        weighed.append(answer[0])
+        return answer[0]
+
+    monkeypatch.setattr(gradient_resumable, "physics_identity", physics)
+    monkeypatch.setattr(gradient_resumable, "_program_files", lambda: tuple(files))
+    monkeypatch.setattr(gradient_resumable, "_clock", lambda: clock[0])
+    monkeypatch.setattr(gradient_resumable, "_SEEN", {})
+    jobs = _jobs(data_dir, launcher)
+    for _ in range(4):
+        assert all(_can_resume(_job_view(jobs, job_id)) for job_id in job_ids)
+        clock[0] += 5.0
+    assert len(weighed) == 1
+    answer[0], files[0] = OLD_PHYSICS, ("a.py", 2, 1)
+    assert not any(_can_resume(_job_view(jobs, job_id)) for job_id in job_ids)
+    assert len(weighed) == 2

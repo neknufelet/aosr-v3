@@ -165,11 +165,11 @@ function groupRows(jobs) {
 // ---- 紀錄分組（#2110） ----
 // 五組照這個順序，空的不列；細節還在讀、讀不到的不猜，另外排在最後。
 const RECORD_GROUPS = [["wait", "等你收尾"], ["running", "正在跑"], ["stop", "停在半路"], ["done", "已進 04"], ["bad", "沒算成"], ["reading", "讀取中"], ["unread", "這一刻讀不到"]];
-// 一份的狀態怎麼寫：照三步收尾那張表（finish_steps.js 的 judge）；停在半路、還能接的講一聲。
+// 一份的狀態怎麼寫：照三步收尾那張表（finish_steps.js 的 judge）；停在半路的講還能不能接。
 function recordWords(seen) {
   if (seen.kind === "done") return "在 04 結果";
   if (seen.running && seen.note === "正在停。") return `${seen.head}，正在停`;
-  if (seen.kind === "stop") return ["resume", "endpoint"].includes(seen.button?.act) ? `${seen.head}，能接著跑` : seen.head;
+  if (seen.kind === "stop") return ["resume", "endpoint"].includes(seen.button?.act) ? `${seen.head}，能接著跑` : seen.button?.act === "again" ? `${seen.head}，接不下去了` : seen.head;
   return seen.head;
 }
 // 一共花了多久：每一步跑的加起來；正在跑的那一步照伺服器給的已經多久。

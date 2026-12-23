@@ -4,12 +4,13 @@
    - 記著伺服器最近一次回的清單與細節（清單由 app_shell.js 每 5 秒問一次，這裡不另外輪詢清單）；
    - 送出：完整重算、接著跑、放進 04、停止。同一跑同時只送一個，回覆就地更新；送出以前問的舊清單晚到就丟掉；
    - 畫：頁底一條、三步小格、選單第一層「這一間」。樣子也住這裡，沒連 home.css 的頁照樣有。
-   能不能接著跑、接哪一步一律照後端回的 actions，這裡不自己推；讀不到就寫讀不到，不猜。 */
+   能不能接著跑、接哪一步一律照後端回的 actions，注定接不起來的原因照 cannot_resume 那一句（#2132），這裡不自己推；讀不到就寫讀不到，不猜。
+   接不起來、可是說不定早就算完了的（completion_unknown）不叫人另開一次，也沒有下一步可以按。 */
 (() => {
 const NAMES = ["1 最佳化材料", "2 計算完整數據", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
 const RECALC = "下一步：計算完整數據", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。", ON_ITS_OWN = "關掉網頁也會自己做完。";
-const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
+const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。", ANEW = "另開一次最佳化材料";
 const steps = (...states) => states.map((state, index) => ({name: NAMES[index], state, word: WORDS[state]}));
 const button = (act, text, disabled = false, href = "") => ({act, text, disabled, href});
 
@@ -73,6 +74,9 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   const id = {job: job.job_id}, actions = job.actions || {};
   // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
   const next = act => button(act, "接著跑", busy);
+  // 注定接不起來的那一次：主按鈕是另開一次。只是回到開始前那一頁，別的在跑時也按得到。
+  const dead = job.cannot_resume, cannot = (kind, head) => shape(kind, head, dead, steps("stop", "todo", "todo"), button("again", ANEW), {...id, bad: kind === "bad"});
+  if (dead && job.completion_unknown) return {...unread(dead), head: "還不確定算完了沒", button: null, ...id};
   const held = job.carry?.state === "held" ? `沒有自動接下去：${plain(job.carry.text)}。` : "";
   const note = text => `${held}${busy ? WAIT_TURN : held ? "" : text}`;
   const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
@@ -90,12 +94,12 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
       return shape("running", "正在計算完整數據", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
         button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
     case "stopped": case "interrupted":
-      return shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
+      return dead ? cannot("stop", "最佳化到一半停了") : shape("stop", "最佳化到一半停了", note("前面做的都還在。"), steps("stop", "todo", "todo"),
         actions.resume ? next("resume") : button("zones", "回去核對分區"), id);
     case "endpoint_stopped": case "endpoint_interrupted":
       return shape("stop", "完整數據算到一半停了", note("前面做的都還在。"), steps("done", "stop", "todo"),
         actions.endpoint ? next("endpoint") : button("zones", "回去核對分區"), id);
-    case "failed": case "surrogate_refused": return broke(steps("stop", "todo", "todo"), "resume");
+    case "failed": case "surrogate_refused": return dead ? cannot("bad", "沒算成") : broke(steps("stop", "todo", "todo"), "resume");
     case "endpoint_failed": case "endpoint_blocked": return broke(steps("done", "stop", "todo"), "endpoint");
     case "done": break;
     default: return {...unread(), ...id};
@@ -144,11 +148,21 @@ function listed(data, asked = 0) {
   else if ((misses += 1) >= 2 || listingState !== "ok") listingState = "failed";
   changed();
 }
+// 同一次開的兩份：這一份接不起來、另一份還有下一步可按（或還在跑）就看那一份，不叫人整次重開。
+// 另一份說不定已經算完了（completion_unknown）也先看它。
+function partnerOf(job, all) {
+  const same = item => item.job_id !== job.job_id && (item.group || item.job_id) === (job.group || job.job_id);
+  const open = item => Object.values(item.actions || {}).some(Boolean) || Boolean(item.completion_unknown && !job.completion_unknown);
+  return job?.cannot_resume ? all.find(item => same(item) && open(item)) || null : null;
+}
+// 送接續被擋、伺服器回了接不起來的原因：清單是舊的，照那個回覆把這一份換成現在的樣子。
+const refusedWith = (job, {cannot_resume, completion_unknown}) => ({...job, cannot_resume, completion_unknown, actions: {...job.actions, resume: false}});
 function factsOf(scheme) {
   const newest = rows => rows.filter(item => item?.scheme_id === scheme).sort((a, b) => b.created_at - a.created_at)[0] || null;
   const last = newest(listing?.jobs || []);
   // 自動接著做的那一次開了兩份時，跟後端說的那一份（正在做的、或接下去的）；沒開自動的照舊看最近一份。
-  const job = last?.carry?.follow ? listing.jobs.find(item => item.job_id === last.carry.follow) || last : last;
+  const lead = last?.carry?.follow ? listing.jobs.find(item => item.job_id === last.carry.follow) || last : last;
+  const job = partnerOf(lead, listing?.jobs || []) || lead;
   // 先準備資料：這一間自己的那一段；準備好已經接著開跑的（started）看那一跑就好。
   const builds = (listing?.running_builds || []).map(item => ({...item, state: "preparing"}));
   const prepare = newest([listing?.prepare?.state === "started" ? null : listing?.prepare, ...builds]);
@@ -167,7 +181,7 @@ function view(scheme, known = {}) {
   if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
   const {facts, seen} = judged(scheme, known);
   if (seen.job && facts.job?.state === "done") askDetail(seen.job, false, facts.job.carry?.state === "adopted");
-  const busyHere = sending.get(seen.job), problem = problems.get(seen.job);
+  const busyHere = sending.get(seen.job), problem = facts.job?.cannot_resume ? "" : problems.get(seen.job);  // 接不起來的不說「再按一次」
   return {...seen, of: scheme, created: facts.job?.created_at ?? facts.prepare?.created_at ?? null, sending: Boolean(busyHere),
     note: busyHere ? "送出中…" : problem ? `${problem}　可以再按一次。` : seen.note, trouble: Boolean(problem && !busyHere)};
 }
@@ -179,7 +193,7 @@ async function read(path, body) {
   } catch { throw new Error("連不上本機的網頁伺服器，請確認它還開著"); }
   let data;
   try { data = await response.json(); } catch { throw new Error(`伺服器沒有做成（狀態碼 ${response.status}）`); }
-  if (!response.ok) throw new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`);
+  if (!response.ok) throw Object.assign(new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`), {reply: data});
   return data;
 }
 // placed：清單說已經放進 04 了，手上的細節還沒跟上就不用等滿那段時間。
@@ -230,7 +244,9 @@ async function send(id, act) {
     } else replaceJob(await read(`/api/gradient/jobs/${encodeURIComponent(id)}/${act}`, {}));
     return true;
   } catch (error) {
-    problems.set(id, error.message);
+    const job = jobs().find(item => item.job_id === id);
+    if (job && error.reply?.cannot_resume) replaceJob(refusedWith(job, error.reply));
+    else problems.set(id, error.message);
     return false;
   } finally {
     acted = ticket(); sending.delete(id);
@@ -285,6 +301,7 @@ function press(seen, more = {}) {
   if (["endpoint", "resume", "adopt"].includes(act)) return send(seen.job, act);
   if (act === "reread") return refresh();
   if (act === "zones") return goStep("03", seen.scheme || seen.of);
+  if (act === "again") return (window.aosrGo || (href => location.assign(href)))(`/gradient?scheme=${encodeURIComponent(seen.of || "")}&again=1`);
   if (act === "start") return (window.aosrGo || (href => location.assign(href)))(gradientPage(seen));
 }
 // 頁底一條。內容沒變就不重畫（每 5 秒一次輪詢不動到正在按、正在看的那一顆）；重畫時游標留在原本那一顆。
@@ -355,8 +372,8 @@ function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}
   if (seen.steps && seen.kind !== "none") home.append(drawSteps(seen.steps));
   if (held) home.querySelector(".room-direct")?.focus({preventScroll: true});
 }
-// 房間名旁的小方點：正在跑、等你按、停在半路。沒算成、後端又不給接續的不亮（沒有下一步可以按）。
-const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && seen.button?.act !== "zones"));
+// 房間名旁的小方點：正在跑、等你按、停在半路。後端不給接續的不亮（那一次沒有下一步可以按）。
+const needsYou = seen => Boolean(seen.running || (seen.pending && !["unread", "reading"].includes(seen.kind) && !["zones", "again"].includes(seen.button?.act)));
 // 「等你收尾」「沒算成」這種一句短的（切換別間那一列）：{text, bad}。bad 是紅字。
 // running：這一間有一般計算在跑；finished：這一間有沒有算好的結果，null 是結果清單還沒讀到。
 // 只有清單、細節、結果都讀到了、真的什麼都沒有，才寫「還沒算過」。
@@ -427,7 +444,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, press, partnerOf, refusedWith, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);

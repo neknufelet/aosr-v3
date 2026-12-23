@@ -32,10 +32,10 @@ const fs = require("node:fs"), vm = require("node:vm");
 globalThis.window = globalThis;
 globalThis.finishSource = fs.readFileSync(process.argv[1], "utf8");
 vm.runInThisContext(finishSource);
-require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+require("node:readline").createInterface({input: process.stdin}).on("line", async line => {
   const [code, facts] = JSON.parse(line);
   let answer;
-  try { answer = {value: vm.runInThisContext(`(${code})`)(facts) ?? null}; } catch (error) { answer = {error: String(error)}; }
+  try { answer = {value: (await vm.runInThisContext(`(${code})`)(facts)) ?? null}; } catch (error) { answer = {error: String(error)}; }
   process.stdout.write(JSON.stringify(answer) + "\n");
 });
 """
@@ -69,6 +69,22 @@ def _job(state: str, **more: object) -> Record:
                        "endpoint": state in ("searched", "endpoint_stopped", "endpoint_interrupted", "endpoint_failed")}
     return {"job_id": JOB, "scheme_id": "demo", "created_at": 10.0, "elapsed_s": 11520, "state": state,
             "state_text": STATE_TEXTS[state], "actions": actions, "progress": None, "steps": []} | more
+
+
+CANNOT, ANEW = "程式更新過，這一次接不下去，要另開一次", "另開一次最佳化材料"
+
+
+def _dead(state: str, **more: object) -> Record:
+    """伺服器說接不起來的那一次（#2132）。"""
+    return _job(state, actions={"stop": False, "resume": False, "endpoint": False}, cannot_resume=CANNOT) | more
+
+
+UNSURE = "完成狀態一時核不出來，說不定已經算完了；程式更新過，先不給接著跑"
+
+
+def _unsure(state: str, **more: object) -> Record:
+    """接不起來、可是結果檔已經在，伺服器一時核不出算完了沒。"""
+    return _dead(state, cannot_resume=UNSURE, completion_unknown=True) | more
 
 
 def _adopted(status: str, error: str | None = None) -> Record:
@@ -118,6 +134,9 @@ TABLE: list[Case] = [
     ("failed 給接續", {"job": _job("failed")}, "沒算成", [STOP, TODO, TODO], ("resume", "接著跑", False), True),
     ("failed 不給接續", {"job": _job("failed", actions={"stop": False, "resume": False, "endpoint": False})},
      "沒算成", [STOP, TODO, TODO], ("zones", "回去核對分區", False), True),
+    ("stopped 接不起來", {"job": _dead("stopped")}, "最佳化到一半停了", [STOP, TODO, TODO], ("again", ANEW, False), False),
+    ("interrupted 接不起來", {"job": _dead("interrupted")}, "最佳化到一半停了", [STOP, TODO, TODO], ("again", ANEW, False), False),
+    ("failed 接不起來", {"job": _dead("failed")}, "沒算成", [STOP, TODO, TODO], ("again", ANEW, False), True),
     ("endpoint_failed", {"job": _job("endpoint_failed")}, "沒算成", [DONE, STOP, TODO], ("endpoint", "接著跑", False), True),
     ("surrogate_refused", {"job": _job("surrogate_refused")}, "沒算成", [STOP, TODO, TODO],
      ("zones", "回去核對分區", False), True),
@@ -183,6 +202,60 @@ def test_another_job_running_blocks_the_next_step_but_not_putting_it_in(page: Lo
         assert _button(view)[2] is True and "等正在跑的那一次做完，才能接這一次。" in str(view["note"])
     put = _judge(page, job=_job("done"), detail={"adopted": None}, detailState="ok", busy=True)
     assert _button(put) == ("adopt", PUT, False)
+
+
+def test_a_run_that_cannot_go_on_says_why_and_opens_a_new_one(page: Logic) -> None:
+    """接不起來的那一次（#2132）：說明就是伺服器那一句，出錯紀錄的長代碼不上來；別的在跑時也按得到（只是回到開始前）。
+    選單那一句照舊，房名旁不亮著叫人收尾；04、別頁按了去最佳化材料頁開新的一次，不送接續。"""
+    log = [{"error": None, "log_tail": ["物理身分跟開始時不同（現在 phys-v1:41，開始時 phys-v1:87），不接續"]}]
+    for state in ("stopped", "interrupted", "failed"):
+        for busy in (False, True):
+            view = _judge(page, job=_dead(state, steps=log), busy=busy)
+            assert view["note"] == CANNOT and _button(view) == ("again", ANEW, False)
+        assert page.evaluate("seen => window.finishSteps.needsYou(seen)", view) is False
+    went = page.evaluate("""data => { const gone = [], sent = [], kept = globalThis.fetch;
+        window.aosrGo = href => gone.push(href); globalThis.fetch = path => { sent.push(path); return Promise.reject(new Error("不准送")); };
+        const steps = window.finishSteps; steps.listed(data, steps.ticket());
+        steps.press(steps.view("demo")); globalThis.fetch = kept; delete window.aosrGo; return [gone, sent]; }""",
+                         {"jobs": [_dead("failed")], "prepare": None, "busy": None})
+    assert went == [["/gradient?scheme=demo&again=1"], []]
+
+
+def test_of_two_together_the_one_that_can_go_on_is_followed(page: Logic) -> None:
+    """同一次開的兩份，最近那一份接不起來、另一份還接得起來：這一間的下一步是接那一份，不叫人整次重開。"""
+    ask = "data => { const steps = window.finishSteps; steps.listed(data, steps.ticket()); const {job, button} = steps.view('demo'); return [job, button.act]; }"
+    other: Record = {"job_id": "e" * 32, "created_at": 9.0, "group": "g"}
+    dead = _dead("stopped", group="g")
+    for jobs, wanted in (([dead, _job("stopped") | other], ["e" * 32, "resume"]), ([dead, _dead("failed") | other], [JOB, "again"]),
+                         ([dead, _job("stopped") | other | {"group": "別次"}], [JOB, "again"])):
+        assert page.evaluate(ask, {"jobs": jobs, "prepare": None, "busy": None}) == wanted
+
+
+def test_a_run_that_may_be_finished_is_not_pushed_to_start_over(page: Logic) -> None:
+    """接不起來、算完了沒又一時核不出來：不寫沒算成、不給橘色的另開一次（說不定早就算完了），也不亮著叫人收尾。
+    同一次的另一份接不起來時也先跟這一份，不叫人整次重開。"""
+    for state in ("stopped", "interrupted", "failed"):
+        view = _judge(page, job=_unsure(state))
+        assert (view["head"], view["note"], view["button"], view["bad"], view["steps"]) == ("還不確定算完了沒", UNSURE, None, False, None)
+        assert page.evaluate("seen => window.finishSteps.needsYou(seen)", view) is False
+    ask = "data => { const steps = window.finishSteps; steps.listed(data, steps.ticket()); const {job, button} = steps.view('demo'); return [job, button]; }"
+    other = _unsure("failed", job_id="e" * 32, created_at=9.0, group="g")
+    assert page.evaluate(ask, {"jobs": [_dead("stopped", group="g"), other], "prepare": None, "busy": None}) == ["e" * 32, None]
+
+
+def test_a_press_refused_because_the_list_was_old_turns_into_a_new_start(page: Logic) -> None:
+    """清單還是程式更新前問的，按「接著跑」被擋（#2132）：頁底當場換成另開一次、講原因，不接「可以再按一次」；別種被擋的照舊可以再按。"""
+    press = """async ([data, reply]) => { const steps = window.finishSteps, kept = globalThis.fetch;
+        steps.listed(data, steps.ticket());
+        globalThis.fetch = async () => ({ok: false, status: 409, json: async () => reply});
+        await steps.press(steps.view('demo')); globalThis.fetch = kept;
+        const {note, button, trouble} = steps.view('demo'); return [note, button.act, trouble]; }"""
+    data: Record = {"jobs": [_job("failed", job_id="c" * 32)], "prepare": None, "busy": None}
+    assert page.evaluate(press, [data, {"error": "一時開不了"}]) == ["一時開不了　可以再按一次。", "resume", True]
+    look = "data => { const steps = window.finishSteps; steps.listed(data, steps.ticket()); const {note, button} = steps.view('demo'); return [note, button.act]; }"
+    later: Record = {"jobs": [_dead("failed", job_id="c" * 32)], "prepare": None, "busy": None}
+    assert page.evaluate(look, later) == [CANNOT, "again"]  # 上一次沒送成的話不留在接不起來的那一句後面
+    assert page.evaluate(press, [data, {"error": CANNOT, "cannot_resume": CANNOT}]) == [CANNOT, "again", False]
 
 
 def test_the_newer_of_prepare_and_job_wins(page: Logic) -> None:

@@ -22,6 +22,7 @@ from aosr.gui.gradient_plan import GradientRequest
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.gui.surrogate_slots import surrogate_path
 from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._finish_page_case import OLD_PHYSICS, write_project
 from tests.engine._gradient_page_steps import open_another, open_options, open_records, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_gradient_browser import REFUSED, _axis_scheme, _clean, _data, _shot, _tick
@@ -90,6 +91,57 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         cards.nth(1).locator("[data-action=resume]").click()  # 停掉的那份在原來那張卡接續，另一份照跑
         expect(page.locator("#pair-message")).to_contain_text("接著跑了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{second['job_id']}-1-gpu1"
+        _clean(page, watched.console_errors + watched.page_errors)
+
+
+def test_each_card_of_a_pair_offers_only_what_it_can_do(browser: Browser, tmp_path: Path) -> None:
+    """一份接不起來、另一份接得起來（#2132）：接不起來的那張卡沒有「接著跑」、講為什麼；另一張照舊接得了。頁底先接還接得起來的那一份；
+    點開接不起來的那一份才是另開一次，另開之前先問，因為另一份還在。
+    清單是更新前問的、按了才被擋：頁底換成另開一次，不說可以再按一次；檔案換回來又接得了。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    _known(data_dir)
+    _auto(_jobs(data_dir, launcher))
+    alive, dead = _by_card(data_dir, launcher)
+    for view, changes in ((alive, {}), (dead, {"physics_identity": OLD_PHYSICS})):
+        write_project(data_dir, view, **changes)
+        _finish(data_dir, launcher, view, EXIT_STOPPED)
+    with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        cards, go = page.locator("#pair-cards .pair-card"), page.locator("#plan-foot .finish-go")
+        expect(cards.nth(1)).to_contain_text("程式更新過，這一次接不下去，要另開一次")
+        expect(cards.nth(1).locator("[data-action=resume]")).to_have_count(0)
+        expect(cards.nth(0).locator("[data-action=resume]")).to_be_enabled()
+        expect(go).to_have_text("接著跑")
+        page.clock.pause_at(page.evaluate("Date.now()") + 1000)  # 停住每 5 秒的更新：按下去時清單還是更新前的
+        page.wait_for_function("!polling")
+        said = page.evaluate("""id => { const jobs = knownJobs, facts = jobFacts.get(id);
+            knownJobs = jobs.map(job => job.job_id === id ? window.finishSteps.refusedWith(job, {cannot_resume: "核不出來", completion_unknown: true}) : job);
+            jobFacts.set(id, {...facts, edited: true});
+            const {note} = jobSeen(id);
+            knownJobs = jobs; if (facts) jobFacts.set(id, facts); else jobFacts.delete(id);
+            return note; }""", dead["job_id"])
+        assert said == "核不出來"  # 03 後來改過也不准蓋掉接不起來的原因
+        write_project(data_dir, alive, physics_identity=OLD_PHYSICS)
+        go.click()
+        expect(go).to_have_text("另開一次最佳化材料")
+        expect(page.locator("#plan-foot .finish-say")).to_contain_text("程式更新過，這一次接不下去，要另開一次")
+        expect(page.locator("#plan-foot .finish-say")).not_to_contain_text("可以再按一次")
+        write_project(data_dir, alive)
+        page.clock.resume()
+        page.clock.run_for(6000)
+        expect(go).to_have_text("接著跑")
+        assert len(launcher.launched) == 2
+        cards.nth(1).locator("[data-action=open]").click()
+        expect(go).to_have_text("另開一次最佳化材料")
+        _shot(page, "pair-one-cannot-go-on")
+        go.click()
+        expect(page.locator("#again-kept")).to_contain_text("另一份還能接著做")
+        page.locator("#again-no").click()
+        expect(go).to_be_focused()
+        cards.nth(0).locator("[data-action=resume]").click()
+        expect(page.locator("#pair-message")).to_contain_text("接著跑了")
+        assert [unit for unit, *_ in launcher.launched[2:]] == [f"aosr-gradient-{alive['job_id']}-1-gpu0"]
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]
         _clean(page, watched.console_errors + watched.page_errors)
 
 
