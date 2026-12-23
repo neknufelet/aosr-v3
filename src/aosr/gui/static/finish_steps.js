@@ -78,7 +78,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
       return shape("running", "正在最佳化材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
         button("none", RECALC, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "stopping"});
     case "searched":
-      return shape("wait", "最佳化好了，還差 2 步", note(job.carry?.state === "passed" ? "自動接著做的是另一份，這一份要按才會接。" : "下一步把最佳化好的材料再算準一遍。"),
+      return shape("wait", job.carry?.state === "passed" ? "最佳化好了，先留著" : "最佳化好了，還差 2 步", note(job.carry?.state === "passed" ? "自動接著做的是另一份，這一份要按才會接。" : "下一步把最佳化好的材料再算準一遍。"),
         steps("done", "wait", "todo"), button("endpoint", RECALC, busy || !actions.endpoint), {...id, passed: job.carry?.state === "passed"});
     case "endpoint_running": case "endpoint_stopping":
       return shape("running", "正在完整重算", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),

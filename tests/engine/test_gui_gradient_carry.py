@@ -586,7 +586,7 @@ CARRIED: list[Case] = [
      "正在放進 04 結果", [DONE, DONE, RUN], ("none", "看結果", True), False),
     ("放好了、細節還沒讀到", _on("done", "adopted"), "讀取中…", None, ("none", "", False), False),
     ("放好了", _on("done", "adopted") | {"detail": _detail("done"), "detailState": "ok"}, "都做完了", [DONE] * 3, ("result", "看結果", False), False),
-    ("接的是另一份", _on("searched", "passed"), "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
+    ("接的是另一份", _on("searched", "passed"), "最佳化好了，先留著", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     ("重算沒接下去", _on("searched", "held", "考卷說的"), "最佳化好了，還差 2 步", [DONE, WAIT, TODO], ("endpoint", RECALC, False), False),
     ("沒放進 04", _on("done", "held", "考卷說的") | {"detail": {"adopted": None}, "detailState": "ok"},
      "重算好，還差 1 步", [DONE, DONE, WAIT], ("adopt", PUT, False), False),
@@ -617,7 +617,7 @@ def test_04_and_the_room_menu_follow_the_one_that_goes_on(page: Logic) -> None:
 
 def test_a_pair_going_on_by_itself_is_not_listed_as_waiting_for_you() -> None:
     """紀錄分組：接下去的那一份在跑、放好了、沒算成，整次就照它分；沒接的另一份不把它拉進「等你收尾」。"""
-    passed = (_one(8, "wait", "最佳化好了，還差 2 步", 1)[0], {"kind": "wait", "head": "最佳化好了，還差 2 步", "passed": True})
+    passed = (_one(8, "wait", "最佳化好了，先留著", 1)[0], {"kind": "wait", "head": "最佳化好了，先留著", "passed": True})
     groups = [_found(_one(8, kind, "考卷", 0), passed) for kind in ("running", "done", "bad", "wait")]
     done = subprocess.run(["node", "-e", _ARRANGE, str(STATIC / "gradient_pair.js")], input=json.dumps([[one] for one in groups]),
                           capture_output=True, text=True, encoding="utf-8", env=forward_cpu_pins(child_process_env()), check=False)
