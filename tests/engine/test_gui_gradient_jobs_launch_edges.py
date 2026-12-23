@@ -795,9 +795,9 @@ PASSING_LINES = {
 }
 
 
-def _resumed_and_failed(data_dir: Path, launcher: FakeLauncher, line: str) -> str:
+def _resumed_and_failed(data_dir: Path, launcher: FakeLauncher, line: str, changes: Record | None = None) -> str:
     """停下、按了接續、那一步以離開碼 1 結束，輸出最後是 ``line``。"""
-    job_id = halted(data_dir, launcher)
+    job_id = halted(data_dir, launcher, changes=changes)
     view = _jobs(data_dir, launcher).resume(job_id)
     log = data_dir / "gradient" / job_id / "steps" / "1.log"
     log.write_text(f"第三階段搜材料 用處理器\n{line}\n", encoding="utf-8")
@@ -816,6 +816,17 @@ def test_a_refused_resume_is_not_offered_again(tmp_path: Path, line: str) -> Non
         assert str(view["cannot_resume"]).endswith("接不下去，要另開一次")
         with pytest.raises(ActionRefused, match="接不下去"):
             jobs.resume(job_id)
+
+
+def test_a_material_refusal_counts_when_the_settings_live_outside_the_package(tmp_path: Path) -> None:
+    """抓套件外的設定檔改到跟材料撞名：現況看不出來，材料類的拒收又不算數，就一直給同一顆。套件內的那一份看得出來，照現況判。"""
+    line = "梯度搜尋接續失敗：MaterialsRefused：材料「自編棉」（own）的代號跟搜尋設定的材料家族同名，請到材料庫改代號"
+    for index, (settings, offered) in enumerate(((tmp_path / "own.toml", False), (config_path("material_gradient.toml"), True))):
+        folder = tmp_path / str(index)
+        folder.mkdir()
+        data_dir, launcher = _data(folder), FakeLauncher()
+        job_id = _resumed_and_failed(data_dir, launcher, line, {"settings_path": str(settings)})
+        assert _can_resume(_job_view(_jobs(data_dir, launcher), job_id)) is offered
 
 
 @pytest.mark.parametrize("line", PASSING_LINES)

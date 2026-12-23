@@ -51,7 +51,8 @@ REFUSED_TEXT: Final = f"上次按「接著跑」時核對沒過，{_TAIL}"
 CAN_RESUME_TAIL: Final = "，可以接續"
 
 # 命令列與工作行程印的「…失敗：<例外名>：<原因>」。只收「輸入核不過」這一類；記憶體不足、顯卡用不了、資料夾有人拿著不在裡面。
-# ``MaterialsRefused`` 也不在：接續用的材料全從那份快照與套件裡的預設重建，開跑時核過了，會變的只有這兩樣，下面照現況看得出來。
+# ``MaterialsRefused`` 也不在：接續用的材料全從那份快照與套件裡的預設重建，開跑時核過了，會變的只有這兩樣，下面照現況看得出來；
+# 例外是設定檔放在套件外的那種（服務另給了 ``--settings``），改了看不出來，照算（:func:`_refused_before`）。
 _FAILED_LINE: Final = re.compile(r"^梯度搜尋(?:接續)?失敗：([A-Za-z_][\w.]*)：(.*)$", re.MULTILINE)
 REFUSALS: Final = frozenset((
     "ValueError", "ValidationError", "JSONDecodeError", "FileNotFoundError", "ReducedModelNotValidated", "SurrogateNotTrainedOn",
@@ -171,7 +172,7 @@ def _program_reason(project: dict[str, object]) -> str | None:
     return OLD_TEXT if fingerprint is None or project.get("template_settings_fingerprint") is None else None
 
 
-def _refused_before(jobs: GradientJobs, job: GradientJob, folder: Path) -> bool:
+def _refused_before(jobs: GradientJobs, job: GradientJob, folder: Path, project: dict[str, object]) -> bool:
     """最後一步是接續、而且命令列核對沒過就停了，原因又是這裡看不出來的：帳本從那一步起沒動過（核過了才會寫），輸出是核對類的錯。"""
     step = job.steps[-1]
     record = jobs._exit(job.job_id, len(job.steps) - 1)
@@ -185,7 +186,10 @@ def _refused_before(jobs: GradientJobs, job: GradientJob, folder: Path) -> bool:
             continue
         except OSError:
             return False
-    return any(kind.rpartition(".")[2] in REFUSALS and not text.startswith(_CARD_WORDS) and not any(words in text for words in SEEN_LIVE)
+    settings = project.get("settings_path")
+    outside = isinstance(settings, str) and Path(settings).resolve() != config_path("material_gradient.toml").resolve()
+    kinds = REFUSALS | {"MaterialsRefused"} if outside else REFUSALS
+    return any(kind.rpartition(".")[2] in kinds and not text.startswith(_CARD_WORDS) and not any(words in text for words in SEEN_LIVE)
                for kind, text in _FAILED_LINE.findall(jobs._last_log(job)))
 
 
@@ -204,7 +208,7 @@ def dead_end(jobs: GradientJobs, job: GradientJob, state: str, folder: Path | No
         return INPUT_TEXT
     if _surrogate_changed(project):
         return SURROGATE_TEXT
-    return REFUSED_TEXT if _refused_before(jobs, job, folder) else None
+    return REFUSED_TEXT if _refused_before(jobs, job, folder, project) else None
 
 
 def dead_text(text: str, reason: str) -> str:
