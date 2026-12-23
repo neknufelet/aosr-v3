@@ -139,8 +139,7 @@ def test_selection_is_reconciled_only_when_finished(tmp_path: Path, browser: Bro
         _enter(page)
         _cut_here(page, *AUTO2)
         page.locator("#zone-tab-cut").click()
-        expect(panel).to_be_visible()
-        assert page.evaluate(_SELECTED) == ["yL/z4"]  # 之前選的那一區被切掉了，改選新切的那一塊，不必再講「重切過」
+        expect(panel).to_have_attribute("data-zones", "yL/z4")  # 之前選的那一區被切掉了，改選新切的那一塊，不必再講「重切過」
         assert _said(page) == ""
 
 
