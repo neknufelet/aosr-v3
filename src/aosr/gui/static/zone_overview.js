@@ -3721,7 +3721,7 @@ function surrogateLine() {
 function showSurrogate(card) {
   surrogateAsk.card = card;
   const box = $("zone-result")?.querySelector(".zv-gobox");
-  if (!box) return;
+  if (!box || cutting) return;  // 切區中頁底不寫這一行，切完重畫會補上
   box.querySelector("#zone-surrogate")?.remove();
   if (card) box.prepend(window.surrogateReason.line(card, "zone-surrogate"));
 }
