@@ -26,6 +26,7 @@ from aosr.reporting.physics_identity import physics_import_closure
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.reflections import WINDOW_KEY
 from tests.engine import _scoring_source_model_control as control
+from tests.engine._zone_tally_room import Case, eight_faces, four_corners
 
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
@@ -232,6 +233,24 @@ def test_cut_corner_and_slanted_paths_match_hand_computed_images(front_wall: str
     assert got.summary.total.first_order_on_corner > 0
     reference = early_reflection_advisory(_scheme(plan=_plan("x0", left=SIDE_LEFT, right=SIDE_RIGHT, cuts=CUTS)))
     assert len(got.paths) == len(reference.paths)
+
+
+@pytest.mark.parametrize(("case", "zone_ids"), [(eight_faces, ["auto1"]), (four_corners, ["z1", "auto1"])], ids=["one-whole-zone", "two-zones"])
+def test_zoned_corners_give_the_same_paths_as_the_same_room_unzoned(case: Callable[[], Case], zone_ids: list[str]) -> None:
+    """斜牆有分區（#2117）：分區只管貼什麼材料、不動幾何，所以整份提醒跟同一間房「斜牆不分區」一個位元都不差。"""
+    zoned = Scheme.model_validate(case().document)
+    document = zoned.model_dump(mode="json")
+    plan = document["scene"]["plan"]
+    cells = plan.pop("corner_zones")
+    assert {corner: [cell["id"] for cell in found] for corner, found in cells.items()} == dict.fromkeys(("front_left", "front_right"), zone_ids)
+    # 側牆分了區，斜牆就一定要自帶材質：不分區的那一間整面照第一區的材料（提醒單不看材料）。
+    plan["corner_materials"] = (plan.get("corner_materials") or {}) | {corner: {"material": found[0]["material"]} for corner, found in cells.items()}
+    got, plain = early_reflection_advisory(zoned), early_reflection_advisory(Scheme.model_validate(document))
+    # 兩面分了區的斜牆，一次反射都真的打得到；打不到的座位在修之前也算得出來，考不到東西。
+    assert {hit.wall for hit in got.corners.extra_first_order} >= {"front_left", "front_right"}
+    assert [(path.speaker_role, _walls_of(path), path.delay_ms) for path in got.paths] == [
+        (path.speaker_role, _walls_of(path), path.delay_ms) for path in plain.paths]
+    assert got == plain
 
 
 def test_only_paths_inside_the_window_are_listed() -> None:
