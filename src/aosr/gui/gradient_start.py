@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
+from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_progress import final_score, search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
@@ -400,15 +401,17 @@ def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, b
 
 
 def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: Asked,
-                  after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
+                  after_job_lock: Callable[[], None] | None = None, carry_on: bool = False) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
-    它不讓開就什麼都不留。"""
+    它不讓開就什麼都不留。``carry_on``：做完自動接著做（#2114），記在每一份自己的資料夾。"""
     same = opening.same(jobs)
     chosen = _choose(jobs, opening, auto, asked, same)
     ids = [uuid.uuid4().hex for _run in chosen.runs]
     batch = ids[0] if len(ids) > 1 else None if chosen.partner is None else chosen.partner.group
     try:
         written = [_write_inputs(jobs, opening, run, job_id, batch, same) for run, job_id in zip(chosen.runs, ids, strict=True)]
+        for job_id in ids if carry_on else ():
+            write_carry(jobs._dir(job_id))
         if after_job_lock is not None:
             after_job_lock()  # 查忙、寫快照的空檔裡關站或被判中斷就不開（#1742 HIGH-1 尾巴）
     except BaseException:

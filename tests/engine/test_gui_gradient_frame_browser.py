@@ -40,6 +40,7 @@ from tests.engine.test_gui_zone_frame_browser import _BOOTED, _BOXES, _ORANGE, _
 
 Record = dict[str, object]
 NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED = "opt-new", "opt-wait", "opt-stopped", "opt-failed", "opt-next", "opt-in04", "opt-edited"
+CARRY = "opt-carry"  # 做完自動接著做（#2114）那一題自己的一間
 RED = "rgb(232, 143, 134)"
 OF_03 = {"head": "#zone-head", "keys": "#zone-keys", "nav": "#zone-mini-plan", "foot": "#zone-result", "go": "#zone-page-search"}
 HERE = {"head": "#plan-head", "keys": "#plan-keys", "nav": "#plan-nav", "foot": "#plan-foot", "go": "#plan-foot .finish-go"}
@@ -143,7 +144,7 @@ def _put_records(site: Site) -> None:
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator[Site]:
     site = Site(tmp_path_factory.mktemp("opt"))
-    for name in (NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED):
+    for name in (NEW, WAIT, STOPPED, FAILED, NEXT04, IN04, EDITED, CARRY):
         _put_room(site, name)
     with pytest.MonkeyPatch.context() as patch:
         # 開跑前核對計算資料那一步跟這裡要考的無關、又要算好幾秒；資料是假的，直接當成準備好了。
@@ -369,6 +370,55 @@ def test_records_start_with_this_room_and_group_by_what_is_left_to_do(site: Site
     assert page.locator("#zone-page").get_by_text("刪掉").count() == 0
     page.locator("#plan-view-flat").click()
     expect(page.locator("#plan-table svg").first).to_be_visible()
+    _quiet(site)
+
+
+def _start_on_card_1(site: Site, page: Page) -> tuple[Record, Record]:
+    """只開卡 1 那一份：回（送出去的內容、那一次）。"""
+    page.locator("#gpu-index").select_option("0")
+    expect(page.locator("#one-run-line")).to_contain_text("卡 1")
+    with page.expect_response(lambda reply: f"/schemes/{CARRY}/start" in reply.url) as answered:
+        page.locator("#start").click()
+    return cast(Record, answered.value.request.post_data_json), cast(Record, answered.value.json())
+
+
+def test_going_on_by_itself_is_on_by_default_and_the_page_says_doing(site: Site) -> None:
+    """進階設定裡那一格預設勾著、送得出去；兩步之間三步寫「正在做」、右下角還是只有那一顆、紀錄在「正在跑」；取消勾選就不送。"""
+    page = _go(site, CARRY)
+    switch, head, small = page.locator("#carry-on"), page.locator("#plan-foot .finish-say b"), page.locator("#plan-foot small")
+    page.locator("#run-options > summary").click()
+    assert switch.is_visible() and switch.is_checked()
+    assert switch.evaluate("node => node.closest('label').textContent.trim()") == "做完自動接著完整重算、放進 04 結果"
+    sent, view = _start_on_card_1(site, page)
+    unit, argv = site.launcher.launched[-1][:2]
+    assert sent["carry_on"] is True and "--then" in argv
+    expect(head).to_have_text("正在最佳化材料")
+    expect(small).to_contain_text("關掉網頁也會自己做完")
+
+    site.scored(view, 3.0)
+    site.launcher.active.add(unit)  # 這一步做完、服務還在：正在開下一步
+    page = _go(site, CARRY)
+    expect(head).to_have_text("正在完整重算")
+    assert page.locator("#plan-foot .finish-steps > div > span").all_inner_texts() == ["好了", "正在做", "還沒"]
+    expect(page.locator("#plan-foot .finish-go")).to_have_text("下一步：放進 04 結果")
+    expect(page.locator("#plan-foot .finish-go")).to_be_disabled()
+    expect(page.locator("#plan-foot .finish-stop")).to_be_visible()
+    assert page.evaluate(_NEAR) == []
+    page.locator("#plan-runs").click()
+    assert [title for title, _ in cast(list[list[object]], page.evaluate(_GROUPS))] == ["正在跑"]
+
+    site.launcher.active.discard(unit)  # 機器在兩步中間重開
+    page = _go(site, CARRY)
+    expect(head).to_have_text("最佳化好了，還差 2 步")
+    expect(small).to_contain_text("沒有自動接下去：接續的服務中斷了")
+    expect(page.locator("#plan-foot .finish-go")).to_be_enabled()
+    page.locator("#again").click()
+    page.locator("#again-yes").click()
+    page.locator("#run-options > summary").click()
+    switch.uncheck()
+    sent, view = _start_on_card_1(site, page)
+    assert "carry_on" not in sent and "--then" not in site.launcher.launched[-1][1]
+    site.scored(view, 3.0)
     _quiet(site)
 
 

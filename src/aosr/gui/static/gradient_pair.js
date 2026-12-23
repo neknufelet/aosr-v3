@@ -47,13 +47,8 @@ function scoreText(job) {
   return value !== null ? value.toFixed(4) : job.score && job.score.unreadable ? "讀不到結果" : "還沒有";
 }
 
-// 兩份都跑完、都讀得到最終分數才標；一樣就兩份都講一樣。
-function betterOf(members) {
-  if (members.length < 2 || !members.every((job) => SEARCHED.has(job.state) && job.score && job.score.final)) return null;
-  const best = Math.min(...members.map(lastValue));
-  const winners = members.filter((job) => lastValue(job) === best);
-  return winners.length === 1 ? winners[0].job_id : "same";
-}
+// 哪一份較好由伺服器判（gradient_carry.py 的 better_of，自動接著做也用它）：兩份都跑完、都讀得到最終分數才有；一樣是 same。
+function betterOf(members) { return members.length < 2 ? null : members[0].better ?? null; }
 
 function ranFor(job) {
   const step = job.steps[job.steps.length - 1];
@@ -184,16 +179,17 @@ function spentWords(job) {
   if (!known) return "";
   return total < 60 ? "不到 1 分" : window.durationWords(Math.round(total));
 }
-// found：[{members: 同一次的一份或兩份, seen: 每一份的判定}]。兩份不在同一組時照還要人管的那一份排：等你按 > 正在跑 > 停在半路 > 已進 04 > 沒算成。
+// found：[{members: 同一次的一份或兩份, seen: 每一份的判定}]。兩份不在同一組時照還要人管的那一份排：等你按 > 正在跑 > 停在半路 > 已進 04 > 沒算成；
+// 自動接著做的是另一份時（passed），這一份不算在等人，照接下去的那一份排。
 function arrangeRecords(found) {
   const order = RECORD_GROUPS.map(([key]) => key), rows = found.map((group) => {
     const kept = group.members.map((job, index) => ({job, one: group.seen[index]})).sort((a, b) => (cardOf(a.job) ?? -1) - (cardOf(b.job) ?? -1));
     const members = kept.map(({job}) => job), seen = kept.map(({one}) => one);
-    const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : at; });
+    const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : one.passed && members.length > 1 ? order.length : at; });
     const lead = ranks.indexOf(Math.min(...ranks)), missing = members.length === 1 ? members[0].not_opened : null, alone = members.length === 1 && !missing;
     const words = members.map((job, index) => ({text: `${alone ? "" : `${cardText(cardOf(job))}：`}${recordWords(seen[index])}`, bad: seen[index].kind === "bad"}));
     if (missing) words.push({text: `${cardText(missing.card)}：${missingText(missing)}`, bad: true});
-    return {members, lead, key: order[ranks[lead]], words, at: members[0].created_at, time: dayWords(members[0].created_at), spent: spentWords(members[lead])};
+    return {members, lead, key: order[ranks[lead]] || "wait", words, at: members[0].created_at, time: dayWords(members[0].created_at), spent: spentWords(members[lead])};
   }).sort((a, b) => b.at - a.at);
   return RECORD_GROUPS.map(([key, title]) => ({key, title, rows: rows.filter((row) => row.key === key)})).filter((group) => group.rows.length);
 }

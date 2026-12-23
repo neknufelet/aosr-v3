@@ -95,6 +95,7 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #run-options .option-grid{grid-template-columns:1fr}
 [data-page="gradient"] #run-options .option-grid label{flex-direction:row;justify-content:space-between;align-items:center;color:var(--ink);font-size:13px}
 [data-page="gradient"] #run-options .option-grid :is(input,select){width:170px}
+[data-page="gradient"] #run-options .option-grid input[type=checkbox]{flex:none;width:18px;height:18px;margin:0}
 [data-page="gradient"] #plan-side pre{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 [data-page="gradient"] #plan-side summary{cursor:pointer;color:var(--soft);font-size:13px}
 /* 這一次的細節 */

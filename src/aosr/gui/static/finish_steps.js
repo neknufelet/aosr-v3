@@ -8,7 +8,7 @@
 (() => {
 const NAMES = ["1 最佳化材料", "2 完整重算", "3 放進 04 結果"];
 const WORDS = {todo: "還沒", run: "正在做", done: "好了", wait: "等你按", stop: "停在半路"};
-const RECALC = "下一步：完整重算", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。";
+const RECALC = "下一步：完整重算", PUT = "下一步：放進 04 結果", KEEP_GOING = "關掉網頁也會繼續。", ON_ITS_OWN = "關掉網頁也會自己做完。";
 const WAIT_TURN = "等正在跑的那一次做完，才能接這一次。";
 const steps = (...states) => states.map((state, index) => ({name: NAMES[index], state, word: WORDS[state]}));
 const button = (act, text, disabled = false, href = "") => ({act, text, disabled, href});
@@ -37,7 +37,17 @@ const unread = (note = "這一刻讀不到，不代表沒有在算。") =>
 const reading = () => shape("reading", "讀取中…", "", null, null);
 function spent(job) {
   const words = window.durationWords?.(job.elapsed_s);
-  return `${words ? `已經 ${words}，` : ""}${KEEP_GOING}`;
+  return `${words ? `已經 ${words}，` : ""}${job.carry ? ON_ITS_OWN : KEEP_GOING}`;
+}
+// 做完自動接著做（#2114）：開著的那一次才有 job.carry（後端給的，這裡不自己推）。正在接下一步、等另一張卡都算正在做；
+// 接下去的是另一份（passed）、沒接下去（held）才輪到人按。還沒做完的、已經放進 04 的照舊判，回 null。
+function carried(job, id, put) {
+  const now = job.carry?.state, going = (head, list, text, note = ON_ITS_OWN) =>
+    shape("running", head, note, list, button("none", text, true), {...id, running: true, stop: Boolean(job.actions?.stop)});
+  if (job.state === "searched" && now === "going") return going("正在完整重算", steps("done", "run", "todo"), PUT);
+  if (job.state === "searched" && now === "waiting") return going("最佳化好了，等另一張卡做完", steps("done", "todo", "todo"), RECALC);
+  if (job.state === "done" && !put && ["going", "adopted"].includes(now)) return going("正在放進 04 結果", steps("done", "done", "run"), "看結果");
+  return null;
 }
 // facts：listing（wait 還沒讀到／ok／failed）、job（這一間最近一次最佳化材料）、prepare（這一間正在或剛才先準備資料的那一段）、
 // detail 與 detailState（那一跑的細節，只有 done 要看：放進 04 了沒、一般計算到哪）、busy（別的在跑）、
@@ -56,16 +66,19 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   const id = {job: job.job_id}, actions = job.actions || {};
   // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
   const next = act => button(act, "接著跑", busy);
-  const note = text => busy ? WAIT_TURN : text;
+  const held = job.carry?.state === "held" ? `沒有自動接下去：${plain(job.carry.text)}。` : "";
+  const note = text => `${held}${busy ? WAIT_TURN : held ? "" : text}`;
   const broke = (list, act) => shape("bad", "沒算成", busy && actions[act] ? `${reason(job)}　${WAIT_TURN}` : reason(job), list,
     actions[act] ? next(act) : button("zones", "回去核對分區"), {...id, bad: true});
+  const onItsOwn = carried(job, id, detail?.adopted);
+  if (onItsOwn) return onItsOwn;
   switch (job.state) {
     case "checking": case "searching": case "stopping":
       return shape("running", "正在最佳化材料", job.state === "stopping" ? "正在停。" : spent(job), steps("run", "todo", "todo"),
         button("none", RECALC, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "stopping"});
     case "searched":
-      return shape("wait", "最佳化好了，還差 2 步", note("下一步把最佳化好的材料再算準一遍。"), steps("done", "wait", "todo"),
-        button("endpoint", RECALC, busy || !actions.endpoint), id);
+      return shape("wait", "最佳化好了，還差 2 步", note(job.carry?.state === "passed" ? "自動接著做的是另一份，這一份要按才會接。" : "下一步把最佳化好的材料再算準一遍。"),
+        steps("done", "wait", "todo"), button("endpoint", RECALC, busy || !actions.endpoint), {...id, passed: job.carry?.state === "passed"});
     case "endpoint_running": case "endpoint_stopping":
       return shape("running", "正在完整重算", job.state === "endpoint_stopping" ? "正在停。" : spent(job), steps("done", "run", "todo"),
         button("none", PUT, true), {...id, running: true, stop: Boolean(actions.stop) && job.state !== "endpoint_stopping"});
@@ -84,7 +97,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
   if (detailState === "failed") return {...unread(), ...id};
   if (detailState !== "ok" || !detail) return {...reading(), ...id};
   const put = detail.adopted;
-  if (!put) return shape("wait", "重算好，還差 1 步", "放進去就能跟以前的結果比。", steps("done", "done", "wait"), button("adopt", PUT), id);
+  if (!put) return shape("wait", "重算好，還差 1 步", held || "放進去就能跟以前的結果比。", steps("done", "done", "wait"), button("adopt", PUT), id);
   const adopted = {...id, scheme: put.scheme_id, run: put.run_id};
   if (put.run_status === "running") return shape("running", "正在整理結果", "快好了。", steps("done", "done", "run"),
     button("none", "看結果", true), {...adopted, running: true});
@@ -126,7 +139,9 @@ function listed(data, asked = 0) {
 }
 function factsOf(scheme) {
   const newest = rows => rows.filter(item => item?.scheme_id === scheme).sort((a, b) => b.created_at - a.created_at)[0] || null;
-  const job = newest(listing?.jobs || []);
+  const last = newest(listing?.jobs || []);
+  // 自動接著做的那一次開了兩份時，跟後端說的那一份（正在做的、或接下去的）；沒開自動的照舊看最近一份。
+  const job = last?.carry?.follow ? listing.jobs.find(item => item.job_id === last.carry.follow) || last : last;
   // 先準備資料：這一間自己的那一段；準備好已經接著開跑的（started）看那一跑就好。
   const builds = (listing?.running_builds || []).map(item => ({...item, state: "preparing"}));
   const prepare = newest([listing?.prepare?.state === "started" ? null : listing?.prepare, ...builds]);
@@ -144,7 +159,7 @@ function judged(scheme, {schemes = null, count = null} = {}) {
 function view(scheme, known = {}) {
   if (!scheme) return shape("none", "還沒有開任何方案", "", null, null, {pending: false});
   const {facts, seen} = judged(scheme, known);
-  if (seen.job && facts.job?.state === "done") askDetail(seen.job);
+  if (seen.job && facts.job?.state === "done") askDetail(seen.job, false, facts.job.carry?.state === "adopted");
   const busyHere = sending.get(seen.job), problem = problems.get(seen.job);
   return {...seen, of: scheme, created: facts.job?.created_at ?? facts.prepare?.created_at ?? null, sending: Boolean(busyHere),
     note: busyHere ? "送出中…" : problem ? `${problem}　可以再按一次。` : seen.note, trouble: Boolean(problem && !busyHere)};
@@ -160,11 +175,12 @@ async function read(path, body) {
   if (!response.ok) throw new Error(plain(data.error) || `伺服器沒有做成（狀態碼 ${response.status}）`);
   return data;
 }
-function askDetail(id, force = false) {
+// placed：清單說已經放進 04 了，手上的細節還沒跟上就不用等滿那段時間。
+function askDetail(id, force = false, placed = false) {
   const kept = details.get(id) || {state: "wait", data: null, at: 0, asking: false};
   if (kept.asking || sending.has(id)) return false;
   const status = kept.data?.adopted?.run_status, age = Date.now() - kept.at;
-  const due = kept.state === "wait" || (status === undefined ? age > DETAIL_AGAIN_MS : ["running", "unknown"].includes(status) && age > 1500)
+  const due = kept.state === "wait" || (status === undefined ? age > (placed ? 1500 : DETAIL_AGAIN_MS) : ["running", "unknown"].includes(status) && age > 1500)
     || (kept.state === "failed" && age > 4000);
   if (!force && !due) return false;
   kept.asking = true; details.set(id, kept);
@@ -186,7 +202,7 @@ function lookInto(schemes) {
   for (const scheme of schemes) {
     if (asking >= 2) return;
     const job = factsOf(scheme).job;
-    if (job?.state === "done" && askDetail(job.job_id)) asking += 1;
+    if (job?.state === "done" && askDetail(job.job_id, false, job.carry?.state === "adopted")) asking += 1;
   }
 }
 function replaceJob(fresh) {

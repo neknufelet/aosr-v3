@@ -900,11 +900,14 @@ function settled(job) {
 }
 // 圖這邊頁底跟著哪一次：選著的（這一間的）；沒選就是這一間最近那一次，兩份一起開的先看還在跑的、再看較好的。
 function followed() {
-  if (selectedJob && (!schemeId || (jobOwner(selectedJob) || shownJob?.view?.scheme_id || restoredJobScheme || schemeId) === schemeId)) return selectedJob;
+  if (selectedJob && (!schemeId || (jobOwner(selectedJob) || shownJob?.view?.scheme_id || restoredJobScheme || schemeId) === schemeId)) {
+    const carry = viewOf(selectedJob)?.carry;  // 自動接著做的是另一份、或在等另一份：頁底跟那一份
+    return ["waiting", "passed"].includes(carry?.state) && viewOf(carry.follow) ? carry.follow : selectedJob;
+  }
   const [newest] = hereJobs();
   if (!newest) return null;
   const members = pairOf(newest.job_id), better = betterOf(members);
-  const job = members.find((item) => judgeJob(item).kind === "running") || members.find((item) => item.job_id === better) || newest;
+  const job = viewOf(newest.carry?.follow) || members.find((item) => judgeJob(item).kind === "running") || members.find((item) => item.job_id === better) || newest;
   return settled(job) ? null : job.job_id;
 }
 function listPrepare(at) {
@@ -1005,7 +1008,7 @@ function detailDue(job) {
   if (job.state !== "done" || job.job_id === selectedJob) return false;
   const facts = jobFacts.get(job.job_id), age = Date.now() - (facts?.at ?? 0), status = facts?.detail?.adopted?.run_status;
   if (facts?.asked) return false;
-  return !facts?.state || (facts.state === "failed" && age > 4000) || (facts.state === "ok" && (status === undefined ? age > 30000 : ["running", "unknown"].includes(status) && age > 1500));
+  return !facts?.state || (facts.state === "failed" && age > 4000) || (facts.state === "ok" && (status === undefined ? age > (job.carry?.state === "adopted" ? 1500 : 30000) : ["running", "unknown"].includes(status) && age > 1500));
 }
 function askFacts() {
   const [newest] = hereJobs(), near = newest ? [newest, ...pairOf(newest.job_id)] : [];
@@ -1124,7 +1127,7 @@ function drawRecords() {
 // ---- 4. 開跑（沒有準備好的資料時伺服器自己先準備再接著開跑） ----
 
 function startPayload(repeat, seen) {
-  const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {}),
+  const body = {...JSON.parse(previewedRequest), prepare: true, repeat, ...(autoCards() ? {auto_cards: true} : {}), ...(byId("carry-on").checked ? {carry_on: true} : {}),
     ...(seen ? {seen} : {})};
   // 預算兩格只有跟這一份的預設值不同時才送；若預設還沒回來但使用者已先打字，仍要照送（#1742 審查 A7）。
   const haveDefaults = Boolean(surrogateFor && surrogateFor.scheme === schemeId && surrogateFor.seq === planSeq && surrogateDefaults);

@@ -64,6 +64,7 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
+from aosr.gui.gradient_carry import ADOPTED_FILE, GOING_TEXT, between_steps, carry_extras, read_carry, then_arguments
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
@@ -542,14 +543,15 @@ class GradientJobs:
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
             endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
+        groups, text, actions = groups or read_groups(self, self._jobs()), self._state_text(job, state), self._actions(job, state, folder)
         return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
                 "elapsed_s": round(max(0.0, time.time() - (job.steps[-1].launched_at if job.steps else job.created_at))),
-                "state": state, "state_text": self._state_text(job, state), "actions": self._actions(job, state, folder),
+                "state": state, "state_text": text, "actions": actions,
                 "plan": job.plan.model_dump(mode="json"), "max_steps": job.plan.max_steps,
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
                 "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job),
-                **job_extras(self, job, folder, progress, state, groups or read_groups(self, self._jobs()))}
+                **job_extras(self, job, folder, progress, state, groups), **carry_extras(self, job, state, text, actions, groups)}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
@@ -629,7 +631,7 @@ class GradientJobs:
     def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str], card: int | None = None) -> GradientJob:
         index = len(job.steps)
         argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(job.job_id, index)),
-                str(self._log_path(job.job_id, index)), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
+                str(self._log_path(job.job_id, index)), *then_arguments(self, job.job_id, index), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
         step = JobStep(kind=kind, unit=step_unit(job.job_id, index, card), launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
@@ -728,11 +730,11 @@ class GradientJobs:
                 "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
-              *, auto: bool = False, repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None,
+              *, auto: bool = False, repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None, carry_on: bool = False,
               before_launch: Callable[[], None] | None = None,
               after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
         """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
-        ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問。
+        ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問；``carry_on``：做完自動接著做（#2114）。
 
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
@@ -763,7 +765,7 @@ class GradientJobs:
             if before_launch is not None:
                 before_launch()
             with self.lock:  # 數卡、查忙、分卡、寫工作、開服務都在這兩把鎖裡（:mod:`aosr.gui.gradient_start`）
-                return {**open_searches(self, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock),
+                return {**open_searches(self, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock, carry_on=carry_on),
                         **({"material_warnings": warnings} if warnings else {})}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:
@@ -831,13 +833,17 @@ class GradientJobs:
 
     def stop(self, job_id: str) -> dict[str, object]:
         """記號停得到（:meth:`_marker_holds`）就放停止記號（下一次求值之前停、回「已停止」）；其餘（開跑前核對、
-        接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。"""
-        with self.lock:
+        接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。
+        自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只記下要停，下一步不會開。"""
+        with self.launching() if read_carry(self._dir(job_id)) is not None else self.lock:
             job = self._job(job_id)
-            if not job.steps or self._step_state(job, len(job.steps) - 1)[0] != "running":
+            going = bool(job.steps) and self._step_state(job, len(job.steps) - 1)[0] == "running"
+            if not going and not (between_steps(self, job) and not (self._dir(job_id) / ADOPTED_FILE).is_file()):
                 raise ActionRefused("這一跑沒有在算，不用停")
             step, folder = job.steps[-1], self.folder(job)
-            if folder is not None and self._marker_holds(step, folder):
+            if not going:
+                pass
+            elif folder is not None and self._marker_holds(step, folder):
                 (folder / STOP_FILE).touch()
             else:
                 self.launcher.stop(step.unit)
@@ -845,10 +851,16 @@ class GradientJobs:
             self._save(job)
             return self.view(job)
 
-    def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:
+    def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"],
+                   check: Callable[[GradientJob], None] | None = None) -> dict[str, object]:
+        """``check``：拿到開跑鎖之後、真的開之前再問一次這一步還要不要（自動接著做用，要不得就丟 :class:`ActionRefused`）。"""
         self.get(job_id)  # 完成核對在開服務與工作鎖之外；鎖內只採用仍符合內容鍵的快取。
         with self.launching():
             job = self._job(job_id)
+            if check is not None:
+                check(job)
+            if between_steps(self, job):
+                raise ActionRefused(GOING_TEXT)
             folder = self.folder(job)
             state = self._state(job, folder, probe=False)
             if not self._actions(job, state, folder)[action] or folder is None:
@@ -867,8 +879,8 @@ class GradientJobs:
     def resume(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "resume")
 
-    def endpoint(self, job_id: str) -> dict[str, object]:
-        return self._follow_up(job_id, "endpoint")
+    def endpoint(self, job_id: str, check: Callable[[GradientJob], None] | None = None) -> dict[str, object]:
+        return self._follow_up(job_id, "endpoint", check)
 
 
 # ---- 網址 ----
