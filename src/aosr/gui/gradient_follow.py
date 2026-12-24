@@ -383,6 +383,8 @@ class GradientFollow:
             failures = [public_coverage_failure(line) for line in _lines(logs[-1], lambda line: FAILURE_MARK in line)]
         tries, names = ([], None) if folder is None else self._tries(job_id, Path(str(folder)))
         ruler, template_ruler = (None, None) if folder is None else search_rulers(Path(str(folder)))
+        if view["state"] in ("checking", "searching") and (folder is None or not (Path(str(folder)) / LEDGER_FILE).exists()):
+            ruler = "current"  # 正在跑、帳本還沒寫出來：開跑的就是這一版，不先寫含糊的、等帳本出來又換字
         reference = self._reference_only(job_id, adoption, ruler)
         return {**({} if reference is None else {"reference_only": reference}),
                 "job_id": job_id, "state": view["state"], "max_steps": view["max_steps"],

@@ -45,7 +45,8 @@ PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "ba
                 "original_scheme_id", "zone_map", "input_version", "face_labels"}
 DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
                "template_names_note", "template_ruler", "adopted"}
-# 每一跑照它自己那本帳認低頻那把尺（#2142 審查）：這一版 30～250、換尺之前 30～300；還沒有帳本就認不出，不寫頻段。
+# 每一跑照它自己那本帳認低頻那把尺（#2142 審查）：這一版 30～250、換尺之前 30～300；認不出就不寫頻段。
+# 正在跑、帳本還沒寫出來的就是這一版；跑完卻沒有帳本的認不出。
 RANGES = {"current": "算 30～250 Hz，整段在 300 Hz 以下", "old": "算 30～300 Hz，整段在 300 Hz 以下", None: "有一段在 300 Hz 以下"}
 
 
@@ -63,6 +64,7 @@ def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, ver
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
     view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    assert _follow(data_dir, launcher).detail(str(view["job_id"]))["reference_only"] == _block("前牆")  # 剛開跑，還沒有帳本
     folder = _folder(data_dir, view, None)
     (folder / LEDGER_FILE).write_text(json.dumps({"ledger_version": version}) + "\n", encoding="utf-8")
     detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
@@ -145,7 +147,7 @@ def test_the_original_wall_of_a_searched_zone_counts_in_the_notes_of_the_run(
     data_dir = _searched_vpr(tmp_path, allowed)
     launcher = FakeLauncher()
     job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))["job_id"])
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆", None)
+    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
 
 
 def test_several_faces_are_named_once_each_in_face_order(tmp_path: Path) -> None:
@@ -174,10 +176,10 @@ def test_a_run_gets_the_line_from_the_scheme_it_started_with_not_from_the_saved_
     launcher = FakeLauncher()
     job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
     detail = _follow(data_dir, launcher).detail(job_id)
-    assert detail["reference_only"] == _block("前牆", None) and set(detail) == DETAIL_KEYS | {"reference_only"}
+    assert detail["reference_only"] == _block("前牆") and set(detail) == DETAIL_KEYS | {"reference_only"}
     assert detail["notes"] == []
     _put(data_dir, "x0", "r0_c1", PLAIN_WALL)
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆", None)
+    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
 
 
 def test_a_run_started_without_one_stays_silent_when_the_saved_scheme_gets_one_later(
