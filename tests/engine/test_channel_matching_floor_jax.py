@@ -410,7 +410,8 @@ def test_1795_thickness_stop_says_the_same_thing_in_the_report_and_on_the_page(
     note = _BLOCKED if blocked else ""
     text, shown = said()
     assert shown == search.LOOP_STOP_NO_IMPROVEMENT + note
-    assert f"決定：沒有接受；停止原因「{search.LOOP_STOP_NO_IMPROVEMENT}」{note}\n" in text and f"\n停止原因：{shown}\n" in text
+    said_lines = [line for line in text.splitlines() if search.LOOP_STOP_NO_IMPROVEMENT in line]
+    assert said_lines == [f"  決定：沒有接受；停止原因「{search.LOOP_STOP_NO_IMPROVEMENT}」{note}", f"停止原因：{shown}"]
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     _strip_flags(documents)
     _dump(path, documents)
@@ -435,7 +436,10 @@ def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
     assert rows[-1].stop_reason == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
     note = _BLOCKED if blocked else ""
     assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT + note
-    assert report._template_round_lines(rows)[-1].endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」{note}")
+    # 換樣板整節印出來的字：每輪決定與最後一行總結，凡是講停止原因的都要接同一句。
+    decided, closing = [line for line in report._template_lines(tmp_path)[0] if rounds.TEMPLATE_STOP_NO_IMPROVEMENT in line]
+    assert decided.endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」{note}")
+    assert closing == f"  換樣板停止原因：{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}{note}"
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     _strip_flags(documents)
     _dump(path, documents)
@@ -443,9 +447,9 @@ def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
         with pytest.raises(ValueError, match="接受的候選必須是"):
             templates.read_template_ledger(path)
         return
-    old = templates.read_template_ledger(path)[1]
     assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
-    assert report._template_round_lines(old)[-1].endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」")
+    text = "\n".join(report._template_lines(tmp_path)[0])
+    assert f"換樣板停止原因：{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}" in text and "改善夠" not in text
 
 
 def test_1795_breached_end_point_is_said_as_the_surrogates_verdict() -> None:

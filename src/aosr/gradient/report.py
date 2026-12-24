@@ -387,7 +387,7 @@ def _template_lines(folder: Path) -> tuple[list[str], TemplateRow | None]:
     lines = [TEMPLATE_HEADING, *legacy, *("  " + line for line in _template_round_lines(rows)),
              f"  換樣板累計求值次數（換樣板帳本記的，不含庚二）：{evaluations}；做完 {rounds} 輪；"
              f"各輪秒數加總 {decisions_seconds(rows):.1f}",
-             f"  換樣板停止原因：{reason}" if reason is not None else "  換樣板停止原因：還沒收尾"]
+             f"  換樣板停止原因：{reason}{_stop_note(rows[-1])}" if reason is not None else "  換樣板停止原因：還沒收尾"]
     decisions = [row for row in rows if row.decision is not None]
     return lines, (decisions[-1] if decisions else None)
 
