@@ -31,7 +31,9 @@ docs = ["AGENTS.md", "handoff.md", "DIRECTION.md", "docs/*.md", "docs/*.markdown
 gui = ["src/aosr/gui/*", "tests/*"]
 # 畫面資料夾裡的存檔與讀回格式，改到就升全套（docs/decisions/five-seats.md 分級表 3 級）。三種都算：自己寫檔到資料目錄、
 # 定義會被存進檔裡的欄位、自己拆舊檔的版本或欄位來判斷認不認得、能不能接著用或還原。只把存好的東西排給畫面看的不算；新的一支沒登記，治理考卷會紅。
+# 畫面資料夾的設定檔（*.toml，含計算裝置預設）也放這裡（指揮 2026-12-24 定）。
 formats = [
+  "src/aosr/gui/*.toml",
   "src/aosr/gui/app.py",
   "src/aosr/gui/archive_delete.py",
   "src/aosr/gui/fem_device.py",

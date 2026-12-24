@@ -354,7 +354,7 @@ def classify(entries: list[DiffEntry], tiers: Tiers) -> str:
         raise Escalate(f'{outside[0]!r} 等 {len(outside)} 個檔不在文件與畫面白名單')
     formats = [path for path in paths if path not in papers and matches(path, tiers.formats)]
     if formats:
-        raise Escalate(f'{formats[0]!r} 是存檔或讀回格式')
+        raise Escalate(f'{formats[0]!r} 是存檔或讀回格式，或畫面設定檔')
     shared = [path for path in paths if path not in papers and matches(path, tiers.shared)]
     if shared:
         raise Escalate(f'{shared[0]!r} 是共用底座')

@@ -767,8 +767,9 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     """畫面資料夾裡寫檔、讀檔、定義存檔欄位的每一支，不是登記成存讀格式，就是寫明它只排畫面。"""
     folder = ROOT / "src" / "aosr" / "gui"
     trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
-    listed = {Path(path).stem for path in rules().formats}
-    assert all((ROOT / path).is_file() for path in rules().formats), "登記簿寫了不在的檔"
+    found = {pattern: list(ROOT.glob(pattern)) for pattern in rules().formats}
+    assert all(found.values()), "登記簿寫了不在的檔"
+    listed = {path.stem for paths in found.values() for path in paths if path.suffix == ".py"}
     touching = {name for name, tree in trees.items() if _touches_files(tree)}
     assert not listed & SHOWS_ONLY.keys()
     assert touching - listed == SHOWS_ONLY.keys() & touching, sorted(touching - listed - SHOWS_ONLY.keys())
@@ -784,6 +785,12 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
 def test_real_saved_format_files_run_everything(name: str) -> None:
     with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):
         tiers.narrow(git, "HEAD", [entry(p("src", "aosr", "gui", f"{name}.py"))], cloud_registry())
+
+
+def test_gui_settings_files_run_everything() -> None:
+    """畫面資料夾裡的設定檔（含計算裝置預設）改到就是全套。"""
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):
+        tiers.narrow(git, "HEAD", [entry("src/aosr/gui/advanced_params.toml")], cloud_registry())
 
 
 @pytest.mark.parametrize("path", [
