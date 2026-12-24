@@ -114,7 +114,11 @@ def test_a_late_start_success_refreshes_the_list_without_selecting_its_job(brows
         _flush(page)
         chosen_url = page.url
         refreshes = _hold_reply(page, JOBS_PATH)
+        asked: list[str] = []
+        page.on("request", lambda request: asked.append(request.url) if urlsplit(request.url).path == JOBS_PATH else None)
         _release_reply(page, held, START_PATH)
+        assert asked, "開跑成功後沒有馬上重讀清單"  # 先釘住這一刻已經送出，不靠下一次輪詢；攔到手才在下一行等
+        _until_held(page, refreshes, "重讀清單的請求沒有攔到")
         _release_reply(page, refreshes, JOBS_PATH)
         expect(page.locator("#job-list").get_by_text(NAME, exact=True)).to_be_visible()
         assert page.url == chosen_url
@@ -196,6 +200,7 @@ def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp
         expect(page.locator("#check-plan")).to_contain_text("平面圖沒檢查成")
         expect(limits).to_have_count(0)
         expect(page.locator("body")).to_be_focused()
+        _until_held(page, held, "限制檢查的請求沒有攔到")
         _release_reply(page, held, path)
         expect(limits).to_be_focused()
 

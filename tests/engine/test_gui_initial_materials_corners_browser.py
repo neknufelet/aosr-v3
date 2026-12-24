@@ -396,7 +396,7 @@ def _corner_priority_setup(tmp_path: Path, *, use_backing: bool, conflict: bool 
 
 
 def _is_back_cut_preview(response: object) -> bool:
-    """後面兩角都切好、而且帶了每區做法（``zone_design``）的那一次正式預覽。
+    """左後角兩段都切成 1.0、而且帶了每區做法（``zone_design``）的那一次正式預覽。
     打字停半秒，網頁會先送一次只畫外框的暫時預覽（plan_shape.js 的 ``sendPreview``），切角數字一樣、但沒帶每區做法：
     該擋的它回 200、斜牆材料也不是存檔會用的那一種。機器慢時它先回來，只看切角數字就會拿錯（#2087、#2057）。"""
     from playwright.sync_api import Response
