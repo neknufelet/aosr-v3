@@ -100,7 +100,8 @@ def test_template_ledger_of_another_search_is_named_and_not_used(tmp_path: Path,
     """#2142 審查：兩本帳的版本不成對、或換樣板那本綁的不是這本主帳時，照主帳的版本去解另一本會把舊分項印成三軸；
     要直說對不上、那一節與它的可行點都不用，退回主帳自己的可行點。"""
     old, new = tmp_path / 'old', tmp_path / 'new'
-    old.mkdir(), new.mkdir()
+    old.mkdir()
+    new.mkdir()
     old_ruler_folder(old)
     completed_folder(new)
     folder, other = (old, new) if case == 'old_book_new_templates' else (new, old)
