@@ -146,10 +146,11 @@ def _use_registry(monkeypatch: pytest.MonkeyPatch, part: str, purpose: str, key:
 @pytest.mark.parametrize(("part", "key"), [
     ("purposes", "reflections_and_echo.zone_threshold_db.front"),
     ("stage_one_sections", "stage_one_low_frequency.own_line_ripple_rms_db"),
+    ("stage_one_sections", "low_frequency_three_axis.trim_per_end"),
     ("purposes", "reverberation.target_t20_nominal_s_by_band"),
     ("purposes", "ranking.eligibility.min_valid_bands"),
     ("purposes", "low_frequency_decay.reference_anchor_t60_s"),
-], ids=["early-reflection", "low-frequency", "reverberation", "reverberation-eligibility", "low-frequency-decay"])
+], ids=["early-reflection", "low-frequency", "three-axis", "reverberation", "reverberation-eligibility", "low-frequency-decay"])
 def test_an_old_receipt_is_refused_after_any_setting_of_its_purpose_changed(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str, key: str) -> None:
     """同一用途、同一組六類權重，只改一格目標設定：舊收據要拒。"""
@@ -162,11 +163,11 @@ def test_an_old_receipt_is_refused_after_any_setting_of_its_purpose_changed(
 
 @pytest.mark.parametrize(("part", "purpose", "key"), [
     ("purposes", CONTROL_ROOM, "reflections_and_echo.zone_threshold_db.front"),
-    ("stage_one_sections", HOME, "low_frequency_three_axis.trim_per_end"),
-], ids=["other-purpose", "three-axis"])
+    ("stage_one_sections", CONTROL_ROOM, "low_frequency_three_axis.trim_per_end"),
+], ids=["other-purpose", "other-purpose-three-axis"])
 def test_settings_the_surrogate_score_never_reads_do_not_void_the_receipt(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str, purpose: str, key: str) -> None:
-    """控制組：別的用途的設定、第三階段不讀的三項低頻尺（2026-12-16 定案）改了，這一份收據照收，不白白重算替身。"""
+    """控制組：別的用途的設定（六類與三項低頻尺）改了，這一份收據照收，不白白重算替身。"""
     built = _built(tmp_path, HOME)
     _use_registry(monkeypatch, part, purpose, key)
     assert _gate(built, HOME).mesh_hash == built[2].mesh_hash

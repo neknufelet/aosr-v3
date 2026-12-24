@@ -408,8 +408,8 @@ def test_full_endpoint_score_matches_the_exported_scheme_as_built(measured: Reco
     bound = float(np.dot(weights, tolerance))
     assert abs(cast(float, scored["objective_total"]) - cast(float, control["objective_total"])) <= bound
     implementation = cast(list[float | None], scored["implementation"])
-    assert implementation[-1] is None
-    assert np.all(np.abs(np.asarray(implementation[:-1], dtype=float)) <= tolerance[:-1])
+    assert None not in implementation  # 低頻兩邊同一把尺（#2142），六類都真的相減
+    assert np.all(np.abs(np.asarray(implementation, dtype=float)) <= tolerance)
 
 
 def test_all_patches_fixed_still_refused_when_loading(measured: Record) -> None:
