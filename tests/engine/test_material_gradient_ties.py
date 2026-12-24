@@ -55,16 +55,17 @@ Ties = tuple[tuple[str, str], ...]
 TIES: Ties = probe.TIES
 CELLS = ((0, 4), (1, 5))
 GAP50 = probe.GAP50
-# 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名：改產品程式之前在主線 7d73a450 用同一支探針量的。
+# 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名。資料夾名與 project.json 是在主線 7d73a450 用同一支探針量的；
+# 兩本帳與 result.json 重錄過，原因有三：零目標走不動，八段重調各拿掉三步假步（#995）；每一列、每個候選多記超線旗標，這一場全是
+# 「沒超線」（#1795）；換低頻分數（#2142）只換版本號、分數常數與低頻三格的欄名、連帶的檔案摘要，另有換樣板帳本幾格由 0.0 變 -0.0。
+# #995、#1795 之前那三個摘要與「差別只有這兩件」的證明在 test_material_gradient_ties_guards 的 OLD_PLAIN_DIGESTS 那一題。
 # 零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
-# #2142 換低頻分數重釘兩本帳與結果：跟 30a1a33b7 逐欄比，只有版本號、分數常數與低頻三格的欄名、連帶的檔案摘要不同。
-# 另有一種只差正負號的零：換樣板帳本第 1、7、17～20 步的 components[10] 由 0.0 變 -0.0（考卷的零目標改成直接回那個值），數值相等。
 MAIN_PLAIN_ID = "2cd514b43a544bba9f235517b56485a2"
 MAIN_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
-    "ledger.jsonl": "919858fb6951e1ac55793894b197882ffb4f949eae98b23c540fc60d260144c2",
-    "templates.jsonl": "34448be4c274195afe255cde65e18b835fb2dc1bdcc11531d8fea872a2064ece",
-    "result.json": "f84a48b3b3d9de5e3e4542fb59c78881b68c36a164cd1dc248e58fe74b86ac92"}
+    "ledger.jsonl": "ef75fd64093992aa0c26147a2945586a40b9a9cd3f96207e83648db808f07299",
+    "templates.jsonl": "f64bf12e97accd59613a68207aa0194fef6d0b3a2de35abcad6e3a56f6ca902c",
+    "result.json": "8fede4bcb6fad08d3c74aaf5c199b292a6bfca75410424883b47e47f923537a4"}
 
 
 # ---- 共用小工具 ----
@@ -589,7 +590,8 @@ def _pair_values(row: Record, surface: str) -> list[str]:
 
 
 def test_empty_table_writes_the_same_bytes_as_before(plain: tuple[Path, Record]) -> None:
-    """抓空表時也寫鍵、或加這一格改到了不綁的位元組：不給綁定表，資料夾名與四個檔跟主線 7d73a450 逐位相同。"""
+    """抓空表時也寫鍵、或加這一格改到了不綁的位元組：不給綁定表，資料夾名與四個檔跟釘住的逐位相同
+    （兩本帳與結果檔含 #995 拿掉假步、#1795 多記超線旗標的重錄）。"""
     folder, output = plain[0] / "plain", cast(Record, plain[1]["plain"])
     assert output["gradient_id"] == MAIN_PLAIN_ID
     assert {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in MAIN_PLAIN_DIGESTS} == (

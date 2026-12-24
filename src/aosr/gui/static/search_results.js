@@ -225,6 +225,18 @@ function lowChart(curves, original = null) {
   box.append(chart);
 }
 
+// 顫動那一句：有警報列牆；只有部分頻帶量得到時要講還有幾個沒判，不准寫「無」（#1843）。
+function flutterText({flutter, flutter_evaluated: judged, flutter_unassessed_bands: missing = 0}) {
+  if (flutter.length) return flutter.join("、") + (missing ? `（另有 ${missing} 個頻帶量不到）` : "");
+  if (judged === false) return "量不到";
+  return missing ? `部分未判（還有 ${missing} 個頻帶量不到）` : "無";
+}
+// 搜完的結果區只在有事要講時接這一句（placement_view.js）；沒存反射、沒有警報也沒有沒判的，回空字串。
+window.placementFlutterText = (reflections) => {
+  const text = reflections?.flutter ? flutterText(reflections) : "無";
+  return text === "無" ? "" : `顫動回音 ${text}`;
+};
+
 function reflectionChart(reflections) {
   const box = byId("pr-refl");
   box.replaceChildren();
@@ -233,7 +245,7 @@ function reflectionChart(reflections) {
   const paths = reflections.paths;
   const strongest = paths.reduce((best, path) => (!best || path.level_db > best.level_db ? path : best), null);
   summary.textContent = `最強 ${strongest ? `${fixed(strongest.level_db)} dB（${strongest.walls.join("→")}）` : "—"}　` +
-    `顫動回音 ${reflections.flutter.length ? reflections.flutter.join("、") : reflections.flutter_evaluated === false ? "量不到" : "無"}`;
+    `顫動回音 ${flutterText(reflections)}`;
   const W = 640, H = 200, L = 40, R = 10, T = 22, B = 26, span = 20;
   const end = Math.max(span, Math.ceil(reflections.window_ms / 5) * 5);
   const x = (ms) => L + ms / end * (W - L - R), y = (db) => T + -db / 30 * (H - T - B);

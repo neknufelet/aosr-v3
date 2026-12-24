@@ -16,8 +16,14 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.shard_timing import first_parent_chain, history_sha, nearest_success, resolve_snapshot, select_run
+from governance.git_range import EVENT_ENV
+from governance.shard_timing import (
+    first_parent_chain, from_snapshot, history_sha, nearest_success, resolve_snapshot, select_run,
+)
 from governance.status.shard_balance import read_timing_junits
+from governance.test_picker.git_tree import GitTree
+from governance.test_picker.tiers import FULL, decide, full
+from governance.verify_shards import Registry, load_registry
 
 
 # 平台一時回 5xx，先再讀幾次才退回（#1531 那一跑一次 502 就退回預設分法，分片撞 30 分上限；票 #1536）。
@@ -143,6 +149,34 @@ def check_binding(out: Path, run_id: str, attempt: int, shard: str) -> None:
         raise ToolBroken('歷史收據綁定位元組不同')
 
 
+def with_plan(snapshot: dict[str, object], plan: dict[str, object], files: Sequence[str],
+              registry: Registry) -> dict[str, object]:
+    """把檔位計畫併進共用快照；窄檔位只留用得到的秒數，而且要先分得出每片一支，分不出就升全套。"""
+    if plan['tier'] == FULL:
+        return {**snapshot, 'plan': plan}
+    tests = set(cast(list[str], plan['tests']))
+    times = {file: value for file, value in cast(dict[str, float], snapshot['times']).items() if file in tests}
+    narrowed = dict(snapshot, times=times, plan=plan)
+    if snapshot['timing_source'] == 'history' and not times:
+        return {**snapshot, 'plan': full('升全套：挑到的考卷都沒有歷史秒數')}
+    try:
+        from_snapshot(files, registry, narrowed)
+    except ToolBroken as exc:
+        return {**snapshot, 'plan': full(f'升全套：窄檔位分不成片：{exc}'[:500])}
+    return narrowed
+
+
+def planned(snapshot: dict[str, object], files: Sequence[str]) -> dict[str, object]:
+    """照目前這棵樹與事件算檔位；登記簿或 git 讀不到就全套，不准靠猜降級。"""
+    try:
+        registry = load_registry(Path('governance/verify-shards.toml'))
+        with GitTree(Path.cwd()) as git:
+            plan = decide(git, registry, os.environ.get(EVENT_ENV, ''), os.environ)
+        return with_plan(snapshot, plan, files, registry)
+    except (OSError, ToolBroken) as exc:
+        return {**snapshot, 'plan': full(f'升全套：{exc}'[:500])}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """歷史不可用回零並明記退回；事件或共同輸出通道壞掉則回二，不造假快照。"""
     argparse.ArgumentParser(description='固定本跑的共用歷史耗時快照').parse_args(argv)
@@ -161,6 +195,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         def ancestor(sha: str) -> str:
             return locate(sha, repository, branch, call=call)
         snapshot = resolve_snapshot(cast(dict[str, object], event), reader, ancestor)
+        snapshot = planned(snapshot, files)
+        plan = cast(dict[str, object], snapshot['plan'])
+        note(f"檔位 {plan['tier']}：{plan['reason']}；考卷 {len(cast(list[str], plan['tests'])) or '全套'}")
         encoded = json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
         with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as stream:
             stream.write(f'snapshot={encoded}\n')

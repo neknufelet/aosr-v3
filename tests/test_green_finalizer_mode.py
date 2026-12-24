@@ -87,6 +87,8 @@ RED_WORDS = {
     'case-parts-dir-absent': (f"片 shard-a {PARTS}: 缺包 receipts-123-2-shard-a", f"片 shard-b {PARTS}: 缺包 receipts-123-2-shard-b"),
     'case-shard-args-not-own': (f"片 shard-a pytest.args.位元組={ARGS_BOTH!r}，預期 {ARGS_A!r}",),
     'case-finalizer-formal-receipt-present': ("卡 minimal-card governance/receipts/pytest.junit.xml: 收尾的正式收據在場",),
+    'case-tier-forged': ("各片照檔位 'docs' 考，收尾照差異重算是 'full'",),
+    'case-tier-test-dropped': (f"少考 [{str(Path('tests') / 'test_f.py')!r}]、多考 []",),
 }
 BROKEN_WORDS = {
     'broken-python-files-overridden': '考卷檔的檔名樣式被改了.*名單跟著改之前不判',
@@ -99,6 +101,7 @@ BROKEN_WORDS = {
     'broken-expected-list-unparseable': re.escape('expected') + '.*UTF-8',
     'broken-part-junit-unparseable': re.escape('junit.xml') + '.*解不開',
     'broken-settings-missing-key': 'settings.*pytest_command.*' + re.escape("缺 ['parts_dir']；多 []"),
+    'broken-tier-without-recompute': '各片封了窄檔位，樣本卻沒寫收尾重算的 plan',
 }
 
 
@@ -152,7 +155,7 @@ def test_every_finalizer_fixture_has_its_words() -> None:
     found = {(root.parent.name, root.name) for root in FIXTURES.glob('green-must-be-real-green*/*') if (root / run_file).is_file()}
     listed = {('green-must-be-real-green', case) for case in RED_WORDS}
     listed |= {('green-must-be-real-green-tool-broken', case) for case in BROKEN_WORDS}
-    controls = {'control', 'shard-topology', 'five-history', 'five-fallback'}
+    controls = {'control', 'shard-topology', 'five-history', 'five-fallback', 'five-gui'}
     assert found - {('green-must-be-real-green-green', name) for name in controls} == listed
 
 

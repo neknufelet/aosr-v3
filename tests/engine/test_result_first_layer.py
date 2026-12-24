@@ -24,6 +24,7 @@ from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import FlutterReviewAlert, PeakDipReviewAlert
+from tests.engine._gui_best_cases import reevaluated
 from tests.engine._zone_result_cases import design_scheme, mounted, original_x0
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_scheme_pipeline import shared_control_result
@@ -151,10 +152,15 @@ def test_a_flutter_alert_is_in_the_first_sentence_and_no_data_is_not_none(result
     quiet = view.model_copy(update={"flutter_groups": ()})
     figure = build_summary(without, quiet, registry).figures[-1]
     assert (figure.value_text, figure.verdict) == ("量不到", "none")
-    # 有類別還沒評的方案沒算過顫動警報：有反射評估也不准說「沒有」（複審 M1）。
+    # 每一帶都判得了又沒有警報就是「沒有」，別的類還沒評完也一樣（#1843）：複審 M1 擋的是把「沒算過警報」當成沒有，
+    # 那時結果頁那一份對沒評完的方案沒算；現在算了，照真的重評驗，沒有反射評估的那一格仍然是上面那個「量不到」。
     assert build_summary(result, quiet, registry).figures[-1].value_text == "沒有"
-    pending = build_summary(result, quiet.model_copy(update={"ranking_status": "not_evaluated"}), registry).figures[-1]
-    assert (pending.value_text, pending.verdict) == ("量不到", "none")
+    unfinished = reevaluated(result, missing_reverberation=(125.0,))
+    pending_view = build_result_view(unfinished, quality_targets_path=targets)
+    assert pending_view.ranking_status == "not_evaluated"
+    pending = build_summary(unfinished, pending_view, registry)
+    assert (pending.figures[-1].value_text, pending.figures[-1].verdict) == ("沒有", "within")
+    assert pending.issues_text == "有項目還沒評估"
 
 
 def _plate(wall: ConstantImpedance, thickness_m: float) -> MountedOnWall:

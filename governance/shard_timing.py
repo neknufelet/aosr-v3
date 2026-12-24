@@ -10,6 +10,7 @@ from statistics import median
 from typing import cast
 
 from governance.exit_codes import ToolBroken
+from governance.test_picker.tiers import FULL, narrowed, validate_plan
 from governance.verify_shards import Registry, unregistered_shard
 
 
@@ -146,10 +147,12 @@ def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float])
 
 
 def validate_snapshot(raw: object) -> dict[str, object]:
-    """共用輸入必須完整；不准單片因壞快照自行退回而形成混用。"""
+    """共用輸入必須完整；不准單片因壞快照自行退回而形成混用。plan（檔位計畫）選填，沒帶就是全套。"""
     keys = {'timing_source', 'run_id', 'sha', 'reason', 'times'}
-    if not isinstance(raw, dict) or raw.keys() != keys:
+    if not isinstance(raw, dict) or raw.keys() - {'plan'} != keys:
         raise ToolBroken('耗時快照欄位不完整')
+    if 'plan' in raw:
+        validate_plan(raw['plan'])
     if not isinstance(raw['sha'], str) or re.fullmatch('[0-9a-f]{40}', raw['sha']) is None:
         raise ToolBroken('耗時快照提交不完整')
     if not isinstance(raw['reason'], str) or not isinstance(raw['times'], dict):
@@ -169,15 +172,53 @@ def validate_snapshot(raw: object) -> dict[str, object]:
     return cast(dict[str, object], raw)
 
 
+def snapshot_plan(snapshot: Mapping[str, object]) -> dict[str, object] | None:
+    """窄檔位的計畫；沒帶計畫或 full 都回 None，照全套判。"""
+    plan = cast(dict[str, object] | None, snapshot.get('plan'))
+    return None if plan is None or plan['tier'] == FULL else plan
+
+
+def chosen(files: Sequence[str], registry: Registry, snapshot: Mapping[str, object]) -> tuple[tuple[str, ...], Registry]:
+    """這一跑要考的檔與對應的登記簿：全套原樣，窄檔位只留計畫裡的考卷。清點不到的考卷或群組檔就是工具自壞。"""
+    plan = snapshot_plan(snapshot)
+    if plan is None:
+        return tuple(files), registry
+    tests = set(cast(list[str], plan['tests']))
+    registered = {file for listed in (*(item.files for item in registry.groups), *(item.files for item in registry.spread))
+                  for file in listed}
+    missing = sorted((tests | registered) - set(files))
+    if missing:
+        raise ToolBroken(f'窄檔位的考卷或登記的群組檔清點不到：{missing[:5]!r}')
+    return tuple(file for file in files if file in tests), narrowed(registry, tests)
+
+
+def fill_empty(assigned: Mapping[str, str], registry: Registry) -> dict[str, str]:
+    """窄檔位考卷少，先帶秒數的片可能一支都分不到，而空參數檔會跑全套：從支數最多的片撥一支不在群組裡的過去。"""
+    result = dict(assigned)
+    grouped = {file for group in registry.groups if not group.name.startswith('balance-') for file in group.files}
+    for shard in registry.shards:
+        if shard in result.values():
+            continue
+        counts = {name: sum(owner == name for owner in result.values()) for name in registry.shards}
+        spare = [file for file in sorted(result) if file not in grouped and counts[result[file]] > 1]
+        if not spare:
+            raise ToolBroken(f'窄檔位的考卷不夠每片至少一支：{shard}')
+        result[min(spare, key=lambda file: (-counts[result[file]], file))] = shard
+    return dict(sorted(result.items()))
+
+
 def from_snapshot(files: Sequence[str], registry: Registry, raw: object) -> dict[str, str]:
     """各片與本機預覽共用；整跑退回才採原登記簿與路徑雜湊（不看 head_start 也不看 spread）。"""
     snapshot = validate_snapshot(raw)
+    selected, registry = chosen(files, registry, snapshot)
+    times = cast(dict[str, float], snapshot['times'])
     if snapshot['timing_source'] == 'history':
-        return assign(files, registry, cast(dict[str, float], snapshot['times']))
-    assigned = {file: unregistered_shard(file, registry.shards) for file in files}
-    for group in registry.groups:
-        assigned.update((file, group.shard) for file in group.files)
-    return dict(sorted(assigned.items()))
+        assigned = assign(selected, registry, times)
+    else:
+        assigned = {file: unregistered_shard(file, registry.shards) for file in selected}
+        for group in registry.groups:
+            assigned.update((file, group.shard) for file in group.files)
+    return dict(sorted(assigned.items())) if snapshot_plan(snapshot) is None else fill_empty(assigned, registry)
 
 
 def assignment_hash(assigned: Mapping[str, str]) -> str:

@@ -50,7 +50,6 @@ from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, six_category_costs
 
 Record = dict[str, object]
-type NumpyReading = tuple[endpoint_six.Categories, float | None, str | None]
 
 
 def _numpy_identity(context: endpoint_six.ScoringContext, scheme: Scheme,
@@ -111,14 +110,14 @@ def main(directory: Path, name: str) -> None:
     real_numpy = endpoint_six.numpy_scores
 
     def record_numpy(context: endpoint_six.ScoringContext, scheme: Scheme,
-                     pressure: NDArray[np.complex128]) -> NumpyReading:
+                     pressure: NDArray[np.complex128]) -> endpoint_six.NumpyScores:
         identities.append(_numpy_identity(context, scheme, pressure))
         return real_numpy(context, scheme, pressure)
 
     gpu_numpy_calls = 0
 
     def gpu_numpy(context: endpoint_six.ScoringContext, scheme: Scheme,
-                  pressure: NDArray[np.complex128]) -> NumpyReading:
+                  pressure: NDArray[np.complex128]) -> endpoint_six.NumpyScores:
         nonlocal gpu_numpy_calls
         assert gpu_numpy_calls < len(identities), 'GPU 多叫了一次 numpy_scores'
         assert _numpy_identity(context, scheme, pressure) == identities[gpu_numpy_calls]
@@ -128,7 +127,7 @@ def main(directory: Path, name: str) -> None:
         raw = hashlib.sha256(np.ascontiguousarray(pressure).tobytes()).digest()
         value = 1.0 + int.from_bytes(raw[:6], 'big') / 2.0**48
         categories: endpoint_six.Categories = (value, value, value, value, value, value)
-        return categories, value, None
+        return endpoint_six.NumpyScores(categories, value, None)
 
     def observe(c: SixCategoryConstants, fem: jax.Array, normal: jax.Array, early: jax.Array,
                 paris: jax.Array, pressures: jax.Array, flags: jax.Array) -> SixCategoryArrays:

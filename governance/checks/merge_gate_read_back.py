@@ -229,8 +229,9 @@ def _compare_rules(detail: Mapping[str, object], want: Expected) -> list[str]:
         hits.append("pull_request 規則沒開 dismiss_stale_reviews_on_push——候選一改舊核准要作廢")
     rsc = rules.get("required_status_checks")
     if rsc is not None:
-        if want.strict and rsc.get("strict_required_status_checks_policy") is not True:
-            hits.append("required_status_checks 沒開 strict——分支要跟上主線才准合")
+        strict = rsc.get("strict_required_status_checks_policy")
+        if strict is not want.strict:
+            hits.append(f"required_status_checks 的 strict（分支要先跟上主線才准合）期望 {want.strict}，伺服器上是 {strict!r}")
         contexts = {
             _text(_table(c, "一個必要檢查"), "context", "一個必要檢查")
             for c in _rows(rsc.get("required_status_checks"), "required_status_checks 清單")

@@ -7,7 +7,8 @@
 - 最強早期反射：主位、時間窗內、兩支喇叭裡最大的那一條（相對直達），寫打到哪一面、晚多少。
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
-結論標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）。
+結論先講被淘汰，再標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）、
+顫動回音；都沒有才講顫動還有幾個頻帶沒判，連這個也沒有才說沒有超過警戒線（#1843）。
 幾處不確定照結果頁那一份 ``caveats``（第二層的字源），這裡不另算。
 """
 from __future__ import annotations
@@ -18,14 +19,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
+from aosr.gui.labels import LABELS
+from aosr.gui.result_flutter import flutter_gap, flutter_gap_text
 from aosr.gui.result_view import ResultView, ReverberationBandView
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
+from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
-from aosr.scoring.reflections_cost import _flutter_reason
 from aosr.scoring.timbre_cost import timbre_review_alerts
 from aosr.scoring.review_alert import PeakDipReviewAlert
 from aosr.scoring.reverberation_cost import target_intervals
@@ -57,6 +60,10 @@ class ResultSummary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     issues_text: str
     figures: tuple[SummaryFigure, ...]
+    # 有原牆可比時第一句改講改善多少，頁面另外要拿這兩段（#1843）：淘汰放最前面，還沒評估與顫動整個量不到接在後面。
+    # 兩段都已經在 ``issues_text`` 裡（淘汰一定是開頭那一段）；沒有就不寫出來。
+    eliminated_text: str = Field(default="", exclude_if=lambda value: not value)
+    unjudged_text: str = Field(default="", exclude_if=lambda value: not value)
 
 
 def _payload(result: SchemeResult, category: QualityCategory) -> object | None:
@@ -150,17 +157,23 @@ def _reflection(result: SchemeResult) -> SummaryFigure:
 
 def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     names = wall_words(result.scheme)
-    pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
-             (group.walls for group in view.flutter_groups)]
-    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；顫動警報只有排得上或被淘汰
-    # 的方案才算過（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
-    evaluated = isinstance(payload := _payload(result, QualityCategory.REFLECTIONS_AND_ECHO), ReflectionsAndEchoPayload) \
-        and view.ranking_status in ("rankable", "eliminated") and any(
-            band.nominal_center_hz in payload.flutter_alert_band_centers_hz and _flutter_reason(band) is None
-            for pair in payload.wall_pairs for band in pair.bands)
+    pairs = [f"{names.get(first, first)}↔{names.get(second, second)}"
+             for first, second in (group.walls for group in view.flutter_groups)]
+    judged, missing = flutter_gap(result)
+    verdict: Verdict = "none"
+    if pairs:
+        value, detail, verdict = f"{len(pairs)} 對牆", "、".join(pairs), "above"
+        detail += f"（另有 {missing} 個頻帶量不到）" if missing else ""
+    elif judged and missing:
+        value, detail = "部分未判", f"還有 {missing} 個頻帶量不到"
+    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）。每一帶都判得了又沒有警報
+    # 才是「沒有」：結果頁那一份對還沒評完的方案也算過警報（#1843），所以不看排名狀態（複審 M1 擋的是沒算過就說沒有）。
+    elif judged:
+        value, detail, verdict = "沒有", "", "within"
+    else:
+        value, detail = "量不到", ""
     return SummaryFigure(key="flutter", category=QualityCategory.REFLECTIONS_AND_ECHO.value, label="顫動回音",
-                         value_text=f"{len(pairs)} 對牆" if pairs else "沒有" if evaluated else "量不到", target_text="",
-                         detail_text="、".join(pairs), verdict="above" if pairs else "within" if evaluated else "none")
+                         value_text=value, target_text="", detail_text=detail, verdict=verdict)
 
 
 def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAlert | None:
@@ -168,30 +181,42 @@ def _worst(alerts: tuple[PeakDipReviewAlert, ...], kind: str) -> PeakDipReviewAl
     return max(over, key=lambda alert: abs(alert.depth_db) - alert.limit_db, default=None)
 
 
-def _issues(result: SchemeResult, registry: QualityTargets, reverberation: SummaryFigure, flutter: SummaryFigure) -> str:
-    ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
+def _primary_peaks(result: SchemeResult, registry: QualityTargets) -> list[str]:
+    """主位超過警戒線的谷與峰，各講最超的那一個。"""
     primary = result.scheme.receiver_set.primary.receiver_id
     alerts = tuple(alert for evaluation in result.candidate.evaluations
                    if evaluation.category is QualityCategory.TIMBRE_BALANCE
                    for alert in timbre_review_alerts(evaluation, registry.purpose(result.scheme.purpose))
                    if isinstance(alert, PeakDipReviewAlert) and alert.receiver_id == primary)
-    issues = [{"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}[reverberation.verdict]] \
-        if reverberation.verdict in ("below", "above", "mixed") else []
-    if ranking.not_evaluated:
-        issues.append("有項目還沒評估")
-    for kind, word in (("dip", "凹"), ("peak", "凸")):
-        alert = _worst(alerts, kind)
-        if alert is not None:
-            issues.append(f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB")
-    # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
-    if flutter.verdict == "above":
-        issues.append(f"{flutter.value_text}有顫動回音")
-    return "，".join(issues) or NOTHING_OVER
+    worst = [(word, _worst(alerts, kind)) for kind, word in (("dip", "凹"), ("peak", "凸"))]
+    return [f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB" for word, alert in worst if alert]
+
+
+def _eliminated_text(reasons: tuple[EliminationReason, ...]) -> str:
+    """第一句要短：只寫第一個原因，其餘寫「等 N 項」；全部原因在明細的排名那一行。"""
+    if not reasons:
+        return ""
+    more = f"等 {len(reasons)} 項" if len(reasons) > 1 else ""
+    return f"被淘汰（{LABELS.get(reasons[0].value, '超過底線')}{more}）"
 
 
 def build_summary(result: SchemeResult, view: ResultView, registry: QualityTargets) -> ResultSummary:
     """只接受先經讀回驗證的結果（同結果頁）。"""
     reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view)
-    return ResultSummary(issues_text=_issues(result, registry, reverberation, flutter),
+    ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
+    # 淘汰優先：同時踩底線又缺必要項目的，缺的那幾項留在淘汰那一列，不在「還沒評估」那一組（#1843）。
+    eliminated = _eliminated_text(tuple(reason for row in ranking.eliminated for reason in row.reasons))
+    pending = "有項目還沒評估" if ranking.not_evaluated or any(row.missing for row in ranking.eliminated) else ""
+    reverberation_text = {"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}.get(
+        reverberation.verdict, "")
+    # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
+    echo = f"{flutter.value_text}有顫動回音" if flutter.verdict == "above" else ""
+    issues = [eliminated, reverberation_text, pending, *_primary_peaks(result, registry), echo]
+    # 還有幾個頻帶量不到只在沒別的話要講時寫，下面那一格本來就會寫（Florian 2026-12-24 第一句先縮短）；整個都量不到照寫。
+    gap = flutter_gap_text(result)
+    unmeasurable = "" if flutter_gap(result)[0] else gap
+    issues.append(unmeasurable if any(issues) else gap)
+    return ResultSummary(issues_text="，".join(filter(None, issues)) or NOTHING_OVER,
                          figures=(reverberation, _low_frequency_figure(result, "low_frequency"),
-                                  _low_frequency_figure(result, "seats"), _reflection(result), flutter))
+                                  _low_frequency_figure(result, "seats"), _reflection(result), flutter),
+                         eliminated_text=eliminated, unjudged_text="，".join(filter(None, (pending, unmeasurable))))

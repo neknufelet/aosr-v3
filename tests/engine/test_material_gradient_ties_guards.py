@@ -2,9 +2,11 @@
 
 場景同 ``test_material_gradient_ties``（探針自編八片，y0@a 與 yL@a 成對；θ 六格，成對的格 (0, 4)、(1, 5)）。
 代號（G1～G4、S4、S10、B7、B9、B10、G6）是兩位審查植錯清單裡的刀名：每一題的說明寫它守哪一刀。
+第五節是空腔重調走不動時不記假步（#995），借同一個場景：有總深度上限、有綁定，零目標那一場當舊帳本。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -15,10 +17,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.gradient import material_gradient as search
 from aosr.gradient import material_gradient_loop as loop
-from aosr.gradient import run
+from aosr.gradient import report, run
 from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient import template_segment
@@ -26,6 +29,7 @@ from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import designs_with_ranges
 from aosr.gradient.material_gradient_ledger import RoundDecision
 from aosr.gradient.ties import TieBroken, TieRefused, check_ties_against_start, parse_ties, tied_cells
+from aosr.gui.gradient_follow import template_tries
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine import _material_gradient_ties_probe as probe
 from tests.engine.test_material_gradient_ties import (
@@ -34,7 +38,8 @@ from tests.engine.test_material_gradient_ties import (
 
 MIDDLE = probe.MIDDLE_TIES
 # 改綁 y0@a＝y0@b 那一場兩本帳的列數（庚二、換樣板）；本機量的，候選從錯的格算就會變。
-MIDDLE_ROWS = (63, 57)
+# 換樣板那本 #995 從 57 改成 42：五段沒有可調參數的重調各拿掉三步假步，其餘每一列不變。
+MIDDLE_ROWS = (63, 42)
 
 
 # ---- 一、守衛 ----
@@ -320,3 +325,214 @@ def test_tie_accepts_matching_effective_zone_ranges(omitted: str) -> None:
     equivalent = {first: left, second: right}
     designs = designs_with_ranges(probe.designs(), settings, equivalent)
     check_ties_against_start(TIES, designs, {}, equivalent, settings=settings)
+
+
+# ---- 五、重調走不動就停，不記假步（#995） ----
+# 走不動＝投影後每一格都跟原來相同。自編設定的重調上限是 3 步、起始步長 0.01、步長下限 1e-6。
+
+RETUNE = probe.settings()
+CAVITIES = [1, 3, 5]
+Slopes = tuple[float, float, float, float, float, float]
+DOWN: Slopes = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)
+UP: Slopes = (0.0, -1.0, 0.0, -1.0, 0.0, -1.0)
+
+
+def _retune(objective: search.ChainObjective, start: NDArray[np.float32], ties: probe.Ties) -> search.DescentResult:
+    result = search.retune_cavities(objective, start, probe.designs(), RETUNE, ties=ties)
+    assert search.is_feasible(result.theta, probe.designs())
+    assert result.theta.tobytes() == np.asarray(result.steps[-1].theta, dtype=np.float32).tobytes()
+    return result
+
+
+def _linear(slopes: Slopes) -> search.ChainObjective:
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        value = 1.0 + jnp.sum(jnp.asarray(slopes, dtype=theta.dtype) * theta)
+        return value, _aux(value)
+
+    return cast(search.ChainObjective, objective)
+
+
+def _wall(side: str) -> NDArray[np.float32]:
+    """三片厚度 0.1、空腔貼在重調盒界的一邊：``low`` 是 0；``cap`` 是總深度上限 0.3 收出來的 0.2，不是家族的 0.25。"""
+    start = np.asarray([0.1, 0.05] * 3, dtype=np.float32)
+    lower, upper = search.retune_bounds(start, probe.designs())
+    start[CAVITIES] = (lower if side == "low" else upper)[CAVITIES]
+    if side == "cap":
+        assert np.all(start[CAVITIES] < 0.21)
+    return start
+
+
+@pytest.mark.parametrize("ties", ((), TIES), ids=("untied", "tied"))
+@pytest.mark.parametrize("side, slopes", (("low", DOWN), ("cap", UP), ("cap", (0.0,) * 6)), ids=("low", "depth_cap", "flat"))
+def test_retune_that_cannot_move_from_the_start_takes_no_step(side: str, slopes: Slopes, ties: probe.Ties) -> None:
+    """#995 起點就走不動（貼下界、貼總深度上限、整片平的）：0 步、只求起點那一次、位置與數值原樣、停在「步長到下限」。"""
+    start, objective = _wall(side), _linear(slopes)
+    result = _retune(objective, start, ties)
+    assert (len(result.steps) - 1, result.evaluations, result.stop_reason) == (0, 1, search.STOP_STEP)
+    assert result.final_trial_step < RETUNE.descent.min_step
+    assert result.theta.tobytes() == start.tobytes()
+    assert result.steps[0].value == float(objective(jnp.asarray(start))[0])
+
+
+@pytest.mark.parametrize("ties", ((), TIES), ids=("untied", "tied"))
+@pytest.mark.parametrize("side, slopes, inward", (("low", DOWN, 1.0), ("cap", UP, -1.0)), ids=("low", "depth_cap"))
+def test_retune_keeps_real_steps_and_drops_the_ones_that_stay_put(
+        side: str, slopes: Slopes, inward: float, ties: probe.Ties) -> None:
+    """#995 離界一步半：真的走兩步到界，第三步走不動。兩步都留著、每一列都有動、求值剛好 3 次、停在「步長到下限」。"""
+    edge = _wall(side)
+    start = edge.copy()
+    start[CAVITIES] += np.float32(inward * 1.5 * RETUNE.descent.initial_step)
+    result = _retune(_linear(slopes), start, ties)
+    assert (len(result.steps) - 1, result.evaluations, result.stop_reason) == (2, 3, search.STOP_STEP)
+    assert result.final_trial_step < RETUNE.descent.min_step
+    assert result.theta.tobytes() == edge.tobytes()
+    assert all(after.theta != before.theta and after.value < before.value
+               for before, after in zip(result.steps, result.steps[1:], strict=False))
+
+
+def test_retune_whose_paired_gradients_cancel_takes_no_step() -> None:
+    """#995 綁定的兩片斜率一正一負、平均是零，第三片不受力：空腔在盒子中間也走不動，要當成 0 步。"""
+    start = np.asarray([0.1, 0.05] * 3, dtype=np.float32)
+    result = _retune(_linear((0.0, 1.0, 0.0, 0.0, 0.0, -1.0)), start, TIES)
+    assert (len(result.steps) - 1, result.evaluations, result.stop_reason) == (0, 1, search.STOP_STEP)
+    assert result.theta.tobytes() == start.tobytes()
+
+
+def test_retune_rejecting_real_trials_never_accepts_the_one_that_rounds_to_nothing() -> None:
+    """#995 真的有動的試探全部變差、都不收；步長縮到位移小於一個單精度間距時位置沒變，不能反而被收成一步。
+    有動的那幾次照樣算求值次數（這裡數得出來）。"""
+    start = np.asarray([0.1, 0.05] * 3, dtype=np.float32)
+    slope, anchor = np.float32(1.0e-4), jnp.asarray(start)
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        shift = (theta - anchor)[jnp.asarray(CAVITIES)]
+        value = jnp.sum(slope * shift) + 1.0e6 * jnp.sum(shift * shift)
+        return value, _aux(value)
+
+    moving, trial = 0, RETUNE.descent.initial_step
+    while trial >= RETUNE.descent.min_step:
+        moving += bool(start[1] - np.float32(trial) * slope != start[1])
+        trial *= RETUNE.descent.backtrack_ratio
+    assert 0 < moving < loop.line_search_trials(RETUNE.descent)
+    result = _retune(cast(search.ChainObjective, objective), start, TIES)
+    assert (len(result.steps) - 1, result.evaluations, result.stop_reason) == (0, 1 + moving, search.STOP_STEP)
+    assert result.theta.tobytes() == start.tobytes()
+
+
+@pytest.mark.parametrize("ties, moving", (((), 3), ((), 5), (TIES, 3)), ids=("untied_second", "untied_third", "tied_second"))
+def test_retune_moves_the_later_cavity_while_the_first_one_is_stuck(ties: probe.Ties, moving: int) -> None:
+    """#995 第一個空腔貼在下界走不動、後面的空腔離界一步半：要看全部空腔有沒有動，不能只看第一個。後面那個真的走兩步到界
+    （第一步剛好一個起始步長、第二步被界截短），其餘每一格原樣；第三步全部走不動，求值剛好 3 次、停在「步長到下限」。"""
+    edge = _wall("low")
+    start = edge.copy()
+    start[moving] = np.float32(1.5 * RETUNE.descent.initial_step)
+    result = _retune(_linear(DOWN), start, ties)
+    first = start.copy()
+    first[moving] = start[moving] - np.float32(RETUNE.descent.initial_step)
+    assert first[moving] > 0.0
+    assert [np.asarray(step.theta, dtype=np.float32).tobytes() for step in result.steps] == [
+        start.tobytes(), first.tobytes(), edge.tobytes()]
+    assert (result.evaluations, result.stop_reason) == (3, search.STOP_STEP)
+    assert result.theta.tobytes() == edge.tobytes()
+
+
+def test_ordinary_descent_still_evaluates_and_counts_a_trial_that_rounds_to_nothing() -> None:
+    """#995 只改重調段：一般下降（取規格之前那一段）有動的試探都變差、步長縮到位移小於半個單精度間距時，照主線的老樣子
+    求值、收成一步，走到步數上限。用的是「不綁、沒有總深度上限」的合成一格，梯度 0.02 大於停止門檻 0.01，不會先停。"""
+    settings = RETUNE.descent
+    start, slope = np.asarray([1.0], dtype=np.float32), np.float32(0.02)
+    assert settings.gradient_norm_stop < slope
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        shift = theta - jnp.asarray(start)
+        value = jnp.sum(slope * shift) + 1.0e7 * jnp.sum(shift * shift)
+        return value, _aux(value)
+
+    tried, trial = 0, settings.initial_step
+    while start[0] - np.float32(trial) * slope != start[0]:
+        tried += 1
+        trial *= settings.backtrack_ratio
+    assert tried > 0 and trial >= settings.min_step
+    bounds = (np.asarray([0.0], dtype=np.float32), np.asarray([2.0], dtype=np.float32))
+    result = search.projected_descent(cast(search.ChainObjective, objective), start, bounds, settings, limits=())
+    assert (len(result.steps) - 1, result.stop_reason) == (settings.max_steps, search.STOP_MAX_STEPS)
+    assert result.evaluations == 1 + settings.max_steps * (tried + 1)
+    assert [step.step_size for step in result.steps] == [0.0] + [trial] * settings.max_steps
+    assert result.theta.tobytes() == start.tobytes()
+
+
+# 零目標那一場在併進 #995、#1795 之前的摘要（每段重調都含三步假步、沒有超線旗標），只當「舊帳本」用。#2142 換低頻分數時從主線
+# 7d73a450 那組重釘過（提交 f7815161a），差別只有版本號、分數常數、低頻三格的欄名與正負號的零。
+OLD_PLAIN_DIGESTS = {
+    "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
+    "ledger.jsonl": "919858fb6951e1ac55793894b197882ffb4f949eae98b23c540fc60d260144c2",
+    "templates.jsonl": "34448be4c274195afe255cde65e18b835fb2dc1bdcc11531d8fea872a2064ece",
+    "result.json": "f84a48b3b3d9de5e3e4542fb59c78881b68c36a164cd1dc248e58fe74b86ac92"}
+
+
+def _drop_floor_flags(row: Record) -> None:
+    """拿掉 #1795 多記的超線旗標（每一列、決定的基準、每個可估的候選）；這一場恆為零、從沒超線，記的都要是「沒超線」。"""
+    assert row.pop("matching_floor_breached") is False
+    decision = cast(Record | None, row["decision"])
+    if decision is None:
+        return
+    outcomes = cast(list[Record], decision["outcomes"])
+    if outcomes:
+        assert decision.pop("baseline_floor_breached") is False
+    for outcome in outcomes:
+        assert outcome.pop("matching_floor_breached") is False
+
+
+def _back_to_old(path: Path, base_sha256: str | None = None) -> None:
+    """把一本帳還原成 #995、#1795 之前的樣子，只做兩件事：拿掉超線旗標；0 步停掉的重調段補回走滿上限的假步
+    （同一點、起始步長、每步求值一次）。跟著變的只有列號、停止原因與最後試的步長、求值次數與累計，換樣板帳本另記
+    它依據的那本帳的摘要。"""
+    first, *lines = path.read_text(encoding="utf-8").splitlines()
+    header, rows, spent, total = json.loads(first), [], 0, 0
+    if base_sha256 is not None:
+        header["base_ledger_sha256"] = base_sha256
+    initial, limit = RETUNE.descent.initial_step, RETUNE.retune.steps
+    for row in map(json.loads, lines):
+        _drop_floor_flags(row)
+        if row["phase"].endswith("retune") and row["step_size"] == 0.0 and row["stop_reason"] == search.STOP_STEP:
+            open_row = {**row, "stop_reason": None, "final_trial_step": None, "evaluations": None}
+            rows += [open_row, *({**open_row, "step_size": initial} for _ in range(limit - 1))]
+            row = {**row, "step_size": initial, "stop_reason": search.STOP_MAX_STEPS, "final_trial_step": initial,
+                   "evaluations": 1 + limit}
+            spent += limit if row["round"] is not None else 0
+        if row["decision"] is not None:
+            total += row["decision"]["round_evaluations"] + spent
+            row["decision"].update(round_evaluations=row["decision"]["round_evaluations"] + spent, total_evaluations=total)
+            spent = 0
+        rows.append(row)
+    documents = [header, *({**row, "step": index} for index, row in enumerate(rows))]
+    path.write_text("".join(json.dumps(item, ensure_ascii=False, allow_nan=False) + "\n" for item in documents),
+                    encoding="utf-8")
+
+
+def test_ledgers_with_fake_steps_differ_only_by_them_and_still_open(plain: tuple[Path, Record], tmp_path: Path) -> None:
+    """#995、#1795 舊帳本照樣能用：拿掉超線旗標、把假步補回去，兩本帳要逐位等於以前釘的摘要（差別只有這兩件）；拿這份舊帳本重播結果、接續、
+    給結果頁列換樣板試過什麼，都讀得開、結果檔逐位同舊、帳本一個位元組都不改。"""
+    old = tmp_path / "old"
+    shutil.copytree(plain[0] / "plain", old)
+    _back_to_old(old / run.LEDGER_FILE)
+    _back_to_old(old / run.TEMPLATES_FILE, run.file_sha256(old / run.LEDGER_FILE))
+    (old / run.RESULT_FILE).unlink()
+    run.write_result(old, probe.problem("zero"))
+
+    def digests() -> dict[str, str]:
+        return {name: hashlib.sha256((old / name).read_bytes()).hexdigest() for name in OLD_PLAIN_DIGESTS}
+
+    assert digests() == OLD_PLAIN_DIGESTS
+    probe._resume(old, probe.problem("zero"))
+    assert digests() == OLD_PLAIN_DIGESTS
+    assert template_tries(old, {}) == template_tries(plain[0] / "plain", {}) != []
+
+
+def test_report_does_not_say_a_stuck_retune_repeats_the_same_point(plain: tuple[Path, Record]) -> None:
+    """#995 之後走不動就停：換過去那面沒有可重調的變數時，報告不准再說「同一點重複求值」，也不准說只調空腔
+    （槽寬、槽距這類不佔深度的連續參數也會調）；「無可重調變數」照留。"""
+    rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)[1]
+    lines = [line for line in report._template_round_lines(rows, True) if report.RETUNED in line and report.NOT_RETUNABLE in line]
+    assert lines
+    assert all("重複求值" not in line and "重調只調整其他面的可調參數，走不動就停" in line for line in lines)

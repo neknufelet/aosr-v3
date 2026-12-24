@@ -53,3 +53,8 @@ def test_endpoint_scores_and_improvements_use_matching_inputs(
     assert case['improvement_bitwise'] is True
     assert case['within_registered_sum_bound'] == [True, True]
     assert case['measured_kept'] is measured_case
+    assert case['floor_recorded'] is True  # #1795：沒超線記「零項」，不是「沒記」
+    breach = cast(dict[str, object], case['breach'])  # 超線：正式評分淘汰，記得下哪一項、最差 9.5 dB、登記簿的線 4 dB
+    assert breach['total'] is None and breach['reason'] == 'eliminated'
+    assert breach['floors'] == [{'reason': 'channel_matching_level_worst_beyond_limit', 'worst': 9.5, 'limit': 4.0, 'unit': 'dB',
+                                 'roles': ['left', 'right'], 'receiver_id': breach['worst_receiver']}]

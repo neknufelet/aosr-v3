@@ -139,7 +139,8 @@ def test_without_such_a_construction_the_reply_is_the_ordinary_one_and_nothing_i
     before = [build_result_view(result, quality_targets_path=TARGETS).model_dump(mode="json") for result in cases]
     for reply in before:
         assert "reference_only" not in reply and set(reply) <= MAIN_KEYS
-    assert MAIN_KEYS == set(ResultView.model_fields) - {"reference_only"}
+    # 平常不出現的欄位：這一格，與顫動有頻帶沒判時才有的那一句（#1843）；上面那行已經擋住它們混進一般回覆。
+    assert MAIN_KEYS == set(ResultView.model_fields) - {"reference_only", "flutter_gap_text"}
 
     def broken(*args: object) -> float:
         raise ValueError("讀不出來（考卷植的）")

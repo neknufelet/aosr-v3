@@ -12,7 +12,7 @@ from aosr.materials.scattering import MaterialScattering
 from tests.engine._fixed_scattering_cases import CARRIED, REPLACEMENT_KINDS, WALL_VALUES, _fixed_entry
 
 if TYPE_CHECKING:
-    from aosr.gradient.endpoint_six import Categories
+    from aosr.gradient.endpoint_six import NumpyScores
     from aosr.gradient.surface_design import SurfaceDesign
     from aosr.physics.fem_reduced import ReducedModel
     from aosr.reporting.scheme import Scheme
@@ -75,9 +75,11 @@ def _empty_six_category_arrays() -> SixCategoryArrays:
     )
 
 
-def _empty_numpy_scores(*_args: object) -> tuple[Categories, float | None, str | None]:
+def _empty_numpy_scores(*_args: object) -> NumpyScores:
     """只回符合型別與上游呼叫契約的佔位值；本探針不讀取終點 numpy 分數。"""
-    return (None, None, None, None, None, None), None, None
+    from aosr.gradient.endpoint_six import NumpyScores
+
+    return NumpyScores((None, None, None, None, None, None), None, None)
 
 
 _REAL_SCORING_CASES = frozenset({

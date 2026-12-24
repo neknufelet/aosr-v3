@@ -27,14 +27,20 @@ jobs:
       PKG_CONFIG_PATH: ${{ github.workspace }}/.venv/lib/pkgconfig
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       AOSR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # 檔位（docs／gui／full）照這一段真實差異算；推送沒有這兩格，一律全套。
+      AOSR_RANGE_BASE: ${{ github.event.pull_request.base.sha }}
+      AOSR_RANGE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 算差異要合併提交的兩個父提交與共同起點；淺 clone 拿不到就整跑升全套。
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.11.21"
       - name: 裝依賴
         run: uv sync --locked
-      - name: 固定本跑共用的歷史耗時快照
+      - name: 固定本跑共用的檔位計畫與歷史耗時快照
         id: history
         run: uv run python -m governance.status.record_step --name timing_history --out-dir governance/receipts/steps -- uv run python -m governance.status.shard_history
       - name: 上傳收據片段（前面紅了也要傳——那正是要留證據的時候）
@@ -358,10 +364,6 @@ jobs:
           key: ${{ steps.gmsh_libs_key.outputs.key }}
       - name: 掃描面不准有洞（宣告的 scope 要等於實際列舉的檔案集合）——自己跑一次乾淨樹
         run: uv run python -m governance.status.record_step --name scan_scope_has_no_holes --out-dir governance/receipts/steps -- uv run python -m governance.checks.scan_scope_has_no_holes --scan-root .
-      - name: 密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹
-        # 這一步要整條歷史。checkout 那邊的 fetch-depth: 0 是它的前提；淺 clone 上這支檢查
-        # 回 2（不准在看不到舊提交的樹上宣稱掃過全歷史）。
-        run: uv run python -m governance.status.record_step --name secrets_never_committed --out-dir governance/receipts/steps -- uv run python -m governance.checks.secrets_never_committed --scan-root .
       - name: 寫法警衛——自己跑一次乾淨樹
         # ruff 是這張卡的另一半（下一步），這一步只在 ruff 裝不起來的時候回 2。
         run: uv run python -m governance.status.record_step --name style_guard --out-dir governance/receipts/steps -- uv run python -m governance.checks.style_guard --scan-root .
@@ -502,6 +504,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/gmsh-apt-archives
           key: ${{ steps.gmsh_libs_key.outputs.key }}
+      - name: 密碼、金鑰、.env 不准進版控，歷史也要掃——自己跑一次乾淨樹
+        # 12-24 從 shard-b 搬來（#269）：它要跑約 90 秒，跟型別警衛同一片時，只改文件的那一跑全等 shard-b。
+        # 這一步要整條歷史。checkout 那邊的 fetch-depth: 0 是它的前提；淺 clone 上這支檢查
+        # 回 2（不准在看不到舊提交的樹上宣稱掃過全歷史）。
+        run: uv run python -m governance.status.record_step --name secrets_never_committed --out-dir governance/receipts/steps -- uv run python -m governance.checks.secrets_never_committed --scan-root .
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
       - name: 計算瀏覽器安裝包快取鑰匙
