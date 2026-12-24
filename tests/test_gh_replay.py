@@ -129,10 +129,11 @@ def test_strict_must_match_the_server_in_both_directions(
     source = (REPO / "governance/rules/merge-gate-read-back.toml").read_text(encoding="utf-8")
     line = "strict_required_status_checks = false\n"
     assert source.count(line) == 1, "老闆 2026-12-24 核准關掉：主卡登記的期望要是 false"
+    before, after = source.split(line)
     rules = tmp_path / "tree" / "governance" / "rules"
     rules.mkdir(parents=True)
     (rules / "merge-gate-read-back.toml").write_text(
-        source.replace(line, f"strict_required_status_checks = {str(card).lower()}\n"), encoding="utf-8")
+        f"{before}strict_required_status_checks = {str(card).lower()}\n{after}", encoding="utf-8")
     want = tomllib.loads(source)["settings"]
     checks: dict[str, object] = {"required_status_checks": [{"context": name} for name in want["required_checks"]]}
     if server is not None:

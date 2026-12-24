@@ -27,7 +27,7 @@ jobs:
       PKG_CONFIG_PATH: ${{ github.workspace }}/.venv/lib/pkgconfig
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       AOSR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      # 檔位（docs／gui／full）照這一段真實差異算；推送沒有這兩格，一律全套（governance/test_picker/tiers.py）。
+      # 檔位（docs／gui／full）照這一段真實差異算；推送沒有這兩格，一律全套。
       AOSR_RANGE_BASE: ${{ github.event.pull_request.base.sha }}
       AOSR_RANGE_HEAD: ${{ github.event.pull_request.head.sha }}
     steps:

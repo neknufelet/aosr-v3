@@ -258,7 +258,7 @@ def test_snapshot_carries_the_plan_and_only_the_seconds_it_needs(tmp_path: Path)
     packed = subject.with_plan(snapshot, plan, files, registry)
     assert validate_snapshot(packed) and packed['plan'] == plan and packed['times'] == dict.fromkeys(chosen, 3.0)
     # 分不出每片一支、或計畫指到不存在的考卷，都要升全套並寫明理由，秒數原樣留著。
-    for tests in ([files[1]], sorted([*files[:3], 'tests/test_zzz.py'])):
+    for tests in ([files[1]], sorted([*files[:3], f'{files[1]}.gone'])):
         raised = subject.with_plan(snapshot, {**plan, 'tests': tests}, files, registry)
         got = raised['plan']
         assert isinstance(got, dict) and got['tier'] == 'full' and '升全套' in got['reason'], raised

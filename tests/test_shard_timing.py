@@ -524,7 +524,7 @@ def test_narrow_plan_keeps_selected_group_members_together(tmp_path: Path) -> No
     assert assigned[FILES[0]] == assigned[FILES[1]]
 
 
-@pytest.mark.parametrize('tests', [FILES[:4], (*FILES[:5], 'tests/test_gone.py')], ids=['fewer-than-shards', 'not-collected'])
+@pytest.mark.parametrize('tests', [FILES[:4], (*FILES[:5], f'{FILES[5]}.gone')], ids=['fewer-than-shards', 'not-collected'])
 def test_narrow_plan_that_cannot_fill_shards_is_tool_broken(tmp_path: Path, tests: tuple[str, ...]) -> None:
     with pytest.raises(ToolBroken):
         subject.from_snapshot(FILES, registry_at(tmp_path), narrow_snapshot(tests))
@@ -558,7 +558,7 @@ def test_narrow_finalizer_control_and_negative_fixtures() -> None:
     forged = finalize(FIXTURES / 'green-must-be-real-green/case-tier-forged')
     assert len(forged) == 1 and '該考全套' in forged[0], forged
     dropped = finalize(FIXTURES / 'green-must-be-real-green/case-tier-test-dropped')
-    assert len(dropped) == 1 and "少考 ['tests/test_f.py']" in dropped[0], dropped
+    assert len(dropped) == 1 and f"少考 ['{FILES[5]}']" in dropped[0], dropped
     with pytest.raises(ToolBroken, match='收尾重算'):
         finalize(FIXTURES / 'green-must-be-real-green-tool-broken/broken-tier-without-recompute')
 
@@ -569,7 +569,7 @@ def reseal(part: Path, name: str, content: bytes) -> None:
     import json
     (part / 'shard' / name).write_bytes(content)
     digest = {'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
-    path = part / ('steps/pytest.json' if name == 'junit.xml' else 'shard/manifest.json')
+    path = part / 'steps' / 'pytest.json' if name == 'junit.xml' else part / 'shard' / 'manifest.json'
     row = json.loads(path.read_text())
     row['output' if name == 'junit.xml' else 'expected'].update(digest)
     path.write_text(json.dumps(row))
@@ -598,10 +598,10 @@ def test_narrow_tier_keeps_every_green_rule(tmp_path: Path, fault: str, word: st
         suite.set('tests', '10')
     reseal(part, 'junit.xml', ET.tostring(tree.getroot()))
     if fault == 'floor':
-        card = root / 'governance/rules/minimal-card.toml'
+        card = root / 'governance/rules' / 'minimal-card.toml'
         card.write_text(card.read_text().replace('collected_floor = 50', 'collected_floor = 60'))
     if fault == 'file-gone':
-        (root / 'tests/test_g.py').write_text('def test_one():\n    pass\n')
+        (root / FILES[6]).write_text('def test_one():\n    pass\n')
     bad = finalize(root)
     assert any(word in item for item in bad), bad
 
@@ -611,7 +611,7 @@ def test_plan_tests_must_match_in_every_shard(tmp_path: Path) -> None:
     import shutil
     root = tmp_path / 'control'
     shutil.copytree(FIXTURES / 'green-must-be-real-green-green/five-gui', root)
-    path = root / 'governance/receipts/parts/receipts-123-2-shard-c/shard/manifest.json'
+    path = root / 'governance/receipts/parts/receipts-123-2-shard-c' / 'shard' / 'manifest.json'
     row = json.loads(path.read_text())
     row['timing']['plan'].update(tier='full', tests=[])
     path.write_text(json.dumps(row))
