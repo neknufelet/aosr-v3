@@ -20,6 +20,7 @@ from tests.engine.test_gui_gradient_switch_browser import (
 )
 from tests.engine.test_gui_input_auto_check_3_browser import _ceiling_room
 from tests.engine.test_gui_input_auto_check_browser import _opened
+from tests.engine.test_gui_input_clear_undo_browser import _until_held
 
 START_PATH = f"/api/gradient/schemes/{NAME}/start"
 PLAN_PATH = f"/api/gradient/schemes/{NAME}/plan"
@@ -27,10 +28,11 @@ START_ERROR = "開跑失敗，請稍後再試"
 
 
 def _start_waiting(page: Page) -> list[Route]:
-    """攔住開跑請求，等它送出去才換選擇。"""
+    """攔住開跑請求，等它送出去、而且真的攔到手才回來。「送出去」的通知比攔截的回呼早到：只等前一個，機器忙時清單還是空的（#2126）。"""
     held = _hold_reply(page, START_PATH)
     with page.expect_request(lambda request: urlsplit(request.url).path == START_PATH):
         page.locator("#start").click()
+    _until_held(page, held, "開跑請求送出去了，卻沒有攔到")
     return held
 
 
@@ -74,6 +76,7 @@ def test_rebuild_of_a_deleted_scheme_explains_why_it_cannot_start(browser: Brows
         expect(page.locator("#job-rebuild")).to_have_count(0)
         _flush(page)
         expect(pick).to_have_value(SECOND)
+        _until_held(page, held, "乙的預覽請求沒有攔到")
         _release(page, held, SECOND)
         expect(page.locator("#start")).to_be_enabled()
 
@@ -157,6 +160,7 @@ def test_a_refusal_rewritten_after_its_re_preview_respects_a_job_looked_at_meanw
         if looked == "during-re-preview":
             _look_at_job(page, old)
             expect(message).to_be_empty()
+        _until_held(page, replans, "重新預覽的請求沒有攔到")
         _release(page, replans, NAME)
         assert message.inner_text() == ("" if looked == "during-re-preview" else START_ERROR)
 
