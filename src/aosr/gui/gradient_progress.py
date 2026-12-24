@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, TEMPLATES_FILE
+from aosr.gradient.matching_floor import refused_note
 
 
 def _rows(path: Path) -> list[dict[str, object]]:
@@ -96,12 +97,28 @@ def _later(written: object, times: list[float]) -> object:
     return newest.isoformat(timespec="seconds")
 
 
+def _shown_stop(folder: Path, reason: object) -> object:
+    """狀態檔存的停止原因照原句；有候選過了門檻、只因超線被擋下時後面多接一句，跟文字報告同一支。只解最後一列；
+    那一列讀不懂、或記的停止原因不是狀態檔這一個，就不接。"""
+    path = folder / LEDGER_FILE
+    if not isinstance(reason, str) or not path.is_file():
+        return reason
+    try:
+        row = json.loads(path.read_bytes().rstrip().rpartition(b"\n")[2])
+    except ValueError:
+        return reason
+    decision = row.get("decision") if isinstance(row, dict) and row.get("stop_reason") == reason else None
+    return reason + refused_note(decision) if isinstance(decision, dict) else reason
+
+
 def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, object]:
-    """``status`` 是狀態檔讀出來的那一份；還在跑（``running``）才拿帳本補那幾格。
+    """``status`` 是狀態檔讀出來的那一份；還在跑（``running``）才拿帳本補那幾格；停止原因的字不管跑完沒有都照 :func:`_shown_stop`。
 
     最後更新時間取狀態檔自己寫的時間與兩本帳的檔案時間較晚的那個（還沒有帳本就照狀態檔，不拿狀態檔的檔案時間蓋掉它）。
     """
     progress = dict(status)
+    if "stop_reason" in progress:
+        progress["stop_reason"] = _shown_stop(folder, progress["stop_reason"])
     if progress.get("state") != "running":
         return progress
     if (folder / LEDGER_FILE).is_file():

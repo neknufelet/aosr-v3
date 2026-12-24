@@ -36,6 +36,7 @@ from aosr.gradient.material_gradient_ledger import (
     decision_row, descent_rows, jump_row, read_ledger, truncate_rows,
 )
 from aosr.gradient.material_gradient import objective_reading, estimable, Unestimable
+from aosr.gradient.matching_floor import accepted_index
 from aosr.gradient.ties import check_ties_hold, unit_offsets
 
 
@@ -60,13 +61,14 @@ class Candidate(NamedTuple):
 
 
 class ConfirmedCandidate(NamedTuple):
-    """確認過的候選：跳點 θ、它的空腔重調、重調後的值、改善（基準重調後的值減它）。"""
+    """確認過的候選：跳點 θ、它的空腔重調、重調後的值、改善（基準重調後的值減它）、重調後超線沒有（沒記是 None）。"""
 
     candidate: Candidate
     jump_theta: FloatVector
     retune: DescentResult
     value: float | None
     improvement: float | None
+    matching_floor_breached: bool | None = None
 
 
 class RoundResult(NamedTuple):
@@ -91,6 +93,7 @@ class RoundResult(NamedTuple):
     evaluations: int
     seconds: float
     stop_reason: LoopStopReason | None
+    matching_floor_breached: bool | None = None
 
 
 class RoundSummary(NamedTuple):
@@ -243,7 +246,8 @@ def confirmation_round(objective: ChainObjective, theta_feasible: jax.Array | Fl
     """在目前可行 θ 算梯度（一次求值）、產候選，基準與每個候選各自從自己的起點做最多 K 步空腔重調再比。
 
     基準＝目前 θ 原樣重調（不問前面重調過沒有）；候選＝跳到候選點再重調；改善＝基準重調後的值減候選重調後的值。
-    最好的候選改善「超過」門檻才接受、交出它重調後的 θ；都沒超過就交出重調後的基準。沒有候選時不重調、θ 原樣。
+    沒有從「基準沒超線」換進超線的候選裡（#1795，:func:`~aosr.gradient.matching_floor.accepted_index`），最好的改善「超過」
+    門檻才接受、交出它重調後的 θ；都沒有就交出重調後的基準。沒有候選時不重調、θ 原樣。
     最壞求值次數（:func:`round_evaluation_bound`）大於 ``budget_left`` 就不開這一輪、不求值，記「求值到上限」。
     給了 ``should_stop`` 就在每次求值之前查一次（梯度那一次與每段重調裡的每一次），為真拋 ``SearchStopped``。
     ``ties`` 是綁定表（#1206）：一進來先檢查成對兩片逐位相等（接續時 θ 是從帳本讀回的），候選、跳點、重調都照單位。
@@ -280,17 +284,19 @@ def confirmation_round(objective: ChainObjective, theta_feasible: jax.Array | Fl
         retuned = retune_cavities(objective, jumped, designs, settings, should_stop=should_stop, ties=ties)
         value_after = retuned.steps[-1].value if retuned.steps else None
         confirmed.append(ConfirmedCandidate(candidate, jumped, retuned, value_after,
-                                            None if value_after is None else base_value - value_after))
-    best = max((item for item in confirmed if item.improvement is not None),
-               key=lambda item: float(item.improvement or 0.0), default=None)
-    accepted = best if best is not None and best.improvement is not None and best.improvement > settings.candidates.improvement_threshold else None
+                                            None if value_after is None else base_value - value_after,
+                                            retuned.steps[-1].matching_floor_breached if retuned.steps else None))
+    index = accepted_index(baseline.steps[-1].matching_floor_breached,
+                           [(item.improvement, item.matching_floor_breached) for item in confirmed],
+                           settings.candidates.improvement_threshold)
+    accepted = None if index is None else confirmed[index]
     chosen = accepted.retune if accepted is not None else baseline
     evaluations = 1 + baseline.evaluations + sum(item.retune.evaluations for item in confirmed)
     return RoundResult(True, bound, start_value, candidates, baseline, tuple(confirmed),
                        accepted.candidate if accepted is not None else None, chosen.theta, chosen.steps[-1].value,
                        chosen.steps[-1].screening_total, chosen.steps[-1].components, evaluations,
                        time.perf_counter() - clock,
-                       None if accepted is not None else LOOP_STOP_NO_IMPROVEMENT)
+                       None if accepted is not None else LOOP_STOP_NO_IMPROVEMENT, chosen.steps[-1].matching_floor_breached)
 
 
 # ---- 整場與接續 ----
@@ -303,6 +309,7 @@ class _LoopStart(NamedTuple):
     round: int
     total: int
     next_step: int
+    breached: bool | None = None
 
 
 def _jump_model(item: ConfirmedCandidate) -> CandidateJump:
@@ -323,7 +330,8 @@ def _segment_rows(result: RoundResult, round_index: int, first_step: int) -> lis
             continue
         start = item.retune.steps[0]
         batch = [jump_row(step, round_index, item.candidate.candidate_id, tuple(float(x) for x in item.jump_theta),
-                          start.value, start.screening_total, start.components, _jump_model(item)),
+                          start.value, start.screening_total, start.components, _jump_model(item),
+                          breached=start.matching_floor_breached),
                  *descent_rows(item.retune, "candidate_retune", step + 1, round=round_index,
                                candidate=item.candidate.candidate_id)]
         batches.append(batch)
@@ -348,7 +356,7 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
                      settings: MaterialGradientSettings, ledger_path: Path, header: MaterialGradientHeader,
                      should_stop: StopCheck | None) -> None:
     theta, value, screening, components = start.theta, start.value, start.screening_total, start.components
-    round_index, total, step = start.round, start.total, start.next_step
+    round_index, total, step, breached = start.round, start.total, start.next_step, start.breached
     while True:
         result = confirmation_round(objective, theta, designs, settings, ties=header.ties,
                                     budget_left=settings.candidates.max_evaluations - total, should_stop=should_stop)
@@ -361,15 +369,18 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
             theta = result.theta
             if (result.baseline is not None and result.value is not None and result.screening_total is not None
                     and result.components is not None):
-                # 有重調才換值；沒有候選的輪 θ 原樣，值、舊合分與分項沿用起點那一列（帳本核的就是這件事）。
+                # 有重調才換值；沒有候選的輪 θ 原樣，值、舊合分、分項與旗標沿用起點那一列（帳本核的就是這件事）。
                 value, screening, components = result.value, result.screening_total, result.components
+                breached = result.matching_floor_breached
         else:
             reason, bound = LOOP_STOP_MAX_EVALUATIONS, result.bound
         decision = RoundDecision(
             baseline_value=result.baseline.steps[-1].value if result.baseline is not None else None,
+            baseline_floor_breached=result.baseline.steps[-1].matching_floor_breached if result.baseline is not None else None,
             outcomes=tuple(CandidateOutcome(candidate=item.candidate.candidate_id,
                                             predicted_change=item.candidate.predicted_change,
                                             value=item.value, improvement=item.improvement,
+                                            matching_floor_breached=item.matching_floor_breached,
                                             rejection="候選跳點不可估" if not item.retune.steps else None,
                                             rejected_evaluations=item.retune.evaluations if not item.retune.steps else 0)
                            for item in result.confirmed),
@@ -377,7 +388,8 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
             accepted=result.accepted.candidate_id if result.accepted is not None else None,
             round_evaluations=result.evaluations, total_evaluations=total, next_round_bound=bound)
         append_rows(ledger_path, header, [decision_row(step, round_index, tuple(float(x) for x in theta), value,
-                                                       screening, components, result.seconds, decision, reason)])
+                                                       screening, components, result.seconds, decision, reason,
+                                                       breached=breached)])
         step += 1
         round_index += 1
         if reason is not None:
@@ -425,7 +437,7 @@ def _pre_loop_start(rows: Sequence[MaterialGradientRow], designs: Sequence[Surfa
     theta = np.asarray(last.theta(), dtype=np.float64)
     if not is_feasible(theta, designs):
         raise ValueError("帳本前段最後一列的 θ 不可行")
-    return _LoopStart(theta, *last.scores(), 0, 0, len(pre_loop))
+    return _LoopStart(theta, *last.scores(), 0, 0, len(pre_loop), last.matching_floor_breached)
 
 
 def run_rounds(objective: ChainObjective, theta_feasible: jax.Array | FloatVector, designs: Sequence[SurfaceDesign],
@@ -492,7 +504,7 @@ def resume_rounds(objective: ChainObjective, designs: Sequence[SurfaceDesign], s
         if last.decision is None or last.round is None:
             raise ValueError("決定列缺內容")
         start = _LoopStart(np.asarray(last.theta(), dtype=np.float64), *last.scores(), last.round + 1,
-                           last.decision.total_evaluations, decisions[-1] + 1)
+                           last.decision.total_evaluations, decisions[-1] + 1, last.matching_floor_breached)
         _check_should_continue(last.decision, start, designs, settings, header.ties)
         truncate_rows(ledger_path, header, decisions[-1] + 1)
     _continue_rounds(objective, start, designs, settings, ledger_path, header, should_stop)

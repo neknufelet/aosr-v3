@@ -191,7 +191,11 @@ function fieldsText(fields) { return fields.map(([name, value]) => `${name}：${
 function drawAlerts() {
   const target = $("alerts"); target.replaceChildren();
   if (view.furniture_flutter_text) target.append(node("p", view.furniture_flutter_text));
-  if (!view.alerts.length && !view.flutter_groups.length) { target.append(node("p", "沒有警戒")); return; }
+  const gap = view.flutter_gap_text || "";  // 顫動有頻帶沒判時不能只說沒有警戒（#1843）
+  if (!view.alerts.length && !view.flutter_groups.length) {
+    target.append(node("p", gap ? `${gap}，其餘沒有警戒` : "沒有警戒")); return;
+  }
+  if (gap) target.append(node("p", gap));
   for (const item of view.alerts) {
     const block = document.createElement("article");
     block.append(node("h3", item.heading_text));

@@ -21,6 +21,8 @@ v1 帳本接續一律拒收（訊息講明梯度目標加了大峰代理項）�
 
 #990（版本不升）：標頭多一格安裝方式 ``mount``，抄庚二帳本標頭；剛背不寫（逐位等於加這一格之前）、缺這一格讀成剛背。
 換樣板沿用這一次搜尋的安裝方式（不列舉安裝方式）。
+
+#1795（版本不升）：每一列、每個進重調的候選與重調後的基準多一格左右聲道差的超線旗標，同庚二帳本；沒有不寫、缺了讀成沒記。
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGrad
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
 from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores
 from aosr.gradient.folder_files import TEMPLATES_FILE
+from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left, fixed_targets_of,
 )
@@ -127,6 +130,7 @@ class TemplateOutcome(BaseModel):
     improvement: float | None
     rejection: str | None = None
     rejected_evaluations: int = Field(default=0, ge=0, strict=True)
+    matching_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _estimable(self) -> Self:
@@ -150,6 +154,7 @@ class TemplateDecision(BaseModel):
     total_evaluations: int = Field(ge=0, strict=True)
     next_round_bound: int | None = Field(ge=1, strict=True)
     rejected_quick: tuple[str, ...] = ()
+    baseline_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -170,11 +175,13 @@ class TemplateDecision(BaseModel):
         if self.baseline_value is not None and any(
                 outcome.improvement != self.baseline_value - outcome.value for outcome in self.outcomes if outcome.value is not None):
             raise ValueError("改善必須等於基準重調後的值減候選重調後的值")
-        best = max((outcome for outcome in self.outcomes if outcome.improvement is not None),
-                   key=lambda outcome: float(outcome.improvement or 0.0), default=None)
-        expected = best.candidate if best is not None and best.improvement is not None and best.improvement > self.threshold else None
+        check_decision_flags(self.baseline_floor_breached, [
+            (outcome.improvement is not None, outcome.matching_floor_breached) for outcome in self.outcomes])
+        index = accepted_index(self.baseline_floor_breached, [
+            (outcome.improvement, outcome.matching_floor_breached) for outcome in self.outcomes], self.threshold)
+        expected = None if index is None else self.outcomes[index].candidate
         if self.accepted != expected:
-            raise ValueError(f"接受的候選必須是改善最大且超過門檻的那一個（{expected}），記的是 {self.accepted}")
+            raise ValueError(f"接受的候選必須是沒有從沒超線換進超線、改善最大且超過門檻的那一個（{expected}），記的是 {self.accepted}")
         return self
 
 
@@ -221,6 +228,7 @@ class TemplateRow(BaseModel):
     unestimable_trials: int = Field(default=0, ge=0, strict=True)
     rejected_quick: tuple[str, ...] = ()
     rejected_candidates: tuple[str, ...] = ()
+    matching_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
     @field_validator("theta_hex")
     @classmethod
@@ -364,13 +372,14 @@ def _check_layout(surfaces: Surfaces, names: Sequence[str]) -> None:
 
 
 class TemplateStart(NamedTuple):
-    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分與三分項。"""
+    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分、三分項與超線旗標（沒記是 None）。"""
 
     surfaces: Surfaces
     theta_hex: tuple[str, ...]
     value: float
     screening_total: float
     components: Components
+    matching_floor_breached: bool | None = None
 
 
 # ---- 造列 ----
@@ -388,7 +397,7 @@ def quick_row(step: int, round: int, score: QuickScore, *,
     return _row(step=step, phase="quick_score", round=round, candidate=score.candidate_id, surfaces=score.surfaces,
                 variable_names=score.variable_names, theta_hex=tuple(float(value).hex() for value in score.theta),
                 value=score.value, screening_total=score.screening_total, components=score.components,
-                seconds=score.seconds,
+                seconds=score.seconds, matching_floor_breached=score.matching_floor_breached,
                 swapped_retunable=swapped_retunable(score.candidate_id, score.variable_names, settings=settings))
 
 
@@ -404,22 +413,24 @@ def segment_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
+        matching_floor_breached=item.matching_floor_breached,
     ) for offset, item in enumerate(result.steps))
 
 
 def decision_row(step: int, round: int, *, surfaces: Surfaces, variable_names: tuple[str, ...],
                  theta_hex: tuple[str, ...], value: float, screening_total: float, components: Components,
-                 seconds: float, decision: TemplateDecision, stop_reason: str | None) -> TemplateRow:
+                 seconds: float, decision: TemplateDecision, stop_reason: str | None,
+                 breached: bool | None = None) -> TemplateRow:
     """決定一列：這一輪交出去的配置、θ、值、舊合分與分項、整輪秒數、決定內容；整段停在這一輪時帶換樣板的停止原因。"""
     return _row(step=step, phase="template_decision", round=round, surfaces=surfaces, variable_names=variable_names,
                 theta_hex=theta_hex, value=value, screening_total=screening_total, components=components,
-                seconds=seconds, stop_reason=stop_reason, decision=decision)
+                seconds=seconds, stop_reason=stop_reason, decision=decision, matching_floor_breached=breached)
 
 
 # ---- 讀回驗證 ----
 
 def _point(row: TemplateRow | TemplateStart) -> tuple[object, ...]:
-    return (row.surfaces, row.theta_hex, row.value, row.screening_total, row.components)
+    return (row.surfaces, row.theta_hex, row.value, row.screening_total, row.components, row.matching_floor_breached)
 
 
 def _check_segments(rows: Sequence[TemplateRow]) -> None:
@@ -582,18 +593,20 @@ def _check_decision(label: str, parts: _Round, start: TemplateRow | TemplateStar
     if decision.quick_count != len(parts.quick) + len(decision.rejected_quick):
         raise ValueError(f"{label}：決定列記的快速評分數跟快速評分列數不同")
     quick_values = {str(item.candidate): item.value for item in parts.quick}
-    if [(item.candidate, item.quick_value, item.value) for item in decision.outcomes if item.rejection is None] != [
-            (name, quick_values[name], segment[-1].value) for name, segment in parts.candidates]:
-        raise ValueError(f"{label}：決定列記的候選、快速評分值或重調後的值跟前面的列不同")
-    if parts.baseline and decision.baseline_value != parts.baseline[-1].value:
-        raise ValueError(f"{label}：決定列的基準值不是基準重調最後一列的值")
+    if [(item.candidate, item.quick_value, item.value, item.matching_floor_breached)
+            for item in decision.outcomes if item.rejection is None] != [
+            (name, quick_values[name], segment[-1].value, segment[-1].matching_floor_breached) for name, segment in parts.candidates]:
+        raise ValueError(f"{label}：決定列記的候選、快速評分值、重調後的值或超線旗標跟前面的列不同")
+    if parts.baseline and (decision.baseline_value, decision.baseline_floor_breached) != (
+            parts.baseline[-1].value, parts.baseline[-1].matching_floor_breached):
+        raise ValueError(f"{label}：決定列的基準值或超線旗標不是基準重調最後一列的值")
     if parts.baseline:
         chosen = next((segment for name, segment in parts.candidates if name == decision.accepted), parts.baseline)
         if (*_point(row), row.variable_names) != (*_point(chosen[-1]), chosen[-1].variable_names):
-            raise ValueError(f"{label}：決定列交出去的配置、θ、值、舊合分或分項不是"
+            raise ValueError(f"{label}：決定列交出去的配置、θ、值、舊合分、分項或超線旗標不是"
                              f"{'接受的候選' if decision.accepted else '基準'}重調末列的")
     elif start is not None and _point(row) != _point(start):
-        raise ValueError(f"{label}：沒開的輪交出去的配置、θ、值、舊合分與分項必須是起點原樣")
+        raise ValueError(f"{label}：沒開的輪交出去的配置、θ、值、舊合分、分項與超線旗標必須是起點原樣")
     spent = decision.quick_count + sum(item.rejected_evaluations for item in decision.outcomes) + sum(item[-1].evaluations or 0 for item in (
         parts.baseline, *(segment for _, segment in parts.candidates)) if item)
     if decision.round_evaluations != spent or decision.total_evaluations != previous_total + spent:
@@ -704,6 +717,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                     raise ValueError(f"第 {index} 列（{row.candidate}）的可重調標記是舊版格式：這份是舊版算的，要從頭重跑")
                 else:
                     raise ValueError(f"第 {index} 列的 swapped_retunable 要是 {expected_retunable}，記的是 {row.swapped_retunable}")
+    check_flags_recorded([row.matching_floor_breached for row in rows], "換樣板帳本")
     _check_segments(rows)
     previous: TemplateRow | TemplateStart | None = start
     surfaces, total, seconds = header.initial_surfaces, 0, 0.0

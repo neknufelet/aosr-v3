@@ -30,7 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.gradient.matching_floor import crosses_matching_floor
+from aosr.gradient.matching_floor import crosses_matching_floor, floor_state
 from aosr.config.material_gradient import (
     DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed,
 )
@@ -166,8 +166,7 @@ class SnapResult(NamedTuple):
 
 
 class DescentStep(NamedTuple):
-    """一步：第幾步（0 是起點）、θ、值（梯度目標的新合分）、舊合分（第一階段兩分項合分）、三分項（主位起伏、
-    座位穩健性的聲道平均、大峰代理）、投影梯度範數、步長、秒數。"""
+    """第幾步（0 是起點）、θ、新合分、舊合分、三分項、投影梯度範數、步長、秒數、左右聲道差超線沒有（沒有六類是 None）。"""
 
     step: int
     theta: tuple[float, ...]
@@ -177,6 +176,7 @@ class DescentStep(NamedTuple):
     gradient_norm: float
     step_size: float
     seconds: float
+    matching_floor_breached: bool | None = None
 
 
 class DescentResult(NamedTuple):
@@ -639,7 +639,7 @@ def _descent_step(index: int, theta: jax.Array, value: jax.Array, aux: Objective
     """一步的紀錄：值（新合分）照目標函式交回的那一個，舊合分與三分項從同一次求值的分項讀。"""
     reading = objective_reading(aux)
     return DescentStep(index, tuple(float(x) for x in np.asarray(theta)), float(value), reading.screening_total,
-                       reading.components, gradient_norm, step, seconds)
+                       reading.components, gradient_norm, step, seconds, floor_state(aux))
 
 
 def descent_start(theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],
@@ -722,7 +722,9 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
             candidate = (jnp.clip(moved, lower, upper) if not limits else
                          jnp.asarray(project_to_limits(np.asarray(moved), np.asarray(lower), np.asarray(upper), limits)))
             predicted = float(jnp.sum(gradient * (candidate - theta)))
-            if not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0:
+            # 重調段投影後位置完全沒變（走不動）：不求值、不算一步（#995）；一般下降不走這一條。
+            if (not stop_on_gradient and not bool(jnp.any(candidate != theta))) or (
+                    not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0):
                 trial = settings.backtracked(trial)
                 continue
             check_stop(should_stop)
@@ -986,7 +988,7 @@ def retune_cavities(objective: ChainObjective, theta_feasible: jax.Array | Float
     """厚度固定在規格、所有面的空腔一起走同一個投影下降，**最多** ``[retune].steps`` 步。
 
     不因梯度小提早停；線搜尋退到步長下限仍沒過就不走這一步、停在「步長到下限」（起點就不可下降時是 0 步、
-    θ 原樣），停止原因與最後一次試的步長都交回、進帳本；走滿上限停在「步數到上限」。不硬湊步數。
+    θ 原樣），停止原因與最後一次試的步長都交回、進帳本；走滿上限停在「步數到上限」。不硬湊步數：位置沒變的試探不求值、不算一步。
     厚度的上下界相等，投影把它釘回原值、逐位不變；空腔上界收在總深度內，所以每一步都可行。
     ``should_stop`` 同 :func:`projected_descent`：每次求值之前查一次。``ties`` 是綁定表（#1206）：成對兩片的空腔用平均梯度
     一起走，進來時與每一步都檢查逐位相等。

@@ -64,7 +64,8 @@ def _old_schema(value: object) -> object:
     source = cast(dict[str, object], value)
     result = {key:_old_schema(item) for key,item in source.items()
               if key not in ('category_weights','unestimable_trials','rejected_quick','rejected_candidates',
-                             'rejection','rejected_evaluations')}
+                             'rejection','rejected_evaluations',
+                             'matching_floor_breached','baseline_floor_breached')}
     components = result.get('components')
     if isinstance(components,list):
         result['components'] = components[:3]
