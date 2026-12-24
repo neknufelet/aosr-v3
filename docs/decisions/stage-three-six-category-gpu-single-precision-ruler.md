@@ -1,7 +1,7 @@
 ---
 title: 第三階段 TMM 在顯卡上用單精度、矩陣乘法設全精度；#561 與 #562 兩把搜尋單精度尺各 0.001
 date_created: 2026-11-09
-date_modified: 2026-12-14
+date_modified: 2026-12-24
 status: accepted
 kind: governance
 supersedes: "material-stage-tmm-gpu-single-precision-search-ruler.md"
@@ -112,7 +112,7 @@ summary: "第三階段材料最佳化把 TMM（傳遞矩陣法）放在顯卡上
 
 ## #562 登記的六類搜尋目標單精度尺
 
-#562 把搜尋改用六類目標 J（`objective_total`：音色、聆聽區、早期反射、殘響、左右對稱五類加權，加上低頻類乘 0.25，低頻含代理、30～300 Hz；無因次）。
+#562 把搜尋改用六類目標 J（`objective_total`：音色、聆聽區、早期反射、殘響、左右對稱五類加權，加上低頻類乘 0.25；無因次）。低頻類當時含代理、30～300 Hz；2026-12-24（#2142）起換成三項低頻尺，尺的數字不動，舊的起點實量不代表新目標，要在顯卡上重量。
 2026-11-09 老闆核准：同一 θ、同一替身與搜尋設定，顯卡單精度鏈對中央處理器雙精度的 J 絕對差不得超過 0.001。
 唯一數值來源是 `blueprint/precision_contracts.toml` 的 `six_category_search_gpu_single_vs_cpu_double`，登記單位 absolute。
 

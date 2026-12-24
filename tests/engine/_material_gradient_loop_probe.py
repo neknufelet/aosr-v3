@@ -52,9 +52,8 @@ def _settings(base: MaterialGradientSettings, override: object) -> MaterialGradi
     return MaterialGradientSettings.model_validate({**base.model_dump(), "candidates": candidates.model_dump()})
 
 
-# 合成目標的分數常數：0.5·(v／1)＋0.5·(v／1)＝v（舊合分）、v＋代理權重·0（新合分）。
-SYNTHETIC_SCORES = ledger.ScoreConstants(component_weights=(0.5, 0.5), worse_references=(1.0, 1.0), proxy_weight=0.5,
-                                         proxy_worse_reference=1.0, proxy_temperature_db=0.5, category_weights=weights())
+# 合成目標的分數常數：三個分項 v、v、0，0.5·v＋0.5·v＋0.5·0＝v。
+SYNTHETIC_SCORES = ledger.ScoreConstants(low_frequency_axis_weights=(0.5, 0.5, 0.5), category_weights=weights())
 
 
 def synthetic_header(designs: tuple[gradient_search.SurfaceDesign, ...],

@@ -1,12 +1,14 @@
 """第三階段梯度目標的登記簿讀法（#561 壬一）：第一階段兩分項的設定，加上專用計分範圍與大峰代理的溫度、目標、權重。
 
 老闆 2026-10-30 拍 B：大峰的平滑代理進梯度目標當試驗；#1032 再加專用計分範圍。四格住品質登記簿第一階段那一段、鍵前綴
-``stage_three_gradient.``；只有梯度目標讀它們——第一階段合分（``stage_one_score``）只讀
+``stage_three_gradient.``；只有第三階段讀它們——第一階段合分（``stage_one_score``）只讀
 ``stage_one_low_frequency.*``、第二階段低頻頻響類只讀 ``low_frequency_three_axis.*``（#1986），兩邊的設定指紋都不含
 這四格，加這四格不動第一階段名次與第二階段的比較身分。
 #1032：第三階段以專用範圍重建兩分項設定與指紋；第一階段原設定不變。
 
-低頻計分仍讀具名四鍵；v2 指紋另收六類設定摘要與 ranking.category_weights，供六類搜尋核對身分。
+#2142（Florian 2026-12-24「改成一樣」）：搜尋的低頻那一類改用三項低頻尺（``low_frequency_three_axis_settings``），代理不再
+進搜尋總分；這四鍵只剩終點的歷史低頻對照與大峰診斷讀。v3 指紋收整段登記簿（含三項低頻尺）、六類設定摘要與
+ranking.category_weights，供六類搜尋核對身分；v2 是舊低頻尺，只用來認出舊搜尋。
 v1 指紋只供既有結果的終點唯讀核對。代理的較差參考必須等於第一階段兩分項那個值：較差參考只為無單位化，
 不相等時權重就不是登記的那個比例（同 ``StageOneScoreSettings`` 守兩分項相等的理由）。
 程式裡不寫任何溫度、權重或較差參考的數字。
@@ -25,7 +27,9 @@ from aosr.scoring.stage_one_score import (
     PRINCIPAL, SCORED_RANGE_KEY as STAGE_ONE_RANGE_KEY, StageOneScoreSettings, stage_one_settings_from_section,
 )
 
-GRADIENT_OBJECTIVE_VERSION: Final = "aosr.scoring.gradient_objective.v2"
+GRADIENT_OBJECTIVE_VERSION: Final = "aosr.scoring.gradient_objective.v3"
+# 六類、舊低頻尺（#2142 之前）：只用來認出舊搜尋，好用白話擋下。
+_OLD_RULER_VERSION: Final = "aosr.scoring.gradient_objective.v2"
 _PREFIX: Final[str] = "stage_three_gradient."
 PROXY: Final = "big_peak_proxy_db"
 TEMPERATURE_KEY: Final[str] = _PREFIX + "big_peak_proxy_temperature_db"
@@ -34,14 +38,14 @@ WEIGHTS_KEY: Final[str] = _PREFIX + "component_weights"
 SCORED_RANGE_KEY: Final[str] = _PREFIX + "scored_range_hz"
 # 這一支讀的登記簿條目（四格）；第一階段那幾格由 ``stage_one_score.SETTING_KEYS`` 管。
 SETTING_KEYS: Final[tuple[str, ...]] = (TEMPERATURE_KEY, PROXY_TARGET_KEY, WEIGHTS_KEY, SCORED_RANGE_KEY)
-# 三項低頻尺（``low_frequency_three_axis_settings.PREFIX``）；只寫字面值不匯入，那一支才不會被拉進評分公式的檔案閉包。
-_UNREAD_PREFIX: Final = "low_frequency_three_axis."
+# 三項低頻尺（``low_frequency_three_axis_settings.PREFIX``）：v2 的指紋不含它，認舊搜尋時照樣濾掉；只寫字面值不匯入。
+_THREE_AXIS_PREFIX: Final = "low_frequency_three_axis."
 
 
 @dataclass(frozen=True)
 class GradientObjectiveSettings:
     """梯度目標的設定：第一階段兩分項那一份、代理的溫度（dB）、代理的目標條目、代理的權重；
-    ``status`` 是四格與第一階段裡最低的狀態；v2 ``fingerprint`` 另含六類設定與排名權重摘要。"""
+    ``status`` 是四格與第一階段裡最低的狀態；``fingerprint`` 另含六類設定與排名權重摘要。"""
 
     stage_one: StageOneScoreSettings
     temperature_db: float
@@ -77,21 +81,30 @@ def _temperature(entry: object) -> tuple[SettingEntry, float]:
 
 
 def gradient_objective_settings(registry: QualityTargets, purpose_name: str) -> GradientObjectiveSettings:
-    """讀第一階段那一段：第一階段兩分項照 ``stage_one_settings_from_section``，再讀四個具名鍵。"""
-    low = gradient_objective_settings_from_section(registry.stage_one(purpose_name))
+    """第三階段目標的設定與身分。低頻那一類跟正式評分同一把三項低頻尺（#2142），整段登記簿收進指紋，改那把尺就換身分；
+    第一階段兩分項與代理那四格仍讀出來，給終點的歷史低頻對照與大峰診斷用。"""
+    return _six_category_settings(registry, purpose_name, registry.stage_one(purpose_name), GRADIENT_OBJECTIVE_VERSION)
+
+
+def old_ruler_objective_fingerprint(registry: QualityTargets, purpose_name: str) -> str:
+    """舊低頻尺那一版（v2）的指紋：三項低頻尺那時不收，照前綴濾掉。只拿來認出舊搜尋。"""
+    stored = registry.stage_one(purpose_name)
+    stage_one = stored.model_copy(update={table: tuple(
+        entry for entry in getattr(stored, table) if not entry.key.startswith(_THREE_AXIS_PREFIX))
+        for table in ("setting", "target", "weight")})
+    return _six_category_settings(registry, purpose_name, stage_one, _OLD_RULER_VERSION).fingerprint
+
+
+def _six_category_settings(registry: QualityTargets, purpose_name: str, stage_one: QualityPurpose,
+                           version: str) -> GradientObjectiveSettings:
+    low = gradient_objective_settings_from_section(registry.stage_one(purpose_name), objective_version=version)
     section = registry.purpose(purpose_name)
     # 摘要涵蓋六類的量法、代價形狀、類內權重、反射分區與類間權重；來源也保留在正規化內容裡。
     prefixes = ("timbre_balance.", "listening_area_stability.", "reflections_and_echo.",
                 "reverberation.", "channel_matching.", "direction_zones.")
     summary = [entry.model_dump(mode="json") for entry in sorted(section.entries, key=lambda entry: entry.key)
                if entry.key.startswith(prefixes) or entry.key == "ranking.category_weights"]
-    # 三項低頻尺住同一段：第二階段低頻頻響已經改用它（#1986），但梯度目標照 2026-12-16 定案續用原本的兩個低頻分項，
-    # 不讀它——照前綴濾掉，改那把尺不換第三階段身分。哪天梯度目標也換尺，這道濾網才拿掉。
-    stored = registry.stage_one(purpose_name)
-    stage_one = stored.model_copy(update={table: tuple(
-        entry for entry in getattr(stored, table) if not entry.key.startswith(_UNREAD_PREFIX))
-        for table in ("setting", "target", "weight")})
-    canonical = json.dumps({"objective_version": GRADIENT_OBJECTIVE_VERSION,
+    canonical = json.dumps({"objective_version": version,
         "low_frequency_fingerprint": low.fingerprint, "six_category_settings": summary,
         "product_low_frequency": stage_one.canonical()},
         sort_keys=True, separators=(",", ":"), allow_nan=False)

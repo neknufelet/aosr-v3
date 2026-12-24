@@ -50,9 +50,10 @@ def test_v4_report_snapshot_and_read_only_versions(tmp_path: Path) -> None:
         read_endpoint(tmp_path)
     with pytest.raises(ValueError, match='不准有'):
         EndpointRecord.model_validate({**document, 'six_category': None})
-    document['format_version'] = 'aosr.material_gradient_endpoint.v5'
-    with pytest.raises(ValueError, match='三組數'):
-        EndpointRecord.model_validate(document)
+    for version in ('v6', 'v5'):
+        document['format_version'] = f'aosr.material_gradient_endpoint.{version}'
+        with pytest.raises(ValueError, match='三組數'):
+            EndpointRecord.model_validate(document)
 
 
 
@@ -73,7 +74,7 @@ def test_report_seconds_line_adds_six_category_only_when_recorded(tmp_path: Path
     assert len(changed) == 1 and changed[0][1] == changed[0][0] + '、六類評分對照 2345.6'
 
 
-@pytest.mark.parametrize('version', ('aosr.material_gradient_endpoint.v5', 'aosr.material_gradient_endpoint.v4',
+@pytest.mark.parametrize('version', ('aosr.material_gradient_endpoint.v6', 'aosr.material_gradient_endpoint.v5', 'aosr.material_gradient_endpoint.v4',
                                   'aosr.material_gradient_endpoint.v3', 'aosr.material_gradient_endpoint.v2', 'broken'))
 def test_old_endpoint_cannot_be_recomputed_or_overwritten(tmp_path: Path, version: str) -> None:
     """在讀專案或求解前就拒收舊 endpoint；舊檔位元組不變。"""

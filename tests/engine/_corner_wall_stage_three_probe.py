@@ -245,7 +245,7 @@ def six(directory: Path) -> Record:
     cpu, cpu_calls, _ = six_loaded("cpu", (cases.SIX_TIE,))
     unmerged_value, unmerged_gradient = _evaluate(cpu.objective, theta)
     names = [design.surface_id for design in problem.designs]
-    c = args[3]
+    c = args[2]
     assert isinstance(c, SixCategoryConstants)
     scattering = np.asarray(dict(zip(single.dynamic_names, single.score_arrays, strict=True))["scattering_by_patch"])
     walls = chosen.scene.scattering_by_wall or {}

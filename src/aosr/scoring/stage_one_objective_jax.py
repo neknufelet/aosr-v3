@@ -58,6 +58,21 @@ class StageOneObjectiveArrays(NamedTuple):
     screening_total: jax.Array
 
 
+def seat_indices(receiver_set: ReceiverSet) -> tuple[int, list[int]]:
+    """主位與六個周圍點在座位組裡的序；不是一主位加前後左右上下六點、或座標重合就拒收。"""
+    surrounding = [index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.SURROUNDING]
+    directions = [receiver_set.points[index].direction_relative_to_primary for index in surrounding]
+    if (len(receiver_set.points) != 1 + len(STAGE_ONE_SURROUNDING_DIRECTIONS) or
+            len(surrounding) != len(STAGE_ONE_SURROUNDING_DIRECTIONS) or
+            set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS):
+        raise ValueError("座位必須是一個主位加前後左右上下六個周圍點")
+    positions = [point.position_m for point in receiver_set.points]
+    if len(set(positions)) != len(positions):
+        raise ValueError("座位座標不可重合")
+    primary = next(index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.PRIMARY)
+    return primary, surrounding
+
+
 def objective_constants(
     frequencies_hz: Sequence[float] | NDArray[np.float64],
     settings: StageOneScoreSettings,
@@ -87,16 +102,7 @@ def objective_constants(
             raise ValueError(f"計分頻率軸不可估（{reason.value}）")
     if isinstance(speaker_count, bool) or not isinstance(speaker_count, int) or speaker_count < 1:
         raise ValueError("喇叭數必須是正整數")
-    surrounding = [index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.SURROUNDING]
-    directions = [receiver_set.points[index].direction_relative_to_primary for index in surrounding]
-    if (len(receiver_set.points) != 1 + len(STAGE_ONE_SURROUNDING_DIRECTIONS) or
-            len(surrounding) != len(STAGE_ONE_SURROUNDING_DIRECTIONS) or
-            set(directions) != STAGE_ONE_SURROUNDING_DIRECTIONS):
-        raise ValueError("座位必須是一個主位加前後左右上下六個周圍點")
-    positions = [point.position_m for point in receiver_set.points]
-    if len(set(positions)) != len(positions):
-        raise ValueError("座位座標不可重合")
-    primary = next(index for index, point in enumerate(receiver_set.points) if point.role == ReceiverRole.PRIMARY)
+    primary, surrounding = seat_indices(receiver_set)
     octaves = np.log2(frequencies)
     return StageOneObjectiveConstants(
         log2_frequencies=octaves,

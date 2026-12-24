@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -24,11 +25,12 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_inputs
 from aosr.scoring import ranking
 from aosr.scoring.contract import QualityCategory
-from aosr.scoring.low_frequency_input import low_frequency_input
+from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_three_axis import score_three_axis
+from aosr.scoring.low_frequency_three_axis_jax import COMPONENTS, ThreeAxisObjectiveArrays, three_axis_from_pressures
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.receiver_set import primary_cross
-from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants, constant_material_flags
-from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
-from aosr.scoring.stage_one_score import score_stage_one, stage_one_score_settings
+from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_material_flags
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import reference_document, relative_item
 from tests.engine._geometric_early_jax_cases import scattering
@@ -111,39 +113,31 @@ def numpy_result(scheme: Scheme, pressure: np.ndarray) -> SchemeResult:
         physics_identity='phys-v1:'+'0'*64, run_date=date(2026,11,8), fem_energies=injected)
 
 
-def objective_low_frequency_cost(result: SchemeResult) -> float:
-    """第三階段梯度目標那把低頻尺（第一階段兩項合分）的正式 numpy 答案；不可估回 nan。
-
-    第二階段低頻頻響 #1986 起改用三項低頻尺，梯度目標照 2026-12-16 定案續用原本兩項：JAX 的低頻要對它自己那把尺，
-    拿同一份有限元素能量走第一階段的正式量法與合分重算，不拿正式排名那一類（另一把尺）來比。"""
-    roles = {channel.role: channel.speaker_id for channel in result.scheme.channel_group.channels}
-    energies: dict[tuple[str, str], tuple[float | None, ...]] = {}
-    axes: dict[tuple[str, str], tuple[str, ...]] = {}
-    for pair in result.pairs:
-        assert pair.report.points is not None
-        rows = [(point.frequency_hz, point.fem_energy) for point in pair.report.points if point.fem_energy is not None]
-        energies[roles[pair.role], pair.receiver_id] = tuple(energy for _, energy in rows)
-        axes[roles[pair.role], pair.receiver_id] = tuple(float(frequency).hex() for frequency, _ in rows)
-    settings = stage_one_score_settings(load_quality_targets(TARGETS), result.scheme.purpose)
-    data = low_frequency_input(candidate_id=result.scheme.scheme_id, speaker_ids=tuple(result.scheme.speakers),
-        receiver_set=result.scheme.receiver_set, axis=result.scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH,
-        energies=energies, frequency_hex=axes)
-    total = score_stage_one(evaluate_stage_one_low_frequency(data, scoring_range_hz=settings.scored_range_hz), settings).screening_total
-    return np.nan if total is None else total
+def jax_low_frequency(c: SixCategoryConstants, pressure: jnp.ndarray, scored: SixCategoryArrays, *, compiled: bool = False) -> list[float]:
+    """搜尋那一側的低頻，次序同 :func:`numpy_low_frequency`：七細項用六類那一支的同一份常數與算式（六類的回傳沒有帶細項），
+    三軸與低頻那一類取六類算出來的那幾格。"""
+    def measure(values: jnp.ndarray) -> ThreeAxisObjectiveArrays:
+        return three_axis_from_pressures(c.low_frequency(), jnp.transpose(values, (2, 0, 1)))
+    components = (jax.jit(measure) if compiled else measure)(pressure).components_db
+    return [*np.asarray(components).tolist(), *np.asarray(scored.low_frequency_axes).tolist(), float(scored.low_frequency_cost)]
 
 
-def on_objective_ruler(costs: np.ndarray, total: float, low: float, weights: np.ndarray) -> tuple[np.ndarray, float]:
-    """正式六類與總分裡的低頻換成梯度目標那把尺的值，其餘五類一個數都不動；拿來跟 JAX 的六類與產品合分比。"""
-    return np.asarray([*costs[:-1], low]), float(total + weights[-1] * (low - costs[-1]))
+def numpy_low_frequency(scheme: Scheme, pressure: np.ndarray) -> list[float]:
+    """正式評分的低頻：七細項（dB）、三軸代價、低頻那一類的代價（同一份聲壓走正式管線，前兩樣從正式酬載重算）。"""
+    result = numpy_result(scheme, pressure)
+    evaluation = next(e for e in result.candidate.evaluations if e.category.value == 'low_frequency_response')
+    assert isinstance(evaluation.payload, LowFrequencyResponsePayload)
+    score = score_three_axis(evaluation.payload.evaluation, three_axis_settings(load_quality_targets(TARGETS), scheme.purpose))
+    axes = (score.axis_low, score.axis_mid, score.axis_seat)
+    assert None not in axes
+    found = {item.name: float(item.value_db) for item in score.components if item.value_db is not None}
+    return [*(found[name] for name in COMPONENTS), *(float(value) for value in axes if value is not None), float(numpy_costs(result)[0][-1])]
 
 
 def numpy_costs(result: SchemeResult) -> tuple[np.ndarray, float]:
-    """六類與總分的 numpy 答案，照第三階段梯度目標的定義：五類取正式評估，低頻取 ``objective_low_frequency_cost``。"""
+    """六類與總分的 numpy 答案：六類都取正式評估與正式排名，搜尋目標用同一把尺（#2142），不另外換算。"""
     rules = ranking.read_ranking_rules(load_quality_targets(TARGETS), result.scheme.purpose)
     settled = tuple(ranking._settle(e, rules) for e in result.candidate.evaluations)
     values = {e.category.value: np.nan if e.category_cost is None else e.category_cost.value for e in settled}
-    values[QualityCategory.LOW_FREQUENCY_RESPONSE.value] = low = objective_low_frequency_cost(result)
     lines, _, _ = ranking._classify(settled, rules)
-    total = sum(line.category_weight * low if line.identity.category is QualityCategory.LOW_FREQUENCY_RESPONSE
-                else line.weighted_cost for line in lines)
-    return np.asarray([values[name] for name in NAMES]), total
+    return np.asarray([values[name] for name in NAMES]), sum(line.weighted_cost for line in lines)

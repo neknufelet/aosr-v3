@@ -4,7 +4,7 @@
 資料夾鎖的描述子經 ``pass_fds`` 繼承（父行程不解鎖、子行程活著鎖就在）。搜尋依 project 的裝置核 JAX 平台與雙精度；顯卡只讓計算鏈用單精度，終點仍是中央處理器＋雙精度，
 不是就失敗、不算。狀態檔只由這裡寫：開始寫 running（帶自己的行程編號），收尾寫 finished／stopped／failed／interrupted；
 進度數字（帳本記的累計求值次數、做完幾輪、最後一列的值；庚三多兩欄：換樣板帳本記的累計求值次數與做完幾輪）在寫的那一刻
-從帳本讀。
+從帳本讀。跑的途中每算完一次另寫 ``search-progress.json``（``search_progress``，#2137），收尾就拿掉。
 
 起它的父行程建子行程時擋著 SIGINT、SIGTERM、SIGHUP（遮罩會繼承），所以入口裝好轉換就把這三個放開；
 擋著那段收到的訊號放開時才送到，照樣轉成中斷。
@@ -37,6 +37,7 @@ from aosr.gradient.run import (
     LEDGER_FILE, STATUS_FILE, GradientStatus, State, ledger_progress, now_text, resume_search, run_search,
     read_project, stop_requested, write_json_atomic,
 )
+from aosr.gradient.search_progress import SearchReporter
 from aosr.gradient.template_ledger import template_ledger_progress
 from aosr.gradient.ties import TieBroken
 
@@ -81,15 +82,17 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
         return should_stop()
 
     started = now_text()
+    reporter: SearchReporter | None = None
     try:
         _status(folder, "running", started)
+        reporter = SearchReporter(folder, started, interruptible_stop)
         project = read_project(folder)
         platforms = "cuda,cpu" if project.device == "gpu" else "cpu"
         if runtime.jax_settings() != (platforms, True):
             raise RuntimeError(f"梯度子行程要 {platforms}＋雙精度，生效的是 {runtime.jax_settings()!r}")
         if project.device == "gpu" and jax.default_backend() != "gpu":
             raise RuntimeError("顯卡搜尋需要 GPU 裝置，不能退回 CPU")
-        (run_search if mode == "start" else resume_search)(folder, should_stop=interruptible_stop)
+        (run_search if mode == "start" else resume_search)(folder, should_stop=reporter)
         _status(folder, "finished", started)
     except Unestimable as error:
         message = f"{error}；這是決定性的，接續會得到同一個結果；要換輸入或設定"
@@ -109,6 +112,9 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
         sys.stderr.write(message + "\n")
         _status(folder, "failed", started, message)
         return EXIT_FAILED
+    finally:
+        if reporter is not None:
+            reporter.close()
     return EXIT_DONE
 
 

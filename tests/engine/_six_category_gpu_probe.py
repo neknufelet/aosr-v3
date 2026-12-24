@@ -29,8 +29,7 @@ from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_pressures
 from aosr.reporting.scheme import Scheme
-from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
-from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, _six_category_costs
+from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, six_category_costs
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._material_gradient_gpu_probe import model
 from tests.engine.test_material_gradient import _settings
@@ -58,7 +57,7 @@ def problem_case() -> tuple[Scheme, ReducedModel, MaterialGradientSettings, run.
 def factory(room: ReducedModel, designs: tuple[g.SurfaceDesign, ...], c: SixCategoryConstants,
             single: bool, *, scattering_by_wall: Mapping[str, float] | None) -> chain.SixCategoryChainObjective:
     air, ranges = construction_environment(density_kg_m3=room.density_kg_m3, sound_speed_m_s=room.sound_speed_m_s)
-    return chain.six_category_chain_objective(room, designs, c.objective(), c, air=air, ranges=ranges,
+    return chain.six_category_chain_objective(room, designs, c, air=air, ranges=ranges,
         frequencies=room.frequencies_hz, frequency_batch=16, single_precision=single, scattering_by_wall=scattering_by_wall)
 
 
@@ -104,16 +103,15 @@ def boundary_types(room: ReducedModel, designs: tuple[g.SurfaceDesign, ...], c: 
             materials.extend(str(x.dtype) for x in values)
             return values
         return call
-    def observe_score(c: SixCategoryConstants, *args: jax.Array,
-                      low_frequency: Callable[[jax.Array],jax.Array]) -> SixCategoryArrays:
+    def observe_score(c: SixCategoryConstants, *args: jax.Array) -> SixCategoryArrays:
         inputs.extend(str(x.dtype) for x in args[:5])
-        return _six_category_costs(c, *args, low_frequency=low_frequency)
+        return six_category_costs(c, *args)
     def observe_pressure(reduced: ReducedConstants, z: jax.Array, *, rigid_mask: jax.Array,
                          frequency_batch: int | None) -> jax.Array:
         result = reduced_pressures(reduced,z,rigid_mask=rigid_mask,frequency_batch=frequency_batch)
         pressures.append(str(result.dtype))
         return result
-    with patch.object(chain,'_impedance_function',observe_impedances), patch.object(chain,'_six_category_costs',observe_score), patch.object(chain,'reduced_pressures',observe_pressure):
+    with patch.object(chain,'_impedance_function',observe_impedances), patch.object(chain,'six_category_costs',observe_score), patch.object(chain,'reduced_pressures',observe_pressure):
         factory(room,designs,c,True,scattering_by_wall=scattering_by_wall)(theta)
     return dict(input_dtypes=inputs,material_dtypes=materials,pressure_dtype=pressures[0])
 
@@ -171,22 +169,16 @@ def numeric(output: Path) -> dict[str, object]:
     single = factory(room,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)
     assert isinstance(single, SixCategorySinglePrecisionObjective)
     theta = jnp.asarray(g.baseline_theta(designs))
-    old = g.chain_objective(room, designs, c.objective(), air=air, ranges=ranges,
-        frequencies=room.frequencies_hz, frequency_batch=16, single_precision=True)
-    (old_value, old_aux), _ = g.compiled_evaluator(old)(theta)
     (value, aux), derivative = g.compiled_evaluator(single)(theta)
     (double, double_aux), _ = g.compiled_evaluator(factory(room,designs,c,False,scattering_by_wall=scheme.scene.scattering_by_wall))(theta)
-    assert isinstance(old_aux,GradientObjectiveArrays) and isinstance(aux,chain.SixCategoryChainAux)
-    assert isinstance(double_aux,chain.SixCategoryChainAux)
-    low = (aux.low_frequency.mean_own_line_ripple_rms_db, aux.low_frequency.mean_seat_robustness_rms_db, aux.low_frequency.big_peak_proxy_db)
-    control = (old_aux.mean_own_line_ripple_rms_db, old_aux.mean_seat_robustness_rms_db, old_aux.big_peak_proxy_db)
+    assert isinstance(aux,chain.SixCategoryChainAux) and isinstance(double_aux,chain.SixCategoryChainAux)
+    low, control = np.asarray(aux.categories.low_frequency_axes), np.asarray(double_aux.categories.low_frequency_axes)
     leaves, expected = jax.tree.leaves(aux), jax.tree.leaves(double_aux)
     mutated_matrix = room.matrices.stiffness.copy()
     mutated_matrix[0,0] *= 2
     mutant = dataclasses.replace(room,matrices=dataclasses.replace(room.matrices,stiffness=mutated_matrix))
     mutated = factory(mutant,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)(theta)[0]
-    return dict(control_equal=[np.asarray(a).tobytes()==np.asarray(b).tobytes() for a,b in zip(low,control,strict=True)],
-        control_hex=[[float(a).hex(),float(b).hex()] for a,b in zip(low,control,strict=True)],
+    return dict(low_axes=dict(single=low.tolist(),double=control.tolist()),
         absolute_differences=[abs(float(a)-float(b)) for a,b in zip((*aux.categories[:6],value,aux.product_total),(*double_aux.categories[:6],double,double_aux.product_total),strict=True)],
         double_j=float(double),single_j=float(value),mutated_j=float(mutated),
         gradient_dtype=str(derivative.dtype),gradient_finite=bool(jnp.all(jnp.isfinite(derivative))),

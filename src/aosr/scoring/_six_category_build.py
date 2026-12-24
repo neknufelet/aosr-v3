@@ -45,16 +45,14 @@ from aosr.scoring import _six_category_plan as plan
 from aosr.scoring._six_category_constants import CATEGORY_NAMES, SixCategoryConstants
 from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, listening_axis, zone_limits
-from aosr.scoring.gradient_objective_jax import gradient_objective_constants
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+from aosr.scoring.low_frequency_three_axis_jax import three_axis_objective_constants
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.ranking import read_ranking_rules
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.scoring.reflections_cost import time_weighting
 from aosr.scoring.reflections_jax import reflection_geometry, reflection_setting
 from aosr.scoring.reverberation_cost import target_intervals
 from aosr.scoring.reverberation_cost_jax import reverberation_cost_settings, reverberation_eligibility
-from aosr.scoring.stage_one_objective_jax import objective_constants
-from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.scoring.timbre_cost_jax import cost_constants
 
 
@@ -146,12 +144,10 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
         result['timbre_'+prefix+'_weights'] = pair.weights
     for prefix, shape in (('timbre_shape', timbre.timbre_shapes), ('listening_shape', timbre.listening_shapes), ('matching_shape', timbre.matching_shapes)):
         result.update({prefix+'_'+name: np.asarray(item) for name, item in zip(shape._fields, shape, strict=True)})
-    product = objective_constants(fem, stage_one_score_settings(registry, scheme.purpose), scheme.receiver_set,
-                                  len(scheme.channel_group.channels), frequency_axis=frequency_axis)
-    objective = gradient_objective_constants(fem, gradient_objective_settings(registry, scheme.purpose), scheme.receiver_set,
-                                             len(scheme.channel_group.channels), frequency_axis=frequency_axis)
+    low = three_axis_objective_constants(fem, three_axis_settings(registry, scheme.purpose), scheme.receiver_set,
+                                         len(scheme.channel_group.channels), frequency_axis=frequency_axis)
     reverb = reverberation_cost_settings(registry.purpose(scheme.purpose))
-    for prefix, constants in (('product', product), ('objective', objective), ('reverb', reverb)):
+    for prefix, constants in (('low', low), ('reverb', reverb)):
         result.update({prefix+'_'+name: np.asarray(value) for name, value in zip(constants._fields, constants, strict=True)})
     rules = reverberation_eligibility(registry.purpose(scheme.purpose))
     result.update(reverb_critical_mask=rules.critical_mask, reverb_max_unavailable_bands=np.asarray(rules.max_unavailable_bands),

@@ -284,7 +284,7 @@ def test_no_alternatives_round_is_not_opened_and_ledger_says_so(tmp_path: Path) 
     settings = _settings().model_copy(update={"family": ()})
     context = _context(settings)
     surfaces = tuple((str(item[0]), None) for item in START)
-    start = templates.TemplateStart(surfaces, (), 4.25, 1.25, expand_components(4.25,1.25,(2.0,4.0,0.5)))
+    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25,4.25,(2.0,4.0,0.5)))
     header = synthetic_header(settings, surfaces, kept_walls(KEPT))
     result = segment.run_template_rounds(context, tmp_path / "t.jsonl", header, start)
     assert (result.stop_reason, result.rounds, result.evaluations) == (rounds.TEMPLATE_STOP_NO_ALTERNATIVES, 1, 0)
@@ -297,7 +297,7 @@ def test_resume_finished_template_ledger_recovers_torn_tail_after_preflight(tmp_
     settings = _settings().model_copy(update={"family": ()})
     context = _context(settings)
     surfaces = tuple((str(item[0]), None) for item in START)
-    start = templates.TemplateStart(surfaces, (), 4.25, 1.25, expand_components(4.25, 1.25, (2.0, 4.0, 0.5)))
+    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25, 4.25, (2.0, 4.0, 0.5)))
     header = synthetic_header(settings, surfaces, kept_walls(KEPT))
     path = tmp_path / "templates.jsonl"
     expected = segment.run_template_rounds(context, path, header, start)
@@ -620,8 +620,8 @@ def test_two_variable_bare_plate_wool_is_not_retunable_and_reported(tmp_path: Pa
     names = gradient_search.design_names(designs)
     assert names == ("floor.layer2.thickness_m", "floor.layer1.thickness_m")
     theta = np.asarray([0.05, 0.001], dtype=np.float64)
-    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
-    score = rounds.QuickScore("floor", "plate_bare", surfaces, names, theta, 2.0, 0.5, components, 0.1)
+    components = expand_components(2.0, 2.0, (2.0, 1.0, 0.25))
+    score = rounds.QuickScore("floor", "plate_bare", surfaces, names, theta, 2.0, 2.0, components, 0.1)
     qrow = templates.quick_row(0, 0, score)
     assert qrow.swapped_retunable is False
     assert report.NOT_RETUNABLE in report._quick_label(qrow, {}, [qrow])
@@ -650,9 +650,9 @@ def test_discrete_slot_width_row_is_readable_without_the_settings_file(tmp_path:
     preset = LibraryPreset(id=SLOT, material={**PRESETS[SLOT], "layers": layers[:-1]})
     designs = gradient_search.wall_designs_from_presets((SLOT, None, None, None, None, None), settings, (preset,))
     surfaces = rounds.surfaces_of(designs)
-    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    components = expand_components(2.0, 2.0, (2.0, 1.0, 0.25))
     score = rounds.QuickScore("floor", "slot_wool", surfaces, gradient_search.design_names(designs),
-                              np.asarray([0.05, 0.005]), 2.0, 0.5, components, 0.1)
+                              np.asarray([0.05, 0.005]), 2.0, 2.0, components, 0.1)
     row = templates.quick_row(0, 0, score, settings=settings)
     assert row.swapped_retunable is False
     header = synthetic_header(settings, (("floor", None), *surfaces[1:]), kept_walls(KEPT))
@@ -672,12 +672,12 @@ def test_truncate_template_rows_recovers_partial_tail_and_guards_corrupt_complet
                                                         kept=kept_walls(KEPT))
     names = gradient_search.design_names(designs)
     theta = gradient_search.baseline_theta(designs)
-    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
+    components = expand_components(2.0, 2.0, (2.0, 1.0, 0.25))
     decision = templates.TemplateDecision(
         baseline_value=None, quick_count=0, outcomes=(), threshold=settings.candidates.improvement_threshold,
         accepted=None, round_evaluations=0, total_evaluations=0, next_round_bound=None)
     row = templates.decision_row(0, 0, surfaces=start_surfaces, variable_names=names,
-                                 theta_hex=tuple(float(v).hex() for v in theta), value=2.0, screening_total=0.5,
+                                 theta_hex=tuple(float(v).hex() for v in theta), value=2.0, screening_total=2.0,
                                  components=components, seconds=0.1, decision=decision,
                                  stop_reason=rounds.TEMPLATE_STOP_NO_ALTERNATIVES)
     path = tmp_path / "templates.jsonl"

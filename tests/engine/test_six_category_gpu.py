@@ -5,9 +5,11 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import numpy as np
 import pytest
 
 from aosr.runtime import child_process_env, configure_jax
@@ -36,8 +38,13 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     return data
 
 
-def test_single_low_frequency_control_is_bitwise(measured: dict[str, object]) -> None:
-    assert measured['control_equal'] == [True]*3, measured['control_hex']
+def test_single_pressure_low_frequency_axes_are_recorded_without_a_gate(
+        measured: dict[str, object], record_property: Callable[[str, object], None]) -> None:
+    """單精度的三軸沒有登記的尺：只守三格都有限、差記在 junit 屬性；閘門只看搜尋總分的絕對差（下面那題，#2142 審查）。"""
+    axes = cast(dict[str, list[float]], measured['low_axes'])
+    errors = [abs(a-b) for a, b in zip(axes['single'], axes['double'], strict=True)]
+    assert len(errors) == 3 and all(np.isfinite(errors)), axes
+    record_property('single_low_frequency_axes_differences', errors)
 
 
 def _review_probe_env(jax_cache_dir: Path | None = None) -> dict[str, str]:

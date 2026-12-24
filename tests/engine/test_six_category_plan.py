@@ -21,7 +21,9 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
+from tests.engine._precision_contracts import contract_value
 from tests.engine.test_six_category_jax import _tolerances
+from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 
@@ -61,6 +63,17 @@ def test_each_category_and_total_match_the_plan_numpy_pipeline(measured: dict[st
     # 窗內路徑的最高階跟著產品窗走：15 ms 時 [4, 4]，#1468 起 20 ms 是 [5, 5]。
     assert record['reflection_orders'] == ([6, 4] if name == 'angled' else [5, 5])  # 切大角那間房喇叭離斜牆近，補到的階數不同
     assert record['reflection_coverage'] == [True, True]
+
+
+@pytest.mark.parametrize('name', ('whole', 'zoned', 'furniture', 'corner'))
+def test_low_frequency_items_and_axes_match_the_formal_ruler_in_a_cut_corner_room(measured: dict[str, object], name: str) -> None:
+    """#2142 抓：切角房的七細項或三軸有一項接錯，被加總或換算蓋過去；照登記的相對差比，不加下限。"""
+    record = _record(measured, name)
+    formal = np.asarray(record['low_formal'], dtype=float)
+    assert formal.shape == (11,) and np.all(formal[7:] > 0)
+    for key in ('double', 'compiled'):
+        actual = np.asarray(record['low_'+key], dtype=float)
+        assert _within_contract(actual, formal, contract_value('stage_one_objective_jax_vs_python')), (name, key, actual, formal)
 
 
 @pytest.mark.parametrize('name', ('whole', 'corner'))

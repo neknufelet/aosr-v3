@@ -275,7 +275,7 @@ _SIX_CATEGORY_SECURITY_SCRIPT = (
     "for field, bad_val in (('angles_deg', np.asarray([90.0])), ('paris_angles_deg', np.asarray([30.0])), ('paris_angles_deg', np.asarray([30.0, 30.0])), ('paris_angles_deg', np.asarray([60.0, 30.0]))):\n"
     "    bad_c = base._replace(**{field: bad_val})\n"
     "    must_reject(f'double_arrays_{field}', lambda c=bad_c: double_precision_score_arrays(c), (ValueError,))\n"
-    "    must_reject(f'factory_{field}', lambda c=bad_c: chain.six_category_chain_objective(room, gpu_problem.designs, base.objective(), c, air=kwargs['air'], ranges=kwargs['ranges'], frequencies=c.fem_frequencies_hz, scattering_by_wall=None), (ValueError,))\n"
+    "    must_reject(f'factory_{field}', lambda c=bad_c: chain.six_category_chain_objective(room, gpu_problem.designs, c, air=kwargs['air'], ranges=kwargs['ranges'], frequencies=c.fem_frequencies_hz, scattering_by_wall=None), (ValueError,))\n"
     "print('OK')\n"
 )
 

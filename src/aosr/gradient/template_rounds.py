@@ -100,7 +100,7 @@ class TemplatePoint(NamedTuple):
 
 
 class QuickScore(NamedTuple):
-    """一個（面, 目標）的快速評分：換過去的配置、變數名、θ、值（新合分）、舊合分與三分項、秒數
+    """一個（面, 目標）的快速評分：換過去的配置、變數名、θ、值（六類合分）、低頻那一類的代價、11 格分項（三軸、六類、兩個總分）、秒數
     （重建目標、編譯與求值一起量）。"""
 
     surface_id: str
@@ -304,7 +304,7 @@ def swap(designs: Sequence[SurfaceDesign], theta: FloatVector, surface_id: str, 
 
 def quick_scores(point: TemplatePoint, context: TemplateContext, *,
                  should_stop: StopCheck | None = None) -> tuple[QuickScore, ...]:
-    """每個（面, 目標）各求值一次（不重調）：換過去、重建目標、編譯、求值；記值、舊合分、三分項與秒數。目標用完就丟。
+    """每個（面, 目標）各求值一次（不重調）：換過去、重建目標、編譯、求值；記值、低頻那一類的代價、分項與秒數。目標用完就丟。
 
     非有限的值拒收（帳本不收、也排不出名次）。順序照 :func:`alternatives`。
     """

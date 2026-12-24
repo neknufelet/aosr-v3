@@ -68,7 +68,7 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
     designs = designs_for(scheme, c, carried)
     theta = jnp.asarray(old.baseline_theta(designs))
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    objective = chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+    objective = chain.six_category_chain_objective(model, designs, c, air=air, ranges=ranges,
                                                    frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     seen: list[tuple[SixCategoryConstants, tuple[jax.Array, ...]]] = []
 
@@ -88,12 +88,9 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
     pressure = np.transpose(np.asarray(inputs[4]), (2, 0, 1))
     context = endpoint_six.ScoringContext(scheme, c, CAPABILITIES, DIRECTIVITY, 'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
     ending = endpoint_six.score_comparison(context, model, designs, np.asarray(theta), pressure, pressure, exported)
-    # 終點的 numpy 那一欄低頻是正式的三項低頻尺；比 JAX 之前換成梯度目標那把尺的獨立重算（#1986）。
     assert ending.numpy_total is not None
-    ending_costs, ending_total = cases.on_objective_ruler(np.asarray(ending.numpy_categories, dtype=float), ending.numpy_total,
-                                                          cases.objective_low_frequency_cost(reference), c.category_weights)
     # 顯卡那條（單精度包裝）：搜尋開跑時每個候選共用一份雙精度評分陣列（run.load_problem），跟自己建的那份要同一個值。
-    single = {name: float(chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+    single = {name: float(chain.six_category_chain_objective(model, designs, c, air=air, ranges=ranges,
                                                               frequencies=model.frequencies_hz, single_precision=True,
                                                               score_arrays=arrays, scattering_by_wall=scheme.scene.scattering_by_wall)(theta)[0])
               for name, arrays in (('shared', double_precision_score_arrays(c)), ('own', None))}
@@ -108,7 +105,7 @@ def measure(scheme: Scheme, model: ReducedModel, c: SixCategoryConstants, carrie
         chain=np.asarray(result.categories[:6]).tolist(), chain_product=float(result.product_total),
         reference=costs.tolist(), reference_product=total, weights=c.category_weights.tolist(),
         endpoint=list(ending.full.categories), endpoint_product=ending.full.product_total,
-        endpoint_numpy=ending_costs.tolist(), endpoint_numpy_product=ending_total,
+        endpoint_numpy=list(ending.numpy_categories), endpoint_numpy_product=ending.numpy_total,
         endpoint_difference=ending.implementation_difference, endpoint_differences=list(ending.implementation_categories), single=single)
 
 

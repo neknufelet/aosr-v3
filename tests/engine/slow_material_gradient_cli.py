@@ -524,10 +524,9 @@ def test_stop_checked_before_every_evaluation(runs: tuple[Path, Record]) -> None
     phases = set(cast(list[str], _probe_section(runs, "phases")))
     assert {"header", "descent", "snap", "retune"} <= phases
 
-def test_new_ledger_low_frequency_and_six_categories_are_bitwise_controls(runs: tuple[Path, Record]) -> None:
+def test_new_ledger_low_frequency_axes_and_six_categories_are_bitwise_controls(runs: tuple[Path, Record]) -> None:
     control = cast(Record, _probe_section(runs, "control"))
-    assert control["low_bitwise"] is True, control
-    assert control["six_bitwise"] is True, control
+    assert cast(list[str], control["names"])[:3] == ["low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat"]
     assert control["actual"] == control["expected"], control
 
 def test_all_six_constants_participate_in_fingerprint(runs: tuple[Path, Record]) -> None:

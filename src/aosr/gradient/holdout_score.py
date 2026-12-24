@@ -85,14 +85,14 @@ def _score_record(values: NDArray[np.float64], weights: NDArray[np.float64], pro
 
 
 def _pressure_terms(costs: SixCategoryArrays) -> jax.Array:
-    return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
+    return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_cost))
 
 
 def purpose_settings_digest(registry: QualityTargets, purpose: str) -> str:
     """收據綁的設定摘要（#1628）：這個用途整節（六類目標、資格、低頻衰減、權重）加搜尋目標指紋（第一階段那一段走它）。
 
     搜尋目標指紋只收六類前綴那幾格，殘響資格與低頻衰減參考改了它不變；收據改綁整節，改任一格都要重驗。第一階段那一段
-    不整節照收：三項低頻尺第三階段不讀（2026-12-16 定案），指紋那一支已經濾掉，改那把尺不必重算替身。
+    由搜尋目標指紋整段收：三項低頻尺第三階段也讀了（#2142，Florian 2026-12-24），改那把尺收據就不算數。
     開頭那個代號跟舊收據記的（只有搜尋目標指紋）不同，舊收據一律對不上、照「要重驗」拒收，不會被當成已經綁好。
     """
     from aosr.scoring.gradient_objective_settings import gradient_objective_settings

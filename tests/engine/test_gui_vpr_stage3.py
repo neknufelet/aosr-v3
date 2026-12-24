@@ -12,7 +12,9 @@ from typing import cast
 
 import pytest
 
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
+from aosr.gradient import material_gradient_ledger as ledger, template_ledger
+from aosr.gradient.folder_files import LEDGER_FILE, TEMPLATES_FILE
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_plan import GradientRequest
@@ -21,18 +23,18 @@ from aosr.gui.zone_result import Improvement, improvement
 from aosr.reporting.display import LABELS
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from aosr.scoring import gradient_objective_settings
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
 from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
-from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _jobs, _scheme
+from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _folder, _jobs, _scheme
 from tests.engine.test_gui_vpr_results import (
     LOOSE, PLAIN_WALL, PURPOSE, TARGETS, WHY, _mounted, _registry, _saved, _zone, plain as plain)
 
 Doc = dict[str, object]
 FAMILY = SETTINGS.family[0].id
-# 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～300 只是低頻頻響那一類的範圍（#1235）。
+# 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～250 只是低頻頻響那一類的範圍（#1235）。
 STAGE_THREE = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
-               "其中「低頻頻響」那一類算 30～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
+               "其中「低頻頻響」那一類算 30～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
 SHORT = "有 VPR：這一跑的分數只能參考"
 RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
           "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
@@ -42,12 +44,36 @@ MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "
 PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy",
                 "original_scheme_id", "zone_map", "input_version", "face_labels"}
 DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
-               "template_names_note", "adopted"}
+               "template_names_note", "template_ruler", "adopted"}
+# 每一跑照它自己那本帳認低頻那把尺（#2142 審查）：這一版 30～250、換尺之前 30～300；認不出就不寫頻段。
+# 正在跑、帳本還沒寫出來的就是這一版；跑完卻沒有帳本的認不出。
+RANGES = {"current": "算 30～250 Hz，整段在 300 Hz 以下", "old": "算 30～300 Hz，整段在 300 Hz 以下", None: "有一段在 300 Hz 以下"}
 
 
-def _block(walls: str) -> Doc:
+def _block(walls: str, ruler: str | None = "current") -> Doc:
     """畫面上只留結論一句（老闆 11-29「這麼多字要幹嘛」）；推理整段在「為什麼」裡、接在原因前面。"""
-    return {"sentence": walls + SHORT, "why_label": "為什麼", "why": walls + STAGE_THREE + WHY}
+    return {"sentence": walls + SHORT, "why_label": "為什麼",
+            "why": walls + STAGE_THREE.replace(RANGES["current"], RANGES[ruler]) + WHY}
+
+
+@pytest.mark.parametrize(("version", "ruler"), [
+    (ledger.LEDGER_VERSION, "current"), (ledger.OLD_RULER_LEDGER_VERSION, "old"), (ledger.LEGACY_LEDGER_VERSION, None), ("別的", None)])
+def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, version: str, ruler: str | None) -> None:
+    """#2142 審查：換尺之前搜的那一場算的是 30～300 Hz，卻被寫成現在的 30～250；認不出是哪把尺就不寫頻段。"""
+    data_dir = _data(tmp_path)
+    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
+    launcher = FakeLauncher()
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    assert _follow(data_dir, launcher).detail(str(view["job_id"]))["reference_only"] == _block("前牆")  # 剛開跑，還沒有帳本
+    folder = _folder(data_dir, view, None)
+    (folder / LEDGER_FILE).write_text(json.dumps({"ledger_version": version}) + "\n", encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
+    assert detail["reference_only"] == _block("前牆", ruler) and detail["template_ruler"] is None
+    templates_version = {"current": template_ledger.TEMPLATE_LEDGER_VERSION, "old": template_ledger.OLD_RULER_TEMPLATE_LEDGER_VERSION}
+    for name, written in templates_version.items():  # 換樣板那張表照它自己那本帳認，跟主帳不成對就認不出
+        (folder / TEMPLATES_FILE).write_text(json.dumps({"ledger_version": written}) + "\n", encoding="utf-8")
+        found = _follow(data_dir, launcher).detail(str(view["job_id"]))["template_ruler"]
+        assert found == (name if name == ruler else None)
 
 
 def _put(data_dir: Path, wall: str, zone_id: str, material: Doc, name: str = NAME) -> None:
@@ -179,9 +205,9 @@ def test_after_adopting_the_line_follows_the_adopted_scheme(tmp_path: Path, hit:
         next(item for item in walls["yL"] if item["id"] == "r1_c1")["material"] = BONDED_VPR
     job_id = _done_job(data_dir, launcher, exported)
     follow = _follow(data_dir, launcher)
-    assert follow.detail(job_id).get("reference_only") == (_block("前牆") if hit == "started" else None)
+    assert follow.detail(job_id).get("reference_only") == (_block("前牆", None) if hit == "started" else None)
     follow.adopt(job_id)
-    assert follow.detail(job_id).get("reference_only") == (None if hit == "started" else _block("右牆"))
+    assert follow.detail(job_id).get("reference_only") == (None if hit == "started" else _block("右牆", None))
 
 
 def test_a_run_whose_scheme_snapshot_cannot_be_read_has_no_line(tmp_path: Path) -> None:
@@ -207,10 +233,10 @@ def test_a_run_whose_scheme_file_is_gone_still_answers_and_has_no_line(tmp_path:
     follow = _follow(data_dir, launcher)
     if adopted:
         name = str(cast(Doc, follow.adopt(job_id)["adopted"])["scheme_id"])
-        assert follow.detail(job_id)["reference_only"] == _block("右牆")
+        assert follow.detail(job_id)["reference_only"] == _block("右牆", None)
         (data_dir / "schemes" / f"{name}.json").unlink()
     else:
-        assert follow.detail(job_id)["reference_only"] == _block("前牆")
+        assert follow.detail(job_id)["reference_only"] == _block("前牆", None)
         (data_dir / "gradient" / job_id / "scheme.json").unlink()
     detail = follow.detail(job_id)
     assert set(detail) == DETAIL_KEYS and detail["job_id"] == job_id
@@ -218,8 +244,14 @@ def test_a_run_whose_scheme_file_is_gone_still_answers_and_has_no_line(tmp_path:
 
 # ---- 出句子的函式 ----
 
+def _section_value(registry: QualityTargets, key: str) -> object:
+    entry = registry.stage_one(PURPOSE).entry(key)
+    assert isinstance(entry, SettingEntry)
+    return entry.value
+
+
 def test_the_sentence_changes_when_the_stage_three_range_reaches_above_the_band(tmp_path: Path) -> None:
-    """現行 30～300、界線 300：低頻頻響那一類的上界剛好等於界線，整段在界線以下。上界改到界線以上時那一類只有一段在界線
+    """現行 30～250（三軸頻段合起來）、界線 300：低頻頻響那一類整段在界線以下，上界剛好等於界線也算。上界改到界線以上時那一類只有一段在界線
     以下，但合分照樣含著它，結論一樣是整跑都只能參考，不放寬成「只有界線以下那部分」（#1235）。那一類整段不在界線以下
     （下界剛好等於界線也算不在，跟結果頁 ``marked_categories`` 同一條）時這一句的理由不成立：報錯，不印。"""
     registry = load_quality_targets(TARGETS)
@@ -227,44 +259,44 @@ def test_the_sentence_changes_when_the_stage_three_range_reaches_above_the_band(
     # 類名跟結果頁那一列同一個字。
     assert f"「{LABELS['low_frequency_response']}」那一類" in STAGE_THREE
     head = "後牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
-    wider = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 300.5]", section="[[stage_one]]")
+    wider = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[40.0, 300.5]", section="[[stage_one]]")
     assert reference_only.stage_three_block(["後牆"], wider, PURPOSE) == {
         "sentence": "後牆" + SHORT, "why_label": "為什麼",
         "why": head + "其中「低頻頻響」那一類算 40～300.5 Hz，有一段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY}
-    lower = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 250.0]", section="[[stage_one]]")
+    lower = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[40.0, 300.0]", section="[[stage_one]]")
     block = reference_only.stage_three_block(["後牆"], lower, PURPOSE)
     assert block is not None and block["why"] == (
-        head + "其中「低頻頻響」那一類算 40～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY)
-    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0, 400.0]", section="[[stage_one]]")
+        head + "其中「低頻頻響」那一類算 40～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY)
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[300.0, 400.0]", section="[[stage_one]]")
     with pytest.raises(ValueError, match="沒有一段在 300 Hz 以下"):
         reference_only.stage_three_block(["後牆"], above, PURPOSE)
 
 
 def test_the_range_is_the_one_the_gradient_objective_reads_and_a_bad_one_is_an_error(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert reference_only.GRADIENT_RANGE_KEY == gradient_objective_settings.SCORED_RANGE_KEY
     registry = load_quality_targets(TARGETS)
-    settings = gradient_objective_settings.gradient_objective_settings(registry, PURPOSE)
-    assert settings.stage_one.scored_range_hz == (30.0, 300.0)
+    measure = three_axis_settings(registry, PURPOSE).measure  # 搜尋與正式評分讀的同一把尺（#2142）
+    assert [_section_value(registry, key) for key in reference_only.GRADIENT_RANGE_KEYS] == [
+        measure.low_band_hz, measure.mid_band_hz, measure.seat_range_hz] == [(30.0, 100.0), (100.0, 250.0), (30.0, 250.0)]
     assert reference_only.stage_three_block([], registry, PURPOSE) is None
-    three = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0, 100.0, 300.0]", section="[[stage_one]]")
+    three = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[30.0, 100.0, 300.0]", section="[[stage_one]]")
     with pytest.raises(TypeError, match="不是一段頻率範圍"):  # 三個數不是一段
         reference_only.stage_three_block(["前牆"], three, PURPOSE)
     # 同一段裡不是量法設定的（權重表）、值不是一組數的（溫度）：都報錯，不當成沒有。
     for key in ("stage_three_gradient.component_weights", "stage_three_gradient.big_peak_proxy_temperature_db"):
-        monkeypatch.setattr(reference_only, "GRADIENT_RANGE_KEY", key)
+        monkeypatch.setattr(reference_only, "GRADIENT_RANGE_KEYS", (key,))
         with pytest.raises(TypeError, match="不是一段頻率範圍"):
             reference_only.stage_three_block(["前牆"], registry, PURPOSE)
 
 
 def test_stage_three_keeps_frequency_precision_in_reason_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reference_only, "registry_band_hz", lambda _registry: 300.0001)
-    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0001, 300.0001]", "[[stage_one]]")
+    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[30.0001, 300.0001]", "[[stage_one]]")
     block = reference_only.stage_three_block(["前牆"], within, PURPOSE)
     assert block is not None
     assert "30.0001～300.0001 Hz，整段在 300.0001 Hz 以下" in cast(str, block["why"])
 
-    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0001, 400.0001]", "[[stage_one]]")
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[300.0001, 400.0001]", "[[stage_one]]")
     with pytest.raises(ValueError) as error:
         reference_only.stage_three_block(["前牆"], above, PURPOSE)
     assert "300.0001～400.0001 Hz 沒有一段在 300.0001 Hz 以下" in str(error.value)

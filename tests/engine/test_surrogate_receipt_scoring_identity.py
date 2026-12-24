@@ -64,23 +64,23 @@ def _copy_aosr_source(destination: Path) -> Path:
 
 
 def _mutate_worse_reference(quality_targets: Path) -> None:
-    """只把第一個 [[stage_one]]（dedicated_two_channel_listening_room）裡評分讀的三處 worse_reference 從 1.0 改成 0.5；
-    用途、六類外層權重與第三階段不讀的三項低頻尺（#1986 起只有第二階段低頻頻響讀）一個字都不動。"""
+    """只把第一個 [[stage_one]]（dedicated_two_channel_listening_room）裡三項低頻尺（#2142 起搜尋讀這一把）的 worse_reference
+    從 1.0 改成 0.5；用途、六類外層權重與舊低頻分項的三處一個字都不動。"""
     text = quality_targets.read_text(encoding="utf-8")
     marker = "\n[[purpose]]\n"
     head, tail = text.split(marker, 1)
-    read, unread_marker, unread = head.partition('\n[[stage_one.setting]]\nkey = "low_frequency_three_axis.')
-    assert unread_marker and "stage_one_low_frequency." not in unread and 'key = "stage_three_gradient.' not in unread
-    assert read.count("worse_reference = 1.0") == 3
-    updated = read.replace("worse_reference = 1.0", "worse_reference = 0.5") + unread_marker + unread + marker + tail
+    old, three_axis_marker, read = head.partition('\n[[stage_one.setting]]\nkey = "low_frequency_three_axis.')
+    assert three_axis_marker and "stage_one_low_frequency." not in read and 'key = "stage_three_gradient.' not in read
+    assert old.count("worse_reference = 1.0") == 3 and read.count("worse_reference = 1.0") == 7
+    updated = old + three_axis_marker + read.replace("worse_reference = 1.0", "worse_reference = 0.5") + marker + tail
     quality_targets.write_text(updated, encoding="utf-8")
 
 
 def _mutate_scoring_formula(six_category_file: Path) -> None:
     """只改評分公式本身（quality_targets.toml 不動）。"""
     text = six_category_file.read_text(encoding="utf-8")
-    target = "objective = jnp.sum(weights[:-1]*safe[:-1])+weights[-1]*jnp.where(valid[-1], low_frequency_objective, 0.0)"
-    replacement = "objective = jnp.sum(weights[:-1]*safe[:-1])+2.0*weights[-1]*jnp.where(valid[-1], low_frequency_objective, 0.0)"
+    target = "jnp.where(jnp.all(valid), jnp.sum(weights*safe), jnp.nan)"
+    replacement = "jnp.where(jnp.all(valid), jnp.sum(weights*safe)+weights[-1]*safe[-1], jnp.nan)"
     assert text.count(target) == 1
     six_category_file.write_text(text.replace(target, replacement, 1), encoding="utf-8")
 
@@ -155,7 +155,7 @@ p_weights = jnp.asarray([float(c.category_weights[idx]) for idx in (0, 1, 4, 5)]
 def _pair_terms(pressures_2: jax.Array) -> jax.Array:
     def one(p: jax.Array) -> jax.Array:
         costs = six_category_costs(c, z_cpu[0], z_cpu[1], z_cpu[2], z_cpu[3], p, flags)
-        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
+        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_cost))
     return jax.vmap(one)(pressures_2)
 
 def error_for(scale: float) -> float:
@@ -437,7 +437,7 @@ def _pair_terms(pressures_2: jax.Array, s_arr: jax.Array) -> jax.Array:
     c_used = c_new._replace(scattering_by_patch=s_arr)
     def one(p: jax.Array) -> jax.Array:
         costs = six_category_costs(c_used, z_cpu[0], z_cpu[1], z_cpu[2], z_cpu[3], p, flags)
-        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
+        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_cost))
     return jax.vmap(one)(pressures_2)
 
 def error_for(scale: float) -> float:

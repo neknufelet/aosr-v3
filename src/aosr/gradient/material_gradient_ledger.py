@@ -23,6 +23,10 @@ v5（#561 壬一，老闆 2026-10-30 拍 B）：梯度目標加了大峰的平�
 v4 帳本接續一律拒收（訊息講明梯度目標加了大峰代理項、要重跑）；只有報告（``legacy=True``）准讀 v4，
 那時每列只有兩分項、沒有舊合分（v4 的值就是舊合分）。
 
+v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟正式評分同一把的三項低頻尺，J 不再含大峰代理。每列還是十一格，
+前三格改成那把尺的三軸（超低頻、中低頻、座位），``screening_total`` 是三軸相加、等於低頻那一類的代價，J 與 product 同一個值；
+標頭的分數常數換成三軸權重加六類權重。v6（六類、舊低頻尺）只准報告讀（``legacy=True``），接續拒收：新舊兩把尺的分數不能比。
+
 #990（版本不升）：標頭多一格安裝方式 ``mount``（每次搜尋一個值）。剛背不寫這一格（寫出的標頭逐位等於加這一格之前），
 缺這一格讀成剛背，所以舊帳本照舊接續；貼在原牆上寫 ``on_wall``，``kept_digests`` 另收貼樣板那幾面的原牆摘要
 （六面都綁），安裝方式或任一面原牆換了標頭就不同、接續拒收。
@@ -68,14 +72,17 @@ from aosr.materials.scattering import MaterialScattering
 DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_early", "fixed_late_alpha")
 # 評分常數裡刻意不進指紋的欄：斜牆照哪一面繼承散射，由方案檔雜湊與標頭 ``scattering_digests`` 守（審查 M1，見 objective_fingerprint）。
 FINGERPRINT_SKIPPED_FIELDS: Final = ("fixed_scattering_source",)
-LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
+LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v7"
+# 六類、舊低頻尺（低頻兩分項加大峰代理，#2142 之前）：唯讀，接續與寫入拒收。
+OLD_RULER_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
 PRE_PROXY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v4"
-LEGACY_LEDGER_VERSIONS: Final = (LEGACY_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION)
+LEGACY_LEDGER_VERSIONS: Final = (OLD_RULER_LEDGER_VERSION, LEGACY_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION)
 _V2_VERSION: Final = "aosr.material_gradient_ledger.v2"
 # 接續碰到上一版帳本、或標頭的評分常數指紋不同時，訊息要講明的那一句。
 SCORED_RANGE_RERUN_TEXT: Final = "第三階段計分範圍改了（#1032），舊範圍資料夾要重新開始搜尋"
+OLD_RULER_RERUN_TEXT: Final = "這一次是用舊的低頻分數搜的；現在搜尋改用跟 02、04 同一把低頻分數，兩把的分數不能接著比，要重新開始搜尋"
 PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 CONSTANTS_RERUN_TEXT: Final = (
     "評分常數指紋不同：方案、品質目標或設定變了，程式更新改了評分常數（例如殘響加了排名資格），"
@@ -93,17 +100,41 @@ SCORE_IDENTITY_ULPS: Final = 4
 
 
 class ScoreConstants(BaseModel):
-    """帳本標頭記的分數常數（#561 壬一審查 B）：第一階段兩分項（主位起伏、座位穩健性）的權重與較差參考、
-    代理的權重、較差參考與溫度。從這一次的目標常數抄（:func:`score_constants`），不從登記簿再讀一次；
-    讀回時重算低頻篩選、六類 J（低頻含代理）與 product（低頻產品範圍、無代理）三個恆等式。"""
+    """帳本標頭記的分數常數。從這一次的目標常數抄（:func:`score_constants`），不從登記簿再讀一次；讀回時逐列重算恆等式。
+
+    這一版（v7，#2142）是低頻三軸的權重與六類權重。v6 與更舊的低頻是舊尺：第一階段兩分項（主位起伏、座位穩健性）的權重與
+    較差參考、大峰代理的權重、較差參考與溫度（v6 另有六類權重）。兩種形狀恰好一種，舊檔寫法一個字都沒動。"""
 
     model_config = _FROZEN
-    component_weights: tuple[float, float]
-    worse_references: tuple[float, float]
-    proxy_weight: float = Field(ge=0.0)
-    proxy_worse_reference: float = Field(gt=0.0)
-    proxy_temperature_db: float = Field(gt=0.0)
+    component_weights: tuple[float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
+    worse_references: tuple[float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
+    proxy_weight: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
+    proxy_worse_reference: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
+    proxy_temperature_db: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
+    low_frequency_axis_weights: tuple[float, float, float] | None = Field(default=None, exclude_if=lambda value: value is None)
     category_weights: tuple[float, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def _one_ruler(self) -> Self:
+        old = (self.component_weights, self.worse_references, self.proxy_weight, self.proxy_worse_reference, self.proxy_temperature_db)
+        if self.low_frequency_axis_weights is None:
+            if any(item is None for item in old):
+                raise ValueError("分數常數要嘛是三軸權重，要嘛是舊低頻尺的五格都在")
+        elif any(item is not None for item in old) or self.category_weights is None:
+            raise ValueError("三軸權重要跟六類權重一起記，而且不能混舊低頻尺的格子")
+        return self
+
+    @property
+    def same_ruler(self) -> bool:
+        """低頻那一類是不是跟正式評分同一把（三項低頻尺）。"""
+        return self.low_frequency_axis_weights is not None
+
+    @field_validator("low_frequency_axis_weights")
+    @classmethod
+    def _axis_weights(cls, value: tuple[float, float, float] | None) -> tuple[float, float, float] | None:
+        if value is not None and any(item < 0.0 for item in value):
+            raise ValueError("三軸權重必須是非負有限數")
+        return value
 
     @field_validator("category_weights")
     @classmethod
@@ -114,38 +145,43 @@ class ScoreConstants(BaseModel):
 
     @field_validator("worse_references")
     @classmethod
-    def _positive(cls, value: tuple[float, float]) -> tuple[float, float]:
-        if not all(item > 0.0 for item in value):
+    def _positive(cls, value: tuple[float, float] | None) -> tuple[float, float] | None:
+        if value is not None and not all(item > 0.0 for item in value):
             raise ValueError("較差參考必須是正數")
         return value
 
     def screening(self, components: Sequence[float]) -> float:
-        """照目標同一個次序重算舊合分：Σ w_i·(c_i／ref_i)。"""
+        """照目標同一個次序重算低頻那一格：三軸加權相加；舊尺是兩分項 Σ w_i·(c_i／ref_i)。"""
+        if self.low_frequency_axis_weights is not None:
+            return float(np.sum(np.asarray(self.low_frequency_axis_weights) * np.asarray(components[:3])))
         total = 0.0
-        for weight, value, reference in zip(self.component_weights, components[:2], self.worse_references,
-                                            strict=True):
+        for weight, value, reference in zip(self.component_weights or (), components[:2], self.worse_references or (), strict=True):
             total += weight * (value / reference)
         return total
 
     def objective(self, screening_total: float, proxy_db: float) -> float:
-        """新合分：舊合分 ＋ w_P·P／ref_P。"""
+        """搜尋目標吃的低頻值：這一版就是低頻那一類的代價；舊尺另加 w_P·P／ref_P。"""
+        if self.proxy_weight is None or self.proxy_worse_reference is None:
+            return screening_total
         return screening_total + self.proxy_weight * proxy_db / self.proxy_worse_reference
 
 
 def score_constants(constants: GradientObjectiveConstants | SixCategoryConstants) -> ScoreConstants:
     """從這一次的目標常數抄分數常數（標頭用）。"""
-    categories = tuple(float(x) for x in constants.category_weights) if isinstance(constants, SixCategoryConstants) else None
-    low = constants.objective() if isinstance(constants, SixCategoryConstants) else constants
-    weights, references = np.asarray(low.component_weights), np.asarray(low.worse_references)
+    if isinstance(constants, SixCategoryConstants):
+        low, mid, seat = (float(x) for x in constants.low_axis_weights)
+        return ScoreConstants(low_frequency_axis_weights=(low, mid, seat),
+                              category_weights=tuple(float(x) for x in constants.category_weights))
+    weights, references = np.asarray(constants.component_weights), np.asarray(constants.worse_references)
     return ScoreConstants(
         component_weights=(float(weights[0]), float(weights[1])),
         worse_references=(float(references[0]), float(references[1])),
-        proxy_weight=float(low.proxy_weight), proxy_worse_reference=float(low.proxy_worse_reference),
-        proxy_temperature_db=float(low.proxy_temperature_db), category_weights=categories)
+        proxy_weight=float(constants.proxy_weight), proxy_worse_reference=float(constants.proxy_worse_reference),
+        proxy_temperature_db=float(constants.proxy_temperature_db))
 
 
 class ScoredRow(Protocol):
-    """帳本列（兩本都是）：交（J, 低頻篩選合分, 分項）。"""
+    """帳本列（兩本都是）：交（J, 低頻那一格, 分項）。"""
 
     def scores(self) -> tuple[float, float, Components]: ...
 
@@ -155,7 +191,7 @@ def _close(actual: float, expected: float) -> bool:
 
 
 def check_scores(constants: ScoreConstants, rows: Sequence[ScoredRow]) -> None:
-    """逐列守低頻篩選、六類 J 與 product 的恆等式（兩本帳本共用）；舊版保留低頻身分檢查。
+    """逐列守低頻那一格、六類 J 與 product 的恆等式（兩本帳本共用）；舊版照舊尺的式子查。
     不等就拒收，訊息講哪一列哪一格。更舊的列（沒有篩選合分）不在這裡驗。"""
     for index, row in enumerate(rows):
         value, screening, components = row.scores()
@@ -164,23 +200,25 @@ def check_scores(constants: ScoreConstants, rows: Sequence[ScoredRow]) -> None:
         finite = tuple(float(x) for x in components if x is not None)
         expected = constants.screening(finite)
         if not _close(screening, expected):
-            raise ValueError(f"第 {index} 列的舊合分 screening_total 不等於分項加權和")
+            raise ValueError(f"第 {index} 列的 screening_total 不等於低頻分項的加權和")
         low = constants.objective(screening, finite[2])
         if constants.category_weights is None:
             if len(finite) != 3 or not _close(value, low):
                 raise ValueError(f"第 {index} 列的值 value 不等於舊合分加代理項")
             continue
         if len(finite) != 11:
-            raise ValueError(f"第 {index} 列要帶六類、objective_total、product_total 與低頻三分項")
+            raise ValueError(f"第 {index} 列要帶六類、objective_total、product_total 與低頻三格")
+        if constants.same_ruler and not _close(finite[8], screening):
+            raise ValueError(f"第 {index} 列低頻那一類的代價不等於三軸相加：搜尋跟正式評分必須是同一把低頻尺")
         weights = constants.category_weights
         # numpy sum 與六類工廠的固定六格加總同序；只在雙精度檢查身分。
         five = float(np.sum(np.asarray(weights[:-1]) * np.asarray(finite[3:8])))
         objective = five + weights[-1] * low
         product = float(np.sum(np.asarray(weights) * np.asarray(finite[3:9])))
         if not (_close(value, objective) and _close(finite[9], value)):
-            raise ValueError(f"第 {index} 列的值 value／objective_total 不等於六類搜尋加權和（低頻含代理）")
+            raise ValueError(f"第 {index} 列的值 value／objective_total 不等於六類搜尋加權和")
         if not _close(finite[10], product):
-            raise ValueError(f"第 {index} 列的 product_total 不等於六類產品加權和（低頻無代理）")
+            raise ValueError(f"第 {index} 列的 product_total 不等於六類產品加權和")
 
 
 class MaterialGradientHeader(BaseModel):
@@ -189,7 +227,7 @@ class MaterialGradientHeader(BaseModel):
     貼樣板那幾面背後的原牆）。"""
 
     model_config = _FROZEN
-    ledger_version: Literal["aosr.material_gradient_ledger.v6", "aosr.material_gradient_ledger.v5", "aosr.material_gradient_ledger.v4"]
+    ledger_version: Literal["aosr.material_gradient_ledger.v7", "aosr.material_gradient_ledger.v6", "aosr.material_gradient_ledger.v5", "aosr.material_gradient_ledger.v4"]
     input_hash: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
     physics_identity: str = Field(min_length=1)
@@ -225,8 +263,11 @@ class MaterialGradientHeader(BaseModel):
             raise ValueError(f"{LEDGER_VERSION} 的標頭要記分數常數（score_constants），上一版沒有")
         if self.ledger_version == LEGACY_LEDGER_VERSION and self.score_constants is not None and self.score_constants.category_weights is not None:
             raise ValueError("舊 v5 標頭沒有六類 category_weights")
-        if self.ledger_version == LEDGER_VERSION and (self.score_constants is None or self.score_constants.category_weights is None):
-            raise ValueError("六類 v6 標頭缺 category_weights")
+        if self.ledger_version in (LEDGER_VERSION, OLD_RULER_LEDGER_VERSION) and (
+                self.score_constants is None or self.score_constants.category_weights is None):
+            raise ValueError("六類 v7／v6 標頭缺 category_weights")
+        if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version == LEDGER_VERSION):
+            raise ValueError("v7 標頭記三項低頻尺的三軸權重；v6 與更舊的是舊低頻尺")
         return self
 
     @field_validator("variable_names")
@@ -415,7 +456,7 @@ class MaterialGradientRow(BaseModel):
         return tuple(float.fromhex(encoded) for encoded in self.theta_hex)
 
     def is_legacy(self) -> bool:
-        """六類之前的 v4／v5 列：兩／三個低頻分項。"""
+        """六類之前的 v4／v5 列：兩／三個低頻分項；六類是哪一把低頻尺看標頭版本，不看列。"""
         return len(self.components) != 11
 
     def scores(self) -> tuple[float, float, Components]:
@@ -428,8 +469,8 @@ class MaterialGradientRow(BaseModel):
         return self.value, self.screening_total, tuple(x for x in components if x is not None)
 
     def proxy_db(self) -> float | None:
-        """大峰代理（dB）；上一版的列沒有，是 None。"""
-        return None if self.screening_total is None else self.components[2]
+        """舊低頻帳本（v5）的大峰代理（dB）；更舊的沒有，六類的列看分項自己那幾格，都是 None。"""
+        return self.components[2] if self.screening_total is not None and self.is_legacy() else None
 
 
 # ---- 造列 ----
@@ -732,7 +773,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
     """全帳本連號、θ 長度等於變數數、前段階段不倒退、每段下降的停止原因恰在最後一列、迴圈一輪一輪的列序與決定一致、
     累計求值次數逐輪相加。最後一輪可以沒寫完（寫到一半斷掉的帳本，接續時丟掉那半輪）。"""
     surface_ids = tuple(surface_id for surface_id, _ in header.surfaces)
-    component_count = {LEDGER_VERSION: 11, LEGACY_LEDGER_VERSION: 3, PRE_PROXY_LEDGER_VERSION: 2}[header.ledger_version]
+    component_count = {LEDGER_VERSION: 11, OLD_RULER_LEDGER_VERSION: 11, LEGACY_LEDGER_VERSION: 3, PRE_PROXY_LEDGER_VERSION: 2}[header.ledger_version]
     for index, row in enumerate(rows):
         if len(row.components) != component_count:
             raise ValueError(f"第 {index} 列的形狀跟標頭版本 {header.ledger_version} 不同"
@@ -775,9 +816,14 @@ def _write_line(handle: BinaryIO, value: BaseModel) -> None:
     os.fsync(handle.fileno())
 
 
+def _rerun_text(version: object) -> str:
+    """舊版帳本不能接續的那一句：v6 只差低頻那把尺（#2142），更舊的是六類目標之前。"""
+    return OLD_RULER_RERUN_TEXT if version == OLD_RULER_LEDGER_VERSION else f"六類目標之前的帳本；{PROXY_RERUN_TEXT}"
+
+
 def _current(header: MaterialGradientHeader) -> None:
     if header.ledger_version != LEDGER_VERSION:
-        raise ValueError(f"只寫 {LEDGER_VERSION} 的帳本，收到 {header.ledger_version}；{PROXY_RERUN_TEXT}")
+        raise ValueError(f"只寫 {LEDGER_VERSION} 的帳本，收到 {header.ledger_version}；{_rerun_text(header.ledger_version)}")
 
 
 def write_ledger(path: Path, header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> None:
@@ -854,7 +900,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
     """逐列驗型別與順序；給了預期標頭就逐格比（替身換了、設定換了、評分常數換了都拒收）。壞列一律報錯，不捨棄。
 
     標頭先看版本：不是這一版（例如 v1）就拒收、訊息講明版本，不做舊版相容；v2 另外講明少了評分常數指紋；
-    v4／v5 是六類目標之前的帳本，講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
+    v4／v5 是六類目標之前的帳本、v6 是舊低頻尺，都講明要重跑。``legacy=True`` 供報告與舊終點唯讀重建，照舊版列形狀驗。
     現行版評分常數指紋不同時，說明輸入、程式版本或處理器環境不同；舊版才說明六類目標換版。
     ``allow_partial_tail=True`` 只供接續截回時驗前面所有完整列（斷電留下的沒換行尾列交由 :func:`truncate_rows` 存證並截除）。
     """
@@ -865,15 +911,14 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         raise ValueError(f"帳本版本是 {version!r}，標頭少了評分常數指紋（objective_fingerprint）：計分頻帶或權重改了也認不出來，"
                          f"不能接續；這一版只收 {LEDGER_VERSION}，要重跑")
     if version in LEGACY_LEDGER_VERSIONS and not (legacy and (expected_header is None or expected_header.ledger_version == version)):
-        raise ValueError(f"帳本版本是 {version!r}（六類目標之前），{PROXY_RERUN_TEXT}；"
-                         f"這一版只收 {LEDGER_VERSION}")
+        raise ValueError(f"帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {LEDGER_VERSION}")
     if version not in (LEDGER_VERSION, *LEGACY_LEDGER_VERSIONS):
         raise ValueError(f"帳本版本是 {version!r}，這一版只收 {LEDGER_VERSION}；舊版帳本不做相容，要重跑")
     header = MaterialGradientHeader.model_validate_json(lines[0])
     if expected_header is not None and header != expected_header:
         differing = sorted(name for name in MaterialGradientHeader.model_fields
                            if getattr(header, name) != getattr(expected_header, name))
-        reason = PROXY_RERUN_TEXT if version in LEGACY_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
+        reason = _rerun_text(version) if version in LEGACY_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
         # 點名散射換過的是哪幾筆（Fable L2：摘要收整份構造清單，含這一場走不到的，不點名看不出是哪一筆擋住）。
         moved = sorted(key for key in {**header.scattering_digests, **expected_header.scattering_digests}
                        if header.scattering_digests.get(key) != expected_header.scattering_digests.get(key))

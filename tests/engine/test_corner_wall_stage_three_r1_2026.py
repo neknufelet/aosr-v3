@@ -408,8 +408,8 @@ def test_full_endpoint_score_matches_the_exported_scheme_as_built(measured: Reco
     bound = float(np.dot(weights, tolerance))
     assert abs(cast(float, scored["objective_total"]) - cast(float, control["objective_total"])) <= bound
     implementation = cast(list[float | None], scored["implementation"])
-    assert implementation[-1] is None
-    assert np.all(np.abs(np.asarray(implementation[:-1], dtype=float)) <= tolerance[:-1])
+    assert None not in implementation  # 低頻兩邊同一把尺（#2142），六類都真的相減
+    assert np.all(np.abs(np.asarray(implementation, dtype=float)) <= tolerance)
 
 
 def test_all_patches_fixed_still_refused_when_loading(measured: Record) -> None:
@@ -435,8 +435,7 @@ def _current_documents(names: tuple[str, ...], fixed: tuple[str, ...]) -> list[t
 
     frozen = dict.fromkeys(fixed, SCHEME_MATERIAL)
     project: Record = {**_project().model_dump(mode="json"), "presets": [None] * len(names), "fixed_surfaces": frozen}
-    scores = dict(component_weights=[1.0, 1.0], worse_references=[1.0, 1.0], proxy_weight=1.0, proxy_worse_reference=1.0,
-                  proxy_temperature_db=1.0, category_weights=[1.0] * 6)
+    scores = dict(low_frequency_axis_weights=[1.0, 1.0, 1.0], category_weights=[1.0] * 6)
     common: Record = dict(input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
                           settings_fingerprint="a" * 64, objective_fingerprint="b" * 64, score_constants=scores,
                           kept_digests=dict.fromkeys(names, "c" * 64), fixed_surfaces=frozen,
@@ -449,7 +448,7 @@ def _current_documents(names: tuple[str, ...], fixed: tuple[str, ...]) -> list[t
     cast(Record, record["report"]).update(surfaces=[[name, None, None, None, "c" * 64] for name in names],
                                           search_theta=[], exported_theta=[])
     empty = [None] * 6
-    score = dict(categories=empty, objective_total=None, product_total=None, low_frequency_objective=None, proxy_db=None)
+    score = dict(categories=empty, objective_total=None, product_total=None, low_frequency_axes=[None] * 3)
     change: Record = dict(reduced=score, full=score, numpy_categories=empty, numpy_total=None)
     side: Record = {**change, "surrogate_difference": None, "numpy_unavailable_reason": "synthetic",
                     "implementation_difference": None, "implementation_categories": empty,

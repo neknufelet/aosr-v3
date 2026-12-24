@@ -19,6 +19,7 @@ STOP_FILE: Final = "stop"
 ENDPOINT_FILE: Final = "endpoint.json"
 EXPORTED_SCHEME_FILE: Final = "scheme-endpoint.json"
 ENDPOINT_PHASE_FILE: Final = "endpoint-phase.json"
+SEARCH_PROGRESS_FILE: Final = "search-progress.json"
 
 # 終點跑到哪一段（#1384：重算之後那段六類評分對照沒進度、沒計時，2026-11-29 看起來卡了 39 分鐘）。
 # 終點每進一段就整檔換寫一次；網頁在「終點計算中」時讀它、把這一段的字接在後面。
@@ -29,6 +30,9 @@ ENDPOINT_PHASE_TEXTS: Final[Mapping[EndpointPhaseName, str]] = {
     "baseline": "完整模型重算：原牆",
     "six_category": "六類評分對照：改後、原牆各算一次高頻報告",
 }
+
+# 搜尋跑到哪一段（#2137）：開算前的載入與核對、往下走、收尾重調、調厚度第幾輪、換材料種類第幾輪。
+SearchPhase = Literal["prepare", "descent", "retune", "rounds", "templates"]
 
 State = Literal["running", "finished", "stopped", "failed", "interrupted"]
 
@@ -58,3 +62,26 @@ class EndpointPhase(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     phase: EndpointPhaseName
     started_at: str
+
+
+class SearchProgress(BaseModel):
+    """``search-progress.json``：搜尋現在在哪一段、這一段算了幾次、最近一次的時間（#2137）；每算完一次就整檔換寫。
+
+    另開一個小檔、不加進 ``status.json``：狀態檔不收多的格子（還開著的舊網頁會整份讀不懂），而且每寫一次要重讀兩本帳。
+    這一份只給人看，寫壞或不在都不影響計算；帳本仍是唯一的接續來源。
+
+    ``started_at`` 照抄同一個行程寫進狀態檔的那一格，對不上就是上一個行程留下的，不採信。
+    ``redo_from``：現在停下來、接續時要從哪一刻起的計算重做（往下走與收尾重調是同一個單位，之後一輪一個單位）；
+    開算前沒有東西會重做，是 None。``usual_seconds`` 是最近幾次的中位數。
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    started_at: str
+    phase: SearchPhase
+    round_number: int | None = Field(default=None, ge=1, strict=True)
+    phase_started_at: str
+    redo_from: str | None = None
+    evaluations: int = Field(ge=0, strict=True)
+    last_finished_at: str | None = None
+    last_seconds: float | None = Field(default=None, ge=0)
+    usual_seconds: float | None = Field(default=None, ge=0)

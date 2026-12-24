@@ -1,7 +1,7 @@
 """三項低頻尺的登記簿讀法（票 #1977）：第一階段那一段、鍵前綴 ``low_frequency_three_axis.``；程式裡不寫任何頻率、比例或權重。
 
 指紋只雜湊自己讀的這幾格（照 ``stage_one_score``），第二階段低頻頻響類存的就是它。整份登記簿的指紋不收這一段，
-第三階段目標指紋另外濾掉這個前綴（``gradient_objective_settings``）：改這把尺只有讀它的那一類換身分。
+第三階段目標指紋收它（``gradient_objective_settings``，#2142 起搜尋讀同一把尺）：改這把尺，舊的材料搜尋不能接續。
 """
 from __future__ import annotations
 
