@@ -192,7 +192,8 @@ def _ago(seconds: float) -> str:
 
 def _possible(found: SearchProgress, launched_at: float, now: float) -> bool:
     """內容前後對得上才採信：時刻照「這一步開起來、行程開始、重算起點、這一段開始、現在」排，都帶時區、都不在未來；
-    這一段算過的，最後一次在這一段裡算完；調厚度、換材料種類才有輪次，而且一輪一個重算起點。"""
+    這一段算過的，最後一次在這一段裡算完、花的時間也不比這一段久；調厚度、換材料種類才有輪次，而且一輪一個重算起點。
+    平常一次多久是跨段的中位數、剛換段還零次時留著上一段的最後一次，這兩個只跟行程比。"""
     started, phase, redo, last = (None if text is None else datetime.fromisoformat(text) for text in
                                   (found.started_at, found.phase_started_at, found.redo_from, found.last_finished_at))
     if started is None or phase is None or any(moment is not None and moment.tzinfo is None for moment in (started, phase, redo, last)):
@@ -211,7 +212,10 @@ def _possible(found: SearchProgress, launched_at: float, now: float) -> bool:
         return found.evaluations == 0 and not took
     done = last.timestamp()
     in_order = entered <= done <= now if found.evaluations else begun <= done <= entered
-    return in_order and len(took) == 2 and max(took) <= done - begun + 1  # 時刻只記到秒，差不到 1 秒
+    if not in_order or found.last_seconds is None or found.usual_seconds is None:
+        return False
+    # 時刻只記到秒，差不到 1 秒
+    return found.usual_seconds <= done - begun + 1 and found.last_seconds <= done - (entered if found.evaluations else begun) + 1
 
 
 def _running_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> Ran | None:

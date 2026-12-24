@@ -9,6 +9,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import httpx
@@ -16,12 +17,14 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from aosr.gradient import search_progress
 from aosr.gradient.cli import EXIT_STOPPED
-from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE, SearchPhase
+from aosr.gui import gradient_progress
 from aosr.gui.gradient_completion import folder_snapshot
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from aosr.gui.gradient_plan import GradientRequest
-from aosr.gui.gradient_progress import live_progress, search_score
+from aosr.gui.gradient_progress import live_progress, search_now, search_score
 from tests.engine.test_gui_gradient_carry import Chain, _started, chain as chain
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _finish, _folder as _job_folder, _jobs
 
@@ -231,12 +234,45 @@ def _as_before(jobs: GradientJobs, launcher: FakeLauncher, job_id: str, folder: 
     pytest.param({"phase": "rounds", "round_number": 10**60}, id="huge round number"),
     pytest.param({"last_seconds": 1e300}, id="huge last time"),
     pytest.param({"usual_seconds": 1e300}, id="huge usual time"),
+    pytest.param({"phase": "templates", "round_number": 3, "phase_started_at": 10, "redo_from": 10, "evaluations": 1, "last_finished_at": 5},
+                 id="last one took longer than this round has run"),
 ])
 def test_progress_that_contradicts_itself_is_not_shown(tmp_path: Path, changes: dict[str, object]) -> None:
     """抓格式對、內容不可能的進度檔照印確定的數字（時鐘倒退、起點早於這個行程、第 None 輪、算了 23 次又說第一次還沒算完）。"""
     jobs, launcher, job_id, folder = _searching(tmp_path)
     _computing(folder, **changes)
     _as_before(jobs, launcher, job_id, folder)
+
+
+@pytest.mark.parametrize("offset", [0.0, 0.05, 0.5, 0.95])
+def test_every_progress_a_long_search_writes_is_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offset: float) -> None:
+    """對照組：擋不可能的耗時（複審）不准誤擋正常寫出的。真的進度記錄配假時鐘：前一段每次 77 秒、換到新的一輪每次不到
+    2 秒，剛換段還零次（留著上一段最後一次）、剛算完第一次（平常仍是上一段的 77 秒）都要顯示；時刻只記到秒，四種零頭都走一遍。"""
+    began = int(time.time()) - 900 + offset
+    clock = [began]
+    monkeypatch.setattr(search_progress, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    monkeypatch.setattr(search_progress, "now_text", lambda: _iso(clock[0]))
+    reporter = search_progress.SearchReporter(tmp_path, _iso(began), lambda: False)
+    status: Record = {"state": "running", "started_at": _iso(began)}
+    shown: list[Record] = []
+
+    def look() -> None:
+        with monkeypatch.context() as page:
+            page.setattr(gradient_progress, "time", SimpleNamespace(time=lambda: clock[0]))
+            found = search_now(tmp_path, status, began)
+        assert found, (tmp_path / PROGRESS_NAME).read_text(encoding="utf-8")
+        shown.append(cast(Record, json.loads((tmp_path / PROGRESS_NAME).read_text(encoding="utf-8"))))
+
+    look()
+    for phase, number, took in (("descent", None, 77.0), ("retune", None, 77.0), ("rounds", 1, 1.9), ("templates", 1, 0.04)):
+        reporter.enter(cast(SearchPhase, phase), number)
+        look()
+        for _ in range(3):
+            reporter()
+            look()
+            clock[0] += took
+    first = [item for item in shown if item["phase"] == "rounds" and item["evaluations"] in (0, 1)]
+    assert [(item["evaluations"], item["last_seconds"], item["usual_seconds"]) for item in first] == [(0, 77.0, 77.0)] * 2 + [(1, 1.9, 77.0)]
 
 
 def test_a_leftover_from_the_same_second_is_not_shown(tmp_path: Path) -> None:

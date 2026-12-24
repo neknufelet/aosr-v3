@@ -1,6 +1,7 @@
 """第三階段終點報告（#1986、#2142）：搜尋跟正式評分同一把低頻尺，實作差六類與總分都真的相減；換尺之前存的終點檔照原來的字印、標明舊尺。"""
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -80,9 +81,10 @@ def test_two_rulers_never_mix_in_one_record() -> None:
 
 
 @pytest.mark.parametrize("extra", [{"proxy_db": 1.0}, {"low_frequency_objective": 9.0}, {"proxy_db": None},
-                                   {"objective_total": 12.5}])
+                                   {"objective_total": 12.5}, {"low_frequency_axes": None}])
 def test_new_ruler_scores_refuse_any_old_ruler_field(extra: dict[str, float | None]) -> None:
-    """#2142 審查：舊終點檔改個版本字串、補上三軸就讀得進來。三軸在的分數不准再帶舊尺的欄位，兩個總分必須相等。"""
+    """#2142 審查：舊終點檔改個版本字串、補上三軸就讀得進來。三軸在的分數不准再帶舊尺的欄位，兩個總分必須相等；
+    三軸那一格寫空的、舊尺也沒有，兩把尺都不是。"""
     new = _scores(old=False).model_dump()
     assert endpoint_six.SixScores.model_validate(new) == _scores(old=False)
     with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
@@ -96,6 +98,34 @@ def test_old_ruler_scores_must_carry_their_own_fields(missing: str) -> None:
     with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
         endpoint_six.SixScores.model_validate({key: value for key, value in old.items() if key != missing})
     assert endpoint_six.SixScores.model_validate({**old, missing: None}).low_frequency_axes is None
+
+
+def test_old_ruler_scores_refuse_even_an_empty_new_ruler_field() -> None:
+    """複審：舊尺的分數夾一格空的三軸也讀得進來。看的是欄位有沒有出現，不是值；包在終點檔裡那一層也一樣。"""
+    old = _scores(old=True).model_dump()
+    assert "low_frequency_axes" not in old
+    mixed = {**old, "low_frequency_axes": None}
+    with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
+        endpoint_six.SixScores.model_validate(mixed)
+    with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
+        endpoint_six.SixImprovement.model_validate({"reduced": old, "full": mixed, "numpy_categories": NUMPY, "numpy_total": 0.0})
+
+
+@pytest.mark.parametrize("empty", [(), ("proxy_db",), ("low_frequency_objective",), ("low_frequency_objective", "proxy_db")])
+def test_old_ruler_scores_read_back_what_they_wrote(empty: tuple[str, ...]) -> None:
+    """複審：那次不可估、記成空值的舊尺欄位寫出去就不見，自己寫的自己讀不回來。寫出去的要跟讀進來的逐格一樣。"""
+    old = {**_scores(old=True).model_dump(mode="json"), **dict.fromkeys(empty)}
+    saved = {"reduced": old, "full": old, "numpy_categories": list(NUMPY), "numpy_total": 0.0}
+    written = endpoint_six.SixImprovement.model_validate(saved).model_dump_json()
+    assert json.loads(written) == saved
+    assert endpoint_six.SixImprovement.model_validate_json(written).model_dump_json() == written
+
+
+def test_new_ruler_scores_write_only_their_own_fields() -> None:
+    """這一版的分數寫出去只有三軸，舊尺那兩格連空的都不寫；讀得回來。"""
+    new = _scores(old=False, axes=(1.0, None, 2.5))
+    assert list(json.loads(new.model_dump_json())) == ["categories", "objective_total", "product_total", "low_frequency_axes"]
+    assert endpoint_six.SixScores.model_validate_json(new.model_dump_json()) == new
 
 
 SAME = (0.5, 0.0, 0.0, -0.25, 0.0, None)
