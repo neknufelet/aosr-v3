@@ -38,7 +38,7 @@ from tests.engine.test_material_gradient_ties import (
 
 MIDDLE = probe.MIDDLE_TIES
 # 改綁 y0@a＝y0@b 那一場兩本帳的列數（庚二、換樣板）；本機量的，候選從錯的格算就會變。
-# 換樣板那本 #995 從 57 改成 42：五段沒有空腔可調的重調各拿掉三步假步，其餘每一列不變。
+# 換樣板那本 #995 從 57 改成 42：五段沒有可調參數的重調各拿掉三步假步，其餘每一列不變。
 MIDDLE_ROWS = (63, 42)
 
 
@@ -529,8 +529,9 @@ def test_ledgers_with_fake_steps_differ_only_by_them_and_still_open(plain: tuple
 
 
 def test_report_does_not_say_a_stuck_retune_repeats_the_same_point(plain: tuple[Path, Record]) -> None:
-    """#995 之後走不動就停：換過去那面沒有空腔可調時，報告不准再說「同一點重複求值」；「無可重調變數」照留。"""
+    """#995 之後走不動就停：換過去那面沒有可重調的變數時，報告不准再說「同一點重複求值」，也不准說只調空腔
+    （槽寬、槽距這類不佔深度的連續參數也會調）；「無可重調變數」照留。"""
     rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)[1]
     lines = [line for line in report._template_round_lines(rows) if report.RETUNED in line and report.NOT_RETUNABLE in line]
     assert lines
-    assert all("重複求值" not in line and "只走其他面的空腔，走不動就停" in line for line in lines)
+    assert all("重複求值" not in line and "重調只調整其他面的可調參數，走不動就停" in line for line in lines)

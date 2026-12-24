@@ -339,7 +339,7 @@ def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float, str
     if row.candidate is None or row.candidate not in retuned:
         return QUICK_ONLY + ("" if row.swapped_retunable else f"、{NOT_RETUNABLE}")
     value, improvement, refused = retuned[row.candidate]
-    note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調只走其他面的空腔，走不動就停）"
+    note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調只調整其他面的可調參數，走不動就停）"
     last = _last_of(block, "candidate_retune", row.round, row.candidate)
     return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
 
