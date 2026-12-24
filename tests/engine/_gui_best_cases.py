@@ -65,11 +65,12 @@ def best_store(tmp_path: Path, result: SchemeResult, refined: int | Literal["bas
 
 
 def reevaluated(result: SchemeResult, *, mismatch_db: float = 0.0, missing_reverberation: tuple[float, ...] = (),
-                missing_flutter: tuple[int, ...] | None = (), third_octave_t20_s: float = 10.0) -> SchemeResult:
+                missing_flutter: tuple[int, ...] | None = (), third_octave_t20_s: float = 10.0,
+                reflections_usable: bool = True) -> SchemeResult:
     """#1843 樣本：改報表裡的量、走產品的 reevaluate 重評（不直接改淘汰狀態或摘要的字）。
 
     沒給參數是乾淨方案：兩聲道一樣大、頻響平、各帶殘響 0.45 秒、顫動每帶可測又遠低於房間 T20。
-    ``mismatch_db``：右聲道大幾 dB；``missing_*``：那幾帶的 T20 量不到（顫動給 None 是每一帶）；``third_octave_t20_s`` 給很小就有顫動警報。
+    ``mismatch_db``：右聲道大幾 dB；``missing_*``：那幾帶的 T20 量不到（顫動給 None 是每一帶）；``third_octave_t20_s`` 給很小就有顫動警報；``reflections_usable`` 給 False 是存下的反射篩查跟報表對不起來，那一類整類不可估、沒有內容。
     """
     pairs = []
     for pair in result.pairs:
@@ -86,14 +87,15 @@ def reevaluated(result: SchemeResult, *, mismatch_db: float = 0.0, missing_rever
                                      "t20_unavailable_cause": None}) for row in pair.third_octave_decay.rows)
         pairs.append(pair.model_copy(update={
             "report": pair.report.model_copy(update={"points": points, "bands": bands}),
-            "third_octave_decay": pair.third_octave_decay.model_copy(update={"rows": rows})}))
+            "third_octave_decay": pair.third_octave_decay.model_copy(update={"rows": rows}),
+            "screen": pair.screen if reflections_usable else pair.screen.model_copy(update={"scene_fingerprint": "0" * 64})}))
     changed = result.model_copy(update={"pairs": tuple(pairs)})
     return changed.model_copy(update={"candidate": reevaluate(
         changed, quality_targets_path=config_path("quality_targets.toml"),
         capabilities=load_capabilities(config_path("capabilities.toml")), directivity=DIRECTIVITY)})
 
 
-# 不開瀏覽器跑頁面程式裡的一段：照順序載入幾支，最後一支收尾前插一句回傳值。頁面元素是什麼都接的假貨，只記得住寫進去的字。
+# 不開瀏覽器跑頁面程式裡的一段：照順序載入幾支，最後一支收尾前（沒有包一層的就接在檔尾）插一句回傳值。頁面元素是什麼都接的假貨，只記得住寫進去的字。
 _PAGE = r"""
 const fs = require("node:fs"), vm = require("node:vm");
 const fake = () => {
@@ -108,14 +110,14 @@ const boxes = {};
 globalThis.document = {getElementById: (id) => boxes[id] ??= fake(), createElement: fake, createElementNS: fake,
   querySelector: fake, querySelectorAll: () => [], documentElement: fake(), body: fake()};
 globalThis.window = {addEventListener() {}};
+globalThis.location = {pathname: "/results/given"};
 globalThis.getComputedStyle = fake;
 globalThis.requestAnimationFrame = () => 0;
 globalThis.given = JSON.parse(fs.readFileSync(0, "utf8"));
 const files = process.argv.slice(2), last = files.pop();
 for (const file of files) vm.runInThisContext(fs.readFileSync(file, "utf8"));
-const source = fs.readFileSync(last, "utf8"), end = source.lastIndexOf("})();");
-if (end < 0) throw new Error("找不到頁面程式的收尾");
-vm.runInThisContext(source.slice(0, end) + `globalThis.answer = (() => { ${process.argv[1]} })();\n})();`);
+const source = fs.readFileSync(last, "utf8"), wrapped = source.trimEnd().endsWith("})();");
+vm.runInThisContext(`${wrapped ? source.trimEnd().slice(0, -5) : source}\nglobalThis.answer = (() => { ${process.argv[1]} })();\n${wrapped ? "})();" : ""}`);
 process.stdout.write(JSON.stringify(globalThis.answer));
 """
 

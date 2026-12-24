@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui.labels import LABELS
+from aosr.gui.result_flutter import flutter_gap, flutter_gap_text
 from aosr.gui.result_view import ResultView, ReverberationBandView
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
@@ -28,7 +29,6 @@ from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
-from aosr.scoring.reflections_cost import _flutter_reason, _flutter_scan
 from aosr.scoring.timbre_cost import timbre_review_alerts
 from aosr.scoring.review_alert import PeakDipReviewAlert
 from aosr.scoring.reverberation_cost import target_intervals
@@ -155,41 +155,20 @@ def _reflection(result: SchemeResult) -> SummaryFigure:
                          verdict="none")
 
 
-def _flutter_gap(result: SchemeResult) -> tuple[bool, int]:
-    """顫動警戒那幾個頻帶：有沒有判得了的、有幾個頻帶量不到。沒有反射評估是（沒有、0）。"""
-    payload = _payload(result, QualityCategory.REFLECTIONS_AND_ECHO)
-    if not isinstance(payload, ReflectionsAndEchoPayload):
-        return False, 0
-    bands = [band for pair in payload.wall_pairs for band in pair.bands
-             if band.nominal_center_hz in payload.flutter_alert_band_centers_hz]
-    missing = {band.nominal_center_hz for band in bands if _flutter_reason(band) is not None}
-    return any(_flutter_reason(band) is None for band in bands), len(missing)
-
-
-def _flutter_walls(result: SchemeResult, view: ResultView, registry: QualityTargets) -> list[tuple[str, str]]:
-    """有警報的牆對。有類別還沒評的方案，結果頁那一份沒有警報可讀，照存下的反射評估用同一支掃描判：
-    不能把看得到的警報藏成「部分未判」（#1843）。"""
-    payload = _payload(result, QualityCategory.REFLECTIONS_AND_ECHO)
-    if view.ranking_status != "not_evaluated" or not isinstance(payload, ReflectionsAndEchoPayload):
-        return [group.walls for group in view.flutter_groups]
-    alerts, _ = _flutter_scan(payload, registry.purpose(result.scheme.purpose))
-    return sorted({alert.walls for alert in alerts})  # 跟排名那一份同一個順序（ranking_alerts._alert_key 照牆名排）
-
-
-def _flutter(result: SchemeResult, view: ResultView, registry: QualityTargets) -> SummaryFigure:
+def _flutter(result: SchemeResult, view: ResultView) -> SummaryFigure:
     names = wall_words(result.scheme)
-    pairs = [f"{names.get(first, first)}↔{names.get(second, second)}" for first, second in
-             _flutter_walls(result, view, registry)]
-    judged, missing = _flutter_gap(result)
+    pairs = [f"{names.get(first, first)}↔{names.get(second, second)}"
+             for first, second in (group.walls for group in view.flutter_groups)]
+    judged, missing = flutter_gap(result)
     verdict: Verdict = "none"
     if pairs:
         value, detail, verdict = f"{len(pairs)} 對牆", "、".join(pairs), "above"
         detail += f"（另有 {missing} 個頻帶量不到）" if missing else ""
     elif judged and missing:
         value, detail = "部分未判", f"還有 {missing} 個頻帶量不到"
-    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）；每一帶都判得了的「沒有」
-    # 只給排得上或被淘汰的方案（有類別還沒評的方案沒有警報那一格），其餘也是量不到（複審 M1）。
-    elif judged and view.ranking_status in ("rankable", "eliminated"):
+    # 沒有反射評估（沒有牆對可判）就是量不到，不是「沒有」（逐塊審主線第四步 Astra 高 4a-03）。每一帶都判得了又沒有警報
+    # 才是「沒有」：結果頁那一份對還沒評完的方案也算過警報（#1843），所以不看排名狀態（複審 M1 擋的是沒算過就說沒有）。
+    elif judged:
         value, detail, verdict = "沒有", "", "within"
     else:
         value, detail = "量不到", ""
@@ -223,13 +202,12 @@ def _eliminated_text(reasons: tuple[EliminationReason, ...]) -> str:
 
 def build_summary(result: SchemeResult, view: ResultView, registry: QualityTargets) -> ResultSummary:
     """只接受先經讀回驗證的結果（同結果頁）。"""
-    reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view, registry)
+    reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view)
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     # 淘汰優先：同時踩底線又缺必要項目的，缺的那幾項留在淘汰那一列，不在「還沒評估」那一組（#1843）。
     eliminated = _eliminated_text(tuple(reason for row in ranking.eliminated for reason in row.reasons))
     pending = "有項目還沒評估" if ranking.not_evaluated or any(row.missing for row in ranking.eliminated) else ""
-    judged, missing = _flutter_gap(result)
-    gap = "" if not missing else f"顫動回音還有 {missing} 個頻帶量不到" if judged else "顫動回音量不到"
+    gap = flutter_gap_text(result)
     reverberation_text = {"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}.get(
         reverberation.verdict, "")
     # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。

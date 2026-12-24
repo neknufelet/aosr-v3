@@ -13,6 +13,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.config.paths import config_path
 from aosr.gui.measured_view import MeasuredWallView, build_measured_view
+from aosr.gui.result_flutter import flutter_gap_text
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words
 from aosr.gui.wall_words import wall_words
 from aosr.gui.construction_notes_view import construction_notes as _construction_notes
@@ -46,6 +47,7 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.listening_area import listening_area_pair_deviations
 from aosr.scoring.listening_area_contract import DeviationAggregate
+from aosr.scoring.ranking_alerts import collect_review_alerts
 from aosr.scoring.ranking_models import EliminatedRow, MissingCategory, NotEvaluatedRow, RankingResult
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import FlutterReviewAlert, ListeningAreaReviewAlert, PeakDipReviewAlert
@@ -292,6 +294,8 @@ class ResultView(ViewModel):
     categories: tuple[CategoryView, ...]
     alerts: tuple[AlertView, ...]
     flutter_groups: tuple[FlutterGroupView, ...]
+    # 顫動有頻帶沒判時警戒那一節要講的那一句（跟 04 第一句同一份，#1843）；每一帶都判得了就不寫出來。
+    flutter_gap_text: str = Field(default="", exclude_if=lambda value: not value)
     reverberation: ReverberationView
     reflections: tuple[ReflectionView, ...]
     listening_area: ListeningAreaView
@@ -911,6 +915,8 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
                        if item.candidate_id == result.scheme.scheme_id), None)
     not_evaluated = next((item for item in ranking.not_evaluated
                           if item.candidate_id == result.scheme.scheme_id), None)
+    if not_evaluated:  # 沒評完的那一列不帶警戒：用排名那一支照同一份評估收，明細才不會說「沒有警戒」（#1843）
+        alerts = collect_review_alerts(not_evaluated.evaluations, registry.purpose(result.scheme.purpose))
     missing = eliminated.missing if eliminated else not_evaluated.missing if not_evaluated else ()
     responses = _frequency_responses(result)
     categories = _categories(result, costs, ranked, registry)
@@ -955,7 +961,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         ranking_text=_ranking_text(status, reasons, missing, categories),
         ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT,
         cost_note=COST_NOTE, categories=categories,
-        alerts=seat_alerts, flutter_groups=flutter_groups,
+        alerts=seat_alerts, flutter_groups=flutter_groups, flutter_gap_text=flutter_gap_text(result),
         reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION), point_names),
         reflections=_reflections(result, point_names),
         listening_area=_listening_area(result, quality_targets_path, registry, point_names),

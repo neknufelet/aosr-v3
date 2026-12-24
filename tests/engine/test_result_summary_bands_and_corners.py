@@ -3,7 +3,7 @@
 6-02：500 Hz 太短、1000 Hz 太長時，殘響卡只說「太短」、數字寫兩帶平均（可能落在目標內），照著減吸音會讓太長那帶更長；
 只剩一帶量得到時，那一帶的值還標在「500–1000 Hz」底下。
 6-03：切角房最強反射打在斜牆（front_left…）時，反射卡寫成「家具」。
-#1843：淘汰（同時缺測也算）時第一句說「沒有超過警戒線的地方」；顫動只有部分頻帶量得到時寫「沒有」。
+#1843：淘汰（同時缺測也算）時第一句說「沒有超過警戒線的地方」；顫動只有部分頻帶量得到時寫「沒有」；明細的警戒那一節跟它們同一份判斷。
 """
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def test_b_6_08_all_flutter_bands_unmeasurable_says_so(result: SchemeResult) -> 
     changed = _b_unmeasurable_flutter(result)
     view = build_result_view(result, quality_targets_path=targets).model_copy(
         update={"ranking_status": "rankable", "flutter_groups": ()})
-    assert _flutter(changed, view, load_quality_targets(targets)).value_text == "量不到"
+    assert _flutter(changed, view).value_text == "量不到"
 
 
 def test_b_6_26_unassessed_category_does_not_hide_primary_peak(result: SchemeResult) -> None:
@@ -232,6 +232,14 @@ def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(res
     assert summary.issues_text == "有項目還沒評估，顫動回音還有 1 個頻帶量不到"
 
 
+def _headline(changed: SchemeResult, verdicts: tuple[str, str]) -> object:
+    """有原牆可比時頁面那一句（低頻、殘響各給一個改善判定）。"""
+    rows = [{"category": name, "verdict": verdict} for name, verdict in zip(("低頻", "殘響"), verdicts, strict=True)]
+    return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
+        "view": {"summary": _summary(changed)[1].model_dump(mode="json")}, "baseline": {},
+        "zones": {"build": {}, "improvement": {"rows": rows}}})
+
+
 @pytest.mark.parametrize(("verdicts", "clean", "bad"), [
     (("better", "worse"), "低頻改善，殘響變差。", "被淘汰（聲道音量差超線），低頻改善，殘響變差，有項目還沒評估，顫動回音還有 1 個頻帶量不到。"),
     (("same", "same"), "可比的項目沒有變化，沒有超過警戒線的地方。",
@@ -240,15 +248,65 @@ def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(res
 def test_1843_the_sentence_with_an_original_wall_says_eliminated_first(
         result: SchemeResult, verdicts: tuple[str, str], clean: str, bad: str) -> None:
     """分區方案有原牆可比時第一句改講改善多少，淘汰、還沒評估、顫動沒判一個字都沒帶（#1843）。"""
-    rows = [{"category": name, "verdict": verdict} for name, verdict in zip(("低頻", "殘響"), verdicts, strict=True)]
+    assert _headline(reevaluated(result), verdicts) == clean
+    assert _headline(reevaluated(result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,)), verdicts) == bad
 
-    def headline(changed: SchemeResult) -> object:
-        return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
-            "view": {"summary": _summary(changed)[1].model_dump(mode="json")}, "baseline": {},
-            "zones": {"build": {}, "improvement": {"rows": rows}}})
 
-    assert headline(reevaluated(result)) == clean
-    assert headline(reevaluated(result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,))) == bad
+def test_1843_an_unusable_reflection_category_says_flutter_is_not_measurable(result: SchemeResult) -> None:
+    """反射整類不可估（有那一類、沒有內容）又不擋排名時，第一句照說「沒有超過警戒線的地方」（#1843 審查第 1 輪）。"""
+    changed = reevaluated(result, reflections_usable=False)
+    evaluation = next(item for item in changed.candidate.evaluations
+                      if item.category is QualityCategory.REFLECTIONS_AND_ECHO)
+    assert evaluation.payload is None and evaluation.reason_codes
+    status, summary = _summary(changed)
+    assert status == "rankable"
+    assert (summary.figures[-1].value_text, summary.figures[-1].verdict) == ("量不到", "none")
+    assert summary.issues_text == "顫動回音量不到"
+    assert _headline(changed, ("same", "same")) == "可比的項目沒有變化，顫動回音量不到。"
+    assert _headline(changed, ("better", "worse")) == "低頻改善，殘響變差，顫動回音量不到。"
+
+
+def _alert_texts(changed: SchemeResult) -> list[str]:
+    """全部明細「警戒明細」那一節頁面真的寫出來的字，照順序。"""
+    view = build_result_view(changed, quality_targets_path=config_path("quality_targets.toml"))
+    texts = run_in_page(("frequency_chart.js", "result_summary.js", "results.js"), """
+        const texts = [];
+        document.createElement = () => ({append() {}, set textContent(value) { texts.push(value); }});
+        view = given; drawAlerts(); return texts;""", view.model_dump(mode="json"))
+    assert isinstance(texts, list)
+    return texts
+
+
+@pytest.mark.parametrize("missing", [(), (1000,)])
+def test_1843_the_details_of_an_unevaluated_scheme_list_the_same_walls(
+        result: SchemeResult, missing: tuple[int, ...]) -> None:
+    """還沒評完、已知有顫動警報：第一句與顫動那一格列得出牆，明細卻寫「沒有警戒」（#1843 審查第 1 輪）。"""
+    changed = reevaluated(result, missing_reverberation=(125.0,), third_octave_t20_s=0.001, missing_flutter=missing)
+    finished = reevaluated(result, third_octave_t20_s=0.001, missing_flutter=missing)
+    status, summary = _summary(changed)
+    texts = _alert_texts(changed)
+    assert status == "not_evaluated"
+    assert "沒有警戒" not in texts and texts == _alert_texts(finished)
+    targets = config_path("quality_targets.toml")
+    groups = build_result_view(changed, quality_targets_path=targets).flutter_groups
+    assert summary.figures[-1].value_text == f"{len(groups)} 對牆" and groups
+    assert all(group.heading_text in texts for group in groups)
+    assert ("顫動回音還有 1 個頻帶量不到" in texts) is bool(missing)
+
+
+@pytest.mark.parametrize(("missing_reverberation", "missing_flutter", "usable", "words"), [
+    ((), (), True, "沒有警戒"),
+    ((125.0,), (), True, "沒有警戒"),
+    ((), (1000,), True, "顫動回音還有 1 個頻帶量不到，其餘沒有警戒"),
+    ((125.0,), (1000,), True, "顫動回音還有 1 個頻帶量不到，其餘沒有警戒"),
+    ((), None, True, "顫動回音量不到，其餘沒有警戒"),
+    ((), (), False, "顫動回音量不到，其餘沒有警戒"),
+])
+def test_1843_the_details_say_which_flutter_bands_were_not_judged(
+        result: SchemeResult, missing_reverberation: tuple[float, ...], missing_flutter: tuple[int, ...] | None,
+        usable: bool, words: str) -> None:
+    assert _alert_texts(reevaluated(result, missing_reverberation=missing_reverberation, missing_flutter=missing_flutter,
+                                    reflections_usable=usable)) == [words]
 
 
 def test_1843_many_elimination_reasons_stay_short() -> None:
