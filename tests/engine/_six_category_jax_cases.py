@@ -78,11 +78,14 @@ def constants(scheme: Scheme) -> SixCategoryConstants:
 def array_inputs(scheme: Scheme, c: SixCategoryConstants) -> tuple[jnp.ndarray, ...]:
     air = load_physics_constants(config_path('physics_constants.toml'))
     ranges = load_porous_model_ranges(config_path('porous_model_ranges.toml'))
-    zones = scheme.scene.surface_zones_by_wall or {}
+    plan = scheme.scene.plan
+    # 斜牆分區的面片是「角名@區代號」，材料在平面那一格。
+    zones: dict[str, tuple[WholeWallZone | RectangleZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}),
+                                                                  **({} if plan is None else plan.corner_zones or {})}
     materials = []
     for name in c.patch_ids:
         wall, _, zone = str(name).partition('@')
-        materials.append(next(item.material for item in zones[wall] if not isinstance(item, RectangleZone) or item.id==zone) if zones else ConstantImpedance(impedance_pa_s_m=cast(dict[str,float], scheme.scene.impedance_pa_s_per_m_by_wall)[wall]))
+        materials.append(next(item.material for item in zones[wall] if not isinstance(item, RectangleZone) or item.id==zone) if wall in zones else ConstantImpedance(impedance_pa_s_m=cast(dict[str,float], scheme.scene.impedance_pa_s_per_m_by_wall)[wall]))
     def impedance(material: SurfaceMaterial, axis: np.ndarray, angles: np.ndarray | None = None) -> jnp.ndarray:
         if isinstance(material, ConstantImpedance):
             return jnp.full((len(axis),) if angles is None else (len(axis), len(angles)), complex(material.impedance_pa_s_m), dtype=jnp.complex128)

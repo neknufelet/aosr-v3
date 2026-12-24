@@ -14,22 +14,28 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
+from pydantic import TypeAdapter
 from starlette.testclient import TestClient
 
+from aosr import runtime
 from aosr.gui.app import GuiSettings, create_app
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.paths import config_path
-from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
+from aosr.config.product_air import product_air_environment
+from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import (
     IN_WALL_SPEAKER, MAIN_SEAT, LayerTriangle, Placement, RoomShell, Solid, check_room_shell,
 )
 from aosr.geometry.shell_faces import ShellFaces, shell_faces
 from aosr.gui.room_model import HARD_KEY
-from aosr.materials.library import builtin_entries
+from aosr.materials.construction import surface_impedance_at_angles
+from aosr.materials.library import LibraryEntry, builtin_entries, preview_material, scattering_on_axis
 from aosr.physics.shell_paths import shell_path_table
 from aosr.reporting import room_shell_high_run
 from aosr.reporting.room_shell_high_run import SPEAKER_WALL_NUDGE_M, _off_the_wall, high_frequencies, run
@@ -136,6 +142,51 @@ def test_background_high_run_has_every_chart_field(tmp_path: Path) -> None:
     assert counts == [[1, 6, 18, 34], [1, 6, 17, 32]]
     assert any(p["order"] == 1 and p["via"] == ["Ceiling_石膏板"] for p in speakers[0]["blocked"])
     _check_room_fields(result, names)
+    _check_echo_uses_each_bounce_angle(speakers, materials)
+
+
+def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, object]]]], materials: dict[str, object]) -> None:
+    """#2077：回聲圖每條反射的大小，每一次反彈都照自己的入射角取 Z(f,θ)。獨立答案只看輸出檔的折線座標：入射角由進出方向的
+    夾角算（不拿路徑表的餘弦），阻抗向逐角材料入口要，numpy 逐次相乘再取 500–2000 Hz 平均；也算一份拿 0° 的 Z 乘餘弦的，
+    兩份要差得出來，這一題才有考到東西。"""
+    air, ranges = product_air_environment()
+    rho_c = air.air_density_kg_m3 * air.sound_speed_m_s
+    axis = np.asarray(high_frequencies())
+    axis = axis[(axis >= room_shell_high_run.ECHO_BAND_HZ[0]) & (axis <= room_shell_high_run.ECHO_BAND_HZ[1])]
+    entry: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
+    entries = {name: None if document is None else entry.validate_python(document) for name, document in materials.items()}
+    scattering = {name: np.asarray(scattering_on_axis(item, tuple(axis))) for name, item in entries.items()}
+    moved = []
+    with runtime.double_precision():
+        import jax.numpy as jnp
+
+        def impedance(name: str, angle_deg: float) -> NDArray[np.complex128]:
+            item = entries[name]
+            if item is None:
+                return np.full(len(axis), SHELL_HARD_WALL_IMPEDANCE_RATIO * rho_c, dtype=np.complex128)
+            values, _ = surface_impedance_at_angles(preview_material(item), jnp.asarray(axis), jnp.asarray([angle_deg]),
+                                                    air=air, ranges=ranges)
+            return np.asarray(values)[:, 0]
+
+        for speaker in speakers:
+            direct = float(np.linalg.norm(np.subtract(*speaker["paths"][0]["points"])))
+            for path in speaker["paths"][1:]:
+                steps = np.diff(np.asarray(path["points"], dtype=np.float64), axis=0)
+                length = np.linalg.norm(steps, axis=1)
+                units = steps / length[:, None]
+                own, normal = np.ones(len(axis), dtype=np.complex128), np.ones(len(axis), dtype=np.complex128)
+                kept = np.ones(len(axis))
+                for name, before, after in zip(cast(list[str], path["via"]), units[:-1], units[1:], strict=True):
+                    cos = float(np.linalg.norm(after - before)) / 2.0
+                    for product, z in ((own, impedance(name, math.degrees(math.acos(min(cos, 1.0))))), (normal, impedance(name, 0.0))):
+                        product *= (z * cos - rho_c) / (z * cos + rho_c)
+                    kept *= 1.0 - scattering[name]
+                spread = (direct / float(length.sum())) ** 2
+                expected, old = (10.0 * math.log10(float(np.mean(np.abs(p) ** 2 * kept)) * spread) for p in (own, normal))
+                # 輸出的分貝取兩位、座標取四位（0.1 毫米），兩邊的捨入合起來不到 0.02 dB。
+                assert abs(cast(float, path["db"]) - expected) < 0.02, (path["via"], path["db"], expected, old)
+                moved.append(abs(expected - old))
+    assert max(moved) > 0.5
 
 
 def _check_room_fields(result: dict[str, object], names: list[str]) -> None:
