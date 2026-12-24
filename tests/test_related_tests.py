@@ -742,16 +742,34 @@ def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) ->
              "pattern": "() => { ['x'].map(sendNow => { sendNow.split(/[{]/); }); return sendNow('floor'); }",
              "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')",
              "other_branch": "() => (false ? sendNow => sendNow : sendNow('floor'))",
-             "other_branch_wrapped": "() => (false ? (sendNow) => sendNow : sendNow('floor'))"}
+             "other_branch_wrapped": "() => (false ? (sendNow) => sendNow : sendNow('floor'))",
+             "brace_in_regex": '() => (false ? sendNow => /{/.test(sendNow) : sendNow("floor") + /}/.test("}"))',
+             "quote_in_regex": """() => (false ? sendNow => /'/.test(sendNow) : sendNow("floor"))""",
+             "slash_in_regex_set": """() => { ['x'].map(sendNow => /[/'"]/g.test(sendNow)); return sendNow('floor'); }""",
+             "regex_after_condition": """x => { if (x) /'/.test(x); return sendNow('floor'); }""",
+             "regex_after_block": """x => { if (x) { x(); } /'/.test(x); return sendNow('floor'); }""",
+             "division": """x => { const half = (x + 1) / 2, quote = "'"; return half / sendNow('floor') / x[0] / 2; }""",
+             "division_after_template": "x => `${x}` / sendNow('floor') / 2"}
     noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
              "top": "() => { const sendNow = () => 1; ['x'].map(() => sendNow()); return sendNow(); }",
              "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
              "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }",
-             "own_branch": "() => (false ? sendNow => sendNow + 1 : null)", "last_branch": "() => (true ? null : sendNow => sendNow + 1)"}
+             "own_branch": "() => (false ? sendNow => sendNow + 1 : null)", "last_branch": "() => (true ? null : sendNow => sendNow + 1)",
+             "own_regex": """() => ['x'].map(sendNow => /[/'{]/.test(sendNow))""", "word_in_regex": "x => /sendNow()/.test(x)",
+             "own_division": "sendNow => sendNow / 2 + sendNow / 3"}
     base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
                      **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
     plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
     assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named_file"), *map(engine_test, calls)]), plan
+
+
+@pytest.mark.parametrize("line", ["const clean = text => text.replace(/`/g, '');", "if (window.old) { tidy(); } /`/.test(location.hash);"])
+def test_regex_in_the_script_does_not_hide_names_after_it(repo: GitSandbox, line: str) -> None:
+    """腳本自己的正規式裡有反引號，後面宣告的名字照樣算這支腳本的；大括號後面分不清是不是正規式的也一樣。"""
+    base_tree(repo, {SCRIPT: f"{line}\nfunction sendNow() {{}}\n", engine_test("named"): f"FILE = {Path(SCRIPT).name!r}",
+                     engine_test("called"): "page.evaluate('sendNow()')"})
+    plan = decided(repo, merged(repo, {SCRIPT: f"{line}\nfunction sendNow() {{ return 1; }}\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named"), engine_test("called")]), plan
 
 
 # 只讀檔、不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅；會寫檔的只能進登記簿，寫在這裡也紅。
@@ -766,19 +784,18 @@ SHOWS_ONLY = {
 READS = {"read_text", "read_bytes", "open", "fdopen", "save_choices"}
 WRITES = {"write", "writelines", "dump", "mkstemp", "mkdtemp", "NamedTemporaryFile", "unlink", "rename", "renames", "rmtree", "touch",
           "truncate", "copyfile", "copy2", "symlink_to", "hardlink_to", "save_diagnosis"}
-# 名字太常見（字典也有 copy），只認 shutil 的那幾個。
-SHUTIL_WRITES = {"copy", "copyfileobj", "copytree", "move"}
+# 名字太常見（字典也有 copy、字串也有 replace），要認出是這兩個模組的才算。
+MODULE_WRITES = {"shutil.copy", "shutil.copyfileobj", "shutil.copytree", "shutil.move", "os.replace"}
 # 免登記的檔裡唯一准開寫入模式的一行：整台同一個使用者搶的開跑鎖，裡面不寫東西。
 LOCKS = {"systemd_launcher": {"(self.lock_dir / START_LOCK).open('a')"}}
 
 
-def _opens_to_write(call: ast.Call) -> bool:
-    """開檔是不是寫入模式；模式不是寫死的就當會寫。"""
-    owner = ast.unparse(call.func.value) if isinstance(call.func, ast.Attribute) else ""
+def _opens_to_write(call: ast.Call, owner: str, word: str) -> bool:
+    """開檔是不是寫入模式；模式不是寫死的就當會寫。叫的是 ``owner.word``（換過名字的已經還原）。"""
     if owner == "SearchStore":
         return False
     given = call.args[1 if owner in {"", "os", "io"} else 0:]
-    if owner == "os" and isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+    if owner == "os" and word == "open":
         flags = set(re.findall(r"O_\w+", ast.unparse(given[0]))) if given else set()
         return not flags or not flags <= {"O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"}
     modes = [*given[:1], *(item.value for item in call.keywords if item.arg in {"mode", None})]
@@ -791,26 +808,49 @@ def _word(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
 
 
-def _shutil_writes(tree: ast.Module) -> set[str]:
-    """用到 ``shutil`` 搬檔函式的地方：叫它、只拿來用、直接匯入，或替 ``shutil`` 換了名字。"""
-    nodes = list(ast.walk(tree))
-    homes = {"shutil"} | {item.asname for node in nodes if isinstance(node, ast.Import) for item in node.names
-                          if item.name == "shutil" and item.asname}
-    return {ast.unparse(node) for node in nodes
-            if isinstance(node, ast.Attribute) and node.attr in SHUTIL_WRITES and ast.unparse(node.value) in homes
-            or isinstance(node, ast.ImportFrom) and node.module == "shutil" and any(item.name in SHUTIL_WRITES for item in node.names)}
+def _meanings(node: ast.expr, known: dict[str, set[str]]) -> set[str]:
+    """這個名字或屬性可能是什麼：自己的寫法，加上換名字之前的寫法。"""
+    text = ast.unparse(node)
+    homes = _meanings(node.value, known) & {"os", "shutil"} if isinstance(node, ast.Attribute) else set()
+    return {text} | known.get(text, set()) | {f"{home}.{_word(node)}" for home in homes}
+
+
+def _renamed(tree: ast.Module) -> dict[str, set[str]]:
+    """換過的名字各是什麼：匯入時換的、直接賦值的，換了再換也追。整支檔一起算、不分先後與作用域，寧可多攔。"""
+    known: dict[str, set[str]] = {}
+    given: list[tuple[str, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            home = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
+            for item in node.names:
+                if (home or item.name + ".") in {"os.", "shutil."}:
+                    known.setdefault(item.asname or item.name, set()).add(home + item.name)
+        elif isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr) and isinstance(node.value, ast.Name | ast.Attribute):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            given += [(ast.unparse(target), node.value) for target in targets]
+    before = -1
+    while before != (before := sum(map(len, known.values()))):
+        for name, value in given:
+            known.setdefault(name, set()).update(_meanings(value, known))
+    return known
 
 
 def _writes(tree: ast.Module) -> set[str]:
-    """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算。"""
-    found = {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
-             and not ast.unparse(node).startswith("sys.std")} | _shutil_writes(tree)
-    for call in ast.walk(tree):
-        if isinstance(call, ast.Call) and (_word(call.func) in {"open", "fdopen"} and _opens_to_write(call)
-                or isinstance(call.func, ast.Attribute) and call.func.attr == "replace"
-                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os"
-                     or any(item.arg == "target" for item in call.keywords))):
-            found.add(ast.unparse(call))
+    """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算，換了名字再叫也算。"""
+    known = _renamed(tree)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if (_word(node) in WRITES or _word(node).startswith("write_")) and not ast.unparse(node).startswith("sys.std"):
+            found.add(ast.unparse(node))
+        if isinstance(node, ast.Name | ast.Attribute) and _meanings(node, known) & MODULE_WRITES \
+                or isinstance(node, ast.ImportFrom) and any(f"{node.module}.{item.name}" in MODULE_WRITES for item in node.names):
+            found.add(ast.unparse(node))
+        if isinstance(node, ast.Call):
+            for meaning in _meanings(node.func, known):
+                owner, _, word = meaning.rpartition(".")
+                if word in {"open", "fdopen"} and _opens_to_write(node, owner, word) or word == "replace" and owner and (
+                        len(node.args) == 1 and not node.keywords or any(item.arg == "target" for item in node.keywords)):
+                    found.add(ast.unparse(node))
     return found
 
 
@@ -849,6 +889,13 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     assert _stored_models(trees) <= listed, sorted(_stored_models(trees) - listed)
 
 
+def _plant(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
+    """讀到 ``name`` 那支畫面檔時，尾巴多一個帶著 ``line`` 的函式；真檔不動。"""
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
+        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+
+
 @pytest.mark.parametrize(("name", "line"), [
     ("home_view", 'path.write_text("{}", encoding="utf-8")'), ("home_view", "json.dump({}, handle)"),
     ("home_view", "save = path.write_bytes"), ("result_choices", 'open(path, "w")'), ("result_choices", "path.open(mode=mode)"),
@@ -859,14 +906,27 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     ("home_view", "shutil.copy2(temporary, path)"), ("home_view", "shutil.copyfile(temporary, path)"),
     ("home_view", "from shutil import copy as keep; keep(temporary, path)"), ("home_view", "import shutil as tools; tools.copy(temporary, path)"),
     ("home_view", "save = shutil.copy"), ("home_view", "shutil.move(temporary, path)"), ("home_view", "shutil.copytree(temporary, path)"),
+    ("home_view", "import shutil; tools = shutil; tools.copy(temporary, path)"), ("home_view", "save = temporary.replace; save(target=path)"),
+    ("home_view", "save = temporary.replace; save(path)"), ("home_view", "tools = shutil; again = tools; again.move(temporary, path)"),
+    ("home_view", "save: object = temporary.replace; again = save; again(path)"), ("home_view", "import os as system; system.replace(temporary, path)"),
+    ("home_view", "swap = os.replace; swap(temporary, path)"), ("home_view", "from os import replace as swap; swap(temporary, path)"),
+    ("home_view", "opener = path.open; opener('w')"),
 ])
 def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
     """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
-    read = Path.read_text
-    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
-        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+    _plant(monkeypatch, name, line)
     with pytest.raises(AssertionError, match=name):
         test_every_gui_file_that_owns_a_saved_format_runs_everything()
+
+
+@pytest.mark.parametrize("line", [
+    "handle = {}; handle.copy()", "tools = handle; tools.copy()", "text.replace('a', 'b')", "swap = text.replace; swap('a', 'b')",
+    "opener = path.open; opener('r')",
+])
+def test_lookalike_calls_that_write_nothing_pass_the_guard(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    """字典的 copy、換字的 replace 跟讀檔，換了名字再叫也不算寫檔。"""
+    _plant(monkeypatch, "home_view", line)
+    test_every_gui_file_that_owns_a_saved_format_runs_everything()
 
 
 @pytest.mark.parametrize("name", [
