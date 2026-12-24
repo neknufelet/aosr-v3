@@ -12,14 +12,17 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from governance import gh_replay
+from governance.checks import merge_gate_read_back
 from governance.exit_codes import TOOL_BROKEN, ToolBroken
 
 REPO = Path(__file__).resolve().parents[1]
@@ -110,3 +113,40 @@ def test_a_cache_hit_still_needs_the_tool_on_path(
     gh_replay.record(argv, '{"ok": true}')
     with pytest.raises(ToolBroken):
         gh_replay.replay(argv, "測試用的一句")
+
+
+@pytest.mark.parametrize(("card", "server", "red"), [
+    (False, False, False), (False, True, True), (True, False, True), (True, True, False), (False, None, True),
+], ids=["both-off", "server-still-on", "server-off-card-on", "both-on", "server-does-not-say"])
+def test_strict_must_match_the_server_in_both_directions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, card: bool, server: bool | None, red: bool,
+) -> None:
+    """分支要不要先跟上主線那一格，開跟關兩個方向對不上都要紅（#269）。
+
+    這兩個方向不能做成問真伺服器的樣本：伺服器切換之後其中一個方向就不紅了。改用錄音餵伺服器的回應，
+    只差這一格，其餘每一格照主卡。
+    """
+    source = (REPO / "governance/rules/merge-gate-read-back.toml").read_text(encoding="utf-8")
+    line = "strict_required_status_checks = false\n"
+    assert source.count(line) == 1, "老闆 2026-12-24 核准關掉：主卡登記的期望要是 false"
+    before, after = source.split(line)
+    rules = tmp_path / "tree" / "governance" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "merge-gate-read-back.toml").write_text(
+        f"{before}strict_required_status_checks = {str(card).lower()}\n{after}", encoding="utf-8")
+    want = tomllib.loads(source)["settings"]
+    checks: dict[str, object] = {"required_status_checks": [{"context": name} for name in want["required_checks"]]}
+    if server is not None:
+        checks["strict_required_status_checks_policy"] = server
+    parameters = {"pull_request": {"dismiss_stale_reviews_on_push": True}, "required_status_checks": checks}
+    detail = {"id": want["ruleset_id"], "name": "樣本", "enforcement": "active", "bypass_actors": [],
+              "conditions": {"ref_name": {"include": want["ref_include"]}},
+              "rules": [{"type": kind, "parameters": parameters.get(kind, {})} for kind in want["rule_types"]]}
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    monkeypatch.setenv(gh_replay.REPLAY_DIR_ENV, str(recordings))
+    base = f"repos/{want['repo']}/rulesets"
+    gh_replay.record([FAKE_TOOL, "api", base], json.dumps([{"id": want["ruleset_id"]}]))
+    gh_replay.record([FAKE_TOOL, "api", f"{base}/{want['ruleset_id']}"], json.dumps(detail))
+    hits = merge_gate_read_back.check(tmp_path / "tree", [rules / "merge-gate-read-back.toml"])
+    assert len(hits) == red and all("strict" in hit for hit in hits), hits

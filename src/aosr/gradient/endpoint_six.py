@@ -10,13 +10,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.construction_environment import construction_environment
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityPurpose, TargetEntry, load_quality_targets
 from aosr.gradient.boundary import scheme_corner_scattering
 from aosr.gradient.material_gradient import SurfaceDesign
 from aosr.gradient.impedance_angles import impedance_at_angles_or_empty
@@ -26,6 +26,8 @@ from aosr.gradient.material_gradient import design_template_material
 from aosr.materials.construction import surface_impedance, surface_impedance_at_angles
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.reporting.compare import compare_results
+from aosr.scoring.category_registry import EliminationReason
+from aosr.scoring.contract import CategoryEvaluation, ChannelMatchingPayload
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.physics.fem_reduced import ReducedModel, evaluate_reduced, system_coefficients
@@ -44,6 +46,11 @@ _FROZEN = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 type Categories = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
 # JAX（第三階段梯度目標）續用原本兩個低頻分項，正式評分 #1986 起用三項低頻尺：這一列兩邊的尺不同，絕不相減。
 _DIFFERENT_RULER = CATEGORY_NAMES.index('low_frequency_response')
+# 聲道匹配四條硬底線的淘汰原因 → 量哪一個最差值；上限讀登記簿 ``channel_matching.<量>_worst``。
+_CHANNEL_FLOORS = {EliminationReason.CHANNEL_MATCHING_TILT_WORST_BEYOND_LIMIT: 'tilt_difference',
+                   EliminationReason.CHANNEL_MATCHING_RIPPLE_WORST_BEYOND_LIMIT: 'ripple_rms_difference',
+                   EliminationReason.CHANNEL_MATCHING_LEVEL_WORST_BEYOND_LIMIT: 'broadband_level_difference',
+                   EliminationReason.CHANNEL_MATCHING_DIRECT_TIME_WORST_BEYOND_LIMIT: 'direct_time_difference'}
 
 
 class SixScores(BaseModel):
@@ -64,9 +71,22 @@ class CrossoverNotes(BaseModel):
     reverberation_band_count: int
 
 
+class FloorBreach(BaseModel):
+    """正式評分淘汰時踩到的一條硬底線（#1795）：原因代碼、最差值、上限、單位、哪兩支聲道、哪個座位。
+    只有聲道匹配四條帶數字；其他原因只有代碼，數字那幾格是空的。"""
+    model_config = _FROZEN
+    reason: str = Field(min_length=1)
+    worst: float | None = None
+    limit: float | None = None
+    unit: str | None = None
+    roles: tuple[str, str] | None = None
+    receiver_id: str | None = None
+
+
 class SixComparison(BaseModel):
     """一套材料的替身誤差、實作差及兩邊逐類值；正差為完整較高或 JAX 較高。
 
+    ``floor_breaches`` 是正式評分踩到的硬底線：空的＝沒有踩到，None＝這份舊檔沒存（#1795 之前，不代表沒超線）。
     實作差只比同一把尺的五類：低頻那一格記空值，總差是五類差照登記簿類權重加總（#1986）。在那之前存的檔六類都有值。
     """
     model_config = _FROZEN
@@ -79,6 +99,7 @@ class SixComparison(BaseModel):
     implementation_difference: float | None
     implementation_categories: Categories
     crossover: CrossoverNotes
+    floor_breaches: tuple[FloorBreach, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SixImprovement(BaseModel):
@@ -148,7 +169,30 @@ def _notes(arrays: SixCategoryArrays) -> CrossoverNotes:
         capped_by_upper_limit=bool(arrays.capped_by_upper_limit), reverberation_band_count=int(arrays.reverberation_band_count))
 
 
-def numpy_scores(context: ScoringContext, scheme: Scheme, pressure: NDArray[np.complex128]) -> tuple[Categories, float | None, str | None]:
+class NumpyScores(NamedTuple):
+    """正式評分的逐類代價、總分（沒進排名是 None）、沒進排名的原因（狀態: 代碼）、踩到的硬底線。"""
+    categories: Categories
+    total: float | None
+    unavailable_reason: str | None
+    floor_breaches: tuple[FloorBreach, ...] = ()
+
+
+def _floor_breach(reason: EliminationReason, evaluations: tuple[CategoryEvaluation, ...], purpose: QualityPurpose) -> FloorBreach:
+    """一條淘汰原因配上它的最差值與上限：最差值取各聲道對裡最大的那一個，上限只讀登記簿、不在這裡另寫。"""
+    metric = _CHANNEL_FLOORS.get(reason)
+    payload = next((item.payload for item in evaluations if isinstance(item.payload, ChannelMatchingPayload)), None)
+    if metric is None or payload is None:
+        return FloorBreach(reason=reason.value)
+    target = purpose.entry(f'channel_matching.{metric}_worst')
+    if not isinstance(target, TargetEntry) or isinstance(target.value, tuple):
+        raise TypeError(f'{target.key} 不是單一數字的品質目標')
+    pair, worst = max(((pair, summary) for pair in payload.aggregates if (summary := getattr(pair, metric)) is not None),
+                      key=lambda found: float(found[1].worst_absolute_difference))
+    return FloorBreach(reason=reason.value, worst=worst.worst_absolute_difference, limit=target.value, unit=target.unit,
+                       roles=(pair.left_role, pair.right_role), receiver_id=worst.worst_receiver_id)
+
+
+def numpy_scores(context: ScoringContext, scheme: Scheme, pressure: NDArray[np.complex128]) -> NumpyScores:
     """既有完整聲壓的能量按 ROM 聲源序注入；總分只讀正式排名可排名列。"""
     energy = np.abs(pressure) ** 2
     injected = {(channel.speaker_id, point.receiver_id): tuple(float(v) for v in energy[:, s, r])
@@ -157,20 +201,23 @@ def numpy_scores(context: ScoringContext, scheme: Scheme, pressure: NDArray[np.c
         quality_targets_path=config_path('quality_targets.toml'), engine_commit=context.engine_commit,
         program_fingerprint=context.program_fingerprint, physics_identity=context.physics_identity,
         run_date=date.today(), fem_energies=injected)
-    ranked = compare_results((result,), quality_targets=load_quality_targets(config_path('quality_targets.toml')),
-                             run_date=date.today())
+    quality = load_quality_targets(config_path('quality_targets.toml'))
+    ranked = compare_results((result,), quality_targets=quality, run_date=date.today())
     rows = tuple(row for row in ranked.rankable if row.candidate_id == result.scheme.scheme_id)
     if rows:
         values = {line.identity.category.value: line.category_cost for line in rows[0].categories}
-        return _categories(tuple(values.get(name) for name in CATEGORY_NAMES)), rows[0].total_cost, None
-    unranked = tuple(row.evaluations for row in ranked.eliminated if row.candidate_id == result.scheme.scheme_id) + tuple(
+        return NumpyScores(_categories(tuple(values.get(name) for name in CATEGORY_NAMES)), rows[0].total_cost, None)
+    eliminated = tuple(row for row in ranked.eliminated if row.candidate_id == result.scheme.scheme_id)
+    unranked = tuple(row.evaluations for row in eliminated) + tuple(
         row.evaluations for row in ranked.not_evaluated if row.candidate_id == result.scheme.scheme_id)
     evaluations = next(iter(unranked), result.candidate.evaluations)
     partial = {item.category.value: None if item.category_cost is None else item.category_cost.value for item in evaluations}
     categories = _categories(tuple(partial.get(name) for name in CATEGORY_NAMES))
     status = ranked.status_of(result.scheme.scheme_id).value
     reasons = ','.join(code.value for item in result.candidate.evaluations for code in item.reason_codes)
-    return categories, None, status + (': ' + reasons if reasons else '')
+    breaches = tuple(_floor_breach(reason, row.evaluations, quality.purpose(result.scheme.purpose))
+                     for row in eliminated for reason in row.reasons)
+    return NumpyScores(categories, None, status + (': ' + reasons if reasons else ''), breaches)
 
 
 def baseline_impedances(designs: tuple[SurfaceDesign, ...], c: SixCategoryConstants, *,
@@ -246,14 +293,14 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
         return six_category_costs(c, z_fem, z_normal, z_early, z_paris, p, scoring_flags)
     reduced_arrays, full_arrays = evaluate(reduced), evaluate(full)
     reduced_scores, full_scores = _reading(reduced_arrays, reduced, c), _reading(full_arrays, full, c)
-    numpy_categories, numpy_total, unavailable = numpy_scores(context, material_scheme, full)
+    numpy_categories, numpy_total, unavailable, breaches = numpy_scores(context, material_scheme, full)
     differences, difference = _same_ruler_differences(full_scores, numpy_categories, numpy_total, c.category_weights)
     return SixComparison(reduced=reduced_scores, full=full_scores,
         surrogate_difference=_difference(full_scores.objective_total, reduced_scores.objective_total),
         numpy_categories=numpy_categories, numpy_total=numpy_total, numpy_unavailable_reason=unavailable,
         implementation_difference=difference,
         implementation_categories=differences,
-        crossover=_notes(full_arrays))
+        crossover=_notes(full_arrays), floor_breaches=breaches)
 
 
 def _score_improvement(base: SixScores, end: SixScores) -> SixScores:

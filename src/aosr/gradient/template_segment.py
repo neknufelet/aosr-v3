@@ -133,11 +133,13 @@ def _decision(result: TemplateRoundResult, threshold: float, total: int, bound: 
     for item in result.retuned:
         assert item.quick.value is not None
         outcomes.append(TemplateOutcome(candidate=item.quick.candidate_id, quick_value=item.quick.value,
-            value=item.value, improvement=item.improvement,
+            value=item.value, improvement=item.improvement, matching_floor_breached=item.matching_floor_breached,
             rejection="候選重調起點不可估" if not item.retune.steps else None,
             rejected_evaluations=item.retune.evaluations if not item.retune.steps else 0))
     return TemplateDecision(
-        baseline_value=baseline, quick_count=len(result.quick), outcomes=tuple(outcomes),
+        baseline_value=baseline,
+        baseline_floor_breached=result.baseline.steps[-1].matching_floor_breached if result.baseline is not None else None,
+        quick_count=len(result.quick), outcomes=tuple(outcomes),
         threshold=threshold, accepted=result.accepted.quick.candidate_id if result.accepted is not None else None,
         round_evaluations=result.evaluations, total_evaluations=total, next_round_bound=bound,
         rejected_quick=tuple(score.candidate_id for score in result.quick if score.value is None))
@@ -150,11 +152,11 @@ def _point_of(start: TemplateStart, context: TemplateContext) -> TemplatePoint:
     if len(theta) != len(design_names(designs)) or not is_feasible(theta, designs):
         raise ValueError("帳本記的配置與 θ 對不上重建的設計，或 θ 不可行")
     check_ties_hold(theta, designs, context.ties, "換樣板接續或開跑的起點")
-    return TemplatePoint(designs, theta, start.value, start.screening_total, start.components)
+    return TemplatePoint(designs, theta, start.value, start.screening_total, start.components, start.matching_floor_breached)
 
 
 def _row_point(row: TemplateRow, context: TemplateContext) -> TemplatePoint:
-    point = _point_of(TemplateStart(row.surfaces, row.theta_hex, *row.scores()), context)
+    point = _point_of(TemplateStart(row.surfaces, row.theta_hex, *row.scores(), row.matching_floor_breached), context)
     if row.variable_names != design_names(point.designs):
         raise ValueError(f"換樣板帳本第 {row.step} 列的變數名跟重建的設計不同")
     return point
@@ -182,7 +184,7 @@ def _continue(context: TemplateContext, path: Path, header: TemplateHeader, orig
                            theta_hex=tuple(float(value).hex() for value in chosen.theta), value=chosen.value,
                            screening_total=chosen.screening_total, components=chosen.components, seconds=result.seconds,
                            decision=_decision(result, settings.candidates.improvement_threshold, total, bound),
-                           stop_reason=reason)
+                           stop_reason=reason, breached=chosen.matching_floor_breached)
         append_template_rows(path, header, [row], settings=settings, start=origin)
         if reason is not None:
             return

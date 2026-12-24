@@ -11,6 +11,12 @@
 - 推前跑 `uv run python -m governance.run_checks`。整套測試交雲端 `verify`，本機不跑（Florian 2026-12-11）；本機沒有全套收據 `governance/receipts/pytest.junit.xml` 時，`green-must-be-real-green` 那支算本機不算。
 - 本機只是宣稱，雲端 `verify`（程式與完整測試）和 `acceptance`（驗收行）都綠才算。
 - `tests/engine/slow_*.py` 雲端不收，改到相關的由驗收者合併前在本機跑（排隊與行程數見 `docs/decisions/five-seats.md`「機器與合併」）。
+- 審查與合併分 0～3 級，一張票照動到的最高那級走，細則以 `docs/decisions/five-seats.md`「審查與合併 0～3 級分流表」為正本：
+  - 0 級純文件：免獨立 AI 審查，指揮自核差異；改規則照舊要 Florian 核准。
+  - 1 級純改字、純樣式、純視覺：Florian 看預覽或改前改後截圖定案，免獨立 AI 審查。
+  - 2 級一般功能與修補、畫面判斷邏輯、只改考卷：併批一次審。
+  - 3 級高風險核心（物理計算、分數、權重、門檻、精度、存檔格式、幾何與材料模型、共用考卷底座、鎖檔、規矩卡、檢查程式、雲端工作流程）與認不出類型的檔：維持完整獨立審查與慢速考卷。
+  - 工人只推分支，不自己開 PR；畫面與用字先定案再送審；0～2 級搭合批車。
 ## 索引（決策紙一題一檔）
 - 狀態 <https://neknufelet.github.io/aosr-v3/>
 - 待辦 <https://github.com/neknufelet/aosr-v3/issues>

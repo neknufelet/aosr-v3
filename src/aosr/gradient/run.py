@@ -61,6 +61,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient.gpu import single_precision_constants
 from aosr.gradient.gpu_preflight import ensure_start_precision
 from aosr.gradient.frequency_batch import frequency_batch_for
+from aosr.gradient.matching_floor import floor_state
 from aosr.gradient.start_config import (
     _uncapped_designs_for, _wall_materials_from_inputs, designs_for as designs_for, presets_table as presets_table,
     scene_wall_materials as scene_wall_materials,
@@ -480,7 +481,7 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
         raise Unestimable("取規格不可估：取規格點當不可行，不寫列")
     reading = objective_reading(aux)
     append_rows(path, header, (snap_row(snapped, float(value), reading.screening_total, reading.components,
-                                        time.perf_counter() - clock, len(descent.steps)),))
+                                        time.perf_counter() - clock, len(descent.steps), breached=floor_state(aux)),))
     retune = retune_cavities(objective, snapped.theta, designs, settings, should_stop=should_stop, ties=header.ties)
     if not retune.steps:
         raise Unestimable("重調不可估：起點當不可行，不寫列")
@@ -564,7 +565,7 @@ def template_start(header: MaterialGradientHeader, rows: Sequence[MaterialGradie
     if not ledger_closed(rows):
         raise ValueError(f"{LEDGER_FILE} 沒有以帶停止原因的決定列結尾，換樣板段不知道從哪個點起跑")
     last = rows[-1]
-    return TemplateStart(header.surfaces, last.theta_hex, *last.scores())
+    return TemplateStart(header.surfaces, last.theta_hex, *last.scores(), last.matching_floor_breached)
 
 
 def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings: MaterialGradientSettings,

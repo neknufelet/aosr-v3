@@ -131,7 +131,7 @@ def _unavailable_controls(context: endpoint_six.ScoringContext, scheme: Scheme, 
     candidate = reference.candidate.model_copy(update={'evaluations': (missing, *rest)})
     incomplete = reference.model_copy(update={'candidate': candidate})
     with patch.object(endpoint_six, 'run_scheme', return_value=incomplete):
-        costs, total, reason = endpoint_six.numpy_scores(context, scheme, pressure)
+        costs, total, reason, _ = endpoint_six.numpy_scores(context, scheme, pressure)
     missing_recorded = total is None and costs[0] is None and all(v is not None for v in costs[1:]) and reason is not None and 'solver_unavailable' in reason
     timbre = next(e for e in reference.candidate.evaluations if isinstance(e.payload, TimbreChannelsPayload))
     assert isinstance(timbre.payload, TimbreChannelsPayload)
@@ -140,7 +140,7 @@ def _unavailable_controls(context: endpoint_six.ScoringContext, scheme: Scheme, 
         'evaluations': tuple(wrong if e.category == timbre.category else e for e in reference.candidate.evaluations)})})
     official = compare_results((mismatched,), quality_targets=load_quality_targets(config_path('quality_targets.toml')), run_date=date.today())
     with patch.object(endpoint_six, 'run_scheme', return_value=mismatched):
-        costs, total, reason = endpoint_six.numpy_scores(context, scheme, pressure)
+        costs, total, reason, _ = endpoint_six.numpy_scores(context, scheme, pressure)
     missing_recorded &= (not official.rankable and all(v is not None for v in costs) and total is None
         and reason == official.status_of(scheme.scheme_id).value)
     # 精確考不可估診斷的序列化入口，不假定哪一種有效材料必定讓 f_s 失效。
