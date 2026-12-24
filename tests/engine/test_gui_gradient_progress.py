@@ -131,13 +131,21 @@ def _iso(moment: float) -> str:
 
 
 def _computing(folder: Path, **changes: object) -> None:
-    """工作行程剛起來寫的狀態檔，加上一份進度：往下走算了 23 次、從 72 分鐘前算起、上一次 40 秒前算完花了 77 秒。"""
+    """最後一步改成 74 分鐘前開的、工作行程 73 分鐘前起來寫的狀態檔，加上一份進度：往下走算了 23 次、從 72 分鐘前算起、
+    上一次 40 秒前算完花了 77 秒。``changes`` 裡時刻那幾格給數字就是幾秒前（負的是未來）。"""
     now = time.time()
-    started = _iso(now + 1)
+    started = _iso(now - 73 * 60)
+    record = folder.parents[1] / "job.json"
+    job = json.loads(record.read_text(encoding="utf-8"))
+    job["steps"][-1]["launched_at"] = now - 74 * 60
+    record.write_text(json.dumps(job), encoding="utf-8")
     (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": started}), encoding="utf-8")
-    progress = {"started_at": started, "phase": "descent", "round_number": None, "phase_started_at": _iso(now - 72.5 * 60),
-                "redo_from": _iso(now - 72.5 * 60), "evaluations": 23, "last_finished_at": _iso(now - 40), "last_seconds": 77.0,
+    progress = {"started_at": started, "phase": "descent", "round_number": None, "phase_started_at": 72.5 * 60,
+                "redo_from": 72.5 * 60, "evaluations": 23, "last_finished_at": 40, "last_seconds": 77.0,
                 "usual_seconds": 78.0, **changes}
+    for key in ("phase_started_at", "redo_from", "last_finished_at"):
+        if isinstance(ago := progress[key], (int, float)):
+            progress[key] = _iso(now - ago)
     (folder / PROGRESS_NAME).write_text(json.dumps(progress), encoding="utf-8")
 
 
@@ -161,14 +169,13 @@ def test_the_page_says_where_it_is_and_when_the_last_one_finished(tmp_path: Path
     where, last = cast(list[str], _lines(jobs, job_id))
     assert where == "正在算第一段：這一段算了 23 次，已經 1 小時 12 分"
     assert last.startswith("上一次算完是 4") and last.endswith(" 秒前，花了 77 秒")
-    now = time.time()
-    _computing(folder, phase="templates", round_number=2, evaluations=5, last_finished_at=_iso(now - 12.5 * 60))
+    _computing(folder, phase="templates", round_number=2, evaluations=5, last_finished_at=12.5 * 60)
     assert _lines(jobs, job_id) == ["正在換材料種類第 2 輪：這一輪算了 5 次，已經 1 小時 12 分", "上一次算完是 12 分鐘前（平常一次約 78 秒）"]
-    _computing(folder, phase="retune", evaluations=0, phase_started_at=_iso(now), last_finished_at=_iso(now - 150))
+    _computing(folder, phase="retune", evaluations=0, phase_started_at=0, last_finished_at=150)
     assert _lines(jobs, job_id) == ["正在算第一段收尾：這一段算了 0 次，已經不到 1 分鐘", "上一次算完是 2 分鐘前，花了 77 秒"]
     _computing(folder, phase="rounds", round_number=1, evaluations=0, last_finished_at=None, last_seconds=None, usual_seconds=None)
     assert _lines(jobs, job_id) == ["正在調厚度第 1 輪：這一輪算了 0 次，已經 1 小時 12 分", "第一次還沒算完"]
-    _computing(folder, phase="prepare", redo_from=None, evaluations=0, last_finished_at=None)
+    _computing(folder, phase="prepare", redo_from=None, evaluations=0, last_finished_at=None, last_seconds=None, usual_seconds=None)
     assert _lines(jobs, job_id) == ["正在載入和核對，還沒開始算"]
 
 
@@ -189,12 +196,60 @@ def test_progress_that_cannot_be_trusted_leaves_the_page_as_before(tmp_path: Pat
         _computing(folder, started_at=old)
         (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": old}), encoding="utf-8")
     else:
-        _computing(folder, last_finished_at="2026-12-24T00:00:00")
+        _computing(folder, last_finished_at=datetime.now().isoformat(timespec="seconds"))
+    _as_before(jobs, launcher, job_id, folder)
+
+
+def _as_before(jobs: GradientJobs, launcher: FakeLauncher, job_id: str, folder: Path) -> None:
+    """進度不可信時的樣子：不多說一句，停止照舊直接停。"""
     view = jobs.get(job_id)
     assert "search_now" not in view and view["state"] == "searching"
     assert cast(Record, view["progress"])["evaluations"] == 7
     assert jobs.stop(job_id)["state"] == "stopping"
     assert (folder / STOP_FILE).is_file() and launcher.stopped == []
+
+
+@pytest.mark.parametrize("changes", [
+    pytest.param({"last_finished_at": -90}, id="last finish in the future"),
+    pytest.param({"phase_started_at": -90, "redo_from": -90, "evaluations": 0}, id="stage starts in the future"),
+    pytest.param({"redo_from": 3 * 3600}, id="redo point before this worker"),
+    pytest.param({"phase_started_at": 3 * 3600, "redo_from": 3 * 3600}, id="stage starts before this worker"),
+    pytest.param({"phase": "retune", "redo_from": 60, "evaluations": 0}, id="redo point after the stage start"),
+    pytest.param({"redo_from": None}, id="no redo point"),
+    pytest.param({"phase": "rounds"}, id="round number missing, thickness"),
+    pytest.param({"phase": "templates"}, id="round number missing, materials"),
+    pytest.param({"round_number": 2}, id="first stage with a round number"),
+    pytest.param({"last_finished_at": None, "last_seconds": None, "usual_seconds": None}, id="counted but never finished one"),
+    pytest.param({"usual_seconds": None}, id="half of the last one missing"),
+    pytest.param({"evaluations": 0}, id="finished one but counted none"),
+    pytest.param({"phase_started_at": 20}, id="last finish before the stage it counts for"),
+    pytest.param({"phase": "prepare", "redo_from": None}, id="counted before starting"),
+    pytest.param({"evaluations": 10**60}, id="huge count"),
+    pytest.param({"phase": "rounds", "round_number": 10**60}, id="huge round number"),
+    pytest.param({"last_seconds": 1e300}, id="huge last time"),
+    pytest.param({"usual_seconds": 1e300}, id="huge usual time"),
+])
+def test_progress_that_contradicts_itself_is_not_shown(tmp_path: Path, changes: dict[str, object]) -> None:
+    """抓格式對、內容不可能的進度檔照印確定的數字（時鐘倒退、起點早於這個行程、第 None 輪、算了 23 次又說第一次還沒算完）。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    _computing(folder, **changes)
+    _as_before(jobs, launcher, job_id, folder)
+
+
+def test_a_leftover_from_the_same_second_is_not_shown(tmp_path: Path) -> None:
+    """抓同一秒裡重開時拿上一個行程的數字：開始時刻只記到秒、兩個行程一樣，但檔案是這一步開起來之前寫的。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    second = int(time.time()) - 5
+    _computing(folder, started_at=_iso(second), phase_started_at=5, redo_from=5, evaluations=0, last_finished_at=None,
+               last_seconds=None, usual_seconds=None)
+    (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": _iso(second)}), encoding="utf-8")
+    record = folder.parents[1] / "job.json"
+    job = json.loads(record.read_text(encoding="utf-8"))
+    job["steps"][-1]["launched_at"] = second + 0.6
+    record.write_text(json.dumps(job), encoding="utf-8")
+    assert _lines(jobs, job_id) is not None  # 這一步開起來之後寫的：採信
+    os.utime(folder / PROGRESS_NAME, (second + 0.3, second + 0.3))
+    _as_before(jobs, launcher, job_id, folder)
 
 
 def test_stop_asks_first_and_nothing_happens_until_confirmed(tmp_path: Path) -> None:
@@ -229,15 +284,15 @@ def test_the_finished_check_ignores_the_progress_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("changes", "asks"), [
     ({"phase": "rounds", "round_number": 3}, "調厚度第 3 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
     ({"phase": "templates", "round_number": 1}, "換材料種類第 1 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
-    ({"phase": "retune", "evaluations": 0}, "第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。"),
-    ({"phase": "prepare", "redo_from": None, "evaluations": 0}, None),
-    ({"phase": "rounds", "round_number": 2, "evaluations": 0, "redo_from": "now"}, None),
-    ({"phase": "rounds", "round_number": 2, "evaluations": 0}, "調厚度第 2 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
+    ({"phase": "retune", "evaluations": 0, "phase_started_at": 30}, "第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。"),
+    ({"phase": "prepare", "redo_from": None, "evaluations": 0, "last_finished_at": None, "last_seconds": None, "usual_seconds": None}, None),
+    ({"phase": "rounds", "round_number": 2, "evaluations": 0, "phase_started_at": 0, "redo_from": 0}, None),
+    ({"phase": "rounds", "round_number": 2, "evaluations": 0, "last_finished_at": None, "last_seconds": None, "usual_seconds": None}, "調厚度第 2 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
 ])
 def test_stop_asks_only_when_something_would_be_lost(tmp_path: Path, changes: dict[str, object], asks: str | None) -> None:
     """抓沒東西會丟也多問一次（開算前的核對、一輪剛開始），或收尾重調只報自己那一小段的時間（前面的往下走也要重做）。"""
     jobs, _, job_id, folder = _searching(tmp_path)
-    _computing(folder, **{**changes, **({"redo_from": _iso(time.time())} if changes.get("redo_from") == "now" else {})})
+    _computing(folder, **changes)
     if asks is None:
         assert jobs.stop(job_id)["state"] == "stopping" and (folder / STOP_FILE).is_file()
         return

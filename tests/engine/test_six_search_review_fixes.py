@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 import json
 import subprocess
 import sys
@@ -10,6 +11,8 @@ from typing import cast
 
 import pytest
 
+from aosr.gradient.folder_files import SEARCH_PROGRESS_FILE
+from aosr.gui.gradient_progress import search_now
 from tests.engine._scheme_cache import shared_json
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import _env
@@ -62,6 +65,18 @@ def test_progress_moves_before_the_first_ledger_row(measured: Callable[[str],dic
     times = [str(item['last_finished_at']) for item in descent[1:]]
     assert times==sorted(times) and all(cast(float,item['last_seconds'])>=0 for item in descent[1:])
     assert all(item['started_at']==cast(Seen,item['status'])['started_at'] for item in descent)
+
+
+def test_the_page_believes_every_progress_the_worker_really_writes(measured: Callable[[str],dict[str,object]],tmp_path: Path) -> None:
+    """對照組：網頁擋掉內容矛盾的進度（#2137 審查），擋的條件不准誤殺真的工作行程寫的——四段每一次查停止時抄下的那一份都要採信。"""
+    case = cast(dict[str,object],measured('progress')['whole'])
+    seen = [item for items in _phases(case).values() for item in items]
+    assert {'descent','retune','rounds','templates'}<={str(item['phase']) for item in seen}
+    for item in seen:
+        status = cast(Seen,item.pop('status'))
+        (tmp_path/SEARCH_PROGRESS_FILE).write_text(json.dumps({k:v for k,v in item.items() if not k.endswith('_rows')}),encoding='utf-8')
+        launched = datetime.fromisoformat(str(status['started_at'])).timestamp()
+        assert search_now(tmp_path,status,launched),item
 
 
 def test_every_later_segment_reports_too(measured: Callable[[str],dict[str,object]]) -> None:

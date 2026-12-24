@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 # 比平常久多少才改講「上一次算完是多久前、平常多久一次」；只換講法、不判斷是不是卡住（工程暫定）。
 _LATE_TIMES: Final = 3
 _LATE_AT_LEAST_S: Final = 60.0
+# 次數、輪數大過這個就是壞掉的檔（真房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
+_MOST_COUNTED: Final = 1_000_000
 
 
 def _rows(path: Path) -> list[dict[str, object]]:
@@ -182,19 +184,44 @@ def _ago(seconds: float) -> str:
     return f" {int(seconds)} 秒前" if seconds < 60 else f"{_span(seconds)}前"
 
 
+def _possible(found: SearchProgress, launched_at: float, now: float) -> bool:
+    """內容前後對得上才採信：時刻照「這一步開起來、行程開始、重算起點、這一段開始、現在」排，都帶時區、都不在未來；
+    這一段算過的，最後一次在這一段裡算完；調厚度、換材料種類才有輪次，而且一輪一個重算起點。"""
+    started, phase, redo, last = (None if text is None else datetime.fromisoformat(text) for text in
+                                  (found.started_at, found.phase_started_at, found.redo_from, found.last_finished_at))
+    if started is None or phase is None or any(moment is not None and moment.tzinfo is None for moment in (started, phase, redo, last)):
+        return False
+    begun, entered = started.timestamp(), phase.timestamp()
+    took = [seconds for seconds in (found.last_seconds, found.usual_seconds) if seconds is not None]
+    if not int(launched_at) <= begun <= entered <= now or max(found.evaluations, found.round_number or 0) > _MOST_COUNTED:
+        return False
+    if found.phase == "prepare":
+        return redo is None and last is None and not took and found.round_number is None and found.evaluations == 0
+    if redo is None or not begun <= redo.timestamp() <= entered or (found.round_number is not None) != (found.phase in ("rounds", "templates")):
+        return False
+    if found.phase != "retune" and redo != phase:
+        return False
+    if last is None:
+        return found.evaluations == 0 and not took
+    done = last.timestamp()
+    in_order = entered <= done <= now if found.evaluations else begun <= done <= entered
+    return in_order and len(took) == 2 and max(took) <= done - begun + 1  # 時刻只記到秒，差不到 1 秒
+
+
 def _running_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> Ran | None:
-    """還在算、而且進度檔是現在這個工作行程寫的才採信；沒有這個檔（舊程式開的、寫不進去）、讀不懂、
-    上一個行程留下的都是 None，畫面照舊。"""
+    """還在算、進度檔是現在這個工作行程寫的、內容又前後對得上（:func:`_possible`）才採信；沒有這個檔（舊程式開的、
+    寫不進去）、讀不懂、上一個行程留下的都是 None，畫面照舊。開始時刻只記到秒，同一秒重開的靠檔案是不是這一步開起來之後寫的分。"""
     if folder is None or status is None or status.get("state") != "running":
         return None
+    path = folder / SEARCH_PROGRESS_FILE
     try:
-        found = SearchProgress.model_validate_json((folder / SEARCH_PROGRESS_FILE).read_text(encoding="utf-8"))
-        times = [datetime.fromisoformat(text) for text in
-                 (found.started_at, found.phase_started_at, found.redo_from, found.last_finished_at) if text is not None]
-        fresh = found.started_at == status.get("started_at") and times[0].timestamp() >= int(launched_at)
-    except (OSError, ValueError):
+        fresh = path.stat().st_mtime >= launched_at
+        found = SearchProgress.model_validate_json(path.read_text(encoding="utf-8"))
+        now = time.time()
+        fresh = fresh and found.started_at == status.get("started_at") and _possible(found, launched_at, now)
+    except (OSError, ValueError, OverflowError):
         return None
-    return Ran(found, time.time()) if fresh and all(moment.tzinfo is not None for moment in times) else None
+    return Ran(found, now) if fresh else None
 
 
 def _phase_words(progress: SearchProgress) -> str:
