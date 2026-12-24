@@ -139,11 +139,13 @@ def _closing(text: str, start: int) -> int:
 
 
 def _body(text: str, at: int) -> int:
-    """箭頭或 ``for (…)`` 後面那一塊的結尾：大括號到配對為止，否則到這一句完。看不準就停早一點，停早只會多算考卷。"""
+    """箭頭或 ``for (…)`` 後面那一塊的結尾：大括號到配對為止，否則到這一句完。看不準就停早一點，停早只會多算考卷。
+
+    冒號一律停：分不清是箭頭外面那個三元運算的另一支，還是箭頭自己裡面的（正規式也有問號，數不準）。"""
     at += len(text[at:]) - len(text[at:].lstrip())
     if text[at:at + 1] == '{':
         return _closing(text, at)
-    while at < len(text) and text[at] not in ',;)]}\n':
+    while at < len(text) and text[at] not in ',;:)]}\n':
         at = max(_closing(text, at), at + 1) if text[at] in '([{' else at + 1
     return at
 

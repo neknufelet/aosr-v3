@@ -740,11 +740,14 @@ def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) ->
              "block": "() => { if (1) { const sendNow = 1; } return sendNow('floor'); }",
              "loop": "() => { for (const sendNow of [1]) { sendNow; } return sendNow('floor'); }",
              "pattern": "() => { ['x'].map(sendNow => { sendNow.split(/[{]/); }); return sendNow('floor'); }",
-             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')"}
+             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')",
+             "other_branch": "() => (false ? sendNow => sendNow : sendNow('floor'))",
+             "other_branch_wrapped": "() => (false ? (sendNow) => sendNow : sendNow('floor'))"}
     noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
              "top": "() => { const sendNow = () => 1; ['x'].map(() => sendNow()); return sendNow(); }",
              "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
-             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }"}
+             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }",
+             "own_branch": "() => (false ? sendNow => sendNow + 1 : null)", "last_branch": "() => (true ? null : sendNow => sendNow + 1)"}
     base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
                      **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
     plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
@@ -763,6 +766,8 @@ SHOWS_ONLY = {
 READS = {"read_text", "read_bytes", "open", "fdopen", "save_choices"}
 WRITES = {"write", "writelines", "dump", "mkstemp", "mkdtemp", "NamedTemporaryFile", "unlink", "rename", "renames", "rmtree", "touch",
           "truncate", "copyfile", "copy2", "symlink_to", "hardlink_to", "save_diagnosis"}
+# 名字太常見（字典也有 copy），只認 shutil 的那幾個。
+SHUTIL_WRITES = {"copy", "copyfileobj", "copytree", "move"}
 # 免登記的檔裡唯一准開寫入模式的一行：整台同一個使用者搶的開跑鎖，裡面不寫東西。
 LOCKS = {"systemd_launcher": {"(self.lock_dir / START_LOCK).open('a')"}}
 
@@ -786,14 +791,25 @@ def _word(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
 
 
+def _shutil_writes(tree: ast.Module) -> set[str]:
+    """用到 ``shutil`` 搬檔函式的地方：叫它、只拿來用、直接匯入，或替 ``shutil`` 換了名字。"""
+    nodes = list(ast.walk(tree))
+    homes = {"shutil"} | {item.asname for node in nodes if isinstance(node, ast.Import) for item in node.names
+                          if item.name == "shutil" and item.asname}
+    return {ast.unparse(node) for node in nodes
+            if isinstance(node, ast.Attribute) and node.attr in SHUTIL_WRITES and ast.unparse(node.value) in homes
+            or isinstance(node, ast.ImportFrom) and node.module == "shutil" and any(item.name in SHUTIL_WRITES for item in node.names)}
+
+
 def _writes(tree: ast.Module) -> set[str]:
     """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算。"""
     found = {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
-             and not ast.unparse(node).startswith("sys.std")}
+             and not ast.unparse(node).startswith("sys.std")} | _shutil_writes(tree)
     for call in ast.walk(tree):
         if isinstance(call, ast.Call) and (_word(call.func) in {"open", "fdopen"} and _opens_to_write(call)
                 or isinstance(call.func, ast.Attribute) and call.func.attr == "replace"
-                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os")):
+                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os"
+                     or any(item.arg == "target" for item in call.keywords))):
             found.add(ast.unparse(call))
     return found
 
@@ -839,6 +855,10 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     ("result_choices", "temporary.replace(path)"), ("placement_history", "os.open(path, os.O_CREAT)"),
     ("room_model_high", "path.unlink()"), ("result_views", "write_text_atomic(path, text)"),
     ("systemd_launcher", 'path.write_text("{}")'), ("systemd_launcher", 'path.open("a")'), ("__main__", "path.unlink()"),
+    ("result_choices", "temporary.replace(target=path)"), ("home_view", "shutil.copy(temporary, path)"),
+    ("home_view", "shutil.copy2(temporary, path)"), ("home_view", "shutil.copyfile(temporary, path)"),
+    ("home_view", "from shutil import copy as keep; keep(temporary, path)"), ("home_view", "import shutil as tools; tools.copy(temporary, path)"),
+    ("home_view", "save = shutil.copy"), ("home_view", "shutil.move(temporary, path)"), ("home_view", "shutil.copytree(temporary, path)"),
 ])
 def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
     """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
