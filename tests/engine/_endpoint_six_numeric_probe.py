@@ -96,18 +96,15 @@ def _ranked(result: SchemeResult) -> tuple[RankingResult, float]:
 
 
 def _breach_control(context: endpoint_six.ScoringContext, pressure: np.ndarray, result: SchemeResult) -> dict[str, object]:
-    """正式評分踩到聲道音量差硬底線（#1795）：拿已經算好的正式結果，只把最差音量差改成 9.5 dB、那一條代價改成大於零，
-    再走真的排名與終點評分入口（省掉重算聲場；真聲場超線的那一跑記在 PR）。"""
+    """正式評分踩到聲道音量差硬底線（#1795）：拿已經算好的正式結果，只把最差音量差改成 9.5 dB，再走真的排名與終點評分入口。
+    排名會丟掉帶進來的代價、照登記簿重算，所以淘汰是真的規則判的，不是這裡塞的（省掉的只有重算聲場）。"""
     found = next(item for item in result.candidate.evaluations if isinstance(item.payload, ChannelMatchingPayload))
-    assert isinstance(found.payload, ChannelMatchingPayload) and found.category_cost is not None
+    assert isinstance(found.payload, ChannelMatchingPayload)
     pair, *others = found.payload.aggregates
     assert pair.broadband_level_difference is not None
     level = pair.broadband_level_difference.model_copy(update={'worst_absolute_difference': 9.5})
     payload = found.payload.model_copy(update={'aggregates': (pair.model_copy(update={'broadband_level_difference': level}), *others)})
-    cost = found.category_cost.model_copy(update={'components': {
-        name: 2.75 if name.startswith('broadband_level_difference.worst') else value
-        for name, value in found.category_cost.components.items()}})
-    breached = found.model_copy(update={'payload': payload, 'category_cost': cost})
+    breached = found.model_copy(update={'payload': payload})
     candidate = result.candidate.model_copy(update={'evaluations': tuple(
         breached if item is found else item for item in result.candidate.evaluations)})
     with patch.object(endpoint_six, 'run_scheme', return_value=result.model_copy(update={'candidate': candidate})):
