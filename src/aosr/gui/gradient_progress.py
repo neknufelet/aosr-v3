@@ -34,7 +34,7 @@ _LATE_AT_LEAST_S: Final = 60.0
 # 次數、輪數大過這個就是壞掉的檔（真房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
 _MOST_COUNTED: Final = 1_000_000
 # 停止的確認對不上現在這一步時講的那一句。
-_ENDED_TEXT: Final = "剛才問的那一步已經結束，這次沒有停"
+_ENDED_TEXT: Final = "這一步已算完，沒有停"
 
 
 def _rows(path: Path) -> list[dict[str, object]]:

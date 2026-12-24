@@ -360,7 +360,7 @@ def _late_yes_leaves_the_full_calculation_alone(page: Page, data_dir: Path, laun
     page.locator("#stop-yes").click()
     expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
     _tick(page)
-    expect(page.locator("#job-message")).to_have_text("剛才問的那一步已經結束，這次沒有停")
+    expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
     assert launcher.stopped == [] and _view(jobs, job_id)["state"] == "endpoint_running"
     _shot(page, "2137-late-yes")
     page.locator("#job-stop").click()  # 看過現在的樣子再按一次：完整數據照舊直接停
