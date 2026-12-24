@@ -17,7 +17,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring.gradient_objective_settings import legacy_gradient_objective_settings
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
-from tests.engine._six_search_helpers import old_low_components, old_screening, six_objective
+from tests.engine._six_search_helpers import ledger_constants, old_low_components, old_screening, six_objective
 from tests.engine._gradient_probe_env import endpoint_probe_env
 
 
@@ -62,7 +62,9 @@ def main(folder: Path) -> None:
     def factory(designs: tuple[g.SurfaceDesign, ...]) -> g.ChainObjective:
         return six_objective(g.chain_objective(model, designs, constants, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=project.frequency_batch))
-    problem = problem._replace(objective=factory(problem.designs), templates=problem.templates._replace(objective_for=factory))
+    # 外殼三軸借放舊的三個分項，標頭的三軸權重要跟著換成舊分項的，不能留正式的 1、1、1。
+    header = problem.header.model_copy(update={'score_constants': ledger.score_constants(ledger_constants(constants))})
+    problem = problem._replace(header=header, objective=factory(problem.designs), templates=problem.templates._replace(objective_for=factory))
     for name in (run.LEDGER_FILE, run.TEMPLATES_FILE, run.RESULT_FILE):
         (folder / name).unlink()
     ledger.write_ledger(folder / run.LEDGER_FILE, problem.header, ())

@@ -35,7 +35,7 @@ def test_search_endpoint_report_three_groups_and_independent_scores(measured: di
     assert measured['purpose_overridden'] is True
     assert measured['bad_energy_key_failed'] is True
     text = str(measured['report'])
-    for label in ('替身誤差', '實作差', '逐類表', '原牆基準', '改善', 'f_s（', 'capped_by_upper_limit（'):
+    for label in ('替身誤差', '實作差', '逐類表', '原牆基準', '改善', '交接頻率 ', '截在上限'):
         assert label in text
 
 def test_improvements_bitwise_baseline_minus_endpoint(measured: dict[str, object]) -> None:
@@ -72,7 +72,7 @@ def test_implementation_differences_and_single_material_crossover(measured: dict
         assert item.implementation_difference == item.full.objective_total - item.numpy_total
     text = str(measured['report'])
     assert 'Σ w·tol' not in text and '超界' not in text
-    assert text.count('f_s（') == 2
+    assert text.count('交接頻率 ') == 2
     assert text.count('匯出方案：') == 1
 
 def test_bare_measured_original_wall_reaches_endpoint_with_matching_scores(tmp_path: Path) -> None:
