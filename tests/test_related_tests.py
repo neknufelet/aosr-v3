@@ -731,6 +731,11 @@ window.shown = hidden;
     assert plan["tests"] == sorted([*GOVERNANCE, named, *map(engine_test, calls)]), plan
 
 
+def _joined(script: str) -> str:
+    """樣本裡正規式後面的 ``.test`` 隔一格寫，用的時候接回去：連著寫會被 refs-and-links-resolve 當成 repo 外的絕對路徑。"""
+    return script.replace(" .test(", ".test(")
+
+
 def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) -> None:
     """同一段裡，回呼參數或內層宣告只蓋住自己那一塊；外面直接叫全域的那一支照樣要挑到，只在裡面用的不算。"""
     calls = {"arrow": "() => { ['x'].map(sendNow => sendNow); return sendNow('floor'); }",
@@ -743,11 +748,11 @@ def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) ->
              "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')",
              "other_branch": "() => (false ? sendNow => sendNow : sendNow('floor'))",
              "other_branch_wrapped": "() => (false ? (sendNow) => sendNow : sendNow('floor'))",
-             "brace_in_regex": '() => (false ? sendNow => /{/.test(sendNow) : sendNow("floor") + /}/.test("}"))',
-             "quote_in_regex": """() => (false ? sendNow => /'/.test(sendNow) : sendNow("floor"))""",
-             "slash_in_regex_set": """() => { ['x'].map(sendNow => /[/'"]/g.test(sendNow)); return sendNow('floor'); }""",
-             "regex_after_condition": """x => { if (x) /'/.test(x); return sendNow('floor'); }""",
-             "regex_after_block": """x => { if (x) { x(); } /'/.test(x); return sendNow('floor'); }""",
+             "brace_in_regex": '() => (false ? sendNow => /{/ .test(sendNow) : sendNow("floor") + /}/ .test("}"))',
+             "quote_in_regex": """() => (false ? sendNow => /'/ .test(sendNow) : sendNow("floor"))""",
+             "slash_in_regex_set": """() => { ['x'].map(sendNow => /[/'"]/g .test(sendNow)); return sendNow('floor'); }""",
+             "regex_after_condition": """x => { if (x) /'/ .test(x); return sendNow('floor'); }""",
+             "regex_after_block": """x => { if (x) { x(); } /'/ .test(x); return sendNow('floor'); }""",
              "division": """x => { const half = (x + 1) / 2, quote = "'"; return half / sendNow('floor') / x[0] / 2; }""",
              "division_after_template": "x => `${x}` / sendNow('floor') / 2"}
     noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
@@ -755,17 +760,18 @@ def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) ->
              "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
              "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }",
              "own_branch": "() => (false ? sendNow => sendNow + 1 : null)", "last_branch": "() => (true ? null : sendNow => sendNow + 1)",
-             "own_regex": """() => ['x'].map(sendNow => /[/'{]/.test(sendNow))""", "word_in_regex": "x => /sendNow()/.test(x)",
+             "own_regex": """() => ['x'].map(sendNow => /[/'{]/ .test(sendNow))""", "word_in_regex": "x => /sendNow()/ .test(x)",
              "own_division": "sendNow => sendNow / 2 + sendNow / 3"}
     base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
-                     **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
+                     **{engine_test(name): f"def test_it(page): page.evaluate({_joined(text)!r})" for name, text in {**calls, **noise}.items()}})
     plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
     assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named_file"), *map(engine_test, calls)]), plan
 
 
-@pytest.mark.parametrize("line", ["const clean = text => text.replace(/`/g, '');", "if (window.old) { tidy(); } /`/.test(location.hash);"])
+@pytest.mark.parametrize("line", ["const clean = text => text.replace(/`/g, '');", "if (window.old) { tidy(); } /`/ .test(location.hash);"])
 def test_regex_in_the_script_does_not_hide_names_after_it(repo: GitSandbox, line: str) -> None:
     """腳本自己的正規式裡有反引號，後面宣告的名字照樣算這支腳本的；大括號後面分不清是不是正規式的也一樣。"""
+    line = _joined(line)
     base_tree(repo, {SCRIPT: f"{line}\nfunction sendNow() {{}}\n", engine_test("named"): f"FILE = {Path(SCRIPT).name!r}",
                      engine_test("called"): "page.evaluate('sendNow()')"})
     plan = decided(repo, merged(repo, {SCRIPT: f"{line}\nfunction sendNow() {{ return 1; }}\n"}))
