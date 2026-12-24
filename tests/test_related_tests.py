@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -520,9 +521,10 @@ def merged(repo: GitSandbox, changes: dict[str, str | None], *, main: dict[str, 
     return {"AOSR_RANGE_BASE": base, "AOSR_RANGE_HEAD": tip}
 
 
-def decided(repo: GitSandbox, env: dict[str, str], event: str = "pull_request") -> dict[str, object]:
+def decided(repo: GitSandbox, env: dict[str, str], event: str = "pull_request",
+            registry: Registry | None = None) -> dict[str, object]:
     with GitTree(repo.root) as git:
-        return tiers.decide(git, cloud_registry(), event, env)
+        return tiers.decide(git, registry or cloud_registry(), event, env)
 
 
 def test_docs_change_runs_governance_tests_and_the_reader_of_that_paper(repo: GitSandbox) -> None:
@@ -604,6 +606,16 @@ def test_finalizer_recomputes_from_git_and_rejects_every_downgrade(repo: GitSand
     assert len(pushed) == 1 and "push 一律全套" in pushed[0] and "該考全套" in pushed[0], pushed
     assert "'gui'" in judged({**sealed, "tier": "gui"}, "pull_request")[0]
     assert GOVERNANCE[0] in judged({**sealed, "tests": sorted(GOVERNANCE)[1:]}, "pull_request")[0]
+
+
+@pytest.mark.parametrize("ruler", [
+    p("governance", "verify-shards.toml"), p("governance", "test_picker", "tiers.py"), p(".github", "workflows", "verify.yml"),
+])
+def test_change_cannot_widen_its_own_whitelist(repo: GitSandbox, ruler: str) -> None:
+    """同一支改動把白名單加寬到收得下引擎檔與裁判自己：前置與收尾讀到同一份寬表，也一樣要跑全套。"""
+    base_tree(repo, {SOURCE: "SPEED = 1", ruler: "1", READER: f"import aosr.velocity\nRULER = {ruler!r}"})
+    wide = replace(cloud_registry(), tiers=replace(rules(), gui=("*",)))
+    assert decided(repo, merged(repo, {SOURCE: "SPEED = 2", ruler: "2"}), registry=wide)["tier"] == "full"
 
 
 def test_range_that_does_not_match_the_tested_merge_runs_everything(repo: GitSandbox) -> None:

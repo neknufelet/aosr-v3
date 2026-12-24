@@ -28,6 +28,8 @@ PRODUCT_ROOT = 'src/'
 PAPERS = 'docs'
 # 只收內容改過與新增；刪除、改名、複製、型別變更（檔變成連結）的考卷與畫面檔一律升 full。
 PLAIN_STATUSES = {'A', 'M'}
+# 裁判自己（登記簿、檢查程式、工作流程）改了一律全套，不看白名單：不然同一支改動可以先加寬白名單再收下自己。
+RULERS = ('governance/', '.github/')
 CODE_SUFFIXES = ('.py', '.js', '.css', '.html')
 
 
@@ -264,6 +266,9 @@ def classify(entries: list[DiffEntry], tiers: Tiers) -> str:
     if not entries:
         raise Escalate('差異是空的，講不出改了什麼')
     paths = sorted({path for entry in entries for path in entry.sides})
+    rulers = [path for path in paths if path.startswith(RULERS)]
+    if rulers:
+        raise Escalate(f'{rulers[0]!r} 等 {len(rulers)} 個檔是裁判自己')
     papers = {path for path in paths if matches(path, tiers.docs)}
     outside = [path for path in paths if path not in papers and not matches(path, tiers.gui)]
     if outside:

@@ -24,6 +24,7 @@ shard-c = 300
 
 # 合併請求可以少跑考卷的兩種檔位（#269，老闆 2026-12-24）；推送到主線與其他事件一律全套。樣式的 * 會跨資料夾。
 # 規矩檢查三檔位都全跑；窄檔位的考卷＝always 那個資料夾的治理考卷全部，加照差異挑出來的直接相關考卷（governance/test_picker/tiers.py）。
+# governance/ 與 .github/ 底下的檔不管這張表怎麼寫都升全套（寫死在挑卷程式），所以一支改動加寬不了自己的白名單。
 # 任何一個改到的檔不在 docs 或 gui、落在 shared、被刪除或改名（文件除外）、或挑不出考卷，整跑就升全套。
 [tiers]
 docs = ["AGENTS.md", "handoff.md", "DIRECTION.md", "docs/*.md", "docs/*.markdown"]
