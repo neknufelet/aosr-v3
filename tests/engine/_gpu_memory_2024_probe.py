@@ -210,7 +210,7 @@ def gpu_load() -> Record:
     merged_value, merged_gradient, merged_finite = _evaluate(merged, theta)
     separate = real_factory_call(args, {**kwargs, "device_constants": None, "score_arrays": None, "patch_groups": None})
     separate_value, _, _ = _evaluate(separate, theta)
-    six = args[3]
+    six = args[2]
     assert isinstance(six, SixCategoryConstants)
     air, ranges = construction_environment(density_kg_m3=room.density_kg_m3, sound_speed_m_s=room.sound_speed_m_s)
     fem = np.asarray(chain._impedance_function(problem.designs, six, air=air, ranges=ranges)(theta, six)[0])
