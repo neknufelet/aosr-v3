@@ -233,7 +233,8 @@ function replaceJob(fresh) {
     busy: running ? fresh.job_id : listing.busy === fresh.job_id ? null : listing.busy};
 }
 // 送出一步。同一跑還在路上就不送第二次（連按、兩個地方各按一次都只有一次）；送成了照回覆就地換，不等下一次輪詢。
-// 停止會丟掉算到一半的那一段時（#2137），伺服器先不停、回要問的那一句（stop_asks）；人說停才帶著確認再送一次。
+// 停止會丟掉算到一半的那一段時（#2137），伺服器先不停、回要問的那一句（stop_asks）；人說停才帶著問的是哪一段（stop_for）再送一次。
+// 視窗開著時換了一段，伺服器不認那一聲「停」、照現在的再回一句：再問一次。
 // 03、04 的頁底、最佳化材料頁、兩份並排的卡片共用這一個視窗。回真是要停，按「不要停」、Esc 都是不要。
 function askStop(text) {
   const box = make("dialog", "zv-dialog"), title = make("h2", "", "現在停止？"), words = make("p", "", text), row = make("div", "zv-dialog-actions");
@@ -249,7 +250,8 @@ function askStop(text) {
 }
 // 送出停止之後的那一句：正在一次一次算的才說「算完手上這一次」；開跑前核對、兩步之間、計算完整數據都不是。
 const stopSaid = job => job?.state === "stopping" && job.folder && job.search_now?.phase !== "prepare" ? "已送出停止，算完手上這一次就停。" : "已送出停止。";
-async function send(id, act, confirmed = false) {
+const agreed = stopFor => stopFor ? `?confirmed=${encodeURIComponent(stopFor)}` : "";
+async function send(id, act, stopFor = "") {
   if (!id || sending.has(id)) return false;
   sending.set(id, act); problems.delete(id); acted = ticket();
   changed();
@@ -258,12 +260,12 @@ async function send(id, act, confirmed = false) {
     if (act === "adopt") {
       const data = await read(`/api/gradient/runs/${encodeURIComponent(id)}/adopt`, {});
       details.set(id, {state: "ok", data, at: Date.now(), asking: false});
-    } else replaceJob(await read(`/api/gradient/jobs/${encodeURIComponent(id)}/${act}${confirmed ? "?confirmed=1" : ""}`, {}));
+    } else replaceJob(await read(`/api/gradient/jobs/${encodeURIComponent(id)}/${act}${agreed(stopFor)}`, {}));
     return true;
   } catch (error) {
     const job = jobs().find(item => item.job_id === id);
     asks = act === "stop" && error.reply?.stop_asks || "";
-    if (asks) askStop(asks).then(yes => yes && send(id, act, true));
+    if (asks) askStop(asks).then(yes => yes && send(id, act, error.reply.stop_for));
     else if (job && error.reply?.cannot_resume) replaceJob(refusedWith(job, error.reply));
     else problems.set(id, error.message);
     return false;
@@ -463,7 +465,7 @@ function style() {
   const node = document.createElement("style"); node.id = "finish-steps-style"; node.textContent = CSS;
   document.head.append(node);
 }
-window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, askStop, stopSaid, press, partnerOf, refusedWith, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
+window.finishSteps = {judge, resultFoot, stepWords, view, jobs, brief, sayBrief, lookInto, send, askStop, agreed, stopSaid, press, partnerOf, refusedWith, refresh, listed, ticket, goStep, renderFoot, renderCard, needsYou, icon,
   onChange: tell => { listeners.add(tell); return () => listeners.delete(tell); }, gradientPage, style};
 // 沒把這一支寫進網頁的頁由 app_shell.js 叫來：清單可能先回來了，補交一次。
 if (window.aosrGradientListing) listed(...window.aosrGradientListing);

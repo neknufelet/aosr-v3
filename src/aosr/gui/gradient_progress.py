@@ -33,6 +33,8 @@ _LATE_TIMES: Final = 3
 _LATE_AT_LEAST_S: Final = 60.0
 # 次數、輪數大過這個就是壞掉的檔（真房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
 _MOST_COUNTED: Final = 1_000_000
+# 停止的確認對不上現在這一步時講的那一句。
+_ENDED_TEXT: Final = "剛才問的那一步已經結束，這次沒有停"
 
 
 def _rows(path: Path) -> list[dict[str, object]]:
@@ -150,10 +152,14 @@ def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, objec
 # ---- 這一段現在算到哪（#2137） ----
 
 class StopAsks(ActionRefused):
-    """現在停會丟掉算到一半的那一段：先問人，還沒停。"""
+    """現在停會丟掉算到一半的那一段：先問人，還沒停。``stop_for`` 是問的時候算到哪一步的哪一段、哪一輪，人說停時原樣帶回來。"""
+
+    def __init__(self, text: str, stop_for: str) -> None:
+        super().__init__(text)
+        self.stop_for = stop_for
 
     def extra(self) -> dict[str, object]:
-        return {"stop_asks": str(self)}
+        return {"stop_asks": str(self), "stop_for": self.stop_for}
 
 
 class Ran(NamedTuple):
@@ -251,17 +257,29 @@ def search_now(folder: Path | None, status: Mapping[str, object] | None, launche
     return {"search_now": {"phase": progress.phase, "lines": [where, last]}}
 
 
-def ask_before_stop(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> None:
+def ask_before_stop(step: JobStep | None, folder: Path | None, status: Mapping[str, object] | None, confirmed: str | None) -> None:
     """現在停會丟掉算到一半的那一段就丟 :class:`StopAsks`。不問的：計算完整數據、已經按過停止、還沒開始算、
-    這一段一次都還沒算完也沒滿一分鐘。"""
+    這一段一次都還沒算完也沒滿一分鐘。
+
+    ``step`` 是現在在算的那一步，沒有在算（兩步之間）是 None。``confirmed`` 是人答應的那一格（``stop_for``）：跟現在算到的
+    一樣才算同意，換了一段、換了一輪就照現在的再問；答應的那一步已經不在算了，一律不停（不准停到別的步驟）。"""
+    asks = None if step is None else _would_lose(step, folder, status)
+    if asks is not None and asks.stop_for != confirmed:
+        raise asks
+    if confirmed is not None and (step is None or confirmed.partition("/")[0] != step.unit):
+        raise ActionRefused(_ENDED_TEXT)
+
+
+def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> StopAsks | None:
     if step.kind == "endpoint" or step.stop_requested:
-        return
+        return None
     ran = _running_now(folder, status, step.launched_at)
     if ran is None or ran.progress.redo_from is None:
-        return
+        return None
     progress, lost = ran.progress, _seconds_since(ran.progress.redo_from, ran.now)
     if progress.evaluations == 0 and progress.phase != "retune" and lost < _LATE_AT_LEAST_S:
-        return
-    if progress.round_number is None:
-        raise StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。")
-    raise StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。")
+        return None
+    if progress.round_number is None:  # 往下走與收尾是同一個單位，同一句、同一格
+        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{step.unit}/first")
+    return StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。",
+                    f"{step.unit}/{progress.phase}/{progress.round_number}")

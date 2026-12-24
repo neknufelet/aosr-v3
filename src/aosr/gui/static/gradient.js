@@ -1560,18 +1560,18 @@ function shownIsSelected(id) {
   return false;
 }
 
-async function sendJob(id, path, waiting, done) {
+async function sendJob(id, path, waiting, done, stopFor = "") {
   if (!id || sendingJob || !shownIsSelected(id)) return;
   sendingJob = id;
   jobFacts.set(id, {...jobFacts.get(id), problem: ""});
   say("job-message", waiting);
   paintFoot();
-  const reply = await api(path, {}, "job-message");
+  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message");
   sendingJob = null;
   if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
     say("job-message", "");
     paintFoot();
-    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, `${path}?confirmed=1`, waiting, done);
+    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for);
     return;
   }
   if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
@@ -1586,6 +1586,7 @@ async function sendJob(id, path, waiting, done) {
     return;
   }
   if (!reply.ok) {
+    if (stopFor && id === selectedJob) await refreshJob();  // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉
     say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
     paintFoot();

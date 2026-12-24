@@ -836,11 +836,11 @@ class GradientJobs:
         except (OSError, ValueError):
             return False
 
-    def stop(self, job_id: str, *, confirmed: bool = False) -> dict[str, object]:
+    def stop(self, job_id: str, *, confirmed: str | None = None) -> dict[str, object]:
         """記號停得到（:meth:`_marker_holds`）就放停止記號（下一次求值之前停、回「已停止」）；其餘（開跑前核對、
         接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。
         自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只在正要接的那一份記下要停，下一步不會開。
-        會丟掉算到一半的那一段時先問，``confirmed`` 才停（#2137）。"""
+        會丟掉算到一半的那一段時先問；``confirmed`` 是問的時候給的那一格，跟現在算到的對得上才停（#2137）。"""
         with self.launching() if read_carry(self._dir(job_id)) is not None else self.lock:
             job = self._job(job_id)
             going = bool(job.steps) and self._step_state(job, len(job.steps) - 1)[0] == "running"
@@ -850,8 +850,7 @@ class GradientJobs:
                 raise ActionRefused("這一跑沒有在算，不用停")
             job = target
             step, folder = job.steps[-1], self.folder(job)
-            if going and not confirmed:
-                ask_before_stop(step, folder, self._progress(folder)[0])
+            ask_before_stop(step if going else None, folder, self._progress(folder)[0], confirmed)
             if not going:
                 pass
             elif folder is not None and self._marker_holds(step, folder):
@@ -981,7 +980,7 @@ class GradientHandlers:
         return await self._respond(lambda: self.jobs.get(job_id))
 
     async def action(self, request: Request) -> Response:
-        job_id, action, confirmed = request.path_params["job_id"], request.path_params["action"], "confirmed" in request.query_params
+        job_id, action, confirmed = request.path_params["job_id"], request.path_params["action"], request.query_params.get("confirmed")
         calls = {"stop": lambda which: self.jobs.stop(which, confirmed=confirmed), "resume": self.jobs.resume, "endpoint": self.jobs.endpoint}
         if action not in calls:
             return _error(f"不認識的動作：{action}", 404)

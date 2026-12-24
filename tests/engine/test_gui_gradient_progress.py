@@ -11,15 +11,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
+import httpx
 import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE
 from aosr.gui.gradient_completion import folder_snapshot
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_progress import live_progress, search_score
+from tests.engine.test_gui_gradient_carry import Chain, _started, chain as chain
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _finish, _folder as _job_folder, _jobs
 
 PROGRESS_NAME = "search-progress.json"
@@ -265,10 +268,86 @@ def test_stop_asks_first_and_nothing_happens_until_confirmed(tmp_path: Path) -> 
         assert not (folder / STOP_FILE).exists() and launcher.stopped == []
         assert (tmp_path / "data" / "gradient" / job_id / "job.json").read_bytes() == record
         assert client.get(f"/api/gradient/jobs/{job_id}").json()["state"] == "searching"
-        stopped = client.post(f"{path}?confirmed=1")
+        stopped = client.post(path, params={"confirmed": _agreed(asked)})
         assert (stopped.status_code, stopped.json()["state"]) == (200, "stopping")
         assert (folder / STOP_FILE).is_file() and launcher.stopped == []
         assert client.post(path).status_code == 200
+
+
+def _agreed(asked: httpx.Response) -> str:
+    """人在視窗按「停止」時頁面帶回去的那一格；沒給這一格的是只送 1 的舊寫法。"""
+    return str(asked.json().get("stop_for", "1"))
+
+
+@pytest.mark.parametrize("answer", ["false", "0", "", "1", "true"])
+def test_only_the_answer_to_this_question_counts_as_yes(tmp_path: Path, answer: str) -> None:
+    """抓網址上有 confirmed 這幾個字就當成同意（連 false 都停）。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    _computing(folder)
+    with TestClient(Starlette(routes=gradient_routes(jobs))) as client:
+        asked = client.post(f"/api/gradient/jobs/{job_id}/stop", params={"confirmed": answer})
+    assert asked.status_code == 409 and "第一段已經算了" in asked.json()["stop_asks"]
+    assert not (folder / STOP_FILE).exists() and launcher.stopped == []
+
+
+def test_a_yes_to_an_earlier_round_asks_again(tmp_path: Path) -> None:
+    """抓視窗開著的時候已經算到別的地方，按「停止」照停：同一段往前走照停；換了一輪就照現在的再問一次，答了新的才停；
+    換過去的那一輪才剛開始、沒東西會丟，照沒問過的規則直接停。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    path = f"/api/gradient/jobs/{job_id}/stop"
+    with TestClient(Starlette(routes=gradient_routes(jobs))) as client:
+        _computing(folder)
+        first = _agreed(client.post(path))
+        _computing(folder, phase="retune", phase_started_at=30, evaluations=0)  # 收尾跟第一段是同一個單位
+        assert client.post(path).json()["stop_for"] == first
+        _computing(folder, phase="templates", round_number=4)
+        again = client.post(path, params={"confirmed": first})
+        assert again.status_code == 409 and again.json()["stop_asks"].startswith("換材料種類第 4 輪已經算了")
+        _computing(folder, phase="rounds", round_number=4)
+        other = client.post(path, params={"confirmed": _agreed(again)})
+        assert other.status_code == 409 and other.json()["stop_asks"].startswith("調厚度第 4 輪已經算了")
+        assert not (folder / STOP_FILE).exists() and launcher.stopped == []
+        _computing(folder, phase="rounds", round_number=5, phase_started_at=0, redo_from=0, evaluations=0)
+        assert client.post(path, params={"confirmed": _agreed(other)}).json()["state"] == "stopping"
+        assert (folder / STOP_FILE).is_file()
+
+
+@pytest.mark.parametrize("now", ["full calculation", "ended", "carried on", "carried on and well into it"])
+def test_a_yes_to_a_step_that_ended_never_stops_the_next_one(tmp_path: Path, now: str) -> None:
+    """抓第一段問的那一句，按下去時已經換成別的一步，卻把新的那一步停掉。新的那一步會丟東西就照它的樣子再問。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    path = f"/api/gradient/jobs/{job_id}/stop"
+    with TestClient(Starlette(routes=gradient_routes(jobs))) as client:
+        _computing(folder)
+        yes = _agreed(client.post(path))
+        _finish(tmp_path / "data", launcher, jobs.get(job_id), EXIT_STOPPED if now.startswith("carried on") else 0)
+        if now == "full calculation":
+            jobs.endpoint(job_id)
+        elif now != "ended":
+            jobs.resume(job_id)
+        if now == "carried on and well into it":
+            _computing(folder)
+        before = (folder.parents[1] / "job.json").read_bytes()
+        late = client.post(path, params={"confirmed": yes})
+        assert late.status_code == 409 and ("stop_asks" in late.json()) == (now == "carried on and well into it")
+        assert not (folder / STOP_FILE).exists() and launcher.stopped == []
+        assert (folder.parents[1] / "job.json").read_bytes() == before
+        if now != "ended":  # 看過現在的樣子再按一次，照現行規則停得掉
+            again = client.post(path, params={"confirmed": _agreed(late)} if "stop_asks" in late.json() else {})
+            assert again.status_code == 200 and again.json()["state"] in ("stopping", "endpoint_stopping")
+
+
+def test_a_late_yes_does_not_hold_the_step_about_to_open(tmp_path: Path, chain: Chain) -> None:
+    """抓自動接著做、剛好在兩步之間：問的是搜尋，搜尋已經做完，不准拿那一聲「停止」擋掉正要開的完整重算。"""
+    jobs, job_id = _started(_data(tmp_path), chain)
+    folder = _job_folder(tmp_path / "data", {"job_id": job_id}, STATUS)
+    _computing(folder)
+    with TestClient(Starlette(routes=gradient_routes(jobs))) as client:
+        path = f"/api/gradient/jobs/{job_id}/stop"
+        yes, replies = _agreed(client.post(path)), []
+        chain.ends(job_id, between=lambda: replies.append(client.post(path, params={"confirmed": yes}).status_code))
+    assert replies == [409]
+    assert not json.loads((folder.parents[1] / "job.json").read_text(encoding="utf-8"))["steps"][0]["stop_requested"]
 
 
 def test_the_finished_check_ignores_the_progress_file(tmp_path: Path) -> None:
