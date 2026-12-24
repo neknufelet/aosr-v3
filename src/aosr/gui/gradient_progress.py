@@ -7,16 +7,25 @@
 只照原始文字數列（網頁行程不載入物理，同 ``gradient_follow.descent_steps``）；讀不懂的列與還沒寫完的最後一列跳過、
 不拒收，帳本壞了由搜尋本體報錯。幾格的算法跟工作行程收尾寫狀態檔那一支（``worker._status``）一樣：
 帳本在但只剩標頭是零、None（接續時帳本被截短，不留截掉那段的分數）；帳本還沒開就照狀態檔寫的；合分照庚二帳本最後一列（換樣板段也是）。
+
+帳本整段算完才寫一次，一段最久兩個多小時；這一段現在算了幾次、上一次什麼時候算完，照工作行程每算完一次就換寫的
+``search-progress.json``（#2137，:func:`search_now`）。
 """
 from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Final, NamedTuple
 
-from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE, TEMPLATES_FILE, SearchProgress
+
+# 比平常久多少才改講「上一次算完是多久前、平常多久一次」；只換講法、不判斷是不是卡住（工程暫定）。
+_LATE_TIMES: Final = 3
+_LATE_AT_LEAST_S: Final = 60.0
 
 
 def _rows(path: Path) -> list[dict[str, object]]:
@@ -113,3 +122,75 @@ def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, objec
     times = [path.stat().st_mtime for path in (folder / LEDGER_FILE, folder / TEMPLATES_FILE) if path.is_file()]
     progress["updated_at"] = _later(progress.get("updated_at"), times)
     return progress
+
+
+# ---- 這一段現在算到哪（#2137） ----
+
+class Ran(NamedTuple):
+    """看進度的那一刻：工作行程寫的那一份、狀態檔記的開始時刻對得上。"""
+
+    progress: SearchProgress
+    now: float
+
+
+def _seconds_since(text: str, now: float) -> float:
+    return max(0.0, now - datetime.fromisoformat(text).timestamp())
+
+
+def _span(seconds: float) -> str:
+    """接在中文字後面的一段時間；數字開頭的前面帶一個空格。"""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "不到 1 分鐘"
+    hours, rest = divmod(minutes, 60)
+    return f" {minutes} 分鐘" if not hours else f" {hours} 小時 {rest} 分" if rest else f" {hours} 小時"
+
+
+def _took(seconds: float) -> str:
+    return "不到 1 秒" if seconds < 1 else f" {round(seconds)} 秒" if seconds < 120 else _span(seconds)
+
+
+def _ago(seconds: float) -> str:
+    return f" {int(seconds)} 秒前" if seconds < 60 else f"{_span(seconds)}前"
+
+
+def _running_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> Ran | None:
+    """還在算、而且進度檔是現在這個工作行程寫的才採信；沒有這個檔（舊程式開的、寫不進去）、讀不懂、
+    上一個行程留下的都是 None，畫面照舊。"""
+    if folder is None or status is None or status.get("state") != "running":
+        return None
+    try:
+        found = SearchProgress.model_validate_json((folder / SEARCH_PROGRESS_FILE).read_text(encoding="utf-8"))
+        times = [datetime.fromisoformat(text) for text in
+                 (found.started_at, found.phase_started_at, found.redo_from, found.last_finished_at) if text is not None]
+        fresh = found.started_at == status.get("started_at") and times[0].timestamp() >= int(launched_at)
+    except (OSError, ValueError):
+        return None
+    return Ran(found, time.time()) if fresh and all(moment.tzinfo is not None for moment in times) else None
+
+
+def _phase_words(progress: SearchProgress) -> str:
+    number = progress.round_number
+    return {"prepare": "開算前的載入與核對", "descent": "往下走", "retune": "收尾重調", "rounds": f"調厚度第 {number} 輪",
+            "templates": f"換材料種類第 {number} 輪"}[progress.phase]
+
+
+def search_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> dict[str, object]:
+    """工作檢視裡「這一段現在算到哪」那一格：``phase``、整句的 ``lines``；沒有採信得過的進度就一格都不多。"""
+    ran = _running_now(folder, status, launched_at)
+    if ran is None:
+        return {}
+    progress, now = ran
+    if progress.phase == "prepare":
+        return {"search_now": {"phase": "prepare", "lines": ["正在載入和核對，還沒開始算"]}}
+    piece = "這一輪" if progress.round_number is not None else "這一段"
+    where = (f"正在{_phase_words(progress)}：{piece}算了 {progress.evaluations} 次，"
+             f"已經{_span(_seconds_since(progress.phase_started_at, now))}")
+    if progress.last_finished_at is None or progress.last_seconds is None or progress.usual_seconds is None:
+        last = "第一次還沒算完"
+    else:
+        ago = _seconds_since(progress.last_finished_at, now)
+        late = ago > max(_LATE_AT_LEAST_S, _LATE_TIMES * progress.usual_seconds)
+        last = f"上一次算完是{_ago(ago)}" + (f"（平常一次約{_took(progress.usual_seconds)}）" if late else
+                                       f"，花了{_took(progress.last_seconds)}")
+    return {"search_now": {"phase": progress.phase, "lines": [where, last]}}

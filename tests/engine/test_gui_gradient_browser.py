@@ -245,8 +245,9 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOTE + "\n", encoding="utf-8")
     _tick(page)
     expect(page.locator("#job-state")).to_have_text("最佳化中")
-    # 往下走那一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。
-    expect(page.locator("#job-progress")).to_contain_text("整段算完才一次記帳，正在算")
+    # 往下走那一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。沒有進度檔的（舊程式開的）只講在算。
+    expect(page.locator("#job-progress")).to_contain_text("正在算，整段算完會直接跳到實際走了幾步")
+    _shows_progress(page, folder, now)
     rows = [json.dumps({"step": index, "phase": "descent"}) for index in range(11)]
     (folder / folder_files.LEDGER_FILE).write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
     _tick(page)
@@ -254,6 +255,24 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     expect(page.locator("#job-notes")).to_contain_text(NOTE)
     _shot(page, "1-6b-3-searching")
     return folder
+
+
+def _shows_progress(page: Page, folder: Path, started: str) -> None:
+    """有進度檔就講算了幾次、上一次什麼時候算完（#2137）。"""
+    ago = [datetime.fromtimestamp(time.time() - seconds, timezone.utc).isoformat(timespec="seconds") for seconds in (4350, 750)]
+    path = folder / folder_files.SEARCH_PROGRESS_FILE
+    path.write_text(json.dumps({"started_at": started, "phase": "descent", "phase_started_at": ago[0], "redo_from": ago[0],
+                                "evaluations": 23, "last_finished_at": ago[1], "last_seconds": 77.0, "usual_seconds": 78.0}),
+                    encoding="utf-8")
+    _tick(page)
+    expect(page.locator("#job-progress")).to_contain_text("正在往下走：這一段算了 23 次，已經 1 小時 12 分")
+    expect(page.locator("#job-progress")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
+    # 老闆平常看的是沒點進紀錄的那一頁：右欄直接寫現在算到哪。
+    with page.context.new_page() as plain:
+        plain.goto(f"{page.url.split('?')[0]}?scheme={NAME}")
+        expect(plain.locator("#now-block")).to_contain_text("正在往下走：這一段算了 23 次")
+        expect(plain.locator("#now-block")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
+        expect(plain.locator("#job-block")).to_be_hidden()
 
 
 def _stop_resume_fail(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str) -> None:

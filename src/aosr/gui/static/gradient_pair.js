@@ -67,6 +67,7 @@ function pairCard(job, better) {
     el("p", {class: "pair-from", text: startLine(job.start_from)}),
     el("p", {class: "pair-state" + (!lost && PAIR_BAD.has(job.state) ? " bad-word" : ""), text: lost ? "這一刻讀不到" : plainWords(job.state_text)}),
     el("p", {class: "pair-progress", text: [rounds, ranFor(job)].filter(Boolean).join(" · ")}),
+    ...(lost ? [] : job.search_now?.lines || []).map((text) => el("p", {class: "pair-progress pair-now", text})),
     el("p", {class: "pair-score"}, el("span", {text: "分數 "}), el("b", {text: scoreText(job)}),
       better === job.job_id ? el("span", {class: "pair-better", text: "較好（分數較低）"}) :
         better === "same" ? el("span", {class: "pair-same", text: "兩份一樣"}) : null),

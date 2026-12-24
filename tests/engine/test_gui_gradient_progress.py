@@ -1,12 +1,23 @@
-"""搜尋跑的途中，網頁的進度照帳本現讀（#1381：狀態檔只在開跑寫過一次，「求值 0 次」掛了 45 分鐘）。"""
+"""搜尋跑的途中，網頁的進度照帳本現讀（#1381：狀態檔只在開跑寫過一次，「求值 0 次」掛了 45 分鐘）；一段算到一半時照進度檔
+講算了幾次、上一次什麼時候算完（#2137）。"""
 from __future__ import annotations
 
 import json
 import os
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
-from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, TEMPLATES_FILE
+import pytest
+
+from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE
+from aosr.gui.gradient_jobs import GradientJobs
+from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_progress import live_progress, search_score
+from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _folder as _job_folder, _jobs
+
+PROGRESS_NAME = "search-progress.json"
 
 STARTED = {"state": "running", "started_at": "1970-01-01T00:16:40+00:00", "updated_at": "1970-01-01T00:16:40+00:00",
            "evaluations": 0, "rounds_done": 0, "last_value": None, "stop_reason": None, "template_evaluations": 0,
@@ -106,3 +117,107 @@ def test_the_score_to_compare_is_the_one_after_swapping_materials(tmp_path: Path
     assert search_score(folder, status) == 4.1
     (folder / RESULT_FILE).write_text("{寫到一半", encoding="utf-8")
     assert search_score(folder, status) == 4.2
+
+
+# ---- 一段算到一半（#2137） ----
+
+def _iso(moment: float) -> str:
+    return datetime.fromtimestamp(moment, timezone.utc).isoformat(timespec="seconds")
+
+
+def _computing(folder: Path, **changes: object) -> None:
+    """工作行程剛起來寫的狀態檔，加上一份進度：往下走算了 23 次、從 72 分鐘前算起、上一次 40 秒前算完花了 77 秒。"""
+    now = time.time()
+    started = _iso(now + 1)
+    (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": started}), encoding="utf-8")
+    progress = {"started_at": started, "phase": "descent", "round_number": None, "phase_started_at": _iso(now - 72.5 * 60),
+                "redo_from": _iso(now - 72.5 * 60), "evaluations": 23, "last_finished_at": _iso(now - 40), "last_seconds": 77.0,
+                "usual_seconds": 78.0, **changes}
+    (folder / PROGRESS_NAME).write_text(json.dumps(progress), encoding="utf-8")
+
+
+def _searching(tmp_path: Path) -> tuple[GradientJobs, FakeLauncher, str, Path]:
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    view = jobs.start(NAME, GradientRequest())
+    return jobs, launcher, str(view["job_id"]), _job_folder(data_dir, view, STATUS)
+
+
+def _lines(jobs: GradientJobs, job_id: str) -> list[str] | None:
+    now = cast("Record | None", jobs.get(job_id).get("search_now"))
+    return None if now is None else cast(list[str], now["lines"])
+
+
+def test_the_page_says_where_it_is_and_when_the_last_one_finished(tmp_path: Path) -> None:
+    """抓在算的時候看不出算到哪：哪一段、這一段算了幾次、已經多久、上一次多久以前算完花了幾秒；比平常久很多就改講平常
+    多久一次，只講事實、不說卡住。輪次的寫第幾輪；開算前與第一次還沒算完時不湊數字。"""
+    jobs, _, job_id, folder = _searching(tmp_path)
+    _computing(folder)
+    where, last = cast(list[str], _lines(jobs, job_id))
+    assert where == "正在往下走：這一段算了 23 次，已經 1 小時 12 分"
+    assert last.startswith("上一次算完是 4") and last.endswith(" 秒前，花了 77 秒")
+    now = time.time()
+    _computing(folder, phase="templates", round_number=2, evaluations=5, last_finished_at=_iso(now - 12.5 * 60))
+    assert _lines(jobs, job_id) == ["正在換材料種類第 2 輪：這一輪算了 5 次，已經 1 小時 12 分", "上一次算完是 12 分鐘前（平常一次約 78 秒）"]
+    _computing(folder, phase="retune", evaluations=0, phase_started_at=_iso(now), last_finished_at=_iso(now - 150))
+    assert _lines(jobs, job_id) == ["正在收尾重調：這一段算了 0 次，已經不到 1 分鐘", "上一次算完是 2 分鐘前，花了 77 秒"]
+    _computing(folder, phase="rounds", round_number=1, evaluations=0, last_finished_at=None, last_seconds=None, usual_seconds=None)
+    assert _lines(jobs, job_id) == ["正在調厚度第 1 輪：這一輪算了 0 次，已經 1 小時 12 分", "第一次還沒算完"]
+    _computing(folder, phase="prepare", redo_from=None, evaluations=0, last_finished_at=None)
+    assert _lines(jobs, job_id) == ["正在載入和核對，還沒開始算"]
+
+
+@pytest.mark.parametrize("why", ["old program", "half written", "left by an earlier worker", "from before this step", "no time zone"])
+def test_progress_that_cannot_be_trusted_leaves_the_page_as_before(tmp_path: Path, why: str) -> None:
+    """舊資料夾沒有進度檔、寫壞、上一個行程留下的：頁面照樣讀得出其他進度，不拿它的數字，停止也照舊直接停。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    _computing(folder)
+    path = folder / PROGRESS_NAME
+    if why == "old program":
+        path.unlink()
+    elif why == "half written":
+        path.write_text(path.read_text(encoding="utf-8")[:40], encoding="utf-8")
+    elif why == "left by an earlier worker":
+        _computing(folder, started_at=_iso(time.time() - 9000))
+    elif why == "from before this step":
+        old = _iso(time.time() - 9000)
+        _computing(folder, started_at=old)
+        (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": old}), encoding="utf-8")
+    else:
+        _computing(folder, last_finished_at="2026-12-24T00:00:00")
+    view = jobs.get(job_id)
+    assert "search_now" not in view and view["state"] == "searching"
+    assert cast(Record, view["progress"])["evaluations"] == 7
+    assert jobs.stop(job_id)["state"] == "stopping"
+    assert (folder / STOP_FILE).is_file() and launcher.stopped == []
+
+
+def test_writing_progress_is_cheap_and_a_failed_write_leaves_no_old_numbers(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """每算完一次多花的時間量 100 次、平均要小於 50 毫秒；磁碟滿了寫不進去時計算照常、只講一次，舊的那一份也拿掉，
+    免得頁面一直拿過期的數字。裡面那一支停止檢查每次剛好問一次。"""
+    from aosr.gradient.search_progress import SearchReporter
+
+    asked: list[int] = []
+
+    def keep_going() -> bool:
+        asked.append(1)
+        return False
+
+    reporter = SearchReporter(tmp_path, _iso(time.time()), keep_going)
+    reporter.enter("descent")
+    began = time.perf_counter()
+    for _ in range(100):
+        assert reporter() is False
+    mean_ms = (time.perf_counter() - began) / 100 * 1000
+    print(f"每次更新進度平均 {mean_ms:.3f} 毫秒（100 次）")
+    assert mean_ms < 50 and len(asked) == 100
+    assert json.loads((tmp_path / PROGRESS_NAME).read_text(encoding="utf-8"))["evaluations"] == 99
+
+    def full(*_: object, **__: object) -> int:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full)
+    assert reporter() is False and reporter() is False
+    assert not (tmp_path / PROGRESS_NAME).exists()
+    assert capsys.readouterr().err.count("計算照常繼續") == 1

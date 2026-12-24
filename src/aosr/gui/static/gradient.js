@@ -746,6 +746,10 @@ function paintPage() {
   const refused = viewOf(at)?.state === "surrogate_refused" && viewOf(at).scheme_id === schemeId;
   byId("start-block").hidden = runs || planTrouble || !previewHolds() || !(refused || ["none", "prepare"].includes(seen.where));
   byId("job-block").hidden = !selectedJob;
+  // 沒點進紀錄也看得到算到哪（#2137）；點進那一筆、或兩份並排時，那邊自己有這幾句。
+  const now = !runs && !selectedJob && at && !pairOf(at).length ? viewOf(at)?.search_now?.lines || [] : [];
+  byId("now-block").hidden = !now.length;
+  byId("now-lines").replaceChildren(...now.map((text) => el("p", {text})));
   byId("run-options").hidden = runs;
   drawZones();
   const before = runs ? earlierHere() : Boolean(at);
@@ -1404,8 +1408,12 @@ function progressLines(job, detail) {
   const summary = searchingWords(job);
   const lines = job.start_from ? [`${cardText(cardOf(job))}，${startLine(job.start_from)}`] : [];
   if (summary) lines.push(summary);
-  if (detail && detail.descent_steps === 0 && job.state === "searching") {
-    lines.push(`往下走（上限 ${job.max_steps} 步）：這一段整段算完才一次記帳，正在算；算完會直接跳到實際走了幾步`);
+  const now = job.search_now;  // 這一段現在算到哪（#2137）：每算完一次就更新；舊程式開的那幾次沒有，照舊只看整段算完的
+  if (now) lines.push(...now.lines);
+  if (now && ["prepare", "descent"].includes(now.phase) && !detail?.descent_steps) {
+    lines.push(`往下走最多 ${job.max_steps} 步；走了幾步，這一段算完才知道`);
+  } else if (detail && detail.descent_steps === 0 && job.state === "searching") {
+    lines.push(`往下走（上限 ${job.max_steps} 步）：正在算，整段算完會直接跳到實際走了幾步`);
   } else if (detail && detail.descent_steps !== null && detail.descent_steps !== undefined) {
     lines.push(`往下走：${detail.descent_steps}／${job.max_steps} 步`);
   } else {
@@ -1413,13 +1421,14 @@ function progressLines(job, detail) {
   }
   const progress = job.progress;
   if (progress) {
-    lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
+    if (now) lines.push(`做完的：調厚度 ${progress.rounds_done} 輪、換材料種類 ${progress.template_rounds_done || 0} 輪`);
+    else lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
     if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
     else if (job.score && job.score.unreadable) lines.push("分數：讀不到結果");
     if (progress.stop_reason) lines.push(`停止原因：${plainWords(progress.stop_reason)}`);
     if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${plainWords(progress.message)}`);
-    lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
+    if (!now) lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);  // 有上一次算完的時間就看那一句
   }
   if (job.progress_note) lines.push(plainWords(job.progress_note));
   return lines;
