@@ -419,7 +419,7 @@ def test_retune_rejecting_real_trials_never_accepts_the_one_that_rounds_to_nothi
     assert result.theta.tobytes() == start.tobytes()
 
 
-# 主線 7d73a450 起釘的零目標那一場（#995 之前，每段重調都含三步假步）；#995 之後只當「舊帳本」用。
+# 主線 7d73a450 起釘的零目標那一場（每段重調都含三步假步、沒有 #1795 的超線旗標）；#995 之後只當「舊帳本」用。
 OLD_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
     "ledger.jsonl": "55b44499515ee10924aa66ba48033bdf07e18dae473ff16744edf8128c2557a8",
@@ -427,15 +427,28 @@ OLD_PLAIN_DIGESTS = {
     "result.json": "0181ca21af5d91b9af08bba0f1758534340f11a07032495383fa1d80ef985b78"}
 
 
-def _put_fake_steps_back(path: Path, base_sha256: str | None = None) -> None:
-    """把一本帳還原成 #995 之前的樣子，只做一件事：0 步停掉的重調段補回走滿上限的假步（同一點、起始步長、每步求值一次）。
-    跟著變的只有列號、停止原因與最後試的步長、求值次數與累計，換樣板帳本另記它依據的那本帳的摘要。"""
+def _drop_floor_flags(row: Record) -> None:
+    """拿掉 #1795 多記的超線旗標（每一列、決定的基準、每個可估的候選）；這一場恆為零、從沒超線，記的都要是「沒超線」。"""
+    assert row.pop("matching_floor_breached") is False
+    if row["decision"] is None:
+        return
+    if row["decision"]["outcomes"]:
+        assert row["decision"].pop("baseline_floor_breached") is False
+    for outcome in row["decision"]["outcomes"]:
+        assert outcome.pop("matching_floor_breached") is False
+
+
+def _back_to_old(path: Path, base_sha256: str | None = None) -> None:
+    """把一本帳還原成 #995、#1795 之前的樣子，只做兩件事：拿掉超線旗標；0 步停掉的重調段補回走滿上限的假步
+    （同一點、起始步長、每步求值一次）。跟著變的只有列號、停止原因與最後試的步長、求值次數與累計，換樣板帳本另記
+    它依據的那本帳的摘要。"""
     first, *lines = path.read_text(encoding="utf-8").splitlines()
     header, rows, spent, total = json.loads(first), [], 0, 0
     if base_sha256 is not None:
         header["base_ledger_sha256"] = base_sha256
     initial, limit = RETUNE.descent.initial_step, RETUNE.retune.steps
     for row in map(json.loads, lines):
+        _drop_floor_flags(row)
         if row["phase"].endswith("retune") and row["step_size"] == 0.0 and row["stop_reason"] == search.STOP_STEP:
             open_row = {**row, "stop_reason": None, "final_trial_step": None, "evaluations": None}
             rows += [open_row, *({**open_row, "step_size": initial} for _ in range(limit - 1))]
@@ -453,12 +466,12 @@ def _put_fake_steps_back(path: Path, base_sha256: str | None = None) -> None:
 
 
 def test_ledgers_with_fake_steps_differ_only_by_them_and_still_open(plain: tuple[Path, Record], tmp_path: Path) -> None:
-    """#995 舊帳本照樣能用：把假步補回去，兩本帳要逐位等於以前釘的摘要（差別只有假步）；拿這份舊帳本重播結果、接續、
+    """#995、#1795 舊帳本照樣能用：拿掉超線旗標、把假步補回去，兩本帳要逐位等於以前釘的摘要（差別只有這兩件）；拿這份舊帳本重播結果、接續、
     給結果頁列換樣板試過什麼，都讀得開、結果檔逐位同舊、帳本一個位元組都不改。"""
     old = tmp_path / "old"
     shutil.copytree(plain[0] / "plain", old)
-    _put_fake_steps_back(old / run.LEDGER_FILE)
-    _put_fake_steps_back(old / run.TEMPLATES_FILE, run.file_sha256(old / run.LEDGER_FILE))
+    _back_to_old(old / run.LEDGER_FILE)
+    _back_to_old(old / run.TEMPLATES_FILE, run.file_sha256(old / run.LEDGER_FILE))
     (old / run.RESULT_FILE).unlink()
     run.write_result(old, probe.problem("zero"))
 
