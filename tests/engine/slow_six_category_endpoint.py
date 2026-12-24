@@ -56,8 +56,8 @@ def test_v4_rejects_new_fields_and_v6_requires_complete_groups_and_axes(measured
     # 三軸只有 v6 有、而且一定要有：拿掉就拒收，換成 v5（舊低頻尺）帶著也拒收。
     bad = json.loads(json.dumps(document))
     del bad['six_category']['endpoint']['full']['low_frequency_axes']
-    for changed in (bad, {**document, 'format_version': 'aosr.material_gradient_endpoint.v5'}):
-        with pytest.raises(ValueError, match='低頻三軸'):
+    for changed, why in ((bad, '新舊兩把低頻尺'), ({**document, 'format_version': 'aosr.material_gradient_endpoint.v5'}, '低頻三軸')):
+        with pytest.raises(ValueError, match=why):
             EndpointRecord.model_validate(changed)
 
 def test_implementation_differences_and_single_material_crossover(measured: dict[str, object]) -> None:
