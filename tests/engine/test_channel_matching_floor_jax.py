@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -268,12 +268,12 @@ def test_1795_old_ledger_reads_back_and_says_the_flag_is_missing(tmp_path: Path)
     assert header.ledger_version == ledger.LEDGER_VERSION
 
 
-def _strip_flags(documents: list[dict[str, Any]]) -> None:
+def _strip_flags(documents: list[dict[str, object]]) -> None:
     for row in documents[1:]:
         row.pop(_FLAG, None)
-        decision = row.get("decision") or {}
+        decision = cast(dict[str, object], row.get("decision") or {})
         decision.pop(_BASE_FLAG, None)
-        for outcome in decision.get("outcomes", ()):
+        for outcome in cast(list[dict[str, object]], decision.get("outcomes", [])):
             outcome.pop(_FLAG, None)
 
 
