@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -273,3 +275,14 @@ def test_writing_progress_is_cheap_and_a_failed_write_leaves_no_old_numbers(tmp_
     assert reporter() is False and reporter() is False
     assert not (tmp_path / PROGRESS_NAME).exists()
     assert capsys.readouterr().err.count("計算照常繼續") == 1
+
+
+def test_a_warning_that_cannot_be_written_never_ends_the_search(tmp_path: Path) -> None:
+    """抓磁碟滿了、進度和那一句警告都寫不出去時整個搜尋跟著停：真的開一個行程、標準錯誤接到永遠寫滿的裝置，
+    照樣一次一次問停止檢查、離開碼是 0（警告留在緩衝裡，行程收尾時會再寫一次，寫不出去離開碼就變 120）。"""
+    source = ("import sys; from pathlib import Path; from aosr.gradient.search_progress import SearchReporter; asked = []; "
+              "reporter = SearchReporter(Path(sys.argv[1]), 'x', lambda: bool(asked.append(1))); "
+              "reporter.enter('descent'); [reporter() for _ in range(3)]; reporter.close(); print(len(asked))")
+    with Path("/dev/full").open("w", encoding="utf-8") as full:
+        done = subprocess.run([sys.executable, "-c", source, str(tmp_path / "gone")], stdout=subprocess.PIPE, stderr=full, text=True, check=False)
+    assert (done.returncode, done.stdout) == (0, "3\n")
