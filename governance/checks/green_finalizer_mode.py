@@ -9,17 +9,23 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from governance.checks import green_shard_evidence as evidence
 from governance.checks.acceptance_verdict_points_at_head import _toplevel
 from governance.checks.ci_jobs_cannot_die_quietly import YAML_IMPORT_ERROR, _workflow
-from governance.exit_codes import ToolBroken
+from governance.exit_codes import ToolBroken, note
+from governance.git_range import EVENT_ENV
 from governance.loader import Card
+from governance.shard_timing import chosen, snapshot_plan, validate_snapshot
+from governance.test_picker.git_tree import GitTree
+from governance.test_picker.tiers import decide, validate_plan
 from governance.verify_shards import ENV_KEYS, Registry, _relative, _string, _table, load_registry
 
 EVIDENCE_KEYS = tuple(evidence.FinalizerSettings.__dataclass_fields__)
 MODE_KEYS = ('finalizer_needs_env', 'fixture_finalizer_run_file', 'shard_registry', 'parts_dir')
-JudgeReceipt = Callable[[Card, str, ET.Element], list[str]]
+# 最後一格是窄檔位的全套清點（合成的收據樹）：地板與「整支檔沒題」看清點，不看少跑的收據；全套給 None。
+JudgeReceipt = Callable[[Card, str, ET.Element, ET.Element | None], list[str]]
 
 
 @dataclass(frozen=True)
@@ -37,6 +43,8 @@ class Run:
     """只含這次收尾的環境快照與已驗形狀的身分。"""
     env: Mapping[str, str]
     own: Mapping[str, object]
+    # 收尾自己照差異重算檔位計畫；樣本樹沒有 git，由樣本身分檔的 plan 格代替。
+    replan: Callable[[Registry], Mapping[str, object]]
 
 
 def read_settings(card: Card) -> Settings | None:
@@ -86,6 +94,7 @@ def fixture_run(path: Path, settings: Settings) -> Run:
     raw = evidence._json(evidence._read_bytes(path, path.parent), str(path))
     if not isinstance(raw, dict):
         raise ToolBroken(f'{path}: 頂層須物件，實際 {raw!r}')
+    plan = raw.pop('plan', None)
     row = _table(raw, str(path), frozenset({'env', 'head'}))
     table = _table(row['env'], f'{path}.env', frozenset((*ENV_KEYS, settings.finalizer_needs_env)))
     env: dict[str, str] = {}
@@ -96,7 +105,20 @@ def fixture_run(path: Path, settings: Settings) -> Run:
     head = row['head']
     if not isinstance(head, str) or re.fullmatch(r'[0-9a-f]{40}', head) is None:
         raise ToolBroken(f'{path}.head: 預期 40 位小寫十六進位，實際 {head!r}')
-    return Run(env, evidence.finalizer_identity(env, lambda: head))
+
+    def replan(_registry: Registry) -> Mapping[str, object]:
+        if plan is None:
+            raise ToolBroken(f'{path}: 各片封了窄檔位，樣本卻沒寫收尾重算的 plan')
+        return validate_plan(plan)
+    return Run(env, evidence.finalizer_identity(env, lambda: head), replan)
+
+
+def git_replan(scan_root: Path, env: Mapping[str, str]) -> Callable[[Registry], Mapping[str, object]]:
+    """真根：對被考的同一顆提交再算一次差異、檔位與考卷清單，不讀前置工作報的東西。"""
+    def replan(registry: Registry) -> Mapping[str, object]:
+        with GitTree(scan_root) as git:
+            return decide(git, registry, env.get(EVENT_ENV, ''), env)
+    return replan
 
 
 def resolve_run(scan_root: Path, settings: Settings) -> Run | None:
@@ -109,7 +131,7 @@ def resolve_run(scan_root: Path, settings: Settings) -> Run | None:
             raise ToolBroken(f'這是真的 git 工作樹的根，卻放著樣本身分檔 {path}；樣本檔只准活在樣本樹')
         env = process_env()
         if settings.finalizer_needs_env in env:
-            return Run(env, evidence.finalizer_identity(env, lambda: git_head(scan_root)))
+            return Run(env, evidence.finalizer_identity(env, lambda: git_head(scan_root)), git_replan(scan_root, env))
         require_finalizer_trigger(scan_root, settings, env)
         return None
     if present:
@@ -204,8 +226,21 @@ def part_problems(scan_root: Path, parts: Mapping[str, Path], registry: Registry
     return bad
 
 
+def plan_problems(sealed: Mapping[str, object], own_run: Run, registry: Registry) -> list[str]:
+    """各片封的窄檔位必須與收尾重算的檔位、理由與考卷清單逐格相同；重算是全套就是假檔位。"""
+    wanted = own_run.replan(registry)
+    if sealed == wanted:
+        note(f"檔位 {sealed['tier']}：{sealed['reason']}；收尾重算相同，考卷 {len(cast(list[str], sealed['tests']))} 支")
+        return []
+    ours, theirs = set(cast(list[str], wanted['tests'])), set(cast(list[str], sealed['tests']))
+    gap = (f'少考 {sorted(ours - theirs)[:5]!r}、多考 {sorted(theirs - ours)[:5]!r}' if ours
+           else f'該考全套，實際只封 {len(theirs)} 支')
+    return [f"各片照檔位 {sealed['tier']!r} 考，收尾照差異重算是 {wanted['tier']!r}（{wanted['reason']}）；"
+            f"{gap}。檔位只認收尾重算的，不准判綠"]
+
+
 def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, settings: Settings,
-                     judge_receipt: JudgeReceipt) -> list[str]:
+                     judge_receipt: JudgeReceipt, own_run: Run) -> list[str]:
     """原始位元組逐片入裁判；覆蓋與逐片對帳收齊，最後才合併給舊判準。"""
     relative = evidence._evidence_relative(registry, settings.evidence)
     roots = {shard: part / relative for shard, part in parts.items()}
@@ -216,17 +251,25 @@ def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, 
     for shard, root in roots.items():
         trees[shard] = evidence.read_junit(evidence._read_bytes(root / registry.evidence.junit, root), shard, registry.evidence.junit)
         args[shard] = evidence._read_bytes(root / registry.evidence.args, root)
-    assignments = None
+    assignments = collected = None
     bad: list[str] = []
     if settings.evidence.manifest_schema == 3:
         manifests = {shard: evidence._manifest(evidence._read_bytes(root / registry.evidence.manifest, root),
                                               f'片 {shard} 耗時清單', settings.evidence) for shard, root in roots.items()}
-        assignments, timing_bad = evidence.timing_consensus(manifests, tuple(sorted({file for _, file in expected.files})), registry)
+        files = tuple(sorted({file for _, file in expected.files}))
+        assignments, timing_bad = evidence.timing_consensus(manifests, files, registry)
         bad.extend(timing_bad)
+        snapshot = validate_snapshot(manifests[registry.shards[0]]['timing'])
+        plan = snapshot_plan(snapshot)
+        if plan is not None:
+            bad.extend(plan_problems(plan, own_run, registry))
+            collected = evidence.collected_tree(expected)
+            selected, registry = chosen(files, registry, snapshot)
+            expected = evidence.only(expected, selected)
     bad.extend(evidence.coverage_problems(expected, trees, args, registry, settings.evidence, assignments))
     bad.extend(evidence.part_attr_problems(trees, registry.evidence.junit))
     name = f'{len(trees)} 片合併 {sorted(trees)} {registry.evidence.junit}'
-    bad.extend(judge_receipt(card, name, evidence.merged_receipt(trees)))
+    bad.extend(judge_receipt(card, name, evidence.merged_receipt(trees), collected))
     return bad
 
 
@@ -239,7 +282,7 @@ def judge(card: Card, scan_root: Path, settings: Settings, own_run: Run, judge_r
     if inventory:
         return bad
     bad.extend(part_problems(scan_root, parts, registry, settings, own_run.own))
-    bad.extend(receipt_problems(card, parts, registry, settings, judge_receipt))
+    bad.extend(receipt_problems(card, parts, registry, settings, judge_receipt, own_run))
     formal = scan_root / card.junit_path
     if evidence._kind(formal, Path.exists) or evidence._kind(formal, Path.is_symlink):
         bad.append(f'卡 {card.id} {card.junit_path}: 收尾的正式收據在場；收尾不跑 pytest，不准帶入單機收據')

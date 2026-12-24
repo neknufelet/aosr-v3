@@ -5,15 +5,23 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from governance.checks.green_finalizer_mode import Run, git_replan, plan_problems
+from governance.git_range import DiffEntry
+from governance.test_picker import tiers
+from governance.test_picker.git_tree import GitTree
 from governance.test_picker.manual import MAPPING, ManualMap
+from governance.verify_shards import Registry, Tiers, load_registry
 from tests.conftest import GitSandbox
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -435,3 +443,470 @@ def test_manual_scan_rule_connects_new_test_to_tree_scan(repo: GitSandbox) -> No
     commit(repo, {added: "assert True"})
     result = invoke(repo, base, manual_map("tests/*.py", scan, "掃描整棵考卷樹", scan=True))
     assert_picked(result, scan, added, "掃描整棵考卷樹")
+
+# ── 雲端三檔位（#269）：只看真實差異，講不出來一律全套 ──
+
+GUI_FILE = p("src", "aosr", "gui", "knob.py")
+GUI_USER = p("src", "aosr", "gui", "panel.py")
+SCRIPT = p("src", "aosr", "gui", "static", "knob.js")
+PAPER = p("docs", "decisions", "paper.md")
+GOVERNANCE = [p("tests", f"test_rule_{index:02}.py") for index in range(12)]
+
+
+def engine_test(name: str) -> str:
+    return p("tests", "engine", f"test_{name}.py")
+
+
+def cloud_registry() -> Registry:
+    return load_registry(ROOT / "governance" / "verify-shards.toml")
+
+
+def rules() -> Tiers:
+    found = cloud_registry().tiers
+    assert found is not None
+    return found
+
+
+def entry(path: str, status: str = "M", old: str | None = None) -> DiffEntry:
+    return DiffEntry(status, path if old is None else old, path)
+
+
+@pytest.mark.parametrize(("entries", "tier"), [
+    ([entry("AGENTS.md"), entry(PAPER, "A", "")], "docs"),
+    ([entry(p("docs", "archive", "new.md"), "R", PAPER)], "docs"),
+    ([DiffEntry("D", PAPER, "")], "docs"),
+    ([entry(p("docs", "decisions", "index.markdown"))], "docs"),
+    ([entry(SCRIPT), entry(PAPER), entry(READER)], "gui"),
+])
+def test_tier_follows_the_changed_paths(entries: list[DiffEntry], tier: str) -> None:
+    assert tiers.classify(entries, rules()) == tier
+
+
+@pytest.mark.parametrize("entries", [
+    [],
+    [entry(PAPER), entry(SOURCE)],
+    [entry(p("src", "aosr", "gui_extra", "knob.py"))],
+    [entry(p("docs", "design", "plan.c4"))],
+    [entry("README.md")],
+    [entry(PAPER), entry("CLAUDE.md")],
+    [entry("pyproject.toml")],
+    [entry(p(".github", "workflows", "other.yml"))],
+    [entry(p("governance", "test_picker", "other.toml")), entry(SCRIPT)],
+    [entry(p("tests", "conftest.py"))],
+    [entry(p("tests", "engine", "conftest.py"))],
+    [entry(p("tests", "engine", "__init__.py"))],
+    [entry("tests/test_related_tests.py")],
+    [DiffEntry("D", READER, "")],
+    [DiffEntry("D", SCRIPT, "")],
+    [entry(PAPER, "T")],
+    [entry(READER, "R", engine_test("old"))],
+    [entry(PAPER, "R", SOURCE)],
+], ids=lambda entries: "+".join(f"{item.status}:{item.old or item.new}" for item in entries) or "empty")
+def test_anything_outside_the_lists_runs_everything(entries: list[DiffEntry]) -> None:
+    with pytest.raises(tiers.Escalate):
+        tiers.classify(entries, rules())
+
+
+def base_tree(repo: GitSandbox, extra: dict[str, str]) -> None:
+    files: dict[str, str | None] = dict.fromkeys(GOVERNANCE, "def test_one():\n    pass\n")
+    commit(repo, {**files, UNRELATED: "assert True", PAPER: "舊字", **extra})
+
+
+def merged(repo: GitSandbox, changes: dict[str, str | None], *, main: dict[str, str | None] | None = None) -> dict[str, str]:
+    """造出跟雲端一樣的合併提交：第一父是主線、第二父是合併請求那顆。回環境的兩格。"""
+    base = repo.git("rev-parse", "HEAD").stdout.strip()
+    repo.git("switch", "-qc", "topic")
+    tip = commit(repo, changes)
+    repo.git("switch", "-q", "main")
+    if main is not None:
+        commit(repo, main)
+    repo.git("merge", "-q", "--no-ff", "-m", "merge", "topic")
+    return {"AOSR_RANGE_BASE": base, "AOSR_RANGE_HEAD": tip}
+
+
+def decided(repo: GitSandbox, env: dict[str, str], event: str = "pull_request",
+            registry: Registry | None = None) -> dict[str, object]:
+    with GitTree(repo.root) as git:
+        return tiers.decide(git, registry or cloud_registry(), event, env)
+
+
+def test_docs_change_runs_governance_tests_and_the_reader_of_that_paper(repo: GitSandbox) -> None:
+    folder, prose = engine_test("folder"), engine_test("prose")
+    base_tree(repo, {READER: f"PAPER = {PAPER!r}", folder: "HOME = ROOT / 'docs' / 'decisions'",
+                     prose: f'"""出處 {PAPER}。"""'})
+    plan = decided(repo, merged(repo, {PAPER: "新字"}))
+    assert plan["tier"] == "docs", plan
+    assert plan["tests"] == sorted([*GOVERNANCE, READER, folder, prose])
+
+
+def test_gui_change_runs_direct_readers_changed_tests_and_tree_scanners(repo: GitSandbox) -> None:
+    scanner, through, chained, added = (engine_test(name) for name in ("scanner", "through", "chained", "added"))
+    helper = p("tests", "engine", "_knob_steps.py")
+    base_tree(repo, {
+        GUI_FILE: "X = 1", READER: "from aosr.gui import knob", helper: "import aosr.gui.knob",
+        through: "from tests.engine._knob_steps import X", chained: "from tests.engine.test_through import X",
+        scanner: "FILES = list(SRC.rglob('*.py'))",
+    })
+    plan = decided(repo, merged(repo, {GUI_FILE: "X = 2", added: "def test_new():\n    pass\n"}))
+    assert plan["tier"] == "gui", plan
+    assert plan["tests"] == sorted([*GOVERNANCE, READER, through, scanner, added])
+
+
+def test_gui_file_without_direct_reader_climbs_to_its_user(repo: GitSandbox) -> None:
+    base_tree(repo, {GUI_FILE: "X = 1", GUI_USER: "from aosr.gui.knob import X", READER: "from aosr.gui import panel"})
+    plan = decided(repo, merged(repo, {GUI_FILE: "X = 2"}))
+    assert plan["tier"] == "gui" and READER in str(plan["tests"]), plan
+
+
+@pytest.mark.parametrize(("before", "change", "why"), [
+    ({SCRIPT: "1"}, {SCRIPT: "2"}, "找不到直接相關的考卷"),
+    ({PROBE: "X = 1"}, {PROBE: "X = 2"}, "找不到用到它的考卷"),
+    ({PROBE: "X = 1", p("tests", "engine", "conftest.py"): "from tests.engine._speed_probe import X"},
+     {PROBE: "X = 2"}, "共用底座"),
+    ({PROBE: "X = 1", p("tests", "conftest.py"): "pytest_plugins = ['tests.engine._speed_probe']"},
+     {PROBE: "X = 2"}, "共用底座"),
+    ({PROBE: "X = 1", **{engine_test(f"user_{index}"): "from tests.engine._speed_probe import X" for index in range(21)}},
+     {PROBE: "X = 2"}, "是共用底座（21 支"),
+    ({p("tests", "engine", "data", "speed.json"): "1"}, {p("tests", "engine", "data", "speed.json"): "2"}, "找不到讀它的考卷"),
+    ({READER: "assert True"}, {READER: "def broken(:"}, "剖不開"),
+], ids=["static-without-reader", "helper-without-user", "helper-of-conftest", "plugin-of-conftest", "wide-helper",
+        "data-without-reader", "unparsable-test"])
+def test_gui_change_nobody_can_place_runs_everything(
+    repo: GitSandbox, before: dict[str, str], change: dict[str, str | None], why: str,
+) -> None:
+    base_tree(repo, before)
+    plan = decided(repo, merged(repo, change))
+    assert plan["tier"] == "full" and plan["tests"] == [] and why in str(plan["reason"]), plan
+
+
+@pytest.mark.parametrize(("users", "tier"), [(20, "gui"), (21, "full")])
+def test_a_test_file_others_import_is_shared_past_the_same_threshold(repo: GitSandbox, users: int, tier: str) -> None:
+    """共用底座自己也是考卷時照樣數使用者：20 支照挑，21 支升全套。"""
+    base_tree(repo, {SHARED: "def write():\n    pass\n", **{
+        engine_test(f"user_{index}"): "from tests.engine.test_shared import write" for index in range(users)}})
+    plan = decided(repo, merged(repo, {SHARED: "def write():\n    return 1\n"}))
+    assert plan["tier"] == tier, plan
+    assert ("是共用底座（21 支" in str(plan["reason"])) == (tier == "full")
+    assert (SHARED in str(plan["tests"])) == (tier == "gui")
+
+
+def test_change_passed_on_by_a_middle_test_reaches_the_last_caller(repo: GitSandbox) -> None:
+    """中間考卷的函式用到改過的那一個，再被別支匯入：最後那一支也要跑；只匯入中間考卷別的函式的不跑。"""
+    middle, last, other, renamed = (engine_test(name) for name in ("middle", "last", "other", "renamed"))
+    base_tree(repo, {
+        SHARED: "def write():\n    pass\n",
+        middle: "from tests.engine.test_shared import write as put\ndef _prepare():\n    put()\n"
+                "def _open():\n    _prepare()\ndef _label():\n    return 1\n",
+        last: "from tests.engine.test_middle import _open",
+        renamed: "from tests.engine import test_middle as steps",
+        other: "from tests.engine.test_middle import _label",
+    })
+    plan = decided(repo, merged(repo, {SHARED: "def write():\n    return 1\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, SHARED, middle, last, renamed]), plan
+
+
+@pytest.mark.parametrize("name", ["gui_zone_elevation_browser", "scheme_pipeline", "gui_gradient_jobs"])
+def test_real_test_files_everyone_imports_run_everything(name: str) -> None:
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="共用底座"):
+        tiers.narrow(git, "HEAD", [entry(engine_test(name))], cloud_registry())
+
+
+def test_conftest_naming_a_probe_only_for_ordering_does_not_make_it_shared(repo: GitSandbox) -> None:
+    base_tree(repo, {PROBE: "X = 1", READER: "ARGV = ['-m', 'tests.engine._speed_probe']",
+                     p("tests", "conftest.py"): "HEAVY = {'tests.engine._speed_probe': 60}"})
+    plan = decided(repo, merged(repo, {PROBE: "X = 2"}))
+    assert plan["tier"] == "gui" and READER in str(plan["tests"]), plan
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "merge_group", ""])
+def test_only_pull_requests_may_run_less(repo: GitSandbox, event: str) -> None:
+    base_tree(repo, {})
+    plan = decided(repo, merged(repo, {PAPER: "新字"}), event)
+    assert plan["tier"] == "full" and "一律全套" in str(plan["reason"])
+
+
+def test_finalizer_recomputes_from_git_and_rejects_every_downgrade(repo: GitSandbox) -> None:
+    """收尾對真的 git 重算：同一段差異才判得過；推送主線、換了檔位或少一支考卷都要紅。"""
+    base_tree(repo, {})
+    env = merged(repo, {PAPER: "新字"})
+    sealed = decided(repo, env)
+    assert sealed["tier"] == "docs"
+
+    def judged(plan: dict[str, object], event: str) -> list[str]:
+        run_env = {**env, "GITHUB_EVENT_NAME": event}
+        return plan_problems(plan, Run(run_env, {}, git_replan(repo.root, run_env)), cloud_registry())
+
+    assert judged(sealed, "pull_request") == []
+    pushed = judged(sealed, "push")
+    assert len(pushed) == 1 and "push 一律全套" in pushed[0] and "該考全套" in pushed[0], pushed
+    assert "'gui'" in judged({**sealed, "tier": "gui"}, "pull_request")[0]
+    assert GOVERNANCE[0] in judged({**sealed, "tests": sorted(GOVERNANCE)[1:]}, "pull_request")[0]
+
+
+@pytest.mark.parametrize("ruler", [
+    p("governance", "verify-shards.toml"), p("governance", "test_picker", "tiers.py"), p(".github", "workflows", "verify.yml"),
+])
+def test_change_cannot_widen_its_own_whitelist(repo: GitSandbox, ruler: str) -> None:
+    """同一支改動把白名單加寬到收得下引擎檔與裁判自己：前置與收尾讀到同一份寬表，也一樣要跑全套。"""
+    base_tree(repo, {SOURCE: "SPEED = 1", ruler: "1", READER: f"import aosr.velocity\nRULER = {ruler!r}"})
+    wide = replace(cloud_registry(), tiers=replace(rules(), gui=("*",)))
+    assert decided(repo, merged(repo, {SOURCE: "SPEED = 2", ruler: "2"}), registry=wide)["tier"] == "full"
+
+
+def test_range_that_does_not_match_the_tested_merge_runs_everything(repo: GitSandbox) -> None:
+    base_tree(repo, {})
+    env = merged(repo, {PAPER: "新字"})
+    base, tip = env["AOSR_RANGE_BASE"], env["AOSR_RANGE_HEAD"]
+    assert decided(repo, env)["tier"] == "docs"
+    broken: list[dict[str, str]] = [{}, {"AOSR_RANGE_HEAD": tip}, {"AOSR_RANGE_BASE": base},
+                                    {**env, "AOSR_RANGE_HEAD": base}, {**env, "AOSR_RANGE_BASE": "f" * 40}]
+    for wrong in broken:
+        assert decided(repo, wrong)["tier"] == "full", wrong
+    commit(repo, {PAPER: "合併提交之後又多一顆"})
+    assert "合併提交" in str(decided(repo, env)["reason"])
+
+
+def test_change_hidden_in_the_merge_commit_still_counts(repo: GitSandbox) -> None:
+    """分支自己的差異只有文件，合併提交裡卻夾了引擎程式：被考的樹才算數。"""
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    env = merged(repo, {PAPER: "新字"})
+    parents = repo.git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()[1:]
+    (repo.root / SOURCE).write_text("SPEED = 2", encoding="utf-8")
+    repo.git("add", "--", SOURCE)
+    tree = repo.git("write-tree").stdout.strip()
+    evil = repo.git("commit-tree", tree, "-p", parents[0], "-p", parents[1], "-m", "merge").stdout.strip()
+    repo.git("reset", "-q", "--hard", evil)
+    plan = decided(repo, env)
+    assert plan["tier"] == "full" and SOURCE in str(plan["reason"]), plan
+
+
+def test_files_merged_by_others_do_not_raise_the_tier(repo: GitSandbox) -> None:
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    assert decided(repo, merged(repo, {PAPER: "新字"}, main={SOURCE: "SPEED = 2"}))["tier"] == "docs"
+
+
+def test_document_that_is_a_link_runs_everything(repo: GitSandbox) -> None:
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    link = p("docs", "decisions", "link.md")
+    (repo.root / link).symlink_to(repo.root / SOURCE)
+    repo.git("add", "--", link)
+    with GitTree(repo.root) as git, pytest.raises(tiers.Escalate, match="不是一般檔案"):
+        repo.git("commit", "-qm", "link")
+        tiers.narrow(git, "HEAD", [entry(link, "A", "")], cloud_registry())
+
+
+def test_too_few_tests_for_every_shard_runs_everything(repo: GitSandbox) -> None:
+    commit(repo, {PAPER: "舊字", READER: "assert True"})
+    assert "不夠 12 片" in str(decided(repo, merged(repo, {PAPER: "新字"}))["reason"])
+
+
+def test_paper_named_in_a_docstring_or_comment_runs_that_test(repo: GitSandbox) -> None:
+    """考卷用說明文字或註解寫出完整路徑，就是它守的契約；只寫檔名、別的文件、更長的路徑都不算。"""
+    comment, bare, longer = (engine_test(name) for name in ("comment", "bare", "longer"))
+    base_tree(repo, {READER: f'"""契約見{PAPER}第 3 節。"""', comment: f"# 出處 ./{PAPER}:12\nX = 1\n",
+                     bare: f'"""{Path(PAPER).name}"""', longer: f'"""old/{PAPER}、{PAPER}x"""'})
+    assert decided(repo, merged(repo, {PAPER: "新字"}))["tests"] == sorted([*GOVERNANCE, READER, comment])
+
+
+def test_script_names_used_in_the_browser_pick_their_tests(repo: GitSandbox) -> None:
+    """考卷沒寫腳本檔名、只在瀏覽器裡叫它的函式或改它的變數，也要挑到；改名時還在叫舊名的一樣。"""
+    before = """let broken = false, seen = 0;
+const {left, right: far} = sides();
+async function sendNow() { const inner = 1; }
+(() => {
+function hidden() {}
+window.shown = hidden;
+})();
+"""
+    calls = {"called": "page.evaluate('sendNow()')", "written": "page.evaluate('() => { broken = true; }')",
+             "listed": "NAMES = ['sendNow']", "window": "JS = '() => window.shown()'", "far": "page.evaluate(f'{x} + far')",
+             "gone": "page.evaluate('oldName()')"}
+    noise = {"property": "page.evaluate('() => row.seen')", "key": "page.evaluate('() => ({seen: 1})')",
+             "own": "page.evaluate('seen => seen + 1')", "quoted": "page.evaluate('() => pick(\"seen\")')",
+             "inside": "page.evaluate('inner + hidden()')", "prose": "TEXT = 'broken'"}
+    named = engine_test("named")
+    base_tree(repo, {SCRIPT: before + "function oldName() {}\n", named: f"FILE = {Path(SCRIPT).name!r}",
+                     **{engine_test(name): text for name, text in {**calls, **noise}.items()}})
+    plan = decided(repo, merged(repo, {SCRIPT: before + "function newName() {}\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, named, *map(engine_test, calls)]), plan
+
+
+def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) -> None:
+    """同一段裡，回呼參數或內層宣告只蓋住自己那一塊；外面直接叫全域的那一支照樣要挑到，只在裡面用的不算。"""
+    calls = {"arrow": "() => { ['x'].map(sendNow => sendNow); return sendNow('floor'); }",
+             "wrapped": "() => { ['x'].map((sendNow) => { sendNow(); }); sendNow('floor'); }",
+             "function": "() => { ['x'].map(function (sendNow) { return sendNow; }); return sendNow('floor'); }",
+             "named": "() => { ['x'].map(function sendNow() {}); return sendNow('floor'); }",
+             "block": "() => { if (1) { const sendNow = 1; } return sendNow('floor'); }",
+             "loop": "() => { for (const sendNow of [1]) { sendNow; } return sendNow('floor'); }",
+             "pattern": "() => { ['x'].map(sendNow => { sendNow.split(/[{]/); }); return sendNow('floor'); }",
+             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')"}
+    noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
+             "top": "() => { const sendNow = () => 1; ['x'].map(() => sendNow()); return sendNow(); }",
+             "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
+             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }"}
+    base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
+                     **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
+    plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named_file"), *map(engine_test, calls)]), plan
+
+
+# 只讀檔、不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅；會寫檔的只能進登記簿，寫在這裡也紅。
+SHOWS_ONLY = {
+    "__main__": "開網頁時對程式碼資料夾上鎖，不碰資料檔",
+    "advanced_params": "讀隨程式走的參數清單", "model_catalogue": "讀隨程式走的模型目錄", "input_setup": "讀隨程式走的模式範圍表",
+    "home_view": "首頁把存好的方案排成一句話", "placement_history": "列出搜尋紀錄",
+    "proc_locks": "讀系統的鎖清單", "result_choices": "列出可切換的方案",
+    "result_views": "圖資料原樣交給網頁", "room_model_high": "結果原樣交給網頁",
+    "search_job_routes": "網址分派；存交給 search_openings", "systemd_launcher": "只開鎖檔",
+}
+READS = {"read_text", "read_bytes", "open", "fdopen", "save_choices"}
+WRITES = {"write", "writelines", "dump", "mkstemp", "mkdtemp", "NamedTemporaryFile", "unlink", "rename", "renames", "rmtree", "touch",
+          "truncate", "copyfile", "copy2", "symlink_to", "hardlink_to", "save_diagnosis"}
+# 免登記的檔裡唯一准開寫入模式的一行：整台同一個使用者搶的開跑鎖，裡面不寫東西。
+LOCKS = {"systemd_launcher": {"(self.lock_dir / START_LOCK).open('a')"}}
+
+
+def _opens_to_write(call: ast.Call) -> bool:
+    """開檔是不是寫入模式；模式不是寫死的就當會寫。"""
+    owner = ast.unparse(call.func.value) if isinstance(call.func, ast.Attribute) else ""
+    if owner == "SearchStore":
+        return False
+    given = call.args[1 if owner in {"", "os", "io"} else 0:]
+    if owner == "os" and isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+        flags = set(re.findall(r"O_\w+", ast.unparse(given[0]))) if given else set()
+        return not flags or not flags <= {"O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"}
+    modes = [*given[:1], *(item.value for item in call.keywords if item.arg in {"mode", None})]
+    return any(not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or set(mode.value) & set("wax+") for mode in modes)
+
+
+def _word(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
+
+
+def _writes(tree: ast.Module) -> set[str]:
+    """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算。"""
+    found = {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
+             and not ast.unparse(node).startswith("sys.std")}
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and (_word(call.func) in {"open", "fdopen"} and _opens_to_write(call)
+                or isinstance(call.func, ast.Attribute) and call.func.attr == "replace"
+                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os")):
+            found.add(ast.unparse(call))
+    return found
+
+
+def _reads(tree: ast.Module) -> bool:
+    return any(isinstance(node, ast.Call) and _word(node.func) in READS
+               and not ast.unparse(node.func).startswith("SearchStore.") for node in ast.walk(tree))
+
+
+def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
+    """會從檔案讀回來的模型，與它一層層裝著的模型，各定義在哪支檔。"""
+    home = {node.name: (name, node) for name, tree in trees.items() for node in tree.body if isinstance(node, ast.ClassDef)}
+    pending = {node.value.id for tree in trees.values() for node in ast.walk(tree)
+               if isinstance(node, ast.Attribute) and node.attr == "model_validate_json" and isinstance(node.value, ast.Name)}
+    seen: set[str] = set()
+    while pending := (pending & home.keys()) - seen:
+        seen |= pending
+        pending = {word for name in pending for part in home[name][1].body if isinstance(part, ast.AnnAssign)
+                   for word in re.findall(r"\w+", ast.unparse(part.annotation))}
+    return {home[name][0] for name in seen}
+
+
+def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
+    """畫面資料夾裡寫檔、定義存檔欄位的每一支都要登記成存讀格式；只讀檔的可以改寫明它只排畫面。"""
+    folder = ROOT / "src" / "aosr" / "gui"
+    trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
+    found = {pattern: list(ROOT.glob(pattern)) for pattern in rules().formats}
+    assert all(found.values()), "登記簿寫了不在的檔"
+    listed = {path.stem for paths in found.values() for path in paths if path.suffix == ".py"}
+    writes = {name: _writes(tree) - LOCKS.get(name, set()) for name, tree in trees.items()}
+    touching = {name for name, tree in trees.items() if writes[name] or _reads(tree)}
+    assert not listed & SHOWS_ONLY.keys()
+    writers = {name: sorted(found) for name, found in writes.items() if found and name not in listed}
+    assert not writers, f"會寫檔就要登記，不能只寫理由：{writers}"
+    assert touching - listed == SHOWS_ONLY.keys() & touching, sorted(touching - listed - SHOWS_ONLY.keys())
+    assert not SHOWS_ONLY.keys() - touching, "這幾支已經不碰檔案，拿掉"
+    assert _stored_models(trees) <= listed, sorted(_stored_models(trees) - listed)
+
+
+@pytest.mark.parametrize(("name", "line"), [
+    ("home_view", 'path.write_text("{}", encoding="utf-8")'), ("home_view", "json.dump({}, handle)"),
+    ("home_view", "save = path.write_bytes"), ("result_choices", 'open(path, "w")'), ("result_choices", "path.open(mode=mode)"),
+    ("result_choices", "temporary.replace(path)"), ("placement_history", "os.open(path, os.O_CREAT)"),
+    ("room_model_high", "path.unlink()"), ("result_views", "write_text_atomic(path, text)"),
+    ("systemd_launcher", 'path.write_text("{}")'), ("systemd_launcher", 'path.open("a")'), ("__main__", "path.unlink()"),
+])
+def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
+    """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
+        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+    with pytest.raises(AssertionError, match=name):
+        test_every_gui_file_that_owns_a_saved_format_runs_everything()
+
+
+@pytest.mark.parametrize("name", [
+    "zone_design", "material_preferences", "scheme_store", "scheme_archive", "archive_delete", "scheme_view", "material_editor",
+    "gradient_records", "gradient_plan", "opening_contract", "search_openings", "stage_one_handoff", "surrogate_builds", "jobs",
+    "result_list", "search_view", "app", "room_search", "placement_rows",
+])
+def test_real_saved_format_files_run_everything(name: str) -> None:
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):
+        tiers.narrow(git, "HEAD", [entry(p("src", "aosr", "gui", f"{name}.py"))], cloud_registry())
+
+
+def test_gui_settings_files_run_everything() -> None:
+    """畫面資料夾裡的設定檔（含計算裝置預設）改到就是全套。"""
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):
+        tiers.narrow(git, "HEAD", [entry("src/aosr/gui/advanced_params.toml")], cloud_registry())
+
+
+@pytest.mark.parametrize("path", [
+    "src/aosr/gui/result_view.py", "src/aosr/gui/home_view.py", "src/aosr/gui/zone_limits.py", "src/aosr/gui/problem_text.py",
+    "src/aosr/gui/static/zone_modes.js",
+])
+def test_real_display_files_stay_narrow(path: str) -> None:
+    with GitTree(ROOT) as git:
+        assert tiers.narrow(git, "HEAD", [entry(path)], cloud_registry())["tier"] == "gui"
+
+
+def test_real_tree_picks_known_readers_without_dragging_everything_in() -> None:
+    """真的考卷樹：歷史紅燈與派工單點名的配對都要挑到；一個畫面檔不准拉進半套以上。"""
+    pairs = {
+        "docs/decisions/five-seats.md": "model_catalogue",
+        "docs/decisions/gui-first-local-2d.md": "gui_repairs",
+        "src/aosr/gui/static/zone_frame.js": "gui_zone_page_entry_browser",
+        "src/aosr/gui/static/app.js": "gui_input_setup_browser",
+        "src/aosr/gui/static/home.css": "gui_measured_input_browser",
+        "src/aosr/gui/zone_limits.py": "gui_zone_limits_browser",
+        "src/aosr/gui/static/search_openings.js": "gui_search_openings",
+    }
+    with GitTree(ROOT) as git:
+        picker = tiers.Picker(git, "HEAD", rules())
+        for path, name in pairs.items():
+            found = picker.for_paper(path) if path.startswith("docs/") else picker.for_gui_file(path)
+            assert engine_test(name) in found, f"{path} 沒挑到 {name}：{sorted(found)}"
+            assert len(found) < len(picker.tests) / 2, f"{path} 拉進 {len(found)} 支"
+        script = picker.for_gui_file("src/aosr/gui/static/zone_modes.js")
+        callers = ("gui_zone_search_switch_browser", "gui_zone_limits_browser", "gui_zone_choices_browser",
+                   "gui_vpr_reference_browser", "gui_input_copy_browser")
+        assert {engine_test(name) for name in callers} <= script, "直接呼叫 zone_modes.js 裡函式的考卷沒挑到"
+        assert engine_test("config_frequency_axis") in picker.paper_scanners()
+        scanners = picker.code_scanners()
+    assert {"tests/test_browser_release_before_unroute.py", engine_test("gui_room_facts"),
+            engine_test("heavy_probes_take_turns")} <= scanners
+
+
+def test_real_papers_pick_the_tests_that_cite_them() -> None:
+    """只在考卷說明文字裡寫出完整路徑的三份契約（R1 審查點名），改到要挑到那支考卷。"""
+    with GitTree(ROOT) as git:
+        picker = tiers.Picker(git, "HEAD", rules())
+        contracts = {"precision-contracts-geometry-energy-amplitude-fem": "amplitude",
+                     "stage-nine-reflection-order-is-a-setting": "geometric_order_split",
+                     "low-frequency-decay-reference-curve": "low_frequency_decay_reference"}
+        for paper, name in contracts.items():
+            assert engine_test(name) in picker.for_paper(f"docs/decisions/{paper}.md"), f"{paper} 沒挑到 {name}"

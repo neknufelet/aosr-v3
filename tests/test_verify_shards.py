@@ -229,6 +229,39 @@ def test_head_start_must_be_a_table(tmp_path: Path) -> None:
         load_registry(write_registry(tmp_path, "head_start = 3\n" + REGISTRY))
 
 
+TIERS_BLOCK = (
+    '[tiers]\ndocs = ["docs/*.md"]\ngui = ["src/aosr/gui/*"]\nformats = ["src/aosr/gui/s*.py"]\nshared = ["tests/conftest.py"]\n'
+    'always = "tests"\nshared_users = 20\n'
+)
+
+
+def test_tiers_are_optional_and_read_verbatim(tmp_path: Path) -> None:
+    """沒寫 [tiers] 就沒有窄檔位（一律全套）；寫了就照抄。"""
+    assert load_registry(write_registry(tmp_path)).tiers is None
+    tiers = load_registry(write_registry(tmp_path, REGISTRY + TIERS_BLOCK)).tiers
+    assert tiers is not None
+    assert (tiers.docs, tiers.gui, tiers.shared) == (("docs/*.md",), ("src/aosr/gui/*",), ("tests/conftest.py",))
+    assert tiers.formats == ("src/aosr/gui/s*.py",)
+    assert (tiers.always, tiers.shared_users) == ("tests", 20)
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ('docs = ["docs/*.md"]', "docs = []"),
+    ('gui = ["src/aosr/gui/*"]', 'gui = "src/aosr/gui/*"'),
+    ('shared = ["tests/conftest.py"]\n', ""),
+    ('formats = ["src/aosr/gui/s*.py"]\n', ""),
+    ('always = "tests"', 'always = "/tests"'),
+    ("shared_users = 20", "shared_users = 0"),
+    ("shared_users = 20", "shared_users = true"),
+    ("shared_users = 20", "shared_users = 20\nskip = 1"),
+], ids=["empty", "not-a-list", "missing", "missing-formats", "absolute", "zero", "bool", "unknown-key"])
+def test_bad_tiers_are_tool_broken(tmp_path: Path, old: str, new: str) -> None:
+    """少一格、空的、形狀不對或多一格，都不准悄悄放窄。"""
+    assert TIERS_BLOCK.count(old) == 1
+    with pytest.raises(ToolBroken, match="tiers"):
+        load_registry(write_registry(tmp_path, REGISTRY + TIERS_BLOCK.replace(old, new)))
+
+
 SPREAD_BLOCK = (
     '\n[[spread]]\n'
     'name = "heavy-probes"\n'

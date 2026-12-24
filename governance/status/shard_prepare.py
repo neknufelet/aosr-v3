@@ -14,7 +14,7 @@ import pytest
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
 from governance.verify_shards import Prepared, Registry, load_registry, render_inputs as render_inputs
-from governance.shard_timing import assignment_hash, from_snapshot, validate_snapshot
+from governance.shard_timing import assignment_hash, chosen, from_snapshot, validate_snapshot
 
 
 # 環境帶進來的選項（可夾 -k、-o testpaths=…）與外掛（可在收集後悄悄刪題、不發 deselect）都會縮小全套。
@@ -66,13 +66,15 @@ def collect_nodeids(*, runner: Callable[..., int] = pytest.main, root: Path | No
 def prepare(nodeids: Iterable[str], registry: Registry, shard: str, out: Path, *, timing: object = None) -> Prepared:
     """自行建目錄；非空目錄與不可寫輸出回 2，絕不覆蓋舊證據。"""
     nodes = tuple(nodeids)
-    assignments = None
+    assignments = selected = None
     plan = None
     if timing is not None:
         snapshot = validate_snapshot(timing)
-        assignments = from_snapshot(tuple(sorted({node.partition('::')[0] for node in nodes})), registry, snapshot)
+        files = tuple(sorted({node.partition('::')[0] for node in nodes}))
+        assignments = from_snapshot(files, registry, snapshot)
+        selected, registry = chosen(files, registry, snapshot)
         plan = {'timing_source': snapshot['timing_source'], 'timing': snapshot, 'assignment_sha256': assignment_hash(assignments)}
-    result = render_inputs(nodes, registry, shard, assignments=assignments)
+    result = render_inputs(nodes, registry, shard, assignments=assignments, selected=selected)
     try:
         out.mkdir(parents=True, exist_ok=True)
         if any(out.iterdir()):

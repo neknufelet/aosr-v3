@@ -532,3 +532,22 @@ def test_every_shard_upload_excludes_mirror_receipts_and_keeps_receipt_paths() -
             assert _upload_includes(source, roots, excluded), f'{shard} 誤排除證據 {source}'
             assert source.relative_to(expected_root) == evidence_dir.relative_to(expected_root) / source.name
             assert source.relative_to(expected_root) == Path('shard') / source.name
+
+
+def test_plan_job_and_finalizer_both_see_the_real_range() -> None:
+    """#269：算檔位的前置工作與重算的收尾都要拿得到同一段差異與整條歷史；少一個，窄檔位就全變全套或全紅。"""
+    jobs = yaml.safe_load((ROOT / '.github/workflows/verify.yml').read_text())['jobs']
+    for name in ('timing-history', 'verify'):
+        env = jobs[name]['env']
+        assert env['AOSR_RANGE_BASE'] == '${{ github.event.pull_request.base.sha }}', name
+        assert env['AOSR_RANGE_HEAD'] == '${{ github.event.pull_request.head.sha }}', name
+        checkout, = [step for step in jobs[name]['steps'] if str(step.get('uses', '')).startswith('actions/checkout@')]
+        assert checkout['with']['fetch-depth'] == 0, name
+
+
+def test_every_shard_starts_in_every_tier() -> None:
+    """窄檔位不靠跳過分片省時間：分片沒有工作層條件，登記簿的每一片都照樣起跑、照樣要有包。"""
+    jobs = yaml.safe_load((ROOT / '.github/workflows/verify.yml').read_text())['jobs']
+    registry = load_registry(ROOT / 'governance/verify-shards.toml')
+    assert registry.tiers is not None
+    assert [name for name in registry.shards if 'if' in jobs[name]] == []

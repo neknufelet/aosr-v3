@@ -150,3 +150,51 @@ paths = ["governance/test_picker/*"]
 tests = ["tests/test_related_tests.py"]
 source = "人工"
 reason = "相關考卷工具透過命令列啟動，由臨時 Git 倉庫考卷驗證。"
+
+[[map]]
+paths = ["src/aosr/gui/static/modal.js"]
+tests = ["tests/engine/test_gui_modal*"]
+source = "人工"
+reason = "結果頁的低頻共振區塊。"
+
+[[map]]
+paths = ["src/aosr/gui/static/placement_history.*", "src/aosr/gui/static/placement_progress.js", "src/aosr/gui/static/placement_view.js"]
+tests = ["tests/engine/test_gui_placement*"]
+source = "人工"
+reason = "02 擺位的進度、結果圖與過往紀錄頁。"
+
+[[map]]
+paths = ["src/aosr/gui/static/search_openings.js"]
+tests = ["tests/engine/test_gui_search_opening*", "tests/engine/test_gui_search_start*"]
+source = "人工"
+reason = "開始搜尋頁的門窗設定。"
+
+[[map]]
+paths = ["src/aosr/gui/static/surrogate_reason.js"]
+tests = ["tests/engine/test_gui_surrogate_reason_browser.py"]
+source = "人工"
+reason = "建模原因白話，梯度頁與首頁共用。"
+
+[[map]]
+paths = ["src/aosr/gui/static/zone_corners.js", "src/aosr/gui/static/zone_opening_panel.js", "src/aosr/gui/static/zone_openings.js"]
+tests = ["tests/engine/test_gui_zone_opening*", "tests/engine/test_gui_*corner*browser.py", "tests/engine/test_gui_opening*browser.py"]
+source = "人工"
+reason = "03 頁的門窗鎖、切角與門窗右欄。"
+
+[[map]]
+paths = ["AGENTS.md"]
+tests = ["tests/test_entry_files_agents_is_original.py"]
+source = "人工"
+reason = "入口檔正本與指路牌的考卷。"
+
+[[map]]
+paths = ["docs/decisions/*.md", "docs/decisions/*.markdown"]
+tests = ["tests/test_decisions_index.py", "tests/test_doc_checks_1768.py", "tests/engine/test_config_frequency_axis.py"]
+source = "人工"
+reason = "決策紙總目錄、篇幅與設定說明錨定的現行決策紙。"
+
+[[map]]
+paths = ["docs/archive/*.md"]
+tests = ["tests/test_decision_archive_history.py"]
+source = "人工"
+reason = "封存決策紙與季度歷史檔。"
