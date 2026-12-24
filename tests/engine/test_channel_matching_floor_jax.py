@@ -1,19 +1,35 @@
 """六乙 6-25：聲道匹配硬底線經六類組裝仍要淘汰。"""
 from __future__ import annotations
 
+import json
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from aosr.config.construction_presets import load_construction_presets
+from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.paths import config_path
+from aosr.gradient import material_gradient as search
+from aosr.gradient import material_gradient_ledger as ledger
+from aosr.gradient import material_gradient_loop as loop
+from aosr.gradient import report, run
+from aosr.gradient import template_ledger as templates
+from aosr.gradient import template_rounds as rounds
 from aosr.gradient.material_gradient import ChainObjective, DescentResult
 from aosr.gradient.six_category_chain import SixCategoryChainAux
 from aosr.physics.crossover_jax import CheckedBands
 from aosr.scoring import six_category_jax as six
 from aosr.scoring.timbre_cost_jax import cost_arrays
+from tests.engine import _material_gradient_loop_probe as loop_probe
+from tests.engine import _material_gradient_templates_probe as templates_probe
 from tests.engine import _six_category_jax_cases as cases
+from tests.engine.test_material_gradient_templates import KEPT, START
 
 
 def test_r6b_25_matching_floor_flags_six_category_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,7 +62,6 @@ def test_r6b_25_scene_within_matching_floor_has_no_flag() -> None:
 
 def test_r6b_matching_switch_changes_objective_fingerprint(tmp_path: Path) -> None:
     import hashlib
-    import json
     from aosr.gradient.material_gradient_ledger import (
         DEVICE_DEPENDENT_FIELDS, FINGERPRINT_SKIPPED_FIELDS, objective_fingerprint,
     )
@@ -135,3 +150,225 @@ def test_r6b_25_breached_start_still_descends() -> None:
         result = _descend_floor(6.0, 1.0)
     assert len(result.steps) > 1
     assert abs(float(result.theta[0]) - 3.0) < abs(6.0 - 3.0)
+
+
+# ---- #1795：取規格、換厚度、換樣板三處都不准從沒超線換進超線 ----
+
+_FLAG, _BASE_FLAG = "matching_floor_breached", "baseline_floor_breached"
+_FACES = tuple((face, "glass_wool_24k_50mm" if face == "d" else "glass_wool_48k_50mm_gap50") for face in "abcd")
+_Breach = Callable[[jax.Array], jax.Array]
+
+
+def _flagged(objective: ChainObjective, breach: _Breach) -> ChainObjective:
+    """合成目標的分數一格不動，只照 θ 決定超線旗標。"""
+    def wrapped(theta: jax.Array) -> tuple[jax.Array, SixCategoryChainAux]:
+        value, aux = cast(Callable[[jax.Array], tuple[jax.Array, SixCategoryChainAux]], objective)(theta)
+        return value, aux._replace(categories=aux.categories._replace(matching_floor_breached=breach(theta)))
+    return wrapped
+
+
+def _always(theta: jax.Array) -> jax.Array:
+    return jnp.asarray(True)
+
+
+def _never(theta: jax.Array) -> jax.Array:
+    return jnp.asarray(False)
+
+
+def _d_thick(theta: jax.Array) -> jax.Array:
+    """分數最好的那個候選（d 加厚，改善 1.0）會超線；次好的 c 加厚（改善 0.75）不會。"""
+    return theta[6] > 0.075
+
+
+def _wide_cavity_or_d_thick(theta: jax.Array) -> jax.Array:
+    """起點空腔 5 公分本來就超線、重調之後走出來；d 加厚那一個重調完仍超線。"""
+    return (theta[1] > 0.045) | (theta[6] > 0.075)
+
+
+def _thickness_run(path: Path, breach: _Breach, **limits: float) -> tuple[ledger.MaterialGradientHeader, tuple[ledger.MaterialGradientRow, ...]]:
+    """四面合成房跑換厚度整場，回帳本；接續（截在第一輪的半途）要重算出同一本。"""
+    settings = loop_probe._settings(load_material_gradient_settings(config_path("material_gradient.toml")), limits)
+    designs = search.designs_from_presets(_FACES, settings, load_construction_presets(config_path("construction_presets.toml")))
+    header = loop_probe.synthetic_header(designs, settings)
+    objective = _flagged(loop_probe.synthetic_objective(designs, [0]), breach)
+    start = loop_probe._start_ledger(path, header, designs, objective, search.baseline_theta(designs))
+    loop.run_rounds(objective, start, designs, settings, path, header)
+    rows = ledger.read_ledger(path)[1]
+    keep = next(index for index, row in enumerate(rows) if row.phase == "candidate_retune") + 1
+    cut = loop_probe._cut_copy(path, path.with_suffix(".cut.jsonl"), keep)
+    loop.resume_rounds(objective, designs, settings, cut, header)
+    assert _without_seconds(cut) == _without_seconds(path)
+    return header, rows
+
+
+def _without_seconds(path: Path) -> list[dict[str, object]]:
+    return [{key: value for key, value in json.loads(line).items() if key != "seconds"}
+            for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _first_decision(rows: Sequence[ledger.MaterialGradientRow]) -> ledger.RoundDecision:
+    return next(row.decision for row in rows if row.decision is not None)
+
+
+def test_1795_thickness_round_takes_the_next_best_clean_candidate(tmp_path: Path) -> None:
+    # 改前每一輪都收分數最好的 d 加厚＝終點超線（紅）；改後用次好、沒超線的，一路到停都不超線，帳本看得出為什麼。
+    with jax.enable_x64():
+        _, rows = _thickness_run(tmp_path / "ledger.jsonl", _d_thick)
+    first = _first_decision(rows)
+    assert first.accepted == "c:thicker"
+    assert {item.candidate: getattr(item, _FLAG) for item in first.outcomes} == {
+        "d:thicker": True, "c:thicker": False, "b:thicker": False}
+    assert getattr(first, _BASE_FLAG) is False
+    assert rows[-1].theta()[6] == 0.05 and getattr(rows[-1], _FLAG) is False
+    text = "\n".join(report._round_lines(rows))
+    refused = [line for line in text.splitlines() if "候選 d:thicker" in line]
+    assert refused and all("左右聲道差超過硬底線，不接受" in line for line in refused)
+    assert "左右聲道差" not in next(line for line in text.splitlines() if "候選 c:thicker" in line)
+
+
+@pytest.mark.parametrize("breach,threshold,accepted", [
+    (_d_thick, 0.8, None), (_always, 0.05, "d:thicker"), (_never, 0.05, "d:thicker"),
+    (_wide_cavity_or_d_thick, 0.05, "c:thicker")],
+    ids=["next_best_below_threshold", "already_breached", "never_breached", "retuned_out_of_breach"])
+def test_1795_thickness_round_reads_the_retuned_position(
+        breach: _Breach, threshold: float, accepted: str | None, tmp_path: Path) -> None:
+    with jax.enable_x64():
+        _, rows = _thickness_run(tmp_path / "ledger.jsonl", breach, max_rounds=1, improvement_threshold=threshold)
+    decision = _first_decision(rows)
+    assert decision.accepted == accepted
+    assert [item.improvement for item in decision.outcomes] == pytest.approx([1.0, 0.75, 0.5])
+    assert decision.threshold == threshold  # 門檻沒有為了挑次好的而放寬
+
+
+def test_1795_old_ledger_reads_back_and_says_the_flag_is_missing(tmp_path: Path) -> None:
+    # 舊帳本沒有旗標：照舊規則讀得回，報告明講沒記、不冒充沒超線；有記又缺、或記的跟列對不上就拒收。
+    path = tmp_path / "ledger.jsonl"
+    with jax.enable_x64():
+        header, rows = _thickness_run(path, _d_thick, max_rounds=1)
+        old = tmp_path / "old.jsonl"
+        _thickness_run(old, _never, max_rounds=1)
+    documents = [json.loads(line) for line in old.read_text(encoding="utf-8").splitlines()]
+    _strip_flags(documents)
+    _dump(old, documents)
+    old_rows = ledger.read_ledger(old)[1]
+    assert all(getattr(row, _FLAG) is None for row in old_rows) and _first_decision(old_rows).accepted == "d:thicker"
+    assert "沒有記左右聲道差" in "\n".join(report.matching_floor_lines(old_rows[-1]))
+    for damage in ("flag", "drop"):
+        broken = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        if damage == "flag":
+            broken[-1]["decision"]["outcomes"][0][_FLAG] = False
+        else:
+            broken[-2].pop(_FLAG)
+        _dump(tmp_path / f"{damage}.jsonl", broken)
+        with pytest.raises(ValueError):
+            ledger.read_ledger(tmp_path / f"{damage}.jsonl")
+    assert header.ledger_version == ledger.LEDGER_VERSION
+
+
+def _strip_flags(documents: list[dict[str, Any]]) -> None:
+    for row in documents[1:]:
+        row.pop(_FLAG, None)
+        decision = row.get("decision") or {}
+        decision.pop(_BASE_FLAG, None)
+        for outcome in decision.get("outcomes", ()):
+            outcome.pop(_FLAG, None)
+
+
+def _dump(path: Path, documents: Sequence[object]) -> None:
+    path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in documents), encoding="utf-8")
+
+
+def test_1795_snapping_into_a_breach_is_recorded_and_said(tmp_path: Path) -> None:
+    # 連續下降停在線內（厚度不到 9.95 公分），取到合法厚度 10 公分就超線：帳本與報告都要看得出來。
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    designs = search.designs_from_presets(_FACES, settings, load_construction_presets(config_path("construction_presets.toml")))
+    header = loop_probe.synthetic_header(designs, settings)
+    path = tmp_path / "ledger.jsonl"
+    ledger.write_ledger(path, header, ())
+    with jax.enable_x64():
+        objective = _flagged(loop_probe.synthetic_objective(designs, [0]), lambda theta: theta[6] > 0.0995)
+        problem = cast(run.GradientProblem, SimpleNamespace(designs=designs, settings=settings, objective=objective, header=header))
+        run._pre_loop(problem, path, None)
+    rows = ledger.read_ledger(path)[1]
+    descent = [row for row in rows if row.phase == "descent"]
+    snapped = next(row for row in rows if row.phase == "snap")
+    assert 0.075 < descent[-1].theta()[6] <= 0.0995 and snapped.theta()[6] == 0.1
+    assert getattr(descent[-1], _FLAG) is False and getattr(snapped, _FLAG) is True
+    said = "\n".join(report._pre_loop_lines(rows))
+    assert "取規格之後左右聲道差超過硬底線" in said
+
+
+_SWAPS = {"floor": ("none",), "ceiling": ("glass_wool_48k", "none"), "x0": ("glass_wool_48k", "glass_wool_24k"),
+          **{face: ("glass_wool_48k",) for face in ("xL", "y0", "yL")}}
+
+
+def _template_case(breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], threshold: float) -> templates_probe._Case:
+    """六面合成房只准 x0 換 24K（改善 1.0）與天花板不貼（改善 0.6）；旗標照配置與 θ 給。"""
+    case = templates_probe._Case(
+        load_material_gradient_settings(config_path("material_gradient.toml")),
+        load_construction_presets(config_path("construction_presets.toml")),
+        {"kept": KEPT, "offsets": {"x0->glass_wool_24k": -1.0, "ceiling->none": -0.6}, "surfaces": START},
+        {"candidates": {"improvement_threshold": threshold}})
+    plain, made = case.context.objective_for, dict[rounds.Surfaces, ChainObjective]()
+
+    def factory(designs: tuple[search.SurfaceDesign, ...]) -> ChainObjective:
+        surfaces = rounds.surfaces_of(designs)
+        if surfaces not in made:
+            made[surfaces] = _flagged(plain(designs), lambda theta: breached(surfaces, theta))
+        return made[surfaces]
+
+    case.header = templates.TemplateHeader.model_validate({**case.header.model_dump(), "allowed_targets": _SWAPS})
+    case.context = case.context._replace(objective_for=factory, allowed=case.header.allowed_targets)
+    case.start = templates_probe.start_point(case.context, case.surfaces)
+    return case
+
+
+def _x0_swapped(surfaces: rounds.Surfaces, theta: jax.Array) -> jax.Array:
+    return jnp.asarray(dict(surfaces)["x0"] == "glass_wool_24k_50mm")
+
+
+def _x0_swapped_or_wide_cavity(surfaces: rounds.Surfaces, theta: jax.Array) -> jax.Array:
+    """起點（天花板那一面的空腔 5 公分）本來就超線，重調後走出來；x0 換 24K 的重調完仍超線。"""
+    return _x0_swapped(surfaces, theta) | ((dict(surfaces)["ceiling"] is not None) & (theta[1] > 0.045))
+
+
+def test_1795_template_round_takes_the_next_best_clean_candidate(tmp_path: Path) -> None:
+    # 改前收分數最好的 x0 換 24K＝超線（紅）；改後先收天花板不貼，下一輪 x0 仍不收、停下，接續重算同一個決定。
+    with jax.enable_x64():
+        case = _template_case(_x0_swapped, 0.05)
+        path = tmp_path / "templates.jsonl"
+        case.run(path)
+        rows = templates.read_template_ledger(path)[1]
+        keep = next(index for index, row in enumerate(rows) if row.phase == "candidate_retune") + 1
+        cut = templates_probe._cut_copy(path, tmp_path / "cut.jsonl", keep)
+        case.resume(cut)
+    assert _without_seconds(cut) == _without_seconds(path)
+    decisions = [row.decision for row in rows if row.decision is not None]
+    assert [item.accepted for item in decisions] == ["ceiling->none", None]
+    assert {item.candidate: getattr(item, _FLAG) for item in decisions[0].outcomes} == {
+        "x0->glass_wool_24k": True, "ceiling->none": False}
+    assert dict(rows[-1].surfaces)["x0"] == "glass_wool_48k_50mm_gap50" and getattr(rows[-1], _FLAG) is False
+    lines = report._template_round_lines(rows)
+    assert all("左右聲道差超過硬底線，不接受" in line for line in lines if line.startswith("  x0->glass_wool_24k"))
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    documents[-1]["decision"]["outcomes"][0][_FLAG] = False
+    _dump(cut, documents)
+    with pytest.raises(ValueError):
+        templates.read_template_ledger(cut)
+
+
+@pytest.mark.parametrize("breached,threshold,accepted", [
+    (_x0_swapped, 0.8, None), (lambda surfaces, theta: jnp.asarray(True), 0.05, "x0->glass_wool_24k"),
+    (lambda surfaces, theta: jnp.asarray(False), 0.05, "x0->glass_wool_24k"),
+    (_x0_swapped_or_wide_cavity, 0.05, "ceiling->none")],
+    ids=["next_best_below_threshold", "already_breached", "never_breached", "retuned_out_of_breach"])
+def test_1795_template_round_reads_the_retuned_position(
+        breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], threshold: float, accepted: str | None) -> None:
+    with jax.enable_x64():
+        case = _template_case(breached, threshold)
+        designs = rounds.designs_for_surfaces(case.surfaces, case.context)
+        theta = np.asarray([float.fromhex(value) for value in case.start.theta_hex])
+        point = rounds.TemplatePoint(designs, theta, case.start.value, case.start.screening_total, case.start.components)
+        result = rounds.template_round(case.context.objective_for(designs), point, case.context, budget_left=10**6)
+    assert (result.accepted.quick.candidate_id if result.accepted is not None else None) == accepted
+    assert [item.quick.candidate_id for item in result.retuned][:2] == ["x0->glass_wool_24k", "ceiling->none"]

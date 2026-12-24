@@ -30,7 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.gradient.matching_floor import crosses_matching_floor
+from aosr.gradient.matching_floor import crosses_matching_floor, floor_state
 from aosr.config.material_gradient import (
     DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed,
 )
@@ -166,8 +166,7 @@ class SnapResult(NamedTuple):
 
 
 class DescentStep(NamedTuple):
-    """一步：第幾步（0 是起點）、θ、值（梯度目標的新合分）、舊合分（第一階段兩分項合分）、三分項（主位起伏、
-    座位穩健性的聲道平均、大峰代理）、投影梯度範數、步長、秒數。"""
+    """第幾步（0 是起點）、θ、新合分、舊合分、三分項、投影梯度範數、步長、秒數、左右聲道差超線沒有（沒有六類是 None）。"""
 
     step: int
     theta: tuple[float, ...]
@@ -177,6 +176,7 @@ class DescentStep(NamedTuple):
     gradient_norm: float
     step_size: float
     seconds: float
+    matching_floor_breached: bool | None = None
 
 
 class DescentResult(NamedTuple):
@@ -639,7 +639,7 @@ def _descent_step(index: int, theta: jax.Array, value: jax.Array, aux: Objective
     """一步的紀錄：值（新合分）照目標函式交回的那一個，舊合分與三分項從同一次求值的分項讀。"""
     reading = objective_reading(aux)
     return DescentStep(index, tuple(float(x) for x in np.asarray(theta)), float(value), reading.screening_total,
-                       reading.components, gradient_norm, step, seconds)
+                       reading.components, gradient_norm, step, seconds, floor_state(aux))
 
 
 def descent_start(theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],

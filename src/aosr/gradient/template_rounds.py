@@ -39,6 +39,7 @@ from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
 from aosr.gradient.material_gradient import (
     ChainObjective, Components, DescentResult, FloatVector, StopCheck, SurfaceDesign, check_stop, checked_theta, compiled_evaluator, design_names, designs_from_presets, is_feasible, retune_cavities,
 )
+from aosr.gradient.matching_floor import accepted_index, floor_state
 from aosr.gradient.material_gradient_loop import retune_evaluation_bound
 from aosr.gradient.ties import check_ties_hold, tie_followers
 from aosr.materials.search_library import PresetMaterial
@@ -87,13 +88,15 @@ class TemplateContext(NamedTuple):
 
 
 class TemplatePoint(NamedTuple):
-    """一個整房配置：每面設計、可行 θ、值（新合分）、舊合分與三分項（主位起伏、座位穩健性的聲道平均、大峰代理）。"""
+    """一個整房配置：每面設計、可行 θ、值（新合分）、舊合分、三分項（主位起伏、座位穩健性的聲道平均、大峰代理）與
+    左右聲道差超線沒有（沒記是 None；下同）。"""
 
     designs: tuple[SurfaceDesign, ...]
     theta: FloatVector
     value: float
     screening_total: float
     components: Components
+    matching_floor_breached: bool | None = None
 
 
 class QuickScore(NamedTuple):
@@ -109,6 +112,7 @@ class QuickScore(NamedTuple):
     screening_total: float
     components: Components
     seconds: float
+    matching_floor_breached: bool | None = None
 
     @property
     def candidate_id(self) -> str:
@@ -125,6 +129,7 @@ class RetunedTemplate(NamedTuple):
     retune: DescentResult
     value: float | None
     improvement: float | None
+    matching_floor_breached: bool | None = None
 
 
 class TemplateRoundResult(NamedTuple):
@@ -314,7 +319,7 @@ def quick_scores(point: TemplatePoint, context: TemplateContext, *,
         estimable_number = number if estimable(value, aux) else None
         reading = objective_reading(aux)
         found.append(QuickScore(surface_id, target, surfaces_of(designs), design_names(designs), theta, estimable_number,
-                                reading.screening_total, reading.components, time.perf_counter() - clock))
+                                reading.screening_total, reading.components, time.perf_counter() - clock, floor_state(aux)))
     return tuple(found)
 
 
@@ -355,13 +360,20 @@ def next_round_bound(surfaces: Surfaces, settings: MaterialGradientSettings,
 
 # ---- 一輪 ----
 
+def _end_point(designs: tuple[SurfaceDesign, ...], retuned: DescentResult) -> TemplatePoint:
+    """一段重調的末點：交出去的那一點逐位等於它。"""
+    last = retuned.steps[-1]
+    return TemplatePoint(designs, retuned.theta, last.value, last.screening_total, last.components, last.matching_floor_breached)
+
+
 def template_round(objective: ChainObjective, point: TemplatePoint, context: TemplateContext, *,
                    budget_left: int, should_stop: StopCheck | None = None) -> TemplateRoundResult:
     """在目前配置做一輪：快速評分全部可換的、取前 N 個；基準與每個候選各自從自己的起點做最多 K 步空腔重調再比。
 
     ``objective`` 是 ``point`` 那個配置的目標函式。沒有可換的就不開、記 :data:`TEMPLATE_STOP_NO_ALTERNATIVES`；
     最壞求值數（:func:`template_round_bound`）大於 ``budget_left`` 就不開、不求值，記 :data:`TEMPLATE_STOP_MAX_EVALUATIONS`。
-    最好的候選改善「超過」門檻才接受；都沒超過交出重調後的基準，停止字樣依綁定表記候選的範圍。
+    沒有從「基準沒超線」換進超線的候選裡（#1795），最好的改善「超過」門檻才接受；都沒有就交出重調後的基準，停止字樣依綁定表
+    記候選的範圍。快速評分只排誰進重調，不看超線（重調可能走得出來）。
     """
     if isinstance(budget_left, bool) or budget_left < 0:
         raise ValueError("剩下的求值次數必須是非負整數")
@@ -390,19 +402,17 @@ def template_round(objective: ChainObjective, point: TemplatePoint, context: Tem
         result = retune_cavities(candidate_objective, theta, swapped, settings, should_stop=should_stop, ties=context.ties)
         value = result.steps[-1].value if result.steps else None
         retuned.append(RetunedTemplate(score, swapped, candidate_objective, result, value,
-                                       None if value is None else base_value - value))
-    best = max((item for item in retuned if item.improvement is not None),
-               key=lambda item: float(item.improvement or 0.0), default=None)
-    accepted = best if best is not None and best.improvement is not None and best.improvement > settings.candidates.improvement_threshold else None
+                                       None if value is None else base_value - value,
+                                       result.steps[-1].matching_floor_breached if result.steps else None))
+    index = accepted_index(baseline.steps[-1].matching_floor_breached,
+                           [(item.improvement, item.matching_floor_breached) for item in retuned],
+                           settings.candidates.improvement_threshold)
+    accepted = None if index is None else retuned[index]
     evaluations = len(scores) + baseline.evaluations + sum(item.retune.evaluations for item in retuned)
     if accepted is None:
-        chosen = TemplatePoint(designs, baseline.theta, base_value, baseline.steps[-1].screening_total,
-                               baseline.steps[-1].components)
-        chosen_objective = objective
+        chosen, chosen_objective = _end_point(designs, baseline), objective
     else:
-        chosen = TemplatePoint(accepted.designs, accepted.retune.theta, accepted.retune.steps[-1].value,
-                               accepted.retune.steps[-1].screening_total, accepted.retune.steps[-1].components)
-        chosen_objective = cast(ChainObjective, accepted.objective)
+        chosen, chosen_objective = _end_point(accepted.designs, accepted.retune), cast(ChainObjective, accepted.objective)
     if isinstance(objective, (SinglePrecisionObjective, SixCategorySinglePrecisionObjective)):
         # 淘汰目標不必隨帳本數值活到下一輪；勝出者由 accepted 與 objective 繼續持有。
         retuned = [item if item is accepted else item._replace(objective=None) for item in retuned]
