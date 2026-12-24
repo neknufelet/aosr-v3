@@ -8,7 +8,7 @@
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
 結論先講被淘汰，再標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）、
-顫動回音與它沒判的頻帶；都沒有才說沒有超過警戒線（#1843）。
+顫動回音；都沒有才講顫動還有幾個頻帶沒判，連這個也沒有才說沒有超過警戒線（#1843）。
 幾處不確定照結果頁那一份 ``caveats``（第二層的字源），這裡不另算。
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ class ResultSummary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     issues_text: str
     figures: tuple[SummaryFigure, ...]
-    # 有原牆可比時第一句改講改善多少，頁面另外要拿這兩段（#1843）：淘汰放最前面，還沒評估與顫動沒判的頻帶接在後面。
+    # 有原牆可比時第一句改講改善多少，頁面另外要拿這兩段（#1843）：淘汰放最前面，還沒評估與顫動整個量不到接在後面。
     # 兩段都已經在 ``issues_text`` 裡（淘汰一定是開頭那一段）；沒有就不寫出來。
     eliminated_text: str = Field(default="", exclude_if=lambda value: not value)
     unjudged_text: str = Field(default="", exclude_if=lambda value: not value)
@@ -207,13 +207,16 @@ def build_summary(result: SchemeResult, view: ResultView, registry: QualityTarge
     # 淘汰優先：同時踩底線又缺必要項目的，缺的那幾項留在淘汰那一列，不在「還沒評估」那一組（#1843）。
     eliminated = _eliminated_text(tuple(reason for row in ranking.eliminated for reason in row.reasons))
     pending = "有項目還沒評估" if ranking.not_evaluated or any(row.missing for row in ranking.eliminated) else ""
-    gap = flutter_gap_text(result)
     reverberation_text = {"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}.get(
         reverberation.verdict, "")
     # 顫動卡判了有，第一句也要講（4a-03：修前只看殘響與主位峰谷，有顫動警報照說「沒有超過警戒線的地方」）。
     echo = f"{flutter.value_text}有顫動回音" if flutter.verdict == "above" else ""
-    issues = [eliminated, reverberation_text, pending, *_primary_peaks(result, registry), echo, gap]
+    issues = [eliminated, reverberation_text, pending, *_primary_peaks(result, registry), echo]
+    # 還有幾個頻帶量不到只在沒別的話要講時寫，下面那一格本來就會寫（Florian 2026-12-24 第一句先縮短）；整個都量不到照寫。
+    gap = flutter_gap_text(result)
+    unmeasurable = "" if flutter_gap(result)[0] else gap
+    issues.append(unmeasurable if any(issues) else gap)
     return ResultSummary(issues_text="，".join(filter(None, issues)) or NOTHING_OVER,
                          figures=(reverberation, _low_frequency_figure(result, "low_frequency"),
                                   _low_frequency_figure(result, "seats"), _reflection(result), flutter),
-                         eliminated_text=eliminated, unjudged_text="，".join(filter(None, (pending, gap))))
+                         eliminated_text=eliminated, unjudged_text="，".join(filter(None, (pending, unmeasurable))))
