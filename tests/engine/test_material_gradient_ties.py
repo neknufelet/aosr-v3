@@ -57,12 +57,13 @@ CELLS = ((0, 4), (1, 5))
 GAP50 = probe.GAP50
 # 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名：改產品程式之前在主線 7d73a450 用同一支探針量的。
 # 零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
+# #2142 換低頻分數重釘兩本帳與結果：跟 30a1a33b7 逐欄比，只有版本號、分數常數與低頻三格的欄名、連帶的檔案摘要不同。
 MAIN_PLAIN_ID = "2cd514b43a544bba9f235517b56485a2"
 MAIN_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
-    "ledger.jsonl": "55b44499515ee10924aa66ba48033bdf07e18dae473ff16744edf8128c2557a8",
-    "templates.jsonl": "7690d66ddc3a8031e3771c67872e3f7bc4194cd6bc698fc851798aa0d10c849a",
-    "result.json": "0181ca21af5d91b9af08bba0f1758534340f11a07032495383fa1d80ef985b78"}
+    "ledger.jsonl": "919858fb6951e1ac55793894b197882ffb4f949eae98b23c540fc60d260144c2",
+    "templates.jsonl": "34448be4c274195afe255cde65e18b835fb2dc1bdcc11531d8fea872a2064ece",
+    "result.json": "f84a48b3b3d9de5e3e4542fb59c78881b68c36a164cd1dc248e58fe74b86ac92"}
 
 
 # ---- 共用小工具 ----

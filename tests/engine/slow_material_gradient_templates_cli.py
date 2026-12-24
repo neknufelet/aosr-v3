@@ -180,7 +180,8 @@ def test_start_closes_template_segment_and_result_v4_matches_ledgers(runs: tuple
     assert (status["state"], status["template_evaluations"], status["template_rounds_done"]) == (
         "finished", last.decision.total_evaluations, result["template_rounds"])
     # 正式低頻分數下（#2142）這間小房加哪一面都變差，不換是對的；終點那幾題跑的是舊尺副本，那本帳要至少換過一面才有意義。
-    assert _accepted(_template_rows(Path(str(runs[1]["endpoint_folder"])))), "終點那一份要至少換過一面，下面終點那一題才有意義"
+    assert _accepted(templates.read_template_ledger(
+        Path(str(runs[1]["endpoint_folder"])) / "templates.jsonl", legacy=True)[1]), "終點那一份要至少換過一面，下面終點那一題才有意義"
 
 
 def test_v2_result_is_rejected_naming_the_version(runs: tuple[Path, Record]) -> None:
