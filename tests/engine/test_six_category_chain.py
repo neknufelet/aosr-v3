@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import pytest
@@ -95,9 +95,10 @@ def test_on_wall_categories_and_product_match_numpy(measured: dict[str, object],
 
 def test_search_prefers_the_same_material_as_the_formal_score(measured: dict[str, object]) -> None:
     """#2142 抓：搜尋目標用另一把低頻尺，挑出來的材料正式評分反而較差；兩份材料的差照正式總分走，不是只有方向對。"""
-    row = cast(dict[str, dict[str, Any]], measured['ranking'])
+    row = cast(dict[str, dict[str, object]], measured['ranking'])
     first, second = row['first'], row['second']
-    formal, search = second['formal']-first['formal'], second['objective']-first['objective']
+    formal = cast(float, second['formal'])-cast(float, first['formal'])
+    search = cast(float, second['objective'])-cast(float, first['objective'])
     assert abs(formal) > .05, row
     assert np.sign(search) == np.sign(formal), (search, formal, row)
     allowed = 0.
