@@ -262,8 +262,8 @@ def test_writing_progress_is_cheap_and_a_failed_write_leaves_no_old_numbers(tmp_
     for _ in range(100):
         assert reporter() is False
     mean_ms = (time.perf_counter() - began) / 100 * 1000
-    print(f"每次更新進度平均 {mean_ms:.3f} 毫秒（100 次）")
-    assert mean_ms < 50 and len(asked) == 100
+    assert mean_ms < 50, f"每次更新進度平均 {mean_ms:.3f} 毫秒"
+    assert len(asked) == 100
     assert json.loads((tmp_path / PROGRESS_NAME).read_text(encoding="utf-8"))["evaluations"] == 99
 
     def full(*_: object, **__: object) -> int:

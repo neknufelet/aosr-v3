@@ -225,7 +225,7 @@ def test_progress_file_moves_while_the_real_command_runs(request: pytest.Fixture
             _start_args(tmp_path, root, presets=",".join(("glass_wool_48k_50mm",) * len(Wall.all()))), cwd=tmp_path,
             env=_env(tmp_path), stdout=log, stderr=log) as process:
         while process.poll() is None:
-            for path in root.glob("*/search-progress.json"):
+            for path in root.rglob("search-progress.json"):
                 try:
                     progress = cast(Record, json.loads(path.read_text(encoding="utf-8")))
                     books = [path.with_name(name) for name in ("ledger.jsonl", "templates.jsonl")]
