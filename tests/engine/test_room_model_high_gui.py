@@ -29,6 +29,7 @@ from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.config.paths import config_path
 from aosr.config.product_air import product_air_environment
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M, SHELL_HARD_WALL_IMPEDANCE_RATIO
+from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import (
     IN_WALL_SPEAKER, MAIN_SEAT, LayerTriangle, Placement, RoomShell, Solid, check_room_shell,
@@ -147,9 +148,9 @@ def test_background_high_run_has_every_chart_field(tmp_path: Path) -> None:
 
 
 def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, object]]]], materials: Mapping[str, object]) -> None:
-    """#2077：回聲圖每條反射的大小，每一次反彈都照自己的入射角取 Z(f,θ)。獨立答案只看輸出檔的折線座標：入射角由進出方向的
-    夾角算（不拿路徑表的餘弦），阻抗向逐角材料入口要，numpy 逐次相乘再取 500–2000 Hz 平均；也算一份拿 0° 的 Z 乘餘弦的，
-    兩份要差得出來，這一題才有考到東西。"""
+    """#2077：回聲圖每條反射的大小，每一次反彈都照自己的入射角取 Z(f,θ)。獨立答案只向幾何路徑表要沒截位的反彈點，入射角由
+    進出方向的夾角算（不拿路徑表的餘弦），阻抗向逐角材料入口要，numpy 逐次相乘再取 500–2000 Hz 平均，照輸出的兩位取完要
+    一模一樣；也算一份拿 0° 的 Z 乘餘弦的，至少有一條跟輸出不同，這一題才有考到東西。"""
     air, ranges = product_air_environment()
     rho_c = air.air_density_kg_m3 * air.sound_speed_m_s
     axis = np.asarray(high_frequencies())
@@ -157,7 +158,9 @@ def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, o
     entry: TypeAdapter[LibraryEntry] = TypeAdapter(LibraryEntry)
     entries = {name: None if document is None else entry.validate_python(document) for name, document in materials.items()}
     scattering = {name: np.asarray(scattering_on_axis(item, tuple(axis))) for name, item in entries.items()}
-    moved = []
+    room, faces = _test_room()
+    seat = next(item.position for item in room.seats if item.kind == MAIN_SEAT)
+    differs = []
     with runtime.double_precision():
         import jax.numpy as jnp
 
@@ -169,10 +172,15 @@ def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, o
                                                     air=air, ranges=ranges)
             return np.asarray(values)[:, 0]
 
-        for speaker in speakers:
-            direct = float(np.linalg.norm(np.diff(np.asarray(speaker["paths"][0]["points"], dtype=np.float64), axis=0)))
-            for path in speaker["paths"][1:]:
-                steps = np.diff(np.asarray(path["points"], dtype=np.float64), axis=0)
+        for speaker, placed in zip(speakers, room.speakers, strict=True):
+            table = shell_path_table(faces, _off_the_wall(placed.position, faces, WELD_M), seat, max_order=REFLECTION_ORDER_K,
+                                     tol_m=SHELL_GEOMETRY_TOL_M)
+            assert table.path_count == len(speaker["paths"])
+            direct = float(np.linalg.norm(np.subtract(table.receiver, table.source)))
+            for index, path in enumerate(speaker["paths"][1:], start=1):
+                points = np.asarray([table.source, *table.bounce_points[index, :int(table.order[index])], table.receiver])
+                assert [[round(float(v), 4) for v in point] for point in points[1:-1]] == cast(list[object], path["points"])[1:-1]
+                steps = np.diff(points, axis=0)
                 length = np.linalg.norm(steps, axis=1)
                 units = steps / length[:, None]
                 own, normal = np.ones(len(axis), dtype=np.complex128), np.ones(len(axis), dtype=np.complex128)
@@ -184,10 +192,9 @@ def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, o
                     kept *= 1.0 - scattering[name]
                 spread = (direct / float(length.sum())) ** 2
                 expected, old = (10.0 * math.log10(float(np.mean(np.abs(p) ** 2 * kept)) * spread) for p in (own, normal))
-                # 輸出的分貝取兩位、座標取四位（0.1 毫米），兩邊的捨入合起來不到 0.02 dB。
-                assert abs(cast(float, path["db"]) - expected) < 0.02, (path["via"], path["db"], expected, old)
-                moved.append(abs(expected - old))
-    assert max(moved) > 0.5
+                assert path["db"] == round(expected, 2), (path["via"], path["db"], expected, old)
+                differs.append(path["db"] != round(old, 2))
+    assert any(differs)
 
 
 def _check_room_fields(result: dict[str, object], names: list[str]) -> None:
