@@ -85,6 +85,8 @@ FAMILY = "glass_wool_48k"
 STEPS = {**NARROWED_STEPS, "descent.max_steps": 2, "retune.steps": 1, "templates.max_evaluations": 100,
          "templates.max_rounds": 1, "templates.max_per_round": 1}
 SEGMENTS = ("start", "resume", "endpoint")
+SEARCHED_ON_CARD = "第三階段搜材料 實際：顯卡 1 張"  # ``--compute-check`` 印的那一行，一字不差
+CARD_QUERY_TIMEOUT_S = 5.0
 
 pytestmark = pytest.mark.skipif(0 not in (gpu_cards.card_numbers() or ()), reason="要真顯卡（nvidia-smi -L 列不出卡）")  # expires=2027-03-25 reason=沒顯卡的機器（含雲端）算不了顯卡搜尋
 
@@ -161,7 +163,8 @@ def prepare(directory: Path) -> None:
 # ---- 跑：每一段一個子行程，旁邊每半秒量一次顯卡記憶體 ----
 
 class _CardMemory:
-    """``with`` 期間每半秒問一次 ``nvidia-smi`` 整張 0 號卡用了多少（MiB），留最大值；問不到就是 None。"""
+    """``with`` 期間每半秒問一次 ``nvidia-smi`` 整張 0 號卡用了多少（MiB），留最大值；
+    問不到、或那一次逾時就跳過，一次都沒問到就是 None。查卡卡住不准拖住考卷。"""
 
     def __init__(self) -> None:
         self.peak: int | None = None
@@ -170,8 +173,11 @@ class _CardMemory:
 
     def _watch(self) -> None:
         while not self._done.wait(0.5):
-            asked = subprocess.run(["nvidia-smi", "--id=0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                                   capture_output=True, text=True, check=False)
+            try:
+                asked = subprocess.run(["nvidia-smi", "--id=0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                       capture_output=True, text=True, check=False, timeout=CARD_QUERY_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                continue
             if asked.returncode == 0 and asked.stdout.strip().isdecimal():
                 self.peak = max(self.peak or 0, int(asked.stdout))
 
@@ -181,7 +187,7 @@ class _CardMemory:
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None) -> None:
         self._done.set()
-        self._thread.join()
+        self._thread.join(timeout=2 * CARD_QUERY_TIMEOUT_S)  # 連殺都殺不掉的查卡指令就丟著（背景執行緒），不等它
 
 
 @dataclass
@@ -280,6 +286,13 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> Runs:
 
 # ---- 判定：只吃資料夾與那一段的輸出 ----
 
+def check_searched_on_card(folder: Path, segment: Record) -> None:
+    """這一段搜尋回報的裝置只有顯卡，而且專案檔記的也是：沒回報、回報處理器、兩種都回報、兩邊對不上都紅。"""
+    said = [line for line in str(segment["output"]).splitlines() if "第三階段搜材料" in line or "實際：" in line]
+    device = run.read_project(folder).device
+    assert said == [SEARCHED_ON_CARD] and device == "gpu", f"搜尋的裝置回報不是只有顯卡：{said}，專案檔記 {device}"
+
+
 def check_precision(folder: Path) -> PrecisionComparison:
     """開跑前單精度對照：六類那一條契約、差值照兩邊原值重算相符、在登記的尺內，而且真的是兩種精度算的（差不是 0）。"""
     project = run.read_project(folder)
@@ -315,8 +328,10 @@ def check_stopped(folder: Path, segment: Record) -> None:
 
 
 def check_resumed(folder: Path, stopped: Path, segment: Record) -> None:
-    """接著算、不是重算：停下來時的帳本逐位是跑完那本的開頭，起點對照沒有重寫；兩本帳與結果都過產品的正式讀檔。"""
+    """接著算、不是重算：停下來時的帳本逐位是跑完那本的開頭，起點對照沒有重寫；兩本帳與結果都過產品的正式讀檔；
+    接續那一段自己回報的裝置也要是顯卡（專案檔只記開跑時要用什麼）。"""
     assert segment["code"] == 0, segment["output"]
+    check_searched_on_card(folder, segment)
     before, after = ((path / folder_files.LEDGER_FILE).read_bytes() for path in (stopped, folder))
     assert after.startswith(before) and len(after) > len(before), "接續動到停下來之前寫好的帳本"
     assert (folder / folder_files.PROJECT_FILE).read_bytes() == (stopped / folder_files.PROJECT_FILE).read_bytes()
@@ -362,7 +377,7 @@ def check_endpoint(folder: Path, segment: Record) -> None:
 
 def test_start_passes_the_single_precision_gate_on_the_card(runs: Runs, record_property: Callable[[str, object], None]) -> None:
     """抓：開跑沒走顯卡、閘門沒量或超尺照跑、差值沒寫進專案檔。"""
-    assert "第三階段搜材料 實際：顯卡" in str(runs.segments["start"]["output"]), runs.segments["start"]["output"]
+    check_searched_on_card(runs.stopped, runs.segments["start"])
     found = check_precision(runs.stopped)
     summary: Record = {"起點單精度差值": found.absolute_difference, "登記尺": contract_value(SIX_CATEGORY_CONTRACT),
                        **{f"{name} 秒": round(cast(float, item["seconds"]), 1) for name, item in runs.segments.items() if name != "stop"},
@@ -379,7 +394,8 @@ def test_the_room_really_uses_the_slanted_angles(runs: Runs) -> None:
 
 
 def test_progress_is_written_while_the_card_is_computing(runs: Runs) -> None:
-    """抓：搜尋途中不寫進度（#2137）：往下走那一段看得到次數往上加、有每次幾秒，段落照順序走到調厚度。"""
+    """抓：搜尋途中不寫進度（#2137）：往下走那一段看得到至少算完一次、次數沒有倒退、有每次幾秒，段落照順序走到
+    調厚度。輪詢不保證每一次都看到，所以不考看到幾份。"""
     phases = list(dict.fromkeys(item.phase for item in runs.progress))
     assert phases == ["prepare", "descent", "retune", "rounds"], phases
     counts = [item.evaluations for item in runs.progress if item.phase == "descent"]
@@ -394,7 +410,7 @@ def test_stop_leaves_a_clean_resumable_folder(runs: Runs) -> None:
 
 
 def test_resume_continues_after_the_written_ledger(runs: Runs) -> None:
-    """抓：接續從頭重算、蓋掉前段，或跑完的帳本與結果讀不回來。"""
+    """抓：接續從頭重算、蓋掉前段、退回處理器，或跑完的帳本與結果讀不回來。"""
     check_resumed(runs.folder, runs.stopped, runs.segments["resume"])
 
 
