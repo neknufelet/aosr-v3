@@ -103,6 +103,8 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #job-facts dt{color:var(--soft)}
 [data-page="gradient"] #job-facts dd{margin:0;text-align:right;overflow-wrap:anywhere}
 [data-page="gradient"] #job-state{color:var(--soft);font-size:13px}
+[data-page="gradient"] #now-block{margin-bottom:16px}
+[data-page="gradient"] #now-lines p{margin:0 0 4px;font-size:13.5px;line-height:1.55}
 [data-page="gradient"] #job-progress{padding:0;list-style:none;font-size:13px;line-height:1.6;color:var(--soft)}
 [data-page="gradient"] #job-template-tries{overflow-x:auto;font-size:13px}
 [data-page="gradient"] .g-cross{width:14px;height:14px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:1.6;vertical-align:-1px}

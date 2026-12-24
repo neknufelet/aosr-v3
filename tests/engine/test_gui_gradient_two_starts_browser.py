@@ -25,10 +25,11 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import OLD_PHYSICS, write_project
 from tests.engine._gradient_page_steps import open_another, open_options, open_records, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import REFUSED, _axis_scheme, _clean, _data, _shot, _tick
+from tests.engine.test_gui_gradient_browser import REFUSED, _asked, _axis_scheme, _clean, _data, _drop_asks, _shot, _tick
 from tests.engine.test_gui_gradient_card_reminders_browser import ELSEWHERE, FlakyLauncher, _jobs
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, _finish, _place_surrogate
+from tests.engine.test_gui_gradient_progress import _computing
 from tests.engine.test_gui_gradient_prepare import _finish_build
 from tests.engine.test_gui_gradient_two_starts import DIGEST, PickyLauncher, Record, _auto, _cards_used, _done
 
@@ -80,17 +81,28 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         expect(page.locator("#job-head")).to_be_in_viewport()
         cards.nth(0).locator("[data-action=open]").click()
         expect(page.locator("#job-title")).to_contain_text("卡 1，")
-        cards.nth(1).locator("[data-action=stop]").click()
-        expect(page.locator("#pair-message")).to_contain_text("已送出停止")
+        running = data_dir / "gradient" / str(second["job_id"]) / "root" / ("f" * 32)
+        _computing(running)  # 算到一半：先問，不要停就照跑；問到一半換了一輪就再問一次（#2137）
+        _tick(page)
+        expect(cards.nth(1)).to_contain_text("正在算第一段：這一段算了 23 次")
+        for answer in ("#stop-no", "#stop-yes"):
+            _asked(page, str(second["job_id"]), cards.nth(1).locator("[data-action=stop]"), "第一段已經算了 1 小時 12 分")
+            if answer == "#stop-yes":
+                _computing(running, phase="rounds", round_number=2)
+                _asked(page, str(second["job_id"]), page.locator("#stop-yes"), "調厚度第 2 輪已經算了 1 小時 12 分")
+            assert not (running / folder_files.STOP_FILE).exists()
+            page.locator(answer).click()
+        expect(page.locator("#pair-message")).to_have_text("已送出停止，算完手上這一次就停。")
         expect(cards.nth(1)).to_contain_text("停止中")
         expect(cards.nth(0)).to_contain_text("最佳化中")
-        assert (tmp_path / "data" / "gradient" / str(second["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).is_file()
+        assert (running / folder_files.STOP_FILE).is_file()
         assert not (tmp_path / "data" / "gradient" / str(first["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).exists()
         _finish(data_dir, launcher, second, EXIT_STOPPED)
         _tick(page)
         cards.nth(1).locator("[data-action=resume]").click()  # 停掉的那份在原來那張卡接續，另一份照跑
         expect(page.locator("#pair-message")).to_contain_text("接著跑了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{second['job_id']}-1-gpu1"
+        _drop_asks(watched, str(second["job_id"]), 3)
         _clean(page, watched.console_errors + watched.page_errors)
 
 

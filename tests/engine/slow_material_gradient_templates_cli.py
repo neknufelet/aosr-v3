@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import time
 from pathlib import Path
 from typing import cast
 
@@ -33,7 +35,7 @@ from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient_cli import (
-    Record, _command, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
+    Record, _command, _env, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
 )
 from tests.engine.test_material_gradient_endpoint_cli import _surrogate
 
@@ -227,6 +229,44 @@ def test_resume_of_pre_template_folder_opens_segment_and_overwrites_v2(runs: tup
     assert rewritten["format_version"] == run.RESULT_VERSION
     assert _without_hashes(rewritten) == _without_hashes(_json(folder / "result.json"))
     assert rewritten["template_ledger_sha256"] == _sha256(copy / "templates.jsonl")
+
+
+# ---- 跑的途中看得到進度（#2137） ----
+
+def test_progress_file_moves_while_the_real_command_runs(request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    """抓帳本整段算完才寫、這中間看不出有沒有在算：真的命令列跑一次，邊跑邊讀進度檔。往下走那一段寫進帳本之前至少看到兩個
+    不同的次數，換材料種類那一輪寫進帳本之前也是；次數一路往上、上一次算完的時間不倒退；跑完不留進度檔。"""
+    _surrogate(tmp_path, request)
+    _inputs(tmp_path)
+    settings = tmp_path / "settings.toml"
+    text = settings.read_text(encoding="utf-8")
+    assert text.count("max_steps = 1\n") == 1
+    settings.write_text(text.replace("max_steps = 1\n", "max_steps = 8\n"), encoding="utf-8")
+    root = tmp_path / "root"
+    seen: list[Record] = []
+    with (tmp_path / "log").open("wb") as log, subprocess.Popen(
+            _start_args(tmp_path, root, presets=",".join(("glass_wool_48k_50mm",) * len(Wall.all()))), cwd=tmp_path,
+            env=_env(tmp_path), stdout=log, stderr=log) as process:
+        while process.poll() is None:
+            for path in root.rglob("search-progress.json"):
+                try:
+                    progress = cast(Record, json.loads(path.read_text(encoding="utf-8")))
+                    books = [path.with_name(name) for name in ("ledger.jsonl", "templates.jsonl")]
+                    rows = [len(book.read_bytes().splitlines()) if book.exists() else 0 for book in books]
+                except (OSError, ValueError):
+                    continue  # 這一刻剛好在換檔或收尾
+                if not seen or seen[-1]["progress"] != progress:
+                    seen.append({"progress": progress, "rows": rows})
+            time.sleep(0.01)
+    assert process.returncode == 0, (tmp_path / "log").read_text(encoding="utf-8")[-3000:]
+    for phase, book in (("descent", 0), ("templates", 1)):
+        found = [cast(Record, item["progress"]) for item in seen
+                 if cast(Record, item["progress"])["phase"] == phase and cast(list[int], item["rows"])[book] <= 1]
+        counts = [cast(int, item["evaluations"]) for item in found]
+        assert len(set(counts)) >= 3 and counts == sorted(counts), (phase, counts)
+        times = [str(item["last_finished_at"]) for item in found if item["last_finished_at"]]
+        assert times == sorted(times) and len(times) >= 2, (phase, times)
+    assert not list(root.glob("*/*search-progress*"))
 
 
 # ---- endpoint 用最後配置 ----

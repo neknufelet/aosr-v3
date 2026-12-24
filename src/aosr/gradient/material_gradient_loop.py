@@ -37,6 +37,7 @@ from aosr.gradient.material_gradient_ledger import (
 )
 from aosr.gradient.material_gradient import objective_reading, estimable, Unestimable
 from aosr.gradient.matching_floor import accepted_index
+from aosr.gradient.search_progress import enter
 from aosr.gradient.ties import check_ties_hold, unit_offsets
 
 
@@ -358,6 +359,7 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
     theta, value, screening, components = start.theta, start.value, start.screening_total, start.components
     round_index, total, step, breached = start.round, start.total, start.next_step, start.breached
     while True:
+        enter(should_stop, "rounds", round_index + 1)
         result = confirmation_round(objective, theta, designs, settings, ties=header.ties,
                                     budget_left=settings.candidates.max_evaluations - total, should_stop=should_stop)
         for batch in _segment_rows(result, round_index, step):

@@ -7,17 +7,34 @@
 只照原始文字數列（網頁行程不載入物理，同 ``gradient_follow.descent_steps``）；讀不懂的列與還沒寫完的最後一列跳過、
 不拒收，帳本壞了由搜尋本體報錯。幾格的算法跟工作行程收尾寫狀態檔那一支（``worker._status``）一樣：
 帳本在但只剩標頭是零、None（接續時帳本被截短，不留截掉那段的分數）；帳本還沒開就照狀態檔寫的；合分照庚二帳本最後一列（換樣板段也是）。
+
+帳本整段算完才寫一次，一段最久兩個多小時；這一段現在算了幾次、上一次什麼時候算完，照工作行程每算完一次就換寫的
+``search-progress.json``（#2137，:func:`search_now`）。按停止會丟掉多久也從那一份算（:func:`ask_before_stop`）。
 """
 from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING, Final, NamedTuple
 
-from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE, TEMPLATES_FILE, SearchProgress
 from aosr.gradient.matching_floor import refused_note
+from aosr.gui.gradient_cards import ActionRefused
+
+if TYPE_CHECKING:
+    from aosr.gui.gradient_records import JobStep
+
+# 比平常久多少才改講「上一次算完是多久前、平常多久一次」；只換講法、不判斷是不是卡住（工程暫定）。
+_LATE_TIMES: Final = 3
+_LATE_AT_LEAST_S: Final = 60.0
+# 次數、輪數大過這個就是壞掉的檔（真房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
+_MOST_COUNTED: Final = 1_000_000
+# 停止的確認對不上現在這一步時講的那一句。
+_ENDED_TEXT: Final = "這一步已算完，沒有停"
 
 
 def _rows(path: Path) -> list[dict[str, object]]:
@@ -130,3 +147,139 @@ def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, objec
     times = [path.stat().st_mtime for path in (folder / LEDGER_FILE, folder / TEMPLATES_FILE) if path.is_file()]
     progress["updated_at"] = _later(progress.get("updated_at"), times)
     return progress
+
+
+# ---- 這一段現在算到哪（#2137） ----
+
+class StopAsks(ActionRefused):
+    """現在停會丟掉算到一半的那一段：先問人，還沒停。``stop_for`` 是問的時候算到哪一步的哪一段、哪一輪，人說停時原樣帶回來。"""
+
+    def __init__(self, text: str, stop_for: str) -> None:
+        super().__init__(text)
+        self.stop_for = stop_for
+
+    def extra(self) -> dict[str, object]:
+        return {"stop_asks": str(self), "stop_for": self.stop_for}
+
+
+class Ran(NamedTuple):
+    """看進度的那一刻：工作行程寫的那一份、狀態檔記的開始時刻對得上。"""
+
+    progress: SearchProgress
+    now: float
+
+
+def _seconds_since(text: str, now: float) -> float:
+    return max(0.0, now - datetime.fromisoformat(text).timestamp())
+
+
+def _span(seconds: float) -> str:
+    """接在中文字後面的一段時間；數字開頭的前面帶一個空格。"""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "不到 1 分鐘"
+    hours, rest = divmod(minutes, 60)
+    return f" {minutes} 分鐘" if not hours else f" {hours} 小時 {rest} 分" if rest else f" {hours} 小時"
+
+
+def _took(seconds: float) -> str:
+    return "不到 1 秒" if seconds < 1 else f" {round(seconds)} 秒" if seconds < 120 else _span(seconds)
+
+
+def _ago(seconds: float) -> str:
+    return f" {int(seconds)} 秒前" if seconds < 60 else f"{_span(seconds)}前"
+
+
+def _possible(found: SearchProgress, launched_at: float, now: float) -> bool:
+    """內容前後對得上才採信：時刻照「這一步開起來、行程開始、重算起點、這一段開始、現在」排，都帶時區、都不在未來；
+    這一段算過的，最後一次在這一段裡算完；調厚度、換材料種類才有輪次，而且一輪一個重算起點。"""
+    started, phase, redo, last = (None if text is None else datetime.fromisoformat(text) for text in
+                                  (found.started_at, found.phase_started_at, found.redo_from, found.last_finished_at))
+    if started is None or phase is None or any(moment is not None and moment.tzinfo is None for moment in (started, phase, redo, last)):
+        return False
+    begun, entered = started.timestamp(), phase.timestamp()
+    took = [seconds for seconds in (found.last_seconds, found.usual_seconds) if seconds is not None]
+    if not int(launched_at) <= begun <= entered <= now or max(found.evaluations, found.round_number or 0) > _MOST_COUNTED:
+        return False
+    if found.phase == "prepare":
+        return redo is None and last is None and not took and found.round_number is None and found.evaluations == 0
+    if redo is None or not begun <= redo.timestamp() <= entered or (found.round_number is not None) != (found.phase in ("rounds", "templates")):
+        return False
+    if found.phase != "retune" and redo != phase:
+        return False
+    if last is None:
+        return found.evaluations == 0 and not took
+    done = last.timestamp()
+    in_order = entered <= done <= now if found.evaluations else begun <= done <= entered
+    return in_order and len(took) == 2 and max(took) <= done - begun + 1  # 時刻只記到秒，差不到 1 秒
+
+
+def _running_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> Ran | None:
+    """還在算、進度檔是現在這個工作行程寫的、內容又前後對得上（:func:`_possible`）才採信；沒有這個檔（舊程式開的、
+    寫不進去）、讀不懂、上一個行程留下的都是 None，畫面照舊。開始時刻只記到秒，同一秒重開的靠檔案是不是這一步開起來之後寫的分。"""
+    if folder is None or status is None or status.get("state") != "running":
+        return None
+    path = folder / SEARCH_PROGRESS_FILE
+    try:
+        fresh = path.stat().st_mtime >= launched_at
+        found = SearchProgress.model_validate_json(path.read_text(encoding="utf-8"))
+        now = time.time()
+        fresh = fresh and found.started_at == status.get("started_at") and _possible(found, launched_at, now)
+    except (OSError, ValueError, OverflowError):
+        return None
+    return Ran(found, now) if fresh else None
+
+
+def _phase_words(progress: SearchProgress) -> str:
+    number = progress.round_number
+    return {"prepare": "開算前的載入與核對", "descent": "算第一段", "retune": "算第一段收尾", "rounds": f"調厚度第 {number} 輪",
+            "templates": f"換材料種類第 {number} 輪"}[progress.phase]
+
+
+def search_now(folder: Path | None, status: Mapping[str, object] | None, launched_at: float) -> dict[str, object]:
+    """工作檢視裡「這一段現在算到哪」那一格：``phase``、整句的 ``lines``；沒有採信得過的進度就一格都不多。"""
+    ran = _running_now(folder, status, launched_at)
+    if ran is None:
+        return {}
+    progress, now = ran
+    if progress.phase == "prepare":
+        return {"search_now": {"phase": "prepare", "lines": ["正在載入和核對，還沒開始算"]}}
+    piece = "這一輪" if progress.round_number is not None else "這一段"
+    where = (f"正在{_phase_words(progress)}：{piece}算了 {progress.evaluations} 次，"
+             f"已經{_span(_seconds_since(progress.phase_started_at, now))}")
+    if progress.last_finished_at is None or progress.last_seconds is None or progress.usual_seconds is None:
+        last = "第一次還沒算完"
+    else:
+        ago = _seconds_since(progress.last_finished_at, now)
+        late = ago > max(_LATE_AT_LEAST_S, _LATE_TIMES * progress.usual_seconds)
+        last = f"上一次算完是{_ago(ago)}" + (f"（平常一次約{_took(progress.usual_seconds)}）" if late else
+                                       f"，花了{_took(progress.last_seconds)}")
+    return {"search_now": {"phase": progress.phase, "lines": [where, last]}}
+
+
+def ask_before_stop(step: JobStep | None, folder: Path | None, status: Mapping[str, object] | None, confirmed: str | None) -> None:
+    """現在停會丟掉算到一半的那一段就丟 :class:`StopAsks`。不問的：計算完整數據、已經按過停止、還沒開始算、
+    這一段一次都還沒算完也沒滿一分鐘。
+
+    ``step`` 是現在在算的那一步，沒有在算（兩步之間）是 None。``confirmed`` 是人答應的那一格（``stop_for``）：跟現在算到的
+    一樣才算同意，換了一段、換了一輪就照現在的再問；答應的那一步已經不在算了，一律不停（不准停到別的步驟）。"""
+    asks = None if step is None else _would_lose(step, folder, status)
+    if asks is not None and asks.stop_for != confirmed:
+        raise asks
+    if confirmed is not None and (step is None or confirmed.partition("/")[0] != step.unit):
+        raise ActionRefused(_ENDED_TEXT)
+
+
+def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> StopAsks | None:
+    if step.kind == "endpoint" or step.stop_requested:
+        return None
+    ran = _running_now(folder, status, step.launched_at)
+    if ran is None or ran.progress.redo_from is None:
+        return None
+    progress, lost = ran.progress, _seconds_since(ran.progress.redo_from, ran.now)
+    if progress.evaluations == 0 and progress.phase != "retune" and lost < _LATE_AT_LEAST_S:
+        return None
+    if progress.round_number is None:  # 往下走與收尾是同一個單位，同一句、同一格
+        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{step.unit}/first")
+    return StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。",
+                    f"{step.unit}/{progress.phase}/{progress.round_number}")
