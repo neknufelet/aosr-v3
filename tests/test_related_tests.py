@@ -731,23 +731,76 @@ window.shown = hidden;
     assert plan["tests"] == sorted([*GOVERNANCE, named, *map(engine_test, calls)]), plan
 
 
-# 會碰到資料檔、但不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅，由寫的人決定放哪邊。
+def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) -> None:
+    """同一段裡，回呼參數或內層宣告只蓋住自己那一塊；外面直接叫全域的那一支照樣要挑到，只在裡面用的不算。"""
+    calls = {"arrow": "() => { ['x'].map(sendNow => sendNow); return sendNow('floor'); }",
+             "wrapped": "() => { ['x'].map((sendNow) => { sendNow(); }); sendNow('floor'); }",
+             "function": "() => { ['x'].map(function (sendNow) { return sendNow; }); return sendNow('floor'); }",
+             "named": "() => { ['x'].map(function sendNow() {}); return sendNow('floor'); }",
+             "block": "() => { if (1) { const sendNow = 1; } return sendNow('floor'); }",
+             "loop": "() => { for (const sendNow of [1]) { sendNow; } return sendNow('floor'); }",
+             "pattern": "() => { ['x'].map(sendNow => { sendNow.split(/[{]/); }); return sendNow('floor'); }",
+             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')"}
+    noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
+             "top": "() => { const sendNow = () => 1; ['x'].map(() => sendNow()); return sendNow(); }",
+             "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
+             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }"}
+    base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
+                     **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
+    plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named_file"), *map(engine_test, calls)]), plan
+
+
+# 只讀檔、不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅；會寫檔的只能進登記簿，寫在這裡也紅。
 SHOWS_ONLY = {
     "__main__": "開網頁時對程式碼資料夾上鎖，不碰資料檔",
     "advanced_params": "讀隨程式走的參數清單", "model_catalogue": "讀隨程式走的模型目錄", "input_setup": "讀隨程式走的模式範圍表",
-    "home_view": "首頁把存好的方案排成一句話", "placement_history": "列出搜尋紀錄", "placement_rows": "把搜尋結果排成表與圖",
+    "home_view": "首頁把存好的方案排成一句話", "placement_history": "列出搜尋紀錄",
     "proc_locks": "讀系統的鎖清單", "result_choices": "列出可切換的方案",
     "result_views": "圖資料原樣交給網頁", "room_model_high": "結果原樣交給網頁",
     "search_job_routes": "網址分派；存交給 search_openings", "systemd_launcher": "只開鎖檔",
 }
-FILE_CALLS = {"read_text", "read_bytes", "write_text", "write_bytes", "mkstemp", "fdopen", "open", "save_diagnosis", "save_choices"}
+READS = {"read_text", "read_bytes", "open", "fdopen", "save_choices"}
+WRITES = {"write", "writelines", "dump", "mkstemp", "mkdtemp", "NamedTemporaryFile", "unlink", "rename", "renames", "rmtree", "touch",
+          "truncate", "copyfile", "copy2", "symlink_to", "hardlink_to", "save_diagnosis"}
+# 免登記的檔裡唯一准開寫入模式的一行：整台同一個使用者搶的開跑鎖，裡面不寫東西。
+LOCKS = {"systemd_launcher": {"(self.lock_dir / START_LOCK).open('a')"}}
 
 
-def _touches_files(tree: ast.Module) -> bool:
-    calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    names = {func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "") for func in calls
-             if not (isinstance(func, ast.Attribute) and ast.unparse(func.value) == "SearchStore")}
-    return any(name in FILE_CALLS or name.startswith("write_") for name in names)
+def _opens_to_write(call: ast.Call) -> bool:
+    """開檔是不是寫入模式；模式不是寫死的就當會寫。"""
+    owner = ast.unparse(call.func.value) if isinstance(call.func, ast.Attribute) else ""
+    if owner == "SearchStore":
+        return False
+    given = call.args[1 if owner in {"", "os", "io"} else 0:]
+    if owner == "os" and isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+        flags = set(re.findall(r"O_\w+", ast.unparse(given[0]))) if given else set()
+        return not flags or not flags <= {"O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"}
+    modes = [*given[:1], *(item.value for item in call.keywords if item.arg in {"mode", None})]
+    return any(not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or set(mode.value) & set("wax+") for mode in modes)
+
+
+def _word(node: ast.AST) -> str:
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
+
+
+def _writes(tree: ast.Module) -> set[str]:
+    """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算。"""
+    found = {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
+             and not ast.unparse(node).startswith("sys.std")}
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and (_word(call.func) in {"open", "fdopen"} and _opens_to_write(call)
+                or isinstance(call.func, ast.Attribute) and call.func.attr == "replace"
+                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os")):
+            found.add(ast.unparse(call))
+    return found
+
+
+def _reads(tree: ast.Module) -> bool:
+    return any(isinstance(node, ast.Call) and _word(node.func) in READS
+               and not ast.unparse(node.func).startswith("SearchStore.") for node in ast.walk(tree))
 
 
 def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
@@ -764,23 +817,42 @@ def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
 
 
 def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
-    """畫面資料夾裡寫檔、讀檔、定義存檔欄位的每一支，不是登記成存讀格式，就是寫明它只排畫面。"""
+    """畫面資料夾裡寫檔、定義存檔欄位的每一支都要登記成存讀格式；只讀檔的可以改寫明它只排畫面。"""
     folder = ROOT / "src" / "aosr" / "gui"
     trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
     found = {pattern: list(ROOT.glob(pattern)) for pattern in rules().formats}
     assert all(found.values()), "登記簿寫了不在的檔"
     listed = {path.stem for paths in found.values() for path in paths if path.suffix == ".py"}
-    touching = {name for name, tree in trees.items() if _touches_files(tree)}
+    writes = {name: _writes(tree) - LOCKS.get(name, set()) for name, tree in trees.items()}
+    touching = {name for name, tree in trees.items() if writes[name] or _reads(tree)}
     assert not listed & SHOWS_ONLY.keys()
+    writers = {name: sorted(found) for name, found in writes.items() if found and name not in listed}
+    assert not writers, f"會寫檔就要登記，不能只寫理由：{writers}"
     assert touching - listed == SHOWS_ONLY.keys() & touching, sorted(touching - listed - SHOWS_ONLY.keys())
     assert not SHOWS_ONLY.keys() - touching, "這幾支已經不碰檔案，拿掉"
     assert _stored_models(trees) <= listed, sorted(_stored_models(trees) - listed)
 
 
+@pytest.mark.parametrize(("name", "line"), [
+    ("home_view", 'path.write_text("{}", encoding="utf-8")'), ("home_view", "json.dump({}, handle)"),
+    ("home_view", "save = path.write_bytes"), ("result_choices", 'open(path, "w")'), ("result_choices", "path.open(mode=mode)"),
+    ("result_choices", "temporary.replace(path)"), ("placement_history", "os.open(path, os.O_CREAT)"),
+    ("room_model_high", "path.unlink()"), ("result_views", "write_text_atomic(path, text)"),
+    ("systemd_launcher", 'path.write_text("{}")'), ("systemd_launcher", 'path.open("a")'), ("__main__", "path.unlink()"),
+])
+def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
+    """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
+        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+    with pytest.raises(AssertionError, match=name):
+        test_every_gui_file_that_owns_a_saved_format_runs_everything()
+
+
 @pytest.mark.parametrize("name", [
     "zone_design", "material_preferences", "scheme_store", "scheme_archive", "archive_delete", "scheme_view", "material_editor",
     "gradient_records", "gradient_plan", "opening_contract", "search_openings", "stage_one_handoff", "surrogate_builds", "jobs",
-    "result_list", "search_view", "app", "room_search",
+    "result_list", "search_view", "app", "room_search", "placement_rows",
 ])
 def test_real_saved_format_files_run_everything(name: str) -> None:
     with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):

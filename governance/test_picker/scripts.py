@@ -16,6 +16,7 @@ PYTHON_CODE = re.compile(r'^\s*(?:import|from) \w', re.M)
 CAMEL_NAME = re.compile(r'[a-z_$][\w$]*[A-Z][\w$]*')
 # 整段包在 (() => { … })() 裡的宣告外面看不到，只有掛上 window 的才算。
 WRAPPED = re.compile(r'^\((?:async )?(?:\(\) => |function ?\(\) ?)\{.*?^\}\)\(\);?', re.S | re.M)
+PAIRS = {'(': ')', '[': ']', '{': '}'}
 CONTINUES = re.compile(r'\s*[,.?:+\-*/|&=]')
 
 
@@ -119,16 +120,65 @@ def global_names(source: str) -> set[str]:
     return names
 
 
-def _local(text: str) -> set[str]:
-    """片段自己宣告的名字與參數，不是頁面上的那一個。"""
-    names = set(re.findall(rf'\b(?:function\*?|class)\s+({NAME})', text)) | set(re.findall(rf'({NAME})\s*=>', text))
+def _closing(text: str, start: int) -> int:
+    """``start`` 那個括號配對的下一格；配不到或配錯種類（剖不準）就當它蓋不到任何東西。反斜線後那一格是正規式，不算括號。"""
+    waiting: list[str] = []
+    at = start
+    while at < len(text):
+        if text[at] == '\\':
+            at += 2
+            continue
+        if text[at] in PAIRS:
+            waiting.append(PAIRS[text[at]])
+        elif text[at] in ')]}' and text[at] != waiting.pop():
+            return start
+        at += 1
+        if not waiting:
+            return at
+    return start
+
+
+def _body(text: str, at: int) -> int:
+    """箭頭或 ``for (…)`` 後面那一塊的結尾：大括號到配對為止，否則到這一句完。看不準就停早一點，停早只會多算考卷。"""
+    at += len(text[at:]) - len(text[at:].lstrip())
+    if text[at:at + 1] == '{':
+        return _closing(text, at)
+    while at < len(text) and text[at] not in ',;)]}\n':
+        at = max(_closing(text, at), at + 1) if text[at] in '([{' else at + 1
+    return at
+
+
+def _around(text: str, at: int) -> tuple[int, int]:
+    """``at`` 外面最近一層括號的範圍；``for (const x …)`` 連後面那一塊；不在括號裡就是整段。"""
+    depth = 0
+    for start in range(at - 1, -1, -1):
+        if text[start - 1:start] == '\\':
+            continue
+        depth += (text[start] in ')]}') - (text[start] in '([{')
+        if depth < 0:
+            end = _closing(text, start)
+            return start, _body(text, end) if text[start] == '(' and end > start else end
+    return 0, len(text)
+
+
+def _scopes(text: str) -> list[tuple[str, int, int]]:
+    """片段自己宣告的名字與參數，各在哪一段裡有效；同一個名字出了那一段，用的就是頁面上的那一個。"""
+    scopes: list[tuple[str, int, int]] = []
+    for found in re.finditer(rf'\b(?:function\*?|class)\s+({NAME})', text):
+        before = re.sub(r'\basync$', '', text[:found.start()].rstrip()).rstrip()
+        # 開頭、大括號或分號後面是宣告，整塊看得到；其他位置是運算式，名字只在它自己裡面。
+        brace = text.find('{', found.end())
+        scopes.append((found[1], *(_around(text, found.start()) if before[-1:] in {'', ';', '{', '}'}
+                                   else (found.start(), _closing(text, brace) if brace >= 0 else found.end()))))
+    for found in re.finditer(rf'({NAME})\s*=>', text):
+        scopes.append((found[1], found.start(), _body(text, found.end())))
     for found in re.finditer(r'\b(?:const|let|var)\s', text):
-        names |= _declared(text, found.end())
+        scopes += [(name, *_around(text, found.start())) for name in _declared(text, found.end())]
     for found in re.finditer(r'\(((?:[^()]|\([^()]*\))*)\)\s*(=>|\{)', text):
         if found[2] == '=>' or re.search(rf'\b(?:function\*?(?:\s+{NAME})?|catch)\s*$', text[:found.start()]):
-            for part in found[1].split(','):
-                names |= _unpacked(part.split('=')[0])
-    return names
+            end = _body(text, found.end()) if found[2] == '=>' else _closing(text, found.end() - 1)
+            scopes += [(name, found.start(), end) for part in found[1].split(',') for name in _unpacked(part.split('=')[0])]
+    return scopes
 
 
 def page_names(snippet: str) -> set[str]:
@@ -136,7 +186,7 @@ def page_names(snippet: str) -> set[str]:
     if CAMEL_NAME.fullmatch(snippet):
         return {snippet}
     text = bare(snippet)
-    local = _local(text)
+    scopes = _scopes(text)
     names: set[str] = set()
     for found in re.finditer(NAME, text):
         before, after = text[:found.start()].rstrip(), text[found.end():].lstrip()
@@ -145,7 +195,8 @@ def page_names(snippet: str) -> set[str]:
         if before.endswith('.') and not before.endswith('...'):
             if re.search(r'\b(?:window|globalThis)\??\.$', before):
                 names.add(found[0])
-        elif not (after.startswith(':') and before[-1:] in {'{', ','}) and found[0] not in local:
+        elif not (after.startswith(':') and before[-1:] in {'{', ','}) \
+                and not any(name == found[0] and start <= found.start() < end for name, start, end in scopes):
             names.add(found[0])
     return names
 

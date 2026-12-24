@@ -56,6 +56,7 @@ formats = [
   "src/aosr/gui/material_preferences.py",
   "src/aosr/gui/modal_jobs.py",
   "src/aosr/gui/opening_contract.py",
+  "src/aosr/gui/placement_rows.py",
   "src/aosr/gui/result_list.py",
   "src/aosr/gui/result_missing.py",
   "src/aosr/gui/room_model.py",
