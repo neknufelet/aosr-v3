@@ -26,9 +26,10 @@ from aosr.scoring import ranking
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_three_axis import score_three_axis
+from aosr.scoring.low_frequency_three_axis_jax import COMPONENTS, ThreeAxisObjectiveArrays, three_axis_from_pressures
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.receiver_set import primary_cross
-from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants, constant_material_flags
+from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_material_flags
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import reference_document, relative_item
 from tests.engine._geometric_early_jax_cases import scattering
@@ -108,15 +109,25 @@ def numpy_result(scheme: Scheme, pressure: np.ndarray) -> SchemeResult:
         physics_identity='phys-v1:'+'0'*64, run_date=date(2026,11,8), fem_energies=injected)
 
 
+def jax_low_frequency(c: SixCategoryConstants, pressure: jnp.ndarray, scored: SixCategoryArrays, *, compiled: bool = False) -> list[float]:
+    """搜尋那一側的低頻，次序同 :func:`numpy_low_frequency`：七細項用六類那一支的同一份常數與算式（六類的回傳沒有帶細項），
+    三軸與低頻那一類取六類算出來的那幾格。"""
+    def measure(values: jnp.ndarray) -> ThreeAxisObjectiveArrays:
+        return three_axis_from_pressures(c.low_frequency(), jnp.transpose(values, (2, 0, 1)))
+    components = (jax.jit(measure) if compiled else measure)(pressure).components_db
+    return [*np.asarray(components).tolist(), *np.asarray(scored.low_frequency_axes).tolist(), float(scored.low_frequency_cost)]
+
+
 def numpy_low_frequency(scheme: Scheme, pressure: np.ndarray) -> list[float]:
-    """正式評分的低頻：三軸代價與低頻那一類的代價（同一份聲壓走正式管線，三軸從正式酬載重算）。"""
+    """正式評分的低頻：七細項（dB）、三軸代價、低頻那一類的代價（同一份聲壓走正式管線，前兩樣從正式酬載重算）。"""
     result = numpy_result(scheme, pressure)
     evaluation = next(e for e in result.candidate.evaluations if e.category.value == 'low_frequency_response')
     assert isinstance(evaluation.payload, LowFrequencyResponsePayload)
     score = score_three_axis(evaluation.payload.evaluation, three_axis_settings(load_quality_targets(TARGETS), scheme.purpose))
     axes = (score.axis_low, score.axis_mid, score.axis_seat)
     assert None not in axes
-    return [*(float(value) for value in axes if value is not None), float(numpy_costs(result)[0][-1])]
+    found = {item.name: float(item.value_db) for item in score.components if item.value_db is not None}
+    return [*(found[name] for name in COMPONENTS), *(float(value) for value in axes if value is not None), float(numpy_costs(result)[0][-1])]
 
 
 def numpy_costs(result: SchemeResult) -> tuple[np.ndarray, float]:

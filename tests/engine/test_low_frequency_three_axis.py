@@ -43,6 +43,7 @@ from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import DIRECTIONS
+from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 PURPOSE = "dedicated_two_channel_listening_room"
@@ -677,6 +678,8 @@ class JaxMeasured(TypedDict):
     cases: dict[str, JaxCase]
     kinks: dict[str, list[dict[str, float | str | bool]]]
     unusable: dict[str, dict[str, bool]]
+    near_equal_sides: dict[str, dict[str, float]]
+    bass_floor_sides: list[dict[str, float | str | bool]]
 
 
 @pytest.fixture(scope="module")
@@ -698,18 +701,62 @@ def _values(row: dict[str, list[str]], name: str) -> np.ndarray:
 
 
 @pytest.mark.parametrize("name", JAX_CASES)
-def test_jax_ruler_matches_the_formal_ruler_item_by_item(jax_measured: JaxMeasured, name: str) -> None:
-    """抓：少扣直線、截尾份量或平手次序不同、左右差漏算、缺低頻先截零再平均、座位取錯列；單精度聲壓也要在搜尋那把尺內。"""
+def test_jax_ruler_matches_the_formal_ruler_item_by_item(
+        jax_measured: JaxMeasured, name: str, record_property: Callable[[str, object], None]) -> None:
+    """抓：少扣直線、截尾份量或平手次序不同、左右差漏算、缺低頻先截零再平均、座位取錯列。
+
+    雙精度照登記的方法比：真值非零用相對差、恰零要恰零，不加下限（#2142 審查）。單精度登記的是「只量不登記」，沒有門檻，
+    這裡只守型別與有限，實際差記在 junit 屬性；閘門只看顯卡那份考卷的搜尋總分絕對差。
+    這幾題都不含左右幾乎相同的輸入，那一種見 test_nearly_equal_sides_are_rounding_and_outside_the_registered_ruler。"""
     record = jax_measured["cases"][name]
-    double, single = contract_value("stage_one_objective_jax_vs_python"), contract_value("six_category_search_gpu_single_vs_cpu_double")
+    ruler = contract_value("stage_one_objective_jax_vs_python")
     for part in ("components_db", "axes", "sum3"):
         want = _values(record["formal"], part)
-        for mode, row, ruler in (("eager", record["eager"], double), ("jit", record["jit"], double),
-                                 ("pressure", record["pressure"], double), ("single", record["single"], single)):
+        for mode, row in (("eager", record["eager"]), ("jit", record["jit"]), ("pressure", record["pressure"])):
             got = _values(row, part)
             assert got.shape == want.shape
-            assert np.all(np.abs(got - want) <= ruler * np.maximum(np.abs(want), 1.0)), (mode, part, got, want)
+            assert _within_contract(got, want, ruler), (mode, part, got, want)
+        single = _values(record["single"], part)
+        assert single.shape == want.shape and np.all(np.isfinite(single))
+        record_property(f"single_{name}_{part}_largest_difference", float(np.max(np.abs(single - want))))
     assert record["single_dtype"] == "float32"
+
+
+def test_registered_ruler_catches_a_wrong_small_component() -> None:
+    """審查 A 的植錯：左右差 0.125 dB 錯了 2^-37，以前拿 1 dB 當分母的寫法放得過；照登記的相對差必須紅。"""
+    want, ruler = np.asarray([0.125]), contract_value("stage_one_objective_jax_vs_python")
+    assert _within_contract(want, want, ruler) and not _within_contract(want + 2.0**-37, want, ruler)
+    assert not _within_contract(np.asarray([5.4e-31]), np.asarray([0.0]), ruler)  # 真值恰零只收恰零
+
+
+def test_nearly_equal_sides_are_rounding_and_outside_the_registered_ruler(
+        jax_measured: JaxMeasured, record_property: Callable[[str, object], None]) -> None:
+    """照實記下的限制，不是合格證明：左右幾乎相同時，相對誤差會超過登記的尺，登記的比較範圍也沒有這種輸入。
+
+    左右差是兩個約 70 dB 的數相減，兩邊各剩約 1e-14 dB 的捨入。審查 A 實測左 70、右 69.9999 dB：正式 0.00010000000000331966、
+    JAX 0.0001000000000175305，絕對差 1.42e-14 dB，登記的尺只准 1.46e-15，超過約 9.8 倍。差到地板（70 dB 時約 1e-12 dB）以下，
+    正式還讀得到、JAX 歸零。這一輪的決定是不改算式、不加例外；差的大小只記錄。"""
+    rows = jax_measured["near_equal_sides"]
+    for name, row in rows.items():
+        assert math.isfinite(row["jax"]) and row["formal"] > 0.0
+        record_property(f"near_equal_sides_{name}_difference", abs(row["jax"] - row["formal"]))
+    assert rows["1e-4"]["jax"] > 0.0 and rows["5e-13"]["jax"] == 0.0
+
+
+def test_bass_deficit_drops_only_what_is_below_the_rounding_floor(jax_measured: JaxMeasured) -> None:
+    """抓：缺低頻沒套捨入地板（全平曲線編譯後剩 5.4e-31），或地板太高、把略高於地板的真實缺低頻也歸零、梯度斷掉。
+
+    地板沿用第一階段既有的倍率（倍率 × 精度 × 該房間最大的 dB），是捨入處理，不是評分門檻；雙精度 71.3 dB 時約 1e-12 dB。"""
+    rows = jax_measured["bass_floor_sides"]
+    assert {(row["dtype"], row["floors"]) for row in rows} == {(kind, at) for kind in ("float64", "float32") for at in (0.0, 0.25, 4.0)}
+    for row in rows:
+        value, largest = float(row["value"]), float(row["largest"])
+        assert row["finite"] and largest < 1.0
+        if float(row["floors"]) < 1.0:
+            assert value == 0.0 == largest, row
+        else:
+            assert value > float(row["floor_db"]) and largest > 0.0, row
+    assert all(float(row["floor_db"]) < 1e-11 for row in rows if row["dtype"] == "float64")
 
 
 def test_jax_cases_really_cover_what_they_are_named_for(jax_measured: JaxMeasured) -> None:

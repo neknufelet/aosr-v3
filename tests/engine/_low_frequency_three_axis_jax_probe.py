@@ -19,6 +19,7 @@ from aosr.scoring.low_frequency_three_axis_jax import (
 )
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet, primary_cross
+from aosr.scoring.stage_one_objective_jax import rms_floor_factor
 from tests.engine import _low_frequency_three_axis_reference as ref
 from tests.engine.test_material_gradient import DIFFERENCE_STEP
 
@@ -112,6 +113,37 @@ def measure(name: str) -> dict[str, object]:
                 gradient_largest=float(np.max(np.abs(slope))), common_gain=float(np.sum(slope)))
 
 
+def near_equal_sides() -> dict[str, dict[str, float]]:
+    """左右只差一點點（審查 A）：兩個約 70 dB 的數相減，正式與 JAX 各自留下捨入渣；差到地板以下 JAX 當零。"""
+    constants = three_axis_objective_constants(AXIS, SETTINGS, RECEIVERS, 2, frequency_axis=LowFrequencyAxis.SEARCH_48)
+    index, found = COMPONENTS.index("lr_diff_rms_mid_db"), {}
+    for name, apart_db in (("1e-4", 1e-4), ("5e-13", 5e-13)):
+        pair = ref.flat_seats(AXIS, 70.0), ref.flat_seats(AXIS, 70.0 - apart_db)
+        arrays = three_axis_from_energies(constants, jnp.asarray(_array(pair, RECEIVERS)))
+        found[name] = dict(formal=float.fromhex(_formal(pair)["components_db"][index]), jax=float(arrays.components_db[index]))
+    return found
+
+
+def bass_floor_sides() -> list[dict[str, object]]:
+    """缺低頻的捨入地板上下各一點：全平曲線只把低頻那一段壓低幾個地板；地板照產品同一個倍率算。"""
+    constants = three_axis_objective_constants(AXIS, SETTINGS, RECEIVERS, 2, frequency_axis=LowFrequencyAxis.SEARCH_48)
+    index, level = COMPONENTS.index("bass_deficit_db"), 71.3
+    evaluate = jax.jit(jax.value_and_grad(lambda values: three_axis_from_energies(constants, values).components_db[index]))
+    low, high = SETTINGS.measure.bass_range_hz
+    rows: list[dict[str, object]] = []
+    for dtype in (jnp.float64, jnp.float32):
+        floor = rms_floor_factor(dtype) * level
+        for floors in (0.0, 0.25, 4.0):
+            drop = np.where((AXIS >= low) & (AXIS <= high), floors * floor, 0.0)
+            seats = _raised(ref.flat_seats(AXIS, level), -drop)
+            energies = _array((seats, seats), RECEIVERS)
+            value, slope = evaluate(jnp.asarray(energies, dtype=dtype))
+            steps = np.asarray(slope, dtype=np.float64) * energies
+            rows.append(dict(dtype=str(value.dtype), floors=floors, floor_db=floor, value=float(value),
+                             finite=bool(np.all(np.isfinite(steps))), largest=float(np.max(np.abs(steps)))))
+    return rows
+
+
 def kinks() -> dict[str, object]:
     """不平滑的點：窗內排序平手、缺低頻剛好在零、座位與左右剛好相同；在點上與兩側各推一點點，梯度都要有限而且一樣大小。"""
     constants = three_axis_objective_constants(AXIS, SETTINGS, RECEIVERS, 2, frequency_axis=LowFrequencyAxis.SEARCH_48)
@@ -159,7 +191,8 @@ def unusable() -> dict[str, dict[str, bool]]:
 
 
 def main(output: Path) -> None:
-    output.write_text(json.dumps(dict(cases={name: measure(name) for name in CASES}, kinks=kinks(), unusable=unusable()), allow_nan=False), encoding="utf-8")
+    output.write_text(json.dumps(dict(cases={name: measure(name) for name in CASES}, kinks=kinks(), unusable=unusable(),
+                                      near_equal_sides=near_equal_sides(), bass_floor_sides=bass_floor_sides()), allow_nan=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

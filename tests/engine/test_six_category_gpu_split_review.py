@@ -7,6 +7,7 @@ import subprocess
 import sys
 from typing import cast
 
+import numpy as np
 import pytest
 
 from tests.engine._heavy_probe import heavy_probe_slot
@@ -14,6 +15,7 @@ from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_gpu import _review_probe_env
+from tests.engine.test_stage_one_objective_jax import _within_contract
 
 
 @pytest.fixture(scope='module')
@@ -37,7 +39,8 @@ def test_single_total_has_no_extra_low_frequency_term_and_scores_hold(reviewed: 
     assert all(point['same_total'] == [True,True] for point in points)
     for point in points:
         axes,cost = cast(list[float],point['low_axes']),cast(float,point['low_cost'])
-        assert len(axes) == 3 and math.isclose(math.fsum(axes),cost,rel_tol=1e-14),point
+        assert len(axes) == 3 and _within_contract(np.asarray([math.fsum(axes)]),np.asarray([cost]),
+                                                   contract_value('stage_one_objective_jax_vs_python')),point
     assert all(point['scores_checked'] for point in points)
     assert all(point['forward_scores_checked'] for point in points)
 

@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -18,6 +18,7 @@ from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_six_category_jax import _tolerances
+from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL, IMPEDANCE_ABS, REFERENCE_REL
 
 
@@ -45,13 +46,13 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
 
 @pytest.mark.parametrize('mode', ('eager', 'jit'))
 def test_low_frequency_axes_match_the_formal_score(measured: dict[str, object], mode: str) -> None:
-    """抓：搜尋的低頻不是正式那把三項低頻尺、三軸排錯，或總分又混進正式評分沒有的項。"""
+    """抓：搜尋的低頻不是正式那把三項低頻尺、七細項或三軸排錯，或總分又混進正式評分沒有的項。"""
     controls = cast(dict[str, dict[str, object]], measured['controls'])
     for name, row in controls.items():
         actual, formal = np.asarray(row[mode]), np.asarray(row['formal'])
-        ruler = contract_value('stage_one_objective_jax_vs_python')*np.maximum(np.abs(formal), 1.)
-        assert np.all(np.abs(actual-formal) <= ruler), (name, row)
-        assert np.all(formal > 0), (name, formal)
+        assert formal.shape == (11,)
+        assert _within_contract(actual, formal, contract_value('stage_one_objective_jax_vs_python')), (name, row)
+        assert np.all(formal[7:] > 0), (name, formal)
         assert row['same_total'] == [True, True], (name, row)
 
 
@@ -94,14 +95,17 @@ def test_on_wall_categories_and_product_match_numpy(measured: dict[str, object],
 
 def test_search_prefers_the_same_material_as_the_formal_score(measured: dict[str, object]) -> None:
     """#2142 抓：搜尋目標用另一把低頻尺，挑出來的材料正式評分反而較差；兩份材料的差照正式總分走，不是只有方向對。"""
-    row = cast(dict[str, dict[str, float]], measured['ranking'])
+    row = cast(dict[str, dict[str, Any]], measured['ranking'])
     first, second = row['first'], row['second']
     formal, search = second['formal']-first['formal'], second['objective']-first['objective']
     assert abs(formal) > .05, row
     assert np.sign(search) == np.sign(formal), (search, formal, row)
+    allowed = 0.
     for item in (first, second):
-        ruler = contract_value('stage_one_objective_jax_vs_python')*max(abs(item['formal_low']), 1.)
-        assert abs(item['low']-item['formal_low']) <= ruler, item
+        costs = np.asarray(item['formal_costs'])
+        assert _within_contract(np.asarray([item['low']]), costs[-1:], contract_value('stage_one_objective_jax_vs_python')), item
+        allowed += float(np.dot(np.asarray(measured['ranking_weights']), _tolerances(costs)))
+    assert abs(search-formal) <= allowed, (search, formal, allowed)  # 兩份總分各自的登記尺相加
 
 
 def test_template_validation_axis_covers_all_four_lanes(measured: dict[str, object]) -> None:

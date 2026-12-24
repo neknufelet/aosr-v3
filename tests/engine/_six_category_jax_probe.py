@@ -67,7 +67,7 @@ def _measure(
         objective_total=float(result.objective_total), flags=np.asarray(result[6:12]).tolist(),
         dtypes=[str(x.dtype) for x in result[:6]], single_dtypes=[str(x.dtype) for x in single[:6]],
         low_formal=cases.numpy_low_frequency(scheme, np.asarray(inputs[4])),
-        low_double=np.asarray(result.low_frequency_axes).tolist(), low_compiled=np.asarray(compiled.low_frequency_axes).tolist(),
+        low_double=cases.jax_low_frequency(c, inputs[4], result), low_compiled=cases.jax_low_frequency(c, inputs[4], compiled, compiled=True),
         compile_s=seconds, constant_material=np.asarray(inputs[5]).tolist(), reused_constants=constants is not None, reflection_coverage=coverage, weights=c.category_weights.tolist(), fs=float(result.schroeder_frequency_hz),
         reflection_orders=[int(max(c.order[int(c.path_offsets[int(i)]):int(c.path_offsets[int(i)+1])])) for i in c.primary_pair_indices])
     return record, c, inputs, run

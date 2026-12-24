@@ -74,14 +74,13 @@ def capture(objective: chain.SixCategoryChainObjective, theta: jax.Array) -> tup
 
 def control(model: ReducedModel, scheme: Scheme, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array, *,
             scattering_by_wall: Mapping[str, float] | None) -> dict[str, object]:
-    """低頻三軸與低頻那一類：搜尋鏈（即時、編譯後）對同一份聲壓、匯出方案走的正式評分。"""
+    """低頻七細項、三軸與低頻那一類：搜尋鏈（即時、編譯後）對同一份聲壓、匯出方案走的正式評分。"""
     objective = factory(model, designs, c, scattering_by_wall=scattering_by_wall)
     captured, inputs = capture(objective, theta)
     formal = cases.numpy_low_frequency(exported_scheme(scheme, designs, theta), np.asarray(inputs[4]))
-    result: dict[str, object] = dict(formal=formal, eager=[*np.asarray(captured.categories.low_frequency_axes).tolist(),
-                                                           float(captured.categories.low_frequency_cost)])
+    result: dict[str, object] = dict(formal=formal, eager=cases.jax_low_frequency(c, inputs[4], captured.categories))
     compiled = jax.jit(objective)(theta)[1]
-    result['jit'] = [*np.asarray(compiled.categories.low_frequency_axes).tolist(), float(compiled.categories.low_frequency_cost)]
+    result['jit'] = cases.jax_low_frequency(c, inputs[4], compiled.categories, compiled=True)
     result['same_total'] = [np.asarray(aux.objective_total).tobytes() == np.asarray(aux.product_total).tobytes() for aux in (captured, compiled)]
     return result
 
@@ -142,7 +141,7 @@ def ranking_measure(model: ReducedModel, scheme: Scheme, c: SixCategoryConstants
         theta = jnp.asarray(depths)
         result, inputs = capture(objective, theta)
         costs, total = cases.numpy_costs(cases.numpy_result(exported_scheme(scheme, designs, theta), np.asarray(inputs[4])))
-        rows[name] = dict(objective=float(result.objective_total), formal=float(total), formal_low=float(costs[-1]),
+        rows[name] = dict(objective=float(result.objective_total), formal=float(total), formal_costs=costs.tolist(),
                           low=float(result.categories.low_frequency_cost))
     return rows
 
@@ -305,7 +304,7 @@ def main(output: Path) -> None:
         after = calls
     output.write_text(json.dumps(dict(controls=controls, materials=materials, end_to_end=end_to_end, gradients=gradients,
         single=single, invalid=invalid, rejections=rejected, build_calls=build_calls, build_calls_after_candidates=after,
-        numpy_on_wall=numpy_on_wall, ranking=ranking, template_axes=template_axes), allow_nan=False))
+        numpy_on_wall=numpy_on_wall, ranking=ranking, ranking_weights=c.category_weights.tolist(), template_axes=template_axes), allow_nan=False))
 
 
 if __name__ == '__main__':

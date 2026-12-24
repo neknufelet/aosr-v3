@@ -60,7 +60,9 @@ def measure(name: str) -> dict[str, object]:
     names = score_array_names(c)
     dynamic = jax.jit(lambda arrays, *args: six_category_costs(c._replace(**dict(zip(names, arrays, strict=True))), *args))(
         double_precision_score_arrays(c), *inputs) if name == 'whole' else None
-    return dict(reference=values.tolist(), reference_total=total, double=np.asarray(result[:6]).tolist(),
+    return dict(low_formal=cases.numpy_low_frequency(scheme, np.asarray(inputs[4])), low_double=cases.jax_low_frequency(c, inputs[4], result),
+        low_compiled=cases.jax_low_frequency(c, inputs[4], compiled, compiled=True),
+        reference=values.tolist(), reference_total=total, double=np.asarray(result[:6]).tolist(),
         compiled=np.asarray(compiled[:6]).tolist(), dynamic=None if dynamic is None else np.asarray(dynamic[:6]).tolist(),
         dynamic_names=[n for n in names if n.startswith('fixed_')], product_total=float(result.product_total), flags=np.asarray(result[6:12]).tolist(),
         swapped=np.asarray(swapped[:6]).tolist(), weights=c.category_weights.tolist(),

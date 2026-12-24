@@ -19,6 +19,7 @@ from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
+from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 CONTRACTS = ('timbre_cost_jax_vs_python', 'listening_area_cost_jax_vs_python',
@@ -75,13 +76,13 @@ def test_end_to_end_each_category_and_product_total(measured: dict[str, object],
 
 @pytest.mark.parametrize('name', ('whole', 'zoned', 'furniture'))
 def test_low_frequency_axes_match_the_formal_ruler_and_nothing_else_enters_the_total(measured: dict[str, object], name: str) -> None:
-    """抓：三軸排錯或漏一軸，或搜尋總分又混進正式評分沒有的項（#2142）。"""
+    """抓：七細項或三軸排錯、漏一項，或搜尋總分又混進正式評分沒有的項（#2142）；照登記的相對差比，不加下限。"""
     record = _record(measured, name)
     formal = np.asarray(record['low_formal'], dtype=float)
-    ruler = contract_value('stage_one_objective_jax_vs_python')*np.maximum(np.abs(formal), 1.)
+    assert formal.shape == (11,)
     for key in ('double', 'compiled'):
-        actual = [*cast(list[float], record['low_'+key]), cast(list[float], record[key])[-1]]
-        assert np.all(np.abs(np.asarray(actual)-formal) <= ruler), (name, key, actual, formal)
+        actual = np.asarray(record['low_'+key], dtype=float)
+        assert _within_contract(actual, formal, contract_value('stage_one_objective_jax_vs_python')), (name, key, actual, formal)
     assert record['objective_total'] == record['product_total']
 
 

@@ -7,8 +7,9 @@ Florian 2026-12-24 回「改成一樣 (recommended)」：最佳化材料要用�
 
 哪些地方不平滑（都是連續、分段可微；值不變，只決定梯度取哪一邊）：
 - 截尾平均要把窗內的 dB 排序：名次互換的那一點有折角，梯度照現在的名次走（同值照頻率先後，跟正式那支的穩定排序一樣）。
-- 凹洞與窄峰截零、缺低頻截零：折角在零，兩邊各取一半。
-- 均方根在零點：不到地板（輸入精度的捨入量級，沿用第一階段那個倍率）時值與梯度一起歸零，不把捨入渣放大成假梯度。
+- 凹洞與窄峰截零：折角在零，兩邊各取一半。
+- 均方根與缺低頻在零點：不到地板（輸入精度的捨入量級，沿用第一階段那個倍率；雙精度 71 dB 時約 1e-12 dB）時值與梯度一起歸零，
+  不把捨入渣當成分數或放大成假梯度。這是捨入處理，不是評分門檻；代價是左右或座位幾乎相同、差不到地板的輸入，正式還讀得到、這裡是零。
 
 精度跟輸入走；常數在運算前轉成輸入的精度，不改全域設定。任一支喇叭在讀得到的頻點上有非正或非有限能量，整把尺是 NaN（不可估）。
 """
@@ -154,12 +155,12 @@ def _components(c: ThreeAxisObjectiveConstants, levels: jax.Array) -> jax.Array:
     shape = primary - primary[:, :1]
     dip = jnp.maximum(-_off_own_line(c, _trimmed_smooth(c, shape)), 0.0)
     peak = jnp.maximum(_off_own_line(c, shape), 0.0)
-    balance = jnp.sum((bands[_BASS] - bands[_REFERENCE]) * shape, axis=-1)
+    deficit = -jnp.mean(jnp.sum((bands[_BASS] - bands[_REFERENCE]) * shape, axis=-1))
     seats = jnp.mean(_weighted_rms(surrounding - primary[:, None, :], bands[_SEAT], floor[:, None]), axis=-1)
     found: dict[ComponentName, jax.Array] = {
         "wide_dip_rms_low_db": jnp.mean(_weighted_rms(dip, bands[_LOW], floor)),
         "raw_peak_rms_low_db": jnp.mean(_weighted_rms(peak, bands[_LOW], floor)),
-        "bass_deficit_db": jnp.maximum(-jnp.mean(balance), 0.0),
+        "bass_deficit_db": jnp.where(deficit > jnp.max(floor), deficit, 0.0),
         "wide_dip_rms_mid_db": jnp.mean(_weighted_rms(dip, bands[_MID], floor)),
         "raw_peak_rms_mid_db": jnp.mean(_weighted_rms(peak, bands[_MID], floor)),
         "lr_diff_rms_mid_db": _weighted_rms(primary[0] - primary[1], bands[_MID], jnp.max(floor)),
