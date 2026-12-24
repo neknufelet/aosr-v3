@@ -53,6 +53,7 @@ from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from tests.engine._material_gradient_templates_probe import kept_walls
 from tests.engine import _zone_rom_case as zone_rom_case
+from tests.engine._probe_jax_cache import opened_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._material_gradient_legacy import legacy_stopping_settings
@@ -527,7 +528,7 @@ def probe(chain_model: ReducedModel, tmp_path_factory: pytest.TempPathFactory) -
                "kept": {name: material.model_dump(mode="json") for name, material in _probe_walls().items()},
                "scheme": _document()}
     (directory / "problem.json").write_text(json.dumps(problem), encoding="utf-8")
-    env = child_process_env(threads=1).copy()
+    env = child_process_env(threads=1, jax_cache_dir=opened_jax_cache_dir()).copy()
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(directory), "1"

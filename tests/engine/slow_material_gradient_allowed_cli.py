@@ -41,6 +41,7 @@ from aosr.physics.fem_reduced_store import save_reduced
 from aosr.reporting.fem_reduced_scheme import export_operators
 from aosr.reporting.scheme import load_scheme
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.slow_material_gradient_library_cli import _run
 from tests.engine.test_material_gradient_allowed import _ENTRY, BUILT, CARPET, MEASURED

@@ -25,6 +25,7 @@ from aosr.materials import library
 from aosr.materials import search_library as materials
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._probe_jax_cache import opened_jax_cache_dir, slow_jax_cache as slow_jax_cache
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import PRESETS, WAIT_S, Record, _command, _start_args
@@ -45,8 +46,8 @@ def _entry(flow: float = 20000.0) -> library.LibraryEntry:
 
 
 def _web_env(directory: Path) -> dict[str, str]:
-    """網頁開服務給命令列的那一份環境；雙精度由命令列入口自己開。"""
-    env = forward_cpu_pins(child_process_env(threads=1))
+    """網頁開服務給命令列的那一份環境（編譯快取一樣開著，只是放本輪暫存）；雙精度由命令列入口自己開。"""
+    env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=opened_jax_cache_dir()))
     env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(directory), "1"
     return env
 

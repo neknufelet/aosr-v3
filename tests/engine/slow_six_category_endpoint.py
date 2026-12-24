@@ -10,6 +10,7 @@ from aosr.gradient.endpoint_run import EndpointRecord, read_endpoint, run_endpoi
 from aosr.gradient.report import _endpoint_section
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._scheme_cache import shared_json
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._gradient_probe_env import endpoint_probe_env
 from tests.engine._heavy_probe import heavy_probe_slot
 

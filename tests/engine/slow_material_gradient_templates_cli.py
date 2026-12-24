@@ -31,6 +31,7 @@ from aosr.gradient.report import (
 )
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.reporting.scheme import load_scheme
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators

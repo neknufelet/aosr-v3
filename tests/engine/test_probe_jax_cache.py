@@ -10,10 +10,22 @@ from pathlib import Path
 import pytest
 
 from aosr import runtime
+from governance.status.slow_tests import is_gpu_slow_file
+from tests.engine import _probe_jax_cache, slow_material_gradient_library_cli, test_material_gradient_cli
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._gradient_probe_env import endpoint_probe_env
 from tests.engine._probe_jax_cache import CACHE_DIR_NAME, probe_jax_cache_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+CACHE_VARS = {runtime.COMPILATION_CACHE_DIR_VAR, runtime.PERSISTENT_CACHE_MIN_COMPILE_TIME_VAR,
+              runtime.PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR}
+# 不匯入 slow_jax_cache 的慢考卷，各一句為什麼；新的一支不在這裡、也沒匯入就紅。
+OWN_CACHE = {
+    "slow_fresnel_edge_boundaries.py": "整套在考卷行程裡算，不開子行程",
+    "slow_gui_gradient_jobs.py": "照產品走網頁的預設快取，conftest.py 已把它指到本輪暫存",
+    "slow_six_category_search.py": "只讀 test_six_category_gpu.py 的 measured 夾具，那裡已經接好",
+}
 
 CONCURRENT_PROBE = """
 import json
@@ -68,6 +80,26 @@ def test_probe_cache_dir_handles_concurrent_xdist_worker_layout(
     assert master_dir == master_base / CACHE_DIR_NAME
     assert worker_dir == worker_base.parent / CACHE_DIR_NAME
     assert master_dir.is_dir() and worker_dir.is_dir()
+
+
+def test_slow_exam_helpers_carry_the_run_cache_only_while_opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """共用小工具：慢考卷打開時帶同一個目錄，其餘環境一格不變；沒打開（快考卷、顯卡考卷）一格快取設定都沒有（#2151）。"""
+    helpers = (test_material_gradient_cli._env, slow_material_gradient_library_cli._web_env, endpoint_probe_env)
+    closed = [helper(tmp_path) for helper in helpers]
+    assert all(not CACHE_VARS & env.keys() for env in closed)
+    monkeypatch.setattr(_probe_jax_cache, "_opened", tmp_path / CACHE_DIR_NAME)
+    for helper, before in zip(helpers, closed, strict=True):
+        env = helper(tmp_path)
+        assert env[runtime.COMPILATION_CACHE_DIR_VAR] == str(tmp_path / CACHE_DIR_NAME)
+        assert {name: value for name, value in env.items() if name not in CACHE_VARS} == before
+
+
+def test_every_cpu_slow_exam_opens_the_run_cache_or_says_why_not() -> None:
+    """慢考卷漏匯入不會紅、只會每支子行程重編一次；所以每一支都要表態。"""
+    slow = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("slow_*.py")
+            if not is_gpu_slow_file(path.name)}
+    opened = {name for name, text in slow.items() if "slow_jax_cache as slow_jax_cache" in text}
+    assert opened and slow.keys() - opened == OWN_CACHE.keys()
 
 
 def _run_concurrent_probe(cache_dir: Path, factor: float) -> tuple[str, str]:

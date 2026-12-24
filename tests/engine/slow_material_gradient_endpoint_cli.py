@@ -33,6 +33,7 @@ from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validati
 from aosr.physics.fem_reduced_store import load_reduced, save_reduced
 from aosr.reporting.scheme import load_scheme
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
