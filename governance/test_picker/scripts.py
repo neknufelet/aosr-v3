@@ -18,17 +18,26 @@ CAMEL_NAME = re.compile(r'[a-z_$][\w$]*[A-Z][\w$]*')
 WRAPPED = re.compile(r'^\((?:async )?(?:\(\) => |function ?\(\) ?)\{.*?^\}\)\(\);?', re.S | re.M)
 PAIRS = {'(': ')', '[': ']', '{': '}'}
 CONTINUES = re.compile(r'\s*[,.?:+\-*/|&=]')
-WORD_OR_MARK = re.compile(r'[\w$]+|\.{3}|\+\+|--|=>|.', re.S)
+# 字串與註解外面的非 ASCII 字元，在 JavaScript 裡只會是空白或識別字的一部分（組合重音、零寬連字，``\w`` 都不收）。
+WORD = re.compile(r'(?:[\w$]|[^\x00-\x7f\s\ufeff])+')
+MARK = re.compile(r'\.{3}|\+\+|--|=>|.', re.S)
 # 正規式字面值連尾端旗標：反斜線跳一格，方括號字元集裡的斜線不算結尾，不能換行。
 REGEX = re.compile(r'/(?:[^\\/\[\n]|\\[^\n]|\[(?:[^\\\]\n]|\\[^\n])*+\])++/\w*')
-# 斜線前面是這些字，後面接的是正規式；是別的字、數字或 VALUE_ENDS 就是除號。
+# 斜線前面是這些字或符號，後面接的是正規式；是別的字、數字或 VALUE_ENDS 就是除號；其他（大括號收尾、片段開頭、
+# 網頁標籤、網址樣式 ``^/api/runs$``、不認得的字元）一律當分不清。
 REGEX_WORDS = frozenset({'return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'instanceof',
                          'yield', 'await', 'default', 'extends'})
+REGEX_MARKS = frozenset({'(', ',', '=', ':', '[', '!', '&', '|', '?', '{', ';', '+', '-', '~', '=>', '...'})
 VALUE_ENDS = frozenset({')', ']', '"', '.', '++', '--'})
-# 光看前一個字分不清：片段開頭、大括號收尾（一塊程式或一個物件）、網頁標籤、網址樣式（``^/api/runs$``、``**/x/y``）、也能當變數名的字。
-UNCLEAR = frozenset({'', '}', '<', '>', '^', '*', '%', 'of', 'yield', 'await'})
+# 也能當變數名的字，看不出後面是哪一種。
+MAYBE_NAMES = frozenset({'of', 'yield', 'await'})
 # 這幾個字後面的括號收尾後是新的一句，不是一個值。
 CONDITIONS = frozenset({'if', 'while', 'for', 'with'})
+# 名字要被宣告或掛到整頁上，一定有一次站在這些字或符號後面（中間可以隔註解）。只預看不吃掉：網址的冒號後面像註解，不能連下一行的宣告一起跳過。
+DECLARING = re.compile(r'(?:\b(?:function|class|const|let|var)\b|\b(?:window|globalThis)\b\s*\??\.|[*,{\[:]|\.{3})'
+                       rf'(?=(?:\s|//[^\n]*+|/\*.*?\*/)*+({NAME}))', re.S)
+NOT_NAMES = REGEX_WORDS | {'const', 'let', 'var', 'function', 'class', 'async', 'if', 'for', 'while', 'try', 'catch', 'finally', 'switch',
+                           'break', 'continue', 'this', 'null', 'true', 'false', 'undefined', 'window', 'globalThis'}
 
 
 def _quoted(source: str, start: int) -> int:
@@ -46,10 +55,10 @@ def _template(source: str, at: int) -> int:
     return at
 
 
-def bare(source: str, *, guess: bool = True) -> tuple[str, bool]:
+def bare(source: str) -> tuple[str, bool]:
     """拿掉註解、引號字串與正規式；樣板字串只留 ``${…}`` 裡的程式。
 
-    回傳剩下的程式，與裡面有沒有分不清是除號還是正規式的斜線；分不清的照 ``guess`` 當（真＝正規式）。"""
+    回傳剩下的程式，與裡面有沒有分不清是除號還是正規式的斜線；有的話從那裡往後都不準，不能只看剩下的程式。"""
     out: list[str] = []
     holes: list[int] = []
     openers: list[str] = []  # 每個還沒收尾的小括號前面那個字
@@ -73,16 +82,12 @@ def bare(source: str, *, guess: bool = True) -> tuple[str, bool]:
                 at, last = at + 1, '('
             out.append('"";')
             at += 1
-        elif char == '/' and (found := REGEX.match(source, at)) and (last in UNCLEAR or _starts_regex(last)):
-            unclear = unclear or last in UNCLEAR
-            if last in UNCLEAR and not guess:
-                out.append(char)
-                at, last = at + 1, char
-                continue
+        elif char == '/' and (found := REGEX.match(source, at)) and (regex := _starts_regex(last)) is not False:
+            unclear = unclear or regex is None
             at, last = found.end(), '"'
             out.append('""')
         else:
-            token = WORD_OR_MARK.match(source, at)
+            token = WORD.match(source, at) or MARK.match(source, at)
             word = token[0] if token else char
             depth += (word == '{') - (word == '}')
             out.append(word)
@@ -91,14 +96,19 @@ def bare(source: str, *, guess: bool = True) -> tuple[str, bool]:
                 openers.append(last)
             closed = openers.pop() if word == ')' and openers else ''
             if not word.isspace():
-                # 點後面的字是屬性名，``row.return / 2`` 是除號；``if (…)`` 收尾後是新的一句。
-                last = '"' if last == '.' and re.match(r'[\w$]', word) else ';' if closed in CONDITIONS else word
+                # 點或井號後面的字是屬性名，``row.return / 2`` 是除號；``if (…)`` 收尾後是新的一句，``await (…)`` 看不出。
+                last = '"' if last in {'.', '#'} and WORD.match(word) else ';' if closed in CONDITIONS \
+                    else '' if closed == 'await' else word
     return ''.join(out), unclear
 
 
-def _starts_regex(last: str) -> bool:
-    """前一個字或符號後面的斜線是不是正規式的開頭。"""
-    return last in REGEX_WORDS if re.match(r'[\w$]', last) else last not in VALUE_ENDS
+def _starts_regex(last: str) -> bool | None:
+    """前一個字或符號後面的斜線是不是正規式的開頭；分不清回 ``None``。"""
+    if last in MAYBE_NAMES:
+        return None
+    if last in REGEX_WORDS | REGEX_MARKS:
+        return True
+    return False if last in VALUE_ENDS or WORD.match(last) else None
 
 
 def _pattern(text: str, start: int) -> int:
@@ -144,12 +154,12 @@ def _declared(text: str, at: int) -> set[str]:
 
 
 def global_names(source: str) -> set[str]:
-    """這支腳本放到整頁上的名字：頂格宣告的，加掛上 window 的；有分不清的斜線就兩種讀法都算。"""
+    """這支腳本放到整頁上的名字：頂格宣告的，加掛上 window 的。
+
+    有分不清是除號還是正規式的斜線，就改從原文找：站在宣告位置的名字全部算，寧可多挑。"""
     text, unclear = bare(source)
-    return _set_on_page(text) | (_set_on_page(bare(source, guess=False)[0]) if unclear else set())
-
-
-def _set_on_page(text: str) -> set[str]:
+    if unclear:
+        return set(DECLARING.findall(source)) - NOT_NAMES
     names = set(re.findall(rf'\b(?:window|globalThis)\.({NAME})\s*=(?!=)', text))
     for found in re.finditer(r'Object\.assign\((?:window|globalThis),\s*\{([^}]*)\}', text):
         names |= set(re.findall(rf'({NAME})\s*(?=[,:]|$)', found[1]))

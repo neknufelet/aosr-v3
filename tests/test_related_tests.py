@@ -11,7 +11,9 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -778,6 +780,23 @@ def test_regex_in_the_script_does_not_hide_names_after_it(repo: GitSandbox, line
     assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named"), engine_test("called")]), plan
 
 
+@pytest.mark.parametrize(("script", "snippet"), [
+    ("if (true) {} /`/ .test('x');\nconst n = {valueOf:()=>8} / 2; window.sendNow = x => x / 2;\n", "sendNow(8)"),
+    ("function sendNow(){return 2}\n", "() => { const e\u0301 = 8; return e\u0301 / sendNow() / 2 }"),
+    ("function sendNow(){return 2}\n", "() => { const \u2118 = 8; return \u2118 / sendNow() / 2 }"),
+    ("function sendNow(){return 2}\n", "() => new (class { #return = 8; go() { return this.#return / sendNow() / 2 } })().go()"),
+    ("function sendNow(){return 2}\n", "async xs => { for await (const x of xs) /'/ .test(x); return sendNow(); }"),
+    ("if (true) {} /`/ .test('x');\nconst home = 'http://a/b';\nfunction sendNow(){return 2}\n", "sendNow()"),
+], ids=["regex_then_division", "combining_accent", "letter_outside_word_class", "private_name", "for_await", "url_before_declaration"])
+def test_slash_the_scanner_cannot_place_still_picks_the_caller(repo: GitSandbox, script: str, snippet: str) -> None:
+    """同一支腳本兩種斜線都有、斜線前面是 Python 不當成字的識別字：窄檔位照樣要挑到真的呼叫它的考卷，只當參數名的不拉。"""
+    script, called = _joined(script), f"def test_it(page): page.evaluate({_joined(snippet)!r})"
+    base_tree(repo, {SCRIPT: script, engine_test("named"): f"FILE = {Path(SCRIPT).name!r}", engine_test("called"): called,
+                     engine_test("own"): "def test_it(page): page.evaluate('sendNow => { const e\u0301 = 8; return e\u0301 / sendNow / 2 }')"})
+    plan = decided(repo, merged(repo, {SCRIPT: script.replace("2", "3")}))
+    assert plan["tier"] == "gui" and plan["tests"] == sorted([*GOVERNANCE, engine_test("named"), engine_test("called")]), plan
+
+
 # 只讀檔、不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅；會寫檔的只能進登記簿，寫在這裡也紅。
 SHOWS_ONLY = {
     "__main__": "開網頁時對程式碼資料夾上鎖，不碰資料檔",
@@ -814,50 +833,317 @@ def _word(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
 
 
-def _meanings(node: ast.expr, known: dict[str, set[str]]) -> set[str]:
-    """這個名字或屬性可能是什麼：自己的寫法，加上換名字之前的寫法。"""
-    text = ast.unparse(node)
-    homes = _meanings(node.value, known) & {"os", "shutil"} if isinstance(node, ast.Attribute) else set()
-    return {text} | known.get(text, set()) | {f"{home}.{_word(node)}" for home in homes}
+Meanings = frozenset[str]
+Known = dict[str, Meanings]
+OTHER: Meanings = frozenset({"?"})  # 確定綁到別的東西
 
 
-def _renamed(tree: ast.Module) -> dict[str, set[str]]:
-    """換過的名字各是什麼：匯入時換的、直接賦值的，換了再換也追。整支檔一起算、不分先後與作用域，寧可多攔。"""
-    known: dict[str, set[str]] = {}
-    given: list[tuple[str, ast.expr]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            home = f"{node.module}." if isinstance(node, ast.ImportFrom) else ""
-            for item in node.names:
-                if (home or item.name + ".") in {"os.", "shutil."}:
-                    known.setdefault(item.asname or item.name, set()).add(home + item.name)
-        elif isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr) and isinstance(node.value, ast.Name | ast.Attribute):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            given += [(ast.unparse(target), node.value) for target in targets]
-    before = -1
-    while before != (before := sum(map(len, known.values()))):
-        for name, value in given:
-            known.setdefault(name, set()).update(_meanings(value, known))
-    return known
+def _merged(*states: Known) -> Known:
+    """幾條路匯合：每個名字各條路上的意思都算；沒綁過的名字就是它自己。"""
+    return {name: frozenset().union(*(state.get(name, {name}) for state in states)) for name in set().union(*states)}
 
 
-def _writes(tree: ast.Module) -> set[str]:
+class _Writes:
+    """照執行順序走一支檔，記下每個名字當下可能是什麼，找出換了名字再叫的寫檔。
+
+    順著走重綁就蓋掉；分支匯合、迴圈、例外才把可能的意思合起來。函式裡讀到外層的名字，外層綁過的都算（不知道何時被叫）。
+    屬性、下標、``global``／``nonlocal`` 的名字別處也能改，綁過的都算；別的函式自己的同名區域變數不受影響。
+    不追：當參數傳、``getattr``、迴圈一個個拿出來的。"""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.found: set[str] = set()
+        self.known: Known = {}
+        self.alive = True  # 這條路還走得到（沒有 return、raise、break、continue）
+        self.logs: list[Known] = []  # 還沒走完的每一塊各綁過什麼；最外面那一格是整個作用域
+        self.later: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda] = []
+        self.shared: Known = {}
+        self.own: frozenset[str] = frozenset()  # 這個函式自己的名字，別處改不到
+        self.trial = False
+        self.anywhere = self.outside(tree)
+        before = -1
+        while before != (before := sum(map(len, self.shared.values()))):
+            self.found = set()
+            self.scope(tree, {})
+
+    @staticmethod
+    def outside(tree: ast.AST) -> frozenset[str]:
+        """這一段裡宣告成 ``global``／``nonlocal`` 的名字。"""
+        return frozenset(name for node in ast.walk(tree) if isinstance(node, ast.Global | ast.Nonlocal) for name in node.names)
+
+    def scope(self, node: ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, outer: Known) -> None:
+        """走一個作用域，再走裡面的函式；函式先試走一次，才知道哪些名字是它自己的。"""
+        mine: Known = {}
+        for trial in [False] if isinstance(node, ast.Module) else [True, False]:
+            found = set(self.found)
+            self.trial, self.own = trial, frozenset() if isinstance(node, ast.Module) else frozenset(mine) - self.outside(node)
+            self.known, self.alive, self.logs, self.later = outer | dict.fromkeys(mine, OTHER), True, [{}], []
+            if not isinstance(node, ast.Module):
+                given = node.args
+                for arg in (*given.posonlyargs, *given.args, *given.kwonlyargs, given.vararg, given.kwarg):
+                    self.name(arg.arg if arg else None, OTHER)
+            self.run(*(node.body if isinstance(node.body, list) else [node.body]))
+            mine, later = self.logs[0], self.later
+            if trial:
+                self.found = found
+        for inner in later:
+            self.scope(inner, outer | mine)
+
+    def means(self, node: ast.expr) -> Meanings:
+        """這個算式可能是什麼：``shutil.copy`` 這種寫法，看不出是誰的寫 ``?``。"""
+        match node:
+            case ast.Name():
+                return self.known.get(node.id, frozenset({node.id})) | (frozenset() if node.id in self.own else self.share(node.id))
+            case ast.NamedExpr():
+                return self.means(node.target)
+            case ast.IfExp():
+                return self.means(node.body) | self.means(node.orelse)
+            case ast.BoolOp():
+                return frozenset().union(*map(self.means, node.values))
+            case ast.Attribute():
+                homes = {home if "." not in home else "?" for home in self.means(node.value)}
+                return frozenset(f"{home}.{node.attr}" for home in homes) | self.share(ast.unparse(node))
+        return OTHER | self.share(ast.unparse(node))
+
+    def share(self, name: str, meaning: Meanings = frozenset()) -> Meanings:
+        """別處也能改的那些名字，整支檔裡可能是什麼；給了 ``meaning`` 就加進去。"""
+        if meaning and not self.trial:
+            self.shared[name] = self.shared.get(name, frozenset()) | meaning
+        return self.shared.get(name, frozenset())
+
+    def name(self, name: str | None, meaning: Meanings) -> None:
+        if name is None:
+            return
+        self.known[name] = meaning
+        for log in self.logs:
+            log[name] = log.get(name, frozenset()) | meaning
+        if name in self.anywhere - self.own:
+            self.share(name, meaning)
+
+    def bind(self, value: ast.expr | None, *targets: ast.expr) -> None:
+        """把 ``value`` 綁到每個目標；``a, b = x, y`` 逐個對，先看完右邊才綁。"""
+        for part, meaning in [pair for target in targets for pair in self.pairs(target, value)]:
+            if isinstance(part, ast.Name):
+                self.name(part.id, meaning)
+            else:
+                self.share(ast.unparse(part), meaning)
+
+    def pairs(self, target: ast.expr, value: ast.expr | None) -> Iterator[tuple[ast.expr, Meanings]]:
+        if isinstance(target, ast.Tuple | ast.List):
+            given = value.elts if isinstance(value, ast.Tuple | ast.List) else []
+            even = len(given) == len(target.elts) and not any(isinstance(item, ast.Starred) for item in (*given, *target.elts))
+            for index, part in enumerate(target.elts):
+                yield from self.pairs(part, given[index] if even else None)
+        elif isinstance(target, ast.Starred):
+            yield from self.pairs(target.value, None)
+        else:
+            yield target, self.means(value) if value else OTHER
+
+    def fork(self, *ways: Callable[[], None]) -> None:
+        """幾條路各從現在走一次再匯合；中途離開的那條不算。"""
+        start, alive, ends = self.known, self.alive, []
+        for way in ways:
+            self.known, self.alive = dict(start), alive
+            way()
+            if self.alive:
+                ends.append(self.known)
+        self.known, self.alive = _merged(*ends) if ends else self.known, bool(ends)
+
+    def logged(self, way: Callable[[], None]) -> Known:
+        """走一塊，回傳裡面綁過的每個名字、每個意思。"""
+        self.logs.append({})
+        way()
+        return self.logs.pop()
+
+    def after(self, start: Known, log: Known) -> Known:
+        """從 ``start`` 走進一塊，在裡面任何一處離開時，每個名字可能是什麼。"""
+        return start | {name: start.get(name, frozenset({name})) | meaning for name, meaning in log.items()}
+
+    def loop(self, body: Callable[[], None]) -> None:
+        """走零到很多圈：每圈開頭、跑完之後，裡面綁過的都可能。"""
+        start, alive = dict(self.known), self.alive
+        log: Known | None = None
+        while log != (latest := self.logged(body)):
+            log = latest
+            self.known, self.alive = self.after(start, log), alive
+        self.known, self.alive = self.after(start, latest), alive
+
+    def run(self, *nodes: ast.AST | None) -> None:
+        for node in nodes:
+            if node is not None:
+                self.step(node)
+
+    def step(self, node: ast.AST) -> None:
+        match node:
+            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda():
+                if node not in self.later:
+                    self.later.append(node)
+                self.run(node.args)
+                if not isinstance(node, ast.Lambda):
+                    self.run(*node.decorator_list, node.returns)
+                    self.name(node.name, OTHER)
+            case ast.ClassDef():
+                self.run(*node.decorator_list, *node.bases, *node.keywords)
+                start, logs, self.logs = dict(self.known), self.logs, []
+                self.run(*node.body)
+                self.known, self.logs = start, logs
+                self.name(node.name, OTHER)
+            case ast.Import() | ast.ImportFrom():
+                home = f"{node.module}." if isinstance(node, ast.ImportFrom) and node.module in {"os", "shutil"} else ""
+                if any(home + item.name in MODULE_WRITES for item in node.names):
+                    self.found.add(ast.unparse(node))
+                for item in node.names:
+                    whole = item.name if item.asname or home else item.name.split(".")[0]
+                    self.name(item.asname or whole, frozenset({home + whole}))
+            case ast.Assign():
+                self.run(node.value, *node.targets)
+                self.bind(node.value, *node.targets)
+            case ast.AnnAssign() | ast.AugAssign() | ast.NamedExpr():
+                self.run(node.value, node.target)
+                if node.value:
+                    self.bind(None if isinstance(node, ast.AugAssign) else node.value, node.target)
+            case ast.Delete():
+                self.run(*node.targets)
+                self.bind(None, *node.targets)
+            case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
+                self.run(*ast.iter_child_nodes(node))
+                self.alive = False
+            case ast.Call():
+                self.run(node.func)
+                called = self.means(node.func)
+                self.run(*node.args, *node.keywords)
+                if any(self.writes(node, meaning) for meaning in called):
+                    self.found.add(ast.unparse(node))
+            case ast.Attribute() | ast.Name():
+                self.run(*ast.iter_child_nodes(node))
+                if isinstance(node, ast.Attribute) or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                    if self.means(node) & MODULE_WRITES:
+                        self.found.add(ast.unparse(node))
+            case _:
+                self.branching(node)
+
+    def branching(self, node: ast.AST) -> None:
+        """不一定從頭走到尾的語句與算式；其他的照順序看裡面每一塊。"""
+        match node:
+            case ast.If():
+                self.run(node.test)
+                self.fork(lambda: self.run(*node.body), lambda: self.run(*node.orelse))
+            case ast.IfExp():
+                self.run(node.test)
+                self.fork(lambda: self.run(node.body), lambda: self.run(node.orelse))
+            case ast.BoolOp():
+                self.either(node.values)
+            case ast.For() | ast.AsyncFor():
+                self.run(node.iter)
+                self.loop(lambda: self.turn(node))
+                self.fork(lambda: self.run(*node.orelse), lambda: None)
+            case ast.While():
+                self.loop(lambda: self.run(node.test, *node.body))
+                self.fork(lambda: self.run(*node.orelse), lambda: None)
+            case ast.With() | ast.AsyncWith():
+                self.block(node)
+            case ast.Try() | ast.TryStar():
+                self.attempt(node)
+            case ast.Match():
+                self.run(node.subject)
+                self.cases(node.subject, node.cases)
+            case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
+                self.comprehension(node)
+            case _:
+                self.run(*ast.iter_child_nodes(node))
+
+    def turn(self, node: ast.For | ast.AsyncFor) -> None:
+        self.bind(None, node.target)
+        self.run(node.target, *node.body)
+
+    def either(self, values: list[ast.expr]) -> None:
+        """``a and b``：後面的不一定會算到。"""
+        self.run(values[0])
+        if values[1:]:
+            self.fork(lambda: self.either(values[1:]), lambda: None)
+
+    def writes(self, call: ast.Call, meaning: str) -> bool:
+        """叫的是 ``meaning``（換過名字的已經還原）時，這一次會不會寫檔。"""
+        owner, _, word = meaning.rpartition(".")
+        return word in {"open", "fdopen"} and _opens_to_write(call, owner, word) or word == "replace" and bool(owner) and (
+            len(call.args) == 1 and not call.keywords or any(item.arg == "target" for item in call.keywords))
+
+    def block(self, node: ast.With | ast.AsyncWith) -> None:
+        """``with``：一般照順序走；``suppress`` 會吞例外，裡面任何一處都可能直接跳到後面。"""
+        for item in node.items:
+            self.run(item.context_expr)
+            if item.optional_vars:
+                self.run(item.optional_vars)
+                self.bind(None, item.optional_vars)
+        start, alive = dict(self.known), self.alive
+        log = self.logged(lambda: self.run(*node.body))
+        if any(isinstance(item.context_expr, ast.Call) and _word(item.context_expr.func) == "suppress" for item in node.items):
+            self.known, self.alive = self.after(start, log), alive
+
+    def attempt(self, node: ast.Try | ast.TryStar) -> None:
+        """``try``：接例外的那幾段從裡面任何一處開始；``finally`` 不管怎麼離開都會走。"""
+        start, alive = dict(self.known), self.alive
+        self.logs.append({})
+        broken = self.after(start, self.logged(lambda: self.run(*node.body)))
+
+        def handle(handler: ast.ExceptHandler) -> None:
+            self.known, self.alive = dict(broken), alive
+            self.run(handler.type)
+            self.name(handler.name, OTHER)
+            self.run(*handler.body)
+
+        self.fork(lambda: self.run(*node.orelse), *(lambda handler=handler: handle(handler) for handler in node.handlers))
+        log = self.logs.pop()
+        end, ended = self.known, self.alive
+        self.known, self.alive = self.after(start, log), alive
+        self.run(*node.finalbody)
+        self.known, self.alive = end, ended
+        self.run(*node.finalbody)
+
+    def cases(self, subject: ast.expr, cases: list[ast.match_case]) -> None:
+        """``match``：一格一格試，中了走那一格，沒中試下一格；最後都沒中就直接往下。"""
+        if not cases:
+            return
+        first, *rest = cases
+        missed = dict(self.known)
+        for part in ast.walk(first.pattern):
+            if isinstance(part, ast.MatchAs | ast.MatchStar):
+                self.name(part.name, OTHER | self.means(subject))
+            elif isinstance(part, ast.MatchMapping):
+                self.name(part.rest, OTHER)
+        self.run(first.pattern, first.guard)
+        always = first.guard is None and isinstance(first.pattern, ast.MatchAs) and first.pattern.pattern is None
+
+        def onward() -> None:
+            self.known = _merged(missed, self.known)
+            self.cases(subject, rest)
+
+        self.fork(lambda: self.run(*first.body), *([] if always else [onward]))
+
+    def comprehension(self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp) -> None:
+        """推導式的變數只在裡面有效，走完還原；裡面的海象賦值會留到外面。"""
+        hidden = {part.id for each in node.generators for part in ast.walk(each.target) if isinstance(part, ast.Name)}
+        before, logs = dict(self.known), self.logs
+        self.logs = [{}]
+
+        def once() -> None:
+            for each in node.generators:
+                self.run(each.iter)
+                self.bind(None, each.target)
+                self.run(*each.ifs)
+            self.run(*([node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]))
+
+        self.loop(once)
+        inner, self.logs, self.known = self.logs[0], logs, before
+        for name in inner.keys() - hidden:
+            self.name(name, before.get(name, frozenset({name})) | inner[name])
+
+
+@cache
+def _writes(source: str) -> frozenset[str]:
     """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算，換了名字再叫也算。"""
-    known = _renamed(tree)
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if (_word(node) in WRITES or _word(node).startswith("write_")) and not ast.unparse(node).startswith("sys.std"):
-            found.add(ast.unparse(node))
-        if isinstance(node, ast.Name | ast.Attribute) and _meanings(node, known) & MODULE_WRITES \
-                or isinstance(node, ast.ImportFrom) and any(f"{node.module}.{item.name}" in MODULE_WRITES for item in node.names):
-            found.add(ast.unparse(node))
-        if isinstance(node, ast.Call):
-            for meaning in _meanings(node.func, known):
-                owner, _, word = meaning.rpartition(".")
-                if word in {"open", "fdopen"} and _opens_to_write(node, owner, word) or word == "replace" and owner and (
-                        len(node.args) == 1 and not node.keywords or any(item.arg == "target" for item in node.keywords)):
-                    found.add(ast.unparse(node))
-    return found
+    tree = ast.parse(source)
+    return frozenset(_Writes(tree).found) | {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
+                                  and not ast.unparse(node).startswith("sys.std")}
 
 
 def _reads(tree: ast.Module) -> bool:
@@ -881,11 +1167,12 @@ def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
 def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     """畫面資料夾裡寫檔、定義存檔欄位的每一支都要登記成存讀格式；只讀檔的可以改寫明它只排畫面。"""
     folder = ROOT / "src" / "aosr" / "gui"
-    trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
+    texts = {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.py"))}
+    trees = {name: ast.parse(text) for name, text in texts.items()}
     found = {pattern: list(ROOT.glob(pattern)) for pattern in rules().formats}
     assert all(found.values()), "登記簿寫了不在的檔"
     listed = {path.stem for paths in found.values() for path in paths if path.suffix == ".py"}
-    writes = {name: _writes(tree) - LOCKS.get(name, set()) for name, tree in trees.items()}
+    writes = {name: _writes(text) - LOCKS.get(name, set()) for name, text in texts.items()}
     touching = {name for name, tree in trees.items() if writes[name] or _reads(tree)}
     assert not listed & SHOWS_ONLY.keys()
     writers = {name: sorted(found) for name, found in writes.items() if found and name not in listed}
@@ -917,6 +1204,16 @@ def _plant(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
     ("home_view", "save: object = temporary.replace; again = save; again(path)"), ("home_view", "import os as system; system.replace(temporary, path)"),
     ("home_view", "swap = os.replace; swap(temporary, path)"), ("home_view", "from os import replace as swap; swap(temporary, path)"),
     ("home_view", "opener = path.open; opener('w')"),
+    ("home_view", "import shutil; (tools := shutil).copy(temporary, path)"), ("home_view", "(save := temporary.replace)(target=path)"),
+    ("home_view", "tools = shutil\n    if mode: tools = {}\n    tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    for _ in text:\n        if mode:\n            tools = shutil\n            break\n        tools = {}\n"
+                  "    tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    while mode:\n        tools.copy(temporary, path)\n        tools = shutil"),
+    ("home_view", "tools = shutil\n    try:\n        handle()\n        tools = {}\n    except OSError:\n        tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    match mode:\n        case 1: tools = shutil\n    tools.copy(temporary, path)"),
+    ("home_view", "tools = shutil\n    def inner(): tools.copy(temporary, path)\n    inner()\n    tools = {}"),
+    ("home_view", "def pick():\n        global tools\n        tools = shutil\n    pick(); tools.copy(temporary, path)"),
+    ("home_view", "def pick(self): self.tools = shutil\n    def use(self): self.tools.copy(temporary, path)"),
 ])
 def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
     """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
@@ -928,6 +1225,13 @@ def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.Mo
 @pytest.mark.parametrize("line", [
     "handle = {}; handle.copy()", "tools = handle; tools.copy()", "text.replace('a', 'b')", "swap = text.replace; swap('a', 'b')",
     "opener = path.open; opener('r')",
+    "import shutil; tools = shutil; size = tools.disk_usage('.'); tools = {}; tools.copy()",
+    "tools = shutil; del tools; tools = {}; tools.copy()", "tools = shutil; (tools := {}).copy()",
+    "tools = shutil\n    def inner(tools): tools.copy()\n    inner({})", "tools = shutil\n    def inner():\n        tools = {}\n        tools.copy()",
+    "tools = {}\n    if mode:\n        tools = shutil\n        return tools.disk_usage('.')\n    tools.copy()",
+    "tools = shutil\n    if mode: tools = {}\n    else: tools = {1: 2}\n    tools.copy()",
+    "def pick():\n        global tools\n        tools = shutil\n    def use():\n        tools = {}\n        tools.copy()",
+    "tools = shutil; [tools.copy() for tools in ({}, {})]", "save = temporary.replace; save = text.replace; save('a', 'b')",
 ])
 def test_lookalike_calls_that_write_nothing_pass_the_guard(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
     """字典的 copy、換字的 replace 跟讀檔，換了名字再叫也不算寫檔。"""
