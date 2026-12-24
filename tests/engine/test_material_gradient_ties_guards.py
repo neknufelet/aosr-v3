@@ -21,7 +21,7 @@ from numpy.typing import NDArray
 
 from aosr.gradient import material_gradient as search
 from aosr.gradient import material_gradient_loop as loop
-from aosr.gradient import run
+from aosr.gradient import report, run
 from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient import template_segment
@@ -524,3 +524,11 @@ def test_ledgers_with_fake_steps_differ_only_by_them_and_still_open(plain: tuple
     probe._resume(old, probe.problem("zero"))
     assert digests() == OLD_PLAIN_DIGESTS
     assert template_tries(old, {}) == template_tries(plain[0] / "plain", {}) != []
+
+
+def test_report_does_not_say_a_stuck_retune_repeats_the_same_point(plain: tuple[Path, Record]) -> None:
+    """#995 之後走不動就停：換過去那面沒有空腔可調時，報告不准再說「同一點重複求值」；「無可重調變數」照留。"""
+    rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)[1]
+    lines = [line for line in report._template_round_lines(rows) if report.RETUNED in line and report.NOT_RETUNABLE in line]
+    assert lines
+    assert all("重複求值" not in line and "只走其他面的空腔，走不動就停" in line for line in lines)

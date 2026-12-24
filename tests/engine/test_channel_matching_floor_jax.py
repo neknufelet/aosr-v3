@@ -23,12 +23,15 @@ from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.material_gradient import ChainObjective, DescentResult
 from aosr.gradient.six_category_chain import SixCategoryChainAux
+from aosr.gui.gradient_follow import template_tries
+from aosr.gui.gradient_progress import live_progress
 from aosr.physics.crossover_jax import CheckedBands
 from aosr.scoring import six_category_jax as six
 from aosr.scoring.timbre_cost_jax import cost_arrays
 from tests.engine import _material_gradient_loop_probe as loop_probe
 from tests.engine import _material_gradient_templates_probe as templates_probe
 from tests.engine import _six_category_jax_cases as cases
+from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_templates import KEPT, START
 
 
@@ -372,3 +375,83 @@ def test_1795_template_round_reads_the_retuned_position(
         result = rounds.template_round(case.context.objective_for(designs), point, case.context, budget_left=10**6)
     assert (result.accepted.quick.candidate_id if result.accepted is not None else None) == accepted
     assert [item.quick.candidate_id for item in result.retuned][:2] == ["x0->glass_wool_24k", "ceiling->none"]
+
+
+# ---- #1795 審查：過了門檻、只因超線被擋下時，停止原因照原句，後面多接一句講有幾個 ----
+
+_BLOCKED = "（另有 1 個改善夠、但左右聲道會超線，沒接受）"
+_STOPS = [(_d_thick, 0.8, True), (_never, 5.0, False), (_d_thick, 5.0, False)]
+_STOP_IDS = ["next_best_below_threshold", "clean_none_over_threshold", "breaching_none_over_threshold"]
+
+
+def _finished_status(rows: Sequence[ledger.MaterialGradientRow]) -> run.GradientStatus:
+    """跑完那一刻的狀態檔：進度照工作行程那一支從帳本算（停止原因存的是封閉集合裡的原字）。"""
+    evaluations, done, value, reason = run.ledger_progress(rows)
+    return run.GradientStatus(state="finished", started_at="2026-12-24T00:00:00+00:00", updated_at="2026-12-24T00:01:00+00:00",
+                              evaluations=evaluations, rounds_done=done, last_value=value, stop_reason=reason, pid=1)
+
+
+@pytest.mark.parametrize("breach,threshold,blocked", _STOPS, ids=_STOP_IDS)
+def test_1795_thickness_stop_says_the_same_thing_in_the_report_and_on_the_page(
+        breach: _Breach, threshold: float, blocked: bool, tmp_path: Path) -> None:
+    """換厚度：報告的每輪決定、全場停止原因與網頁進度講同一句；都是原句；沒有候選過門檻時不接（舊帳本沒有旗標也是）。
+    帳本與狀態檔存的字不變。全被擋下的那種帳沒有舊版：沒有旗標時舊規則一定會收，拿掉旗標讀帳本就拒收。"""
+    path = tmp_path / run.LEDGER_FILE
+    with jax.enable_x64():
+        _, rows = _thickness_run(path, breach, improvement_threshold=threshold)
+    assert rows[-1].stop_reason == search.LOOP_STOP_NO_IMPROVEMENT and rows[-1].decision is not None
+    status = _finished_status(rows)
+    run.write_json_atomic(tmp_path / run.PROJECT_FILE, _project())
+    run.write_json_atomic(tmp_path / run.STATUS_FILE, status)
+
+    def said() -> tuple[str, object]:
+        return report.render_report(tmp_path), live_progress(tmp_path, status.model_dump(mode="json"))["stop_reason"]
+
+    note = _BLOCKED if blocked else ""
+    text, shown = said()
+    assert shown == search.LOOP_STOP_NO_IMPROVEMENT + note
+    assert f"決定：沒有接受；停止原因「{search.LOOP_STOP_NO_IMPROVEMENT}」{note}\n" in text and f"\n停止原因：{shown}\n" in text
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    _strip_flags(documents)
+    _dump(path, documents)
+    if blocked:
+        with pytest.raises(ValueError, match="接受的候選必須是"):
+            ledger.read_ledger(path)
+        return
+    text, shown = said()
+    assert shown == search.LOOP_STOP_NO_IMPROVEMENT and f"\n停止原因：{shown}\n" in text and _BLOCKED not in text
+
+
+@pytest.mark.parametrize("breached,threshold,blocked", [
+    (_x0_swapped, 0.8, True), (_x0_swapped, 5.0, False)], ids=["next_best_below_threshold", "none_over_threshold"])
+def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
+        breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], threshold: float, blocked: bool, tmp_path: Path) -> None:
+    """換樣板：報告的決定那一行與網頁「換樣板試過什麼」講同一句；原句照舊；沒有候選過門檻時不接（舊帳本沒有旗標也是）。
+    帳本存的字不變；全被擋下的那種帳拿掉旗標就拒收，同換厚度。"""
+    path = tmp_path / run.TEMPLATES_FILE
+    with jax.enable_x64():
+        _template_case(breached, threshold).run(path)
+    rows = templates.read_template_ledger(path)[1]
+    assert rows[-1].stop_reason == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
+    note = _BLOCKED if blocked else ""
+    assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT + note
+    assert report._template_round_lines(rows)[-1].endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」{note}")
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    _strip_flags(documents)
+    _dump(path, documents)
+    if blocked:
+        with pytest.raises(ValueError, match="接受的候選必須是"):
+            templates.read_template_ledger(path)
+        return
+    old = templates.read_template_ledger(path)[1]
+    assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
+    assert report._template_round_lines(old)[-1].endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」")
+
+
+def test_1795_breached_end_point_is_said_as_the_surrogates_verdict() -> None:
+    """最後那一點超線：搜尋的旗標是替身判的，終點還要用完整模型再判一次；不准先講正式評分會淘汰。"""
+    row = cast(ledger.MaterialGradientRow, SimpleNamespace(matching_floor_breached=True))
+    clean = cast(ledger.MaterialGradientRow, SimpleNamespace(matching_floor_breached=False))
+    (over,), (under,) = report.matching_floor_lines(row), report.matching_floor_lines(clean)
+    assert "正式評分會淘汰" not in over and "搜尋用的替身判的，終點還要用完整模型再判一次" in over
+    assert over == under.replace("沒有超過", "超過")

@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 
 def floor_state(aux: object) -> bool | None:
@@ -43,6 +43,22 @@ def accepted_index(baseline: bool | None, candidates: Sequence[tuple[float | Non
     if not allowed or max(allowed)[0] <= threshold:
         return None
     return -max(allowed)[1]
+
+
+def refused_note(decision: Mapping[str, object] | None) -> str:
+    """停止原因後面接的一句：一個都沒接受、但有候選改善過了門檻、只因超線被擋下時，講有幾個；其他是空的。
+
+    停止原因那幾句是封閉集合、字面 Florian 定的，存的與印的都不改，只在顯示時多接這一句，讓「未找到超過門檻的」跟候選那幾行
+    不打架。報告與網頁共用；網頁照帳本原始文字讀，所以收決定列的 JSON 形狀。讀不懂、舊帳本沒有旗標都是空的。
+    """
+    if decision is None or decision.get("accepted") is not None or decision.get("baseline_floor_breached") is not False:
+        return ""
+    threshold, outcomes = decision.get("threshold"), decision.get("outcomes")
+    if not isinstance(threshold, (int, float)) or not isinstance(outcomes, (list, tuple)):
+        return ""
+    count = sum(1 for item in outcomes if isinstance(item, Mapping) and item.get("matching_floor_breached") is True
+                and isinstance(improvement := item.get("improvement"), (int, float)) and improvement > threshold)
+    return f"（另有 {count} 個改善夠、但左右聲道會超線，沒接受）" if count else ""
 
 
 def check_flags_recorded(flags: Sequence[bool | None], where: str) -> None:

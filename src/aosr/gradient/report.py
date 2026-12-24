@@ -39,7 +39,7 @@ from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL, expanded_fixed_surface
 from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
-from aosr.gradient.matching_floor import enters_breach
+from aosr.gradient.matching_floor import enters_breach, refused_note
 from aosr.gradient.material_gradient_ledger import (
     LEGACY_LEDGER_VERSIONS, PRE_PROXY_LEDGER_VERSION, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow,
     RoundDecision, read_ledger,
@@ -72,7 +72,7 @@ FLOOR_REFUSED: Final = "；改善過了門檻，但會讓原本沒超線的左�
 FLOOR_SNAPPED: Final = ("取規格之後左右聲道差超過硬底線，取規格之前沒有：現行規則沒有定這時要換哪一組規格，"
                         "搜尋照舊往下走，交出的方案可能仍然超線")
 FLOOR_WORDS: Final[Mapping[bool | None, str]] = {
-    True: "超過硬底線，正式評分會淘汰這個方案",
+    True: "超過硬底線（搜尋用的替身判的，終點還要用完整模型再判一次）",
     False: "沒有超過硬底線（搜尋用的替身判的，終點還要用完整模型再判一次）",
     None: "沒有記左右聲道差有沒有超過硬底線（舊版帳本沒有這一格），不代表沒有超線"}
 PROXY_MISMATCH: Final = "代理與內部最大殘差對不上"
@@ -127,6 +127,15 @@ def _refused(decision: RoundDecision | TemplateDecision, outcome: CandidateOutco
     return FLOOR_REFUSED if over and enters_breach(decision.baseline_floor_breached, outcome.matching_floor_breached) else ""
 
 
+def _stop_note(row: MaterialGradientRow | TemplateRow) -> str:
+    return refused_note(None if row.decision is None else row.decision.model_dump(mode="json"))
+
+
+def _stop_words(row: MaterialGradientRow | TemplateRow) -> str:
+    """決定那一行後面接的停止原因（原句，有因超線擋下的再接一句）；沒停是空的。"""
+    return "" if row.stop_reason is None else f"；停止原因「{row.stop_reason}」{_stop_note(row)}"
+
+
 def _pre_loop_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
     lines = ["前段："]
     descent, snaps, retune = _segment(rows, "descent"), _segment(rows, "snap"), _segment(rows, "retune")
@@ -163,8 +172,7 @@ def _round_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
             lines.append(f"  候選 {outcome.candidate}：預測 {outcome.predicted_change:+.6f}、重調後 "
                          f"{_scores_of(retuned, outcome.value)}、改善 {outcome.improvement:+.6f}{_refused(decision, outcome)}")
         accepted = f"接受 {decision.accepted}" if decision.accepted is not None else "沒有接受"
-        reason = f"；停止原因「{row.stop_reason}」" if row.stop_reason is not None else ""
-        lines.append(f"  決定：{accepted}{reason}")
+        lines.append(f"  決定：{accepted}{_stop_words(row)}")
     pending = rows[-1] if rows and rows[-1].round is not None and rows[-1].decision is None else None
     if pending is not None:
         lines.append(f"第 {pending.round} 輪：進行中（還沒有決定列，接續時這半輪會丟掉重跑）")
@@ -331,7 +339,7 @@ def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float, str
     if row.candidate is None or row.candidate not in retuned:
         return QUICK_ONLY + ("" if row.swapped_retunable else f"、{NOT_RETUNABLE}")
     value, improvement, refused = retuned[row.candidate]
-    note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調照步數走其他面的空腔；整房都沒有空腔時是同一點重複求值）"
+    note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調只走其他面的空腔，走不動就停）"
     last = _last_of(block, "candidate_retune", row.round, row.candidate)
     return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
 
@@ -361,8 +369,7 @@ def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
         accepted = f"接受 {decision.accepted}" if decision.accepted is not None else "沒有接受"
         if decision.quick_count == 0:
             accepted = "沒開（沒有快速評分）"
-        reason = f"；停止原因「{decision_row.stop_reason}」" if decision_row.stop_reason is not None else ""
-        lines.append(f"  決定：{accepted}；交出 {_scores(decision_row)}{reason}")
+        lines.append(f"  決定：{accepted}；交出 {_scores(decision_row)}{_stop_words(decision_row)}")
     return lines
 
 
@@ -694,6 +701,7 @@ def render_report(folder: Path) -> str:
         return "\n".join([*lines, FULL_MODEL_LINE]) + "\n"
     header, rows = read_ledger(ledger, legacy=True)
     evaluations, rounds, _, reason = ledger_progress(rows)
+    note = "" if reason is None else _stop_note(rows[-1])
     if header.ledger_version in LEGACY_LEDGER_VERSIONS:
         lines.append("低頻舊版帳本：只讀，不與六類目標比較")
     if header.ledger_version == PRE_PROXY_LEDGER_VERSION:
@@ -704,8 +712,8 @@ def render_report(folder: Path) -> str:
     if isinstance(status, GradientStatus):
         if status.state == "stopped" and status.stop_reason is not None and (
                 reason is None or "不可估" in status.stop_reason):
-            reason = status.stop_reason
-    lines.append(f"停止原因：{reason}" if reason is not None else "停止原因：還沒收尾")
+            reason, note = status.stop_reason, ""
+    lines.append(f"停止原因：{reason}{note}" if reason is not None else "停止原因：還沒收尾")
     template_lines, template_last = _template_lines(folder)
     lines += template_lines
     layout: Layout = template_last if template_last is not None else header

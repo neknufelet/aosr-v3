@@ -45,6 +45,7 @@ from starlette.routing import Route
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
+from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
 from aosr.gui.gradient_plan import PlanRefused
@@ -139,7 +140,8 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
 
     照 ``templates.jsonl`` 的原始文字讀（網頁行程不載入物理，同 :func:`descent_steps`）：``quick_score`` 列的 ``value``
     是搜尋自己的梯度目標合分（越小越好、沒重調的粗篩），跟結果頁的總分不是同一把尺；現狀是決定列的 ``baseline_value``
-    （起點配置重調後），換不換照重調後（決定列 ``outcomes`` 的 ``value``）跟它比。讀不懂的列不算；還沒有決定列的那一輪
+    （起點配置重調後），換不換照重調後（決定列 ``outcomes`` 的 ``value``）跟它比。停止原因照原句，
+    有候選過了門檻、只因超線被擋下時後面多接一句（``refused_note``，文字報告同一支）。讀不懂的列不算；還沒有決定列的那一輪
     不列（接續時那半輪會丟掉重跑）。沒有帳本回空的。"""
     path = folder / TEMPLATES_FILE
     if not path.is_file():
@@ -174,7 +176,8 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
                     tries.append({**item, "retuned": retuned.get(name), "chosen": name == accepted})
                 found.append({"round": index + 1, "baseline": float(baseline) if isinstance(baseline, (int, float)) else None,
                               "accepted": accepted if isinstance(accepted, str) else None,
-                              "stop_reason": reason if isinstance(reason, str) else None, "tries": tries})
+                              "stop_reason": reason + refused_note(decision) if isinstance(reason, str) else None,
+                              "tries": tries})
     return found
 
 
