@@ -16,6 +16,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE
+from aosr.gui.gradient_completion import folder_snapshot
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_progress import live_progress, search_score
@@ -213,6 +214,16 @@ def test_stop_asks_first_and_nothing_happens_until_confirmed(tmp_path: Path) -> 
         assert (stopped.status_code, stopped.json()["state"]) == (200, "stopping")
         assert (folder / STOP_FILE).is_file() and launcher.stopped == []
         assert client.post(path).status_code == 200
+
+
+def test_the_finished_check_ignores_the_progress_file(tmp_path: Path) -> None:
+    """抓進度每動一次就重核一次結果檔：完成核對認的內容不含這一份只給人看的。"""
+    (tmp_path / RESULT_FILE).write_text("{}", encoding="utf-8")
+    before = folder_snapshot(tmp_path, endpoint=False)
+    (tmp_path / PROGRESS_NAME).write_text('{"evaluations": 0}', encoding="utf-8")
+    assert folder_snapshot(tmp_path, endpoint=False) == before
+    (tmp_path / RESULT_FILE).write_text('{"value": 1}', encoding="utf-8")
+    assert folder_snapshot(tmp_path, endpoint=False) != before
 
 
 @pytest.mark.parametrize(("changes", "asks"), [

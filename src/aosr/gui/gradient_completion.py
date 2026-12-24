@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from aosr.gradient.folder_files import EXPORTED_SCHEME_FILE, RESULT_FILE
+from aosr.gradient.folder_files import EXPORTED_SCHEME_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE
 from aosr.gui.gpu_status import PROBE_TIMEOUT_S
 from aosr.runtime import child_process_env, configure_jax
 
@@ -29,10 +29,10 @@ class FolderCheck:
 
 
 def folder_snapshot(folder: Path | None, *, endpoint: bool) -> FolderSnapshot:
-    """內容摘要才是快取鍵；讀不到與沒有待核的檔案分開。"""
+    """內容摘要才是快取鍵；讀不到與沒有待核的檔案分開。搜尋的進度檔只給人看、每算完一次就變，不算進去（#2137）。"""
     try:
         fingerprints = (tuple((path.name, hashlib.sha256(path.read_bytes()).hexdigest()) for path in sorted(folder.iterdir())
-                              if not path.name.startswith('.') and path.suffix in ('.json', '.jsonl'))
+                              if not path.name.startswith('.') and path.suffix in ('.json', '.jsonl') and path.name != SEARCH_PROGRESS_FILE)
                         if folder is not None and any((folder / name).is_file() for name in (RESULT_FILE, EXPORTED_SCHEME_FILE))
                         else ())
     except OSError:
