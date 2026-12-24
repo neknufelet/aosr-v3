@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from governance.checks.green_finalizer_mode import Run, git_replan, plan_problems
 from governance.git_range import DiffEntry
 from governance.test_picker import tiers
 from governance.test_picker.git_tree import GitTree
@@ -585,6 +586,24 @@ def test_only_pull_requests_may_run_less(repo: GitSandbox, event: str) -> None:
     base_tree(repo, {})
     plan = decided(repo, merged(repo, {PAPER: "新字"}), event)
     assert plan["tier"] == "full" and "一律全套" in str(plan["reason"])
+
+
+def test_finalizer_recomputes_from_git_and_rejects_every_downgrade(repo: GitSandbox) -> None:
+    """收尾對真的 git 重算：同一段差異才判得過；推送主線、換了檔位或少一支考卷都要紅。"""
+    base_tree(repo, {})
+    env = merged(repo, {PAPER: "新字"})
+    sealed = decided(repo, env)
+    assert sealed["tier"] == "docs"
+
+    def judged(plan: dict[str, object], event: str) -> list[str]:
+        run_env = {**env, "GITHUB_EVENT_NAME": event}
+        return plan_problems(plan, Run(run_env, {}, git_replan(repo.root, run_env)), cloud_registry())
+
+    assert judged(sealed, "pull_request") == []
+    pushed = judged(sealed, "push")
+    assert len(pushed) == 1 and "push 一律全套" in pushed[0] and "該考全套" in pushed[0], pushed
+    assert "'gui'" in judged({**sealed, "tier": "gui"}, "pull_request")[0]
+    assert GOVERNANCE[0] in judged({**sealed, "tests": sorted(GOVERNANCE)[1:]}, "pull_request")[0]
 
 
 def test_range_that_does_not_match_the_tested_merge_runs_everything(repo: GitSandbox) -> None:
