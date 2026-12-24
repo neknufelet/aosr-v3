@@ -75,7 +75,7 @@ from aosr.gui.gradient_start import (
     Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
 )
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, write_exit
-from aosr.gui.gradient_progress import live_progress
+from aosr.gui.gradient_progress import StopAsks, ask_before_stop, live_progress
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments, fixed_depths,
     gpu_arguments, library_depth_targets, plan_search, start_arguments, used_ranges,
@@ -836,10 +836,11 @@ class GradientJobs:
         except (OSError, ValueError):
             return False
 
-    def stop(self, job_id: str) -> dict[str, object]:
+    def stop(self, job_id: str, *, confirmed: bool = False) -> dict[str, object]:
         """記號停得到（:meth:`_marker_holds`）就放停止記號（下一次求值之前停、回「已停止」）；其餘（開跑前核對、
         接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。
-        自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只在正要接的那一份記下要停，下一步不會開。"""
+        自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只在正要接的那一份記下要停，下一步不會開。
+        會丟掉算到一半的那一段時先問，``confirmed`` 才停（#2137）。"""
         with self.launching() if read_carry(self._dir(job_id)) is not None else self.lock:
             job = self._job(job_id)
             going = bool(job.steps) and self._step_state(job, len(job.steps) - 1)[0] == "running"
@@ -849,6 +850,8 @@ class GradientJobs:
                 raise ActionRefused("這一跑沒有在算，不用停")
             job = target
             step, folder = job.steps[-1], self.folder(job)
+            if going and not confirmed:
+                ask_before_stop(step, folder, self._progress(folder)[0])
             if not going:
                 pass
             elif folder is not None and self._marker_holds(step, folder):
@@ -919,9 +922,7 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error(str(error), 404)
     except NeedsSurrogate as error:
         return _error(str(error), 409, needs="surrogate", slot=str(error.slot))
-    except JobBusy as error:
-        return _error(str(error), 409, **error.extra())
-    except RepeatFound as error:
+    except (JobBusy, RepeatFound, StopAsks) as error:
         return _error(str(error), 409, **error.extra())
     except CannotResume as error:
         return _error(str(error), 409, **error.dead.fields())
@@ -980,8 +981,8 @@ class GradientHandlers:
         return await self._respond(lambda: self.jobs.get(job_id))
 
     async def action(self, request: Request) -> Response:
-        job_id, action = request.path_params["job_id"], request.path_params["action"]
-        calls = {"stop": self.jobs.stop, "resume": self.jobs.resume, "endpoint": self.jobs.endpoint}
+        job_id, action, confirmed = request.path_params["job_id"], request.path_params["action"], "confirmed" in request.query_params
+        calls = {"stop": lambda which: self.jobs.stop(which, confirmed=confirmed), "resume": self.jobs.resume, "endpoint": self.jobs.endpoint}
         if action not in calls:
             return _error(f"不認識的動作：{action}", 404)
         call = calls[action]

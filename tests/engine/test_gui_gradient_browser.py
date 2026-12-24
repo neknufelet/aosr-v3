@@ -247,7 +247,7 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     expect(page.locator("#job-state")).to_have_text("最佳化中")
     # 往下走那一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。沒有進度檔的（舊程式開的）只講在算。
     expect(page.locator("#job-progress")).to_contain_text("正在算，整段算完會直接跳到實際走了幾步")
-    _shows_progress(page, folder, now)
+    _stop_asks_first(page, folder, now)
     rows = [json.dumps({"step": index, "phase": "descent"}) for index in range(11)]
     (folder / folder_files.LEDGER_FILE).write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
     _tick(page)
@@ -257,8 +257,8 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     return folder
 
 
-def _shows_progress(page: Page, folder: Path, started: str) -> None:
-    """有進度檔就講算了幾次、上一次什麼時候算完（#2137）。"""
+def _stop_asks_first(page: Page, folder: Path, started: str) -> None:
+    """有進度檔就講算了幾次、上一次什麼時候算完；停止先問，選不要停就什麼都沒發生（#2137）。"""
     ago = [datetime.fromtimestamp(time.time() - seconds, timezone.utc).isoformat(timespec="seconds") for seconds in (4350, 750)]
     path = folder / folder_files.SEARCH_PROGRESS_FILE
     path.write_text(json.dumps({"started_at": started, "phase": "descent", "phase_started_at": ago[0], "redo_from": ago[0],
@@ -273,10 +273,25 @@ def _shows_progress(page: Page, folder: Path, started: str) -> None:
         expect(plain.locator("#now-block")).to_contain_text("正在往下走：這一段算了 23 次")
         expect(plain.locator("#now-block")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
         expect(plain.locator("#job-block")).to_be_hidden()
+        plain.goto(f"{page.url.split('/gradient')[0]}/?step=04&scheme={NAME}")  # 04 頁底那一顆停止也先問
+        plain.locator(".finish-stop").click()
+        expect(plain.locator("#stop-ask")).to_contain_text("第一段已經算了 1 小時 12 分")
+        plain.keyboard.press("Escape")
+        expect(plain.locator("#stop-ask")).to_have_count(0)
+        assert not (folder / folder_files.STOP_FILE).exists()
+    page.locator("#job-stop").click()
+    expect(page.locator("#stop-ask")).to_contain_text("第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。")
+    expect(page.locator("#stop-no")).to_be_focused()
+    page.locator("#stop-no").click()
+    expect(page.locator("#stop-ask")).to_have_count(0)
+    expect(page.locator("#job-message")).to_have_text("")
+    expect(page.locator("#job-state")).to_have_text("最佳化中")
+    assert not (folder / folder_files.STOP_FILE).exists()
 
 
 def _stop_resume_fail(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str) -> None:
     page.locator("#job-stop").click()
+    page.locator("#stop-yes").click()  # 算到一半，先問過才停（#2137）
     expect(page.locator("#job-state")).to_contain_text("停止中")
     _finish(data_dir, launcher, _view(jobs, job_id), EXIT_STOPPED)
     _tick(page)
@@ -353,6 +368,7 @@ def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(brow
         folder = _searching(page, data_dir, job_id)
         _stop_resume_fail(page, data_dir, launcher, jobs, job_id)
         _finish_endpoint_and_adopt(page, data_dir, launcher, jobs, job_id, folder)
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]  # 停止先問的那一次回覆
         _clean(page, watched.page_errors + watched.console_errors)
 
 

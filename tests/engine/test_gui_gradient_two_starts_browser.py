@@ -29,6 +29,7 @@ from tests.engine.test_gui_gradient_browser import REFUSED, _axis_scheme, _clean
 from tests.engine.test_gui_gradient_card_reminders_browser import ELSEWHERE, FlakyLauncher, _jobs
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, _finish, _place_surrogate
+from tests.engine.test_gui_gradient_progress import _computing
 from tests.engine.test_gui_gradient_prepare import _finish_build
 from tests.engine.test_gui_gradient_two_starts import DIGEST, PickyLauncher, Record, _auto, _cards_used, _done
 
@@ -80,8 +81,15 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         expect(page.locator("#job-head")).to_be_in_viewport()
         cards.nth(0).locator("[data-action=open]").click()
         expect(page.locator("#job-title")).to_contain_text("卡 1，")
-        cards.nth(1).locator("[data-action=stop]").click()
-        expect(page.locator("#pair-message")).to_contain_text("已送出停止")
+        _computing(data_dir / "gradient" / str(second["job_id"]) / "root" / ("f" * 32))  # 算到一半：先問，不要停就照跑（#2137）
+        _tick(page)
+        expect(cards.nth(1)).to_contain_text("正在往下走：這一段算了 23 次")
+        for answer in ("#stop-no", "#stop-yes"):
+            cards.nth(1).locator("[data-action=stop]").click()
+            expect(page.locator("#stop-ask")).to_contain_text("第一段已經算了 1 小時 12 分")
+            assert not (data_dir / "gradient" / str(second["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).exists()
+            page.locator(answer).click()
+        expect(page.locator("#pair-message")).to_have_text("已送出停止，算完手上這一次就停。")
         expect(cards.nth(1)).to_contain_text("停止中")
         expect(cards.nth(0)).to_contain_text("最佳化中")
         assert (tmp_path / "data" / "gradient" / str(second["job_id"]) / "root" / ("f" * 32) / folder_files.STOP_FILE).is_file()
@@ -91,6 +99,7 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         cards.nth(1).locator("[data-action=resume]").click()  # 停掉的那份在原來那張卡接續，另一份照跑
         expect(page.locator("#pair-message")).to_contain_text("接著跑了")
         assert launcher.launched[-1][0] == f"aosr-gradient-{second['job_id']}-1-gpu1"
+        watched.console_errors[:] = [text for text in watched.console_errors if "409" not in text]  # 先問那一次的回覆
         _clean(page, watched.console_errors + watched.page_errors)
 
 

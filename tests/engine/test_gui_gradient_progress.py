@@ -1,5 +1,5 @@
 """搜尋跑的途中，網頁的進度照帳本現讀（#1381：狀態檔只在開跑寫過一次，「求值 0 次」掛了 45 分鐘）；一段算到一半時照進度檔
-講算了幾次、上一次什麼時候算完（#2137）。"""
+講算了幾次、上一次什麼時候算完，按停止會丟掉東西就先問（#2137）。"""
 from __future__ import annotations
 
 import json
@@ -10,12 +10,14 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
 
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE
-from aosr.gui.gradient_jobs import GradientJobs
+from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_progress import live_progress, search_score
-from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _folder as _job_folder, _jobs
+from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _finish, _folder as _job_folder, _jobs
 
 PROGRESS_NAME = "search-progress.json"
 
@@ -190,6 +192,56 @@ def test_progress_that_cannot_be_trusted_leaves_the_page_as_before(tmp_path: Pat
     assert cast(Record, view["progress"])["evaluations"] == 7
     assert jobs.stop(job_id)["state"] == "stopping"
     assert (folder / STOP_FILE).is_file() and launcher.stopped == []
+
+
+def test_stop_asks_first_and_nothing_happens_until_confirmed(tmp_path: Path) -> None:
+    """抓按下去就停、丟掉一個多小時：先回要問的那一句（分鐘數照進度檔算），記號、服務、紀錄都沒動；帶確認再送才停，
+    已經在停的再按不重問。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    _computing(folder)
+    with TestClient(Starlette(routes=gradient_routes(jobs))) as client:
+        path = f"/api/gradient/jobs/{job_id}/stop"
+        record = (tmp_path / "data" / "gradient" / job_id / "job.json").read_bytes()
+        asked = client.post(path)
+        assert (asked.status_code, asked.json()["stop_asks"]) == (409, "第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。")
+        assert not (folder / STOP_FILE).exists() and launcher.stopped == []
+        assert (tmp_path / "data" / "gradient" / job_id / "job.json").read_bytes() == record
+        assert client.get(f"/api/gradient/jobs/{job_id}").json()["state"] == "searching"
+        stopped = client.post(f"{path}?confirmed=1")
+        assert (stopped.status_code, stopped.json()["state"]) == (200, "stopping")
+        assert (folder / STOP_FILE).is_file() and launcher.stopped == []
+        assert client.post(path).status_code == 200
+
+
+@pytest.mark.parametrize(("changes", "asks"), [
+    ({"phase": "rounds", "round_number": 3}, "調厚度第 3 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
+    ({"phase": "templates", "round_number": 1}, "換材料種類第 1 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
+    ({"phase": "retune", "evaluations": 0}, "第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。"),
+    ({"phase": "prepare", "redo_from": None, "evaluations": 0}, None),
+    ({"phase": "rounds", "round_number": 2, "evaluations": 0, "redo_from": "now"}, None),
+    ({"phase": "rounds", "round_number": 2, "evaluations": 0}, "調厚度第 2 輪已經算了 1 小時 12 分。現在停，下次會從這一輪開頭重算；前面做完的都還在。"),
+])
+def test_stop_asks_only_when_something_would_be_lost(tmp_path: Path, changes: dict[str, object], asks: str | None) -> None:
+    """抓沒東西會丟也多問一次（開算前的核對、一輪剛開始），或收尾重調只報自己那一小段的時間（前面的往下走也要重做）。"""
+    jobs, _, job_id, folder = _searching(tmp_path)
+    _computing(folder, **{**changes, **({"redo_from": _iso(time.time())} if changes.get("redo_from") == "now" else {})})
+    if asks is None:
+        assert jobs.stop(job_id)["state"] == "stopping" and (folder / STOP_FILE).is_file()
+        return
+    with pytest.raises(ValueError) as refused:
+        jobs.stop(job_id)
+    assert str(refused.value) == asks and not (folder / STOP_FILE).exists()
+
+
+def test_stopping_the_full_calculation_never_asks(tmp_path: Path) -> None:
+    """計算完整數據時按停止照舊直接停服務；就算資料夾裡還留著搜尋的進度檔（被強制結束留下的）也不拿它來問。"""
+    jobs, launcher, job_id, folder = _searching(tmp_path)
+    _finish(tmp_path / "data", launcher, jobs.get(job_id), 0)
+    view = jobs.endpoint(job_id)
+    _computing(folder)
+    assert "search_now" not in jobs.get(job_id)
+    assert jobs.stop(job_id)["state"] == "endpoint_stopping"
+    assert launcher.stopped == [cast(list[Record], view["steps"])[-1]["unit"]]
 
 
 def test_writing_progress_is_cheap_and_a_failed_write_leaves_no_old_numbers(tmp_path: Path, capsys: pytest.CaptureFixture[str],

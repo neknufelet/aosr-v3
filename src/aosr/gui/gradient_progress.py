@@ -9,7 +9,7 @@
 帳本在但只剩標頭是零、None（接續時帳本被截短，不留截掉那段的分數）；帳本還沒開就照狀態檔寫的；合分照庚二帳本最後一列（換樣板段也是）。
 
 帳本整段算完才寫一次，一段最久兩個多小時；這一段現在算了幾次、上一次什麼時候算完，照工作行程每算完一次就換寫的
-``search-progress.json``（#2137，:func:`search_now`）。
+``search-progress.json``（#2137，:func:`search_now`）。按停止會丟掉多久也從那一份算（:func:`ask_before_stop`）。
 """
 from __future__ import annotations
 
@@ -19,9 +19,13 @@ import time
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE, TEMPLATES_FILE, SearchProgress
+from aosr.gui.gradient_cards import ActionRefused
+
+if TYPE_CHECKING:
+    from aosr.gui.gradient_records import JobStep
 
 # 比平常久多少才改講「上一次算完是多久前、平常多久一次」；只換講法、不判斷是不是卡住（工程暫定）。
 _LATE_TIMES: Final = 3
@@ -126,6 +130,13 @@ def live_progress(folder: Path, status: Mapping[str, object]) -> dict[str, objec
 
 # ---- 這一段現在算到哪（#2137） ----
 
+class StopAsks(ActionRefused):
+    """現在停會丟掉算到一半的那一段：先問人，還沒停。"""
+
+    def extra(self) -> dict[str, object]:
+        return {"stop_asks": str(self)}
+
+
 class Ran(NamedTuple):
     """看進度的那一刻：工作行程寫的那一份、狀態檔記的開始時刻對得上。"""
 
@@ -194,3 +205,19 @@ def search_now(folder: Path | None, status: Mapping[str, object] | None, launche
         last = f"上一次算完是{_ago(ago)}" + (f"（平常一次約{_took(progress.usual_seconds)}）" if late else
                                        f"，花了{_took(progress.last_seconds)}")
     return {"search_now": {"phase": progress.phase, "lines": [where, last]}}
+
+
+def ask_before_stop(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> None:
+    """現在停會丟掉算到一半的那一段就丟 :class:`StopAsks`。不問的：計算完整數據、已經按過停止、還沒開始算、
+    這一段一次都還沒算完也沒滿一分鐘。"""
+    if step.kind == "endpoint" or step.stop_requested:
+        return
+    ran = _running_now(folder, status, step.launched_at)
+    if ran is None or ran.progress.redo_from is None:
+        return
+    progress, lost = ran.progress, _seconds_since(ran.progress.redo_from, ran.now)
+    if progress.evaluations == 0 and progress.phase != "retune" and lost < _LATE_AT_LEAST_S:
+        return
+    if progress.round_number is None:
+        raise StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。")
+    raise StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。")

@@ -139,16 +139,23 @@ function showPair() {
   restoreSpot(changed ? null : spot);
 }
 
-async function pairAction(jobId, action) {
+async function pairAction(jobId, action, confirmed = false) {
   if (jobLost(jobId)) { say("pair-message", "這一份還沒讀到，等畫面換好再按", true); showPair(); return; }
   const group = byId("pair-block").dataset.group;
   const here = () => byId("pair-block").dataset.group === group;  // 回覆到的時候還看著同一次，才把話寫上去
   const spot = heldSpot = spotOn(jobId, action);
   say("pair-message", "送出中…");
   for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
-  const reply = await api(`/api/gradient/jobs/${jobId}/${action}`, {}, "pair-message", here);
+  const reply = await api(`/api/gradient/jobs/${jobId}/${action}${confirmed ? "?confirmed=1" : ""}`, {}, "pair-message", here);
+  if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
+    if (here()) say("pair-message", "");
+    showPair();  // 按鈕放回來，焦點也回到那一顆：問完要回得去
+    if (heldSpot === spot) heldSpot = null;
+    if (await window.finishSteps.askStop(reply.body.stop_asks)) await pairAction(jobId, action, true);
+    return;
+  }
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
-  if (here()) say("pair-message", reply.ok ? {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
+  if (here()) say("pair-message", reply.ok ? {stop: window.finishSteps.stopSaid(reply.body), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來

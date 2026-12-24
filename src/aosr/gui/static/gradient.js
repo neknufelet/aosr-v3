@@ -1568,6 +1568,12 @@ async function sendJob(id, path, waiting, done) {
   paintFoot();
   const reply = await api(path, {}, "job-message");
   sendingJob = null;
+  if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
+    say("job-message", "");
+    paintFoot();
+    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, `${path}?confirmed=1`, waiting, done);
+    return;
+  }
   if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
     ++stateEpoch;
     const now = (job) => (job?.job_id === id ? window.finishSteps.refusedWith(job, reply.body) : job);
@@ -1587,7 +1593,7 @@ async function sendJob(id, path, waiting, done) {
   }
   ++stateEpoch;
   ++busyEpoch;
-  say("job-message", done);
+  say("job-message", typeof done === "function" ? done(reply.body) : done);
   if (id === selectedJob) await refreshJob();
   else jobFacts.delete(id);
   refreshJobs();
@@ -1595,7 +1601,7 @@ async function sendJob(id, path, waiting, done) {
 
 function jobAction(action, id = selectedJob) {
   return sendJob(id, `/api/gradient/jobs/${id}/${action}`, "送出中…",
-    {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
+    {stop: window.finishSteps.stopSaid, resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
 }
 
 function adopt(id = selectedJob) {
