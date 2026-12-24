@@ -39,9 +39,9 @@ from tests.engine.test_material_gradient_endpoint_cli import _surrogate
 
 # 縮小步數（一輪完整的小搜尋），換樣板段照正式設定開、只把輪數上限調成 1 輪（考卷要快）。
 TEMPLATE_STEPS = {"descent.max_steps": 1, "retune.steps": 1, "templates.max_rounds": 1, "candidates.max_rounds": 1, "candidates.max_per_round": 1, "templates.max_per_round": 1}
-# 正式低頻分數下（#2142）會真的換過一次的那一場：yL 那面牆從 48K 起跑、只准換 24K，其餘五面維持不貼。逐面逐家族掃過起點，
-# 這面 48K 是 8.10、24K 是 7.69，改善遠大於門檻；整間不貼起跑時加哪一面都變差，不會換。
-SWAP_WALL, SWAP_FROM, SWAP_TO = "yL", "glass_wool_48k", "glass_wool_24k"
+# 正式低頻分數下（#2142）會真的換過一次的那一場：x0 那面牆從 24K 起跑、只准換 48K，其餘五面維持不貼。逐面逐家族掃過起點，
+# 兩邊各自重調之後 24K 是 8.08、48K 是 4.90，改善遠大於門檻；整間不貼起跑時加哪一面都變差，不會換。
+SWAP_WALL, SWAP_FROM, SWAP_TO = "x0", "glass_wool_24k", "glass_wool_48k"
 # 庚三之前的 result.json（v2）有、v3 改名或新加的欄。
 V3_ONLY = ("round_stop_reason", "template_rounds", "template_evaluations", "template_ledger_sha256")
 
@@ -54,7 +54,7 @@ def _inputs(directory: Path) -> None:
     text = _settings_text(TEMPLATE_STEPS)
     preamble, first, *_ = text.split("\n[[family]]")
     (directory / "settings.toml").write_text(preamble + "\n[[family]]" + first, encoding="utf-8")
-    second = next(part for part in text.split("\n[[family]]") if f'id = "{SWAP_TO}"' in part)
+    second = next(part for part in text.split("\n[[family]]") if f'id = "{SWAP_FROM}"' in part)
     (directory / "settings-swap.toml").write_text(preamble + "\n[[family]]" + first + "\n[[family]]" + second, encoding="utf-8")
     settings = load_material_gradient_settings(directory / "settings.toml")
     assert (settings.descent.max_steps, settings.retune.steps, settings.templates.max_rounds) == (1, 1, 1)
@@ -84,7 +84,7 @@ def _old_shape(directory: Path, folder: Path) -> Record:
 
 
 def _swapped(directory: Path) -> Record:
-    """這一版的低頻分數下，從 yL 那面牆 48K 起跑、換成 24K 的那一場：開跑、報告、終點都在它自己的資料夾，不換成舊尺副本。"""
+    """這一版的低頻分數下，從 x0 那面牆 24K 起跑、換成 48K 的那一場：開跑、報告、終點都在它自己的資料夾，不換成舊尺副本。"""
     walls = [wall.wall_name() for wall in Wall.all()]
     start = load_material_gradient_settings(directory / "settings-swap.toml").family_by_id(SWAP_FROM).template_preset
     allowed = [item for wall in walls for item in ("--allowed", f"{wall}={SWAP_FROM},{SWAP_TO}" if wall == SWAP_WALL else f"{wall}=none")]
