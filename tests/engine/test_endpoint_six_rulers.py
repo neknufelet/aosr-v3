@@ -73,3 +73,22 @@ def test_two_rulers_never_mix_in_one_record() -> None:
     assert gain.low_frequency_axes == (0.5, 0.5, -0.5) and gain.product_total == 0.0
     with pytest.raises(ValidationError):
         endpoint_six.SixScores.model_validate({**new.model_dump(), "low_frequency_axes": (1.0, 2.0)})
+
+
+@pytest.mark.parametrize("extra", [{"proxy_db": 1.0}, {"low_frequency_objective": 9.0}, {"proxy_db": None},
+                                   {"objective_total": 12.5}])
+def test_new_ruler_scores_refuse_any_old_ruler_field(extra: dict[str, float | None]) -> None:
+    """#2142 審查：舊終點檔改個版本字串、補上三軸就讀得進來。三軸在的分數不准再帶舊尺的欄位，兩個總分必須相等。"""
+    new = _scores(old=False).model_dump()
+    assert endpoint_six.SixScores.model_validate(new) == _scores(old=False)
+    with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
+        endpoint_six.SixScores.model_validate({**new, **extra})
+
+
+@pytest.mark.parametrize("missing", ["proxy_db", "low_frequency_objective"])
+def test_old_ruler_scores_must_carry_their_own_fields(missing: str) -> None:
+    """沒有三軸又缺舊尺欄位的，兩把尺都不是；舊檔裡記成空值（那次不可估）的照收。"""
+    old = _scores(old=True).model_dump()
+    with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
+        endpoint_six.SixScores.model_validate({key: value for key, value in old.items() if key != missing})
+    assert endpoint_six.SixScores.model_validate({**old, missing: None}).low_frequency_axes is None

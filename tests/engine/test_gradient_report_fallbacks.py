@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 from aosr.gradient import endpoint_run, report, run
-from aosr.gradient import material_gradient as search, material_gradient_ledger as ledger, template_rounds as rounds
+from aosr.gradient import material_gradient as search, material_gradient_ledger as ledger, template_ledger as templates, template_rounds as rounds
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._six_category_endpoint_probe import _small_scheme
 from tests.engine._material_gradient_loop_probe import synthetic_header
@@ -49,6 +49,74 @@ def completed_folder(folder: Path) -> endpoint_run.EndpointRecord:
         'exported_scheme_sha256': run.file_sha256(folder / endpoint_run.EXPORTED_SCHEME_FILE)})
     run.write_json_atomic(folder / endpoint_run.ENDPOINT_FILE, record)
     return record
+
+
+def _rewrite_header(path: Path, **changes: object) -> None:
+    first, *rows = path.read_text(encoding='utf-8').splitlines()
+    path.write_text('\n'.join([json.dumps({**json.loads(first), **changes}, ensure_ascii=False), *rows]) + '\n', encoding='utf-8')
+
+
+def old_ruler_folder(folder: Path) -> None:
+    """同一份資料夾換成換尺之前的兩本帳（v6、v3）：分項三格改當舊尺讀，常數取讓同一個值成立的舊五格。"""
+    completed_folder(folder)
+    base = ledger.read_ledger(folder / run.LEDGER_FILE)[0].score_constants
+    assert base is not None and base.category_weights is not None
+    constants = ledger.ScoreConstants(component_weights=(1.0, 1.0), worse_references=(1.0, 1.0), proxy_weight=0.25,
+                                      proxy_worse_reference=1.0, proxy_temperature_db=1.0, category_weights=base.category_weights)
+    old = constants.model_dump(mode='json')
+    _rewrite_header(folder / run.LEDGER_FILE, ledger_version=ledger.OLD_RULER_LEDGER_VERSION, score_constants=old)
+    _rewrite_header(folder / run.TEMPLATES_FILE, ledger_version=templates.OLD_RULER_TEMPLATE_LEDGER_VERSION, score_constants=old,
+                    base_ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE))
+
+
+def test_old_template_ledger_is_refused_by_default_and_read_only_for_the_report(tmp_path: Path) -> None:
+    """#2142 抓：換尺之前的換樣板帳本（v3）被當成現在的收下，或報告讀它時沒講舊尺、拿三軸的名字印舊分項。"""
+    old_ruler_folder(tmp_path)
+    path = tmp_path / run.TEMPLATES_FILE
+    with pytest.raises(ValueError, match='舊的低頻分數.*不能接著比.*重新開始搜尋'):
+        templates.read_template_ledger(path)
+    header, rows = templates.read_template_ledger(path, legacy=True)
+    assert header.ledger_version == templates.OLD_RULER_TEMPLATE_LEDGER_VERSION and rows
+    text = report.render_report(tmp_path)
+    assert f'換樣板帳本 {header.ledger_version}：{report.OLD_RULER_NOTE}' in text
+    assert '主位起伏' in text and '低頻三軸代價' not in text
+
+
+@pytest.mark.parametrize('current', (True, False))
+def test_unfinished_round_of_an_old_ledger_is_not_said_to_resume(tmp_path: Path, current: bool) -> None:
+    """抓：舊版帳本上面才說不能接續，做到一半那一輪又說接續時會丟掉重跑。"""
+    if current:
+        completed_folder(tmp_path)
+    else:
+        old_ruler_folder(tmp_path)
+    path = tmp_path / run.TEMPLATES_FILE
+    path.write_text('\n'.join(path.read_text(encoding='utf-8').splitlines()[:3]) + '\n', encoding='utf-8')
+    (line,) = [text for text in report.render_report(tmp_path).splitlines() if text.startswith('  換樣板第 0 輪')]
+    assert ('接續時這半輪會丟掉重跑' in line) is current and ('舊版不能接續，要重新開始搜尋' in line) is not current
+
+
+@pytest.mark.parametrize('case', ('new_book_old_templates', 'old_book_new_templates', 'another_book'))
+def test_template_ledger_of_another_search_is_named_and_not_used(tmp_path: Path, case: str) -> None:
+    """#2142 審查：兩本帳的版本不成對、或換樣板那本綁的不是這本主帳時，照主帳的版本去解另一本會把舊分項印成三軸；
+    要直說對不上、那一節與它的可行點都不用，退回主帳自己的可行點。"""
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    old.mkdir(), new.mkdir()
+    old_ruler_folder(old)
+    completed_folder(new)
+    folder, other = (old, new) if case == 'old_book_new_templates' else (new, old)
+    path = folder / run.TEMPLATES_FILE
+    if case == 'another_book':
+        _rewrite_header(path, base_ledger_sha256='0' * 64)
+    else:
+        path.write_bytes((other / run.TEMPLATES_FILE).read_bytes())
+        # 摘要對得上，只有版本不成對：兩種對不上各自要擋得住。
+        _rewrite_header(path, base_ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE))
+    text = report.render_report(folder)
+    section = text[text.index(report.TEMPLATE_HEADING):]
+    assert '換樣板帳本跟主帳本對不上' in section and '不能用' in section
+    assert '最後的可行點（帳本第' in section and '最後的可行點（換樣板帳本' not in section
+    assert '快速評分 ' not in section and '換樣板停止原因' not in section
+    assert ('低頻三軸代價' in section) is (folder == new)
 
 
 def _point(names: tuple[str, ...], values: tuple[float, ...], preset: str) -> str:
@@ -167,7 +235,7 @@ def test_readable_changed_settings_report_original_variables(tmp_path: Path, mon
     row = rows[-1].model_copy(update={'theta_hex': tuple(value.hex() for value in values), 'phase': 'snap'})
     assert run.project_settings(project) == settings  # 真讀仍在的設定檔，不把讀檔錯誤當成改版。
     monkeypatch.setattr(report, 'read_ledger', lambda *a, **kw: (layout, (row,)))
-    monkeypatch.setattr(report, '_template_lines', lambda folder: ([], None))
+    monkeypatch.setattr(report, '_template_lines', lambda folder, version: ([], None))
     monkeypatch.setattr(report, '_endpoint_lines', lambda *a: [])
     monkeypatch.setattr(report, '_feasible', lambda rows: row)
     text = report.render_report(tmp_path)

@@ -13,6 +13,8 @@ from typing import cast
 import pytest
 
 from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
+from aosr.gradient import material_gradient_ledger as ledger, template_ledger
+from aosr.gradient.folder_files import LEDGER_FILE, TEMPLATES_FILE
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_plan import GradientRequest
@@ -24,7 +26,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
 from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
-from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _jobs, _scheme
+from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _folder, _jobs, _scheme
 from tests.engine.test_gui_vpr_results import (
     LOOSE, PLAIN_WALL, PURPOSE, TARGETS, WHY, _mounted, _registry, _saved, _zone, plain as plain)
 
@@ -42,12 +44,34 @@ MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "
 PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy",
                 "original_scheme_id", "zone_map", "input_version", "face_labels"}
 DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
-               "template_names_note", "adopted"}
+               "template_names_note", "template_ruler", "adopted"}
+# 每一跑照它自己那本帳認低頻那把尺（#2142 審查）：這一版 30～250、換尺之前 30～300；還沒有帳本就認不出，不寫頻段。
+RANGES = {"current": "算 30～250 Hz，整段在 300 Hz 以下", "old": "算 30～300 Hz，整段在 300 Hz 以下", None: "有一段在 300 Hz 以下"}
 
 
-def _block(walls: str) -> Doc:
+def _block(walls: str, ruler: str | None = "current") -> Doc:
     """畫面上只留結論一句（老闆 11-29「這麼多字要幹嘛」）；推理整段在「為什麼」裡、接在原因前面。"""
-    return {"sentence": walls + SHORT, "why_label": "為什麼", "why": walls + STAGE_THREE + WHY}
+    return {"sentence": walls + SHORT, "why_label": "為什麼",
+            "why": walls + STAGE_THREE.replace(RANGES["current"], RANGES[ruler]) + WHY}
+
+
+@pytest.mark.parametrize(("version", "ruler"), [
+    (ledger.LEDGER_VERSION, "current"), (ledger.OLD_RULER_LEDGER_VERSION, "old"), (ledger.LEGACY_LEDGER_VERSION, None), ("別的", None)])
+def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, version: str, ruler: str | None) -> None:
+    """#2142 審查：換尺之前搜的那一場算的是 30～300 Hz，卻被寫成現在的 30～250；認不出是哪把尺就不寫頻段。"""
+    data_dir = _data(tmp_path)
+    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
+    launcher = FakeLauncher()
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    folder = _folder(data_dir, view, None)
+    (folder / LEDGER_FILE).write_text(json.dumps({"ledger_version": version}) + "\n", encoding="utf-8")
+    detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
+    assert detail["reference_only"] == _block("前牆", ruler) and detail["template_ruler"] is None
+    templates_version = {"current": template_ledger.TEMPLATE_LEDGER_VERSION, "old": template_ledger.OLD_RULER_TEMPLATE_LEDGER_VERSION}
+    for name, written in templates_version.items():  # 換樣板那張表照它自己那本帳認，跟主帳不成對就認不出
+        (folder / TEMPLATES_FILE).write_text(json.dumps({"ledger_version": written}) + "\n", encoding="utf-8")
+        found = _follow(data_dir, launcher).detail(str(view["job_id"]))["template_ruler"]
+        assert found == (name if name == ruler else None)
 
 
 def _put(data_dir: Path, wall: str, zone_id: str, material: Doc, name: str = NAME) -> None:
@@ -121,7 +145,7 @@ def test_the_original_wall_of_a_searched_zone_counts_in_the_notes_of_the_run(
     data_dir = _searched_vpr(tmp_path, allowed)
     launcher = FakeLauncher()
     job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))["job_id"])
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
+    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆", None)
 
 
 def test_several_faces_are_named_once_each_in_face_order(tmp_path: Path) -> None:
@@ -150,10 +174,10 @@ def test_a_run_gets_the_line_from_the_scheme_it_started_with_not_from_the_saved_
     launcher = FakeLauncher()
     job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
     detail = _follow(data_dir, launcher).detail(job_id)
-    assert detail["reference_only"] == _block("前牆") and set(detail) == DETAIL_KEYS | {"reference_only"}
+    assert detail["reference_only"] == _block("前牆", None) and set(detail) == DETAIL_KEYS | {"reference_only"}
     assert detail["notes"] == []
     _put(data_dir, "x0", "r0_c1", PLAIN_WALL)
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
+    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆", None)
 
 
 def test_a_run_started_without_one_stays_silent_when_the_saved_scheme_gets_one_later(
@@ -179,9 +203,9 @@ def test_after_adopting_the_line_follows_the_adopted_scheme(tmp_path: Path, hit:
         next(item for item in walls["yL"] if item["id"] == "r1_c1")["material"] = BONDED_VPR
     job_id = _done_job(data_dir, launcher, exported)
     follow = _follow(data_dir, launcher)
-    assert follow.detail(job_id).get("reference_only") == (_block("前牆") if hit == "started" else None)
+    assert follow.detail(job_id).get("reference_only") == (_block("前牆", None) if hit == "started" else None)
     follow.adopt(job_id)
-    assert follow.detail(job_id).get("reference_only") == (None if hit == "started" else _block("右牆"))
+    assert follow.detail(job_id).get("reference_only") == (None if hit == "started" else _block("右牆", None))
 
 
 def test_a_run_whose_scheme_snapshot_cannot_be_read_has_no_line(tmp_path: Path) -> None:
@@ -207,10 +231,10 @@ def test_a_run_whose_scheme_file_is_gone_still_answers_and_has_no_line(tmp_path:
     follow = _follow(data_dir, launcher)
     if adopted:
         name = str(cast(Doc, follow.adopt(job_id)["adopted"])["scheme_id"])
-        assert follow.detail(job_id)["reference_only"] == _block("右牆")
+        assert follow.detail(job_id)["reference_only"] == _block("右牆", None)
         (data_dir / "schemes" / f"{name}.json").unlink()
     else:
-        assert follow.detail(job_id)["reference_only"] == _block("前牆")
+        assert follow.detail(job_id)["reference_only"] == _block("前牆", None)
         (data_dir / "gradient" / job_id / "scheme.json").unlink()
     detail = follow.detail(job_id)
     assert set(detail) == DETAIL_KEYS and detail["job_id"] == job_id

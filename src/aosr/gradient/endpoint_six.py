@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.construction_environment import construction_environment
@@ -46,7 +46,7 @@ class SixScores(BaseModel):
     """產品六類、搜尋 J、產品合分與低頻三軸代價（低段、中段、座位）；不可估明記空值。
 
     v6 起搜尋跟正式評分同一把低頻尺（#2142）：``objective_total`` 與 ``product_total`` 同一個值、三軸相加就是低頻那一類。
-    v5 是舊低頻尺：沒有三軸，另記含代理的低頻搜尋目標與代理。"""
+    v5 是舊低頻尺：沒有三軸，另記含代理的低頻搜尋目標與代理（不可估時檔裡寫空值）。兩把尺的欄位互斥，混著就拒收。"""
     model_config = _FROZEN
     categories: Categories
     objective_total: float | None
@@ -54,6 +54,16 @@ class SixScores(BaseModel):
     low_frequency_axes: LowFrequencyAxes | None = Field(default=None, exclude_if=lambda value: value is None)
     low_frequency_objective: float | None = Field(default=None, exclude_if=lambda value: value is None)
     proxy_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def _one_ruler(self) -> Self:
+        old = {'low_frequency_objective', 'proxy_db'} & self.model_fields_set
+        if self.low_frequency_axes is None:
+            if len(old) != 2:
+                raise ValueError('新舊兩把低頻尺的欄位只能有一套：沒有三軸就要有舊尺的低頻目標與代理')
+        elif old or self.objective_total != self.product_total:
+            raise ValueError('新舊兩把低頻尺的欄位只能有一套：有三軸就不准有舊尺的低頻目標與代理，而且兩個總分要相等')
+        return self
 
 
 class CrossoverNotes(BaseModel):

@@ -227,7 +227,7 @@ def check_surrogate_matches_scheme(model: ReducedModel, scheme: Scheme, points: 
 
 
 def search_objective_settings(purpose: str) -> GradientObjectiveSettings:
-    """這一次搜尋用途的梯度目標設定（品質登記簿第一階段那一段：兩分項加代理三格）。"""
+    """這一次搜尋用途的梯度目標設定（品質登記簿第一階段那一段：搜尋用的三項低頻尺，加上終點歷史對照用的舊兩分項與代理）。"""
     return gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), purpose)
 
 

@@ -178,6 +178,29 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
     return found
 
 
+# 帳本版本 → 那一次搜尋用哪把低頻尺：（主帳本, 換樣板帳本）成對（#2142）。網頁行程不載入帳本模組，版本字寫在這裡，考卷跟正本對過。
+_RULER_VERSIONS: Final[Mapping[reference_only.SearchRuler, tuple[str, str]]] = {
+    "current": ("aosr.material_gradient_ledger.v7", "aosr.material_gradient_templates.v4"),
+    "old": ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")}
+
+
+def _ledger_version(path: Path) -> object:
+    """帳本標頭的版本；沒有檔或讀不懂回 None。"""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            header = json.loads(stream.readline())
+    except (OSError, ValueError):
+        return None
+    return header.get("ledger_version") if isinstance(header, dict) else None
+
+
+def search_rulers(folder: Path) -> tuple[reference_only.SearchRuler | None, reference_only.SearchRuler | None]:
+    """這一次搜尋用哪把低頻尺：照主帳本認的、照換樣板那張表認的（兩本成對才算）；認不出是 None，畫面就不寫頻段、不講能不能比。"""
+    found = _ledger_version(folder / LEDGER_FILE), _ledger_version(folder / TEMPLATES_FILE)
+    return (next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None),
+            next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None))
+
+
 def _tried_ids(rounds: Sequence[Mapping[str, object]]) -> list[str]:
     """:func:`template_tries` 那幾輪試過的材料代號，照表上出現的先後、不重複（「不貼」不算、固定候選去掉前綴）。"""
     found: dict[str, None] = {}
@@ -300,7 +323,8 @@ class GradientFollow:
         return (self._job_dir(job_id) / "scheme.json" if adoption is None
                 else self.gradient.data_dir / "schemes" / f"{adoption.scheme_id}.json")
 
-    def _reference_only(self, job_id: str, adoption: Adoption | None) -> dict[str, object] | None:
+    def _reference_only(self, job_id: str, adoption: Adoption | None,
+                        ruler: reference_only.SearchRuler | None) -> dict[str, object] | None:
         """這一跑的方案裡有「鋼板直接貼在棉上」的構造時「注意」多的那一條（#1208 第 3 支）：每次現算、不寫進步驟紀錄，
         舊的跑也看得到。方案檔讀不到就沒有這一條。"""
         try:
@@ -308,7 +332,7 @@ class GradientFollow:
         except (OSError, ValueError):
             return None
         try:
-            return reference_only.scheme_stage_three_block(scheme)
+            return reference_only.scheme_stage_three_block(scheme, ruler)
         except reference_only.PurposeNotRegistered as refused:
             # 用途沒登記（#1223-a）：明細照回進度與紀錄，「注意」改講判斷不了，不整頁回 500、也不默默拿掉。
             return refused.block
@@ -358,13 +382,14 @@ class GradientFollow:
         if steps and isinstance(steps[-1], dict) and steps[-1].get("state") == "finished" and steps[-1].get("exit_code") != 0:
             failures = [public_coverage_failure(line) for line in _lines(logs[-1], lambda line: FAILURE_MARK in line)]
         tries, names = ([], None) if folder is None else self._tries(job_id, Path(str(folder)))
-        reference = self._reference_only(job_id, adoption)
+        ruler, template_ruler = (None, None) if folder is None else search_rulers(Path(str(folder)))
+        reference = self._reference_only(job_id, adoption, ruler)
         return {**({} if reference is None else {"reference_only": reference}),
                 "job_id": job_id, "state": view["state"], "max_steps": view["max_steps"],
                 "descent_steps": None if folder is None else descent_steps(Path(str(folder))),
                 "notes": list(dict.fromkeys(notes)), "failures": failures,
                 "baseline_warning": self._baseline_warning(job_id, view, adoption),
-                "template_tries": tries, "template_names_note": names,
+                "template_tries": tries, "template_names_note": names, "template_ruler": template_ruler,
                 "adopted": self._adoption_view(adoption)}
 
     def _started_run(self, name: str, job_id: str) -> str | None:

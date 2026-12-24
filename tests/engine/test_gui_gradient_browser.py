@@ -718,6 +718,17 @@ def test_template_tries_table_keeps_quick_and_retuned_apart_and_says_why_a_round
         expect(family.nth(4)).to_have_text("+0.0542")
         expect(box).to_contain_text("第 1 輪：現狀 2.9358；都沒換：沒有超過改善門檻")
         expect(box).to_contain_text("第 2 輪沒開：換樣板求值到上限")
+        # 表下那一句照這一次用的低頻尺講（#2142 審查）：認不出就不提跟總分比不比得起來；換尺之前搜的才講不能比。
+        hint = box.locator("p.hint")
+        expect(hint).to_contain_text("合分越小越好。快篩是")
+        for ledger_version, template_version, words in (("v7", "v4", "算法跟結果頁的總分一樣"), ("v6", "v3", "用的是舊的低頻分數，不能跟總分比")):
+            (folder / folder_files.LEDGER_FILE).write_text(
+                json.dumps({"ledger_version": f"aosr.material_gradient_ledger.{ledger_version}"}) + "\n", encoding="utf-8")
+            header = {"ledger_version": f"aosr.material_gradient_templates.{template_version}"}
+            (folder / folder_files.TEMPLATES_FILE).write_text(
+                "\n".join(json.dumps(row) for row in [header, *rows[1:]]) + "\n", encoding="utf-8")
+            _tick(page)
+            expect(hint).to_contain_text(words)
 
 
 def test_template_tries_say_when_a_name_comes_from_todays_library(browser: Browser, tmp_path: Path) -> None:

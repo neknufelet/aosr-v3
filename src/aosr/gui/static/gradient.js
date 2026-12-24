@@ -1436,12 +1436,16 @@ function showJobDepths(plan, names) {
   }));
 }
 
-const TRY_SCALE_NOTE = "合分越小越好，算法跟結果頁的總分一樣，只是用快速模型估，會差一點；改版前搜的用舊的低頻分數，不能跟總分比。快篩是換上去先算一次的粗篩；" +
+const TRY_RULER_NOTES = {
+  current: "，算法跟結果頁的總分一樣，只是用快速模型估，會差一點",
+  old: "；這一次用的是舊的低頻分數，不能跟總分比",
+};
+const TRY_SCALE_NOTE = "快篩是換上去先算一次的粗篩；" +
   "快篩排前面的幾個再重調空腔，換不換是拿重調後跟這一輪現狀（起點配置重調後）比、要好過改善門檻才換。" +
   "表裡「比現狀」有重調的拿重調後比；沒進重調的只能拿快篩比，標「（快篩）」。";
 function score(value) { return value === null || value === undefined ? "—" : value.toFixed(4); }
 function signed(value) { return `${value >= 0 ? "+" : ""}${value.toFixed(4)}`; }
-function showTemplateTries(rounds, names, namesNote) {
+function showTemplateTries(rounds, names, namesNote, ruler) {
   const box = byId("job-template-tries");
   box.hidden = !rounds.length;
   if (!rounds.length) { box.replaceChildren(); return; }
@@ -1472,7 +1476,7 @@ function showTemplateTries(rounds, names, namesNote) {
       el("table", {}, el("thead", {}, head), body));
   });
   const named = namesNote ? [el("p", {class: "notice names-note", text: namesNote})] : [];
-  box.replaceChildren(el("h3", {text: "換樣板試過什麼"}), ...named, ...lines, el("p", {class: "hint", text: TRY_SCALE_NOTE}),
+  box.replaceChildren(el("h3", {text: "換樣板試過什麼"}), ...named, ...lines, el("p", {class: "hint", text: `合分越小越好${TRY_RULER_NOTES[ruler] || ""}。${TRY_SCALE_NOTE}`}),
     el("details", {}, el("summary", {text: "每一輪全部候選的合分"}), ...tables));
 }
 
@@ -1527,7 +1531,7 @@ function showJob(job, detail, detailError) {
   const adopted = detail ? detail.adopted : null;
   byId("job-endpoint-note").hidden = !job.endpoint;
   byId("job-endpoint-note").textContent = job.endpoint ? plainWords(job.endpoint.baseline_note) : "";
-  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null);
+  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null, detail ? detail.template_ruler : null);
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;
   if (adopted) {
