@@ -39,9 +39,12 @@ PYTEST_NAMES = frozenset({"pytest", "py.test"})
 DROPPED_PYTEST_ENV = ("PYTEST_ADDOPTS",)
 RESULTS_DIR_ENV = "AOSR_SLOW_TESTS_DIR"
 
-# 明確排除需要顯卡的慢考卷；未來檔名含 `_gpu_` 或結尾 `_gpu.py` 的也一併排除。
+# 明確排除的慢考卷；未來檔名含 `_gpu_` 或結尾 `_gpu.py` 的也一併排除。
 GPU_EXCLUDED_FILES: frozenset[str] = frozenset({
     "slow_fem_gpu_fenics.py",
+    "slow_gradient_two_cards.py",  # 要真顯卡，檔名看不出來；不排的話在沒顯卡的機器上整支跳過
+    # 這一支其實不用顯卡：它只讀 test_six_category_gpu.py 的 measured 夾具，那支探針跑在處理器（platforms="cpu"）。
+    # 照檔名規則一樣會被排掉；同一份夾具由 slow_six_category_search.py 在這裡跑到。
     "slow_material_gradient_gpu.py",
 })
 

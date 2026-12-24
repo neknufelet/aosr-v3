@@ -22,6 +22,7 @@ CPU_FILE_A = "tests/engine/slow_material_gradient_cli.py"
 CPU_FILE_B = "tests/engine/slow_six_category_search.py"
 GPU_FILE_A = "tests/engine/slow_fem_gpu_fenics.py"
 GPU_FILE_B = "tests/engine/slow_material_gradient_gpu.py"
+GPU_FILE_C = "tests/engine/slow_gradient_two_cards.py"
 
 SOLO_FILE = "tests/engine/slow_material_gradient_endpoint_cli.py"
 
@@ -89,6 +90,13 @@ def test_select_cpu_slow_files_rejects_empty_result() -> None:
     """過濾後一支都不剩就 ToolBroken（不能靜靜跑 0 題當綠）。"""
     with pytest.raises(ToolBroken):
         slow_tests.select_cpu_slow_files([GPU_FILE_A, GPU_FILE_B])
+
+
+def test_select_cpu_slow_files_excludes_the_two_card_exam_without_gpu_in_its_name() -> None:
+    """兩張卡那一支檔名沒有 gpu，要靠名單排掉；名單寫的檔都要還在，改名就紅。"""
+    assert slow_tests.select_cpu_slow_files([GPU_FILE_C, CPU_FILE_A]) == (CPU_FILE_A,)
+    engine = Path(__file__).with_name("engine")
+    assert [name for name in sorted(slow_tests.GPU_EXCLUDED_FILES) if not (engine / name).is_file()] == []
 
 
 def test_parse_junit_maps_nodeids_and_deduplicates_teardown_error() -> None:
