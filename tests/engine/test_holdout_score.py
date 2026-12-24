@@ -134,7 +134,7 @@ def _synthetic_records(monkeypatch: pytest.MonkeyPatch, full_bad: tuple[int, ...
                    for bad in (full_bad, reduced_bad, probe_bad)]
         values = jnp.where(marker == 2, vectors[0], jnp.where(marker == 3, vectors[1], vectors[2]))
         fields = {name: jnp.asarray(0.0) for name in SixCategoryArrays._fields}
-        fields.update(zip(("timbre_cost", "listening_cost", "matching_cost", "low_frequency_objective"), values, strict=True))
+        fields.update(zip(("timbre_cost", "listening_cost", "matching_cost", "low_frequency_cost"), values, strict=True))
         return SixCategoryArrays(**fields)
 
     def broken_probe(*args: object, **kwargs: object) -> object:

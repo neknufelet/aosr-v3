@@ -58,8 +58,8 @@ def v2_result(v3: Record) -> Record:
     """考卷自己把結果檔換回庚三之前的 v2 形狀：版本字串、停止原因是庚二的、沒有換樣板那幾欄，
     也沒有壬一加的舊合分與大峰代理。"""
     document = {key: value for key, value in v3.items() if key not in (*V3_ONLY, "screening_total")}
-    document["components"] = {key: value for key, value in cast(Record, v3["components"]).items()
-                              if key != "big_peak_proxy_db"}
+    axes = list(cast(Record, v3["components"]).values())  # 數字借前兩格，只換形狀
+    document["components"] = {"own_line_ripple_rms_db": axes[0], "seat_robustness_rms_db": axes[1]}
     document["format_version"] = "aosr.material_gradient_result.v2"
     document["stop_reason"] = v3["round_stop_reason"]
     return document

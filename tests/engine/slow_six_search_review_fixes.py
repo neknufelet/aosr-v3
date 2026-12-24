@@ -40,7 +40,7 @@ def test_worker_unestimable_is_deterministic_stopped_and_reported(measured: Call
 def test_old_v5_resume_cli_explains_six_category_migration(measured: Callable[[str],dict[str,object]]) -> None:
     row=measured('cli')
     assert row['resume_code']==1
-    for text in ('六類目標換版','梯度目標 v2','帳本 v6','舊資料夾只讀','要重跑'):
+    for text in ('六類目標換版','梯度目標 v3','帳本 v7','舊資料夾只讀','要重跑'):
         assert text in str(row['resume_stderr'])
 
 def test_gpu_cli_creates_single_precision_project(measured: Callable[[str],dict[str,object]]) -> None:

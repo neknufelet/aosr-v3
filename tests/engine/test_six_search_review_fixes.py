@@ -48,6 +48,7 @@ def measured(request: pytest.FixtureRequest,tmp_path_factory: pytest.TempPathFac
 
 
 @pytest.mark.parametrize(('version','expected'),(
+    ('aosr.material_gradient_ledger.v7','aosr.material_gradient_templates.v4'),
     ('aosr.material_gradient_ledger.v6','aosr.material_gradient_templates.v3'),
     ('aosr.material_gradient_ledger.v5','aosr.material_gradient_templates.v2'),
     ('aosr.material_gradient_ledger.v4','aosr.material_gradient_templates.v1')))
@@ -61,9 +62,11 @@ def test_template_header_uses_explicit_ledger_version_mapping(version: str,expec
     header=synthetic_header(_designs(DESCENT_CASE),_settings())
     constants=header.score_constants
     assert constants is not None
-    low=constants.model_copy(update={'category_weights':None})
+    old=type(constants)(component_weights=(.5,.5),worse_references=(1.,1.),proxy_weight=.5,proxy_worse_reference=1.,
+        proxy_temperature_db=.5,category_weights=constants.category_weights)  # 換尺之前（v6）；v5 沒有六類權重
+    by_version={'v7':constants,'v6':old,'v5':old.model_copy(update={'category_weights':None}),'v4':None}
     header=header.model_copy(update={'ledger_version':version,
-        'score_constants':constants if version.endswith('v6') else low if version.endswith('v5') else None})
+        'score_constants':by_version[version[-2:]]})
     materials=kept_walls(KEPT)
     kept={wall:materials[wall.wall_name()] for wall in Wall.all()}
     result=run.template_header_for(header,_settings(),kept,base_ledger_sha256='e'*64)

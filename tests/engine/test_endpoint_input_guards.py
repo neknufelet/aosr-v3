@@ -228,7 +228,7 @@ def _export_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scheme:
     result = endpoint_run.read_result(tmp_path)
     operators = SimpleNamespace(mesh_hash=project.mesh_hash, physics_identity=project.physics_identity)
     scores = endpoint_six.SixScores(categories=(1.0,) * 6, objective_total=1.0, product_total=1.0,
-                                    low_frequency_objective=1.0, proxy_db=0.0)
+                                    low_frequency_axes=(0.5, 0.25, 0.25))
     comparison = endpoint_six.SixComparison(reduced=scores, full=scores, surrogate_difference=0.0,
         numpy_categories=(1.0,) * 6, numpy_total=1.0, numpy_unavailable_reason=None, implementation_difference=0.0,
         implementation_categories=(0.0,) * 6, crossover=endpoint_six.CrossoverNotes(

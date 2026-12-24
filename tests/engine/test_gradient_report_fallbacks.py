@@ -27,7 +27,7 @@ def completed_folder(folder: Path) -> endpoint_run.EndpointRecord:
     header = synthetic_header(designs, settings)
     assert header.score_constants is not None
     header = header.model_copy(update={'score_constants': header.score_constants.model_copy(
-        update={'component_weights': (1.0, 1.0), 'proxy_weight': 0.25, 'proxy_temperature_db': 0.25})})
+        update={'low_frequency_axis_weights': (1.0, 1.0, 0.25)})})
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                    accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
     row = ledger.decision_row(0, 0, tuple(float(x) for x in search.baseline_theta(designs)), 2.0, 2.0,

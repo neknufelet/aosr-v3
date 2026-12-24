@@ -34,7 +34,7 @@ def _books(scale: float = 1.0) -> dict[str, list[Record]]:
         # 結果檔要過得了產品的正式讀檔（``parse_result``）
         RESULT: [{"format_version": RESULT_VERSION, "gradient_id": "abc", "surfaces": [], "variable_names": ["x0.layer1.thickness_m"],
                   "theta_hex": [(0.05 * scale).hex()], "value": 1.5 * scale, "screening_total": 1.2 * scale,
-                  "components": {"own_line_ripple_rms_db": 0.5, "seat_robustness_rms_db": 0.4, "big_peak_proxy_db": 0.3,
+                  "components": {"low_frequency_axis_low": 0.5, "low_frequency_axis_mid": 0.4, "low_frequency_axis_seat": 0.3,
                                  **{name: 0.25 for name in ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost",
                                                             "matching_cost", "low_frequency_cost", "product_total")},
                                  "objective_total": 1.5 * scale},

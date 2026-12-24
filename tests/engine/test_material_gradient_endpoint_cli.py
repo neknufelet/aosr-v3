@@ -244,7 +244,8 @@ def _pre_proxy(directory: Path, folder: Path) -> Record:
     result = _json(copy / "result.json")
     result["format_version"] = run.LEGACY_RESULT_VERSION
     result.pop("screening_total")
-    cast(Record, result["components"]).pop("big_peak_proxy_db")
+    axes = list(cast(Record, result["components"]).values())  # 數字借帳本列前兩格（:func:`_downgraded_ledger`），只換形狀
+    result["components"] = {"own_line_ripple_rms_db": axes[0], "seat_robustness_rms_db": axes[1]}
     result["ledger_sha256"] = _sha256(copy / "ledger.jsonl")
     result["template_ledger_sha256"] = _sha256(copy / "templates.jsonl")
     (copy / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")

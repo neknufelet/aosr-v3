@@ -51,8 +51,9 @@ def _write_inputs(folder: Path, project: run.GradientProject, *, legacy: bool = 
     run.write_json_atomic(folder / run.PROJECT_FILE, project)
     fields: tuple[str, ...] = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db")
     if not legacy:
-        fields += ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost",
-                   "matching_cost", "low_frequency_cost", "objective_total", "product_total")
+        fields = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat",
+                  "timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost",
+                  "matching_cost", "low_frequency_cost", "objective_total", "product_total")
     result = run.GradientResult.model_validate(dict(
         format_version=run.LOW_FREQUENCY_RESULT_VERSION if legacy else run.RESULT_VERSION,
         gradient_id=project.gradient_id, surfaces=(), variable_names=(), theta_hex=(), value=0.0, screening_total=0.0,

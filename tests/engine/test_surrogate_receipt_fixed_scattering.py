@@ -187,7 +187,7 @@ def _pair_terms(pressures_2: jax.Array, s_arr: jax.Array) -> jax.Array:
     c_used = c_a._replace(scattering_by_patch=s_arr)
     def one(p: jax.Array) -> jax.Array:
         costs = six_category_costs(c_used, z_cpu[0], z_cpu[1], z_cpu[2], z_cpu[3], p, flags)
-        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_objective))
+        return jnp.stack((costs.timbre_cost, costs.listening_cost, costs.matching_cost, costs.low_frequency_cost))
     return jax.vmap(one)(pressures_2)
 
 rulers = run.holdout_rulers(purpose)
@@ -519,7 +519,7 @@ def make_folder(name: str, materials_file: Path) -> tuple[Path, run.GradientProj
         fixed_candidate_checks=(check,),
     )
     run.write_json_atomic(folder / run.PROJECT_FILE, project)
-    # 放入結構合法的 v7 result.json 供終點入口走到 _endpoint_inputs 的 check_inputs。
+    # 放入結構合法的 v9 result.json 供終點入口走到 _endpoint_inputs 的 check_inputs。
     result = run.GradientResult(
         format_version=run.MOUNTED_RESULT_VERSION,
         gradient_id=gid,
@@ -533,7 +533,7 @@ def make_folder(name: str, materials_file: Path) -> tuple[Path, run.GradientProj
         value=0.0,
         screening_total=0.0,
         components=run.Components(
-            own_line_ripple_rms_db=0.0, seat_robustness_rms_db=0.0, big_peak_proxy_db=0.0,
+            low_frequency_axis_low=0.0, low_frequency_axis_mid=0.0, low_frequency_axis_seat=0.0,
             timbre_cost=0.0, listening_cost=0.0, reflections_cost=0.0, reverberation_cost=0.0,
             matching_cost=0.0, low_frequency_cost=0.0, objective_total=0.0, product_total=0.0,
         ),
