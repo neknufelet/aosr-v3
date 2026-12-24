@@ -472,11 +472,13 @@ OLD_PLAIN_DIGESTS = {
 def _drop_floor_flags(row: Record) -> None:
     """拿掉 #1795 多記的超線旗標（每一列、決定的基準、每個可估的候選）；這一場恆為零、從沒超線，記的都要是「沒超線」。"""
     assert row.pop("matching_floor_breached") is False
-    if row["decision"] is None:
+    decision = cast(Record | None, row["decision"])
+    if decision is None:
         return
-    if row["decision"]["outcomes"]:
-        assert row["decision"].pop("baseline_floor_breached") is False
-    for outcome in row["decision"]["outcomes"]:
+    outcomes = cast(list[Record], decision["outcomes"])
+    if outcomes:
+        assert decision.pop("baseline_floor_breached") is False
+    for outcome in outcomes:
         assert outcome.pop("matching_floor_breached") is False
 
 
