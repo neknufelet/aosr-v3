@@ -310,7 +310,9 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
                  recheck_coverage: bool | Literal["current_objective"] | None = None) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
     """核接續與終點輸入；涵蓋重核可指定只核當前目標指紋，省略時沿用舊目標相容模式的預設。搜尋設定指紋先核、換樣板設定指紋後核：前者是後者扣掉換樣板那幾格，先核寬的會把「設定指紋變了」蓋掉（#1922）。"""
     quality = load_quality_targets(config_path("quality_targets.toml"))
-    if project.objective_settings_fingerprint == old_ruler_objective_fingerprint(quality, project.purpose):
+    # 登記簿沒有這個用途的第一階段那一段，就沒有舊尺可比；讓後面原有的幾道照原順序講話。
+    known = project.purpose in {section.name for section in quality.stage_one_sections}
+    if known and project.objective_settings_fingerprint == old_ruler_objective_fingerprint(quality, project.purpose):
         raise ValueError(f"{OLD_RULER_RERUN_TEXT}，不接續")  # 早於程式指紋與替身那幾道：那幾句講不出是換了尺
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
