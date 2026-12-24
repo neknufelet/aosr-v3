@@ -143,11 +143,14 @@ function headline() {
     const categories = changes.filter((row) => row.verdict === verdict).map((row) => row.category);
     return categories.length ? [`${categories.join("、")}${text}`] : [];
   });
-  if (parts.length && first.baseline) return `${parts.join("，")}。`;
-  if (first.baseline && changes.some((row) => row.verdict === "same")) return `可比的項目沒有變化，${summary.issues_text}。`;
+  // 淘汰是最重要的一句，放最前面；伺服器那一句開頭就是它，後面接的要拿掉那一段才不會講兩次（#1843）。
+  const out = summary.eliminated_text || "", rest = out ? summary.issues_text.slice(out.length + 1) : summary.issues_text;
+  const say = (...texts) => `${texts.filter(Boolean).join("，")}。`;
+  if (parts.length && first.baseline) return say(out, ...parts, summary.unjudged_text);
+  if (first.baseline && changes.some((row) => row.verdict === "same")) return say(out, "可比的項目沒有變化", rest);
   const known = summary.figures.filter((figure) => figure.value_text !== "量不到").slice(0, 2);
   if (!known.length) return summary.issues_text;
-  return `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}，${summary.issues_text}。`;
+  return say(out, `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}`, rest);
 }
 function drawFigures() {
   const summary = first.view.summary, before = pickedChoice ? null : first.baseline?.summary;
