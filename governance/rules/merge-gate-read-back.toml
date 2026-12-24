@@ -44,7 +44,8 @@ rule_types = ["deletion", "non_fast_forward", "pull_request", "required_status_c
 # 必要檢查至少要有這兩個，與 governance/required-status-checks.txt 同一份期望。
 required_checks = ["verify", "acceptance"]
 # 必要檢查的 strict（分支要先跟上主線才准合）：關。別人先合進主線，不再逼每一支合併請求重併、重跑整套。
-# 老闆 2026-12-24 核准（#269，決策紙同一節）：兩支各自綠、合在一起才壞的，改由推送主線那一跑全套抓。
+# 老闆 2026-12-24 09:18 核准（#269，決策紙拍板段）：看完三個單位的改動清單後回「1.先做這個要不然我受不了」，清單的
+# 單位三寫明關閉 GitHub 主線鎖死規則組的 strict，並同步改這張卡的這一格。兩支各自綠、合在一起才壞的，改由推送主線那一跑全套抓。
 # 伺服器跟這一格要一起改：兩邊不一致的那段時間，這支檢查在每一跑都會紅，這是要的效果。
 strict_required_status_checks = false
 # 候選一改舊核准就作廢。

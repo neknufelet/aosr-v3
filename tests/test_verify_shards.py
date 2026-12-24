@@ -230,7 +230,7 @@ def test_head_start_must_be_a_table(tmp_path: Path) -> None:
 
 
 TIERS_BLOCK = (
-    '[tiers]\ndocs = ["docs/*.md"]\ngui = ["src/aosr/gui/*"]\nshared = ["tests/conftest.py"]\n'
+    '[tiers]\ndocs = ["docs/*.md"]\ngui = ["src/aosr/gui/*"]\nformats = ["src/aosr/gui/s*.py"]\nshared = ["tests/conftest.py"]\n'
     'always = "tests"\nshared_users = 20\n'
 )
 
@@ -241,6 +241,7 @@ def test_tiers_are_optional_and_read_verbatim(tmp_path: Path) -> None:
     tiers = load_registry(write_registry(tmp_path, REGISTRY + TIERS_BLOCK)).tiers
     assert tiers is not None
     assert (tiers.docs, tiers.gui, tiers.shared) == (("docs/*.md",), ("src/aosr/gui/*",), ("tests/conftest.py",))
+    assert tiers.formats == ("src/aosr/gui/s*.py",)
     assert (tiers.always, tiers.shared_users) == ("tests", 20)
 
 
@@ -248,11 +249,12 @@ def test_tiers_are_optional_and_read_verbatim(tmp_path: Path) -> None:
     ('docs = ["docs/*.md"]', "docs = []"),
     ('gui = ["src/aosr/gui/*"]', 'gui = "src/aosr/gui/*"'),
     ('shared = ["tests/conftest.py"]\n', ""),
+    ('formats = ["src/aosr/gui/s*.py"]\n', ""),
     ('always = "tests"', 'always = "/tests"'),
     ("shared_users = 20", "shared_users = 0"),
     ("shared_users = 20", "shared_users = true"),
     ("shared_users = 20", "shared_users = 20\nskip = 1"),
-], ids=["empty", "not-a-list", "missing", "absolute", "zero", "bool", "unknown-key"])
+], ids=["empty", "not-a-list", "missing", "missing-formats", "absolute", "zero", "bool", "unknown-key"])
 def test_bad_tiers_are_tool_broken(tmp_path: Path, old: str, new: str) -> None:
     """少一格、空的、形狀不對或多一格，都不准悄悄放窄。"""
     assert TIERS_BLOCK.count(old) == 1

@@ -17,9 +17,11 @@ from pathlib import PurePosixPath
 from governance.exit_codes import ToolBroken
 from governance.git_range import BASE_ENV, HEAD_ENV, PULL_REQUEST_EVENT, DiffEntry, parse_diff
 from governance.pin_tests import imported
+from governance.test_picker.calls import Wiring, touched, wiring
 from governance.test_picker.git_tree import GitError, GitTree
 from governance.test_picker.manual import MAPPING, ManualMap, matches
 from governance.test_picker.relationships import WORD, family, matching_names, module_name, plain_path
+from governance.test_picker.scripts import BROWSER_CALLS, global_names, is_snippet, page_names
 from governance.verify_shards import Registry, Tiers
 
 FULL, DOCS, GUI = 'full', 'docs', 'gui'
@@ -30,6 +32,8 @@ PAPERS = 'docs'
 PLAIN_STATUSES = {'A', 'M'}
 # 裁判自己（登記簿、檢查程式、工作流程）改了一律全套，不看白名單：不然同一支改動可以先加寬白名單再收下自己。
 RULERS = ('governance/', '.github/')
+# 考卷檔裡（含說明文字與註解）寫出的完整文件路徑。
+PAPER_PATH = re.compile(r'(?<![\w./-])(?:\./)*(docs/[\w./-]+\.(?:md|markdown))(?![\w-])', re.ASCII)
 CODE_SUFFIXES = ('.py', '.js', '.css', '.html')
 
 
@@ -64,10 +68,13 @@ def cloud_test(path: str) -> bool:
 
 @dataclass(frozen=True)
 class Facts:
-    """一支考卷樹 Python 檔提到什麼：匯入的模組、字串裡的字、程式（不含說明文字）裡的字、掃不掃程式樹。"""
+    """一支考卷樹 Python 檔提到什麼：匯入的模組、字串裡的字、程式（不含說明文字）裡的字、寫出的完整文件路徑、
+    交給瀏覽器的程式片段、掃不掃程式樹。"""
     imports: frozenset[str]
     words: frozenset[str]
     code_words: frozenset[str]
+    papers: frozenset[str]
+    snippets: tuple[str, ...]
     scans_code: bool
 
 
@@ -77,17 +84,32 @@ def _scans(node: ast.Call) -> bool:
                     for part in node.args for arg in ast.walk(part)))
 
 
-def read_facts(source: str, path: str) -> Facts:
+def _parsed(source: str, path: str) -> ast.Module:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', SyntaxWarning)
-            tree = ast.parse(source, filename=path)
+            return ast.parse(source, filename=path)
     except (SyntaxError, ValueError) as exc:
         raise Escalate(f'{path} 剖不開，講不出它跟誰有關：{exc}') from exc
+
+
+def _strings(call: ast.Call) -> set[int]:
+    """瀏覽器執行呼叫裡的字串節點。"""
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in BROWSER_CALLS:
+        return set()
+    return {id(part) for arg in [*call.args, *(item.value for item in call.keywords)] for part in ast.walk(arg)
+            if isinstance(part, ast.Constant | ast.JoinedStr)}
+
+
+def read_facts(source: str, path: str) -> Facts:
+    tree = _parsed(source, path)
     prose: set[int] = set()  # 單獨成句的字串是說明文字，不是程式會讀的路徑；外層先走到，所以走一遍就夠
     imports: list[ast.stmt] = []
     words: set[str] = set()
     code: set[str] = set()
+    snippets: list[str] = []
+    run: set[int] = set()     # 執行呼叫裡的字串
+    pieces: set[int] = set()  # f 字串拆開的片段，已經跟著整串看過
     scans = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
@@ -100,13 +122,22 @@ def read_facts(source: str, path: str) -> Facts:
                         if isinstance(part, ast.Constant) and isinstance(part.value, str)]
         elif isinstance(node, ast.Call):
             scans = scans or _scans(node)
+            run |= _strings(node)
+        elif isinstance(node, ast.JoinedStr):
+            pieces |= {id(part) for part in node.values}
+            whole = ''.join(str(part.value) if isinstance(part, ast.Constant) else ' "" ' for part in node.values)
+            if is_snippet(whole, run=id(node) in run):
+                snippets.append(whole)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             found = {plain_path(word) for word in WORD.findall(node.value)}
             words |= found
             if id(node) not in prose:
                 code |= found
+                if id(node) not in pieces and is_snippet(node.value, run=id(node) in run):
+                    snippets.append(node.value)
     names = imported(ast.Module(body=imports, type_ignores=[]), module_name(path))
-    return Facts(frozenset(names), frozenset(words), frozenset(code), scans)
+    papers = {plain_path(word) for word in PAPER_PATH.findall(source)}
+    return Facts(frozenset(names), frozenset(words), frozenset(code), frozenset(papers), tuple(snippets), scans)
 
 
 def mentions(facts: Facts, path: str, *, code_only: bool = False) -> bool:
@@ -126,9 +157,11 @@ class Picker:
     git: GitTree
     head: str
     tiers: Tiers
+    before: str | None = None  # 改動前那一側：拿掉的名字考卷可能還在用
     files: dict[str, str] = field(default_factory=dict)
     facts: dict[str, Facts] = field(default_factory=dict)
     users: dict[str, set[str]] = field(default_factory=dict)
+    wires: dict[str, Wiring] = field(default_factory=dict)
     manual: ManualMap = field(default_factory=lambda: ManualMap(MAPPING))
 
     def __post_init__(self) -> None:
@@ -171,19 +204,49 @@ class Picker:
                     pending.append(user)
         return found
 
+    def _wiring(self, path: str) -> Wiring:
+        if path not in self.wires:
+            self.wires[path] = wiring(_parsed(self.git.blob(self.files[path]), path), module_name(path))
+        return self.wires[path]
+
+    def carried(self, path: str) -> set[str]:
+        """:meth:`reached` 之外，經中間考卷的函式轉一手才用到這支檔的考卷（只算真的用到的名字）。"""
+        found = self.reached(path)
+        # 每支檔有哪些名字跟著變；None 是整支。改到的檔、用到它的輔助檔都當整支變。
+        changed: dict[str, frozenset[str] | None] = {path: None}
+        pending = deque([path])
+        while pending:
+            source = pending.popleft()
+            names, stem = changed[source], PurePosixPath(source)
+            spellings = {stem.stem, stem.name, source, module_name(source)}
+            for user in sorted(self.users.get(source, set()) - {path}):
+                moved = touched(self._wiring(user), module_name(source), names, spellings)
+                if moved is not None and not moved:
+                    continue
+                if matches(user, self.tiers.shared):
+                    raise Escalate(f'{path} 被共用底座 {user} 用到')
+                if not cloud_test(user):
+                    moved = None
+                known = changed.get(user, frozenset())
+                merged = None if moved is None or known is None else known | moved
+                if user not in changed or merged != known:
+                    changed[user] = merged
+                    pending.append(user)
+        return found | {user for user in changed if cloud_test(user)} - {path}
+
     def for_test_file(self, path: str) -> set[str]:
-        """改到考卷樹的檔：考卷本身加上用到它的考卷；輔助檔用的人太多就是共用底座。"""
+        """改到考卷樹的檔：考卷本身加上用到它的考卷；用的人太多就是共用底座，它自己是考卷也一樣。"""
         if path not in self.facts:
             found = {test for name, facts in self.facts.items() if mentions(facts, path)
                      for test in self._through(name, path, strict=True)}
             if not found:
                 raise Escalate(f'{path} 找不到讀它的考卷')
             return found
-        found = self.reached(path)
-        if cloud_test(path):
-            return found | {path}
+        found = self.carried(path)
         if len(found) > self.tiers.shared_users:
             raise Escalate(f'{path} 是共用底座（{len(found)} 支考卷用到，門檻 {self.tiers.shared_users}）')
+        if cloud_test(path):
+            return found | {path}
         if not found and not PurePosixPath(path).match('slow_*.py'):
             raise Escalate(f'{path} 找不到用到它的考卷')
         return found
@@ -207,11 +270,11 @@ class Picker:
     def for_gui_file(self, path: str) -> set[str]:
         """直接匯入或寫出檔名的考卷；一支都沒有就往引用它的畫面檔找，再沒有就升 full。
 
-        人工對照與檔名相近的考卷只加不減，不讓往上找提早停。
+        檔名相近、人工對照、直接呼叫腳本裡名字的考卷只加不減，不讓往上找提早停。
         """
         seen = {path}
         level = [path]
-        found = {test for test in self.tests if matching_names(family(path), family(test))}
+        found = {test for test in self.tests if matching_names(family(path), family(test))} | self.callers(path)
         while level:
             for tests in self.manual.associations(set(level), self.tests, scan=False).values():
                 found |= tests.keys()
@@ -224,6 +287,20 @@ class Picker:
         if not found:
             raise Escalate(f'{path} 找不到直接相關的考卷，沿引用它的畫面檔往上也沒有')
         return found
+
+    def callers(self, path: str) -> set[str]:
+        """在瀏覽器裡直接呼叫或改寫這支腳本全域名字的考卷；改動前後兩側的名字都算，改名時還在用舊名的才挑得到。"""
+        if not path.endswith('.js'):
+            return set()
+        names = global_names(self.git.blob(self.files[path])) if path in self.files else set()
+        if self.before is not None and (old := self.git.files(self.before).get(path)):
+            names |= global_names(self.git.blob(old))
+        if not names:
+            return set()
+        spoken = re.compile(rf"(?<![\w$])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w$])")
+        return {test for name, facts in self.facts.items()
+                if any(spoken.search(snippet) and names & page_names(snippet) for snippet in facts.snippets)
+                for test in self._through(name, path, strict=False)}
 
     def _gui_users(self, path: str) -> set[str]:
         """gui 底下提到這個檔的程式、頁面與腳本。"""
@@ -238,11 +315,13 @@ class Picker:
                 and '/vendor/' not in other and pattern.search(self.git.blob(oid))}
 
     def for_paper(self, path: str) -> set[str]:
-        """程式碼裡寫出這份文件的考卷，加人工對照（例如目錄釘住決策紙行號）。"""
+        """程式碼裡寫出這份文件的考卷、任何地方（含說明文字與註解）引用它完整路徑的考卷，加人工對照（例如目錄釘住決策紙行號）。"""
         found = set(self.manual.associations({path}, self.tests, scan=False).get(path, {}))
         for name, facts in self.facts.items():
-            if mentions(facts, path, code_only=True):
-                found |= self._through(name, path, strict=True)
+            read = mentions(facts, path, code_only=True)
+            if read or path in facts.papers:
+                # 只是引用的輔助檔不當共用底座：文件改字不會改變它的行為。
+                found |= self._through(name, path, strict=read)
         return found
 
     def paper_scanners(self) -> set[str]:
@@ -273,6 +352,9 @@ def classify(entries: list[DiffEntry], tiers: Tiers) -> str:
     outside = [path for path in paths if path not in papers and not matches(path, tiers.gui)]
     if outside:
         raise Escalate(f'{outside[0]!r} 等 {len(outside)} 個檔不在文件與畫面白名單')
+    formats = [path for path in paths if path not in papers and matches(path, tiers.formats)]
+    if formats:
+        raise Escalate(f'{formats[0]!r} 是存檔或讀回格式')
     shared = [path for path in paths if path not in papers and matches(path, tiers.shared)]
     if shared:
         raise Escalate(f'{shared[0]!r} 是共用底座')
@@ -335,20 +417,21 @@ def decide(git: GitTree, registry: Registry, event: str, env: Mapping[str, str])
         if not base or not tip:
             raise Escalate(f'缺 {BASE_ENV} 或 {HEAD_ENV}，拿不到完整差異')
         entries = pull_request_entries(git, base, tip)
-        return narrow(git, 'HEAD', entries, registry)
+        return narrow(git, 'HEAD', entries, registry, before='HEAD^1')
     except (Escalate, GitError, ToolBroken, OSError, ValueError) as exc:
         return full(f'升全套：{exc}'[:500])
 
 
-def narrow(git: GitTree, head: str, entries: list[DiffEntry], registry: Registry) -> dict[str, object]:
-    """分檔位並挑考卷；挑不滿每片一支也升 full（空參數檔會跑全套）。"""
+def narrow(git: GitTree, head: str, entries: list[DiffEntry], registry: Registry,
+           before: str | None = None) -> dict[str, object]:
+    """分檔位並挑考卷；挑不滿每片一支也升 full（空參數檔會跑全套）。``before`` 是改動前那一側。"""
     if registry.tiers is None:
         raise Escalate('登記簿沒有 [tiers]')
     tier = classify(entries, registry.tiers)
     live = sorted({entry.new for entry in entries if entry.new})
     _regular(git, head, set(live))
     gone = sorted({path for entry in entries for path in entry.sides} - set(live))
-    tests = pick(Picker(git, head, registry.tiers), live + gone, tier)
+    tests = pick(Picker(git, head, registry.tiers, before), live + gone, tier)
     if len(tests) < len(registry.shards):
         raise Escalate(f'只挑到 {len(tests)} 支，不夠 {len(registry.shards)} 片各一支')
     return validate_plan({'tier': tier, 'reason': f'{len(live) + len(gone)} 個檔都在 {tier} 白名單', 'tests': tests})

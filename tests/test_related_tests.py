@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -493,6 +495,7 @@ def test_tier_follows_the_changed_paths(entries: list[DiffEntry], tier: str) -> 
     [entry(p("tests", "conftest.py"))],
     [entry(p("tests", "engine", "conftest.py"))],
     [entry(p("tests", "engine", "__init__.py"))],
+    [entry("tests/test_related_tests.py")],
     [DiffEntry("D", READER, "")],
     [DiffEntry("D", SCRIPT, "")],
     [entry(PAPER, "T")],
@@ -533,7 +536,7 @@ def test_docs_change_runs_governance_tests_and_the_reader_of_that_paper(repo: Gi
                      prose: f'"""出處 {PAPER}。"""'})
     plan = decided(repo, merged(repo, {PAPER: "新字"}))
     assert plan["tier"] == "docs", plan
-    assert plan["tests"] == sorted([*GOVERNANCE, READER, folder])
+    assert plan["tests"] == sorted([*GOVERNANCE, READER, folder, prose])
 
 
 def test_gui_change_runs_direct_readers_changed_tests_and_tree_scanners(repo: GitSandbox) -> None:
@@ -574,6 +577,38 @@ def test_gui_change_nobody_can_place_runs_everything(
     base_tree(repo, before)
     plan = decided(repo, merged(repo, change))
     assert plan["tier"] == "full" and plan["tests"] == [] and why in str(plan["reason"]), plan
+
+
+@pytest.mark.parametrize(("users", "tier"), [(20, "gui"), (21, "full")])
+def test_a_test_file_others_import_is_shared_past_the_same_threshold(repo: GitSandbox, users: int, tier: str) -> None:
+    """共用底座自己也是考卷時照樣數使用者：20 支照挑，21 支升全套。"""
+    base_tree(repo, {SHARED: "def write():\n    pass\n", **{
+        engine_test(f"user_{index}"): "from tests.engine.test_shared import write" for index in range(users)}})
+    plan = decided(repo, merged(repo, {SHARED: "def write():\n    return 1\n"}))
+    assert plan["tier"] == tier, plan
+    assert ("是共用底座（21 支" in str(plan["reason"])) == (tier == "full")
+    assert (SHARED in str(plan["tests"])) == (tier == "gui")
+
+
+def test_change_passed_on_by_a_middle_test_reaches_the_last_caller(repo: GitSandbox) -> None:
+    """中間考卷的函式用到改過的那一個，再被別支匯入：最後那一支也要跑；只匯入中間考卷別的函式的不跑。"""
+    middle, last, other, renamed = (engine_test(name) for name in ("middle", "last", "other", "renamed"))
+    base_tree(repo, {
+        SHARED: "def write():\n    pass\n",
+        middle: "from tests.engine.test_shared import write as put\ndef _prepare():\n    put()\n"
+                "def _open():\n    _prepare()\ndef _label():\n    return 1\n",
+        last: "from tests.engine.test_middle import _open",
+        renamed: "from tests.engine import test_middle as steps",
+        other: "from tests.engine.test_middle import _label",
+    })
+    plan = decided(repo, merged(repo, {SHARED: "def write():\n    return 1\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, SHARED, middle, last, renamed]), plan
+
+
+@pytest.mark.parametrize("name", ["gui_zone_elevation_browser", "scheme_pipeline", "gui_gradient_jobs"])
+def test_real_test_files_everyone_imports_run_everything(name: str) -> None:
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="共用底座"):
+        tiers.narrow(git, "HEAD", [entry(engine_test(name))], cloud_registry())
 
 
 def test_conftest_naming_a_probe_only_for_ordering_does_not_make_it_shared(repo: GitSandbox) -> None:
@@ -665,6 +700,101 @@ def test_too_few_tests_for_every_shard_runs_everything(repo: GitSandbox) -> None
     assert "不夠 12 片" in str(decided(repo, merged(repo, {PAPER: "新字"}))["reason"])
 
 
+def test_paper_named_in_a_docstring_or_comment_runs_that_test(repo: GitSandbox) -> None:
+    """考卷用說明文字或註解寫出完整路徑，就是它守的契約；只寫檔名、別的文件、更長的路徑都不算。"""
+    comment, bare, longer = (engine_test(name) for name in ("comment", "bare", "longer"))
+    base_tree(repo, {READER: f'"""契約見{PAPER}第 3 節。"""', comment: f"# 出處 ./{PAPER}:12\nX = 1\n",
+                     bare: f'"""{Path(PAPER).name}"""', longer: f'"""old/{PAPER}、{PAPER}x"""'})
+    assert decided(repo, merged(repo, {PAPER: "新字"}))["tests"] == sorted([*GOVERNANCE, READER, comment])
+
+
+def test_script_names_used_in_the_browser_pick_their_tests(repo: GitSandbox) -> None:
+    """考卷沒寫腳本檔名、只在瀏覽器裡叫它的函式或改它的變數，也要挑到；改名時還在叫舊名的一樣。"""
+    before = """let broken = false, seen = 0;
+const {left, right: far} = sides();
+async function sendNow() { const inner = 1; }
+(() => {
+function hidden() {}
+window.shown = hidden;
+})();
+"""
+    calls = {"called": "page.evaluate('sendNow()')", "written": "page.evaluate('() => { broken = true; }')",
+             "listed": "NAMES = ['sendNow']", "window": "JS = '() => window.shown()'", "far": "page.evaluate(f'{x} + far')",
+             "gone": "page.evaluate('oldName()')"}
+    noise = {"property": "page.evaluate('() => row.seen')", "key": "page.evaluate('() => ({seen: 1})')",
+             "own": "page.evaluate('seen => seen + 1')", "quoted": "page.evaluate('() => pick(\"seen\")')",
+             "inside": "page.evaluate('inner + hidden()')", "prose": "TEXT = 'broken'"}
+    named = engine_test("named")
+    base_tree(repo, {SCRIPT: before + "function oldName() {}\n", named: f"FILE = {Path(SCRIPT).name!r}",
+                     **{engine_test(name): text for name, text in {**calls, **noise}.items()}})
+    plan = decided(repo, merged(repo, {SCRIPT: before + "function newName() {}\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, named, *map(engine_test, calls)]), plan
+
+
+# 會碰到資料檔、但不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅，由寫的人決定放哪邊。
+SHOWS_ONLY = {
+    "__main__": "開網頁時對程式碼資料夾上鎖，不碰資料檔",
+    "advanced_params": "讀隨程式走的參數清單", "model_catalogue": "讀隨程式走的模型目錄", "input_setup": "讀隨程式走的模式範圍表",
+    "home_view": "首頁把存好的方案排成一句話", "placement_history": "列出搜尋紀錄", "placement_rows": "把搜尋結果排成表與圖",
+    "proc_locks": "讀系統的鎖清單", "result_choices": "列出可切換的方案",
+    "result_views": "圖資料原樣交給網頁", "room_model_high": "結果原樣交給網頁",
+    "search_job_routes": "網址分派；存交給 search_openings", "systemd_launcher": "只開鎖檔",
+}
+FILE_CALLS = {"read_text", "read_bytes", "write_text", "write_bytes", "mkstemp", "fdopen", "open", "save_diagnosis", "save_choices"}
+
+
+def _touches_files(tree: ast.Module) -> bool:
+    calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    names = {func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "") for func in calls
+             if not (isinstance(func, ast.Attribute) and ast.unparse(func.value) == "SearchStore")}
+    return any(name in FILE_CALLS or name.startswith("write_") for name in names)
+
+
+def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
+    """會從檔案讀回來的模型，與它一層層裝著的模型，各定義在哪支檔。"""
+    home = {node.name: (name, node) for name, tree in trees.items() for node in tree.body if isinstance(node, ast.ClassDef)}
+    pending = {node.value.id for tree in trees.values() for node in ast.walk(tree)
+               if isinstance(node, ast.Attribute) and node.attr == "model_validate_json" and isinstance(node.value, ast.Name)}
+    seen: set[str] = set()
+    while pending := (pending & home.keys()) - seen:
+        seen |= pending
+        pending = {word for name in pending for part in home[name][1].body if isinstance(part, ast.AnnAssign)
+                   for word in re.findall(r"\w+", ast.unparse(part.annotation))}
+    return {home[name][0] for name in seen}
+
+
+def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
+    """畫面資料夾裡寫檔、讀檔、定義存檔欄位的每一支，不是登記成存讀格式，就是寫明它只排畫面。"""
+    folder = ROOT / "src" / "aosr" / "gui"
+    trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
+    listed = {Path(path).stem for path in rules().formats}
+    assert all((ROOT / path).is_file() for path in rules().formats), "登記簿寫了不在的檔"
+    touching = {name for name, tree in trees.items() if _touches_files(tree)}
+    assert not listed & SHOWS_ONLY.keys()
+    assert touching - listed == SHOWS_ONLY.keys() & touching, sorted(touching - listed - SHOWS_ONLY.keys())
+    assert not SHOWS_ONLY.keys() - touching, "這幾支已經不碰檔案，拿掉"
+    assert _stored_models(trees) <= listed, sorted(_stored_models(trees) - listed)
+
+
+@pytest.mark.parametrize("name", [
+    "zone_design", "material_preferences", "scheme_store", "scheme_archive", "archive_delete", "scheme_view", "material_editor",
+    "gradient_records", "gradient_plan", "opening_contract", "search_openings", "stage_one_handoff", "surrogate_builds", "jobs",
+    "result_list", "search_view", "app", "room_search",
+])
+def test_real_saved_format_files_run_everything(name: str) -> None:
+    with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="存檔或讀回格式"):
+        tiers.narrow(git, "HEAD", [entry(p("src", "aosr", "gui", f"{name}.py"))], cloud_registry())
+
+
+@pytest.mark.parametrize("path", [
+    "src/aosr/gui/result_view.py", "src/aosr/gui/home_view.py", "src/aosr/gui/zone_limits.py", "src/aosr/gui/problem_text.py",
+    "src/aosr/gui/static/zone_modes.js",
+])
+def test_real_display_files_stay_narrow(path: str) -> None:
+    with GitTree(ROOT) as git:
+        assert tiers.narrow(git, "HEAD", [entry(path)], cloud_registry())["tier"] == "gui"
+
+
 def test_real_tree_picks_known_readers_without_dragging_everything_in() -> None:
     """真的考卷樹：歷史紅燈與派工單點名的配對都要挑到；一個畫面檔不准拉進半套以上。"""
     pairs = {
@@ -682,7 +812,22 @@ def test_real_tree_picks_known_readers_without_dragging_everything_in() -> None:
             found = picker.for_paper(path) if path.startswith("docs/") else picker.for_gui_file(path)
             assert engine_test(name) in found, f"{path} 沒挑到 {name}：{sorted(found)}"
             assert len(found) < len(picker.tests) / 2, f"{path} 拉進 {len(found)} 支"
+        script = picker.for_gui_file("src/aosr/gui/static/zone_modes.js")
+        callers = ("gui_zone_search_switch_browser", "gui_zone_limits_browser", "gui_zone_choices_browser",
+                   "gui_vpr_reference_browser", "gui_input_copy_browser")
+        assert {engine_test(name) for name in callers} <= script, "直接呼叫 zone_modes.js 裡函式的考卷沒挑到"
         assert engine_test("config_frequency_axis") in picker.paper_scanners()
         scanners = picker.code_scanners()
     assert {"tests/test_browser_release_before_unroute.py", engine_test("gui_room_facts"),
             engine_test("heavy_probes_take_turns")} <= scanners
+
+
+def test_real_papers_pick_the_tests_that_cite_them() -> None:
+    """只在考卷說明文字裡寫出完整路徑的三份契約（R1 審查點名），改到要挑到那支考卷。"""
+    with GitTree(ROOT) as git:
+        picker = tiers.Picker(git, "HEAD", rules())
+        contracts = {"precision-contracts-geometry-energy-amplitude-fem": "amplitude",
+                     "stage-nine-reflection-order-is-a-setting": "geometric_order_split",
+                     "low-frequency-decay-reference-curve": "low_frequency_decay_reference"}
+        for paper, name in contracts.items():
+            assert engine_test(name) in picker.for_paper(f"docs/decisions/{paper}.md"), f"{paper} 沒挑到 {name}"

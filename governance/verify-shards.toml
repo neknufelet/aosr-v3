@@ -25,13 +25,58 @@ shard-c = 300
 # 合併請求可以少跑考卷的兩種檔位（#269，老闆 2026-12-24）；推送到主線與其他事件一律全套。樣式的 * 會跨資料夾。
 # 規矩檢查三檔位都全跑；窄檔位的考卷＝always 那個資料夾的治理考卷全部，加照差異挑出來的直接相關考卷（governance/test_picker/tiers.py）。
 # governance/ 與 .github/ 底下的檔不管這張表怎麼寫都升全套（寫死在挑卷程式），所以一支改動加寬不了自己的白名單。
-# 任何一個改到的檔不在 docs 或 gui、落在 shared、被刪除或改名（文件除外）、或挑不出考卷，整跑就升全套。
+# 任何一個改到的檔不在 docs 或 gui、落在 formats 或 shared、被刪除或改名（文件除外）、或挑不出考卷，整跑就升全套。
 [tiers]
 docs = ["AGENTS.md", "handoff.md", "DIRECTION.md", "docs/*.md", "docs/*.markdown"]
 gui = ["src/aosr/gui/*", "tests/*"]
-shared = ["tests/conftest.py", "*/conftest.py", "*/__init__.py"]
+# 畫面資料夾裡的存檔與讀回格式，改到就升全套（docs/decisions/five-seats.md 分級表 3 級）。三種都算：自己寫檔到資料目錄、
+# 定義會被存進檔裡的欄位、自己拆舊檔的版本或欄位來判斷認不認得、能不能接著用或還原。只把存好的東西排給畫面看的不算；新的一支沒登記，治理考卷會紅。
+formats = [
+  "src/aosr/gui/app.py",
+  "src/aosr/gui/archive_delete.py",
+  "src/aosr/gui/fem_device.py",
+  "src/aosr/gui/file_version.py",
+  "src/aosr/gui/gradient_carry.py",
+  "src/aosr/gui/gradient_carry_run.py",
+  "src/aosr/gui/gradient_completion.py",
+  "src/aosr/gui/gradient_exec.py",
+  "src/aosr/gui/gradient_follow.py",
+  "src/aosr/gui/gradient_jobs.py",
+  "src/aosr/gui/gradient_plan.py",
+  "src/aosr/gui/gradient_prepare.py",
+  "src/aosr/gui/gradient_progress.py",
+  "src/aosr/gui/gradient_records.py",
+  "src/aosr/gui/gradient_resumable.py",
+  "src/aosr/gui/gradient_same.py",
+  "src/aosr/gui/gradient_start.py",
+  "src/aosr/gui/jobs.py",
+  "src/aosr/gui/material_editor.py",
+  "src/aosr/gui/material_preferences.py",
+  "src/aosr/gui/modal_jobs.py",
+  "src/aosr/gui/opening_contract.py",
+  "src/aosr/gui/result_list.py",
+  "src/aosr/gui/result_missing.py",
+  "src/aosr/gui/room_model.py",
+  "src/aosr/gui/room_search.py",
+  "src/aosr/gui/scheme_archive.py",
+  "src/aosr/gui/scheme_snapshot.py",
+  "src/aosr/gui/scheme_store.py",
+  "src/aosr/gui/scheme_view.py",
+  "src/aosr/gui/search_exec.py",
+  "src/aosr/gui/search_jobs.py",
+  "src/aosr/gui/search_openings.py",
+  "src/aosr/gui/search_view.py",
+  "src/aosr/gui/stage_one_handoff.py",
+  "src/aosr/gui/surrogate_builds.py",
+  "src/aosr/gui/surrogate_slots.py",
+  "src/aosr/gui/zone_construction.py",
+  "src/aosr/gui/zone_design.py",
+  "src/aosr/gui/zone_result_routes.py",
+]
+# 最後一支住著「會碰檔案但只排畫面」的理由表：同一支改動不能自己寫個理由就不登記、又走窄檔位。
+shared = ["tests/conftest.py", "*/conftest.py", "*/__init__.py", "tests/test_related_tests.py"]
 always = "tests"
-# 一支考卷檔或輔助檔被超過這麼多支雲端考卷用到，就當共用底座：改到它升全套；畫面檔經它連到的考卷分不出誰真的相關，不算數。
+# 一支考卷檔或輔助檔被超過這麼多支雲端考卷用到（中間轉一手也算），就當共用底座：改到它升全套；畫面檔經它連到的考卷分不出誰真的相關，不算數。
 # 12-24 量主線：人人經過的 _gui_cache 136、_input_page_steps 119、_input_step 111 支；#2035 弄紅一片無關考卷的
 # _construction_gui_server 25 支。取 20。
 shared_users = 20

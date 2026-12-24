@@ -45,6 +45,7 @@ class Tiers:
     """選填的 [tiers]：合併請求可以少跑考卷的白名單與門檻；樣式的 * 會跨資料夾。沒有這張表就一律全套。"""
     docs: tuple[str, ...]
     gui: tuple[str, ...]
+    formats: tuple[str, ...]
     shared: tuple[str, ...]
     always: str
     shared_users: int
@@ -179,14 +180,14 @@ def load_registry(path: Path) -> Registry:
 
 
 def _tiers(raw: object) -> Tiers:
-    """選填的 [tiers]：五格都要，樣式非空，門檻是正整數。"""
-    table = _table(raw, 'tiers', frozenset({'docs', 'gui', 'shared', 'always', 'shared_users'}))
+    """選填的 [tiers]：六格都要，樣式非空，門檻是正整數。"""
+    table = _table(raw, 'tiers', frozenset({'docs', 'gui', 'formats', 'shared', 'always', 'shared_users'}))
     users = table['shared_users']
     if type(users) is not int or users < 1:
         raise ToolBroken(f"tiers.shared_users: 預期正整數，實際 {users!r}")
     always = _string(table['always'], 'tiers.always')
     _relative(always, 'tiers.always')
-    return Tiers(_strings(table['docs'], 'tiers.docs'), _strings(table['gui'], 'tiers.gui'),
+    return Tiers(_strings(table['docs'], 'tiers.docs'), _strings(table['gui'], 'tiers.gui'), _strings(table['formats'], 'tiers.formats'),
                  _strings(table['shared'], 'tiers.shared'), always, users)
 
 
