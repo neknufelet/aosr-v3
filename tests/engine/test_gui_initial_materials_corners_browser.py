@@ -296,12 +296,10 @@ def test_mounted_on_measured_side_wall_with_door_shows_same_and_saves(
         expect(_row(page, "back_left")).to_contain_text(HARD_SURFACE_LABEL)
         expect(_row(page, "back_left")).to_contain_text("同側牆")
         show_setup_tab(page, "room")
-        for key in ("back-end", "back-side"):
-            page.locator(f"#plan-{key}-min").fill("1.0")
-            page.locator(f"#plan-{key}-max").fill("1.0")
+        _set_pair(page, "back-end", "1.0", "1.0")
         page.wait_for_function("!inputBusy")
-        with page.expect_response(lambda r: r.url.endswith("/api/plan") and r.request.method == "POST") as preview:
-            page.locator("#plan-back-side-max").blur()
+        with page.expect_response(_is_back_cut_preview) as preview:
+            _set_pair(page, "back-side", "1.0", "1.0")
         assert preview.value.status == 200, preview.value.text()
         _save(page)
         stored = cast(Doc, json.loads((tmp_path / "schemes" / f"{ROOM}.json").read_text(encoding="utf-8")))
@@ -398,12 +396,15 @@ def _corner_priority_setup(tmp_path: Path, *, use_backing: bool, conflict: bool 
 
 
 def _is_back_cut_preview(response: object) -> bool:
+    """左後角兩段都切成 1.0、而且帶了每區做法（``zone_design``）的那一次正式預覽。
+    打字停半秒，網頁會先送一次只畫外框的暫時預覽（plan_shape.js 的 ``sendPreview``），切角數字一樣、但沒帶每區做法：
+    該擋的它回 200、斜牆材料也不是存檔會用的那一種。機器慢時它先回來，只看切角數字就會拿錯（#2087、#2057）。"""
     from playwright.sync_api import Response
 
     if not isinstance(response, Response) or not response.url.endswith("/api/plan") or response.request.method != "POST":
         return False
     body = response.request.post_data_json
-    if not isinstance(body, dict):
+    if not isinstance(body, dict) or not isinstance(body.get("zone_design"), dict):
         return False
     plan = cast(dict[str, object], cast(dict[str, object], body.get("scene") or {}).get("plan") or {})
     back_left = cast(dict[str, object], plan.get("back_left") or {})
