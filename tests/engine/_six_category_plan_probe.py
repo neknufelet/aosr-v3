@@ -342,9 +342,11 @@ def refused() -> str:
 
 
 def main(output: Path) -> None:
+    # 長方體那一路的密軸最吃記憶體，趁行程還小先跑，不跟後面各案例留下的疊在一起。
+    flat = flat_against_box()
     records = {name: measure(name) for name in ('whole', 'zoned', 'furniture', 'corner', 'angled')}
     output.write_text(json.dumps(dict(cases=records, gradients=gradients(), refused=refused(), angled=angled(),
-                                      angled_gradient=angled_gradient(), flat=flat_against_box()), allow_nan=False))
+                                      angled_gradient=angled_gradient(), flat=flat), allow_nan=False))
 
 
 if __name__ == '__main__':
