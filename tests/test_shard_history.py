@@ -243,3 +243,31 @@ def test_all_reads_of_a_run_share_one_retry_budget() -> None:
     with pytest.raises(ToolBroken, match='已用完'):
         subject.command(['gh', 'api', 'x'], run=run, sleep=waits.append, budget=budget)
     assert len(seen) == 1 and len(waits) == subject.PLATFORM_RETRY_BUDGET
+
+
+def test_snapshot_carries_the_plan_and_only_the_seconds_it_needs(tmp_path: Path) -> None:
+    from governance.shard_timing import validate_snapshot
+    from governance.verify_shards import load_registry
+    from tests.test_verify_shards import write_registry
+    registry = load_registry(write_registry(tmp_path))
+    files = ('tests/test_verify_shards.py', *(f'tests/test_{letter}.py' for letter in 'abcdef'))
+    snapshot: dict[str, object] = {'timing_source': 'history', 'run_id': '42', 'sha': SHA, 'reason': '',
+                                   'times': dict.fromkeys(files, 3.0)}
+    chosen = sorted(files[:4])
+    plan: dict[str, object] = {'tier': 'gui', 'reason': '測試', 'tests': chosen}
+    packed = subject.with_plan(snapshot, plan, files, registry)
+    assert validate_snapshot(packed) and packed['plan'] == plan and packed['times'] == dict.fromkeys(chosen, 3.0)
+    # 分不出每片一支、或計畫指到不存在的考卷，都要升全套並寫明理由，秒數原樣留著。
+    for tests in ([files[1]], sorted([*files[:3], 'tests/test_zzz.py'])):
+        raised = subject.with_plan(snapshot, {**plan, 'tests': tests}, files, registry)
+        got = raised['plan']
+        assert isinstance(got, dict) and got['tier'] == 'full' and '升全套' in got['reason'], raised
+        assert raised['times'] == snapshot['times']
+
+
+def test_unreadable_registry_or_tree_means_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from governance.shard_timing import resolve_snapshot
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('GITHUB_EVENT_NAME', 'pull_request')
+    plan = subject.planned(resolve_snapshot({'before': SHA}, lambda sha: ('42', {FILES[0]: 3.0})), FILES)['plan']
+    assert isinstance(plan, dict) and plan['tier'] == 'full', plan

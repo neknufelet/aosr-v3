@@ -13,7 +13,11 @@ from pathlib import Path
 
 import pytest
 
+from governance.git_range import DiffEntry
+from governance.test_picker import tiers
+from governance.test_picker.git_tree import GitTree
 from governance.test_picker.manual import MAPPING, ManualMap
+from governance.verify_shards import Registry, Tiers, load_registry
 from tests.conftest import GitSandbox
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -435,3 +439,219 @@ def test_manual_scan_rule_connects_new_test_to_tree_scan(repo: GitSandbox) -> No
     commit(repo, {added: "assert True"})
     result = invoke(repo, base, manual_map("tests/*.py", scan, "掃描整棵考卷樹", scan=True))
     assert_picked(result, scan, added, "掃描整棵考卷樹")
+
+# ── 雲端三檔位（#269）：只看真實差異，講不出來一律全套 ──
+
+GUI_FILE = p("src", "aosr", "gui", "knob.py")
+GUI_USER = p("src", "aosr", "gui", "panel.py")
+SCRIPT = p("src", "aosr", "gui", "static", "knob.js")
+PAPER = p("docs", "decisions", "paper.md")
+GOVERNANCE = [p("tests", f"test_rule_{index:02}.py") for index in range(12)]
+
+
+def engine_test(name: str) -> str:
+    return p("tests", "engine", f"test_{name}.py")
+
+
+def cloud_registry() -> Registry:
+    return load_registry(ROOT / "governance" / "verify-shards.toml")
+
+
+def rules() -> Tiers:
+    found = cloud_registry().tiers
+    assert found is not None
+    return found
+
+
+def entry(path: str, status: str = "M", old: str | None = None) -> DiffEntry:
+    return DiffEntry(status, path if old is None else old, path)
+
+
+@pytest.mark.parametrize(("entries", "tier"), [
+    ([entry("AGENTS.md"), entry(PAPER, "A", "")], "docs"),
+    ([entry(p("docs", "archive", "new.md"), "R", PAPER)], "docs"),
+    ([DiffEntry("D", PAPER, "")], "docs"),
+    ([entry(p("docs", "decisions", "index.markdown"))], "docs"),
+    ([entry(SCRIPT), entry(PAPER), entry(READER)], "gui"),
+])
+def test_tier_follows_the_changed_paths(entries: list[DiffEntry], tier: str) -> None:
+    assert tiers.classify(entries, rules()) == tier
+
+
+@pytest.mark.parametrize("entries", [
+    [],
+    [entry(PAPER), entry(SOURCE)],
+    [entry(p("src", "aosr", "gui_extra", "knob.py"))],
+    [entry(p("docs", "design", "plan.c4"))],
+    [entry("README.md")],
+    [entry(PAPER), entry("CLAUDE.md")],
+    [entry("pyproject.toml")],
+    [entry(p(".github", "workflows", "other.yml"))],
+    [entry(p("governance", "test_picker", "other.toml")), entry(SCRIPT)],
+    [entry(p("tests", "conftest.py"))],
+    [entry(p("tests", "engine", "conftest.py"))],
+    [entry(p("tests", "engine", "__init__.py"))],
+    [DiffEntry("D", READER, "")],
+    [DiffEntry("D", SCRIPT, "")],
+    [entry(PAPER, "T")],
+    [entry(READER, "R", engine_test("old"))],
+    [entry(PAPER, "R", SOURCE)],
+], ids=lambda entries: "+".join(f"{item.status}:{item.old or item.new}" for item in entries) or "empty")
+def test_anything_outside_the_lists_runs_everything(entries: list[DiffEntry]) -> None:
+    with pytest.raises(tiers.Escalate):
+        tiers.classify(entries, rules())
+
+
+def base_tree(repo: GitSandbox, extra: dict[str, str]) -> None:
+    files: dict[str, str | None] = dict.fromkeys(GOVERNANCE, "def test_one():\n    pass\n")
+    commit(repo, {**files, UNRELATED: "assert True", PAPER: "舊字", **extra})
+
+
+def merged(repo: GitSandbox, changes: dict[str, str | None], *, main: dict[str, str | None] | None = None) -> dict[str, str]:
+    """造出跟雲端一樣的合併提交：第一父是主線、第二父是合併請求那顆。回環境的兩格。"""
+    base = repo.git("rev-parse", "HEAD").stdout.strip()
+    repo.git("switch", "-qc", "topic")
+    tip = commit(repo, changes)
+    repo.git("switch", "-q", "main")
+    if main is not None:
+        commit(repo, main)
+    repo.git("merge", "-q", "--no-ff", "-m", "merge", "topic")
+    return {"AOSR_RANGE_BASE": base, "AOSR_RANGE_HEAD": tip}
+
+
+def decided(repo: GitSandbox, env: dict[str, str], event: str = "pull_request") -> dict[str, object]:
+    with GitTree(repo.root) as git:
+        return tiers.decide(git, cloud_registry(), event, env)
+
+
+def test_docs_change_runs_governance_tests_and_the_reader_of_that_paper(repo: GitSandbox) -> None:
+    folder, prose = engine_test("folder"), engine_test("prose")
+    base_tree(repo, {READER: f"PAPER = {PAPER!r}", folder: "HOME = ROOT / 'docs' / 'decisions'",
+                     prose: f'"""出處 {PAPER}。"""'})
+    plan = decided(repo, merged(repo, {PAPER: "新字"}))
+    assert plan["tier"] == "docs", plan
+    assert plan["tests"] == sorted([*GOVERNANCE, READER, folder])
+
+
+def test_gui_change_runs_direct_readers_changed_tests_and_tree_scanners(repo: GitSandbox) -> None:
+    scanner, through, chained, added = (engine_test(name) for name in ("scanner", "through", "chained", "added"))
+    helper = p("tests", "engine", "_knob_steps.py")
+    base_tree(repo, {
+        GUI_FILE: "X = 1", READER: "from aosr.gui import knob", helper: "import aosr.gui.knob",
+        through: "from tests.engine._knob_steps import X", chained: "from tests.engine.test_through import X",
+        scanner: "FILES = list(SRC.rglob('*.py'))",
+    })
+    plan = decided(repo, merged(repo, {GUI_FILE: "X = 2", added: "def test_new():\n    pass\n"}))
+    assert plan["tier"] == "gui", plan
+    assert plan["tests"] == sorted([*GOVERNANCE, READER, through, scanner, added])
+
+
+def test_gui_file_without_direct_reader_climbs_to_its_user(repo: GitSandbox) -> None:
+    base_tree(repo, {GUI_FILE: "X = 1", GUI_USER: "from aosr.gui.knob import X", READER: "from aosr.gui import panel"})
+    plan = decided(repo, merged(repo, {GUI_FILE: "X = 2"}))
+    assert plan["tier"] == "gui" and READER in str(plan["tests"]), plan
+
+
+@pytest.mark.parametrize(("before", "change", "why"), [
+    ({SCRIPT: "1"}, {SCRIPT: "2"}, "找不到直接相關的考卷"),
+    ({PROBE: "X = 1"}, {PROBE: "X = 2"}, "找不到用到它的考卷"),
+    ({PROBE: "X = 1", p("tests", "engine", "conftest.py"): "from tests.engine._speed_probe import X"},
+     {PROBE: "X = 2"}, "共用底座"),
+    ({PROBE: "X = 1", p("tests", "conftest.py"): "pytest_plugins = ['tests.engine._speed_probe']"},
+     {PROBE: "X = 2"}, "共用底座"),
+    ({PROBE: "X = 1", **{engine_test(f"user_{index}"): "from tests.engine._speed_probe import X" for index in range(21)}},
+     {PROBE: "X = 2"}, "是共用底座（21 支"),
+    ({p("tests", "engine", "data", "speed.json"): "1"}, {p("tests", "engine", "data", "speed.json"): "2"}, "找不到讀它的考卷"),
+    ({READER: "assert True"}, {READER: "def broken(:"}, "剖不開"),
+], ids=["static-without-reader", "helper-without-user", "helper-of-conftest", "plugin-of-conftest", "wide-helper",
+        "data-without-reader", "unparsable-test"])
+def test_gui_change_nobody_can_place_runs_everything(
+    repo: GitSandbox, before: dict[str, str], change: dict[str, str | None], why: str,
+) -> None:
+    base_tree(repo, before)
+    plan = decided(repo, merged(repo, change))
+    assert plan["tier"] == "full" and plan["tests"] == [] and why in str(plan["reason"]), plan
+
+
+def test_conftest_naming_a_probe_only_for_ordering_does_not_make_it_shared(repo: GitSandbox) -> None:
+    base_tree(repo, {PROBE: "X = 1", READER: "ARGV = ['-m', 'tests.engine._speed_probe']",
+                     p("tests", "conftest.py"): "HEAVY = {'tests.engine._speed_probe': 60}"})
+    plan = decided(repo, merged(repo, {PROBE: "X = 2"}))
+    assert plan["tier"] == "gui" and READER in str(plan["tests"]), plan
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "merge_group", ""])
+def test_only_pull_requests_may_run_less(repo: GitSandbox, event: str) -> None:
+    base_tree(repo, {})
+    plan = decided(repo, merged(repo, {PAPER: "新字"}), event)
+    assert plan["tier"] == "full" and "一律全套" in str(plan["reason"])
+
+
+def test_range_that_does_not_match_the_tested_merge_runs_everything(repo: GitSandbox) -> None:
+    base_tree(repo, {})
+    env = merged(repo, {PAPER: "新字"})
+    base, tip = env["AOSR_RANGE_BASE"], env["AOSR_RANGE_HEAD"]
+    assert decided(repo, env)["tier"] == "docs"
+    broken: list[dict[str, str]] = [{}, {"AOSR_RANGE_HEAD": tip}, {"AOSR_RANGE_BASE": base},
+                                    {**env, "AOSR_RANGE_HEAD": base}, {**env, "AOSR_RANGE_BASE": "f" * 40}]
+    for wrong in broken:
+        assert decided(repo, wrong)["tier"] == "full", wrong
+    commit(repo, {PAPER: "合併提交之後又多一顆"})
+    assert "合併提交" in str(decided(repo, env)["reason"])
+
+
+def test_change_hidden_in_the_merge_commit_still_counts(repo: GitSandbox) -> None:
+    """分支自己的差異只有文件，合併提交裡卻夾了引擎程式：被考的樹才算數。"""
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    env = merged(repo, {PAPER: "新字"})
+    parents = repo.git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()[1:]
+    (repo.root / SOURCE).write_text("SPEED = 2", encoding="utf-8")
+    repo.git("add", "--", SOURCE)
+    tree = repo.git("write-tree").stdout.strip()
+    evil = repo.git("commit-tree", tree, "-p", parents[0], "-p", parents[1], "-m", "merge").stdout.strip()
+    repo.git("reset", "-q", "--hard", evil)
+    plan = decided(repo, env)
+    assert plan["tier"] == "full" and SOURCE in str(plan["reason"]), plan
+
+
+def test_files_merged_by_others_do_not_raise_the_tier(repo: GitSandbox) -> None:
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    assert decided(repo, merged(repo, {PAPER: "新字"}, main={SOURCE: "SPEED = 2"}))["tier"] == "docs"
+
+
+def test_document_that_is_a_link_runs_everything(repo: GitSandbox) -> None:
+    base_tree(repo, {SOURCE: "SPEED = 1"})
+    link = p("docs", "decisions", "link.md")
+    (repo.root / link).symlink_to(repo.root / SOURCE)
+    repo.git("add", "--", link)
+    with GitTree(repo.root) as git, pytest.raises(tiers.Escalate, match="不是一般檔案"):
+        repo.git("commit", "-qm", "link")
+        tiers.narrow(git, "HEAD", [entry(link, "A", "")], cloud_registry())
+
+
+def test_too_few_tests_for_every_shard_runs_everything(repo: GitSandbox) -> None:
+    commit(repo, {PAPER: "舊字", READER: "assert True"})
+    assert "不夠 12 片" in str(decided(repo, merged(repo, {PAPER: "新字"}))["reason"])
+
+
+def test_real_tree_picks_known_readers_without_dragging_everything_in() -> None:
+    """真的考卷樹：歷史紅燈與派工單點名的配對都要挑到；一個畫面檔不准拉進半套以上。"""
+    pairs = {
+        "docs/decisions/five-seats.md": "model_catalogue",
+        "docs/decisions/gui-first-local-2d.md": "gui_repairs",
+        "src/aosr/gui/static/zone_frame.js": "gui_zone_page_entry_browser",
+        "src/aosr/gui/static/app.js": "gui_input_setup_browser",
+        "src/aosr/gui/static/home.css": "gui_measured_input_browser",
+        "src/aosr/gui/zone_limits.py": "gui_zone_limits_browser",
+        "src/aosr/gui/static/search_openings.js": "gui_search_openings",
+    }
+    with GitTree(ROOT) as git:
+        picker = tiers.Picker(git, "HEAD", rules())
+        for path, name in pairs.items():
+            found = picker.for_paper(path) if path.startswith("docs/") else picker.for_gui_file(path)
+            assert engine_test(name) in found, f"{path} 沒挑到 {name}：{sorted(found)}"
+            assert len(found) < len(picker.tests) / 2, f"{path} 拉進 {len(found)} 支"
+        assert engine_test("config_frequency_axis") in picker.paper_scanners()
+        scanners = picker.code_scanners()
+    assert {"tests/test_browser_release_before_unroute.py", engine_test("gui_room_facts"),
+            engine_test("heavy_probes_take_turns")} <= scanners

@@ -13,7 +13,7 @@ import re
 import shlex
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path, PurePosixPath
@@ -464,6 +464,22 @@ def _mapped_files(nodes: tuple[str, ...]) -> tuple[tuple[TestKey, str], ...]:
             raise ToolBroken(f'expected.nodeid: 換算撞名 {key!r}，實際 {node!r} 與檔 {mapped[key]!r}')
         mapped[key] = file
     return tuple(mapped.items())
+
+
+def only(expected: Expected, files: Collection[str]) -> Expected:
+    """窄檔位：全套清點裡只留計畫要考的檔，後面逐題恰好一次照這一份判。"""
+    keep = set(files)
+    return Expected(tuple(node for node in expected.nodeids if node.partition('::')[0] in keep),
+                    tuple((key, file) for key, file in expected.files if file in keep))
+
+
+def collected_tree(expected: Expected) -> ET.Element:
+    """把全套清點寫成收據樹：窄檔位照樣用它核兩籃地板與整支檔沒題，考卷不見在合併前就紅。"""
+    root = ET.Element('testsuites')
+    suite = ET.SubElement(root, 'testsuite')
+    for (classname, name), _file in expected.files:
+        ET.SubElement(suite, 'testcase', classname=classname, name=name)
+    return root
 
 
 def read_junit(raw: bytes, shard: str, filename: str) -> ET.Element:

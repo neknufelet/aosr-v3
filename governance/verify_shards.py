@@ -5,7 +5,7 @@ import hashlib
 import math
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -41,6 +41,16 @@ class Spread:
 
 
 @dataclass(frozen=True)
+class Tiers:
+    """選填的 [tiers]：合併請求可以少跑考卷的白名單與門檻；樣式的 * 會跨資料夾。沒有這張表就一律全套。"""
+    docs: tuple[str, ...]
+    gui: tuple[str, ...]
+    shared: tuple[str, ...]
+    always: str
+    shared_users: int
+
+
+@dataclass(frozen=True)
 class Registry:
     """schema 2；所有容器都是不可變的 tuple 或 frozen 資料物件。"""
     schema: int
@@ -52,6 +62,7 @@ class Registry:
     head_start: tuple[tuple[str, float], ...] = ()
     # 選填的 [[spread]]：同一清單內的單位在歷史耗時分配時優先分落不同分片，退回路徑雜湊時不看。
     spread: tuple[Spread, ...] = ()
+    tiers: Tiers | None = None
 
 
 def _table(raw: object, field: str, keys: frozenset[str]) -> dict[str, object]:
@@ -151,6 +162,7 @@ def load_registry(path: Path) -> Registry:
         raise ToolBroken(f"registry {path}: 讀不開，實際 {exc}") from exc
     head_start_raw = raw.pop('head_start', None) if isinstance(raw, dict) else None
     spread_raw = raw.pop('spread', None) if isinstance(raw, dict) else None
+    tiers_raw = raw.pop('tiers', None) if isinstance(raw, dict) else None
     table = _table(raw, 'registry', frozenset({'schema', 'shards', 'unregistered', 'evidence', 'group'}))
     schema = table['schema']
     if type(schema) is not int or schema != 2:
@@ -162,7 +174,20 @@ def load_registry(path: Path) -> Registry:
     return Registry(schema, shards, policy,
                     _evidence(table['evidence']), _groups(table['group'], shards),
                     () if head_start_raw is None else _head_start(head_start_raw, shards),
-                    () if spread_raw is None else _spread(spread_raw))
+                    () if spread_raw is None else _spread(spread_raw),
+                    None if tiers_raw is None else _tiers(tiers_raw))
+
+
+def _tiers(raw: object) -> Tiers:
+    """選填的 [tiers]：五格都要，樣式非空，門檻是正整數。"""
+    table = _table(raw, 'tiers', frozenset({'docs', 'gui', 'shared', 'always', 'shared_users'}))
+    users = table['shared_users']
+    if type(users) is not int or users < 1:
+        raise ToolBroken(f"tiers.shared_users: 預期正整數，實際 {users!r}")
+    always = _string(table['always'], 'tiers.always')
+    _relative(always, 'tiers.always')
+    return Tiers(_strings(table['docs'], 'tiers.docs'), _strings(table['gui'], 'tiers.gui'),
+                 _strings(table['shared'], 'tiers.shared'), always, users)
 
 
 def _spread(raw: object) -> tuple[Spread, ...]:
@@ -249,8 +274,9 @@ def _collected_file(nodeid: str) -> str:
     return file
 
 
-def render_inputs(nodeids: Iterable[str], registry: Registry, shard: str, *, assignments: Mapping[str, str] | None = None) -> Prepared:
-    """不套分片篩選的全套 expected；群檔加未登記檔的路徑雜湊形成 pytest.args。"""
+def render_inputs(nodeids: Iterable[str], registry: Registry, shard: str, *, assignments: Mapping[str, str] | None = None,
+                  selected: Collection[str] | None = None) -> Prepared:
+    """不套分片篩選的全套 expected；群檔加未登記檔的路徑雜湊形成 pytest.args。selected 是窄檔位要考的檔，只縮參數檔。"""
     if shard not in registry.shards:
         raise ToolBroken(f'shard: 未登記 {shard!r}，實際 shards={registry.shards!r}')
     nodes = tuple(nodeids)
@@ -259,20 +285,23 @@ def render_inputs(nodeids: Iterable[str], registry: Registry, shard: str, *, ass
     files = {_collected_file(nodeid) for nodeid in nodes}
     if len(set(nodes)) != len(nodes):
         raise ToolBroken('nodeid: 全套清點出現重複題目')
+    if selected is not None:
+        if not selected or set(selected) - files:
+            raise ToolBroken(f'窄檔位的考卷必須非空而且清點得到，實際多出 {sorted(set(selected) - files)[:5]!r}')
+        files = set(selected)
     registered = {file for group in registry.groups for file in group.files}
     missing = registered - files
     if missing:
         raise ToolBroken(f'group.files: 登記了收集不到的考卷 {sorted(missing)!r}')
-    selected = {file for group in registry.groups if group.shard == shard for file in group.files}
-    selected.update(file for file in files - registered
-                    if unregistered_shard(file, registry.shards) == shard)
+    mine = {file for group in registry.groups if group.shard == shard for file in group.files}
+    mine.update(file for file in files - registered if unregistered_shard(file, registry.shards) == shard)
     if assignments is not None:
         if set(assignments) != files or set(assignments.values()) - set(registry.shards):
             raise ToolBroken('耗時分配必須恰好覆蓋全套考卷且只用登記片名')
-        selected = {file for file in files if assignments[file] == shard}
-    if not selected:
+        mine = {file for file in files if assignments[file] == shard}
+    if not mine:
         raise ToolBroken(f'shard {shard!r}: 本片考卷集合是空的，空參數檔會跑全套')
-    return Prepared('\n'.join(sorted(nodes)) + '\n', '\n'.join(sorted(selected)) + '\n')
+    return Prepared('\n'.join(sorted(nodes)) + '\n', '\n'.join(sorted(mine)) + '\n')
 
 
 def unregistered_shard(file: str, shards: tuple[str, ...]) -> str:

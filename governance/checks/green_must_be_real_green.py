@@ -733,11 +733,13 @@ def _receipt_problems(card: Card, scan_root: Path, judge_receipt: JudgeReceipt) 
             f"卡 {card.id} 宣告的收據 {rel} 不存在——沒有收據就是沒有綠。"
             "「檔不存在就當乾淨」是 v2 假綠的病根，這支檢查也不准自己補一份"
         ]
-    return judge_receipt(card, rel, _receipt_root(target, rel))
+    return judge_receipt(card, rel, _receipt_root(target, rel), None)
 
 
-def _judge_receipt(card: Card, rel: str, root: ET.Element) -> list[str]:
+def _judge_receipt(card: Card, rel: str, root: ET.Element, collected_root: ET.Element | None = None) -> list[str]:
     """判一棵已剖開的收據樹：逐個 ``<testcase>`` 分籃，再各籃各自判；``rel`` 只用在訊息裡。
+
+    ``collected_root`` 只有窄檔位給：收據少跑是照計畫，地板改看同一跑的全套清點，數字一樣是卡上那兩格。
 
     讀檔與判樹分開，分片收尾才能把各片的樹在記憶體裡串起來交給同一套判準（#595），不另寫一份正式收據。
     """
@@ -773,7 +775,8 @@ def _judge_receipt(card: Card, rel: str, root: ET.Element) -> list[str]:
             "——pytest 離開碼 5「沒收到測試」就是這個形狀，一個測試都沒跑就沒有綠可言"
         )
     else:
-        bad += _floor_problems(card, rel, counts)
+        whole = counts if collected_root is None else _split_testcases(collected_root, card)[0]
+        bad += _floor_problems(card, rel, whole)
     if attrs["failures"] > 0 or attrs["errors"] > 0:
         bad.append(
             f"{rel} 裡 failures={attrs['failures']}、errors={attrs['errors']}，"
@@ -806,8 +809,9 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     test_files = _collection_files(scan_root, sources)
     _assert_test_files_do_not_nest(test_files)
 
-    def judge_receipt(card: Card, rel: str, root: ET.Element) -> list[str]:
-        return _judge_receipt(card, rel, root) + _file_collection_problems(rel, root, test_files)
+    def judge_receipt(card: Card, rel: str, root: ET.Element, collected: ET.Element | None) -> list[str]:
+        whole = root if collected is None else collected
+        return _judge_receipt(card, rel, root, collected) + _file_collection_problems(rel, whole, test_files)
 
     bad: list[str] = []
     for card in cards:
