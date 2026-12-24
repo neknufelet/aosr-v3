@@ -156,13 +156,13 @@ def test_the_page_says_where_it_is_and_when_the_last_one_finished(tmp_path: Path
     jobs, _, job_id, folder = _searching(tmp_path)
     _computing(folder)
     where, last = cast(list[str], _lines(jobs, job_id))
-    assert where == "正在往下走：這一段算了 23 次，已經 1 小時 12 分"
+    assert where == "正在算第一段：這一段算了 23 次，已經 1 小時 12 分"
     assert last.startswith("上一次算完是 4") and last.endswith(" 秒前，花了 77 秒")
     now = time.time()
     _computing(folder, phase="templates", round_number=2, evaluations=5, last_finished_at=_iso(now - 12.5 * 60))
     assert _lines(jobs, job_id) == ["正在換材料種類第 2 輪：這一輪算了 5 次，已經 1 小時 12 分", "上一次算完是 12 分鐘前（平常一次約 78 秒）"]
     _computing(folder, phase="retune", evaluations=0, phase_started_at=_iso(now), last_finished_at=_iso(now - 150))
-    assert _lines(jobs, job_id) == ["正在收尾重調：這一段算了 0 次，已經不到 1 分鐘", "上一次算完是 2 分鐘前，花了 77 秒"]
+    assert _lines(jobs, job_id) == ["正在算第一段收尾：這一段算了 0 次，已經不到 1 分鐘", "上一次算完是 2 分鐘前，花了 77 秒"]
     _computing(folder, phase="rounds", round_number=1, evaluations=0, last_finished_at=None, last_seconds=None, usual_seconds=None)
     assert _lines(jobs, job_id) == ["正在調厚度第 1 輪：這一輪算了 0 次，已經 1 小時 12 分", "第一次還沒算完"]
     _computing(folder, phase="prepare", redo_from=None, evaluations=0, last_finished_at=None)

@@ -245,13 +245,13 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOTE + "\n", encoding="utf-8")
     _tick(page)
     expect(page.locator("#job-state")).to_have_text("最佳化中")
-    # 往下走那一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。沒有進度檔的（舊程式開的）只講在算。
-    expect(page.locator("#job-progress")).to_contain_text("正在算，整段算完會直接跳到實際走了幾步")
+    # 第一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。沒有進度檔的（舊程式開的）只講在算。
+    expect(page.locator("#job-progress")).to_contain_text("第一段（上限 45 步）：正在算，整段算完會直接跳到實際走了幾步")
     _stop_asks_first(page, folder, now)
     rows = [json.dumps({"step": index, "phase": "descent"}) for index in range(11)]
     (folder / folder_files.LEDGER_FILE).write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
     _tick(page)
-    expect(page.locator("#job-progress")).to_contain_text("往下走：10／45 步")
+    expect(page.locator("#job-progress")).to_contain_text("第一段：10／45 步")
     expect(page.locator("#job-notes")).to_contain_text(NOTE)
     _shot(page, "1-6b-3-searching")
     return folder
@@ -265,12 +265,13 @@ def _stop_asks_first(page: Page, folder: Path, started: str) -> None:
                                 "evaluations": 23, "last_finished_at": ago[1], "last_seconds": 77.0, "usual_seconds": 78.0}),
                     encoding="utf-8")
     _tick(page)
-    expect(page.locator("#job-progress")).to_contain_text("正在往下走：這一段算了 23 次，已經 1 小時 12 分")
+    expect(page.locator("#job-progress")).to_contain_text("正在算第一段：這一段算了 23 次，已經 1 小時 12 分")
     expect(page.locator("#job-progress")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
+    expect(page.locator("#job-progress")).to_contain_text("第一段最多 45 步；走了幾步，這一段算完才知道")
     # 老闆平常看的是沒點進紀錄的那一頁：右欄直接寫現在算到哪。
     with page.context.new_page() as plain:
         plain.goto(f"{page.url.split('?')[0]}?scheme={NAME}")
-        expect(plain.locator("#now-block")).to_contain_text("正在往下走：這一段算了 23 次")
+        expect(plain.locator("#now-block")).to_contain_text("正在算第一段：這一段算了 23 次")
         expect(plain.locator("#now-block")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
         expect(plain.locator("#job-block")).to_be_hidden()
         plain.goto(f"{page.url.split('/gradient')[0]}/?step=04&scheme={NAME}")  # 04 頁底那一顆停止也先問
@@ -357,7 +358,7 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
 
 
 def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(browser: Browser, tmp_path: Path) -> None:
-    """整條：改步數與深度上限、預覽照改的值、開跑帶對參數、進度印「往下走 n／上限」與注意行、停止、接續、
+    """整條：改步數與深度上限、預覽照改的值、開跑帶對參數、進度印「第一段 n／上限」與注意行、停止、接續、
     失敗原文（不只最後幾行）、再接續做完、跑終點、存成方案、連到結果頁。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()

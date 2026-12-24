@@ -83,7 +83,7 @@ def test_two_runs_sit_side_by_side_and_stop_separately(browser: Browser, tmp_pat
         expect(page.locator("#job-title")).to_contain_text("卡 1，")
         _computing(data_dir / "gradient" / str(second["job_id"]) / "root" / ("f" * 32))  # 算到一半：先問，不要停就照跑（#2137）
         _tick(page)
-        expect(cards.nth(1)).to_contain_text("正在往下走：這一段算了 23 次")
+        expect(cards.nth(1)).to_contain_text("正在算第一段：這一段算了 23 次")
         for answer in ("#stop-no", "#stop-yes"):
             cards.nth(1).locator("[data-action=stop]").click()
             expect(page.locator("#stop-ask")).to_contain_text("第一段已經算了 1 小時 12 分")

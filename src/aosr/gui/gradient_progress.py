@@ -182,7 +182,7 @@ def _running_now(folder: Path | None, status: Mapping[str, object] | None, launc
 
 def _phase_words(progress: SearchProgress) -> str:
     number = progress.round_number
-    return {"prepare": "開算前的載入與核對", "descent": "往下走", "retune": "收尾重調", "rounds": f"調厚度第 {number} 輪",
+    return {"prepare": "開算前的載入與核對", "descent": "算第一段", "retune": "算第一段收尾", "rounds": f"調厚度第 {number} 輪",
             "templates": f"換材料種類第 {number} 輪"}[progress.phase]
 
 

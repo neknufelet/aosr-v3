@@ -1411,13 +1411,13 @@ function progressLines(job, detail) {
   const now = job.search_now;  // 這一段現在算到哪（#2137）：每算完一次就更新；舊程式開的那幾次沒有，照舊只看整段算完的
   if (now) lines.push(...now.lines);
   if (now && ["prepare", "descent"].includes(now.phase) && !detail?.descent_steps) {
-    lines.push(`往下走最多 ${job.max_steps} 步；走了幾步，這一段算完才知道`);
+    lines.push(`第一段最多 ${job.max_steps} 步；走了幾步，這一段算完才知道`);
   } else if (detail && detail.descent_steps === 0 && job.state === "searching") {
-    lines.push(`往下走（上限 ${job.max_steps} 步）：正在算，整段算完會直接跳到實際走了幾步`);
+    lines.push(`第一段（上限 ${job.max_steps} 步）：正在算，整段算完會直接跳到實際走了幾步`);
   } else if (detail && detail.descent_steps !== null && detail.descent_steps !== undefined) {
-    lines.push(`往下走：${detail.descent_steps}／${job.max_steps} 步`);
+    lines.push(`第一段：${detail.descent_steps}／${job.max_steps} 步`);
   } else {
-    lines.push(`往下走步數上限：${job.max_steps} 步（帳本還沒開始寫）`);
+    lines.push(`第一段步數上限：${job.max_steps} 步（帳本還沒開始寫）`);
   }
   const progress = job.progress;
   if (progress) {
