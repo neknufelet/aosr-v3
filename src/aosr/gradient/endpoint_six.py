@@ -1,16 +1,15 @@
 """六類終點的三組數；只消費既有聲壓，不求解完整模型。"""
 from __future__ import annotations
 
-import math
 from datetime import date
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Self
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.construction_environment import construction_environment
@@ -28,8 +27,7 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.reporting.compare import compare_results
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import CategoryEvaluation, ChannelMatchingPayload
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
-from aosr.scoring.stage_one_score import stage_one_score_settings
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.physics.fem_reduced import ReducedModel, evaluate_reduced, system_coefficients
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
@@ -37,15 +35,13 @@ from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.runtime import configure_calculation_jax
-from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
 from aosr.scoring.six_category_jax import (
     CATEGORY_NAMES as CATEGORY_NAMES, SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs,
 )
 
 _FROZEN = ConfigDict(frozen=True, extra='forbid', allow_inf_nan=False)
 type Categories = tuple[float | None, float | None, float | None, float | None, float | None, float | None]
-# JAX（第三階段梯度目標）續用原本兩個低頻分項，正式評分 #1986 起用三項低頻尺：這一列兩邊的尺不同，絕不相減。
-_DIFFERENT_RULER = CATEGORY_NAMES.index('low_frequency_response')
+type LowFrequencyAxes = tuple[float | None, float | None, float | None]
 # 聲道匹配四條硬底線的淘汰原因 → 量哪一個最差值；上限讀登記簿 ``channel_matching.<量>_worst``。
 _CHANNEL_FLOORS = {EliminationReason.CHANNEL_MATCHING_TILT_WORST_BEYOND_LIMIT: 'tilt_difference',
                    EliminationReason.CHANNEL_MATCHING_RIPPLE_WORST_BEYOND_LIMIT: 'ripple_rms_difference',
@@ -54,13 +50,36 @@ _CHANNEL_FLOORS = {EliminationReason.CHANNEL_MATCHING_TILT_WORST_BEYOND_LIMIT: '
 
 
 class SixScores(BaseModel):
-    """產品六類、搜尋 J（含代理）、產品合分與低頻代理；不可估明記空值。"""
+    """產品六類、搜尋 J、產品合分與低頻三軸代價（低段、中段、座位）；不可估明記空值。
+
+    v6 起搜尋跟正式評分同一把低頻尺（#2142）：``objective_total`` 與 ``product_total`` 同一個值、三軸相加就是低頻那一類。
+    v5 是舊低頻尺：沒有三軸，另記含代理的低頻搜尋目標與代理（不可估時檔裡寫空值）。兩把尺的欄位互斥，混著就拒收；
+    看的是欄位有沒有出現、不是值，寫出去也只寫出現過的那幾格。"""
     model_config = _FROZEN
     categories: Categories
     objective_total: float | None
     product_total: float | None
-    low_frequency_objective: float | None
-    proxy_db: float | None
+    low_frequency_axes: LowFrequencyAxes | None = None
+    low_frequency_objective: float | None = None
+    proxy_db: float | None = None
+
+    @model_validator(mode='after')
+    def _one_ruler(self) -> Self:
+        old = {'low_frequency_objective', 'proxy_db'} & self.model_fields_set
+        if 'low_frequency_axes' not in self.model_fields_set:
+            if len(old) != 2:
+                raise ValueError('新舊兩把低頻尺的欄位只能有一套：沒有三軸就要有舊尺的低頻目標與代理')
+        elif self.low_frequency_axes is None or old or self.objective_total != self.product_total:
+            raise ValueError('新舊兩把低頻尺的欄位只能有一套：有三軸就不准有舊尺的低頻目標與代理，而且兩個總分要相等')
+        return self
+
+    @model_serializer(mode='wrap')
+    def _only_its_own_ruler(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        """沒出現過的那把尺的欄位不寫；舊尺記成空值的照寫，不然自己寫的自己讀不回來。"""
+        document: dict[str, object] = handler(self)
+        for name in {'low_frequency_axes', 'low_frequency_objective', 'proxy_db'} - self.model_fields_set:
+            document.pop(name, None)
+        return document
 
 
 class CrossoverNotes(BaseModel):
@@ -87,7 +106,7 @@ class SixComparison(BaseModel):
     """一套材料的替身誤差、實作差及兩邊逐類值；正差為完整較高或 JAX 較高。
 
     ``floor_breaches`` 是正式評分踩到的硬底線：空的＝沒有踩到，None＝這份舊檔沒存（#1795 之前，不代表沒超線）。
-    實作差只比同一把尺的五類：低頻那一格記空值，總差是五類差照登記簿類權重加總（#1986）。在那之前存的檔六類都有值。
+    實作差六類與總分都真的相減（#2142 起兩邊同一把低頻尺）；v5 裡 #1986 之後存的檔，低頻那一格是空值、總差只算其餘五類。
     """
     model_config = _FROZEN
     reduced: SixScores
@@ -112,13 +131,22 @@ class SixImprovement(BaseModel):
 
 
 class EndpointSix(BaseModel):
-    """v5 必填的終點、原牆基準與改善三組數。"""
+    """v5 起必填的終點、原牆基準與改善三組數；是哪一把低頻尺看有沒有三軸（:meth:`same_ruler`）。"""
     model_config = _FROZEN
     search_range_hz: tuple[float, float]
     product_range_hz: tuple[float, float]
     endpoint: SixComparison
     baseline: SixComparison
     improvement: SixImprovement
+
+    def same_ruler(self) -> bool:
+        """搜尋跟正式評分是不是同一把低頻尺；六組分數要全有三軸或全沒有，混著就報錯。"""
+        scores = (self.endpoint.reduced, self.endpoint.full, self.baseline.reduced, self.baseline.full,
+                  self.improvement.reduced, self.improvement.full)
+        present = {item.low_frequency_axes is not None for item in scores}
+        if len(present) != 1:
+            raise ValueError('六類終點的低頻三軸要全有或全沒有：兩把低頻尺不能混在同一份')
+        return present.pop()
 
 
 class ScoringContext(NamedTuple):
@@ -157,11 +185,11 @@ def _categories(values: tuple[float | None, ...]) -> Categories:
     return a, b, c, d, e, f
 
 
-def _reading(arrays: SixCategoryArrays, pressure: NDArray[np.complex128], c: SixCategoryConstants) -> SixScores:
-    low = gradient_objective_from_pressures(c.objective(), jnp.asarray(pressure, dtype=jnp.complex128))
+def _reading(arrays: SixCategoryArrays) -> SixScores:
+    low, mid, seat = (_finite(float(value)) for value in arrays.low_frequency_axes)
     return SixScores(categories=_categories(tuple(_finite(float(v)) for v in arrays[:6])),
         objective_total=_finite(float(arrays.objective_total)), product_total=_finite(float(arrays.product_total)),
-        low_frequency_objective=_finite(float(arrays.low_frequency_objective)), proxy_db=_finite(float(low.big_peak_proxy_db)))
+        low_frequency_axes=(low, mid, seat))
 
 
 def _notes(arrays: SixCategoryArrays) -> CrossoverNotes:
@@ -250,16 +278,6 @@ def _difference(base: float | None, end: float | None) -> float | None:
     return None if base is None or end is None else base - end
 
 
-def _same_ruler_differences(full: SixScores, numpy_categories: Categories, numpy_total: float | None,
-                            weights: NDArray[np.float64]) -> tuple[Categories, float | None]:
-    """JAX 減 numpy：逐類差（低頻兩邊的尺不同，記空值）與其餘五類照類權重加總的差；任一邊沒有總分就不給總差。"""
-    each = tuple(None if index == _DIFFERENT_RULER else _difference(jax_cost, reference)
-                 for index, (jax_cost, reference) in enumerate(zip(full.categories, numpy_categories, strict=True)))
-    parts = [float(weight) * value for weight, value in zip(weights, each, strict=True) if value is not None]
-    complete = full.product_total is not None and numpy_total is not None and len(parts) == len(each) - 1
-    return _categories(each), math.fsum(parts) if complete else None
-
-
 def score_comparison(context: ScoringContext, model: ReducedModel, designs: tuple[SurfaceDesign, ...],
                      theta: NDArray[np.float64], full: NDArray[np.complex128],
                      reduced: NDArray[np.complex128] | None, material_scheme: Scheme) -> SixComparison:
@@ -292,25 +310,28 @@ def score_comparison(context: ScoringContext, model: ReducedModel, designs: tupl
         p = jax.device_put(jnp.asarray(pressure.transpose(1, 2, 0), dtype=jnp.complex128), device=cpu)
         return six_category_costs(c, z_fem, z_normal, z_early, z_paris, p, scoring_flags)
     reduced_arrays, full_arrays = evaluate(reduced), evaluate(full)
-    reduced_scores, full_scores = _reading(reduced_arrays, reduced, c), _reading(full_arrays, full, c)
+    reduced_scores, full_scores = _reading(reduced_arrays), _reading(full_arrays)
     numpy_categories, numpy_total, unavailable, breaches = numpy_scores(context, material_scheme, full)
-    differences, difference = _same_ruler_differences(full_scores, numpy_categories, numpy_total, c.category_weights)
     return SixComparison(reduced=reduced_scores, full=full_scores,
         surrogate_difference=_difference(full_scores.objective_total, reduced_scores.objective_total),
         numpy_categories=numpy_categories, numpy_total=numpy_total, numpy_unavailable_reason=unavailable,
-        implementation_difference=difference,
-        implementation_categories=differences,
+        implementation_difference=_difference(full_scores.product_total, numpy_total),
+        implementation_categories=_categories(tuple(
+            _difference(jax_cost, reference) for jax_cost, reference in zip(full_scores.categories, numpy_categories, strict=True))),
         crossover=_notes(full_arrays), floor_breaches=breaches)
 
 
 def _score_improvement(base: SixScores, end: SixScores) -> SixScores:
+    if base.low_frequency_axes is None or end.low_frequency_axes is None:
+        raise ValueError('改善只算同一把低頻尺的分數，舊尺的終點不重算')
+    low, mid, seat = (_difference(b, e) for b, e in zip(base.low_frequency_axes, end.low_frequency_axes, strict=True))
     return SixScores(categories=_categories(tuple(_difference(b, e) for b, e in zip(base.categories, end.categories, strict=True))),
         objective_total=_difference(base.objective_total, end.objective_total), product_total=_difference(base.product_total, end.product_total),
-        low_frequency_objective=_difference(base.low_frequency_objective, end.low_frequency_objective), proxy_db=_difference(base.proxy_db, end.proxy_db))
+        low_frequency_axes=(low, mid, seat))
 
 
 def six_improvement(base: SixComparison, end: SixComparison) -> SixImprovement:
-    """逐類與兩種總分均為基準減終點，不把 J 與產品定義交叉比較。"""
+    """逐類與總分均為基準減終點；正數是終點比原牆好。"""
     return SixImprovement(reduced=_score_improvement(base.reduced, end.reduced), full=_score_improvement(base.full, end.full),
         numpy_categories=_categories(tuple(_difference(b, e) for b, e in zip(base.numpy_categories, end.numpy_categories, strict=True))),
         numpy_total=_difference(base.numpy_total, end.numpy_total))
@@ -323,7 +344,8 @@ def score_endpoint(context: ScoringContext, model: ReducedModel, designs: tuple[
     material_scheme = context.scheme.model_copy(update={'scene': exported.scene})
     end = score_comparison(context, model, designs, theta, full, reduced, material_scheme)
     base = score_comparison(context, model, original_designs, np.empty(0, dtype=np.float64), baseline, None, context.scheme)
-    quality = load_quality_targets(config_path('quality_targets.toml'))
-    return EndpointSix(search_range_hz=gradient_objective_settings(quality, context.scheme.purpose).stage_one.scored_range_hz,
-        product_range_hz=stage_one_score_settings(quality, context.scheme.purpose).scored_range_hz,
+    measure = three_axis_settings(load_quality_targets(config_path('quality_targets.toml')), context.scheme.purpose).measure
+    bands = (measure.low_band_hz, measure.mid_band_hz, measure.seat_range_hz)
+    scored = (min(lower for lower, _ in bands), max(upper for _, upper in bands))  # 搜尋與正式評分同一把尺、同一段
+    return EndpointSix(search_range_hz=scored, product_range_hz=scored,
         endpoint=end, baseline=base, improvement=six_improvement(base, end))

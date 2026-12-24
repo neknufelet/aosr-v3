@@ -61,16 +61,15 @@ REAL_ROWS = ((50.0, 371.9), (100.0, 334.0), (200.0, 308.1), (400.0, 298.5), (800
 
 
 def _built() -> library.FixedEntry:
-    """這一場的使用者構造型固定材料：10 cm 纖維類多孔層（流阻 10000）加 10 cm 空氣層、剛背。第 0 輪換到天花板要真的贏過原樣重調
-    （換樣板門檻 0.05）。現在用情境房 ALLOWED_CLI_ROOM（3.0×2.0×1.6）、反射窗 20 ms：本機實量重調後 2.189 對原樣 2.263，
-    贏 0.0748（#1468；帳本在工作區 1468-early-window-20ms 底下 rec 目錄的 allowed_room30x20x16_ledger.txt，repo 外）。
-    舊紀錄：原本那間 2.5×2×1.5、窗 15 ms 時，快考卷那一份 5 cm＋5 cm 的板重調後是 2.935 對原樣 2.886、從來沒贏過
-    （11-30 起的主線逐顆一樣，之前被開跑那一步先紅蓋住）；這一份雲端實量 2.754 對 2.886，贏 0.13。"""
+    """這一場的使用者構造型固定材料：20 cm 纖維類多孔層（流阻 10000）加 20 cm 空氣層、剛背。第 0 輪換到天花板要真的贏過原樣重調
+    （換樣板門檻 0.05）。#2142 起搜尋用跟正式評分同一把低頻分數：同一間情境房本機掃 64 份板挑的，這一場的帳本是重調後
+    4.171 對原樣 4.531，贏 0.36。
+    舊紀錄（舊低頻分數，數字不能跟上面比）：10 cm＋10 cm 那一份 2.189 對 2.263 贏 0.0748（#1468）；新分數下它是 4.622，輸 0.091。"""
     return cast(library.FixedEntry, _ENTRY.validate_python({
         "kind": "fixed", "id": BUILT, "label": "自組厚吸音板（自填）", "provenance": "model", "source": "自填構造",
         "material": {"kind": "assembly", "layers": [
-            {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 10000.0, "material_class": "fibrous"},
-            {"kind": "air", "thickness_m": 0.1}], "backing": "rigid"}}))
+            {"kind": "porous", "thickness_m": 0.2, "flow_resistivity_pa_s_m2": 10000.0, "material_class": "fibrous"},
+            {"kind": "air", "thickness_m": 0.2}], "backing": "rigid"}}))
 
 
 def _real_only() -> library.FixedEntry:

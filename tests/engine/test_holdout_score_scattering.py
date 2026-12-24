@@ -175,8 +175,8 @@ def _make_formal_error_evaluator(
         weights = jnp.asarray([base_c.category_weights[idx] for idx in (0, 1, 4, 5)], dtype=jnp.float64)
         cf = six_category_costs(base_c, z0, z1, z2, z3, f_arr, flags)
         cr = six_category_costs(base_c, z0, z1, z2, z3, r_arr, flags)
-        t_full = jnp.sum(weights * jnp.stack((cf.timbre_cost, cf.listening_cost, cf.matching_cost, cf.low_frequency_objective)))
-        t_red = jnp.sum(weights * jnp.stack((cr.timbre_cost, cr.listening_cost, cr.matching_cost, cr.low_frequency_objective)))
+        t_full = jnp.sum(weights * jnp.stack((cf.timbre_cost, cf.listening_cost, cf.matching_cost, cf.low_frequency_cost)))
+        t_red = jnp.sum(weights * jnp.stack((cr.timbre_cost, cr.listening_cost, cr.matching_cost, cr.low_frequency_cost)))
         return jnp.abs(t_full - t_red)
 
     pair_total_jit = jax.jit(_pair_total)

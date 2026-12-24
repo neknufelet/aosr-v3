@@ -22,7 +22,7 @@ from aosr.materials.construction_models import Assembly
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.scoring.six_category_jax import SixCategoryConstants
 from aosr.scoring import six_category_jax as scoring
-from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays, GradientObjectiveConstants, gradient_objective_from_pressures
+from aosr.scoring.low_frequency_three_axis_jax import ThreeAxisObjectiveArrays, ThreeAxisObjectiveConstants, three_axis_from_pressures
 from tests.engine._six_category_gpu_probe import factory, problem_case
 from tests.engine import _six_category_jax_cases as cases
 
@@ -74,10 +74,10 @@ def measure(kept_assembly: bool) -> dict[str, object]:
     samples = [start,*(g.project_to_limits(point,lower,upper,g.depth_limits(designs))
         for point in np.random.default_rng(562).uniform(lower,upper,size=(8,len(start))))]
     low_calls = []
-    def observe_low(constants: GradientObjectiveConstants, pressures: jax.Array) -> GradientObjectiveArrays:
+    def observe_low(constants: ThreeAxisObjectiveConstants, pressures: jax.Array) -> ThreeAxisObjectiveArrays:
         low_calls.append(True)
-        return gradient_objective_from_pressures(constants,pressures)
-    with patch.object(chain,'gradient_objective_from_pressures',observe_low), patch.object(scoring,'gradient_objective_from_pressures',observe_low):
+        return three_axis_from_pressures(constants,pressures)
+    with patch.object(scoring,'three_axis_from_pressures',observe_low):
         single(jnp.asarray(start))
     points=[]
     for theta in samples:
@@ -87,9 +87,8 @@ def measure(kept_assembly: bool) -> dict[str, object]:
         reading = g.objective_reading(aux)
         error = score_error(c,theta,value,aux)
         forward_error = score_error(c,theta,forward_value,forward_aux)
-        points.append(dict(low_hex=[float(aux.low_frequency.objective_total).hex(),float(aux.categories.low_frequency_objective).hex()],
-            low_bitwise=np.asarray(aux.low_frequency.objective_total).tobytes()==np.asarray(aux.categories.low_frequency_objective).tobytes(),
-            forward_low_bitwise=np.asarray(forward_aux.low_frequency.objective_total).tobytes()==np.asarray(forward_aux.categories.low_frequency_objective).tobytes(),
+        points.append(dict(low_axes=np.asarray(aux.categories.low_frequency_axes).tolist(),low_cost=float(aux.categories.low_frequency_cost),
+            same_total=[np.asarray(x.objective_total).tobytes()==np.asarray(x.product_total).tobytes() for x in (aux,forward_aux)],
             forward_scores_checked=forward_error is None,forward_score_error=forward_error,
             differences=[abs(float(a)-float(b)) for a,b in zip((*aux.categories[:6],value),(*double_aux.categories[:6],double_value),strict=True)],
             double_hex=[float(x).hex() for x in (*double_aux.categories[:6],double_value,*g.objective_reading(double_aux).components[:3])],
@@ -107,10 +106,10 @@ def trace_count(kept_assembly: bool) -> int:
     single = factory(room,designs,c,True,scattering_by_wall=scheme.scene.scattering_by_wall)
     assert isinstance(single,SixCategorySinglePrecisionObjective)
     calls = []
-    def observe(constants: GradientObjectiveConstants, pressures: jax.Array) -> GradientObjectiveArrays:
+    def observe(constants: ThreeAxisObjectiveConstants, pressures: jax.Array) -> ThreeAxisObjectiveArrays:
         calls.append(True)
-        return gradient_objective_from_pressures(constants,pressures)
-    with patch.object(chain,'gradient_objective_from_pressures',observe), patch.object(scoring,'gradient_objective_from_pressures',observe):
+        return three_axis_from_pressures(constants,pressures)
+    with patch.object(scoring,'three_axis_from_pressures',observe):
         single.compiled.lower(jnp.asarray(g.baseline_theta(designs)),single.constants,single.score_arrays)
     return len(calls)
 
@@ -120,9 +119,8 @@ def invalid_pressure_control() -> dict[str, object]:
     fem,normal,early,paris,base,flags = cases.array_inputs(scheme,c)
     def objective(scale: jax.Array) -> tuple[jax.Array,chain.SixCategoryChainAux]:
         pressure = base*scale[0]
-        low = gradient_objective_from_pressures(c.objective(),jnp.transpose(pressure,(2,0,1)))
-        categories = scoring._six_category_costs(c,fem,normal,early,paris,pressure,flags,low_frequency=lambda _:low.objective_total)
-        aux = chain.SixCategoryChainAux(categories,low,categories.objective_total,categories.product_total)
+        categories = scoring.six_category_costs(c,fem,normal,early,paris,pressure,flags)
+        aux = chain.SixCategoryChainAux(categories,categories.objective_total,categories.product_total)
         return aux.objective_total,aux
     evaluate = jax.jit(jax.value_and_grad(objective,has_aux=True))
     rows: dict[str,object] = {}

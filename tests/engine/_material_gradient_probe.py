@@ -189,7 +189,8 @@ def main(directory: Path) -> None:
                                     objective_reading(snapped_aux).components, 0.0, len(first.steps)),
                     *ledger.descent_rows(retuned, "retune", len(first.steps) + 1))
             header = six_header_for(model, designs, settings, objective_constants=constants)
-            rows = tuple(item.model_copy(update={"components": expand_components(*item.scores())}) for item in rows)
+            rows = tuple(item.model_copy(update={"screening_total": item.value, "components": expand_components(
+                item.value, item.value, item.scores()[2])}) for item in rows)
             ledger.write_ledger(directory / f"{name}.ledger.jsonl", header, rows)
             row.update({
                 "start": _hex(start), "lower": _hex(bounds[0]), "upper": _hex(bounds[1]),

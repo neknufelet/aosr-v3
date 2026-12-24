@@ -79,7 +79,7 @@ status = "baseline"
 source_kind = "product_choice"
 source = "票 #558 老闆 2026-10-20 回第一階段第 2 題（權重）：「先採原始兩項指標的有效權重 1:1，標為 baseline、product_choice。這是暫定的工程取捨，不是兩項在聽感上等價的保證。」每次搜尋固定、不隨當批候選分布自動改；第一批後檢視取捨，看過分布也不升 calibrated"
 
-# 第三階段計分範圍（#1032）：只有第三階段梯度目標與終點讀這一格，第一階段照舊讀 stage_one_low_frequency.scored_range_hz；下界以下那一段終點加註、不計分。
+# 第三階段舊低頻分項的計分範圍（#1032）：#2142 起搜尋改讀 low_frequency_three_axis.*，這一格只剩終點報告的歷史低頻對照讀；第一階段照舊讀 stage_one_low_frequency.scored_range_hz。
 [[stage_one.setting]]
 key = "stage_three_gradient.scored_range_hz"
 value = [30.0, 300.0]
@@ -89,7 +89,8 @@ source_kind = "product_choice"
 source = "票 #1032 老闆 2026-11-07：看完 20／30 Hz 起算試跑回「好。先用30開始。加註更低的部分」；問第一、第三階段是否一起改回「第三階段就好」。只管第三階段梯度目標與終點；第一階段照舊讀 stage_one_low_frequency.scored_range_hz"
 
 # 第三階段牆面材料梯度搜尋專用的三格（鍵前綴 stage_three_gradient.，2026-10-30 老闆拍 B：大峰的平滑代理進梯度目標當試驗）。
-# 只有梯度目標的 JAX 版讀這三格；第一階段合分（src/aosr/scoring/stage_one_score.py）與第二階段低頻頻響類只讀 stage_one_low_frequency.* 那幾格、
+# #2142（Florian 2026-12-24「改成一樣」）起搜尋總分不含這個代理，這三格只剩終點報告的歷史低頻對照讀；數字不動。
+# 以下是 2026-10-30 立這三格時的說明，「進梯度目標」「看新分數」到 #2142 為止：只有舊梯度目標的 JAX 版讀這三格；第一階段合分（src/aosr/scoring/stage_one_score.py）與第二階段低頻頻響類只讀 stage_one_low_frequency.* 那幾格、
 # 兩邊的設定指紋都不含這三格，所以加這三格不動第一階段名次、也不動第二階段的比較身分。代理＝主位扣自己直線後的殘差、計分範圍內部點（去掉兩端）、
 # 左右兩支一起取的軟最大值（溫度 T 的 log-sum-exp），真大峰（timbre._features 最高峰）夾在 [代理 − T·ln N, 代理] 之間；誰能判它錯：終點完整模型同時印代理與真大峰，
 # 代理降而真大峰升就是代理錯。權重 0.25 是老闆 2026-10-30 的初始試驗值，不是聽感數字；第三場表要同時列舊分數（兩分項）與新分數（加代理項）。
@@ -124,8 +125,8 @@ source = "老闆 2026-10-30（對話，#562 下一塊那一題）：「選 B，�
 
 # 三項低頻尺（鍵前綴 low_frequency_three_axis.，票 #1977、老闆 2026-12-16 第 2 波第 1、4 題）：超低頻、中低頻、座位穩定度三軸，越小越好。
 # 讀值在 src/aosr/scoring/low_frequency_three_axis_settings.py，量法與合分在 low_frequency_three_axis.py，來歷在
-# docs/decisions/low-frequency-three-axis-ruler-wave-two.md。目前還沒有任何搜尋、排名或報告讀這幾格；用途快照、第一階段設定指紋與第三階段目標
-# 指紋都不含它們（第三階段那一份在 gradient_objective_settings.py 照這個前綴濾掉），接進第二階段低頻頻響類時要一起回頭看。
+# docs/decisions/low-frequency-three-axis-ruler-wave-two.md。搜房型、搜擺位與最佳化材料（#2142）都讀這幾格；用途快照與第一階段設定指紋不含它們，
+# 第三階段目標指紋含（gradient_objective_settings.py）：改任何一格，舊的材料搜尋不能接續、替身要重建。
 
 [[stage_one.setting]]
 key = "low_frequency_three_axis.line_fit_range_hz"

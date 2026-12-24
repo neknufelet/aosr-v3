@@ -17,11 +17,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.gradient import folder_files
@@ -37,7 +38,7 @@ from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
-from tests.engine.test_gui_browser import RAW_VALUES, _open, browser as browser
+from tests.engine.test_gui_browser import NEVER_MATCHES, RAW_VALUES, Watched, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
@@ -100,6 +101,37 @@ def _tick(page: Page) -> None:
 
 def _view(jobs: GradientJobs, job_id: str) -> Record:
     return jobs.get(job_id)
+
+
+def _asked(page: Page, job_id: str, button: Locator, words: str) -> None:
+    """按下去之後伺服器先不停、回要問的那一句（#2137）：核是這一跑的停止、回的是問句，視窗上寫的就是那一句。"""
+    with page.expect_response(lambda reply: reply.status == 409) as got:
+        button.click()
+    assert urlsplit(got.value.url).path == f"/api/gradient/jobs/{job_id}/stop" and words in got.value.json()["stop_asks"]
+    expect(page.locator("#stop-ask")).to_contain_text(words)
+
+
+def _drop_asks(watched: Watched, job_id: str, times: int) -> None:
+    """整頁沒做成的回覆只准是停止先問的那幾次，次數也要剛好；瀏覽器替每一次印的那一行才拿掉，其他錯誤留給 :func:`_clean` 紅。"""
+    assert watched.failed_responses == [f"409 /api/gradient/jobs/{job_id}/stop"] * times
+    for _ in range(times):
+        watched.console_errors.remove("Failed to load resource: the server responded with a status of 409 (Conflict)")
+
+
+@pytest.mark.parametrize("extra", ["another address", "once more", "another error that says 409", "nothing"])
+def test_only_the_expected_stop_question_is_excused(extra: str) -> None:
+    """抓主控台裡有「409」就整批放過：別的網址、多一次、別的錯誤剛好帶這幾個字，都要紅。"""
+    line, stop = "Failed to load resource: the server responded with a status of 409 (Conflict)", "409 /api/gradient/jobs/abc/stop"
+    more = {"another address": (line, "409 /api/gradient/jobs/abc/resume"), "once more": (line, stop),
+            "another error that says 409": ("TypeError: 409", None), "nothing": (None, None)}[extra]
+    watched = Watched(cast(Page, None), console_errors=[line, *filter(None, more[:1])], failed_responses=[stop, *filter(None, more[1:])])
+    caught = False
+    try:
+        _drop_asks(watched, "abc", 1)
+        caught = watched.console_errors != []
+    except AssertionError:
+        caught = True
+    assert caught == (extra != "nothing")
 
 
 def _clean(page: Page, errors: list[str]) -> None:
@@ -245,19 +277,60 @@ def _searching(page: Page, data_dir: Path, job_id: str) -> Path:
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOTE + "\n", encoding="utf-8")
     _tick(page)
     expect(page.locator("#job-state")).to_have_text("最佳化中")
-    # 往下走那一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。
-    expect(page.locator("#job-progress")).to_contain_text("整段算完才一次記帳，正在算")
+    # 第一段整段算完才一次寫帳：帳本只有標頭時不印「0／45」裝成沒在動。沒有進度檔的（舊程式開的）只講在算。
+    expect(page.locator("#job-progress")).to_contain_text("第一段（上限 45 步）：正在算，整段算完會直接跳到實際走了幾步")
+    _stop_asks_first(page, folder, job_id)
     rows = [json.dumps({"step": index, "phase": "descent"}) for index in range(11)]
     (folder / folder_files.LEDGER_FILE).write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
     _tick(page)
-    expect(page.locator("#job-progress")).to_contain_text("往下走：10／45 步")
+    expect(page.locator("#job-progress")).to_contain_text("第一段：10／45 步")
     expect(page.locator("#job-notes")).to_contain_text(NOTE)
     _shot(page, "1-6b-3-searching")
     return folder
 
 
+def _stop_asks_first(page: Page, folder: Path, job_id: str) -> None:
+    """有進度檔就講算了幾次、上一次什麼時候算完；停止先問，選不要停就什麼都沒發生（#2137）。視窗開著時換到別的一輪，
+    按「停止」不算數，同一個視窗換成現在的那一句再問。"""
+    from tests.engine.test_gui_gradient_progress import _computing  # 那一支經別的考卷檔又讀這一支，放檔頭會繞回來
+
+    asks, later = "第一段已經算了 1 小時 12 分，還沒算完。現在停，下次要從頭算。", "調厚度第 2 輪已經算了 1 小時 12 分"
+    _computing(folder, last_finished_at=750)
+    _tick(page)
+    expect(page.locator("#job-progress")).to_contain_text("正在算第一段：這一段算了 23 次，已經 1 小時 12 分")
+    expect(page.locator("#job-progress")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
+    expect(page.locator("#job-progress")).to_contain_text("第一段最多 45 步；走了幾步，這一段算完才知道")
+    # 老闆平常看的是沒點進紀錄的那一頁：右欄直接寫現在算到哪。
+    with page.context.new_page() as plain:
+        plain.route(NEVER_MATCHES, lambda route: route.continue_())  # 讓攔截一直開著（見 test_gui_browser._open）
+        plain.goto(f"{page.url.split('?')[0]}?scheme={NAME}")
+        expect(plain.locator("#now-block")).to_contain_text("正在算第一段：這一段算了 23 次")
+        expect(plain.locator("#now-block")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
+        expect(plain.locator("#job-block")).to_be_hidden()
+        plain.goto(f"{page.url.split('/gradient')[0]}/?step=04&scheme={NAME}")  # 04 頁底那一顆停止也先問
+        _asked(plain, job_id, plain.locator(".finish-stop"), asks)
+        _computing(folder, phase="rounds", round_number=2)
+        _asked(plain, job_id, plain.locator("#stop-yes"), later)
+        plain.keyboard.press("Escape")
+        expect(plain.locator("#stop-ask")).to_have_count(0)
+        assert not (folder / folder_files.STOP_FILE).exists()
+    _computing(folder)
+    _asked(page, job_id, page.locator("#job-stop"), asks)
+    _computing(folder, phase="rounds", round_number=2)
+    _asked(page, job_id, page.locator("#stop-yes"), later)
+    _computing(folder, phase="rounds", round_number=3)
+    _asked(page, job_id, page.locator("#stop-yes"), "調厚度第 3 輪已經算了 1 小時 12 分")
+    expect(page.locator("#stop-no")).to_be_focused()
+    page.locator("#stop-no").click()
+    expect(page.locator("#stop-ask")).to_have_count(0)
+    expect(page.locator("#job-message")).to_have_text("")
+    expect(page.locator("#job-state")).to_have_text("最佳化中")
+    assert not (folder / folder_files.STOP_FILE).exists()
+
+
 def _stop_resume_fail(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str) -> None:
-    page.locator("#job-stop").click()
+    _asked(page, job_id, page.locator("#job-stop"), "調厚度第 3 輪已經算了")
+    page.locator("#stop-yes").click()  # 算到一半，先問過才停（#2137）
     expect(page.locator("#job-state")).to_contain_text("停止中")
     _finish(data_dir, launcher, _view(jobs, job_id), EXIT_STOPPED)
     _tick(page)
@@ -276,12 +349,32 @@ def _stop_resume_fail(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: 
     _shot(page, "1-6b-4-failed-with-reason")
 
 
+def _late_yes_leaves_the_full_calculation_alone(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str,
+                                                folder: Path) -> None:
+    """視窗開著時搜尋做完、換成計算完整數據：按「停止」不准停到它，而且講得出沒有停，下一次輪詢也不清掉（#2137 審查）。"""
+    from tests.engine.test_gui_gradient_progress import _computing
+
+    _computing(folder)
+    _asked(page, job_id, page.locator("#job-stop"), "第一段已經算了 1 小時 12 分")
+    _finish(data_dir, launcher, _view(jobs, job_id), 0)
+    jobs.endpoint(job_id)
+    page.locator("#stop-yes").click()
+    expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
+    _tick(page)
+    expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
+    assert launcher.stopped == [] and _view(jobs, job_id)["state"] == "endpoint_running"
+    _shot(page, "2137-late-yes")
+    page.locator("#job-stop").click()  # 看過現在的樣子再按一次：完整數據照舊直接停
+    expect(page.locator("#job-state")).to_contain_text("正在停止計算完整數據")
+    _finish(data_dir, launcher, _view(jobs, job_id), EXIT_STOPPED)
+    _tick(page)
+
+
 def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: str,
                                folder: Path) -> None:
     page.locator("#job-resume").click()
     expect(page.locator("#job-state")).to_have_text("最佳化中")
-    _finish(data_dir, launcher, _view(jobs, job_id), 0)
-    _tick(page)
+    _late_yes_leaves_the_full_calculation_alone(page, data_dir, launcher, jobs, job_id, folder)
     open_another(page)
     expect(page.locator("#start")).to_be_enabled()
     expect(page.locator("#busy-line")).to_be_hidden()
@@ -323,7 +416,7 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
 
 
 def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(browser: Browser, tmp_path: Path) -> None:
-    """整條：改步數與深度上限、預覽照改的值、開跑帶對參數、進度印「往下走 n／上限」與注意行、停止、接續、
+    """整條：改步數與深度上限、預覽照改的值、開跑帶對參數、進度印「第一段 n／上限」與注意行、停止、接續、
     失敗原文（不只最後幾行）、再接續做完、跑終點、存成方案、連到結果頁。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
@@ -334,6 +427,7 @@ def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(brow
         folder = _searching(page, data_dir, job_id)
         _stop_resume_fail(page, data_dir, launcher, jobs, job_id)
         _finish_endpoint_and_adopt(page, data_dir, launcher, jobs, job_id, folder)
+        _drop_asks(watched, job_id, 6)  # 問一次、換了兩輪各再問一次、真的停之前又問一次；換了一步那次問一次、回沒有停一次
         _clean(page, watched.page_errors + watched.console_errors)
 
 
@@ -718,6 +812,17 @@ def test_template_tries_table_keeps_quick_and_retuned_apart_and_says_why_a_round
         expect(family.nth(4)).to_have_text("+0.0542")
         expect(box).to_contain_text("第 1 輪：現狀 2.9358；都沒換：沒有超過改善門檻")
         expect(box).to_contain_text("第 2 輪沒開：換樣板求值到上限")
+        # 表下那一句照這一次用的低頻尺講（#2142 審查）：認不出就不提跟總分比不比得起來；換尺之前搜的才講不能比。
+        hint = box.locator("p.hint")
+        expect(hint).to_contain_text("合分越小越好。快篩是")
+        for ledger_version, template_version, words in (("v7", "v4", "算法跟結果頁的總分一樣"), ("v6", "v3", "用的是舊的低頻分數，不能跟總分比")):
+            (folder / folder_files.LEDGER_FILE).write_text(
+                json.dumps({"ledger_version": f"aosr.material_gradient_ledger.{ledger_version}"}) + "\n", encoding="utf-8")
+            header = {"ledger_version": f"aosr.material_gradient_templates.{template_version}"}
+            (folder / folder_files.TEMPLATES_FILE).write_text(
+                "\n".join(json.dumps(row) for row in [header, *rows[1:]]) + "\n", encoding="utf-8")
+            _tick(page)
+            expect(hint).to_contain_text(words)
 
 
 def test_template_tries_say_when_a_name_comes_from_todays_library(browser: Browser, tmp_path: Path) -> None:

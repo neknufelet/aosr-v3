@@ -663,7 +663,7 @@ def _material_ledger(directory: Path) -> tuple[Path, ledger.MaterialGradientHead
     snapped = gradient_search.snap_to_specs(gradient_search.baseline_theta(designs), designs)
     header = synthetic_header(designs, settings)
     path = directory / "ledger.jsonl"
-    ledger.write_ledger(path, header, (ledger.snap_row(snapped, 3.5, 3.0, expand_components(3.5,3.0,(2.0,4.0,1.0)), 0.0, 0),))
+    ledger.write_ledger(path, header, (ledger.snap_row(snapped, 3.5, 3.5, expand_components(3.5,3.5,(2.0,4.0,1.0)), 0.0, 0),))
     return path, header
 
 
@@ -698,12 +698,12 @@ def test_v1_template_ledger_and_old_objective_header_are_rejected_on_resume(tmp_
     settings = load_material_gradient_settings(config_path("material_gradient.toml")).model_copy(update={"family": ()})
     context = _context(settings)
     surfaces = tuple((wall, None) for wall in gradient_search.wall_surface_ids())
-    start = templates.TemplateStart(surfaces, (), 4.25, 1.25, expand_components(4.25,1.25,(2.0,4.0,0.5)))
+    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25,4.25,(2.0,4.0,0.5)))
     header = template_header(settings, surfaces, kept_walls(KEPT))
     path = tmp_path / "templates.jsonl"
     segment.run_template_rounds(context, path, header, start)
     _, rows = templates.read_template_ledger(path, expected_header=header, settings=settings, start=start)
-    assert rows[0].screening_total == 1.25 and len(rows[0].components) == 11
+    assert rows[0].screening_total == 4.25 and len(rows[0].components) == 11
     old = _downgrade(path, tmp_path / "v1.jsonl", templates.PRE_PROXY_TEMPLATE_LEDGER_VERSION)
     with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
         templates.read_template_ledger(old)
@@ -722,20 +722,21 @@ def test_v1_template_ledger_and_old_objective_header_are_rejected_on_resume(tmp_
 # ---- 8. 帳本的分數恆等式（審查第 4 條）----
 
 def _mutations(row: ledger.ScoredRow) -> dict[str, tuple[object, str]]:
-    """審查的四種記憶體植錯（每一種一個欄位、拒收訊息要點名的字）：值、舊合分、代理改 999、分項少一格。"""
+    """五種記憶體植錯（每一種一個欄位、拒收訊息要點名的字）：值、低頻那一格、座位軸改 999、低頻那一類跟三軸對不上、分項少一格。"""
     value, screening, components = row.scores()
     return {
         "value": ({"value": value + 1.0}, "value"),
         "screening_total": ({"screening_total": screening + 1.0}, "screening_total"),
-        "proxy": ({"components": (*components[:2], 999.0, *components[3:])}, "代理"),
+        "axis": ({"components": (*components[:2], 999.0, *components[3:])}, "screening_total"),
+        "category": ({"components": (*components[:8], 999.0, *components[9:])}, "同一把低頻尺"),
         "length": ({"components": components[:2]}, "第 0 列"),
     }
 
 
-@pytest.mark.parametrize("mutation", ["value", "screening_total", "proxy", "length"])
+@pytest.mark.parametrize("mutation", ["value", "screening_total", "axis", "category", "length"])
 def test_material_ledger_rejects_broken_score_identity(tmp_path: Path, mutation: str) -> None:
-    """抓帳本收下對不上分數常數的列：v5 標頭帶分數常數，逐列守 value ＝ screening_total ＋ w_P·P／ref_P 與
-    screening_total ＝ Σ w_i·c_i／ref_i（容差是那一格幾個末位，跟 ``_gradient_objective_rows`` 同一個數）；
+    """抓帳本收下對不上分數常數的列：v7 標頭帶分數常數，逐列守 screening_total ＝ 三軸相加 ＝ 低頻那一類的代價、
+    value ＝ 六類照類權重加總（容差是那一格幾個末位，跟 ``_gradient_objective_rows`` 同一個數）；
     植錯後 ``check_rows`` 拒收、訊息點名第幾列與哪一格。控制組：原列照收。"""
     path, header = _material_ledger(tmp_path)
     _, rows = ledger.read_ledger(path, expected_header=header)
@@ -749,14 +750,14 @@ def _template_ledger(directory: Path) -> tuple[Path, templates.TemplateHeader]:
     """沒有可換目標的一輪（不求值）寫一本 v2 換樣板帳本；起點的分數照合成分數常數對得上兩個恆等式。"""
     settings = load_material_gradient_settings(config_path("material_gradient.toml")).model_copy(update={"family": ()})
     surfaces = tuple((wall, None) for wall in gradient_search.wall_surface_ids())
-    start = templates.TemplateStart(surfaces, (), 4.25, 1.25, expand_components(4.25,1.25,(2.0,4.0,0.5)))
+    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25,4.25,(2.0,4.0,0.5)))
     header = template_header(settings, surfaces, kept_walls(KEPT))
     path = directory / "templates.jsonl"
     segment.run_template_rounds(_context(settings), path, header, start)
     return path, header
 
 
-@pytest.mark.parametrize("mutation", ["value", "screening_total", "proxy", "length"])
+@pytest.mark.parametrize("mutation", ["value", "screening_total", "axis", "category", "length"])
 def test_template_ledger_rejects_broken_score_identity(tmp_path: Path, mutation: str) -> None:
     """同上一題，換樣板帳本（v2）：植錯後 ``check_template_rows`` 拒收、訊息點名第幾列與哪一格。"""
     path, header = _template_ledger(tmp_path)
@@ -782,7 +783,8 @@ def test_score_constants_are_copied_from_objective_and_pinned_in_header(tmp_path
         settings.proxy_weight, settings.worse_reference, settings.temperature_db)
     path, header = _material_ledger(tmp_path)
     assert header.score_constants is not None
-    changed = header.score_constants.model_copy(update={"proxy_weight": header.score_constants.proxy_weight * 2.0})
+    assert header.score_constants.same_ruler and header.score_constants.proxy_weight is None
+    changed = header.score_constants.model_copy(update={"low_frequency_axis_weights": (1.0, 1.0, 2.0)})
     with pytest.raises(ValueError, match="score_constants"):
         ledger.read_ledger(path, expected_header=header.model_copy(update={"score_constants": changed}))
     with pytest.raises(ValueError):
@@ -792,8 +794,7 @@ def test_score_constants_are_copied_from_objective_and_pinned_in_header(tmp_path
             header.model_dump() | {"ledger_version": ledger.PRE_PROXY_LEDGER_VERSION})
     template_path, template = _template_ledger(tmp_path)
     assert template.score_constants is not None
-    other = template.score_constants.model_copy(update={"proxy_temperature_db": template.score_constants
-                                                        .proxy_temperature_db * 2.0})
+    other = template.score_constants.model_copy(update={"low_frequency_axis_weights": (1.0, 1.0, 2.0)})
     with pytest.raises(ValueError, match="score_constants"):
         templates.read_template_ledger(template_path, expected_header=template.model_copy(
             update={"score_constants": other}))

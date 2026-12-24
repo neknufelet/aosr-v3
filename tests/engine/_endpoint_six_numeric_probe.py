@@ -36,9 +36,7 @@ from aosr.scoring.ranking_models import RankingResult
 from aosr.scoring.six_category_jax import SixCategoryConstants, constant_absorption_mask, six_category_costs
 from tests.engine._frequency_batch_probe import problem
 from tests.engine._six_category_endpoint_probe import _baseline_inputs
-from tests.engine._six_category_jax_cases import (
-    array_inputs, numpy_result, objective_low_frequency_cost, on_objective_ruler, scheme_case,
-)
+from tests.engine._six_category_jax_cases import array_inputs, numpy_result, scheme_case
 from tests.engine._six_category_measured_probe import tables
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_fem_reduced import _settings
@@ -89,10 +87,10 @@ def _formal(scheme: Scheme, items: tuple[SurfaceDesign, ...], values: np.ndarray
     return numpy_result(exported, pressure.transpose(1, 2, 0))
 
 
-def _ranked(result: SchemeResult) -> tuple[RankingResult, float]:
-    """正式 numpy 排名；另附梯度目標那把低頻尺的值。"""
+def _ranked(result: SchemeResult) -> RankingResult:
+    """正式 numpy 排名。"""
     return compare_results((result,), quality_targets=load_quality_targets(config_path('quality_targets.toml')),
-                           run_date=date.today()), objective_low_frequency_cost(result)
+                           run_date=date.today())
 
 
 def _breach_control(context: endpoint_six.ScoringContext, pressure: np.ndarray, result: SchemeResult) -> dict[str, object]:
@@ -113,20 +111,20 @@ def _breach_control(context: endpoint_six.ScoringContext, pressure: np.ndarray, 
             'floors': [item.model_dump(mode='json') for item in scores.floor_breaches]}
 
 
-def _within_bound(c: SixCategoryConstants, saved: endpoint_six.SixComparison, ranked: RankingResult, low: float) -> bool:
+def _within_bound(c: SixCategoryConstants, saved: endpoint_six.SixComparison, ranked: RankingResult) -> bool:
     """JAX 終點分數對正式 numpy 排名總分，差在登記的六類容差加權和內（沿用 slow_six_category_endpoint 那一把）。
 
-    正式那一類低頻是三項低頻尺（#1986），比之前換成梯度目標那把尺的獨立重算 ``low``；容差不變。終點存下的 numpy 欄照留
-    正式值、低頻那一格的差記空值、總差只算其餘五類，在這裡一起核。"""
+    兩邊同一把低頻尺（#2142）：終點存下的實作差要六類都有值、總差就是兩個總分相減，在這裡一起核。"""
     formal = np.asarray([next(line.category_cost for line in ranked.rankable[0].categories
         if line.identity.category.value == name) for name in endpoint_six.CATEGORY_NAMES])
-    costs, total = on_objective_ruler(formal, ranked.rankable[0].total_cost, low, c.category_weights)
-    bounds = c.category_weights * _tolerances(costs)
+    total = ranked.rankable[0].total_cost
+    tolerances = _tolerances(formal)
+    bound = float(np.sum(c.category_weights * tolerances))
     assert saved.full.product_total is not None and saved.implementation_difference is not None
-    assert saved.numpy_categories == tuple(formal.tolist()) and formal[-1] != low
-    assert saved.implementation_categories[-1] is None and None not in saved.implementation_categories[:-1]
-    assert abs(saved.implementation_difference) <= float(np.sum(bounds[:-1]))
-    return abs(saved.full.product_total - total) <= float(np.sum(bounds))
+    assert saved.numpy_categories == tuple(formal.tolist())
+    assert saved.implementation_difference == saved.full.product_total - total
+    assert all(value is not None and abs(value) <= limit for value, limit in zip(saved.implementation_categories, tolerances, strict=True))
+    return abs(saved.implementation_difference) <= bound
 
 
 def _build_case(
@@ -193,14 +191,14 @@ def _measure_case(measured: bool, shared: _SharedInputs | None = None) -> dict[s
             np.asarray([*(float(v) for v in expected[:6]), float(expected.objective_total), float(expected.product_total)]).tobytes())
     # 終點那一場的正式排名只算一次：數值相等與容差那兩項比的是同一份匯出與同一份聲壓（#1363：重算一場約占這支六分之一）。
     formal = _formal(scheme, designs, theta, full, base.settings)
-    ranking, low = _ranked(formal)
+    ranking = _ranked(formal)
     numpy_equal = six.endpoint.numpy_total == ranking.rankable[0].total_cost
     gain = six.improvement.full
     improved = [*gain.categories, gain.objective_total, gain.product_total]
     expected_gain = np.asarray([*six.baseline.full.categories, six.baseline.full.objective_total, six.baseline.full.product_total]) - np.asarray([*six.endpoint.full.categories, six.endpoint.full.objective_total, six.endpoint.full.product_total])
     improvement = np.asarray(improved).tobytes() == expected_gain.tobytes()
-    bounds = [_within_bound(c, six.endpoint, ranking, low),
-              _within_bound(c, six.baseline, *_ranked(_formal(scheme, originals, np.empty(0), baseline, base.settings)))]
+    bounds = [_within_bound(c, six.endpoint, ranking),
+              _within_bound(c, six.baseline, _ranked(_formal(scheme, originals, np.empty(0), baseline, base.settings)))]
     kinds = sorted({type(material).__name__ for material in design_materials(originals)})
     return {'jax_bitwise': actual, 'numpy_bitwise': numpy_equal, 'improvement_bitwise': improvement,
             'within_registered_sum_bound': bounds, 'measured_kept': MeasuredImpedance.__name__ in kinds,

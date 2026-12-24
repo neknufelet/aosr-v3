@@ -41,15 +41,13 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants, reduced_pressures, wall_impedances_from_templates
-from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays, GradientObjectiveConstants, gradient_objective_from_pressures
-from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, constant_absorption_mask, six_category_costs, _six_category_costs
+from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, constant_absorption_mask, six_category_costs
 
 
 class SixCategoryChainAux(NamedTuple):
-    """六類代價與旗標、兩個總分，以及舊低頻的 screening／proxy／objective_total（篩選／代理／目標）。"""
+    """六類代價與旗標（低頻三軸在裡面）與總分；兩個總分名字同一個值（#2142 起搜尋目標就是正式那把尺）。"""
 
     categories: SixCategoryArrays
-    low_frequency: GradientObjectiveArrays
     objective_total: jax.Array
     product_total: jax.Array
 
@@ -302,8 +300,8 @@ def design_scattering(designs: Sequence[SurfaceDesign], c: SixCategoryConstants,
     return c._replace(scattering_by_patch=patched)
 
 
-def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objective: GradientObjectiveConstants,
-                  c: SixCategoryConstants, frequencies: Sequence[float] | NDArray[np.float64]) -> None:
+def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], c: SixCategoryConstants,
+                  frequencies: Sequence[float] | NDArray[np.float64]) -> None:
     ids = tuple(d.surface_id for d in designs)
     require_matching_sources(model, c.source_ids)
     require_matching_patches(model, ids)
@@ -311,8 +309,6 @@ def _check_inputs(model: ReducedModel, designs: tuple[SurfaceDesign, ...], objec
         raise ValueError('六類常數與設計的有序面片清單不同')
     designs_mount(designs)
     require_matching_frequencies(model, frequencies, c.fem_frequencies_hz)
-    if any(not np.array_equal(a, b) for a, b in zip(objective, c.objective(), strict=True)):
-        raise ValueError('低頻目標常數必須等於六類常數的搜尋低頻定義')
     if c.direct_distances_m.shape != (len(model.source_names), len(model.receiver_names)):
         raise ValueError('六類常數的聲源／座位數與替身不同')
 
@@ -339,8 +335,7 @@ def _reduced_for(model: ReducedModel, designs: tuple[SurfaceDesign, ...], groups
 
 
 def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceDesign],
-                                 objective_constants: GradientObjectiveConstants, six_category_constants: SixCategoryConstants,
-                                 *, air: PhysicsConstants, ranges: PorousModelRanges,
+                                 six_category_constants: SixCategoryConstants, *, air: PhysicsConstants, ranges: PorousModelRanges,
                                  frequencies: Sequence[float] | NDArray[np.float64], frequency_batch: int | None = None,
                                  single_precision: bool = False,
                                  device_constants: ReducedConstants | MergedDeviceConstants | None = None,
@@ -359,16 +354,14 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     單精度的保留 Assembly 連 FEM 列也實跑 float32 TMM；舊鏈則把雙精度預算 FEM 列降型。
     這讓四路材料計算都守單精度界線，包含保留構造；J 的單雙精度差由開跑閘門守，各類差另記錄。
     貼牆背後是實測表、或保留 MountedOnWall(wall=實測表) 照收，走 construction_diff 的 JAX 內插。
-    舊低頻直接呼叫原評分入口，aux.low_frequency 保留篩選、代理與目標原值。
+    低頻那一類是三項低頻尺（#2142），在六類組裝裡算；aux.categories.low_frequency_axes 是它的三軸。
     single_precision=True 時 θ／四路材料阻抗／替身聲壓單精度；五個數值輸入升 complex128 才進六類。
-    低頻分項也先升 complex128，沿用舊單精度包裝的評分界線；帳本恆等式仍用雙精度守。
+    低頻那一類在六類裡，同樣先升 complex128；帳本恆等式用雙精度守。
     device_constants／score_arrays 讓所有候選共用裝置常數；六類評分常數不降精度。
     scattering_by_wall 傳場景原有的牆面散射；新材料沒帶散射就退回它，牆也沒填才用產品預設。
     corner_walls（#2026 第二棒）是斜牆分區那幾角對到的側牆（:func:`~aosr.gradient.boundary.scheme_corner_walls`），
     斜牆分區沒帶散射時照側牆的整面值；有斜牆分區換材料卻沒給就停（:func:`scattering_wall`）。
     inherited_corners（#2026 第二棒 R1）是方案裡沒自帶散射的斜牆分區：側牆換了材料，它們跟著換（:func:`design_scattering`）。
-    aux 的舊低頻小向量常數仍沿用原閉包，保留既有常量折疊的運算順序以守逐位控制；
-    單精度六類低頻格與 J 共用這份低頻目標，不再建立另一份低頻目標圖。
     六類評分的大幾何、路徑、平滑矩陣與各浮點向量則由包裝明確動態傳入。
     未包裝的 float32 θ 仍沿用原本精度跟輸入走的純函式介面。
     patch_groups（#2024，:mod:`~aosr.gradient.patch_merge`）給了時，替身求解只交每組代表片的阻抗，裝置常數是合併後那一份：
@@ -378,7 +371,7 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
     if not single_precision and (device_constants is not None or score_arrays is not None):
         raise ValueError('裝置常數只供六類單精度包裝使用')
     frozen_designs = tuple(designs)
-    _check_inputs(model, frozen_designs, objective_constants, six_category_constants, frequencies)
+    _check_inputs(model, frozen_designs, six_category_constants, frequencies)
     validate_score_angles(six_category_constants)
     c = design_scattering(frozen_designs, six_category_constants, scattering_by_wall=scattering_by_wall,
                           corner_walls=corner_walls, inherited_corners=inherited_corners)
@@ -401,14 +394,8 @@ def six_category_chain_objective(model: ReducedModel, designs: Sequence[SurfaceD
         dtype = jnp.complex128 if single_precision else jnp.result_type(values.dtype, jnp.complex64)
         z_fem, z_normal, z_early, z_paris, p = (jnp.asarray(x, dtype=dtype)
             for x in (fem, normal, early, paris, jnp.transpose(pressures, (1, 2, 0))))
-        if single_precision:
-            low = gradient_objective_from_pressures(objective_constants, pressures.astype(jnp.complex128))
-            categories = _six_category_costs(scoring, z_fem, z_normal, z_early, z_paris, p, jnp.asarray(flags),
-                                             low_frequency=lambda _: low.objective_total)
-        else:
-            categories = six_category_costs(scoring, z_fem, z_normal, z_early, z_paris, p, jnp.asarray(flags))
-            low = gradient_objective_from_pressures(objective_constants, pressures)
-        aux = SixCategoryChainAux(categories, low, categories.objective_total, categories.product_total)
+        categories = six_category_costs(scoring, z_fem, z_normal, z_early, z_paris, p, jnp.asarray(flags))
+        aux = SixCategoryChainAux(categories, categories.objective_total, categories.product_total)
         return aux.objective_total, aux
 
     return SixCategorySinglePrecisionObjective(objective, constants, c, device_constants=device,

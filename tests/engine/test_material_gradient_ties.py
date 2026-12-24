@@ -56,15 +56,16 @@ TIES: Ties = probe.TIES
 CELLS = ((0, 4), (1, 5))
 GAP50 = probe.GAP50
 # 不給綁定表那一場（零目標、假時鐘）四個檔與資料夾名。資料夾名與 project.json 是在主線 7d73a450 用同一支探針量的；
-# 兩本帳與 result.json 重錄過：零目標走不動，八段重調各拿掉三步假步（#995）；每一列、每個候選多記超線旗標，這一場全是
-# 「沒超線」（#1795）。改前那三個摘要與「差別只有這兩件」的證明在
-# test_material_gradient_ties_guards 的 OLD_PLAIN_DIGESTS 那一題。零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
+# 兩本帳與 result.json 重錄過，原因有三：零目標走不動，八段重調各拿掉三步假步（#995）；每一列、每個候選多記超線旗標，這一場全是
+# 「沒超線」（#1795）；換低頻分數（#2142）只換版本號、分數常數與低頻三格的欄名、連帶的檔案摘要，另有換樣板帳本幾格由 0.0 變 -0.0。
+# #995、#1795 之前那三個摘要與「差別只有這兩件」的證明在 test_material_gradient_ties_guards 的 OLD_PLAIN_DIGESTS 那一題。
+# 零目標的每一格都是精確的浮點數，不含求解，位元組跟處理器無關。
 MAIN_PLAIN_ID = "2cd514b43a544bba9f235517b56485a2"
 MAIN_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
-    "ledger.jsonl": "f0fd99f21a46c0cb82af89baaa7adce647f25b687855a380c7a1889dd8aa8050",
-    "templates.jsonl": "8a3a4ef98210ec7e07153fbffe60d8f973ce277446d456d8575e78dc76b2c6ff",
-    "result.json": "0e9088c74dbd9d1129e357cb5e099ded597973a0c84602f97f8567f0cc2e1e41"}
+    "ledger.jsonl": "ef75fd64093992aa0c26147a2945586a40b9a9cd3f96207e83648db808f07299",
+    "templates.jsonl": "f64bf12e97accd59613a68207aa0194fef6d0b3a2de35abcad6e3a56f6ca902c",
+    "result.json": "8fede4bcb6fad08d3c74aaf5c199b292a6bfca75410424883b47e47f923537a4"}
 
 
 # ---- 共用小工具 ----

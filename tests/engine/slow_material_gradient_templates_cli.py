@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import time
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +25,7 @@ from aosr.gradient import endpoint
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
+from aosr.gradient.endpoint_run import ENDPOINT_VERSION, read_endpoint
 from aosr.gradient.report import (
     ENDPOINT_HEADING, NOT_RETUNABLE, QUICK_ONLY, RETUNED, STALE_ENDPOINT_LINE, TEMPLATE_HEADING,
 )
@@ -32,12 +35,15 @@ from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import ENDPOINT_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient_cli import (
-    Record, _command, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
+    Record, _command, _env, _json, _kept_materials, _run, _schemes, _settings_text, _sha256, _start_args,
 )
 from tests.engine.test_material_gradient_endpoint_cli import _surrogate
 
 # 縮小步數（一輪完整的小搜尋），換樣板段照正式設定開、只把輪數上限調成 1 輪（考卷要快）。
 TEMPLATE_STEPS = {"descent.max_steps": 1, "retune.steps": 1, "templates.max_rounds": 1, "candidates.max_rounds": 1, "candidates.max_per_round": 1, "templates.max_per_round": 1}
+# 正式低頻分數下（#2142）會真的換過一次的那一場：x0 那面牆從 24K 起跑、只准換 48K，其餘五面維持不貼。逐面逐家族掃過起點，
+# 兩邊各自重調之後 24K 是 8.08、48K 是 4.90，改善遠大於門檻；整間不貼起跑時加哪一面都變差，不會換。
+SWAP_WALL, SWAP_FROM, SWAP_TO = "x0", "glass_wool_24k", "glass_wool_48k"
 # 庚三之前的 result.json（v2）有、v3 改名或新加的欄。
 V3_ONLY = ("round_stop_reason", "template_rounds", "template_evaluations", "template_ledger_sha256")
 
@@ -50,6 +56,8 @@ def _inputs(directory: Path) -> None:
     text = _settings_text(TEMPLATE_STEPS)
     preamble, first, *_ = text.split("\n[[family]]")
     (directory / "settings.toml").write_text(preamble + "\n[[family]]" + first, encoding="utf-8")
+    second = next(part for part in text.split("\n[[family]]") if f'id = "{SWAP_FROM}"' in part)
+    (directory / "settings-swap.toml").write_text(preamble + "\n[[family]]" + first + "\n[[family]]" + second, encoding="utf-8")
     settings = load_material_gradient_settings(directory / "settings.toml")
     assert (settings.descent.max_steps, settings.retune.steps, settings.templates.max_rounds) == (1, 1, 1)
 
@@ -58,8 +66,8 @@ def v2_result(v3: Record) -> Record:
     """考卷自己把結果檔換回庚三之前的 v2 形狀：版本字串、停止原因是庚二的、沒有換樣板那幾欄，
     也沒有壬一加的舊合分與大峰代理。"""
     document = {key: value for key, value in v3.items() if key not in (*V3_ONLY, "screening_total")}
-    document["components"] = {key: value for key, value in cast(Record, v3["components"]).items()
-                              if key != "big_peak_proxy_db"}
+    axes = list(cast(Record, v3["components"]).values())  # 數字借前兩格，只換形狀
+    document["components"] = {"own_line_ripple_rms_db": axes[0], "seat_robustness_rms_db": axes[1]}
     document["format_version"] = "aosr.material_gradient_result.v2"
     document["stop_reason"] = v3["round_stop_reason"]
     return document
@@ -75,6 +83,20 @@ def _old_shape(directory: Path, folder: Path) -> Record:
     report = _run(directory, _command("report", "--folder", str(copy)))
     return {"folder": str(copy), "v2": v2, "report_before": report,
             "resume": _run(directory, _command("resume", str(copy)))}
+
+
+def _swapped(directory: Path) -> Record:
+    """這一版的低頻分數下，從 x0 那面牆 24K 起跑、換成 48K 的那一場：開跑、報告、終點都在它自己的資料夾，不換成舊尺副本。"""
+    walls = [wall.wall_name() for wall in Wall.all()]
+    start = load_material_gradient_settings(directory / "settings-swap.toml").family_by_id(SWAP_FROM).template_preset
+    allowed = [item for wall in walls for item in ("--allowed", f"{wall}={SWAP_FROM},{SWAP_TO}" if wall == SWAP_WALL else f"{wall}=none")]
+    root = directory / "swap-root"
+    found: Record = {"start": _run(directory, [*_start_args(
+        directory, root, presets=",".join(start if wall == SWAP_WALL else "none" for wall in walls), settings="settings-swap.toml"), *allowed])}
+    assert cast(Record, found["start"])["code"] == 0, found["start"]
+    (folder,) = (path for path in root.iterdir() if not path.name.startswith("."))
+    return {**found, "folder": str(folder), "endpoint": _run(directory, _command("endpoint", str(folder))),
+            "report": _run(directory, _command("report", "--folder", str(folder)))}
 
 
 def _flipped(directory: Path, folder: Path) -> Record:
@@ -106,6 +128,7 @@ def _compute(directory: Path, request: pytest.FixtureRequest) -> str:
     output["endpoint"] = _run(directory, _command("endpoint", str(old_folder)))
     output["report_after"] = _run(directory, _command("report", "--folder", str(old_folder)))
     output["flipped"] = _flipped(directory, old_folder)
+    output["swapped"] = _swapped(directory)
     text = json.dumps(output, ensure_ascii=False)
     (directory / "fixture.json").write_text(text, encoding="utf-8")
     return text
@@ -179,7 +202,9 @@ def test_start_closes_template_segment_and_result_v4_matches_ledgers(runs: tuple
     assert result["ledger_sha256"] == _sha256(folder / "ledger.jsonl")
     assert (status["state"], status["template_evaluations"], status["template_rounds_done"]) == (
         "finished", last.decision.total_evaluations, result["template_rounds"])
-    assert _accepted(rows), "小房間這一份設定要至少換過一面，下面終點那一題才有意義"
+    # 正式低頻分數下（#2142）這間小房加哪一面都變差，不換是對的；終點那幾題跑的是舊尺副本，那本帳要至少換過一面才有意義。
+    assert _accepted(templates.read_template_ledger(
+        Path(str(runs[1]["endpoint_folder"])) / "templates.jsonl", legacy=True)[1]), "終點那一份要至少換過一面，下面終點那一題才有意義"
 
 
 def test_v2_result_is_rejected_naming_the_version(runs: tuple[Path, Record]) -> None:
@@ -206,19 +231,52 @@ def test_resume_of_pre_template_folder_opens_segment_and_overwrites_v2(runs: tup
     assert rewritten["template_ledger_sha256"] == _sha256(copy / "templates.jsonl")
 
 
+# ---- 跑的途中看得到進度（#2137） ----
+
+def test_progress_file_moves_while_the_real_command_runs(request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    """抓帳本整段算完才寫、這中間看不出有沒有在算：真的命令列跑一次，邊跑邊讀進度檔。往下走那一段寫進帳本之前至少看到兩個
+    不同的次數，換材料種類那一輪寫進帳本之前也是；次數一路往上、上一次算完的時間不倒退；跑完不留進度檔。"""
+    _surrogate(tmp_path, request)
+    _inputs(tmp_path)
+    settings = tmp_path / "settings.toml"
+    text = settings.read_text(encoding="utf-8")
+    assert text.count("max_steps = 1\n") == 1
+    settings.write_text(text.replace("max_steps = 1\n", "max_steps = 8\n"), encoding="utf-8")
+    root = tmp_path / "root"
+    seen: list[Record] = []
+    with (tmp_path / "log").open("wb") as log, subprocess.Popen(
+            _start_args(tmp_path, root, presets=",".join(("glass_wool_48k_50mm",) * len(Wall.all()))), cwd=tmp_path,
+            env=_env(tmp_path), stdout=log, stderr=log) as process:
+        while process.poll() is None:
+            for path in root.rglob("search-progress.json"):
+                try:
+                    progress = cast(Record, json.loads(path.read_text(encoding="utf-8")))
+                    books = [path.with_name(name) for name in ("ledger.jsonl", "templates.jsonl")]
+                    rows = [len(book.read_bytes().splitlines()) if book.exists() else 0 for book in books]
+                except (OSError, ValueError):
+                    continue  # 這一刻剛好在換檔或收尾
+                if not seen or seen[-1]["progress"] != progress:
+                    seen.append({"progress": progress, "rows": rows})
+            time.sleep(0.01)
+    assert process.returncode == 0, (tmp_path / "log").read_text(encoding="utf-8")[-3000:]
+    for phase, book in (("descent", 0), ("templates", 1)):
+        found = [cast(Record, item["progress"]) for item in seen
+                 if cast(Record, item["progress"])["phase"] == phase and cast(list[int], item["rows"])[book] <= 1]
+        counts = [cast(int, item["evaluations"]) for item in found]
+        assert len(set(counts)) >= 3 and counts == sorted(counts), (phase, counts)
+        times = [str(item["last_finished_at"]) for item in found if item["last_finished_at"]]
+        assert times == sorted(times) and len(times) >= 2, (phase, times)
+    assert not list(root.glob("*/*search-progress*"))
+
+
 # ---- endpoint 用最後配置 ----
 
-def test_endpoint_exports_final_configuration(runs: tuple[Path, Record]) -> None:
-    """抓終點仍用 project.presets：換過的那一面在 scheme-endpoint.json 是新家族的構造（材料摘要等於結果檔記的、而且
-    不等於原 preset 那一份），不貼的面是方案原本那面的固定阻抗；endpoint.json 綁了換樣板帳本摘要。"""
-    case = _section(runs, "endpoint")
-    assert case["code"] == 0, case["stderr"]
-    folder = Path(str(runs[1]["endpoint_folder"]))
-    record = _json(folder / "endpoint.json")
-    result = _json(folder / "result.json")
+def _exported_changes(runs: tuple[Path, Record], folder: Path, settings_name: str) -> dict[str, str | None]:
+    """終點檔綁了換樣板帳本摘要；匯出方案每一面都是結果檔記的那一種（材料摘要相等）。回跟起跑不同的那幾面與它們的新樣板。"""
+    record, result = _json(folder / "endpoint.json"), _json(folder / "result.json")
     assert record["result_template_ledger_sha256"] == result["template_ledger_sha256"] == _sha256(
         folder / "templates.jsonl")
-    project, settings = run.read_project(folder), load_material_gradient_settings(runs[0] / "settings.toml")
+    project, settings = run.read_project(folder), load_material_gradient_settings(runs[0] / settings_name)
     exported = load_scheme(folder / str(record["exported_scheme"]))
     zones = exported.scene.surface_zones_by_wall
     assert zones is not None
@@ -228,19 +286,54 @@ def test_endpoint_exports_final_configuration(runs: tuple[Path, Record]) -> None
                                 settings, {wall: kept[wall.wall_name()] for wall in Wall.all()})
     theta = np.asarray([float.fromhex(value) for value in cast(list[str], result["theta_hex"])])
     materials = endpoint.materials_from_surfaces(designs, theta, settings)
-    changed = 0
+    changed: dict[str, str | None] = {}
     for wall, spec, original in zip(Wall.all(), specs, project.presets, strict=True):
         name = wall.wall_name()
         digest = endpoint.material_digest(zones[name][0].material)
-        wanted = kept[name] if spec["preset_id"] is None else materials[wall]
+        preset = cast(str | None, spec["preset_id"])
+        wanted = kept[name] if preset is None else materials[wall]
         assert wanted is not None and digest == endpoint.material_digest(wanted), name
-        if spec["preset_id"] is None:
+        if preset is None:
             assert isinstance(wanted, ConstantImpedance), name
-        if spec["preset_id"] != original:
-            changed += 1
-            family = settings.family_of(str(spec["preset_id"])) if spec["preset_id"] is not None else None
-            assert spec["preset_id"] is None or (family is not None and spec["preset_id"] == family.template_preset)
-    assert changed >= 1
+        if preset != original:
+            changed[name] = preset
+            family = settings.family_of(preset) if preset is not None else None
+            assert preset is None or (family is not None and preset == family.template_preset)
+    return changed
+
+
+def test_endpoint_exports_final_configuration(runs: tuple[Path, Record]) -> None:
+    """舊檔相容：抓終點仍用 project.presets——換過的那一面在 scheme-endpoint.json 是新家族的構造（材料摘要等於結果檔記的、而且
+    不等於原 preset 那一份），不貼的面是方案原本那面的固定阻抗；endpoint.json 綁了換樣板帳本摘要。"""
+    case = _section(runs, "endpoint")
+    assert case["code"] == 0, case["stderr"]
+    assert _exported_changes(runs, Path(str(runs[1]["endpoint_folder"])), "settings.toml")
+
+
+def test_swap_accepted_under_the_formal_low_frequency_score_reaches_the_export(runs: tuple[Path, Record]) -> None:
+    """#2142 審查：這一版的帳本裡真的接受過一次換樣板，改善照重調後的值算、過門檻；最終配置、終點檔與匯出方案都是換過的那一種，
+    不是只靠舊尺副本考到。"""
+    case = _section(runs, "swapped")
+    folder = Path(str(case["folder"]))
+    assert cast(Record, case["endpoint"])["code"] == 0, case["endpoint"]
+    header, rows = templates.read_template_ledger(folder / "templates.jsonl")
+    assert header.ledger_version == templates.TEMPLATE_LEDGER_VERSION
+    assert _accepted(rows) == [f"{SWAP_WALL}->{SWAP_TO}"]
+    (outcome,) = (item for row in rows if row.decision is not None for item in row.decision.outcomes)
+    decision = next(row.decision for row in rows if row.decision is not None)
+    assert outcome.value is not None and decision.baseline_value is not None and outcome.improvement is not None
+    assert outcome.improvement == decision.baseline_value - outcome.value > decision.threshold
+    settings = load_material_gradient_settings(runs[0] / "settings-swap.toml")
+    wanted = settings.family_by_id(SWAP_TO).template_preset
+    result = _json(folder / "result.json")
+    assert (result["format_version"], result["value"]) == (run.RESULT_VERSION, rows[-1].value)
+    assert {str(item["surface_id"]): item["preset_id"] for item in cast(list[Record], result["surfaces"])} == {
+        wall.wall_name(): wanted if wall.wall_name() == SWAP_WALL else None for wall in Wall.all()}
+    record = read_endpoint(folder)
+    assert record.format_version == ENDPOINT_VERSION and record.six_category is not None and record.six_category.same_ruler()
+    assert _exported_changes(runs, folder, "settings-swap.toml") == {SWAP_WALL: wanted}
+    report = _lines(cast(Record, case["report"]))
+    assert STALE_ENDPOINT_LINE not in report and any(f"接受 {SWAP_WALL}->{SWAP_TO}" in line for line in report)
 
 
 # ---- 報告 ----

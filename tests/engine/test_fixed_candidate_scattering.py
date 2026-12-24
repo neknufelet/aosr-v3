@@ -118,10 +118,10 @@ def test_endpoint_scores_use_the_same_scattering_as_the_exported_scheme(measured
     assert np.all(np.abs(jax_side - numpy_side) <= tolerance), (form, jax_side - numpy_side, tolerance)
     bound = float(np.dot(np.asarray(record['weights']), tolerance))
     assert abs(cast(float, record['endpoint_product']) - cast(float, record['endpoint_numpy_product'])) <= bound
-    # 報告印的差：低頻兩邊的尺不同，記空值；總差只算其餘五類，容差也只有那五類的份。
-    differences = cast(list[float | None], record['endpoint_differences'])
-    assert differences[-1] is None and None not in differences[:-1]
-    assert abs(cast(float, record['endpoint_difference'])) <= float(np.dot(np.asarray(record['weights'])[:-1], tolerance[:-1]))
+    # 報告印的差：#2142 起兩邊同一把低頻尺，六類與總分都真的相減，照同一組登記的尺。
+    differences = np.asarray(record['endpoint_differences'], dtype=float)
+    assert np.all(np.isfinite(differences) & (np.abs(differences) <= tolerance)), (form, differences, tolerance)
+    assert abs(cast(float, record['endpoint_difference'])) <= bound
 
 
 @pytest.mark.parametrize('form', ('value', 'bands'))

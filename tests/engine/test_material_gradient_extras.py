@@ -379,20 +379,20 @@ def test_five_variable_slotted_family_writes_and_reads_template_ledger(tmp_path:
     names = search.design_names(designs)
     assert len(names) == 5
     theta = np.asarray([0.05, 0.05, 0.012, 0.005, 0.03], dtype=np.float64)
-    components = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
-    score = tr.QuickScore("floor", "slot_wool", surfaces, names, theta, 2.0, 0.5, components, 0.1)
+    components = expand_components(2.0, 2.0, (2.0, 1.0, 0.25))
+    score = tr.QuickScore("floor", "slot_wool", surfaces, names, theta, 2.0, 2.0, components, 0.1)
     qrow = tl.quick_row(0, 0, score)
     assert qrow.variable_names == names and qrow.swapped_retunable is True
     start_surfaces = (("floor", None), *surfaces[1:])
     header = synthetic_header(settings, start_surfaces, kept_walls([20000.0] * 6))
-    origin = tl.TemplateStart(start_surfaces, (), 4.0, 1.0, expand_components(4.0, 1.0, (4.0, 2.0, 0.5)))
+    origin = tl.TemplateStart(start_surfaces, (), 4.0, 4.0, expand_components(4.0, 4.0, (4.0, 2.0, 0.5)))
     baseline = search.DescentResult(
         np.asarray([], dtype=np.float64),
-        (search.DescentStep(0, (), 4.0, 1.0, origin.components, 0.0, 0.0, 0.05),),
+        (search.DescentStep(0, (), 4.0, 4.0, origin.components, 0.0, 0.0, 0.05),),
         search.STOP_STEP, 0.0, 1)
     cand = search.DescentResult(
         theta,
-        (search.DescentStep(0, tuple(float(v) for v in theta), 2.0, 0.5, components, 0.0, 0.0, 0.05),),
+        (search.DescentStep(0, tuple(float(v) for v in theta), 2.0, 2.0, components, 0.0, 0.0, 0.05),),
         search.STOP_STEP, 0.0, 1)
     path = tmp_path / "templates.jsonl"
     tl.create_template_ledger(path, header)

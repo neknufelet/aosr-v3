@@ -13,8 +13,8 @@
 
 跟長方體那一路的差別（照實寫進能力表那一列）：
 
-- 鏡像法每條路徑用垂直入射阻抗 ``Z(f,0°)`` 乘入射角餘弦（局部反應）；長方體那一路的構造是按入射角取 ``Z(f,θ)``。
-  固定阻抗兩路一樣。鏡面留存跟長方體一樣用房間合成散射（``retention="room"``）。
+- 鏡像法的牆面反射跟長方體同一條規矩（#2077）：構造每一次反彈照自己的入射角取 ``Z(f,θ)``，固定阻抗與實測表的
+  表內值不隨角度變。差別只在入射角從房間殼的路徑表來。鏡面留存跟長方體一樣用房間合成散射（``retention="room"``）。
 - 晚期分格照房間殼那一支的格邊長，不是長方體那一路的每面 n×n。
 - 家具與天雲（第四刀 b）：跟長方體那一路同一套（:mod:`aosr.physics.plan_furniture`）——牆面路徑照頻率扣掉家具擋的、家具一次反射加在
   已乘散射的反射和上、整件吸音量用同一個 ε 進晚期一族（分母用平面算的各圖層面積），不進有限元素。
@@ -69,6 +69,7 @@ from aosr.physics.report_plan import (
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.room_preparation import PlanSolved, RoomPreparation, checked_solved, furniture_records, room_key
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_geometric_lane import (
     ReflectedHook, ShellAcoustics, ShellLaneTables, shell_lane_tables, solve_shell_early_lane, solve_shell_geometric_lane,
 )
@@ -154,6 +155,7 @@ class _Room:
     decay: report._ReportLateDecay
     impedance_fine: dict[str, float | tuple[complex, ...]]
     impedance_dense: dict[str, float | tuple[complex, ...]]
+    bounces: BounceSurfaces
     construction_notes: dict[str, tuple[ConstructionNote, ...]]
     furniture_rows: FurnitureRows | None
 
@@ -350,8 +352,9 @@ def _solve_room(case: PlanRoomCase) -> PlanSolved:
 def _assembled_room(case: PlanRoomCase, solved: PlanSolved) -> _Room:
     """求解結果補上便宜的那幾格（面、頻率軸、交接權重）；這個行程自己求的與拿現成的都走這裡。"""
     fem_frequencies, report_frequencies = low_frequency_axis_frequencies(case.low_frequency_axis)
+    layer_materials = case.layer_materials()
     return _Room(
-        room=case.room, faces=plan_faces(case.room), late_geometry=solved.late_geometry, layer_materials=case.layer_materials(),
+        room=case.room, faces=plan_faces(case.room), late_geometry=solved.late_geometry, layer_materials=layer_materials,
         fem_wall_impedances=solved.fem_wall_impedances, fem_corner_impedances=solved.fem_corner_impedances,
         sound_speed_m_s=case.sound_speed_m_s, rho_c_pa_s_per_m=case.density_kg_m3 * case.sound_speed_m_s,
         reflection_order_k=case.reflection_order_k, low_frequency_axis=case.low_frequency_axis,
@@ -361,6 +364,8 @@ def _assembled_room(case: PlanRoomCase, solved: PlanSolved) -> _Room:
         dense_weights=crossover_weights(GEOMETRIC_BAND_FREQUENCIES_HZ, solved.f_s_hz),
         late_result=solved.late_result, decay=solved.decay,
         impedance_fine=solved.impedance_fine, impedance_dense=solved.impedance_dense,
+        bounces=layer_materials.bounce_surfaces(dict(case.materials), density_kg_m3=case.density_kg_m3,
+                                                sound_speed_m_s=case.sound_speed_m_s),
         construction_notes=solved.construction_notes, furniture_rows=solved.furniture_rows)
 
 
@@ -431,14 +436,14 @@ def _pair_report(shared: _Shared, source: Point, receiver: Point, fem_energy: tu
     geometric = solve_shell_geometric_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=room.report_frequencies_hz, impedance_by_layer=room.impedance_fine,
-        tables=shared.fine_tables, late_result=room.late_result, retention="room",
+        tables=shared.fine_tables, bounces=room.bounces, late_result=room.late_result, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.fine, room.report_frequencies_hz),
         furniture=absolute,
         path_factors=transmission(None if lanes is None else lanes.fine, room.report_frequencies_hz))
     dense_early = solve_shell_early_lane(
         prepared=prepared, source_model=shared.source_model, sound_speed_m_s=room.sound_speed_m_s,
         rho_c_pa_s_per_m=room.rho_c_pa_s_per_m, frequencies_hz=GEOMETRIC_BAND_FREQUENCIES_HZ, impedance_by_layer=room.impedance_dense,
-        tables=shared.dense_tables, retention="room",
+        tables=shared.dense_tables, bounces=room.bounces, retention="room",
         added_reflected=furniture_hook(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ),
         furniture=absolute,
         path_factors=transmission(None if lanes is None else lanes.dense, GEOMETRIC_BAND_FREQUENCIES_HZ))

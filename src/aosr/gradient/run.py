@@ -33,6 +33,8 @@ preset 寫 none 的面是「不貼、保留方案原本的牆」（#561 辛三�
 多雜湊 ``"mount"``（剛背逐位不變）；``project.json`` 記 ``mount``（剛背不寫、缺這一格讀成剛背，舊資料夾照舊接續），
 接續時跟帳本標頭逐格比（標頭也記安裝方式）。``result.json``：剛背照舊寫 v4（逐位等於加這一格之前，v4 就是剛背的
 正式結果，終點照收）；貼在原牆上寫 v5，每面記安裝方式、摘要是貼牆構造的。v3 只准報告讀。
+#2142（Florian 2026-12-24「改成一樣」）：低頻那一類換成跟 02、04 同一把的三項低頻尺，搜尋總分不再混大峰代理；
+目標指紋 v3、帳本 v7、換樣板帳本 v4、結果 v8／v9。舊尺的資料夾照樣讀得回來，但不接續、不補算終點。
 """
 from __future__ import annotations
 
@@ -83,12 +85,12 @@ from aosr.gradient.material_gradient import (
     compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs, estimable,
 )
 from aosr.gradient.material_gradient_ledger import (
-    LEDGER_VERSION, LEGACY_LEDGER_VERSION, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, MaterialGradientRow, append_rows, descent_rows, header_for, read_ledger, snap_row,
+    LEDGER_VERSION, LEGACY_LEDGER_VERSION, OLD_RULER_LEDGER_VERSION, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, MaterialGradientRow, append_rows, descent_rows, header_for, read_ledger, snap_row,
     truncate_rows, trim_partial_tail, write_ledger,
 )
 from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_rounds
 from aosr.gradient.template_ledger import (
-    TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger,
+    TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger,
 )
 from aosr.gradient.template_rounds import TemplateContext
 from aosr.gradient.template_segment import (
@@ -105,6 +107,7 @@ from aosr.gradient.boundary import (
 )
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
+from aosr.gradient.search_progress import enter
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
@@ -114,7 +117,9 @@ from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
     GradientObjectiveConstants, gradient_objective_constants,
 )
-from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings, gradient_objective_settings, legacy_gradient_objective_settings
+from aosr.scoring.gradient_objective_settings import (
+    GradientObjectiveSettings, gradient_objective_settings, legacy_gradient_objective_settings, old_ruler_objective_fingerprint,
+)
 from aosr.scoring.six_category_jax import build_constants
 from aosr.gradient.six_category_chain import six_category_chain_objective
 from aosr.gradient.six_category_gpu import double_precision_score_arrays
@@ -224,7 +229,7 @@ def check_surrogate_matches_scheme(model: ReducedModel, scheme: Scheme, points: 
 
 
 def search_objective_settings(purpose: str) -> GradientObjectiveSettings:
-    """這一次搜尋用途的梯度目標設定（品質登記簿第一階段那一段：兩分項加代理三格）。"""
+    """這一次搜尋用途的梯度目標設定（品質登記簿第一階段那一段：搜尋用的三項低頻尺，加上終點歷史對照用的舊兩分項與代理）。"""
     return gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), purpose)
 
 
@@ -304,6 +309,11 @@ def _check_project_coverage(project: GradientProject, scheme: Scheme, surrogate:
 def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = False,
                  recheck_coverage: bool | Literal["current_objective"] | None = None) -> tuple[Scheme, ReducedModel, MaterialGradientSettings]:
     """核接續與終點輸入；涵蓋重核可指定只核當前目標指紋，省略時沿用舊目標相容模式的預設。搜尋設定指紋先核、換樣板設定指紋後核：前者是後者扣掉換樣板那幾格，先核寬的會把「設定指紋變了」蓋掉（#1922）。"""
+    quality = load_quality_targets(config_path("quality_targets.toml"))
+    # 登記簿沒有這個用途的第一階段那一段，就沒有舊尺可比；讓後面原有的幾道照原順序講話。
+    known = project.purpose in {section.name for section in quality.stage_one_sections}
+    if known and project.objective_settings_fingerprint == old_ruler_objective_fingerprint(quality, project.purpose):
+        raise ValueError(f"{OLD_RULER_RERUN_TEXT}，不接續")  # 早於程式指紋與替身那幾道：那幾句講不出是換了尺
     if not allow_legacy_objective:
         from aosr.gradient.gpu_preflight import require_search_contract
         require_search_contract(project)
@@ -330,12 +340,12 @@ def check_inputs(project: GradientProject, *, allow_legacy_objective: bool = Fal
     if project.template_settings_fingerprint not in (None, settings.full_fingerprint) and not allow_legacy_objective:
         raise ValueError("換樣板設定跟開始時不同，要從頭重跑")
     objective = search_objective_settings(project.purpose)
-    previous = legacy_gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), project.purpose)
+    previous = legacy_gradient_objective_settings(quality, project.purpose)
     matches_legacy = allow_legacy_objective and project.objective_settings_fingerprint == previous.fingerprint
     matches_current = project.objective_settings_fingerprint == objective.fingerprint
     if not matches_current and not matches_legacy:
         recorded = "沒記（加大峰代理之前開始的）" if project.objective_settings_fingerprint is None else "跟現在不同"
-        raise ValueError(f"project.json 的梯度目標設定指紋{recorded}：六類目標換版（梯度目標 v2／帳本 v6），"
+        raise ValueError(f"project.json 的梯度目標設定指紋{recorded}：六類目標換版（梯度目標 v3／帳本 v7），"
                          f"舊資料夾只讀、要重跑；{PROXY_RERUN_TEXT}（或代理三格、第一階段設定改了）；{SCORED_RANGE_RERUN_TEXT}，不接續")
     check_surrogate_matches_scheme(model, scheme, points)
     check_surrogate_axis_covers_scoring(model, scheme, objective.stage_one)
@@ -353,7 +363,7 @@ def project_wall_materials(project: GradientProject, scheme: Scheme) -> dict[Bou
 
 def search_objective_constants(project: GradientProject, scheme: Scheme,
                                model: ReducedModel) -> GradientObjectiveConstants:
-    """這一次搜尋的目標常數：替身的頻率軸、``project.purpose`` 的梯度目標設定、方案座位組、替身的喇叭數。"""
+    """舊低頻目標的常數（終點的歷史低頻對照與舊低頻帳本標頭用；搜尋目標不讀）：替身的頻率軸、``project.purpose`` 的梯度目標設定、方案座位組、替身的喇叭數。"""
     return gradient_objective_constants(np.asarray(model.frequencies_hz), search_objective_settings(project.purpose),
                                         scheme.receiver_set, len(model.source_names), frequency_axis=scheme.scene.low_frequency_axis)
 
@@ -366,7 +376,6 @@ def load_problem(project: GradientProject) -> GradientProblem:
     對任何六面設計重建 ``six_category_chain_objective``（起點配置直接交回這一份目標，不重編譯）。
     """
     scheme, model, settings = check_inputs(project)
-    constants = search_objective_constants(project, scheme, model)
     channels = {channel.speaker_id: channel for channel in scheme.channel_group.channels}
     # 替身聲壓的第一軸照 model.source_names；幾何與評分必須同序，不能只核對喇叭數。
     group = scheme.channel_group.model_copy(update={"channels": tuple(channels[name] for name in model.source_names)})
@@ -398,7 +407,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
         device_constants = single_precision_constants(reduced_constants(model)) if groups is None else merged_device_constants(model, groups)
     score_arrays = double_precision_score_arrays(six) if single else None
     corners = scheme_corner_scattering(scheme)
-    objective = six_category_chain_objective(model, designs, constants, six, air=air, ranges=ranges,
+    objective = six_category_chain_objective(model, designs, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
         device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
         patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
@@ -406,7 +415,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
     def objective_for(candidate: tuple[SurfaceDesign, ...]) -> ChainObjective:
         if candidate == designs:
             return objective
-        return six_category_chain_objective(model, candidate, constants, six, air=air, ranges=ranges,
+        return six_category_chain_objective(model, candidate, six, air=air, ranges=ranges,
             frequencies=model.frequencies_hz, frequency_batch=batch, single_precision=single,
             device_constants=device_constants, score_arrays=score_arrays, scattering_by_wall=scheme.scene.scattering_by_wall,
             patch_groups=groups, corner_walls=corners.walls, inherited_corners=corners.inherited)
@@ -465,11 +474,13 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
     """連續下降、取規格、重調三段，各自整段算完才寫成一批；回重調完的可行 θ（逐位等於帳本前段最後一列）。
     起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
     designs, settings, objective, header = problem.designs, problem.settings, problem.objective, problem.header
+    enter(should_stop, "descent")
     descent = projected_descent(objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs), settings.descent,
                                 limits=depth_limits(designs), should_stop=should_stop, tied_cells=tied_cells(designs, header.ties))
     if not descent.steps:
         raise Unestimable(descent.stop_reason)
     append_rows(path, header, descent_rows(descent, "descent", 0))
+    enter(should_stop, "retune")
     snapped = snap_to_specs(descent.theta, designs, header.ties)
     check_stop(should_stop)
     clock = time.perf_counter()
@@ -585,6 +596,7 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
                {wall.wall_name(): material_digest(whole_kept[wall]) for wall in Wall.all()})
     return TemplateHeader(
         ledger_version=(TEMPLATE_LEDGER_VERSION if header.ledger_version == LEDGER_VERSION else
+                        OLD_RULER_TEMPLATE_LEDGER_VERSION if header.ledger_version == OLD_RULER_LEDGER_VERSION else
                         LEGACY_TEMPLATE_LEDGER_VERSION if header.ledger_version == LEGACY_LEDGER_VERSION else
                         PRE_PROXY_TEMPLATE_LEDGER_VERSION), input_hash=header.input_hash, mesh_hash=header.mesh_hash,
         physics_identity=header.physics_identity, settings_fingerprint=settings.full_fingerprint, program_fingerprint=header.program_fingerprint,
@@ -671,10 +683,12 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
     """從兩本帳重建整份結果，不寫檔：庚二帳本要收尾（給了 ``expected_header`` 標頭要逐格相等）；換樣板帳本要收尾、
     標頭記的庚二帳本摘要等於現在那本、起點是庚二收尾那一點（給了 ``expected_template_header`` 要逐格相等），
     最後配置與 θ 取它最後一列決定。每面材料摘要從最後配置重建的設計（``endpoint.design_digest``）來，安裝方式照庚二帳本標頭：
-    六類剛背寫 v6、貼在原牆上寫 v7；legacy 唯讀重建仍回 v4／v5。
+    剛背寫 v8、貼在原牆上寫 v9；legacy 唯讀重建仍回 v4／v5（v6／v7 的舊低頻尺不重建，終點不收）。
     寫 ``result.json`` 與終點核結果檔都走這一支（終點拿它跟檔裡那份整個比）。``table`` 同 :func:`final_designs`。"""
     path, templates = folder / LEDGER_FILE, folder / TEMPLATES_FILE
     header, rows = read_ledger(path, expected_header=expected_header, legacy=legacy)
+    if header.ledger_version == OLD_RULER_LEDGER_VERSION:
+        raise ValueError(OLD_RULER_RERUN_TEXT)
     origin = template_start(header, rows)
     last = rows[-1]
     if not templates.exists():
@@ -702,7 +716,7 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
     result_components = (Components(own_line_ripple_rms_db=components[0], seat_robustness_rms_db=components[1],
         big_peak_proxy_db=components[2]) if legacy else Components.model_validate(dict(zip(COMPONENT_NAMES, components, strict=True))))
     return GradientResult(
-        format_version=cast(Literal["aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4", "aosr.material_gradient_result.v3"], version), gradient_id=read_project(folder).gradient_id,
+        format_version=cast(Literal["aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4", "aosr.material_gradient_result.v3"], version), gradient_id=read_project(folder).gradient_id,
         surfaces=surface_specs(closing, closing.theta(),
                                digests={design.surface_id: design_digest(design) for design in designs},
                                mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces, settings=settings),

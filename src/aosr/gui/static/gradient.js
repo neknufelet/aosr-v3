@@ -746,6 +746,10 @@ function paintPage() {
   const refused = viewOf(at)?.state === "surrogate_refused" && viewOf(at).scheme_id === schemeId;
   byId("start-block").hidden = runs || planTrouble || !previewHolds() || !(refused || ["none", "prepare"].includes(seen.where));
   byId("job-block").hidden = !selectedJob;
+  // 沒點進紀錄也看得到算到哪（#2137）；點進那一筆、或兩份並排時，那邊自己有這幾句。
+  const now = !runs && !selectedJob && at && !pairOf(at).length ? viewOf(at)?.search_now?.lines || [] : [];
+  byId("now-block").hidden = !now.length;
+  byId("now-lines").replaceChildren(...now.map((text) => el("p", {text})));
   byId("run-options").hidden = runs;
   drawZones();
   const before = runs ? earlierHere() : Boolean(at);
@@ -1404,22 +1408,27 @@ function progressLines(job, detail) {
   const summary = searchingWords(job);
   const lines = job.start_from ? [`${cardText(cardOf(job))}，${startLine(job.start_from)}`] : [];
   if (summary) lines.push(summary);
-  if (detail && detail.descent_steps === 0 && job.state === "searching") {
-    lines.push(`往下走（上限 ${job.max_steps} 步）：這一段整段算完才一次記帳，正在算；算完會直接跳到實際走了幾步`);
+  const now = job.search_now;  // 這一段現在算到哪（#2137）：每算完一次就更新；舊程式開的那幾次沒有，照舊只看整段算完的
+  if (now) lines.push(...now.lines);
+  if (now && ["prepare", "descent"].includes(now.phase) && !detail?.descent_steps) {
+    lines.push(`第一段最多 ${job.max_steps} 步；走了幾步，這一段算完才知道`);
+  } else if (detail && detail.descent_steps === 0 && job.state === "searching") {
+    lines.push(`第一段（上限 ${job.max_steps} 步）：正在算，整段算完會直接跳到實際走了幾步`);
   } else if (detail && detail.descent_steps !== null && detail.descent_steps !== undefined) {
-    lines.push(`往下走：${detail.descent_steps}／${job.max_steps} 步`);
+    lines.push(`第一段：${detail.descent_steps}／${job.max_steps} 步`);
   } else {
-    lines.push(`往下走步數上限：${job.max_steps} 步（帳本還沒開始寫）`);
+    lines.push(`第一段步數上限：${job.max_steps} 步（帳本還沒開始寫）`);
   }
   const progress = job.progress;
   if (progress) {
-    lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
+    if (now) lines.push(`做完的：調厚度 ${progress.rounds_done} 輪、換材料種類 ${progress.template_rounds_done || 0} 輪`);
+    else lines.push(`候選輪做完 ${progress.rounds_done} 輪、累計求值 ${progress.evaluations} 次` +
       (progress.template_rounds_done ? `；換樣板做完 ${progress.template_rounds_done} 輪、求值 ${progress.template_evaluations} 次` : ""));
     if (lastValue(job) !== null) lines.push(`目前合分（越小越好）：${lastValue(job).toFixed(4)}`);
     else if (job.score && job.score.unreadable) lines.push("分數：讀不到結果");
     if (progress.stop_reason) lines.push(`停止原因：${plainWords(progress.stop_reason)}`);
     if (progress.message && !FAILED_STATES.includes(job.state)) lines.push(`搜尋本體的話：${plainWords(progress.message)}`);
-    lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);
+    if (!now) lines.push(`狀態檔最後更新：${when(progress.updated_at)}`);  // 有上一次算完的時間就看那一句
   }
   if (job.progress_note) lines.push(plainWords(job.progress_note));
   return lines;
@@ -1436,12 +1445,16 @@ function showJobDepths(plan, names) {
   }));
 }
 
-const TRY_SCALE_NOTE = "合分是搜尋自己的尺（越小越好），跟結果頁的總分不是同一把尺。快篩是換上去先算一次的粗篩；" +
+const TRY_RULER_NOTES = {
+  current: "，算法跟結果頁的總分一樣，只是用快速模型估，會差一點",
+  old: "；這一次用的是舊的低頻分數，不能跟總分比",
+};
+const TRY_SCALE_NOTE = "快篩是換上去先算一次的粗篩；" +
   "快篩排前面的幾個再重調空腔，換不換是拿重調後跟這一輪現狀（起點配置重調後）比、要好過改善門檻才換。" +
   "表裡「比現狀」有重調的拿重調後比；沒進重調的只能拿快篩比，標「（快篩）」。";
 function score(value) { return value === null || value === undefined ? "—" : value.toFixed(4); }
 function signed(value) { return `${value >= 0 ? "+" : ""}${value.toFixed(4)}`; }
-function showTemplateTries(rounds, names, namesNote) {
+function showTemplateTries(rounds, names, namesNote, ruler) {
   const box = byId("job-template-tries");
   box.hidden = !rounds.length;
   if (!rounds.length) { box.replaceChildren(); return; }
@@ -1472,7 +1485,7 @@ function showTemplateTries(rounds, names, namesNote) {
       el("table", {}, el("thead", {}, head), body));
   });
   const named = namesNote ? [el("p", {class: "notice names-note", text: namesNote})] : [];
-  box.replaceChildren(el("h3", {text: "換樣板試過什麼"}), ...named, ...lines, el("p", {class: "hint", text: TRY_SCALE_NOTE}),
+  box.replaceChildren(el("h3", {text: "換樣板試過什麼"}), ...named, ...lines, el("p", {class: "hint", text: `合分越小越好${TRY_RULER_NOTES[ruler] || ""}。${TRY_SCALE_NOTE}`}),
     el("details", {}, el("summary", {text: "每一輪全部候選的合分"}), ...tables));
 }
 
@@ -1527,7 +1540,7 @@ function showJob(job, detail, detailError) {
   const adopted = detail ? detail.adopted : null;
   byId("job-endpoint-note").hidden = !job.endpoint;
   byId("job-endpoint-note").textContent = job.endpoint ? plainWords(job.endpoint.baseline_note) : "";
-  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null);
+  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null, detail ? detail.template_ruler : null);
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;
   if (adopted) {
@@ -1551,14 +1564,20 @@ function shownIsSelected(id) {
   return false;
 }
 
-async function sendJob(id, path, waiting, done) {
+async function sendJob(id, path, waiting, done, stopFor = "") {
   if (!id || sendingJob || !shownIsSelected(id)) return;
   sendingJob = id;
   jobFacts.set(id, {...jobFacts.get(id), problem: ""});
   say("job-message", waiting);
   paintFoot();
-  const reply = await api(path, {}, "job-message");
+  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message");
   sendingJob = null;
+  if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
+    say("job-message", "");
+    paintFoot();
+    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for);
+    return;
+  }
   if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
     ++stateEpoch;
     const now = (job) => (job?.job_id === id ? window.finishSteps.refusedWith(job, reply.body) : job);
@@ -1571,6 +1590,7 @@ async function sendJob(id, path, waiting, done) {
     return;
   }
   if (!reply.ok) {
+    if (stopFor && id === selectedJob) await refreshJob();  // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉
     say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
     paintFoot();
@@ -1578,7 +1598,7 @@ async function sendJob(id, path, waiting, done) {
   }
   ++stateEpoch;
   ++busyEpoch;
-  say("job-message", done);
+  say("job-message", typeof done === "function" ? done(reply.body) : done);
   if (id === selectedJob) await refreshJob();
   else jobFacts.delete(id);
   refreshJobs();
@@ -1586,7 +1606,7 @@ async function sendJob(id, path, waiting, done) {
 
 function jobAction(action, id = selectedJob) {
   return sendJob(id, `/api/gradient/jobs/${id}/${action}`, "送出中…",
-    {stop: "已送出停止，算完手上這一次就停。", resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
+    {stop: window.finishSteps.stopSaid, resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
 }
 
 function adopt(id = selectedJob) {

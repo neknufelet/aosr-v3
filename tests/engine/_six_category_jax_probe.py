@@ -13,9 +13,6 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.scoring.gradient_objective_jax import gradient_objective_constants, gradient_objective_from_pressures
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
-from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, six_category_costs, path_table, geometric_early_table
 from aosr.physics.amplitude_jax import bounce_impedances_by_patch
 from aosr.physics.geometric_early_jax import room_scattering
@@ -25,7 +22,6 @@ from tests.engine import _six_category_jax_cases as cases
 from tests.engine.test_material_gradient import DIFFERENCE_STEP
 
 CompiledRunner = Callable[..., SixCategoryArrays]
-DirectRunner = Callable[[jax.Array], jax.Array]
 
 
 def _compiled_runner(c: SixCategoryConstants, *, dynamic_scattering: bool = False) -> CompiledRunner:
@@ -40,8 +36,7 @@ def _measure(
     *,
     compiled_run: CompiledRunner | None = None,
     dynamic_scattering: bool = False,
-    direct_jit_fn: DirectRunner | None = None,
-) -> tuple[dict[str, object], SixCategoryConstants, tuple[jax.Array, ...], CompiledRunner, DirectRunner]:
+) -> tuple[dict[str, object], SixCategoryConstants, tuple[jax.Array, ...], CompiledRunner]:
     scheme = cases.scheme_case(name)
     c = cases.constants(scheme) if constants is None else constants
     inputs = cases.array_inputs(scheme, c)
@@ -66,29 +61,20 @@ def _measure(
         seconds = perf_counter()-start
         single = run(*(x.astype(jnp.complex64) for x in inputs[:5]), inputs[5])
     single.objective_total.block_until_ready()
-    pressure = jnp.transpose(inputs[4], (2, 0, 1))
-    direct_constants = gradient_objective_constants(c.fem_frequencies_hz,
-        gradient_objective_settings(load_quality_targets(cases.TARGETS), scheme.purpose), scheme.receiver_set, 2)
-    direct = gradient_objective_from_pressures(direct_constants, pressure).objective_total
-    direct_runner: DirectRunner = (
-        jax.jit(lambda p: gradient_objective_from_pressures(direct_constants, p).objective_total)
-        if direct_jit_fn is None else direct_jit_fn
-    )
-    direct_jit = direct_runner(pressure)
     record: dict[str, object] = dict(reference=values.tolist(), reference_total=total,
         double=np.asarray(result[:6]).tolist(), compiled=np.asarray(compiled[:6]).tolist(),
         single=np.asarray(single[:6]).tolist(), product_total=float(result.product_total),
         objective_total=float(result.objective_total), flags=np.asarray(result[6:12]).tolist(),
         dtypes=[str(x.dtype) for x in result[:6]], single_dtypes=[str(x.dtype) for x in single[:6]],
-        low_bitwise=np.asarray(result.low_frequency_objective).tobytes()==np.asarray(direct).tobytes(),
-        low_jit_bitwise=np.asarray(compiled.low_frequency_objective).tobytes()==np.asarray(direct_jit).tobytes(),
+        low_formal=cases.numpy_low_frequency(scheme, np.asarray(inputs[4])),
+        low_double=cases.jax_low_frequency(c, inputs[4], result), low_compiled=cases.jax_low_frequency(c, inputs[4], compiled, compiled=True),
         compile_s=seconds, constant_material=np.asarray(inputs[5]).tolist(), reused_constants=constants is not None, reflection_coverage=coverage, weights=c.category_weights.tolist(), fs=float(result.schroeder_frequency_hz),
         reflection_orders=[int(max(c.order[int(c.path_offsets[int(i)]):int(c.path_offsets[int(i)+1])])) for i in c.primary_pair_indices])
-    return record, c, inputs, run, direct_runner
+    return record, c, inputs, run
 
 
 def measure(name: str, constants: SixCategoryConstants | None = None) -> tuple[dict[str, object], SixCategoryConstants, tuple[jax.Array, ...]]:
-    record, c, inputs, _, _ = _measure(name, constants)
+    record, c, inputs, _ = _measure(name, constants)
     return record, c, inputs
 
 
@@ -257,22 +243,21 @@ def main(output: Path) -> None:
     whole_constants: SixCategoryConstants | None = None
     whole_inputs: tuple[jax.Array, ...] | None = None
     whole_run: CompiledRunner | None = None
-    whole_direct_jit: DirectRunner | None = None
     zoned_constants: SixCategoryConstants | None = None
     zoned_inputs: tuple[jax.Array, ...] | None = None
     for name in ('whole', 'zoned', 'furniture', 'default_scattering', 'no_extension', 'changed_wall'):
         if name == 'whole':
-            record, c, inputs, run, direct_runner = _measure(name, dynamic_scattering=True)
-            whole_constants, whole_inputs, whole_run, whole_direct_jit = c, inputs, run, direct_runner
+            record, c, inputs, run = _measure(name, dynamic_scattering=True)
+            whole_constants, whole_inputs, whole_run = c, inputs, run
         elif name == 'zoned':
-            record, c, inputs, _, _ = _measure(name)
+            record, c, inputs, _ = _measure(name)
             zoned_constants, zoned_inputs = c, inputs
         elif name == 'default_scattering':
-            record, c, _, _, _ = _measure(name, compiled_run=whole_run, dynamic_scattering=True, direct_jit_fn=whole_direct_jit)
+            record, c, _, _ = _measure(name, compiled_run=whole_run, dynamic_scattering=True)
         elif name == 'changed_wall':
-            record, c, _, _, _ = _measure(name, whole_constants, compiled_run=whole_run, dynamic_scattering=True, direct_jit_fn=whole_direct_jit)
+            record, c, _, _ = _measure(name, whole_constants, compiled_run=whole_run, dynamic_scattering=True)
         else:
-            record, c, _, _, _ = _measure(name)
+            record, c, _, _ = _measure(name)
         records[name] = record
     scheme = cases.scheme_case('unavailable')
     c = cases.constants(scheme)

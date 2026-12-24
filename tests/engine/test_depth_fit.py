@@ -442,8 +442,7 @@ def test_template_ledger_replays_the_filtered_candidates(tmp_path: Path) -> None
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
         surfaces=start, variable_names=search.design_names(designs), settings_fingerprint=settings.fingerprint,
         objective_fingerprint="a" * 64, kept_digests={}, max_depths=caps,
-        score_constants=ledger.ScoreConstants(component_weights=(1.0, 1.0), worse_references=(1.0, 1.0), proxy_weight=0.25,
-                                               proxy_worse_reference=1.0, proxy_temperature_db=0.25, category_weights=weights()))
+        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights()))
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                      accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
     ledger.write_ledger(tmp_path / run.LEDGER_FILE, header, (ledger.decision_row(

@@ -29,7 +29,7 @@ from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings,
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
-from aosr.gui.gradient_progress import final_score, search_score
+from aosr.gui.gradient_progress import final_score, search_now, search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
 from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
@@ -487,17 +487,19 @@ def _launch_both(jobs: GradientJobs, first: Written, second: Written) -> Gradien
 
 def job_extras(jobs: GradientJobs, job: GradientJob, folder: Path | None, progress: Mapping[str, object] | None,
                state: str, groups: Groups) -> dict[str, object]:
-    """工作檢視多的那幾格（指定了卡的、或跟它同一次的舊紀錄才有）：哪一次、從哪種材料開始、分數、同一次沒開起來的那一份。
+    """工作檢視多的那幾格。還在搜尋的多 ``search_now``：這一段現在算到哪（#2137）。其餘指定了卡的、或跟它同一次的舊紀錄
+    才有：哪一次、從哪種材料開始、分數、同一次沒開起來的那一份。
 
     ``score``：``value`` 是現在給人看的分數，``final`` 是不是結果檔裡的最終分數；兩份都是最終的才比高低。搜尋跑完了、
     結果檔卻讀不到分數的，``value`` 是 None、``unreadable`` 是真，不拿進度裡的分數頂替。"""
+    now = search_now(folder, progress, job.steps[-1].launched_at) if state in ("searching", "stopping") else {}
     if job.start_from is None and job.job_id not in groups.joined:
-        return {}
+        return now
     note = groups.notes.get(job.job_id, job.not_opened)
     written, value = final_score(folder)
     ended = written or state in SEARCHED_STATES
     if not ended and folder is not None:
         value = search_score(folder, progress)
-    return {"group": job.group, "start_from": _old_start(jobs, job) if job.start_from is None else job.start_from,
+    return {**now, "group": job.group, "start_from": _old_start(jobs, job) if job.start_from is None else job.start_from,
             "score": {"value": value, "final": ended and value is not None, "unreadable": ended and value is None},
             **({} if note is None else {"not_opened": note.model_dump(mode="json")})}

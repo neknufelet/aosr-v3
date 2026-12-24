@@ -2,7 +2,8 @@
 
 跟低頻那一支（:mod:`aosr.reporting.room_shell_run`）吃同一份快照（模型檔路徑、每個圖層凍結下來的材料庫材料，
 硬牆是 None），阻抗也用同一支 :func:`~aosr.physics.layer_impedance.normal_impedance` 在高音的頻率軸上算；
-輸出一份 JSON 給網頁畫圖。晚期分格與形狀因子只看房間，算一次；路徑表每支喇叭各算一次。
+垂直入射那一列只給散射權重與晚期吸音用；反射路徑的每一次反彈照自己的入射角從材料求阻抗，跟正式報表同一支
+（#2077，:mod:`aosr.physics.shell_bounce_impedance`）。輸出一份 JSON 給網頁畫圖。晚期分格與形狀因子只看房間，算一次；路徑表每支喇叭各算一次。
 
 - 喇叭當全向聲源（自訂房間還沒有喇叭指向性可選）。
 - 散射係數跟著每個圖層的材料走（材料庫那一筆的 ``scattering``）；材料沒帶、或選硬牆，就用材料預設值。
@@ -41,6 +42,7 @@ from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occlude
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_geometric_lane import ShellAcoustics, scattered_path_pressures, solve_shell_geometric_lane
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table
@@ -89,18 +91,24 @@ def high_frequencies() -> tuple[float, ...]:
     return tuple(f for f in GEOMETRIC_LANE_FREQUENCIES_HZ if f >= FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
 
 
-def _impedances(chosen: Mapping[str, object], layers: tuple[str, ...], frequencies: tuple[float, ...], *,
+def _surfaces(chosen: Mapping[str, object], layers: tuple[str, ...], *, density: float, c: float) -> BounceSurfaces:
+    """每個圖層的材料本身，照入射角求反彈的阻抗用；硬牆是 None（哪個角度都用那一個固定數）。"""
+    missing = next((name for name in layers if name not in chosen), None)
+    if missing is not None:
+        raise RoomShellHighRefused(f"圖層「{missing}」沒有選材料")
+    return BounceSurfaces(
+        layers, tuple(None if chosen[name] is None else preview_material(_ENTRY.validate_python(chosen[name]))
+                      for name in layers), tuple(f"圖層 {name}" for name in layers), density, c)
+
+
+def _impedances(surfaces: BounceSurfaces, frequencies: tuple[float, ...], *,
                 density: float, c: float) -> dict[str, tuple[complex, ...]]:
     """每個圖層逐頻的垂直入射阻抗；硬牆（None）用 :data:`SHELL_HARD_WALL_IMPEDANCE_RATIO` 倍 ρc。"""
     out: dict[str, tuple[complex, ...]] = {}
-    for name in layers:
-        if name not in chosen:
-            raise RoomShellHighRefused(f"圖層「{name}」沒有選材料")
-        document = chosen[name]
-        if document is None:
+    for name, material in zip(surfaces.layers, surfaces.materials, strict=True):
+        if material is None:
             out[name] = (complex(SHELL_HARD_WALL_IMPEDANCE_RATIO * density * c),) * len(frequencies)
             continue
-        material = preview_material(_ENTRY.validate_python(document))
         try:
             value, _ = normal_impedance(material, frequencies, density_kg_m3=density, sound_speed_m_s=c)
         except ValueError as exc:
@@ -186,16 +194,16 @@ def _db(values: FloatArray | tuple[float, ...]) -> list[float]:
 
 def _speaker(faces: ShellFaces, late: ShellLateGeometry, source: tuple[float, float, float],
              seat: tuple[float, float, float], impedance: Mapping[str, tuple[complex, ...]],
-             scattering: Mapping[str, tuple[float, ...]], rho_c: float, c: float,
+             surfaces: BounceSurfaces, scattering: Mapping[str, tuple[float, ...]], rho_c: float, c: float,
              frequencies: tuple[float, ...]) -> dict[str, object]:
     table = shell_path_table(faces, source, seat, max_order=REFLECTION_ORDER_K, tol_m=SHELL_GEOMETRY_TOL_M)
     prepared = ShellAcoustics(faces, table, late)
     lane = solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=c, rho_c_pa_s_per_m=rho_c,
                                       frequencies_hz=frequencies, impedance_by_layer=impedance,
-                                      scattering_by_layer=scattering)
+                                      scattering_by_layer=scattering, bounces=surfaces)
     pressure = scattered_path_pressures(prepared=prepared, sound_speed_m_s=c, rho_c_pa_s_per_m=rho_c,
                                         frequencies_hz=frequencies, impedance_by_layer=impedance,
-                                        scattering_by_layer=scattering)
+                                        scattering_by_layer=scattering, bounces=surfaces)
     band = (np.asarray(frequencies) >= ECHO_BAND_HZ[0]) & (np.asarray(frequencies) <= ECHO_BAND_HZ[1])
     level = np.mean(np.abs(pressure[:, band]) ** 2, axis=1)
     relative = _db(level / level[0])
@@ -265,8 +273,9 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
             raise RoomShellHighRefused(
                 f"喇叭 {number} 跟聽位幾乎在同一點（不到 {MIN_SPEAKER_SEAT_M * 100:.0f} 公分），請把其中一個移開")
     frequencies = high_frequencies()
-    impedance = _impedances(chosen, faces.layers, frequencies, density=air.air_density_kg_m3, c=c)
-    at_decay = _impedances(chosen, faces.layers, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
+    surfaces = _surfaces(chosen, faces.layers, density=air.air_density_kg_m3, c=c)
+    impedance = _impedances(surfaces, frequencies, density=air.air_density_kg_m3, c=c)
+    at_decay = _impedances(surfaces, (DECAY_FREQUENCY_HZ,), density=air.air_density_kg_m3, c=c)
     scattering = _scatterings(chosen, faces.layers, frequencies)
     # 先擋掉算不了的（喇叭貼聽位、材料算不出阻抗），再做吃時間的分格與形狀因子。
     try:
@@ -275,7 +284,7 @@ def run(snapshot: Mapping[str, object], *, engine_commit: str,
         raise RoomShellHighRefused(str(exc)) from exc
     try:
         speakers = [{"label": f"喇叭 {number}{plain_position(speaker)}", "position": list(position),
-                     **_speaker(faces, late, position, seat.position, impedance, scattering, rho_c, c, frequencies)}
+                     **_speaker(faces, late, position, seat.position, impedance, surfaces, scattering, rho_c, c, frequencies)}
                     for number, (speaker, position) in enumerate(zip(room.speakers, positions, strict=True), start=1)]
     except ValueError as exc:
         raise RoomShellHighRefused(str(exc)) from exc

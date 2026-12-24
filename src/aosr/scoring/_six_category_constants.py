@@ -9,8 +9,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
-from aosr.scoring.stage_one_objective_jax import StageOneObjectiveConstants
+from aosr.scoring.low_frequency_three_axis_jax import ThreeAxisObjectiveConstants
 from aosr.scoring.reverberation_cost_jax import ReverberationCostSettings, ReverberationEligibility
 from aosr.scoring.timbre_jax import ResponseConstants
 from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeConstants
@@ -20,11 +19,12 @@ from aosr.scoring.timbre_cost_jax import CostConstants, PairConstants, ShapeCons
 CATEGORY_NAMES = ('timbre_balance', 'listening_area_stability', 'reflections_and_echo',
                   'reverberation', 'channel_matching', 'low_frequency_response')
 # 只有非長方形房間才有內容的欄：空的時候不進評分常數指紋，長方體那一路的指紋照舊（舊帳本續跑照收）。
-PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_late_alpha', 'fixed_scattering_source')
+PLAN_ONLY_FIELDS = ('fixed_patch_ids', 'fixed_normal', 'fixed_angle_offsets', 'fixed_angles_deg', 'fixed_cosines', 'fixed_early',
+                    'fixed_late_alpha', 'fixed_scattering_source')
 
 
 class SixCategoryConstants(NamedTuple):
-    """面片、路徑、兩組低頻尺與各類設定，沒有巢狀欄位。"""
+    """面片、路徑、三項低頻尺與各類設定，沒有巢狀欄位。"""
 
     frequencies_hz: NDArray[np.float64]
     fem_frequencies_hz: NDArray[np.float64]
@@ -117,26 +117,23 @@ class SixCategoryConstants(NamedTuple):
     response_insufficient_coverage: NDArray[np.bool_]
     response_scoring_range_gap: NDArray[np.bool_]
     response_matching_coverage: NDArray[np.bool_]
-    product_log2_frequencies: NDArray[np.float64]
-    product_frequency_indices: NDArray[np.int64]
-    product_frequency_weights: NDArray[np.float64]
-    product_primary_index: NDArray[np.int64]
-    product_surrounding_indices: NDArray[np.int64]
-    product_speaker_indices: NDArray[np.int64]
-    product_component_weights: NDArray[np.float64]
-    product_worse_references: NDArray[np.float64]
-    objective_log2_frequencies: NDArray[np.float64]
-    objective_frequency_indices: NDArray[np.int64]
-    objective_frequency_weights: NDArray[np.float64]
-    objective_primary_index: NDArray[np.int64]
-    objective_surrounding_indices: NDArray[np.int64]
-    objective_speaker_indices: NDArray[np.int64]
-    objective_component_weights: NDArray[np.float64]
-    objective_worse_references: NDArray[np.float64]
-    objective_interior_positions: NDArray[np.int64]
-    objective_proxy_temperature_db: NDArray[np.float64]
-    objective_proxy_weight: NDArray[np.float64]
-    objective_proxy_worse_reference: NDArray[np.float64]
+    # 三項低頻尺（#2142）：跟正式評分同一把，搜尋目標的低頻那一類就是它的三軸相加。
+    low_frequency_count: NDArray[np.int64]
+    low_frequency_indices: NDArray[np.int64]
+    low_window_indices: NDArray[np.int64]
+    low_window_mask: NDArray[np.bool_]
+    low_window_shares: NDArray[np.float64]
+    low_trim_per_end: NDArray[np.float64]
+    low_centered_octaves: NDArray[np.float64]
+    low_line_weights: NDArray[np.float64]
+    low_slope_weights: NDArray[np.float64]
+    low_band_weights: NDArray[np.float64]
+    low_component_weights: NDArray[np.float64]
+    low_worse_references: NDArray[np.float64]
+    low_axis_weights: NDArray[np.float64]
+    low_primary_index: NDArray[np.int64]
+    low_surrounding_indices: NDArray[np.int64]
+    low_speaker_indices: NDArray[np.int64]
     reverb_lower_s: NDArray[np.float64]
     reverb_upper_s: NDArray[np.float64]
     reverb_interval_scale_s: NDArray[np.float64]
@@ -148,11 +145,17 @@ class SixCategoryConstants(NamedTuple):
     reverb_critical_mask: NDArray[np.bool_]
     reverb_max_unavailable_bands: NDArray[np.int64]
     reverb_min_valid_bands: NDArray[np.int64]
-    # 非長方形房間（#1403 第四刀 e2）的斜牆：第三階段照固定材質，不是設計面片；長方體三欄都是空的。
-    # 路徑表與晚期幾何的面片序是 patch_ids 接 fixed_patch_ids；早期每片一個角（垂直入射，局部反應），
-    # fixed_normal 是報表軸的垂直入射阻抗 (C,F_report)、fixed_late_alpha 是聯集軸的無規入射吸音率 (C,F_union)。
+    # 非長方形房間（#1403 第四刀 e2）的斜牆：第三階段照固定材質，不是設計面片；長方體這幾欄都是空的。
+    # 路徑表與晚期幾何的面片序是 patch_ids 接 fixed_patch_ids；
+    # fixed_normal 是報表軸的垂直入射阻抗 (C,F_report)，只給房間合成散射的權重用；fixed_late_alpha 是聯集軸的無規入射
+    # 吸音率 (C,F_union)。早期照每一次反彈的入射角（#2077）：fixed_early 是 (F_report,ΣA)，每一面的角用
+    # fixed_angle_offsets 切段，寫法同設計面片的 angle_offsets／angles_deg／cosines。
     fixed_patch_ids: NDArray[np.str_]
     fixed_normal: NDArray[np.complex128]
+    fixed_angle_offsets: NDArray[np.int64]
+    fixed_angles_deg: NDArray[np.float64]
+    fixed_cosines: NDArray[np.float64]
+    fixed_early: NDArray[np.complex128]
     fixed_late_alpha: NDArray[np.float64]
     # 斜牆沒給自己的散射、照外框那一面整面一區的散射時，那一面在 patch_ids 的序（其餘 -1），與 fixed_patch_ids 同序。
     # 搜尋與終點換上帶散射的固定材料時，跟它那一面的斜牆一起換，跟匯出方案重新繼承的一樣（逐塊審主線第三步 Astra 替-01）。
@@ -171,21 +174,13 @@ class SixCategoryConstants(NamedTuple):
             self.response_matching_coverage
         )
 
-    def product(self) -> StageOneObjectiveConstants:
-        """重建既有核心吃的常數，不重新求值。"""
-        return StageOneObjectiveConstants(
-            self.product_log2_frequencies, self.product_frequency_indices, self.product_frequency_weights,
-            self.product_primary_index, self.product_surrounding_indices, self.product_speaker_indices,
-            self.product_component_weights, self.product_worse_references
-        )
-
-    def objective(self) -> GradientObjectiveConstants:
-        """重建既有核心吃的常數，不重新求值。"""
-        return GradientObjectiveConstants(
-            self.objective_log2_frequencies, self.objective_frequency_indices, self.objective_frequency_weights,
-            self.objective_primary_index, self.objective_surrounding_indices, self.objective_speaker_indices,
-            self.objective_component_weights, self.objective_worse_references, self.objective_interior_positions,
-            self.objective_proxy_temperature_db, self.objective_proxy_weight, self.objective_proxy_worse_reference
+    def low_frequency(self) -> ThreeAxisObjectiveConstants:
+        """重建三項低頻尺吃的常數，不重新求值。"""
+        return ThreeAxisObjectiveConstants(
+            self.low_frequency_count, self.low_frequency_indices, self.low_window_indices, self.low_window_mask,
+            self.low_window_shares, self.low_trim_per_end, self.low_centered_octaves, self.low_line_weights,
+            self.low_slope_weights, self.low_band_weights, self.low_component_weights, self.low_worse_references,
+            self.low_axis_weights, self.low_primary_index, self.low_surrounding_indices, self.low_speaker_indices
         )
 
     def reverb(self) -> ReverberationCostSettings:

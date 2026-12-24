@@ -461,12 +461,13 @@ def test_ordinary_descent_still_evaluates_and_counts_a_trial_that_rounds_to_noth
     assert result.theta.tobytes() == start.tobytes()
 
 
-# 主線 7d73a450 起釘的零目標那一場（每段重調都含三步假步、沒有 #1795 的超線旗標）；#995 之後只當「舊帳本」用。
+# 零目標那一場在併進 #995、#1795 之前的摘要（每段重調都含三步假步、沒有超線旗標），只當「舊帳本」用。#2142 換低頻分數時從主線
+# 7d73a450 那組重釘過（提交 f7815161a），差別只有版本號、分數常數、低頻三格的欄名與正負號的零。
 OLD_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
-    "ledger.jsonl": "55b44499515ee10924aa66ba48033bdf07e18dae473ff16744edf8128c2557a8",
-    "templates.jsonl": "7690d66ddc3a8031e3771c67872e3f7bc4194cd6bc698fc851798aa0d10c849a",
-    "result.json": "0181ca21af5d91b9af08bba0f1758534340f11a07032495383fa1d80ef985b78"}
+    "ledger.jsonl": "919858fb6951e1ac55793894b197882ffb4f949eae98b23c540fc60d260144c2",
+    "templates.jsonl": "34448be4c274195afe255cde65e18b835fb2dc1bdcc11531d8fea872a2064ece",
+    "result.json": "f84a48b3b3d9de5e3e4542fb59c78881b68c36a164cd1dc248e58fe74b86ac92"}
 
 
 def _drop_floor_flags(row: Record) -> None:
@@ -532,6 +533,6 @@ def test_report_does_not_say_a_stuck_retune_repeats_the_same_point(plain: tuple[
     """#995 之後走不動就停：換過去那面沒有可重調的變數時，報告不准再說「同一點重複求值」，也不准說只調空腔
     （槽寬、槽距這類不佔深度的連續參數也會調）；「無可重調變數」照留。"""
     rows = templates.read_template_ledger(plain[0] / "plain" / run.TEMPLATES_FILE)[1]
-    lines = [line for line in report._template_round_lines(rows) if report.RETUNED in line and report.NOT_RETUNABLE in line]
+    lines = [line for line in report._template_round_lines(rows, True) if report.RETUNED in line and report.NOT_RETUNABLE in line]
     assert lines
     assert all("重複求值" not in line and "重調只調整其他面的可調參數，走不動就停" in line for line in lines)

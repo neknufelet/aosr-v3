@@ -19,6 +19,8 @@ v2（#561 壬一，老闆 2026-10-30 拍 B）：梯度目標加了大峰的平�
 ``screening_total``（舊合分）與三分項（主位起伏、座位穩健性、代理），跟庚二帳本 v5 同一個形狀；評分常數指紋跟著換。
 v1 帳本接續一律拒收（訊息講明梯度目標加了大峰代理項）；只有報告（``legacy=True``）准讀 v1（兩分項、沒有舊合分）。
 
+v4（#2142）：低頻那一類換成跟正式評分同一把的三項低頻尺，跟庚二帳本 v7 同一個形狀；v3（六類、舊低頻尺）只准報告讀。
+
 #990（版本不升）：標頭多一格安裝方式 ``mount``，抄庚二帳本標頭；剛背不寫（逐位等於加這一格之前）、缺這一格讀成剛背。
 換樣板沿用這一次搜尋的安裝方式（不列舉安裝方式）。
 
@@ -38,7 +40,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
-from aosr.gradient.material_gradient_ledger import CONSTANTS_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores
+from aosr.gradient.material_gradient_ledger import (
+    CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores,
+)
 from aosr.gradient.folder_files import TEMPLATES_FILE
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.fixed_surfaces import (
@@ -53,11 +57,13 @@ from aosr.gradient.template_rounds import (
 )
 
 
-TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v3"
+TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v4"
+# 六類、舊低頻尺（#2142 之前）：唯讀，接續與寫入拒收。
+OLD_RULER_TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v3"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
 LEGACY_TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v2"
 PRE_PROXY_TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v1"
-LEGACY_TEMPLATE_LEDGER_VERSIONS: Final = (LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION)
+LEGACY_TEMPLATE_LEDGER_VERSIONS: Final = (OLD_RULER_TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION)
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _SHA256 = r"^[0-9a-f]{64}$"
 TemplatePhase = Literal["quick_score", "baseline_retune", "candidate_retune", "template_decision"]
@@ -66,12 +72,17 @@ _SEGMENTS: Final = frozenset(("baseline_retune", "candidate_retune"))
 _CANDIDATE: Final = re.compile(rf"^(?P<surface>.+){re.escape(CANDIDATE_SEPARATOR)}(?P<target>(?:fixed:)?[a-z][a-z0-9_]*)$")
 
 
+def _rerun_text(version: object) -> str:
+    """舊版換樣板帳本不能接續的那一句（同庚二帳本）：v3 只差低頻那把尺，更舊的是六類目標之前。"""
+    return OLD_RULER_RERUN_TEXT if version == OLD_RULER_TEMPLATE_LEDGER_VERSION else f"六類目標之前的帳本；{PROXY_RERUN_TEXT}"
+
+
 class TemplateHeader(BaseModel):
     """帳本第一列：替身身分、完整設定指紋、評分常數指紋、庚二帳本摘要、起點配置、六面原牆材料摘要、安裝方式
     （剛背不寫、缺這一格讀成剛背）。"""
 
     model_config = _FROZEN
-    ledger_version: Literal["aosr.material_gradient_templates.v3", "aosr.material_gradient_templates.v2", "aosr.material_gradient_templates.v1"]
+    ledger_version: Literal["aosr.material_gradient_templates.v4", "aosr.material_gradient_templates.v3", "aosr.material_gradient_templates.v2", "aosr.material_gradient_templates.v1"]
     input_hash: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
     physics_identity: str = Field(min_length=1)
@@ -108,8 +119,11 @@ class TemplateHeader(BaseModel):
             raise ValueError(f"{TEMPLATE_LEDGER_VERSION} 的標頭要記分數常數（score_constants），上一版沒有")
         if self.ledger_version == LEGACY_TEMPLATE_LEDGER_VERSION and self.score_constants is not None and self.score_constants.category_weights is not None:
             raise ValueError("舊 v2 標頭沒有六類 category_weights")
-        if self.ledger_version == TEMPLATE_LEDGER_VERSION and (self.score_constants is None or self.score_constants.category_weights is None):
-            raise ValueError("六類 v3 標頭缺 category_weights")
+        if self.ledger_version in (TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION) and (
+                self.score_constants is None or self.score_constants.category_weights is None):
+            raise ValueError("六類 v4／v3 標頭缺 category_weights")
+        if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version == TEMPLATE_LEDGER_VERSION):
+            raise ValueError("v4 標頭記三項低頻尺的三軸權重；v3 與更舊的是舊低頻尺")
         if set(fixed_targets_of(self.allowed_targets)) != set(self.fixed_candidate_digests):
             raise ValueError("標頭的固定材料摘要要恰好是准用清單裡每一個 fixed:<代號> 各一個")
         if any(face not in ids or face in self.fixed_surfaces for face in self.allowed_targets):
@@ -292,8 +306,8 @@ class TemplateRow(BaseModel):
         return self.value, self.screening_total, tuple(x for x in components if x is not None)
 
     def proxy_db(self) -> float | None:
-        """大峰代理（dB）；上一版的列沒有，是 None。"""
-        return None if self.screening_total is None else self.components[2]
+        """舊低頻帳本（v2）的大峰代理（dB）；更舊的沒有，六類的列看分項自己那幾格，都是 None。"""
+        return self.components[2] if self.screening_total is not None and self.is_legacy() else None
 
 
 def _surface_vars(candidate: str | None, names: Sequence[str]) -> tuple[str, list[str]]:
@@ -687,7 +701,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
     ids = [surface_id for surface_id, _ in header.initial_surfaces]
     if start is not None and start.surfaces != header.initial_surfaces:
         raise ValueError("起點配置跟標頭記的不同")
-    component_count = {TEMPLATE_LEDGER_VERSION: 11, LEGACY_TEMPLATE_LEDGER_VERSION: 3, PRE_PROXY_TEMPLATE_LEDGER_VERSION: 2}[header.ledger_version]
+    component_count = {TEMPLATE_LEDGER_VERSION: 11, OLD_RULER_TEMPLATE_LEDGER_VERSION: 11, LEGACY_TEMPLATE_LEDGER_VERSION: 3, PRE_PROXY_TEMPLATE_LEDGER_VERSION: 2}[header.ledger_version]
     for index, row in enumerate(rows):
         if len(row.components) != component_count:
             raise ValueError(f"第 {index} 列的形狀跟標頭版本 {header.ledger_version} 不同"
@@ -759,7 +773,7 @@ def _write_line(handle: BinaryIO, value: BaseModel) -> None:
 
 def _current(header: TemplateHeader) -> None:
     if header.ledger_version != TEMPLATE_LEDGER_VERSION:
-        raise ValueError(f"只寫 {TEMPLATE_LEDGER_VERSION} 的換樣板帳本，收到 {header.ledger_version}；{PROXY_RERUN_TEXT}")
+        raise ValueError(f"只寫 {TEMPLATE_LEDGER_VERSION} 的換樣板帳本，收到 {header.ledger_version}；{_rerun_text(header.ledger_version)}")
 
 
 def create_template_ledger(path: Path, header: TemplateHeader) -> None:
@@ -836,15 +850,14 @@ def read_template_ledger(path: Path, *, expected_header: TemplateHeader | None =
     if version == PRE_PROXY_TEMPLATE_LEDGER_VERSION and (expected_header is not None or start is not None):
         legacy_read = False
     if version in LEGACY_TEMPLATE_LEDGER_VERSIONS and not legacy_read:
-        raise ValueError(f"換樣板帳本版本是 {version!r}（六類目標之前），{PROXY_RERUN_TEXT}；"
-                         f"這一版只收 {TEMPLATE_LEDGER_VERSION}")
+        raise ValueError(f"換樣板帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {TEMPLATE_LEDGER_VERSION}")
     if version not in (TEMPLATE_LEDGER_VERSION, *LEGACY_TEMPLATE_LEDGER_VERSIONS):
         raise ValueError(f"換樣板帳本版本是 {version!r}，這一版只收 {TEMPLATE_LEDGER_VERSION}")
     header = TemplateHeader.model_validate_json(lines[0])
     if expected_header is not None and header != expected_header:
         differing = sorted(name for name in TemplateHeader.model_fields
                            if getattr(header, name) != getattr(expected_header, name))
-        reason = PROXY_RERUN_TEXT if version in LEGACY_TEMPLATE_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
+        reason = _rerun_text(version) if version in LEGACY_TEMPLATE_LEDGER_VERSIONS else CONSTANTS_RERUN_TEXT
         note = ("；搜尋用的評分程式跟當時不同或舊帳本還沒記錄，要從頭重跑" if "program_fingerprint" in differing else
                 f"；{reason}" if "objective_fingerprint" in differing else "")
         raise ValueError(f"換樣板帳本標頭跟這一次對不上：{differing}{note}")

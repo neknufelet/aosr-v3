@@ -26,7 +26,7 @@ from aosr.gradient.fixed_surfaces import (
 )
 from aosr.gradient.folder_files import PROJECT_FILE, RESULT_FILE
 from aosr.gradient.gpu import Device, LegacyPrecisionComparison, PrecisionComparison
-from aosr.gradient.material_gradient_ledger import PROXY_RERUN_TEXT
+from aosr.gradient.material_gradient_ledger import OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT
 from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.ties import Ties, checked_ties
 from aosr.physics.fem_reduced import checked_axis
@@ -37,14 +37,23 @@ from aosr.reporting.scheme import Scheme
 
 PROJECT_VERSION: Final = "aosr.material_gradient_project.v1"
 # 專案外殼仍向後相容、CPU 位元組不變；六類由目標指紋換版，舊顯卡比較另在接續閘門明拒。
-RESULT_VERSION: Final = "aosr.material_gradient_result.v6"
+RESULT_VERSION: Final = "aosr.material_gradient_result.v8"
+# 六類、舊低頻尺（#2142 之前，剛背 v6、貼牆 v7）：報告准讀並標明舊尺，終點與接續不收。
+OLD_RULER_RESULT_VERSION: Final = "aosr.material_gradient_result.v6"
+OLD_RULER_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v7"
+OLD_RULER_RESULT_VERSIONS: Final = (OLD_RULER_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION)
 LOW_FREQUENCY_RESULT_VERSION: Final = "aosr.material_gradient_result.v4"
 # 貼在原牆上（#990）的結果：每面帶安裝方式。剛背仍寫 RESULT_VERSION（安裝方式不改剛背的分數，位元組同加這一格之前）。
-MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v7"
+MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v9"
 LOW_FREQUENCY_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v5"
-LEGACY_RESULT_VERSIONS: Final = (LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION, "aosr.material_gradient_result.v3")
+LEGACY_RESULT_VERSIONS: Final = (*OLD_RULER_RESULT_VERSIONS, LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION, "aosr.material_gradient_result.v3")
 # 上一版（梯度目標還沒有大峰代理項）：報告准讀，終點與接續不收。
 LEGACY_RESULT_VERSION: Final = "aosr.material_gradient_result.v3"
+_ON_WALL_VERSIONS: Final = (MOUNTED_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION)
+_AXES: Final = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat")
+_OLD_RULER_COMPONENTS: Final = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db")
+_CATEGORY_COMPONENTS: Final = ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
+                               "low_frequency_cost", "objective_total", "product_total")
 FREQUENCY_RULER: Final = "fem_reduced_holdout_frequency_db"
 BAND_RULER: Final = "fem_reduced_holdout_band_db"
 SCORE_RULER: Final = "fem_reduced_holdout_score"
@@ -150,12 +159,16 @@ class SurfaceSpec(BaseModel):
 
 
 class Components(BaseModel):
-    """分項（聲道平均）：主位自己那條線的起伏、座位穩健性、大峰代理（v4 起；v3 的結果檔沒有，是 None）。"""
+    """分項：v8／v9 是跟正式評分同一把的三項低頻尺（低段、中段、座位三軸代價，相加就是 ``low_frequency_cost``）加六類；
+    舊低頻尺（v7 與更舊）是聲道平均的主位起伏、座位穩健性、大峰代理（v4 起；v3 沒有）。哪一組該有由結果檔版本核。"""
 
     model_config = _FROZEN
-    own_line_ripple_rms_db: float
-    seat_robustness_rms_db: float
-    big_peak_proxy_db: float | None = None
+    own_line_ripple_rms_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    seat_robustness_rms_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    big_peak_proxy_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    low_frequency_axis_low: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    low_frequency_axis_mid: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    low_frequency_axis_seat: float | None = Field(default=None, exclude_if=lambda value: value is None)
     timbre_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
     listening_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
     reflections_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -176,10 +189,12 @@ class GradientResult(BaseModel):
     ``components`` 多了代理。v3 只准報告讀（:func:`parse_result` 的 ``legacy``），那時沒有舊合分與代理（v3 的值就是舊合分）。
     v5（#990）：貼在原牆上的搜尋寫這一版，每面多了安裝方式（``surfaces[].mount`` 都是 ``on_wall``），貼樣板的面摘要是
     貼牆構造的；剛背的搜尋照舊寫 v4（沒有安裝方式那一格就是剛背，終點照收）。v2 與更舊的檔不收。
+    v8（剛背）／v9（貼在原牆上）（#2142）：低頻那一類是跟 02、04 同一把的三項低頻尺，``screening_total`` 就是低頻那一類的
+    代價、``components`` 前三格換成三軸；v6／v7 是舊低頻尺，只准報告讀。
     """
 
     model_config = _FROZEN
-    format_version: Literal["aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4",
+    format_version: Literal["aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4",
                             "aosr.material_gradient_result.v3"]
     gradient_id: str
     surfaces: tuple[SurfaceSpec, ...]
@@ -199,27 +214,27 @@ class GradientResult(BaseModel):
 
     @model_validator(mode="after")
     def _version_matches_content(self) -> Self:
-        proxied = self.format_version != LEGACY_RESULT_VERSION
-        filled = (self.screening_total is not None, self.components.big_peak_proxy_db is not None)
-        if any(item != proxied for item in filled):
-            raise ValueError(f"{MOUNTED_RESULT_VERSION} 與 {RESULT_VERSION} 要帶舊合分與大峰代理；"
-                             f"{LEGACY_RESULT_VERSION} 兩個都沒有")
-        expected = MOUNT_ON_WALL if self.format_version in (MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION) else None
+        current = self.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION)
+        pre_proxy = self.format_version == LEGACY_RESULT_VERSION
+        wanted = _AXES if current else _OLD_RULER_COMPONENTS[:2] if pre_proxy else _OLD_RULER_COMPONENTS
+        present = tuple(name for name in (*_AXES, *_OLD_RULER_COMPONENTS) if getattr(self.components, name) is not None)
+        if present != wanted or (self.screening_total is None) != pre_proxy:
+            raise ValueError(f"{MOUNTED_RESULT_VERSION} 與 {RESULT_VERSION} 的低頻分項是三項低頻尺的三軸；更舊的是舊低頻尺的分項，"
+                             f"{LEGACY_RESULT_VERSION} 沒有舊合分與大峰代理")
+        expected = MOUNT_ON_WALL if self.format_version in _ON_WALL_VERSIONS else None
         if any(spec.mount != expected for spec in self.surfaces):
             raise ValueError(f"{MOUNTED_RESULT_VERSION} 每面要帶安裝方式 {MOUNT_ON_WALL}；"
                              f"{RESULT_VERSION}（剛背）與更舊的沒有這一格")
-        if self.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION):
-            values = tuple(getattr(self.components, name) for name in (
-                "timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
-                "low_frequency_cost", "objective_total", "product_total"))
+        if current or self.format_version in OLD_RULER_RESULT_VERSIONS:
+            values = tuple(getattr(self.components, name) for name in _CATEGORY_COMPONENTS)
             if any(x is None for x in values) or self.components.objective_total != self.value:
                 raise ValueError("六類結果缺類別或總分，或 objective_total 與 value 不同")
         return self
 
     @property
     def mount(self) -> Mount:
-        """這份結果的安裝方式：v5 是貼在原牆上；v4（與報告准讀的 v3）沒有這一格，是剛背。"""
-        return MOUNT_ON_WALL if self.format_version in (MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION) else MOUNT_RIGID
+        """這份結果的安裝方式：v9（舊的 v7、v5）是貼在原牆上；v8（舊的 v6、v4、v3）沒有這一格，是剛背。"""
+        return MOUNT_ON_WALL if self.format_version in _ON_WALL_VERSIONS else MOUNT_RIGID
 
 
 def now_text() -> str:
@@ -313,11 +328,12 @@ def read_project(folder: Path) -> GradientProject:
 
 
 def parse_result(content: bytes, *, legacy: bool = False) -> GradientResult:
-    """讀 ``result.json`` 的內容：先看版本，不是這一版就拒收、訊息講明版本。v4（剛背）與 v5（貼在原牆上）都是這一版
-    的正式結果。``legacy=True`` 只給報告用，准讀 v3（加大峰代理之前）；v3 交給終點或接續一律拒收（梯度目標加了大峰
-    代理項，要重跑）。"""
+    """讀 ``result.json`` 的內容：先看版本，不是這一版就拒收、訊息講明版本。v8（剛背）與 v9（貼在原牆上）都是這一版
+    的正式結果。``legacy=True`` 准讀舊版；交給終點或接續時舊版一律拒收、講明是哪一種舊法要重跑（v6／v7 是舊低頻尺）。"""
     document = json.loads(content)
     version = document.get("format_version") if isinstance(document, dict) else None
+    if version in OLD_RULER_RESULT_VERSIONS and not legacy:
+        raise ValueError(f"{RESULT_FILE} 版本是 {version!r}，{OLD_RULER_RERUN_TEXT}")
     if version in LEGACY_RESULT_VERSIONS and not legacy:
         raise ValueError(f"{RESULT_FILE} 版本是 {version!r}（六類目標之前），{PROXY_RERUN_TEXT}；"
                          f"這一版只收 {RESULT_VERSION}（剛背）與 {MOUNTED_RESULT_VERSION}（貼在原牆上）")

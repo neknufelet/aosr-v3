@@ -201,7 +201,7 @@ def test_cli_endpoint_exports_mounted_walls(cli_runs: tuple[Path, Record]) -> No
     assert case["code"] == 0, case["stderr"]
     folder = Path(str(output["endpoint_folder"]))
     record = _json(folder / "endpoint.json")
-    assert record['format_version'] == 'aosr.material_gradient_endpoint.v5'
+    assert record['format_version'] == 'aosr.material_gradient_endpoint.v6'
     assert record['six_category'] is not None
     zones = load_scheme(folder / str(record["exported_scheme"])).scene.surface_zones_by_wall
     assert zones is not None

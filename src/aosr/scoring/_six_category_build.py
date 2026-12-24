@@ -45,16 +45,14 @@ from aosr.scoring import _six_category_plan as plan
 from aosr.scoring._six_category_constants import CATEGORY_NAMES, SixCategoryConstants
 from aosr.scoring.channel_group import ChannelGroup
 from aosr.scoring.direction_zones import DirectionZone, classify, listening_angles, listening_axis, zone_limits
-from aosr.scoring.gradient_objective_jax import gradient_objective_constants
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+from aosr.scoring.low_frequency_three_axis_jax import three_axis_objective_constants
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.ranking import read_ranking_rules
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.scoring.reflections_cost import time_weighting
 from aosr.scoring.reflections_jax import reflection_geometry, reflection_setting
 from aosr.scoring.reverberation_cost import target_intervals
 from aosr.scoring.reverberation_cost_jax import reverberation_cost_settings, reverberation_eligibility
-from aosr.scoring.stage_one_objective_jax import objective_constants
-from aosr.scoring.stage_one_score import stage_one_score_settings
 from aosr.scoring.timbre_cost_jax import cost_constants
 
 
@@ -146,12 +144,10 @@ def _costs(scheme: SchemeInputs, frequencies: np.ndarray, fem: tuple[float, ...]
         result['timbre_'+prefix+'_weights'] = pair.weights
     for prefix, shape in (('timbre_shape', timbre.timbre_shapes), ('listening_shape', timbre.listening_shapes), ('matching_shape', timbre.matching_shapes)):
         result.update({prefix+'_'+name: np.asarray(item) for name, item in zip(shape._fields, shape, strict=True)})
-    product = objective_constants(fem, stage_one_score_settings(registry, scheme.purpose), scheme.receiver_set,
-                                  len(scheme.channel_group.channels), frequency_axis=frequency_axis)
-    objective = gradient_objective_constants(fem, gradient_objective_settings(registry, scheme.purpose), scheme.receiver_set,
-                                             len(scheme.channel_group.channels), frequency_axis=frequency_axis)
+    low = three_axis_objective_constants(fem, three_axis_settings(registry, scheme.purpose), scheme.receiver_set,
+                                         len(scheme.channel_group.channels), frequency_axis=frequency_axis)
     reverb = reverberation_cost_settings(registry.purpose(scheme.purpose))
-    for prefix, constants in (('product', product), ('objective', objective), ('reverb', reverb)):
+    for prefix, constants in (('low', low), ('reverb', reverb)):
         result.update({prefix+'_'+name: np.asarray(value) for name, value in zip(constants._fields, constants, strict=True)})
     rules = reverberation_eligibility(registry.purpose(scheme.purpose))
     result.update(reverb_critical_mask=rules.critical_mask, reverb_max_unavailable_bands=np.asarray(rules.max_unavailable_bands),
@@ -262,6 +258,8 @@ def _box_values(first: ReportInput, solved: Sequence[SolverInputs], channels: in
         air_absorption_fraction=room_air_absorption_fraction(first.room_m, union),
         scattering_by_patch=_scattering_by_patch(first, data.patch_ids, report),
         fixed_patch_ids=np.zeros(0, dtype=np.str_), fixed_normal=np.zeros((0, len(report)), dtype=np.complex128),
+        fixed_angle_offsets=np.zeros(0, dtype=np.int64), fixed_angles_deg=np.zeros(0, dtype=np.float64),
+        fixed_cosines=np.zeros(0, dtype=np.float64), fixed_early=np.zeros((len(report), 0), dtype=np.complex128),
         fixed_late_alpha=np.zeros((0, len(union)), dtype=np.float64), fixed_scattering_source=np.zeros(0, dtype=np.int64))
     return values, coverage
 
@@ -276,12 +274,18 @@ def _plan_values(first: ReportInput, inputs: tuple[ReportInput, ...], primary_in
     reflection = tuple(plan.plan_pair(shell, item, report, rho, furniture, window_s=window) for item in primary_inputs)
     data = early.GeometricEarlyTable(tuple(p.early for p in pairs), (len(primary_inputs), len(inputs)//len(primary_inputs), len(report)),
                                      np.zeros(len(shell.all_patch_ids)), rho, first.reflection_order_k)
-    values = _paths(data, (*data.pairs, *(p.early for p in reflection)))
-    count = len(expected)
-    # 早期每片一個 0° 角；呼叫端只求設計面片那幾片，斜牆的垂直入射阻抗在 fixed_normal。
-    values.update(patch_ids=np.asarray(expected), angle_offsets=np.arange(count+1), angles_deg=np.zeros(count), cosines=np.ones(count))
-    values.update(plan.plan_geometry(shell, first.sound_speed_m_s) | plan.plan_room_values(shell, first, report, union))
-    values.update(_reflection_constants(tuple(p.early for p in reflection), primary_inputs, purpose, path, furniture,
+    shared = early.shared_incidence_angles((*data.pairs, *(p.early for p in reflection)))
+    values = _paths(data, shared)
+    # 面片序是設計面片接整面固定斜牆：呼叫端只求設計面片那幾片的角，固定斜牆的角與阻抗另外放（fixed_*）。
+    count, offsets = len(expected), values['angle_offsets']
+    split = int(offsets[count])
+    fixed_offsets = offsets[count:] - split if shell.fixed_patch_ids else np.zeros(0, dtype=np.int64)
+    values.update(patch_ids=np.asarray(expected), angle_offsets=offsets[:count+1], fixed_angle_offsets=fixed_offsets,
+                  angles_deg=values['angles_deg'][:split], fixed_angles_deg=values['angles_deg'][split:],
+                  cosines=values['cosines'][:split], fixed_cosines=values['cosines'][split:])
+    values.update(plan.plan_geometry(shell, first.sound_speed_m_s) | plan.plan_room_values(
+        shell, first, report, union, shared[0].paths.incidence_cosines[count:]))
+    values.update(_reflection_constants(shared[len(data.pairs):], primary_inputs, purpose, path, furniture,
                                         plan_directions=tuple(p.directions for p in reflection)))
     values['direct_distances_m'] = np.asarray([p.early.paths.dist_m[p.early.paths.direct_index()] for p in pairs])
     coverage = [p.coverage for p in reflection]
@@ -294,7 +298,7 @@ def build_constants(scheme: SchemeInputs, *, pair_inputs: Mapping[tuple[str, str
                     quality_targets_path: Path = config_path('quality_targets.toml')) -> SixCategoryConstants:
     """從 Scheme 與 checked_inputs 的逐對輸入建一次 CPU 雙精度常數；不從參數求阻抗。
 
-    非長方形房間（``plan``）的幾何走房間殼那一路（#1403 第四刀 e2），斜牆照固定材質另存三欄。"""
+    非長方形房間（``plan``）的幾何走房間殼那一路（#1403 第四刀 e2），斜牆照固定材質另存那幾欄。"""
     points, channels = scheme.receiver_set.points, scheme.channel_group.channels
     inputs = tuple(pair_inputs[c.speaker_id, p.receiver_id] for c in channels for p in points)
     first, primary = inputs[0], points.index(scheme.receiver_set.primary)

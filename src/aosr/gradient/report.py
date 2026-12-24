@@ -41,14 +41,15 @@ from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, Endpoint
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
 from aosr.gradient.matching_floor import enters_breach, refused_note
 from aosr.gradient.material_gradient_ledger import (
-    LEGACY_LEDGER_VERSIONS, PRE_PROXY_LEDGER_VERSION, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow,
-    RoundDecision, read_ledger,
+    LEDGER_VERSION, LEGACY_LEDGER_VERSION, LEGACY_LEDGER_VERSIONS, OLD_RULER_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION, CandidateOutcome,
+    MaterialGradientHeader, MaterialGradientRow, RoundDecision, read_ledger,
 )
 from aosr.gradient.run import (
     LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE, GradientProject, GradientStatus, Layout,
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
 from aosr.gradient.template_ledger import (
+    LEGACY_TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TEMPLATE_LEDGER_VERSION,
     TemplateDecision, TemplateOutcome, TemplateRow, decisions_seconds, read_template_ledger, template_progress,
 )
 from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
@@ -62,6 +63,7 @@ RETUNED: Final = "重調過"
 NOT_RETUNABLE: Final = "無可重調變數"
 ENDPOINT_HEADING: Final = "終點完整模型重算（"
 LEGACY_SCORE_NOTE: Final = "加大峰代理之前的帳本：值就是舊合分，沒有新合分與代理（接續會拒收、要重跑）"
+OLD_RULER_NOTE: Final = "舊尺：這一次搜尋用的是舊的低頻分數，跟 02、04 的低頻分數不是同一把，不能互相比；不能接續，要重新開始搜尋"
 LEGACY_ROW_MARK: Final = "（無代理）"
 LEGACY_ENDPOINT_NOTE: Final = "加大峰代理之前的終點：只有舊合分，沒有新合分、代理與上界"
 MOUNT_ON_WALL_LINE: Final = "安裝方式：貼在原牆上（貼樣板的面新增層背後接方案原本那面牆，不是剛背；換樣板沿用）"
@@ -76,6 +78,10 @@ FLOOR_WORDS: Final[Mapping[bool | None, str]] = {
     False: "沒有超過硬底線（搜尋用的替身判的，終點還要用完整模型再判一次）",
     None: "沒有記左右聲道差有沒有超過硬底線（舊版帳本沒有這一格），不代表沒有超線"}
 PROXY_MISMATCH: Final = "代理與內部最大殘差對不上"
+# 主帳本與換樣板帳本是同一次搜尋寫的，版本成對；不成對就是兩次搜尋的檔混在一起（#2142 審查）。
+_TEMPLATE_VERSION_OF: Final[Mapping[str, str]] = {
+    LEDGER_VERSION: TEMPLATE_LEDGER_VERSION, OLD_RULER_LEDGER_VERSION: OLD_RULER_TEMPLATE_LEDGER_VERSION,
+    LEGACY_LEDGER_VERSION: LEGACY_TEMPLATE_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION: PRE_PROXY_TEMPLATE_LEDGER_VERSION}
 _MM: Final = 1000.0
 
 
@@ -153,7 +159,12 @@ def _pre_loop_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
     return lines
 
 
-def _round_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
+def _pending_text(current: bool) -> str:
+    """還沒有決定列的那一輪怎麼講：舊版的帳本不能接續，不說「接續時會丟掉重跑」。"""
+    return "進行中（還沒有決定列，接續時這半輪會丟掉重跑）" if current else "沒做完（還沒有決定列；舊版不能接續，要重新開始搜尋）"
+
+
+def _round_lines(rows: Sequence[MaterialGradientRow], current: bool) -> list[str]:
     lines = []
     for row in rows:
         decision = row.decision
@@ -175,7 +186,7 @@ def _round_lines(rows: Sequence[MaterialGradientRow]) -> list[str]:
         lines.append(f"  決定：{accepted}{_stop_words(row)}")
     pending = rows[-1] if rows and rows[-1].round is not None and rows[-1].decision is None else None
     if pending is not None:
-        lines.append(f"第 {pending.round} 輪：進行中（還沒有決定列，接續時這半輪會丟掉重跑）")
+        lines.append(f"第 {pending.round} 輪：{_pending_text(current)}")
     return lines
 
 
@@ -294,7 +305,7 @@ def _extra_words(extras: Mapping[str, float] | None) -> str:
 
 def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
                  kept: dict[str, str], mounted: Mapping[str, str],
-                 settings: MaterialGradientSettings | None = None) -> list[str]:
+                 settings: MaterialGradientSettings | None = None, *, same_ruler: bool = False) -> list[str]:
     if row is None:
         return ["最後的可行點：還沒有（取規格還沒寫進帳本）"]
     book = "換樣板帳本" if isinstance(row, TemplateRow) else "帳本"
@@ -312,7 +323,9 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         thickness = f"{spec.thickness_m * _MM:.3f}" if spec.thickness_m is not None else "？"
         lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
                      f"{face_text(mounted, spec.surface_id, '')}")
-    lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    items = (f"低頻三軸代價 低段 {row.components[0]:.6f}、中段 {row.components[1]:.6f}、座位 {row.components[2]:.6f}" if same_ruler
+             else f"主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    lines.append(f"  {_scores(row)}；分項：{items}")
     if not row.is_legacy():
         lines += matching_floor_lines(row)
     return lines
@@ -344,7 +357,7 @@ def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float, str
     return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
 
 
-def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
+def _template_round_lines(rows: Sequence[TemplateRow], current: bool) -> list[str]:
     lines: list[str] = []
     for round_index in sorted({row.round for row in rows}):
         block = [row for row in rows if row.round == round_index]
@@ -353,7 +366,7 @@ def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
         retuned = {outcome.candidate: (outcome.value, outcome.improvement, _refused(decision, outcome))
                    for outcome in (decision.outcomes if decision is not None else ())
                    if decision is not None and outcome.value is not None and outcome.improvement is not None}
-        lines.append(f"換樣板第 {round_index} 輪：" + ("進行中（還沒有決定列，接續時這半輪會丟掉重跑）" if decision is None
+        lines.append(f"換樣板第 {round_index} 輪：" + (_pending_text(current) if decision is None
                                                     else f"這輪求值 {decision.round_evaluations} 次、累計 {decision.total_evaluations} 次"))
         for row in block:
             if row.phase == "quick_score":
@@ -373,8 +386,8 @@ def _template_round_lines(rows: Sequence[TemplateRow]) -> list[str]:
     return lines
 
 
-def _template_lines(folder: Path) -> tuple[list[str], TemplateRow | None]:
-    """換樣板一節與它最後一列決定（沒有就 None）；帳本沒有或讀不開時印一行原因。"""
+def _template_lines(folder: Path, ledger_version: str) -> tuple[list[str], TemplateRow | None]:
+    """換樣板一節與它最後一列決定（沒有就 None）；帳本沒有、讀不開、或跟主帳本（版本 ``ledger_version``）對不上時印一行原因。"""
     path = folder / TEMPLATES_FILE
     if not path.exists():
         return [TEMPLATE_HEADING, "  換樣板帳本：還沒有"], None
@@ -382,9 +395,12 @@ def _template_lines(folder: Path) -> tuple[list[str], TemplateRow | None]:
         header, rows = read_template_ledger(path, legacy=True)
     except (OSError, ValueError) as error:
         return [TEMPLATE_HEADING, f"  換樣板帳本讀不開：{type(error).__name__}：{error}"], None
+    if (_TEMPLATE_VERSION_OF[ledger_version], file_sha256(folder / LEDGER_FILE)) != (header.ledger_version, header.base_ledger_sha256):
+        return [TEMPLATE_HEADING, f"  換樣板帳本跟主帳本對不上（{header.ledger_version} 對 {ledger_version}），不是同一次搜尋的，不能用"], None
     evaluations, rounds, reason = template_progress(rows)
-    legacy = [f"  換樣板帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}"] if any(row.screening_total is None for row in rows) else []
-    lines = [TEMPLATE_HEADING, *legacy, *("  " + line for line in _template_round_lines(rows)),
+    legacy = [f"  換樣板帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}"] if any(row.screening_total is None for row in rows) else (
+        [f"  換樣板帳本 {header.ledger_version}：{OLD_RULER_NOTE}"] if header.ledger_version == OLD_RULER_TEMPLATE_LEDGER_VERSION else [])
+    lines = [TEMPLATE_HEADING, *legacy, *("  " + line for line in _template_round_lines(rows, header.ledger_version == TEMPLATE_LEDGER_VERSION)),
              f"  換樣板累計求值次數（換樣板帳本記的，不含庚二）：{evaluations}；做完 {rounds} 輪；"
              f"各輪秒數加總 {decisions_seconds(rows):.1f}",
              f"  換樣板停止原因：{reason}{_stop_note(rows[-1])}" if reason is not None else "  換樣板停止原因：還沒收尾"]
@@ -479,7 +495,8 @@ def _endpoint_section(record: EndpointRecord) -> list[str]:
         return [f"{ENDPOINT_HEADING}{record.finished_at}，引擎 {record.engine_commit or '沒記'}）：",
                 *six_endpoint_lines(record.six_category),
                 f"  完整解次數：終點 {record.report.full_solves}、原牆 {record.baseline.full_solves}",
-                "  低頻歷史對照（以下舊合分／新合分只含低頻，不是上列六類 J）：",
+                ("  低頻歷史對照（舊的低頻分數與大峰，只當診斷，不進上面的總分）：" if record.six_category.same_ruler()
+                 else "  低頻歷史對照（以下舊合分／新合分只含低頻，不是上列六類 J）："),
                 *_legacy_endpoint_section(record)[1:]]
     return _legacy_endpoint_section(record)
 
@@ -702,19 +719,21 @@ def render_report(folder: Path) -> str:
     header, rows = read_ledger(ledger, legacy=True)
     evaluations, rounds, _, reason = ledger_progress(rows)
     note = "" if reason is None else _stop_note(rows[-1])
-    if header.ledger_version in LEGACY_LEDGER_VERSIONS:
+    if header.ledger_version == OLD_RULER_LEDGER_VERSION:
+        lines.append(f"帳本 {header.ledger_version}：{OLD_RULER_NOTE}")
+    elif header.ledger_version in LEGACY_LEDGER_VERSIONS:
         lines.append("低頻舊版帳本：只讀，不與六類目標比較")
     if header.ledger_version == PRE_PROXY_LEDGER_VERSION:
         lines.append(f"帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}")
     lines += _pre_loop_lines(rows)
-    lines += _round_lines(rows)
+    lines += _round_lines(rows, header.ledger_version == LEDGER_VERSION)
     lines.append(f"累計求值次數（帳本記的、不含前段）：{evaluations}；做完 {rounds} 輪")
     if isinstance(status, GradientStatus):
         if status.state == "stopped" and status.stop_reason is not None and (
                 reason is None or "不可估" in status.stop_reason):
             reason, note = status.stop_reason, ""
     lines.append(f"停止原因：{reason}{note}" if reason is not None else "停止原因：還沒收尾")
-    template_lines, template_last = _template_lines(folder)
+    template_lines, template_last = _template_lines(folder, header.ledger_version)
     lines += template_lines
     layout: Layout = template_last if template_last is not None else header
     lines += _depth_lines(project, layout.surfaces)
@@ -723,6 +742,6 @@ def render_report(folder: Path) -> str:
     except (OSError, ValueError):
         settings = None
     lines += _point_lines(layout, template_last if template_last is not None else _feasible(rows), _kept_texts(project),
-                          _mounted_texts(project), settings)
+                          _mounted_texts(project), settings, same_ruler=header.ledger_version == LEDGER_VERSION)
     lines += _endpoint_lines(folder, project)
     return "\n".join(lines) + "\n"

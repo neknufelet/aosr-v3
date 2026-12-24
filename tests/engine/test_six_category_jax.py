@@ -19,6 +19,7 @@ from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
+from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 CONTRACTS = ('timbre_cost_jax_vs_python', 'listening_area_cost_jax_vs_python',
@@ -74,12 +75,15 @@ def test_end_to_end_each_category_and_product_total(measured: dict[str, object],
 
 
 @pytest.mark.parametrize('name', ('whole', 'zoned', 'furniture'))
-def test_low_frequency_objective_bitwise_direct(measured: dict[str, object], name: str) -> None:
-    """抓：搜尋低頻誤用產品 20 Hz 常數或改寫代理算式。"""
+def test_low_frequency_axes_match_the_formal_ruler_and_nothing_else_enters_the_total(measured: dict[str, object], name: str) -> None:
+    """抓：七細項或三軸排錯、漏一項，或搜尋總分又混進正式評分沒有的項（#2142）；照登記的相對差比，不加下限。"""
     record = _record(measured, name)
-    assert record['low_bitwise'] is True
-    assert record['low_jit_bitwise'] is True
-    assert float(cast(float, record['objective_total'])) != float(cast(float, record['product_total']))
+    formal = np.asarray(record['low_formal'], dtype=float)
+    assert formal.shape == (11,)
+    for key in ('double', 'compiled'):
+        actual = np.asarray(record['low_'+key], dtype=float)
+        assert _within_contract(actual, formal, contract_value('stage_one_objective_jax_vs_python')), (name, key, actual, formal)
+    assert record['objective_total'] == record['product_total']
 
 
 def test_both_totals_gradient_matches_central_difference(measured: dict[str, object]) -> None:
@@ -89,7 +93,7 @@ def test_both_totals_gradient_matches_central_difference(measured: dict[str, obj
     assert np.all(np.isfinite(actual) & (np.abs(actual-expected) <= GRADIENT_ABS+GRADIENT_REL*np.abs(expected))), (actual,expected)
     assert np.count_nonzero(np.abs(expected[:,1:]) > GRADIENT_ABS) >= 6
     assert cast(float, record['reflection_margin']) > 0
-    assert np.any(np.abs(actual[0]-actual[1]) > GRADIENT_ABS)
+    assert np.array_equal(actual[0], actual[1])  # 搜尋總分就是正式總分，不再多混一項（#2142）
 
 
 def test_unprovable_reflections_unavailable_on_both_paths(measured: dict[str, object]) -> None:
@@ -105,10 +109,10 @@ def test_each_invalid_category_reaches_both_totals(index: int) -> None:
     weights = jnp.asarray([1., 1., 1., 1., 1., .25])
     costs = jnp.arange(1., 7.)
     valid = jnp.ones(6, dtype=jnp.bool_).at[index].set(False)
-    values, product, objective = jax.jit(category_totals)(costs, valid, jnp.asarray(9.), weights)
-    assert jnp.isnan(values[index]) & jnp.isnan(product) & jnp.isnan(objective)
+    values, total = jax.jit(category_totals)(costs, valid, weights)
+    assert jnp.isnan(values[index]) & jnp.isnan(total)
     assert np.isfinite(np.asarray(values)[np.arange(6)!=index]).all()
-    derivative = jax.grad(lambda x: jnp.nansum(category_totals(x, valid, jnp.asarray(9.), weights)[0]))(costs)
+    derivative = jax.grad(lambda x: jnp.nansum(category_totals(x, valid, weights)[0]))(costs)
     assert np.isfinite(derivative).all()
     assert derivative[index] == 0
     assert np.array_equal(np.asarray(derivative)[np.arange(6)!=index], np.ones(5))

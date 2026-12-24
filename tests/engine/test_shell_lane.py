@@ -36,7 +36,7 @@ from aosr.physics.shell_geometric_lane import (
 from aosr.physics.shell_late_energy import (
     normalized_form_factors, shell_late_geometry, solve_shell_late_energy_by_order,
 )
-from aosr.physics.shell_paths import _Level, _Traced, _distinct, load_path_table, path_pressures, save_path_table, shell_path_table
+from aosr.physics.shell_paths import BounceImpedance, _Level, _Traced, _distinct, load_path_table, path_pressures, save_path_table, shell_path_table
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 
 
@@ -110,7 +110,7 @@ def test_faceted_shoebox_reproduces_old_image_paths(settings: RoomShellImportSet
     old = image_source_paths(Room(L, W, H), Point(*SOURCE), Point(*RECEIVER), C, max_order=3,
                              materials=Materials(RHO_C, FREQUENCIES, {k: (v,) * len(FREQUENCIES)
                                                                       for k, v in IMPEDANCE.items()}))
-    pressure = path_pressures(table, _impedance_table(faces), RHO_C, C, np.array(FREQUENCIES))
+    pressure = path_pressures(table, BounceImpedance.by_layer(table, _impedance_table(faces)), RHO_C, C, np.array(FREQUENCIES))
     assert table.path_count == len(old) == 63 and table.blocked_count == 0
     for order in range(4):
         expected = np.sum([path.path_pressure for path in old if path.order == order], axis=0)
@@ -357,7 +357,8 @@ def test_scattering_follows_each_bounce_material(settings: RoomShellImportSettin
                                       rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
                                       impedance_by_layer=IMPEDANCE, scattering_by_layer=scattering)
     paths = prepared.paths
-    pressure = path_pressures(paths, np.array([[IMPEDANCE[layer]] * len(FREQUENCIES) for layer in paths.layers]),
+    pressure = path_pressures(paths, BounceImpedance.by_layer(
+        paths, np.array([[complex(IMPEDANCE[layer])] * len(FREQUENCIES) for layer in paths.layers])),
                               RHO_C, C, np.array(FREQUENCIES))
     ceiling = paths.layers.index("ceiling")
     hits = (paths.bounce_layer == ceiling).sum(axis=1)

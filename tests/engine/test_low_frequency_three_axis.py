@@ -8,9 +8,12 @@ import ast
 import copy
 import json
 import math
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import numpy as np
 import pytest
@@ -19,8 +22,10 @@ from pydantic import BaseModel
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityPurpose, load_quality_targets
-from aosr.scoring import low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_settings, timbre
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+from aosr.scoring import (
+    low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_jax, low_frequency_three_axis_settings, timbre,
+)
+from aosr.scoring.gradient_objective_settings import gradient_objective_settings, old_ruler_objective_fingerprint
 from aosr.scoring.low_frequency_three_axis import (
     evaluate_coherent_sum, evaluate_three_axis, score_three_axis, trimmed_smooth_db,
 )
@@ -31,8 +36,15 @@ from aosr.scoring.low_frequency_three_axis_settings import (
     SETTING_KEYS, ThreeAxisSettings, three_axis_settings, three_axis_settings_from_section,
 )
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput, StageOneSeatCurve
+from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
+from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import DIRECTIONS
+from tests.engine.test_stage_one_objective_jax import _within_contract
+from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 PURPOSE = "dedicated_two_channel_listening_room"
 TOLERANCE_DB = 1e-12
@@ -614,17 +626,17 @@ def test_tampered_bare_score_is_refused(
 
 
 def test_modules_hold_no_decided_number() -> None:
-    """頻段、平滑寬度、截尾與 2.5 倍只准住登記簿：三支模組裡找不到這些數字。"""
+    """頻段、平滑寬度、截尾與 2.5 倍只准住登記簿：四支模組裡找不到這些數字。"""
     decided = {30.0, 60.0, 100.0, 250.0, 300.0, ref.TRIM, ref.WIDE_DIP_WEIGHT, 6.0, ref.WIDTH_OCTAVE}
-    for module in (low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_settings):
+    for module in (low_frequency_three_axis, low_frequency_three_axis_jax, low_frequency_three_axis_contract, low_frequency_three_axis_settings):
         assert module.__file__ is not None
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         found = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and type(node.value) in (int, float)]
         assert not decided & set(found), module.__name__
 
 
-def test_new_entries_leave_the_stage_three_objective_fingerprint_alone() -> None:
-    """第三階段目標的指紋收整段第一階段設定；這把新尺還沒接進產品，有沒有它、值是多少，那個指紋都一樣。"""
+def test_changing_this_ruler_changes_the_stage_three_objective_fingerprint() -> None:
+    """#2142 起第三階段搜尋也用這把尺：改它任一格，搜尋的身分就變；認舊搜尋的那個指紋照舊不收它。"""
     registry = load_quality_targets(config_path("quality_targets.toml"))
     section = registry.stage_one(PURPOSE)
 
@@ -635,6 +647,145 @@ def test_new_entries_leave_the_stage_three_objective_fingerprint_alone() -> None
                                           for part in ("setting", "target", "weight")})
     assert len(section.entries) - len(stripped.entries) == len(SETTING_KEYS)
     now = gradient_objective_settings(registry, PURPOSE).fingerprint
-    assert fingerprint(stripped) == now == fingerprint(_changed("low_frequency_three_axis.trim_per_end"))
+    assert len({now, fingerprint(stripped), *(fingerprint(_changed(key)) for key in SETTING_KEYS)}) == 2 + len(SETTING_KEYS)
+    without = registry.model_copy(update={"stage_one_sections": (stripped,)})
+    assert old_ruler_objective_fingerprint(without, PURPOSE) == old_ruler_objective_fingerprint(registry, PURPOSE) != now
     # 控制組：別的第一階段條目照舊會換它。
     assert fingerprint(section.model_copy(update={"setting": section.setting[1:]})) != now
+
+
+# ---- 第三階段搜尋用的 JAX 版（#2142）：跟正式那把尺逐項一致、求得了梯度 ----
+
+JAX_CASES = ("rough", "reordered", "one_sided_dip", "far_apart", "symmetric", "missing_bass", "flat")
+
+
+class JaxCase(TypedDict):
+    """探針一題的輸出：正式版與四種 JAX 求法各三欄（十六進位浮點）、單精度的型別、兩種梯度。"""
+
+    formal: dict[str, list[str]]
+    eager: dict[str, list[str]]
+    jit: dict[str, list[str]]
+    pressure: dict[str, list[str]]
+    single: dict[str, list[str]]
+    single_dtype: str
+    automatic: list[float]
+    central: list[float]
+    gradient_finite: bool
+    common_gain: float
+
+
+class JaxMeasured(TypedDict):
+    cases: dict[str, JaxCase]
+    kinks: dict[str, list[dict[str, float | str | bool]]]
+    unusable: dict[str, dict[str, bool]]
+    near_equal_sides: dict[str, dict[str, float]]
+    bass_floor_sides: list[dict[str, float | str | bool]]
+
+
+@pytest.fixture(scope="module")
+def jax_measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> JaxMeasured:
+    def produce() -> str:
+        directory = tmp_path_factory.mktemp("three-axis-jax")
+        env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
+        configure_jax(platforms="cpu", enable_x64=True, env=env)
+        env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
+        run = subprocess.run([sys.executable, "-m", "tests.engine._low_frequency_three_axis_jax_probe", str(directory / "out.json")],
+                             cwd=directory, env=env, capture_output=True, text=True, timeout=300)
+        assert run.returncode == 0, run.stdout + run.stderr
+        return (directory / "out.json").read_text(encoding="utf-8")
+    return cast(JaxMeasured, json.loads(shared_json(tmp_path_factory, worker_id, "three-axis-jax", produce)))
+
+
+def _values(row: dict[str, list[str]], name: str) -> np.ndarray:
+    return np.asarray([float.fromhex(value) for value in row[name]])
+
+
+@pytest.mark.parametrize("name", JAX_CASES)
+def test_jax_ruler_matches_the_formal_ruler_item_by_item(
+        jax_measured: JaxMeasured, name: str, record_property: Callable[[str, object], None]) -> None:
+    """抓：少扣直線、截尾份量或平手次序不同、左右差漏算、缺低頻先截零再平均、座位取錯列。
+
+    雙精度照登記的方法比：真值非零用相對差、恰零要恰零，不加下限（#2142 審查）。單精度登記的是「只量不登記」，沒有門檻，
+    這裡只守型別與有限，實際差記在 junit 屬性；閘門只看顯卡那份考卷的搜尋總分絕對差。
+    這幾題都不含左右幾乎相同的輸入，那一種見 test_nearly_equal_sides_are_rounding_and_outside_the_registered_ruler。"""
+    record = jax_measured["cases"][name]
+    ruler = contract_value("stage_one_objective_jax_vs_python")
+    for part in ("components_db", "axes", "sum3"):
+        want = _values(record["formal"], part)
+        for mode, row in (("eager", record["eager"]), ("jit", record["jit"]), ("pressure", record["pressure"])):
+            got = _values(row, part)
+            assert got.shape == want.shape
+            assert _within_contract(got, want, ruler), (mode, part, got, want)
+        single = _values(record["single"], part)
+        assert single.shape == want.shape and np.all(np.isfinite(single))
+        record_property(f"single_{name}_{part}_largest_difference", float(np.max(np.abs(single - want))))
+    assert record["single_dtype"] == "float32"
+
+
+def test_registered_ruler_catches_a_wrong_small_component() -> None:
+    """審查 A 的植錯：左右差 0.125 dB 錯了 2^-37，以前拿 1 dB 當分母的寫法放得過；照登記的相對差必須紅。"""
+    want, ruler = np.asarray([0.125]), contract_value("stage_one_objective_jax_vs_python")
+    assert _within_contract(want, want, ruler) and not _within_contract(want + 2.0**-37, want, ruler)
+    assert not _within_contract(np.asarray([5.4e-31]), np.asarray([0.0]), ruler)  # 真值恰零只收恰零
+
+
+def test_nearly_equal_sides_are_rounding_and_outside_the_registered_ruler(
+        jax_measured: JaxMeasured, record_property: Callable[[str, object], None]) -> None:
+    """照實記下的限制，不是合格證明：左右幾乎相同時，相對誤差會超過登記的尺，登記的比較範圍也沒有這種輸入。
+
+    左右差是兩個約 70 dB 的數相減，兩邊各剩約 1e-14 dB 的捨入。審查 A 實測左 70、右 69.9999 dB：正式 0.00010000000000331966、
+    JAX 0.0001000000000175305，絕對差 1.42e-14 dB，登記的尺只准 1.46e-15，超過約 9.8 倍。差到地板（70 dB 時約 1e-12 dB）以下，
+    正式還讀得到、JAX 歸零。這一輪的決定是不改算式、不加例外；差的大小只記錄。"""
+    rows = jax_measured["near_equal_sides"]
+    for name, row in rows.items():
+        assert math.isfinite(row["jax"]) and row["formal"] > 0.0
+        record_property(f"near_equal_sides_{name}_difference", abs(row["jax"] - row["formal"]))
+    assert rows["1e-4"]["jax"] > 0.0 and rows["5e-13"]["jax"] == 0.0
+
+
+def test_bass_deficit_drops_only_what_is_below_the_rounding_floor(jax_measured: JaxMeasured) -> None:
+    """抓：缺低頻沒套捨入地板（全平曲線編譯後剩 5.4e-31），或地板太高、把略高於地板的真實缺低頻也歸零、梯度斷掉。
+
+    地板沿用第一階段既有的倍率（倍率 × 精度 × 該房間最大的 dB），是捨入處理，不是評分門檻；雙精度 71.3 dB 時約 1e-12 dB。"""
+    rows = jax_measured["bass_floor_sides"]
+    assert {(row["dtype"], row["floors"]) for row in rows} == {(kind, at) for kind in ("float64", "float32") for at in (0.0, 0.25, 4.0)}
+    for row in rows:
+        value, largest = float(row["value"]), float(row["largest"])
+        assert row["finite"] and largest < 1.0
+        if float(row["floors"]) < 1.0:
+            assert value == 0.0 == largest, row
+        else:
+            assert value > float(row["floor_db"]) and largest > 0.0, row
+    assert all(float(row["floor_db"]) < 1e-11 for row in rows if row["dtype"] == "float64")
+
+
+def test_jax_cases_really_cover_what_they_are_named_for(jax_measured: JaxMeasured) -> None:
+    """抓：題目換了曲線之後不再碰到缺低頻、左右差或單邊凹洞，考卷仍全綠。"""
+    found = {name: dict(zip(COMPONENTS, _values(jax_measured["cases"][name]["formal"], "components_db"), strict=True)) for name in JAX_CASES}
+    assert found["missing_bass"]["bass_deficit_db"] > 5.0
+    assert found["rough"]["bass_deficit_db"] == 0.0 == found["symmetric"]["lr_diff_rms_mid_db"]
+    assert found["far_apart"]["lr_diff_rms_mid_db"] > 15.0
+    assert found["one_sided_dip"]["wide_dip_rms_mid_db"] > 2.0 * found["rough"]["wide_dip_rms_mid_db"]
+    assert all(value == 0.0 for value in found["flat"].values())
+
+
+@pytest.mark.parametrize("name", [name for name in JAX_CASES if name != "flat"])  # 全平那一題整把尺在折角上，沒有唯一的導數
+def test_jax_ruler_gradient_matches_central_difference(jax_measured: JaxMeasured, name: str) -> None:
+    """抓：某一項的梯度斷掉或方向錯；七座位同乘一個倍率，分數不變、梯度加總是零。"""
+    record = jax_measured["cases"][name]
+    automatic, central = np.asarray(record["automatic"]), np.asarray(record["central"])
+    assert np.all(np.abs(automatic - central) <= GRADIENT_ABS + GRADIENT_REL * np.abs(central)), (automatic, central)
+    assert np.max(np.abs(central)) > 0.1 and record["gradient_finite"]
+    assert abs(record["common_gain"]) <= GRADIENT_ABS
+
+
+def test_jax_ruler_gradient_stays_finite_at_and_beside_its_kinks(jax_measured: JaxMeasured) -> None:
+    """抓：排序平手、缺低頻剛好在零、左右或座位完全相同時梯度爆掉；點上與兩側各推一點，大小都不超過同一量級。"""
+    kinks = jax_measured["kinks"]
+    for name in ("sorted_ties", "bass_exactly_even", "all_equal", "same_sides"):
+        rows = kinks[name]
+        assert {row["dtype"] for row in rows} == {"float64", "float32"}
+        assert all(row["finite"] and math.isfinite(float(row["value"])) and float(row["largest"]) < 1.0 for row in rows), (name, rows)
+    unusable = jax_measured["unusable"]
+    assert unusable["silent_inside"] == unusable["infinite_inside"] == {"nan": True, "finite": True}
+    assert unusable["silent_outside"] == {"nan": False, "finite": True}

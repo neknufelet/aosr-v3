@@ -39,6 +39,10 @@ from tests.engine.test_material_gradient import DIFFERENCE_STEP, _presets, _prob
 from tests.engine.test_transfer_matrix_reference import IMPEDANCE_ABS, REFERENCE_REL
 
 
+# #2142 兩份材料（棉厚, 空腔）：舊低頻目標說加厚棉較好、正式總分說較差的一對，在盒界內逐格掃到的。
+RANKING_DEPTHS_M = {'first': (.1, .24), 'second': (.2, .24)}
+
+
 def model_for(scheme: Scheme) -> ReducedModel:
     """沿用既有分區替身小案例的建模設定、訓練材料與 80 Hz 網格；只考接線，不宣稱替身精度。"""
     operators = export_operators(scheme, capabilities=CAPABILITIES, directivity=DIRECTIVITY, max_frequency_hz=80.)
@@ -53,7 +57,7 @@ def model_for(scheme: Scheme) -> ReducedModel:
 def factory(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, *,
             scattering_by_wall: Mapping[str, float] | None) -> chain.SixCategoryChainObjective:
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    return chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+    return chain.six_category_chain_objective(model, designs, c, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, scattering_by_wall=scattering_by_wall)
 
 
@@ -68,19 +72,16 @@ def capture(objective: chain.SixCategoryChainObjective, theta: jax.Array) -> tup
     return result, calls[0]
 
 
-def control(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array, *,
+def control(model: ReducedModel, scheme: Scheme, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants, theta: jax.Array, *,
             scattering_by_wall: Mapping[str, float] | None) -> dict[str, object]:
-    air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    legacy = old.chain_objective(model, designs, c.objective(), air=air, ranges=ranges, frequencies=model.frequencies_hz)
+    """低頻七細項、三軸與低頻那一類：搜尋鏈（即時、編譯後）對同一份聲壓、匯出方案走的正式評分。"""
     objective = factory(model, designs, c, scattering_by_wall=scattering_by_wall)
-    result: dict[str, object] = {}
-    for mode, transform in (('eager', lambda x: x), ('jit', jax.jit)):
-        aux = transform(objective)(theta)[1]
-        actual = aux.low_frequency.objective_total
-        expected = transform(legacy)(theta)[1].objective_total
-        result[f'{mode}_bitwise'] = np.asarray(actual).tobytes() == np.asarray(expected).tobytes()
-        result[f'{mode}_hex'], result[f'{mode}_old_hex'] = float(actual).hex(), float(expected).hex()
-        result[f'{mode}_category_bitwise'] = np.asarray(aux.categories.low_frequency_objective).tobytes() == np.asarray(actual).tobytes()
+    captured, inputs = capture(objective, theta)
+    formal = cases.numpy_low_frequency(exported_scheme(scheme, designs, theta), np.asarray(inputs[4]))
+    result: dict[str, object] = dict(formal=formal, eager=cases.jax_low_frequency(c, inputs[4], captured.categories))
+    compiled = jax.jit(objective)(theta)[1]
+    result['jit'] = cases.jax_low_frequency(c, inputs[4], compiled.categories, compiled=True)
+    result['same_total'] = [np.asarray(aux.objective_total).tobytes() == np.asarray(aux.product_total).tobytes() for aux in (captured, compiled)]
     return result
 
 
@@ -131,6 +132,20 @@ def numpy_measure(scheme: Scheme, designs: tuple[old.SurfaceDesign, ...], theta:
         eager=end['eager'], jit=end['jit'], eager_product=end['eager_product'], jit_product=end['jit_product'], weights=end['weights'])
 
 
+def ranking_measure(model: ReducedModel, scheme: Scheme, c: SixCategoryConstants) -> dict[str, object]:
+    """#2142：同一間合成房、同一面牆兩種（棉厚, 空腔）的搜尋目標，與匯出方案的正式排名總分。"""
+    designs = candidate_designs(scheme, c, 'rigid')
+    objective = factory(model, designs, c, scattering_by_wall=scheme.scene.scattering_by_wall)
+    rows: dict[str, object] = {}
+    for name, depths in RANKING_DEPTHS_M.items():
+        theta = jnp.asarray(depths)
+        result, inputs = capture(objective, theta)
+        costs, total = cases.numpy_costs(cases.numpy_result(exported_scheme(scheme, designs, theta), np.asarray(inputs[4])))
+        rows[name] = dict(objective=float(result.objective_total), formal=float(total), formal_costs=costs.tolist(),
+                          low=float(result.categories.low_frequency_cost))
+    return rows
+
+
 def template_axes_measure(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: SixCategoryConstants) -> dict[str, object]:
     """攔截真 build_template 的驗證軸，仍照原入口驗材料；不以產品函式自己的輸出倒推軸。"""
     captured: dict[str, list[np.ndarray]] = {'design': [], 'kept': []}
@@ -167,8 +182,7 @@ def single_measure(objective: chain.SixCategoryChainObjective, theta: jax.Array)
     r, inputs = capture(objective, theta.astype(jnp.float32))
     (_, _), gradient = jax.jit(jax.value_and_grad(objective, has_aux=True))(theta.astype(jnp.float32))
     return dict(inputs=[str(x.dtype) for x in inputs[:5]], outputs=[str(x.dtype) for x in r.categories[:6]],
-        aux_dtypes=[str(x.dtype) for x in (r.objective_total, r.product_total, r.low_frequency.screening_total,
-            r.low_frequency.big_peak_proxy_db, r.low_frequency.objective_total)],
+        aux_dtypes=[str(x.dtype) for x in (r.objective_total, r.product_total, r.categories.low_frequency_axes)],
         gradient_dtype=str(gradient.dtype), finite=bool(jnp.all(jnp.isfinite(gradient)) & jnp.isfinite(r.objective_total)))
 
 
@@ -202,9 +216,6 @@ def rejections(model: ReducedModel, designs: tuple[old.SurfaceDesign, ...], c: S
         'measured': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=measured), *designs[1:]), c, scattering_by_wall=scattering_by_wall),
         'order': lambda: factory(model, designs, c._replace(patch_ids=c.patch_ids[::-1]), scattering_by_wall=scattering_by_wall),
         'axis': lambda: factory(model, designs, c._replace(fem_frequencies_hz=c.fem_frequencies_hz[:-1]), scattering_by_wall=scattering_by_wall),
-        'objective': lambda: chain.six_category_chain_objective(model, designs, c.objective(),
-            c._replace(objective_proxy_weight=c.objective_proxy_weight+1), air=air, ranges=ranges,
-            frequencies=model.frequencies_hz, scattering_by_wall=scattering_by_wall),
         'rigid': lambda: factory(model, (dataclasses.replace(designs[0], kept_material=None), *designs[1:]), c, scattering_by_wall=scattering_by_wall)}
     result: dict[str, object] = dict(material_flags=scoring.constant_material_flags(materials).tolist())
     for name, call in calls.items():
@@ -234,12 +245,12 @@ def gradient_designs(scheme: Scheme, c: SixCategoryConstants) -> tuple[old.Surfa
 
 
 def main(output: Path) -> None:
-    # 第一個控制用既有 _zone_rom_case 小房、同一份替身、同一組設計；不以六類可估性放寬低頻逐位要求。
+    # 第一個控制用既有 _zone_rom_case 小房、同一份替身、同一組設計；低頻三軸照正式評分比。
     zone_model = _build(output.parent)
     problem = _problem(zone_model)
     zone_c = cases.constants(zone_scheme())
     zone_theta = jnp.asarray([.071, .063])
-    controls = {'existing_zoned': control(zone_model, problem.designs, zone_c, zone_theta,
+    controls = {'existing_zoned': control(zone_model, zone_scheme(), problem.designs, zone_c, zone_theta,
                                           scattering_by_wall=zone_scheme().scene.scattering_by_wall)}
     scheme = cases.scheme_case('zoned')
     zones = dict(scheme.scene.surface_zones_by_wall or {})
@@ -275,9 +286,10 @@ def main(output: Path) -> None:
             row, end, inputs = material_measure(mount, model, objective, theta, scheme, designs, c)
             materials.append(row)
             end_to_end.append(end)
-            controls[mount] = control(model, designs, c, theta, scattering_by_wall=scheme.scene.scattering_by_wall)
+            controls[mount] = control(model, scheme, designs, c, theta, scattering_by_wall=scheme.scene.scattering_by_wall)
             if mount == 'on_wall':
                 numpy_on_wall = numpy_measure(scheme, designs, theta, inputs, end)
+        ranking = ranking_measure(model, scheme, c)
         # 梯度用既有 zoned 的固定阻抗原牆（#1057 起阻抗提高一成，見 gradient_designs），與上面的保留 Assembly 案例共用同一份幾何。
         # 原牆較反射，交接停在硬上限；不把 stop_gradient 擋掉的權重變化混進差分。
         designs = gradient_designs(cases.scheme_case('zoned'), c)
@@ -292,7 +304,7 @@ def main(output: Path) -> None:
         after = calls
     output.write_text(json.dumps(dict(controls=controls, materials=materials, end_to_end=end_to_end, gradients=gradients,
         single=single, invalid=invalid, rejections=rejected, build_calls=build_calls, build_calls_after_candidates=after,
-        numpy_on_wall=numpy_on_wall, template_axes=template_axes), allow_nan=False))
+        numpy_on_wall=numpy_on_wall, ranking=ranking, ranking_weights=c.category_weights.tolist(), template_axes=template_axes), allow_nan=False))
 
 
 if __name__ == '__main__':

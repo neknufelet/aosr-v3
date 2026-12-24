@@ -68,7 +68,7 @@ def _empty_six_category_arrays() -> SixCategoryArrays:
         reverberation_cost=nan, matching_cost=nan, low_frequency_cost=nan,
         timbre_valid=no, listening_valid=no, reflections_valid=no,
         reverberation_valid=no, matching_valid=no, low_frequency_valid=no,
-        low_frequency_objective=nan, product_total=nan, objective_total=nan,
+        low_frequency_axes=jnp.full((3,), nan), product_total=nan, objective_total=nan,
         reverberation_band_count=zero, reverberation_pair_count=zero,
         schroeder_frequency_hz=nan, capped_by_upper_limit=no,
         matching_floor_breached=no,
@@ -125,7 +125,7 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
             c, impedance_fem, impedance_normal, impedance_early, impedance_paris, fem_pressures, constant_material)
 
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    objective = chain.six_category_chain_objective(model, designs, constants.objective(), constants,
+    objective = chain.six_category_chain_objective(model, designs, constants,
         air=air, ranges=ranges, frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     exported = Scheme.model_validate({**scheme.model_dump(),
         'scene': endpoint.exported_scene(scheme.scene, designs, np.asarray(theta), _settings()).model_dump()})
