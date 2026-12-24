@@ -6,12 +6,14 @@ import concurrent.futures
 import json
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from aosr import runtime
 from governance.status.slow_tests import discover_slow_files
+from tests.engine import _probe_jax_cache
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._probe_jax_cache import CACHE_DIR_NAME, probe_jax_cache_dir
 
@@ -138,20 +140,46 @@ def test_slow_exam_helpers_carry_the_run_cache_only_while_opened(pytester: pytes
     assert (base / CACHE_DIR_NAME).is_dir()
 
 
+def _bound(node: ast.AST, *, inside: bool = False) -> Iterator[str]:
+    """這一句在模組層綁過（或刪掉）的名字，含 ``if``／``try``／迴圈裡面的。
+
+    函式、類別、推導式裡面的區域名字不算（``inside``）；只有推導式裡的海象賦值會留到外面。"""
+    match node:
+        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
+            yield node.name
+            return
+        case ast.Lambda():
+            return
+        case ast.AnnAssign(value=None):  # 只寫型別，沒有綁
+            return
+        case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
+            inside = True
+        case ast.NamedExpr():
+            yield node.target.id
+        case ast.Name(ctx=ast.Store() | ast.Del()) if not inside:
+            yield node.id
+        case ast.alias():
+            yield node.asname or node.name.split(".")[0]
+        case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)) \
+                | ast.MatchMapping(rest=str(name)):
+            yield name
+    for child in ast.iter_child_nodes(node):
+        yield from _bound(child, inside=inside)
+
+
 def _opens_run_cache(source: str) -> bool:
-    """檔頭最外層真的匯入了 ``slow_jax_cache``，而且後面沒被蓋掉；叫什麼名字都行，pytest 認的是夾具本身。"""
+    """檔頭最外層真的匯入了 ``slow_jax_cache``，而且後面沒被蓋掉；叫什麼名字都行，pytest 認的是夾具本身。
+
+    照執行順序套，同名後面的蓋前面的。``if``／``try`` 裡的匯入不算打開、裡面的重綁算蓋掉：看不準就紅。"""
     live: set[str] = set()
     for node in ast.parse(source).body:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            live.discard(node.name)
+        if not (isinstance(node, ast.ImportFrom) and node.module == "tests.engine._probe_jax_cache" and not node.level):
+            live -= set(_bound(node))
             continue
-        for part in ast.walk(node):
-            if isinstance(part, ast.Name) and not isinstance(part.ctx, ast.Load):
-                live.discard(part.id)
-            elif isinstance(part, ast.alias):
-                live.discard(part.asname or part.name)
-        if isinstance(node, ast.ImportFrom) and node.module == "tests.engine._probe_jax_cache" and not node.level:
-            live |= {item.asname or item.name for item in node.names if item.name == "slow_jax_cache"}
+        for item in node.names:
+            live.discard(item.asname or item.name)
+            if item.name == "slow_jax_cache":
+                live.add(item.asname or item.name)
     return bool(live)
 
 
@@ -164,8 +192,27 @@ def _opens_run_cache(source: str) -> bool:
     ("from tests.engine._scheme_cache import slow_jax_cache as slow_jax_cache", False),
     (f"{PLAIN_IMPORT}\nslow_jax_cache = None", False), (f"{PLAIN_IMPORT}\ndel slow_jax_cache", False),
     (f"{PLAIN_IMPORT}\ndef slow_jax_cache(): pass", False), ("import tests.engine._probe_jax_cache as slow_jax_cache", False),
+    (f"{PLAIN_IMPORT} as cache, opened_jax_cache_dir as cache", False),
+    ("from tests.engine._probe_jax_cache import opened_jax_cache_dir as cache, slow_jax_cache as cache", True),
+    (f"{PLAIN_IMPORT} as cache\nif True:\n    def cache(): pass", False),
+    (f"{PLAIN_IMPORT} as cache\nif True:\n    class cache: pass", False),
+    (f"{PLAIN_IMPORT} as cache\nfor cache in range(2): pass", False), (f"{PLAIN_IMPORT} as cache\nwhile (cache := None): pass", False),
+    (f"{PLAIN_IMPORT} as cache\nwith open('/dev/null') as cache: pass", False),
+    (f"{PLAIN_IMPORT} as cache\ntry:\n    1 / 0\nexcept ZeroDivisionError as cache: pass", False),
+    (f"{PLAIN_IMPORT} as cache\nmatch 1:\n    case cache: pass", False),
+    (f"{PLAIN_IMPORT} as cache\nif True:\n    import json as cache", False),
+    (f"{PLAIN_IMPORT} as cache\n[cache := item for item in range(2)]", False),
+    (f"{PLAIN_IMPORT} as cache\nitems = [cache for cache in range(2)]", True),
+    (f"{PLAIN_IMPORT} as cache\nitems = {{cache: 1 for cache in range(2)}}, (lambda cache: cache)", True),
+    (f"{PLAIN_IMPORT} as cache\ndef other():\n    cache = None\nclass Other:\n    cache = None", True),
+    (f"{PLAIN_IMPORT} as cache\ncache: object", True),
 ])
 def test_slow_exam_import_counts_only_when_it_really_binds_the_fixture(source: str, opens: bool) -> None:
+    """判斷要跟 Python 真的執行完的模組一致：還有沒有哪個名字指著那個夾具。"""
+    module: dict[str, object] = {}
+    if "_scheme_cache" not in source:  # 那支沒有這個名字，執行就是匯入失敗
+        exec(source, module)
+        assert (_probe_jax_cache.slow_jax_cache in module.values()) is opens
     assert _opens_run_cache(source) is opens
 
 
