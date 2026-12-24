@@ -82,8 +82,9 @@ def _comparison(label: str, value: SixComparison) -> list[str]:
         lines.append(f'  {label}正式評分不可估：{value.numpy_unavailable_reason}')
     lines.extend(f'  {label}{name}：低頻三軸代價 {_axes(scores)}' for name, scores in (('替身', value.reduced), ('完整', value.full)))
     notes = value.crossover
-    lines.append(f'  {label}：交接頻率 {_number(notes.schroeder_frequency_hz)} Hz'
-        f'{"（超過上限、截在上限）" if notes.capped_by_upper_limit else ""}；殘響頻帶數 {notes.reverberation_band_count}')
+    lines.append(f'  {label}：f_s（Schroeder 交接頻率，Hz）{_number(notes.schroeder_frequency_hz)}；'
+        f'capped_by_upper_limit（交接超過上限而截斷）{notes.capped_by_upper_limit}；'
+        f'殘響頻帶數 {notes.reverberation_band_count}')
     return lines
 
 
