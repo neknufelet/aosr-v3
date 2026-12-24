@@ -4,11 +4,11 @@
 阻抗順序是 patch_ids；斜入射為 (F, sum(A_patch))，晚期為 (N,F_union,A_paris)。
 共六個輸入：四路阻抗、聲壓 (聲源,座位,F_fem)、constant_material 布林 (N,)；有實測表時是逐頻 (N,F_union)。
 垂直入射阻抗分別為 (N,F_fem)、(N,F_report)。
-product_total 用第一階段常數；objective_total 的低頻項原樣呼叫既有含代理入口。
+低頻那一類是三項低頻尺的三軸相加（#2142：Florian 2026-12-24「改成一樣」），跟正式評分同一把；搜尋沿的 objective_total 就是
+product_total，兩個名字留著給帳本與報告，值恆等。大峰代理不在這裡：它只剩終點報告的舊尺對照。
 """
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import NamedTuple
 
 import jax
@@ -25,15 +25,14 @@ from aosr.physics.reflection_energy_jax import reflection_path_energy
 from aosr.scoring._six_category_constants import CATEGORY_NAMES as CATEGORY_NAMES, PLAN_ONLY_FIELDS as PLAN_ONLY_FIELDS, SixCategoryConstants as SixCategoryConstants
 from aosr.scoring._six_category_build import build_constants as build_constants
 from aosr.scoring._six_category_build import constant_absorption_mask as constant_absorption_mask, constant_material_flags as constant_material_flags
-from aosr.scoring.gradient_objective_jax import gradient_objective_from_pressures
+from aosr.scoring.low_frequency_three_axis_jax import three_axis_from_pressures
 from aosr.scoring.reflections_jax import ReflectionGeometry, reflection_cost_arrays, primary_category_cost
 from aosr.scoring.reverberation_cost_jax import reverberation_cost_arrays, reverberation_eligible
-from aosr.scoring.stage_one_objective_jax import objective_from_pressures
 from aosr.scoring.timbre_cost_jax import cost_arrays
 
 
 class SixCategoryArrays(NamedTuple):
-    """六類產品代價／旗標，搜尋低頻原值、兩種合分，另保留衰減與交接診斷。"""
+    """六類代價／旗標、低頻那一類的三軸（超低頻、中低頻、座位）、合分（兩個名字同一個值），另保留衰減與交接診斷。"""
 
     timbre_cost: jax.Array
     listening_cost: jax.Array
@@ -47,7 +46,7 @@ class SixCategoryArrays(NamedTuple):
     reverberation_valid: jax.Array
     matching_valid: jax.Array
     low_frequency_valid: jax.Array
-    low_frequency_objective: jax.Array
+    low_frequency_axes: jax.Array
     product_total: jax.Array
     objective_total: jax.Array
     reverberation_band_count: jax.Array
@@ -139,14 +138,10 @@ def _reverberation(c: SixCategoryConstants, patches: jax.Array) -> tuple[jax.Arr
     return jnp.where(eligible, result.category_cost, jnp.nan), result.band_count, result.pair_count
 
 
-def category_totals(costs: jax.Array, valid: jax.Array, low_frequency_objective: jax.Array,
-                    weights: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+def category_totals(costs: jax.Array, valid: jax.Array, weights: jax.Array) -> tuple[jax.Array, jax.Array]:
     """雙層遮罩：先替掉不可用類再乘權重，最後才標 NaN；單獨可驗每一類旗標。"""
     safe = jnp.where(valid, costs, 0.0)
-    product = jnp.sum(weights*safe)
-    objective = jnp.sum(weights[:-1]*safe[:-1])+weights[-1]*jnp.where(valid[-1], low_frequency_objective, 0.0)
-    return (jnp.where(valid, costs, jnp.nan), jnp.where(jnp.all(valid), product, jnp.nan),
-            jnp.where(jnp.all(valid), objective, jnp.nan))
+    return jnp.where(valid, costs, jnp.nan), jnp.where(jnp.all(valid), jnp.sum(weights*safe), jnp.nan)
 
 
 def six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, impedance_normal: jax.Array,
@@ -158,20 +153,7 @@ def six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, impeda
     裸實測表（MeasuredImpedance）照產品入口逐頻分流：傳 (N, F_union)（constant_absorption_mask），表內 True、表外 False。
     輸入順序必須照 c.patch_ids（這裡只守旗標長度，無法檢查材料身分）。
     旗標 True 的面片，impedance_paris[n,:,0] 必須是真 Z，且該面片整列阻抗有限。
-    任一類無效則兩種合分 NaN。
-    """
-    def low_frequency(pressures: jax.Array) -> jax.Array:
-        return gradient_objective_from_pressures(c.objective(), pressures).objective_total
-    return _six_category_costs(c, impedance_fem, impedance_normal, impedance_early, impedance_paris,
-                               fem_pressures, constant_material, low_frequency=low_frequency)
-
-
-def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, impedance_normal: jax.Array,
-                       impedance_early: jax.Array, impedance_paris: jax.Array, fem_pressures: jax.Array,
-                       constant_material: jax.Array, *, low_frequency: Callable[[jax.Array], jax.Array]) -> SixCategoryArrays:
-    """共用本體；低頻函式接收安全聲壓 (F,S,L)，也可傳回呼叫端已算好的低頻值。
-
-    預算低頻可來自未替換聲壓；無效聲壓仍將 J 標 NaN（梯度可非有限）而判不可估，安全替換不改有效點的微分。
+    任一類無效則合分 NaN；無效聲壓先換成安全值再評分，不改有效點的微分。
     """
     if (constant_material.shape not in ((len(c.patch_ids),), (len(c.patch_ids), len(c.union_frequencies_hz)))
             or constant_material.dtype != jnp.bool_):
@@ -204,13 +186,12 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
     pressure_valid = jnp.all(jnp.isfinite(fem_pressures) & (energy > 0.0)) & jnp.all(jnp.isfinite(impedance_fem))
     safe_pressure = jnp.where(pressure_valid, fem_pressures, jnp.ones_like(fem_pressures))
     pressures = jnp.transpose(safe_pressure, (2, 0, 1))
-    product = objective_from_pressures(c.product(), pressures).screening_total
-    objective = low_frequency(pressures)
-    raw = jnp.stack((timbre.category_costs[0], timbre.category_costs[1], reflection, reverb, timbre.category_costs[2], product))
-    valid = jnp.isfinite(raw).at[-1].set(pressure_valid & jnp.isfinite(product) & jnp.isfinite(objective))
-    values, product_total, objective_total = category_totals(raw, valid, objective, jnp.asarray(c.category_weights, dtype=energy.dtype))
+    low = three_axis_from_pressures(c.low_frequency(), pressures)
+    raw = jnp.stack((timbre.category_costs[0], timbre.category_costs[1], reflection, reverb, timbre.category_costs[2], low.sum3))
+    valid = jnp.isfinite(raw).at[-1].set(pressure_valid & jnp.isfinite(low.sum3))
+    values, total = category_totals(raw, valid, jnp.asarray(c.category_weights, dtype=energy.dtype))
     return SixCategoryArrays(values[0], values[1], values[2], values[3], values[4], values[5],
-        valid[0], valid[1], valid[2], valid[3], valid[4], valid[5], jnp.where(valid[-1], objective, jnp.nan),
-        product_total, objective_total,
+        valid[0], valid[1], valid[2], valid[3], valid[4], valid[5], jnp.where(valid[-1], low.axes, jnp.nan),
+        total, total,
         bands, pairs, fs.values, weights.capped_by_upper_limit,
         jnp.any(timbre.matching_components[1] > 0.0))

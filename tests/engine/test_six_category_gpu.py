@@ -36,8 +36,11 @@ def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
     return data
 
 
-def test_single_low_frequency_control_is_bitwise(measured: dict[str, object]) -> None:
-    assert measured['control_equal'] == [True]*3, measured['control_hex']
+def test_single_pressure_low_frequency_axes_stay_within_the_search_ruler(measured: dict[str, object]) -> None:
+    """抓：單精度聲壓讓三項低頻尺（排序、截零、均方根）的哪一軸離開雙精度（#2142；沿用搜尋那把尺，沒有新訂容差）。"""
+    axes = cast(dict[str, list[float]], measured['low_axes'])
+    errors = [abs(a-b) for a, b in zip(axes['single'], axes['double'], strict=True)]
+    assert len(errors) == 3 and max(errors) <= contract_value('six_category_search_gpu_single_vs_cpu_double'), axes
 
 
 def _review_probe_env(jax_cache_dir: Path | None = None) -> dict[str, str]:

@@ -12,7 +12,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from aosr.gradient import material_gradient as g, material_gradient_loop as loop, six_category_chain as chain
-from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from aosr.scoring.six_category_jax import SixCategoryArrays, category_totals
 from tests.engine.test_material_gradient import _designs, _settings, DESCENT_CASE
 from aosr.gradient import run, material_gradient_ledger as ledger, template_rounds as rounds, template_segment as segment, template_ledger as templates
@@ -25,11 +24,10 @@ from tests.engine.test_material_gradient_templates import _context
 def aux(value: jax.Array, valid: jax.Array) -> chain.SixCategoryChainAux:
     zero = value * 0.
     cost = jnp.where(valid, value, jnp.nan)
-    low = GradientObjectiveArrays(zero[None], zero[None], zero, zero, zero, zero, zero, zero)
     categories = SixCategoryArrays(cost, zero, zero, zero, zero, zero, valid, valid, valid, valid, valid, valid,
-        zero, cost, cost, jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False), jnp.asarray(False))
+        jnp.stack((zero, zero, zero)), cost, cost, jnp.asarray(1), jnp.asarray(1), zero, jnp.asarray(False), jnp.asarray(False))
     # 故意保留有限 J/product，證明逐類閘門會拒收，不能只靠總分的 NaN 比較。
-    return chain.SixCategoryChainAux(categories, low, value, value)
+    return chain.SixCategoryChainAux(categories, value, value)
 
 
 
@@ -91,8 +89,7 @@ def template_nan(directory: Path, *, all_quick: bool, retune: bool) -> dict[str,
         rows_finite=all(np.isfinite(row.value) and all(x is not None and np.isfinite(x) for x in row.components) for row in rows))
 
 def main(output: Path) -> None:
-    _, product, objective = category_totals(jnp.asarray([1.,2.,3.,4.,5.,7.]), jnp.ones(6,dtype=bool),
-        jnp.asarray(5.), jnp.asarray([1.,1.,1.,1.,1.,.25]))
+    _, total = category_totals(jnp.asarray([1.,2.,3.,4.,5.,7.]), jnp.ones(6,dtype=bool), jnp.asarray([1.,1.,1.,1.,1.,.25]))
     settings = _settings()
     bounds = (np.asarray([0.]), np.asarray([1.]))
     def invalid(theta: jax.Array) -> tuple[jax.Array, chain.SixCategoryChainAux]:
@@ -139,7 +136,7 @@ def main(output: Path) -> None:
     rows = ledger.read_ledger(path)[1]
     decision = rows[-1].decision
     assert decision is not None
-    output.write_text(json.dumps(dict(weighted_totals=[float(objective),float(product)], templates=[template_nan(output.parent, all_quick=all_bad, retune=retune)
+    output.write_text(json.dumps(dict(weighted_total=float(total), templates=[template_nan(output.parent, all_quick=all_bad, retune=retune)
         for all_bad,retune in ((True,False),(False,False),(False,True))],
         candidate_ledger_finite=all(np.isfinite(row.value) for row in rows),
         candidate_ledger_reasons=[item.rejection for item in decision.outcomes if item.rejection],

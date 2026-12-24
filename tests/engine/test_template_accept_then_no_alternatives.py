@@ -76,19 +76,19 @@ def test_real_template_ledger_round_trip_after_accept_leaves_no_alternatives(tmp
     header = synthetic_header(settings, start_surfaces, kept_walls([20000.0] * 6)).model_copy(
         update={"fixed_surfaces": fixed, "allowed_targets": allowed, "max_depths": max_depths})
     names = ("x0.layer1.thickness_m",)
-    c_start = expand_components(4.0, 1.0, (4.0, 2.0, 0.5))
-    c_quick = expand_components(2.0, 0.5, (2.0, 1.0, 0.25))
-    c_after = expand_components(1.0, 0.25, (1.0, 0.5, 0.125))
-    origin = template_ledger.TemplateStart(start_surfaces, (float(0.1).hex(),), 4.0, 1.0, c_start)
+    c_start = expand_components(4.0, 4.0, (4.0, 2.0, 0.5))
+    c_quick = expand_components(2.0, 2.0, (2.0, 1.0, 0.25))
+    c_after = expand_components(1.0, 1.0, (1.0, 0.5, 0.125))
+    origin = template_ledger.TemplateStart(start_surfaces, (float(0.1).hex(),), 4.0, 4.0, c_start)
     qrow = template_ledger.quick_row(0, 0, rounds.QuickScore(
-        "x0", "fam_b", after_surfaces, names, np.asarray([0.05]), 2.0, 0.5, c_quick, 0.1))
+        "x0", "fam_b", after_surfaces, names, np.asarray([0.05]), 2.0, 2.0, c_quick, 0.1))
     base_res = search.DescentResult(
-        np.asarray([0.1]), (search.DescentStep(0, (0.1,), 4.0, 1.0, c_start, 0.0, 0.0, 0.05),),
+        np.asarray([0.1]), (search.DescentStep(0, (0.1,), 4.0, 4.0, c_start, 0.0, 0.0, 0.05),),
         search.STOP_STEP, 0.0, 1)
     cand_res = search.DescentResult(
         np.asarray([0.05]),
-        (search.DescentStep(0, (0.05,), 2.0, 0.5, c_quick, 0.0, 0.0, 0.05),
-         search.DescentStep(1, (0.05,), 1.0, 0.25, c_after, 0.0, 0.0, 0.05)),
+        (search.DescentStep(0, (0.05,), 2.0, 2.0, c_quick, 0.0, 0.0, 0.05),
+         search.DescentStep(1, (0.05,), 1.0, 1.0, c_after, 0.0, 0.0, 0.05)),
         search.STOP_STEP, 0.0, 2)
     decision = TemplateDecision(
         baseline_value=4.0, quick_count=1, threshold=settings.candidates.improvement_threshold,
@@ -96,7 +96,7 @@ def test_real_template_ledger_round_trip_after_accept_leaves_no_alternatives(tmp
         outcomes=(TemplateOutcome(candidate="x0->fam_b", quick_value=2.0, value=1.0, improvement=3.0),))
     drow = template_ledger.decision_row(
         4, 0, surfaces=after_surfaces, variable_names=names, theta_hex=(float(0.05).hex(),),
-        value=1.0, screening_total=0.25, components=c_after, seconds=0.2, decision=decision,
+        value=1.0, screening_total=1.0, components=c_after, seconds=0.2, decision=decision,
         stop_reason=TEMPLATE_STOP_NO_ALTERNATIVES)
     rows = (qrow, *template_ledger.segment_rows(base_res, "baseline_retune", 1, round=0, surfaces=start_surfaces, variable_names=names),
             *template_ledger.segment_rows(cand_res, "candidate_retune", 2, round=0, surfaces=after_surfaces, variable_names=names, candidate="x0->fam_b"),

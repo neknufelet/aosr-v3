@@ -12,7 +12,7 @@ from typing import cast
 
 import pytest
 
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
 from aosr.gui.gradient_plan import GradientRequest
@@ -21,7 +21,7 @@ from aosr.gui.zone_result import Improvement, improvement
 from aosr.reporting.display import LABELS
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from aosr.scoring import gradient_objective_settings
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
 from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
 from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _jobs, _scheme
@@ -30,9 +30,9 @@ from tests.engine.test_gui_vpr_results import (
 
 Doc = dict[str, object]
 FAMILY = SETTINGS.family[0].id
-# 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～300 只是低頻頻響那一類的範圍（#1235）。
+# 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～250 只是低頻頻響那一類的範圍（#1235）。
 STAGE_THREE = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
-               "其中「低頻頻響」那一類算 30～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
+               "其中「低頻頻響」那一類算 30～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
 SHORT = "有 VPR：這一跑的分數只能參考"
 RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：300 Hz 以下的數字只能參考；"
           "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
@@ -218,8 +218,14 @@ def test_a_run_whose_scheme_file_is_gone_still_answers_and_has_no_line(tmp_path:
 
 # ---- 出句子的函式 ----
 
+def _section_value(registry: QualityTargets, key: str) -> object:
+    entry = registry.stage_one(PURPOSE).entry(key)
+    assert isinstance(entry, SettingEntry)
+    return entry.value
+
+
 def test_the_sentence_changes_when_the_stage_three_range_reaches_above_the_band(tmp_path: Path) -> None:
-    """現行 30～300、界線 300：低頻頻響那一類的上界剛好等於界線，整段在界線以下。上界改到界線以上時那一類只有一段在界線
+    """現行 30～250（三軸頻段合起來）、界線 300：低頻頻響那一類整段在界線以下，上界剛好等於界線也算。上界改到界線以上時那一類只有一段在界線
     以下，但合分照樣含著它，結論一樣是整跑都只能參考，不放寬成「只有界線以下那部分」（#1235）。那一類整段不在界線以下
     （下界剛好等於界線也算不在，跟結果頁 ``marked_categories`` 同一條）時這一句的理由不成立：報錯，不印。"""
     registry = load_quality_targets(TARGETS)
@@ -227,44 +233,44 @@ def test_the_sentence_changes_when_the_stage_three_range_reaches_above_the_band(
     # 類名跟結果頁那一列同一個字。
     assert f"「{LABELS['low_frequency_response']}」那一類" in STAGE_THREE
     head = "後牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
-    wider = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 300.5]", section="[[stage_one]]")
+    wider = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[40.0, 300.5]", section="[[stage_one]]")
     assert reference_only.stage_three_block(["後牆"], wider, PURPOSE) == {
         "sentence": "後牆" + SHORT, "why_label": "為什麼",
         "why": head + "其中「低頻頻響」那一類算 40～300.5 Hz，有一段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY}
-    lower = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[40.0, 250.0]", section="[[stage_one]]")
+    lower = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[40.0, 300.0]", section="[[stage_one]]")
     block = reference_only.stage_three_block(["後牆"], lower, PURPOSE)
     assert block is not None and block["why"] == (
-        head + "其中「低頻頻響」那一類算 40～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY)
-    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0, 400.0]", section="[[stage_one]]")
+        head + "其中「低頻頻響」那一類算 40～300 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。" + WHY)
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[300.0, 400.0]", section="[[stage_one]]")
     with pytest.raises(ValueError, match="沒有一段在 300 Hz 以下"):
         reference_only.stage_three_block(["後牆"], above, PURPOSE)
 
 
 def test_the_range_is_the_one_the_gradient_objective_reads_and_a_bad_one_is_an_error(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert reference_only.GRADIENT_RANGE_KEY == gradient_objective_settings.SCORED_RANGE_KEY
     registry = load_quality_targets(TARGETS)
-    settings = gradient_objective_settings.gradient_objective_settings(registry, PURPOSE)
-    assert settings.stage_one.scored_range_hz == (30.0, 300.0)
+    measure = three_axis_settings(registry, PURPOSE).measure  # 搜尋與正式評分讀的同一把尺（#2142）
+    assert [_section_value(registry, key) for key in reference_only.GRADIENT_RANGE_KEYS] == [
+        measure.low_band_hz, measure.mid_band_hz, measure.seat_range_hz] == [(30.0, 100.0), (100.0, 250.0), (30.0, 250.0)]
     assert reference_only.stage_three_block([], registry, PURPOSE) is None
-    three = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0, 100.0, 300.0]", section="[[stage_one]]")
+    three = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[30.0, 100.0, 300.0]", section="[[stage_one]]")
     with pytest.raises(TypeError, match="不是一段頻率範圍"):  # 三個數不是一段
         reference_only.stage_three_block(["前牆"], three, PURPOSE)
     # 同一段裡不是量法設定的（權重表）、值不是一組數的（溫度）：都報錯，不當成沒有。
     for key in ("stage_three_gradient.component_weights", "stage_three_gradient.big_peak_proxy_temperature_db"):
-        monkeypatch.setattr(reference_only, "GRADIENT_RANGE_KEY", key)
+        monkeypatch.setattr(reference_only, "GRADIENT_RANGE_KEYS", (key,))
         with pytest.raises(TypeError, match="不是一段頻率範圍"):
             reference_only.stage_three_block(["前牆"], registry, PURPOSE)
 
 
 def test_stage_three_keeps_frequency_precision_in_reason_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reference_only, "registry_band_hz", lambda _registry: 300.0001)
-    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[30.0001, 300.0001]", "[[stage_one]]")
+    within = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[30.0001, 300.0001]", "[[stage_one]]")
     block = reference_only.stage_three_block(["前牆"], within, PURPOSE)
     assert block is not None
     assert "30.0001～300.0001 Hz，整段在 300.0001 Hz 以下" in cast(str, block["why"])
 
-    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEY, "[300.0001, 400.0001]", "[[stage_one]]")
+    above = _registry(tmp_path, reference_only.GRADIENT_RANGE_KEYS, "[300.0001, 400.0001]", "[[stage_one]]")
     with pytest.raises(ValueError) as error:
         reference_only.stage_three_block(["前牆"], above, PURPOSE)
     assert "300.0001～400.0001 Hz 沒有一段在 300.0001 Hz 以下" in str(error.value)

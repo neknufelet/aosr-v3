@@ -30,9 +30,11 @@ from aosr.gradient.endpoint_run import checked_result
 from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL, fixed_materials, parse_fixed_surfaces
 from aosr.gradient.report import _fixed_text, _kept_texts, material_text
 from aosr.physics.report_surfaces import WholeWallZone
+from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants, gradient_objective_constants
 from tests.engine._material_gradient_templates_probe import SYNTHETIC_SCORES, synthetic_factory
 from tests.engine.test_material_gradient import _presets, _settings
 from tests.engine._material_gradient_legacy import legacy_descent_settings
+from tests.engine._six_search_helpers import old_low_components, old_screening
 from tests.engine.test_material_gradient_mount import (
     _control_kept, _header, _project, test_rigid_identities_equal_mainline_bit_for_bit as _mount_control,
 )
@@ -55,6 +57,12 @@ def _problem(fixed: dict[str, str] | None = None) -> run.GradientProblem:
 
 
 
+def _low_constants() -> GradientObjectiveConstants:
+    from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
+    from tests.engine.test_material_gradient import _gradient_settings, _receivers
+    return gradient_objective_constants(np.asarray(FEM_LANE_FREQUENCIES_HZ), _gradient_settings(), _receivers(), 2)
+
+
 def _old_schema(value: object) -> object:
     """只剔除本次換版欄位，保留歷史數值控制；不重錄舊答案。"""
     if isinstance(value, list):
@@ -66,10 +74,12 @@ def _old_schema(value: object) -> object:
               if key not in ('category_weights','unestimable_trials','rejected_quick','rejected_candidates',
                              'rejection','rejected_evaluations')}
     components = result.get('components')
-    if isinstance(components,list):
-        result['components'] = components[:3]
-    elif isinstance(components,dict):
-        result['components'] = {key:components[key] for key in search.COMPONENT_NAMES[:3]}
+    if isinstance(components, (list, dict)) and len(components) != 3:
+        result['components'] = old_low_components(components)
+        if 'screening_total' in result:
+            result['screening_total'] = old_screening(old_low_components(components), _low_constants())
+    if 'score_constants' in result:
+        result['score_constants'] = ledger.score_constants(_low_constants()).model_dump(mode='json')
     if result.get('ledger_version') == ledger.LEDGER_VERSION:
         result['ledger_version'] = ledger.LEGACY_LEDGER_VERSION
     elif result.get('ledger_version') == templates.TEMPLATE_LEDGER_VERSION:
@@ -77,11 +87,7 @@ def _old_schema(value: object) -> object:
     if result.get('format_version') == run.RESULT_VERSION:
         result['format_version'] = run.LOW_FREQUENCY_RESULT_VERSION
     if 'objective_fingerprint' in result:
-        from aosr.scoring.gradient_objective_jax import gradient_objective_constants
-        from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
-        from tests.engine.test_material_gradient import _gradient_settings, _receivers
-        result['objective_fingerprint'] = ledger.objective_fingerprint(gradient_objective_constants(
-            np.asarray(FEM_LANE_FREQUENCIES_HZ), _gradient_settings(), _receivers(), 2))
+        result['objective_fingerprint'] = ledger.objective_fingerprint(_low_constants())
     return result
 
 def _snapshot(folder: Path) -> dict[str, str]:

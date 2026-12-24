@@ -31,12 +31,15 @@ def reviewed(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[s
 
 
 @pytest.mark.parametrize('case',('normal','kept'))
-def test_single_low_frequency_has_one_bitwise_source_and_scores_hold(reviewed: dict[str,object],case: str) -> None:
+def test_single_total_has_no_extra_low_frequency_term_and_scores_hold(reviewed: dict[str,object],case: str) -> None:
     points = cast(list[dict[str,object]],cast(dict[str,object],reviewed[case])['points'])
     assert len(points) == 9
-    assert all(point['low_bitwise'] for point in points),[p['low_hex'] for p in points]
+    assert all(point['same_total'] == [True,True] for point in points)
+    for point in points:
+        axes,cost = cast(list[float],point['low_axes']),cast(float,point['low_cost'])
+        assert len(axes) == 3 and math.isclose(math.fsum(axes),cost,rel_tol=1e-14),point
     assert all(point['scores_checked'] for point in points)
-    assert all(point['forward_low_bitwise'] and point['forward_scores_checked'] for point in points)
+    assert all(point['forward_scores_checked'] for point in points)
 
 
 @pytest.mark.parametrize('case',('normal','kept'))

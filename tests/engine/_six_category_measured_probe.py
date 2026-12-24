@@ -162,7 +162,7 @@ def main(output: Path) -> None:
     designs, _ = designs_with_tables(scheme, c)
     theta = jnp.asarray(old.baseline_theta(designs))
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    objective = chain.six_category_chain_objective(model, designs, c.objective(), c, air=air, ranges=ranges,
+    objective = chain.six_category_chain_objective(model, designs, c, air=air, ranges=ranges,
                                                    frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     calls: list[tuple[jax.Array, ...]] = []
     def observe(constants: SixCategoryConstants, *args: jax.Array) -> object:

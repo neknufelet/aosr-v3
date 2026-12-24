@@ -16,7 +16,8 @@ from aosr.config.construction_environment import construction_environment
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.scoring.gradient_objective_settings import legacy_gradient_objective_settings
-from tests.engine._six_search_helpers import six_objective
+from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
+from tests.engine._six_search_helpers import old_low_components, old_screening, six_objective
 from tests.engine._gradient_probe_env import endpoint_probe_env
 
 
@@ -31,21 +32,23 @@ def legacy_endpoint_copy(directory: Path, source: Path, name: str = 'legacy-endp
     return target
 
 
-def _downgrade(folder: Path, low_fingerprint: str) -> None:
+def _downgrade(folder: Path, low: GradientObjectiveConstants) -> None:
+    old_constants = ledger.score_constants(low).model_dump(mode='json')
     for name, version in ((run.LEDGER_FILE, 'aosr.material_gradient_ledger.v5'),
                           (run.TEMPLATES_FILE, 'aosr.material_gradient_templates.v2')):
         path = folder / name
         header, *rows = [json.loads(line) for line in path.read_text().splitlines()]
-        header.update(ledger_version=version, objective_fingerprint=low_fingerprint)
-        header['score_constants'].pop('category_weights')
+        header.update(ledger_version=version, objective_fingerprint=ledger.objective_fingerprint(low), score_constants=old_constants)
         if name == run.TEMPLATES_FILE:
             header['base_ledger_sha256'] = run.file_sha256(folder / run.LEDGER_FILE)
         for row in rows:
-            row['components'] = row['components'][:3]
+            row['components'] = old_low_components(row['components'])
+            row['screening_total'] = old_screening(row['components'], low)
         path.write_text(''.join(json.dumps(item, ensure_ascii=False)+'\n' for item in (header,*rows)))
     result = json.loads((folder / run.RESULT_FILE).read_text())
     result['format_version'] = run.LOW_FREQUENCY_MOUNTED_RESULT_VERSION if result['format_version'] == run.MOUNTED_RESULT_VERSION else run.LOW_FREQUENCY_RESULT_VERSION
-    result['components'] = {name: result['components'][name] for name in g.COMPONENT_NAMES[:3]}
+    result['components'] = old_low_components(result['components'])
+    result['screening_total'] = old_screening(result['components'], low)
     result.update(ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE), template_ledger_sha256=run.file_sha256(folder / run.TEMPLATES_FILE))
     (folder / run.RESULT_FILE).write_text(json.dumps(result))
 
@@ -66,7 +69,7 @@ def main(folder: Path) -> None:
     run._fresh(problem, folder / run.LEDGER_FILE, None)
     run._template_segment(problem, folder, None)
     run.write_result(folder, problem)
-    _downgrade(folder, ledger.objective_fingerprint(constants))
+    _downgrade(folder, constants)
     previous = legacy_gradient_objective_settings(load_quality_targets(config_path('quality_targets.toml')), project.purpose)
     run.write_json_atomic(folder / run.PROJECT_FILE, project.model_copy(update={'objective_settings_fingerprint':previous.fingerprint}))
 

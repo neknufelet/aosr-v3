@@ -138,7 +138,7 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
     這一輪的停止原因（沒開的輪只有決定列：沒有候選、照停止原因講）。
 
     照 ``templates.jsonl`` 的原始文字讀（網頁行程不載入物理，同 :func:`descent_steps`）：``quick_score`` 列的 ``value``
-    是搜尋自己的梯度目標合分（越小越好、沒重調的粗篩），跟結果頁的總分不是同一把尺；現狀是決定列的 ``baseline_value``
+    是搜尋的合分（越小越好、沒重調的粗篩）：#2142 起跟結果頁的總分同一把尺、只差聲壓是替身算的，更舊的帳本是舊低頻尺；現狀是決定列的 ``baseline_value``
     （起點配置重調後），換不換照重調後（決定列 ``outcomes`` 的 ``value``）跟它比。讀不懂的列不算；還沒有決定列的那一輪
     不列（接續時那半輪會丟掉重跑）。沒有帳本回空的。"""
     path = folder / TEMPLATES_FILE

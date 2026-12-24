@@ -46,9 +46,7 @@ from aosr.reporting.pipeline import run_scheme
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, ReasonCode, TimbreChannelsPayload
 from aosr.reporting.validation import checked_inputs
-from tests.engine._six_category_jax_cases import (
-    numpy_result, objective_low_frequency_cost, on_objective_ruler, scheme_case,
-)
+from tests.engine._six_category_jax_cases import numpy_result, scheme_case
 from tests.engine.test_fem_reduced import _settings
 from tests.engine.test_material_gradient_cli import (
     BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, _run, _settings_text, _start_args,
@@ -191,7 +189,7 @@ def _oracle(folder: Path, checked: endpoint.EndpointResult, baseline: np.ndarray
     record = endpoint_run.read_endpoint(folder)
     assert record.six_category is not None
     direct, numpy_equal, bound_equal = [], [], []
-    axes_distinct = False
+    totals_same = True
     for items, theta, full, reduced, saved in (
         (designs, np.asarray(checked.report.exported_theta), checked.full_pressure, checked.reduced_pressure, record.six_category.endpoint),
         (originals, np.empty(0), baseline, None, record.six_category.baseline)):
@@ -210,27 +208,26 @@ def _oracle(folder: Path, checked: endpoint.EndpointResult, baseline: np.ndarray
             reduced = np.asarray(values)
         for pressure, scores, notes in ((reduced, saved.reduced, saved.crossover), (full, saved.full, saved.crossover)):
             arrays = six_category_costs(c, *impedances, jnp.asarray(pressure.transpose(1, 2, 0)), jnp.asarray(constant_absorption_mask(materials, c.union_frequencies_hz)))
-            expected = [*(float(v) for v in arrays[:6]), float(arrays.objective_total), float(arrays.product_total), float(arrays.low_frequency_objective)]
-            actual = [*scores.categories, scores.objective_total, scores.product_total, scores.low_frequency_objective]
+            expected = [*(float(v) for v in arrays[:6]), float(arrays.objective_total), float(arrays.product_total), *(float(v) for v in arrays.low_frequency_axes)]
+            assert scores.low_frequency_axes is not None
+            actual = [*scores.categories, scores.objective_total, scores.product_total, *scores.low_frequency_axes]
             equal = np.asarray(actual, dtype=float).tobytes() == np.asarray(expected).tobytes()
             equal &= notes.schroeder_frequency_hz is not None and notes.schroeder_frequency_hz.hex() == float(arrays.schroeder_frequency_hz).hex()
             equal &= notes.capped_by_upper_limit == bool(arrays.capped_by_upper_limit)
             equal &= notes.reverberation_band_count == int(arrays.reverberation_band_count)
             direct.append(bool(equal))
-            axes_distinct |= float(arrays.objective_total) != float(arrays.product_total)
+            totals_same &= float(arrays.objective_total) == float(arrays.product_total)
         surface_materials = endpoint.materials_from_surfaces(items, theta, settings)
         material_scheme = scheme.model_copy(update={'scene': endpoint.scene_with_materials(scheme.scene, surface_materials)})
         reference, costs, total = _numpy_reference(material_scheme, full)
         assert saved.numpy_total is not None
         numpy_equal.append(np.asarray(saved.numpy_categories).tobytes() == costs.tobytes() and saved.numpy_total.hex() == total.hex())
-        # 正式那一類低頻是三項低頻尺（#1986）；比 JAX 之前換成梯度目標那把尺的獨立重算，容差不變。
-        ours, our_total = on_objective_ruler(costs, total, objective_low_frequency_cost(reference), c.category_weights)
-        bound = float(np.dot(c.category_weights, _tolerances(ours)))
+        bound = float(np.dot(c.category_weights, _tolerances(costs)))
         assert saved.full.product_total is not None
-        bound_equal.append(abs(saved.full.product_total - our_total) <= bound)
+        bound_equal.append(abs(saved.full.product_total - total) <= bound)
     context = endpoint_six.ScoringContext(scheme, c, caps, directivity, 'calc-v1:' + '0' * 64, 'phys-v1:' + '0' * 64, 'test')
     failures = _unavailable_controls(context, scheme, baseline, reference, arrays)
-    return direct, numpy_equal, bound_equal, axes_distinct, failures
+    return direct, numpy_equal, bound_equal, totals_same, failures
 
 
 def _bad_energy_key_entry(folder: Path, checked: endpoint.EndpointResult, baseline: np.ndarray) -> bool:
@@ -328,14 +325,16 @@ def main(directory: Path) -> None:
     equal = True
     for name in ('reduced', 'full'):
         b, e, gain = getattr(six.baseline, name), getattr(six.endpoint, name), getattr(six.improvement, name)
-        for key in ('objective_total', 'product_total', 'proxy_db', 'low_frequency_objective'):
+        for key in ('objective_total', 'product_total'):
             equal &= getattr(gain, key).hex() == (getattr(b, key) - getattr(e, key)).hex()
-        equal &= all(_same_subtraction(b, e, g) for b, e, g in zip(b.categories, e.categories, gain.categories, strict=True))
+        assert b.low_frequency_axes is not None and e.low_frequency_axes is not None and gain.low_frequency_axes is not None
+        equal &= all(_same_subtraction(x, y, z) for x, y, z in zip((*b.categories, *b.low_frequency_axes),
+            (*e.categories, *e.low_frequency_axes), (*gain.categories, *gain.low_frequency_axes), strict=True))
     equal &= _same_subtraction(six.baseline.numpy_total, six.endpoint.numpy_total, six.improvement.numpy_total)
     equal &= all(_same_subtraction(b, e, g) for b, e, g in zip(six.baseline.numpy_categories, six.endpoint.numpy_categories, six.improvement.numpy_categories, strict=True))
     output = dict(version=record.format_version, record=record.model_dump(mode='json'), report=render_report(folder),
         solves=len(solves), expected_solves=2 * len(captured[0].full_pressure), jax_bitwise=direct, numpy_bitwise=numpy_equal,
-        within_registered_sum_bound=bound_equal, axes_distinct=distinct, improvement_bitwise=bool(equal), numpy_failure_recorded=failures[0],
+        within_registered_sum_bound=bound_equal, totals_same=distinct, improvement_bitwise=bool(equal), numpy_failure_recorded=failures[0],
         numpy_missing_category_recorded=failures[1], invalid_crossover_recorded=failures[2], source_order_reversed=True,
         purpose_overridden=True, bad_energy_key_failed=bad_key_failed,
         diagnostics=all(v.schroeder_frequency_hz is not None and v.schroeder_frequency_hz > 0 and isinstance(v.capped_by_upper_limit, bool) and v.reverberation_band_count > 0

@@ -40,13 +40,13 @@ from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
 from aosr.gradient.material_gradient_ledger import (
-    LEGACY_LEDGER_VERSIONS, PRE_PROXY_LEDGER_VERSION, MaterialGradientHeader, MaterialGradientRow, read_ledger,
+    LEDGER_VERSION, LEGACY_LEDGER_VERSIONS, OLD_RULER_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION, MaterialGradientHeader, MaterialGradientRow, read_ledger,
 )
 from aosr.gradient.run import (
     LEDGER_FILE, RESULT_FILE, STATUS_FILE, STOP_FILE, TEMPLATES_FILE, GradientProject, GradientStatus, Layout,
     file_sha256, ledger_progress, project_presets, project_settings, project_wall_materials, read_project, surface_specs,
 )
-from aosr.gradient.template_ledger import TemplateRow, decisions_seconds, read_template_ledger, template_progress
+from aosr.gradient.template_ledger import OLD_RULER_TEMPLATE_LEDGER_VERSION, TemplateRow, decisions_seconds, read_template_ledger, template_progress
 from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import Scheme, load_scheme
 
@@ -58,6 +58,7 @@ RETUNED: Final = "重調過"
 NOT_RETUNABLE: Final = "無可重調變數"
 ENDPOINT_HEADING: Final = "終點完整模型重算（"
 LEGACY_SCORE_NOTE: Final = "加大峰代理之前的帳本：值就是舊合分，沒有新合分與代理（接續會拒收、要重跑）"
+OLD_RULER_NOTE: Final = "舊尺：這一次搜尋用的是舊的低頻分數，跟 02、04 的低頻分數不是同一把，不能互相比；不能接續，要重新開始搜尋"
 LEGACY_ROW_MARK: Final = "（無代理）"
 LEGACY_ENDPOINT_NOTE: Final = "加大峰代理之前的終點：只有舊合分，沒有新合分、代理與上界"
 MOUNT_ON_WALL_LINE: Final = "安裝方式：貼在原牆上（貼樣板的面新增層背後接方案原本那面牆，不是剛背；換樣板沿用）"
@@ -260,7 +261,7 @@ def _extra_words(extras: Mapping[str, float] | None) -> str:
 
 def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
                  kept: dict[str, str], mounted: Mapping[str, str],
-                 settings: MaterialGradientSettings | None = None) -> list[str]:
+                 settings: MaterialGradientSettings | None = None, *, same_ruler: bool = False) -> list[str]:
     if row is None:
         return ["最後的可行點：還沒有（取規格還沒寫進帳本）"]
     book = "換樣板帳本" if isinstance(row, TemplateRow) else "帳本"
@@ -278,7 +279,9 @@ def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,
         thickness = f"{spec.thickness_m * _MM:.3f}" if spec.thickness_m is not None else "？"
         lines.append(f"  {spec.surface_id}：{spec.preset_id}，棉板 {thickness} mm，{cavity}{_extra_words(spec.extras)}"
                      f"{face_text(mounted, spec.surface_id, '')}")
-    lines.append(f"  {_scores(row)}；分項：主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    items = (f"低頻三軸代價 低段 {row.components[0]:.6f}、中段 {row.components[1]:.6f}、座位 {row.components[2]:.6f}" if same_ruler
+             else f"主位起伏 {row.components[0]:.6f} dB、座位穩健性 {row.components[1]:.6f} dB")
+    lines.append(f"  {_scores(row)}；分項：{items}")
     return lines
 
 
@@ -347,7 +350,8 @@ def _template_lines(folder: Path) -> tuple[list[str], TemplateRow | None]:
     except (OSError, ValueError) as error:
         return [TEMPLATE_HEADING, f"  換樣板帳本讀不開：{type(error).__name__}：{error}"], None
     evaluations, rounds, reason = template_progress(rows)
-    legacy = [f"  換樣板帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}"] if any(row.screening_total is None for row in rows) else []
+    legacy = [f"  換樣板帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}"] if any(row.screening_total is None for row in rows) else (
+        [f"  換樣板帳本 {header.ledger_version}：{OLD_RULER_NOTE}"] if header.ledger_version == OLD_RULER_TEMPLATE_LEDGER_VERSION else [])
     lines = [TEMPLATE_HEADING, *legacy, *("  " + line for line in _template_round_lines(rows)),
              f"  換樣板累計求值次數（換樣板帳本記的，不含庚二）：{evaluations}；做完 {rounds} 輪；"
              f"各輪秒數加總 {decisions_seconds(rows):.1f}",
@@ -443,7 +447,8 @@ def _endpoint_section(record: EndpointRecord) -> list[str]:
         return [f"{ENDPOINT_HEADING}{record.finished_at}，引擎 {record.engine_commit or '沒記'}）：",
                 *six_endpoint_lines(record.six_category),
                 f"  完整解次數：終點 {record.report.full_solves}、原牆 {record.baseline.full_solves}",
-                "  低頻歷史對照（以下舊合分／新合分只含低頻，不是上列六類 J）：",
+                ("  低頻歷史對照（舊的低頻分數與大峰，只當診斷，不進上面的總分）：" if record.six_category.same_ruler()
+                 else "  低頻歷史對照（以下舊合分／新合分只含低頻，不是上列六類 J）："),
                 *_legacy_endpoint_section(record)[1:]]
     return _legacy_endpoint_section(record)
 
@@ -665,7 +670,9 @@ def render_report(folder: Path) -> str:
         return "\n".join([*lines, FULL_MODEL_LINE]) + "\n"
     header, rows = read_ledger(ledger, legacy=True)
     evaluations, rounds, _, reason = ledger_progress(rows)
-    if header.ledger_version in LEGACY_LEDGER_VERSIONS:
+    if header.ledger_version == OLD_RULER_LEDGER_VERSION:
+        lines.append(f"帳本 {header.ledger_version}：{OLD_RULER_NOTE}")
+    elif header.ledger_version in LEGACY_LEDGER_VERSIONS:
         lines.append("低頻舊版帳本：只讀，不與六類目標比較")
     if header.ledger_version == PRE_PROXY_LEDGER_VERSION:
         lines.append(f"帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}")
@@ -686,6 +693,6 @@ def render_report(folder: Path) -> str:
     except (OSError, ValueError):
         settings = None
     lines += _point_lines(layout, template_last if template_last is not None else _feasible(rows), _kept_texts(project),
-                          _mounted_texts(project), settings)
+                          _mounted_texts(project), settings, same_ruler=header.ledger_version == LEDGER_VERSION)
     lines += _endpoint_lines(folder, project)
     return "\n".join(lines) + "\n"

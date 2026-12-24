@@ -86,10 +86,10 @@ if TYPE_CHECKING:
 type ObjectiveAux = GradientObjectiveArrays | SixCategoryChainAux
 ChainObjective = Callable[[jax.Array], tuple[jax.Array, ObjectiveAux]]
 Evaluator = Callable[[jax.Array], tuple[tuple[jax.Array, ObjectiveAux], jax.Array]]
-# 低頻控制回三分項；正式搜尋回低頻三分項、六類與兩個總分。
+# 低頻控制回舊尺三分項；正式搜尋回低頻三軸、六類與兩個總分。
 Components = tuple[float, ...]
-# 保留低頻三項的既有位置；之後是六類產品代價、搜尋總分、產品總分。
-COMPONENT_NAMES: Final = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db",
+# 前三格是低頻那一類的三軸（#2142 起；之前是舊尺的主位起伏、座位穩健性、大峰代理），之後是六類代價、搜尋總分、產品總分。
+COMPONENT_NAMES: Final = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat",
     "timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
     "low_frequency_cost", "objective_total", "product_total")
 
@@ -101,14 +101,15 @@ class ObjectiveReading(NamedTuple):
 
 
 def objective_reading(aux: ObjectiveAux) -> ObjectiveReading:
-    """同次求值讀出低頻三項與六類；不可估值留在記憶體，有限性閘門擋在寫列之前。"""
+    """同次求值讀出低頻三軸與六類；不可估值留在記憶體，有限性閘門擋在寫列之前。
+
+    六類的 ``screening_total`` 是低頻那一類的代價（三項低頻尺三軸相加，跟正式評分同一把）；舊鏈照舊是第一階段兩分項合分。"""
     if isinstance(aux, GradientObjectiveArrays):
         old = low_frequency_reading(aux)
         return ObjectiveReading(old.screening_total, old.components, old.objective_total)
-    low = low_frequency_reading(aux.low_frequency)
-    values = (*low.components, *aux.categories[:6], aux.objective_total, aux.product_total)
+    values = (*aux.categories.low_frequency_axes, *aux.categories[:6], aux.objective_total, aux.product_total)
     components = tuple(float(x) for x in values)
-    return ObjectiveReading(low.screening_total, components, float(aux.objective_total))
+    return ObjectiveReading(float(aux.categories.low_frequency_cost), components, float(aux.objective_total))
 
 
 def estimable(value: jax.Array, aux: ObjectiveAux) -> bool:

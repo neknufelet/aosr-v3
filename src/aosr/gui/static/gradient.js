@@ -1436,7 +1436,7 @@ function showJobDepths(plan, names) {
   }));
 }
 
-const TRY_SCALE_NOTE = "合分是搜尋自己的尺（越小越好），跟結果頁的總分不是同一把尺。快篩是換上去先算一次的粗篩；" +
+const TRY_SCALE_NOTE = "合分越小越好，算法跟結果頁的總分一樣，只是用快速模型估，會差一點；改版前搜的用舊的低頻分數，不能跟總分比。快篩是換上去先算一次的粗篩；" +
   "快篩排前面的幾個再重調空腔，換不換是拿重調後跟這一輪現狀（起點配置重調後）比、要好過改善門檻才換。" +
   "表裡「比現狀」有重調的拿重調後比；沒進重調的只能拿快篩比，標「（快篩）」。";
 function score(value) { return value === null || value === undefined ? "—" : value.toFixed(4); }

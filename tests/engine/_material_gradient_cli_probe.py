@@ -156,14 +156,11 @@ def _air(directory: Path, source: Path, surrogate: Path) -> Record:
         "receipt_sha256": file_sha256(receipt_path(surrogate))})
     problem = load_problem(changed)
     scheme, model, _ = check_inputs(changed)
-    score = gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), changed.purpose)
-    constants = gradient_objective_constants(np.asarray(model.frequencies_hz), score, scheme.receiver_set,
-                                             len(model.source_names))
     air, ranges = construction_environment(density_kg_m3=density, sound_speed_m_s=speed)
     _, pairs = checked_inputs(scheme, capabilities=load_capabilities(project.capabilities_path),
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     six = build_constants(scheme.model_copy(update={"purpose": changed.purpose}), pair_inputs={k: v[1] for k, v in pairs.items()})
-    expected = six_category_chain_objective(model, problem.designs, constants, six, air=air, ranges=ranges,
+    expected = six_category_chain_objective(model, problem.designs, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
     theta = jnp.asarray(baseline_theta(problem.designs))
 
@@ -216,19 +213,15 @@ def _control(source: Path, reference: Path) -> Record:
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     six = build_constants(scheme.model_copy(update={"purpose": project.purpose}), pair_inputs={k:v[1] for k,v in pairs.items()})
     air, ranges = construction_environment(density_kg_m3=model.density_kg_m3, sound_speed_m_s=model.sound_speed_m_s)
-    direct = six_category_chain_objective(model, problem.designs, six.objective(), six, air=air, ranges=ranges,
+    direct = six_category_chain_objective(model, problem.designs, six, air=air, ranges=ranges,
         frequencies=model.frequencies_hz, scattering_by_wall=scheme.scene.scattering_by_wall)
-    old = chain_objective(model, problem.designs, six.objective(), air=air, ranges=ranges, frequencies=model.frequencies_hz)
     _, rows = read_ledger(reference / LEDGER_FILE)
     first = rows[0]
     theta = jnp.asarray(first.theta())
     (_, aux), _ = compiled_evaluator(direct)(theta)
-    (_, low), _ = compiled_evaluator(old)(theta)
     actual = [float(x).hex() for x in first.scores()[2]]
     expected = [float(x).hex() for x in objective_reading(aux).components]
-    old_hex = [float(x).hex() for x in objective_reading(low).components]
-    return dict(names=COMPONENT_NAMES, actual=actual, expected=expected, low_old=old_hex,
-                low_bitwise=actual[:3] == old_hex, six_bitwise=actual[3:] == expected[3:],
+    return dict(names=COMPONENT_NAMES, actual=actual, expected=expected,
                 fingerprints=_fingerprints(six), reversed_sources=_reversed_sources(project,scheme,model,settings,theta))
 
 def main(directory: Path, air_surrogate: Path, part: str) -> None:

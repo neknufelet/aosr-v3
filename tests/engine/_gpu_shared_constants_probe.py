@@ -135,7 +135,8 @@ def lifetime(accept: bool, *, six: bool = False) -> dict[str, object]:
         def low(theta: jax.Array, arrays: ReducedConstants) -> tuple[jax.Array, GradientObjectiveArrays]:
             value, aux = kernel(theta)
             from aosr.gradient.six_category_chain import SixCategoryChainAux
-            return value, cast(SixCategoryChainAux, aux).low_frequency
+            cost, zero = cast(SixCategoryChainAux, aux).categories.low_frequency_cost, jnp.zeros_like(value)
+            return value, GradientObjectiveArrays(cost[None], zero[None], cost, zero, cost, zero, value, zero)
         candidate: search.ChainObjective
         if six:
             from aosr.gradient.six_category_chain import SixCategoryChainAux

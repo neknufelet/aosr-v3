@@ -42,9 +42,10 @@ from aosr.reporting.display import LABELS
 from aosr.reporting.scheme import Scheme, effective_scene_plan
 
 SCORED_RANGE_KEY: Final = "stage_one_low_frequency.scored_range_hz"
-# 第三階段梯度目標裡低頻頻響那一類的計分範圍（src/aosr/scoring/gradient_objective_settings.py::gradient_objective_settings_from_section
-# 讀的那一格）；不是整個第三階段的範圍，另外五類各讀各的（#1235）。
-GRADIENT_RANGE_KEY: Final = "stage_three_gradient.scored_range_hz"
+# 第三階段搜尋目標裡低頻頻響那一類的計分範圍：三項低頻尺三軸各自的頻段（#2142 起跟正式評分同一把尺，終點報告印的也是這三段的
+# 聯集）；不是整個第三階段的範圍，另外五類各讀各的（#1235）。
+GRADIENT_RANGE_KEYS: Final = ("low_frequency_three_axis.low_band_hz", "low_frequency_three_axis.mid_band_hz",
+                              "low_frequency_three_axis.seat_range_hz")
 _KIND: Final = "這類「鋼板直接貼在棉上」的構造"
 _WHY: Final = ("程式算這類構造用的是簡化算法（一維、鋼板當成整塊一起動）。跟 Fraunhofer 的實測比，算出來的共振偏高、頻寬偏窄。"
                "數字沒有改，照舊算")
@@ -281,20 +282,23 @@ def scheme_walls(*schemes: Scheme) -> list[str]:
 def stage_three_block(walls: Sequence[str], registry: QualityTargets, purpose: str) -> dict[str, object] | None:
     """第三階段頁（開跑前的預覽、每一跑的「注意」）那一格；一面都沒有就回 None，而且不讀界線、不讀範圍。
     搜尋比的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals 的 ``objective_total``），
-    登記簿那一段（:data:`GRADIENT_RANGE_KEY`）只是其中低頻頻響那一類的範圍（#1235）。那一類有一段在界線以下（下界嚴格小於
+    登記簿那三段（:data:`GRADIENT_RANGE_KEYS`，取最低到最高）只是其中低頻頻響那一類的範圍（#1235）。那一類有一段在界線以下（下界嚴格小於
     界線，跟 :func:`marked_categories` 同一條），合分就含著界線以下的數字，所以不論上界有沒有超過界線，都講這一跑的數字
     都只能參考；只差那一類是整段（上界不超過界線）還是有一段在界線以下。一段都不在時這個理由不成立：報錯，不印。"""
     if not walls:
         return None
-    entry = registry.stage_one(purpose).entry(GRADIENT_RANGE_KEY)
-    if not isinstance(entry, SettingEntry) or not isinstance(entry.value, tuple) or len(entry.value) != 2:
-        raise TypeError(f"{GRADIENT_RANGE_KEY} 不是一段頻率範圍")
-    low, high = (float(value) for value in entry.value)
+    spans: list[tuple[float, float]] = []
+    for key in GRADIENT_RANGE_KEYS:
+        entry = registry.stage_one(purpose).entry(key)
+        if not isinstance(entry, SettingEntry) or not isinstance(entry.value, tuple) or len(entry.value) != 2:
+            raise TypeError(f"{key} 不是一段頻率範圍")
+        spans.append((float(entry.value[0]), float(entry.value[1])))
+    low, high = min(lower for lower, _ in spans), max(upper for _, upper in spans)
     edge = registry_band_hz(registry)
     span = f"{_format_hz(low)}～{_format_hz(high)} Hz"
     band = _band(edge)
     if low >= edge:
-        raise ValueError(f"{GRADIENT_RANGE_KEY}（低頻頻響那一類的範圍）{span} 沒有一段在 {band} Hz 以下，"
+        raise ValueError(f"低頻頻響那一類的範圍 {span} 沒有一段在 {band} Hz 以下，"
                          "第三階段那一句的理由不成立")
     where = "整段在" if high <= edge else "有一段在"
     # 畫面上只留結論一句（老闆 11-29「這麼多字要幹嘛」）；推理整段收進「為什麼」。

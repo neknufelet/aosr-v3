@@ -24,7 +24,7 @@ def test_search_endpoint_report_three_groups_and_independent_scores(measured: di
     assert measured['solves'] == measured['expected_solves']
     assert measured['jax_bitwise'] == [True] * 4
     assert measured['numpy_bitwise'] == [True] * 2
-    assert measured['axes_distinct'] is True
+    assert measured['totals_same'] is True
     assert measured['diagnostics'] is True
     assert measured['all_scores_finite'] is True
     assert measured['within_registered_sum_bound'] == [True] * 2

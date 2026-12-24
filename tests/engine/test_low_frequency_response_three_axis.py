@@ -28,7 +28,7 @@ from aosr.reporting.low_frequency_display import low_frequency_response_note
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
+from aosr.scoring.gradient_objective_settings import gradient_objective_settings, old_ruler_objective_fingerprint
 from aosr.scoring.low_frequency_response import evaluate_low_frequency_response, low_frequency_payload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_response_cost import comparison_support, cost_evaluation
@@ -54,8 +54,10 @@ PURPOSE = "dedicated_two_channel_listening_room"
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
 COMPONENTS = tuple(name for names in AXIS_COMPONENTS.values() for name in names)
 V1 = Path(__file__).parent / "data" / "low_frequency_response_v1_evaluation.json"
-# 這個指紋也收早期反射的設定，#1984（時間權重、側牆 −6 dB）併進來後重錄；低頻那一份沒變。
-GRADIENT_FINGERPRINT = "77fcd946c791b53b508dacceb5f1831794db6f868c8de66b9a872122abe2919a"
+# 這個指紋收三項低頻尺與另外五類（早期反射在內）的設定：#2142 換尺後重錄。
+GRADIENT_FINGERPRINT = "e00c351a0948340853fa43b3040fc0dbe722514508e9007869f6c93398368774"
+# #2142 換尺之前的那一個：只拿來認出舊搜尋。
+OLD_RULER_FINGERPRINT = "77fcd946c791b53b508dacceb5f1831794db6f868c8de66b9a872122abe2919a"
 TOLERANCE = 1e-12
 
 
@@ -317,10 +319,13 @@ def test_only_three_axis_entries_move_the_second_stage_low_frequency_fingerprint
     data = _curves()
     assert _costed(data, old_key) == _costed(data, base)
     assert _measured(data, new_key).settings_fingerprint != _measured(data, base).settings_fingerprint
-    # 第三階段找牆面材料的梯度目標反過來：照舊讀原本的低頻分項，不讀三項尺。
+    # 第三階段找牆面材料也讀同一把尺（#2142）：改三項尺，搜尋目標指紋跟著變。
     assert gradient_objective_settings(base, PURPOSE).fingerprint == GRADIENT_FINGERPRINT
-    assert gradient_objective_settings(new_key, PURPOSE).fingerprint == GRADIENT_FINGERPRINT
-    assert gradient_objective_settings(old_key, PURPOSE).fingerprint != GRADIENT_FINGERPRINT
+    assert gradient_objective_settings(new_key, PURPOSE).fingerprint != GRADIENT_FINGERPRINT
+    # 換尺之前的指紋只拿來認出舊搜尋：三項尺改了它不動，舊的兩分項改了才動。
+    assert old_ruler_objective_fingerprint(base, PURPOSE) == OLD_RULER_FINGERPRINT != GRADIENT_FINGERPRINT
+    assert old_ruler_objective_fingerprint(new_key, PURPOSE) == OLD_RULER_FINGERPRINT
+    assert old_ruler_objective_fingerprint(old_key, PURPOSE) != OLD_RULER_FINGERPRINT
 
 
 @pytest.mark.parametrize(("change", "standing", "moves"), [

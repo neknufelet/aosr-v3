@@ -17,6 +17,8 @@ v4（#1032）：終點與原牆各加低於第三階段計分下界的觀察，�
 #990：設計照 ``project.json`` 的安裝方式建（貼在原牆上時匯出的面是 ``MountedOnWall``，背後是方案原本那面牆）；
 結果檔剛背是 v4（照舊，終點照收、讀成剛背）、貼在原牆上是 v5（每面帶安裝方式），兩種都要跟帳本重建的整份相等。
 v5（#562 C）：接六類搜尋結果 v6／v7；三組數與原牆改善必填，交接頻率與截斷旗標各記一次；舊終點 v4／v3／v2 僅准報告讀。
+v6（#2142）：接結果 v8／v9，搜尋跟正式評分同一把三項低頻尺，實作差六類與總分都直接相減；v5（舊低頻尺）僅准報告讀，
+舊尺的結果 v6／v7 不補算終點（準用閘門也不收舊評分公式的替身收據）。舊合分、大峰代理與真大峰照舊當低頻歷史對照留著。
 """
 from __future__ import annotations
 
@@ -76,7 +78,9 @@ from aosr.scoring.gradient_objective_jax import (
 from aosr.gradient.folder_files import ENDPOINT_FILE as ENDPOINT_FILE, EXPORTED_SCHEME_FILE as EXPORTED_SCHEME_FILE
 from aosr.gradient.folder_files import ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EndpointPhase, EndpointPhaseName
 _T = TypeVar("_T")
-ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v5"
+ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v6"
+# 六類、舊低頻尺（#2142 之前）：只准報告讀並標明舊尺。
+OLD_RULER_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v5"
 PRE_SIX_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v4"
 PRE_RANGE_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v3"
 # 上一版（梯度目標還沒有大峰代理項）：報告准讀。
@@ -170,11 +174,12 @@ class EndpointRecord(BaseModel):
     結果檔與搜尋身分逐件比，任一件變了就認得出這份過期。``engine_commit`` 是 ``project.json`` 記的（開始時給的那一個），終點不另量。
     v2（庚三）多了換樣板帳本摘要；v1 的檔報告當過期（要重跑 endpoint）。
     v3（#561 壬一）：報告、基準、改善都帶新合分與大峰代理（報告另帶上界 T·ln N）；v2 這幾格都沒有。
-    v5 的 ``six_category`` 必須完整帶終點、原牆、改善；舊版不准含此欄（包括空值）。
+    v5 起 ``six_category`` 必須完整帶終點、原牆、改善；更舊的不准含此欄（包括空值）。
+    v6（#2142）的六類分數帶低頻三軸（搜尋跟正式評分同一把尺）；v5 是舊低頻尺，沒有三軸。
     """
 
     model_config = _FROZEN
-    format_version: Literal["aosr.material_gradient_endpoint.v5", "aosr.material_gradient_endpoint.v4", "aosr.material_gradient_endpoint.v3",
+    format_version: Literal["aosr.material_gradient_endpoint.v6", "aosr.material_gradient_endpoint.v5", "aosr.material_gradient_endpoint.v4", "aosr.material_gradient_endpoint.v3",
                             "aosr.material_gradient_endpoint.v2"]
     gradient_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     result_ledger_sha256: str = Field(pattern=_SHA256)
@@ -205,11 +210,13 @@ class EndpointRecord(BaseModel):
             raise ValueError(f"{ENDPOINT_VERSION} 的報告、基準與改善都要帶新合分與大峰代理；"
                              f"{LEGACY_ENDPOINT_VERSION} 都沒有")
         notes = (self.report.below_scoring, self.baseline.below_scoring, self.improvement.below_scoring)
-        if any((value is not None) != (self.format_version in (ENDPOINT_VERSION, PRE_SIX_ENDPOINT_VERSION)) for value in notes):
+        if any((value is not None) != (self.format_version in (ENDPOINT_VERSION, OLD_RULER_ENDPOINT_VERSION, PRE_SIX_ENDPOINT_VERSION)) for value in notes):
             raise ValueError("v4 的報告、原牆與改善都要帶不計分低頻加註；v3、v2 都沒有")
-        if ((self.six_category is not None) != (self.format_version == ENDPOINT_VERSION)
-                or self.format_version != ENDPOINT_VERSION and 'six_category' in self.model_fields_set):
-            raise ValueError("v5 必須帶六類終點三組數；v4、v3、v2 不准有六類終點欄位")
+        six = self.format_version in (ENDPOINT_VERSION, OLD_RULER_ENDPOINT_VERSION)
+        if (self.six_category is not None) != six or not six and 'six_category' in self.model_fields_set:
+            raise ValueError("v6、v5 必須帶六類終點三組數；v4、v3、v2 不准有六類終點欄位")
+        if self.six_category is not None and self.six_category.same_ruler() != (self.format_version == ENDPOINT_VERSION):
+            raise ValueError("v6 的六類分數必須帶低頻三軸；v5 是舊低頻尺，沒有三軸")
         if self.report.below_scoring is not None and self.baseline.below_scoring is not None:
             expected = below_scoring_improvement(self.baseline.below_scoring, self.report.below_scoring)
             if self.improvement.below_scoring != expected:
@@ -221,17 +228,17 @@ class EndpointRecord(BaseModel):
 
 def read_endpoint(folder: Path, *, legacy: bool = False) -> EndpointRecord:
     """讀 ``endpoint.json``：先看版本，不是這一版就拒收、訊息講明版本（要重跑 endpoint）；
-    ``legacy=True`` 只給報告用，准讀 v4／v3／v2，舊檔不能當新版終點接續或重算的輸入。"""
+    ``legacy=True`` 只給報告用，准讀 v5（舊低頻尺）／v4／v3／v2，舊檔不能當新版終點接續或重算的輸入。"""
     content = (folder / ENDPOINT_FILE).read_bytes()
     document = json.loads(content)
     version = document.get("format_version") if isinstance(document, dict) else None
-    if version != ENDPOINT_VERSION and not (legacy and version in (PRE_SIX_ENDPOINT_VERSION, PRE_RANGE_ENDPOINT_VERSION, LEGACY_ENDPOINT_VERSION)):
+    if version != ENDPOINT_VERSION and not (legacy and version in (OLD_RULER_ENDPOINT_VERSION, PRE_SIX_ENDPOINT_VERSION, PRE_RANGE_ENDPOINT_VERSION, LEGACY_ENDPOINT_VERSION)):
         raise ValueError(f"{ENDPOINT_FILE} 版本是 {version!r}，這一版只收 {ENDPOINT_VERSION}；舊版只准報告讀，不准接續或重算")
     return EndpointRecord.model_validate_json(content)
 
 
 def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
-    """讀六類結果 v6（剛背）／v7（貼牆）；歷史 v4／v5 仍核帳本，``legacy`` 另准報告讀 v3。"""
+    """讀六類結果 v8（剛背）／v9（貼牆）；歷史 v4／v5 仍核帳本，``legacy`` 另准報告讀 v7／v6（舊低頻尺）與 v3。"""
     content = (folder / RESULT_FILE).read_bytes()
     document = json.loads(content)
     version = document.get("format_version") if isinstance(document, dict) else None
@@ -462,7 +469,7 @@ def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
 
 
 def run_endpoint(folder: Path, *, workers: int = 1, device: Device = "cpu") -> EndpointRecord:
-    """計算或重試終點；低頻結果 v4/v5 也算六類、寫 endpoint v5，既有終點或改過的匯出方案不覆寫。
+    """計算或重試終點；低頻結果 v4/v5 也算六類、寫 endpoint v6，既有終點或改過的匯出方案不覆寫。
 
     每區可調範圍同開跑：起跑與終點設計照 project.ranges 收窄，帳本標頭給展開到面片的範圍。"""
     project, scheme, model, settings, result_sha256 = _endpoint_inputs(folder, workers, device)

@@ -109,7 +109,7 @@ def test_partial_quick_batch_resumes_to_bitwise_same_result(measured_nan: tuple[
 
 
 def test_weighted_product_does_not_include_proxy(measured_nan: tuple[Path, dict[str, object]]) -> None:
-    assert measured_nan[1]['weighted_totals'] == [16.25,16.75]
+    assert measured_nan[1]['weighted_total'] == 16.75
 
 
 def test_unestimable_template_cannot_replace_ranked_candidate_with_ghost(
