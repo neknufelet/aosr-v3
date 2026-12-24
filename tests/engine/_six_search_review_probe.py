@@ -168,6 +168,74 @@ def worker_case(directory: Path, phase: str) -> dict[str,object]:
         stderr=output.getvalue(), report=report.render_report(directory),rows=len(rows))
 
 
+PROGRESS_NAME = 'search-progress.json'
+
+
+def _json_or_none(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        return None
+
+
+def _line_count(path: Path) -> int:
+    return len(path.read_bytes().splitlines())-1 if path.exists() else -1
+
+
+def _without_seconds(path: Path) -> list[dict[str,object]]:
+    rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()[1:]] if path.exists() else []
+    return [{key:value for key,value in row.items() if key!='seconds'} for row in rows]
+
+
+def progress_case(directory: Path, *, blocked: bool=False, stop_at: int | None=None) -> dict[str,object]:
+    """真的工作行程入口跑完四段（往下走、收尾重調、調厚度、換材料種類），合成目標；每次查停止時抄下那一刻的進度檔與兩本帳的列數。
+    ``blocked``：進度檔的位置放一個非空資料夾，每次寫都失敗。``stop_at``：第幾次查停止時喊停。"""
+    directory.mkdir()
+    scheme_path = directory/'scheme.json'
+    scheme_path.write_text(_schemes()['scheme.json'].model_dump_json())
+    project = _project().model_copy(update={'scheme_path':str(scheme_path),
+        'settings_path':str(config_path('material_gradient.toml')), 'capabilities_path':str(config_path('capabilities.toml'))})
+    run.write_json_atomic(directory/run.PROJECT_FILE,project)
+    context = _context()
+    settings = context.settings
+    settings = settings.model_copy(update={'retune':settings.retune.model_copy(update={'steps':2}),
+        'descent':settings.descent.model_copy(update={'max_steps':6}),
+        'candidates':settings.candidates.model_copy(update={'max_rounds':1,'max_per_round':1}),
+        'templates':settings.templates.model_copy(update={'max_rounds':1,'max_per_round':1})})
+    def factory(_items: tuple[g.SurfaceDesign,...]) -> g.ChainObjective:
+        def objective(theta: jax.Array) -> tuple[jax.Array,g.ObjectiveAux]:
+            value = 4.+jnp.sum(jnp.linspace(1.,20.,theta.size)*(theta-0.09)**2)
+            return value,aux(value,jnp.asarray(True))
+        return objective
+    context = context._replace(settings=settings,objective_for=factory)
+    designs = _designs(DESCENT_CASE)
+    problem = run.GradientProblem(designs,settings,factory(designs),synthetic_header(designs,settings),{},context,
+                                  rebuilt_id=project.gradient_id)
+    surfaces = tuple((name,'glass_wool_48k_50mm_gap50') for name in g.wall_surface_ids())
+    template_designs = tr.designs_for_surfaces(surfaces,context)
+    theta = g.snap_to_specs(g.baseline_theta(template_designs),template_designs).theta
+    value,a = factory(template_designs)(jnp.asarray(theta))
+    reading = g.objective_reading(a)
+    start = tl.TemplateStart(surfaces,tuple(float(x).hex() for x in theta),float(value),reading.screening_total,reading.components)
+    def templates(_problem: object, folder: Path, should_stop: g.StopCheck) -> ts.TemplateResult:
+        return ts.run_template_rounds(context,folder/run.TEMPLATES_FILE,
+            template_header(settings,surfaces,dict(context.kept)),start,should_stop=should_stop)
+    if blocked:
+        (directory/PROGRESS_NAME/'x').mkdir(parents=True)
+    seen: list[dict[str,object]] = []
+    def spy() -> bool:
+        seen.append(dict(progress=_json_or_none(directory/PROGRESS_NAME),status=_json_or_none(directory/run.STATUS_FILE),
+            ledger_rows=_line_count(directory/run.LEDGER_FILE),template_rows=_line_count(directory/run.TEMPLATES_FILE)))
+        return len(seen)==stop_at
+    output = io.StringIO()
+    with (patch.object(run,'load_problem',return_value=problem),patch.object(run,'_template_segment',side_effect=templates),
+          patch.object(run,'write_result'),contextlib.redirect_stderr(output)):
+        code = worker.run_worker(directory,'start',should_stop=spy)
+    return dict(code=code,seen=seen,stderr=output.getvalue(),left=sorted(p.name for p in directory.iterdir()),
+        state=run.GradientStatus.model_validate_json((directory/run.STATUS_FILE).read_bytes()).state,
+        ledger=_without_seconds(directory/run.LEDGER_FILE),templates=_without_seconds(directory/run.TEMPLATES_FILE))
+
+
 def cli_cases(directory: Path) -> dict[str,object]:
     recorded: list[Path] = []
     calls: list[int] = []
@@ -215,6 +283,9 @@ if __name__=='__main__':
     data: dict[str,object]
     if mode=='mixed': data={'template':mixed_template(directory),'material':mixed_material(directory)}
     elif mode=='worker': data={name:worker_case(directory/name,name) for name in ('start','gradient','gradient_inf','template')}
+    elif mode=='progress':
+        data=dict(whole=progress_case(directory/'whole'),blocked=progress_case(directory/'blocked',blocked=True),
+            stopped=progress_case(directory/'stopped',stop_at=4))
     elif mode=='cli': data=cli_cases(directory)
     else: raise ValueError(mode)
     (directory/(mode+'.json')).write_text(json.dumps(data,ensure_ascii=False,allow_nan=False))

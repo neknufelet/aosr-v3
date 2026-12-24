@@ -104,6 +104,7 @@ from aosr.gradient.boundary import (
 )
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
+from aosr.gradient.search_progress import enter
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
@@ -464,11 +465,13 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
     """連續下降、取規格、重調三段，各自整段算完才寫成一批；回重調完的可行 θ（逐位等於帳本前段最後一列）。
     起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
     designs, settings, objective, header = problem.designs, problem.settings, problem.objective, problem.header
+    enter(should_stop, "descent")
     descent = projected_descent(objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs), settings.descent,
                                 limits=depth_limits(designs), should_stop=should_stop, tied_cells=tied_cells(designs, header.ties))
     if not descent.steps:
         raise Unestimable(descent.stop_reason)
     append_rows(path, header, descent_rows(descent, "descent", 0))
+    enter(should_stop, "retune")
     snapped = snap_to_specs(descent.theta, designs, header.ties)
     check_stop(should_stop)
     clock = time.perf_counter()

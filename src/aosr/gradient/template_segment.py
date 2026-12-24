@@ -21,6 +21,7 @@ from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.material_gradient import (
     Components, FloatVector, StopCheck, SurfaceDesign, design_names, is_feasible,
 )
+from aosr.gradient.search_progress import enter
 from aosr.gradient.template_ledger import (
     TemplateDecision, TemplateHeader, TemplateOutcome, TemplateRow, TemplateStart, append_template_rows,
     create_template_ledger, decision_row, decisions_seconds, quick_row, read_template_ledger, segment_rows,
@@ -166,6 +167,7 @@ def _continue(context: TemplateContext, path: Path, header: TemplateHeader, orig
     round_index, total, seconds, step = cursor.round, cursor.total, cursor.seconds, cursor.next_step
     settings = context.settings
     while True:
+        enter(should_stop, "templates", round_index + 1)
         result = template_round(objective, point, context, budget_left=settings.templates.max_evaluations - total,
                                 should_stop=should_stop)
         for batch in _batches(result, point.designs, round_index, step, settings=settings):
