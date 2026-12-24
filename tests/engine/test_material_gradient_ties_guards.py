@@ -419,6 +419,48 @@ def test_retune_rejecting_real_trials_never_accepts_the_one_that_rounds_to_nothi
     assert result.theta.tobytes() == start.tobytes()
 
 
+@pytest.mark.parametrize("ties, moving", (((), 3), ((), 5), (TIES, 3)), ids=("untied_second", "untied_third", "tied_second"))
+def test_retune_moves_the_later_cavity_while_the_first_one_is_stuck(ties: probe.Ties, moving: int) -> None:
+    """#995 第一個空腔貼在下界走不動、後面的空腔離界一步半：要看全部空腔有沒有動，不能只看第一個。後面那個真的走兩步到界
+    （第一步剛好一個起始步長、第二步被界截短），其餘每一格原樣；第三步全部走不動，求值剛好 3 次、停在「步長到下限」。"""
+    edge = _wall("low")
+    start = edge.copy()
+    start[moving] = np.float32(1.5 * RETUNE.descent.initial_step)
+    result = _retune(_linear(DOWN), start, ties)
+    first = start.copy()
+    first[moving] = start[moving] - np.float32(RETUNE.descent.initial_step)
+    assert first[moving] > 0.0
+    assert [np.asarray(step.theta, dtype=np.float32).tobytes() for step in result.steps] == [
+        start.tobytes(), first.tobytes(), edge.tobytes()]
+    assert (result.evaluations, result.stop_reason) == (3, search.STOP_STEP)
+    assert result.theta.tobytes() == edge.tobytes()
+
+
+def test_ordinary_descent_still_evaluates_and_counts_a_trial_that_rounds_to_nothing() -> None:
+    """#995 只改重調段：一般下降（取規格之前那一段）有動的試探都變差、步長縮到位移小於半個單精度間距時，照主線的老樣子
+    求值、收成一步，走到步數上限。用的是「不綁、沒有總深度上限」的合成一格，梯度 0.02 大於停止門檻 0.01，不會先停。"""
+    settings = RETUNE.descent
+    start, slope = np.asarray([1.0], dtype=np.float32), np.float32(0.02)
+    assert settings.gradient_norm_stop < slope
+
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        shift = theta - jnp.asarray(start)
+        value = jnp.sum(slope * shift) + 1.0e7 * jnp.sum(shift * shift)
+        return value, _aux(value)
+
+    tried, trial = 0, settings.initial_step
+    while start[0] - np.float32(trial) * slope != start[0]:
+        tried += 1
+        trial *= settings.backtrack_ratio
+    assert tried > 0 and trial >= settings.min_step
+    bounds = (np.asarray([0.0], dtype=np.float32), np.asarray([2.0], dtype=np.float32))
+    result = search.projected_descent(cast(search.ChainObjective, objective), start, bounds, settings, limits=())
+    assert (len(result.steps) - 1, result.stop_reason) == (settings.max_steps, search.STOP_MAX_STEPS)
+    assert result.evaluations == 1 + settings.max_steps * (tried + 1)
+    assert [step.step_size for step in result.steps] == [0.0] + [trial] * settings.max_steps
+    assert result.theta.tobytes() == start.tobytes()
+
+
 # 主線 7d73a450 起釘的零目標那一場（每段重調都含三步假步、沒有 #1795 的超線旗標）；#995 之後只當「舊帳本」用。
 OLD_PLAIN_DIGESTS = {
     "project.json": "bf188a0935359f21186e7d496231f3818ae5206390d63b27683d301fa5a5cd7a",
