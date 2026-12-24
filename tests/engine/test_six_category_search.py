@@ -13,15 +13,20 @@ from tests.engine.test_six_category_gpu import measured as six_measured
 
 
 def _scores() -> ledger.ScoreConstants:
+    return ledger.ScoreConstants.model_validate(dict(low_frequency_axis_weights=(1., 1., 1.), category_weights=(1., 1., 1., 1., 1., .25)))
+
+
+def _old_scores() -> ledger.ScoreConstants:
+    """#2142 之前（帳本 v6）的分數常數；v5 沒有六類權重。"""
     return ledger.ScoreConstants.model_validate(dict(component_weights=(.5, .5), worse_references=(1., 1.),
         proxy_weight=.25, proxy_worse_reference=1., proxy_temperature_db=.5,
         category_weights=(1., 1., 1., 1., 1., .25)))
 
 
 def _row() -> ledger.MaterialGradientRow:
-    # 低頻三項 2,4,8 → screening=3、低頻搜尋=5；五類和15、產品低頻7。
+    # 低頻三軸 1,2,4 → 低頻那一類=7（就是 screening）；五類和15、權重 0.25，搜尋與產品總分同是 16.75。
     return ledger.MaterialGradientRow.model_validate(dict(step=0, phase='snap', round=None, candidate=None,
-        theta_hex=(), value=16.25, screening_total=3., components=(2., 4., 8., 1., 2., 3., 4., 5., 7., 16.25, 16.75),
+        theta_hex=(), value=16.75, screening_total=7., components=(1., 2., 4., 1., 2., 3., 4., 5., 7., 16.75, 16.75),
         gradient_norm=None, step_size=None, seconds=0., stop_reason=None, final_trial_step=None,
         evaluations=None, snap=(), jump=None, decision=None))
 
@@ -48,11 +53,31 @@ def test_nan_row_and_null_totals_cannot_be_written() -> None:
 
 
 
-@pytest.mark.parametrize('version', ('aosr.material_gradient_result.v6', 'aosr.material_gradient_result.v7'))
+@pytest.mark.parametrize('version', ('aosr.material_gradient_result.v8', 'aosr.material_gradient_result.v9'))
 def test_new_result_endpoint_checks_content_after_accepting_version(tmp_path: Path, version: str) -> None:
     (tmp_path / run.RESULT_FILE).write_text(json.dumps({'format_version': version}))
     with pytest.raises(ValidationError, match='Field required'):
         endpoint_run.read_result(tmp_path)
+
+
+@pytest.mark.parametrize('version', ('aosr.material_gradient_result.v6', 'aosr.material_gradient_result.v7'))
+def test_old_ruler_result_is_refused_in_plain_words(tmp_path: Path, version: str) -> None:
+    (tmp_path / run.RESULT_FILE).write_text(json.dumps({'format_version': version}))
+    with pytest.raises(ValueError, match='舊的低頻分數.*不能接著比.*重新開始搜尋'):
+        endpoint_run.read_result(tmp_path)
+
+
+def test_old_ruler_ledger_reads_for_reports_but_cannot_resume(tmp_path: Path) -> None:
+    """舊低頻尺（v6）的帳本：報告讀得回原來的數字，接續被白話擋下（#2142）。"""
+    path = tmp_path / 'ledger.jsonl'
+    ledger.write_ledger(path, _header(), [_snap()])
+    header, row = [json.loads(line) for line in path.read_text().splitlines()]
+    header.update(ledger_version='aosr.material_gradient_ledger.v6', score_constants=_old_scores().model_dump())
+    row.update(value=16.25, screening_total=3., components=[2., 4., 8., 1., 2., 3., 4., 5., 7., 16.25, 16.75])
+    path.write_text(json.dumps(header)+'\n'+json.dumps(row)+'\n')
+    assert ledger.read_ledger(path, legacy=True)[1][0].components == (2., 4., 8., 1., 2., 3., 4., 5., 7., 16.25, 16.75)
+    with pytest.raises(ValueError, match='舊的低頻分數.*不能接著比.*重新開始搜尋'):
+        ledger.read_ledger(path)
 
 
 @pytest.fixture(scope='module')
@@ -140,13 +165,13 @@ def _snap() -> ledger.MaterialGradientRow:
     return _row().model_copy(update={'snap': (choice,)})
 
 
-def test_v5_is_readable_but_cannot_resume_and_v6_requires_all_scores(tmp_path: Path) -> None:
+def test_v5_is_readable_but_cannot_resume_and_v7_requires_all_scores(tmp_path: Path) -> None:
     path = tmp_path / 'ledger.jsonl'
     ledger.write_ledger(path, _header(), [_snap()])
     header, row = [json.loads(line) for line in path.read_text().splitlines()]
     header['ledger_version'] = 'aosr.material_gradient_ledger.v5'
-    del header['score_constants']['category_weights']
-    row.update(value=5., components=row['components'][:3])
+    header['score_constants'] = _old_scores().model_dump(exclude={'category_weights'})
+    row.update(value=5., screening_total=3., components=[2., 4., 8.])
     path.write_text(json.dumps(header)+'\n'+json.dumps(row)+'\n')
     old_header, rows = ledger.read_ledger(path, legacy=True)
     assert rows[0].value == 5. and rows[0].components == (2., 4., 8.)
@@ -161,7 +186,7 @@ def test_v5_is_readable_but_cannot_resume_and_v6_requires_all_scores(tmp_path: P
         ledger.read_ledger(path)
     del header['score_constants']['category_weights']
     path.write_text(json.dumps(header)+'\n')
-    with pytest.raises(ValueError, match='category_weights'):
+    with pytest.raises(ValueError, match='三軸權重要跟六類權重一起記'):
         ledger.read_ledger(path)
 
 
