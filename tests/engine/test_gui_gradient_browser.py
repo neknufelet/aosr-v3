@@ -38,7 +38,7 @@ from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
-from tests.engine.test_gui_browser import RAW_VALUES, Watched, _open, browser as browser
+from tests.engine.test_gui_browser import NEVER_MATCHES, RAW_VALUES, Watched, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
@@ -302,6 +302,7 @@ def _stop_asks_first(page: Page, folder: Path, job_id: str) -> None:
     expect(page.locator("#job-progress")).to_contain_text("第一段最多 45 步；走了幾步，這一段算完才知道")
     # 老闆平常看的是沒點進紀錄的那一頁：右欄直接寫現在算到哪。
     with page.context.new_page() as plain:
+        plain.route(NEVER_MATCHES, lambda route: route.continue_())  # 讓攔截一直開著（見 test_gui_browser._open）
         plain.goto(f"{page.url.split('?')[0]}?scheme={NAME}")
         expect(plain.locator("#now-block")).to_contain_text("正在算第一段：這一段算了 23 次")
         expect(plain.locator("#now-block")).to_contain_text("上一次算完是 12 分鐘前（平常一次約 78 秒）")
