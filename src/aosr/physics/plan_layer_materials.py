@@ -22,6 +22,7 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.physics.plan_corner_impedances import CARRIER, LayerImpedance, own_normal_impedance, renamed
 from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances, wall_surface_response
 
@@ -120,6 +121,16 @@ class PlanLayerMaterials:
                 rows[layer] = walls[wall]
                 _merge(notes, wall.wall_name(), wall_notes.get(wall, ()))
         return rows
+
+    def bounce_surfaces(self, materials_by_wall: Mapping[Wall, SurfaceMaterial], *, density_kg_m3: float,
+                        sound_speed_m_s: float) -> BounceSurfaces:
+        """每個圖層的材料本身（鏡像法每一次反彈照入射角求阻抗用，#2077）；圖層次序就是建這一份時給的次序。"""
+        layers = tuple(self.box_wall)
+        return BounceSurfaces(
+            layers, tuple(self.own[layer].material if layer in self.own else materials_by_wall[self.box_wall[layer]]
+                          for layer in layers),
+            tuple(self._label(layer) if layer in self.own else self.box_wall[layer].wall_name() for layer in layers),
+            density_kg_m3, sound_speed_m_s)
 
     def own_normal_impedances(self, frequencies_hz: tuple[float, ...], *, density_kg_m3: float, sound_speed_m_s: float,
                               notes: dict[str, tuple[ConstructionNote, ...]] | None = None) -> dict[str, LayerImpedance]:

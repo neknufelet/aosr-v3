@@ -112,7 +112,8 @@ def _shared_angles(pairs: Sequence[EarlyPairTable]) -> tuple[EarlyPairTable, ...
         for patch, cos in enumerate(cosines):
             lookup_index = {float(c): i for i, c in enumerate(cos)}
             hits = table.bounce_mask & (table.bounce_patch == patch)
-            indices[hits] = [lookup_index[float(c)] for c in table.bounce_cos[hits]]
+            # 照各對自己的角表取餘弦，不直接拿反彈的餘弦：房間殼那一路換角度前先收回 1 以內，兩者可能差一個末位。
+            indices[hits] = [lookup_index[float(c)] for c in table.incidence_cosines[patch][table.bounce_angle[hits]]]
         result.append(replace(pair, paths=replace(table, bounce_angle=indices,
             incidence_cosines=tuple(cosines), incidence_angles_deg=tuple(angles))))
     return tuple(result)

@@ -8,7 +8,9 @@
 
 **每個候選（只換材料）。** 反射係數 ``R = (Z·cosθ − ρc)/(Z·cosθ + ρc)`` 跟長方體那一路
 （:func:`aosr.physics.amplitude.reflection_coefficient`）同一條公式；入射角是那一次反彈真正的
-入射角——長方體裡它就等於舊程式「攤開直線那一軸」的定義。路徑壓力 ``(1/d)·ΠR·exp(−iωd/c)``。
+入射角——長方體裡它就等於舊程式「攤開直線那一軸」的定義。Z 也照那一次反彈的入射角取（#2077，
+:mod:`aosr.physics.shell_bounce_impedance`）；這一支只收求好的 :class:`BounceImpedance`，不認材料。
+路徑壓力 ``(1/d)·ΠR·exp(−iωd/c)``。
 
 長方體的 :mod:`aosr.physics.room_paths` 完全不碰這一支；這一支也不收長方體。
 """
@@ -281,19 +283,37 @@ def _vec(values: FloatArray) -> tuple[float, float, float]:
     return (float(values[0]), float(values[1]), float(values[2]))
 
 
-def reflection_products(table: ShellPathTable, impedance: ComplexArray, rho_c: float) -> ComplexArray:
-    """每條路徑每個頻點的反射乘積 ΠR；``impedance`` 是 (圖層數, 頻點數) 的表面阻抗。"""
-    if impedance.ndim != 2 or impedance.shape[0] != len(table.layers):
-        raise ValueError("阻抗表的列數要等於材料圖層數")
-    product = np.ones((table.path_count, impedance.shape[1]), dtype=np.complex128)
+@dataclass(frozen=True)
+class BounceImpedance:
+    """每一次反彈用哪一列阻抗：``values`` 是（列數, 頻點數），``row`` 跟路徑表的反彈格同形、沒有那一次反彈是 -1。
+
+    Z 隨入射角變的材料一個角一列；這一型讓呼叫端非先決定「每一次反彈用哪一個 Z」不可，不能把垂直入射的表直接丟進來。"""
+
+    values: ComplexArray
+    row: IntArray
+
+    @classmethod
+    def by_layer(cls, table: ShellPathTable, impedance: ComplexArray) -> BounceImpedance:
+        """每個圖層一列、哪個角度都用它：只給阻抗不隨角度變的材料（``impedance`` 是圖層數 × 頻點數）。"""
+        if impedance.ndim != 2 or impedance.shape[0] != len(table.layers):
+            raise ValueError("阻抗表的列數要等於材料圖層數")
+        return cls(impedance, table.bounce_layer)
+
+
+def reflection_products(table: ShellPathTable, impedance: BounceImpedance, rho_c: float) -> ComplexArray:
+    """每條路徑每個頻點的反射乘積 ΠR；每一次反彈用自己那一列阻抗。"""
+    values, row = impedance.values, impedance.row
+    if row.shape != table.bounce_layer.shape or bool(((row >= 0) != (table.bounce_layer >= 0)).any()):
+        raise ValueError("逐反彈的阻抗跟這張路徑表的反彈格對不上")
+    product = np.ones((table.path_count, values.shape[1]), dtype=np.complex128)
     for bounce in range(table.max_order):
         hit = table.bounce_layer[:, bounce] >= 0
-        z_cos = impedance[table.bounce_layer[hit, bounce]] * table.bounce_cos[hit, bounce][:, None]
+        z_cos = values[row[hit, bounce]] * table.bounce_cos[hit, bounce][:, None]
         product[hit] *= (z_cos - rho_c) / (z_cos + rho_c)
     return product
 
 
-def path_pressures(table: ShellPathTable, impedance: ComplexArray, rho_c: float, sound_speed_m_s: float,
+def path_pressures(table: ShellPathTable, impedance: BounceImpedance, rho_c: float, sound_speed_m_s: float,
                    frequencies_hz: FloatArray) -> ComplexArray:
     """每條路徑每個頻點的壓力 ``(1/d)·ΠR·exp(−i·2πf·d/c)``（同長方體那一路的寫法）。"""
     product = reflection_products(table, impedance, rho_c)

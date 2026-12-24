@@ -76,12 +76,14 @@ def test_slanted_walls_are_fixed_patches_with_their_own_material(measured: dict[
     assert np.all((angles >= 0.0) & (angles < 90.0)) and np.ptp(angles) > 10.0
     swapped, actual = np.asarray(record['swapped']), np.asarray(record['double'])
     assert np.any(np.abs(swapped-actual) > _tolerances(np.asarray(record['reference'], dtype=float)))
+    turned = np.asarray(record['turned'])
+    assert np.any(np.abs(turned-actual) > _tolerances(np.asarray(record['reference'], dtype=float)))
 
 
 def test_gpu_wrapper_feeds_the_slanted_wall_arrays_as_dynamic_arguments(measured: dict[str, object]) -> None:
-    """抓：照裝置包裝的規則（score_array_names）把斜牆兩欄當動態入參餵進去後算式變了，或兩欄沒進動態入參、悄悄嵌進編譯圖。"""
+    """抓：照裝置包裝的規則（score_array_names）把斜牆那幾欄當動態入參餵進去後算式變了，或有哪一欄沒進動態入參、悄悄嵌進編譯圖。"""
     record = _record(measured, 'whole')
-    assert record['dynamic_names'] == ['fixed_normal', 'fixed_late_alpha']
+    assert record['dynamic_names'] == ['fixed_normal', 'fixed_angles_deg', 'fixed_cosines', 'fixed_early', 'fixed_late_alpha']
     expected = np.asarray(record['compiled'], dtype=float)
     assert np.all(np.abs(np.asarray(record['dynamic'], dtype=float)-expected) <= _tolerances(expected))
 
@@ -102,19 +104,23 @@ def test_cut_corner_without_its_own_material_is_refused(measured: dict[str, obje
 
 
 def test_box_fingerprint_ignores_the_empty_slanted_wall_fields() -> None:
-    """抓：長方體的評分常數指紋因為加了斜牆幾欄就變（舊帳本續跑會被拒）；有斜牆時材質那三欄要進指紋，繼承散射那一欄不進。"""
+    """抓：長方體的評分常數指紋因為加了斜牆幾欄就變（舊帳本續跑會被拒）；有斜牆時材質與角度那幾欄要進指紋，繼承散射那一欄不進。"""
     from aosr.gradient.material_gradient_ledger import FINGERPRINT_SKIPPED_FIELDS, objective_fingerprint
     from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
     box = SixCategoryConstants(**values)._replace(fixed_patch_ids=np.zeros(0, dtype=np.str_),
         fixed_normal=np.zeros((0, 3), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 4)),
-        fixed_scattering_source=np.zeros(0, dtype=np.int64))
-    # 空欄的形狀不同（頻點數不同）也不進指紋：空的那三欄整欄不餵。
-    reshaped = box._replace(fixed_normal=np.zeros((0, 5), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 7)))
+        fixed_scattering_source=np.zeros(0, dtype=np.int64), fixed_angle_offsets=np.zeros(0, dtype=np.int64),
+        fixed_angles_deg=np.zeros(0), fixed_cosines=np.zeros(0), fixed_early=np.zeros((3, 0), dtype=np.complex128))
+    # 空欄的形狀不同（頻點數不同）也不進指紋：空的那幾欄整欄不餵。
+    reshaped = box._replace(fixed_normal=np.zeros((0, 5), dtype=np.complex128), fixed_late_alpha=np.zeros((0, 7)),
+                            fixed_early=np.zeros((5, 0), dtype=np.complex128))
     assert objective_fingerprint(box) == objective_fingerprint(reshaped)
     plan = box._replace(fixed_patch_ids=np.asarray(['back_left']), fixed_normal=np.full((1, 3), 1300.+0j),
-                        fixed_late_alpha=np.full((1, 4), .2), fixed_scattering_source=np.asarray([4]))
+                        fixed_late_alpha=np.full((1, 4), .2), fixed_scattering_source=np.asarray([4]),
+                        fixed_angle_offsets=np.asarray([0, 2]), fixed_angles_deg=np.asarray([0., 60.]),
+                        fixed_cosines=np.asarray([1., .5]), fixed_early=np.full((3, 2), 1300.+0j))
     for name in PLAN_ONLY_FIELDS:
         if name in FINGERPRINT_SKIPPED_FIELDS:
             continue

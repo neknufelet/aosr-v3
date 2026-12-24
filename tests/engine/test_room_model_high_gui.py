@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -145,7 +146,7 @@ def test_background_high_run_has_every_chart_field(tmp_path: Path) -> None:
     _check_echo_uses_each_bounce_angle(speakers, materials)
 
 
-def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, object]]]], materials: dict[str, object]) -> None:
+def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, object]]]], materials: Mapping[str, object]) -> None:
     """#2077：回聲圖每條反射的大小，每一次反彈都照自己的入射角取 Z(f,θ)。獨立答案只看輸出檔的折線座標：入射角由進出方向的
     夾角算（不拿路徑表的餘弦），阻抗向逐角材料入口要，numpy 逐次相乘再取 500–2000 Hz 平均；也算一份拿 0° 的 Z 乘餘弦的，
     兩份要差得出來，這一題才有考到東西。"""
@@ -169,7 +170,7 @@ def _check_echo_uses_each_bounce_angle(speakers: list[dict[str, list[dict[str, o
             return np.asarray(values)[:, 0]
 
         for speaker in speakers:
-            direct = float(np.linalg.norm(np.subtract(*speaker["paths"][0]["points"])))
+            direct = float(np.linalg.norm(np.diff(np.asarray(speaker["paths"][0]["points"], dtype=np.float64), axis=0)))
             for path in speaker["paths"][1:]:
                 steps = np.diff(np.asarray(path["points"], dtype=np.float64), axis=0)
                 length = np.linalg.norm(steps, axis=1)

@@ -80,8 +80,8 @@ def array_inputs(scheme: Scheme, c: SixCategoryConstants) -> tuple[jnp.ndarray, 
     ranges = load_porous_model_ranges(config_path('porous_model_ranges.toml'))
     plan = scheme.scene.plan
     # 斜牆分區的面片是「角名@區代號」，材料在平面那一格。
-    zones: dict[str, tuple[WholeWallZone | RectangleZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}),
-                                                                  **({} if plan is None else plan.corner_zones or {})}
+    zones: dict[str, tuple[WholeWallZone | RectangleZone, ...]] = dict(scheme.scene.surface_zones_by_wall or {})
+    zones.update({} if plan is None else {str(corner): cells for corner, cells in (plan.corner_zones or {}).items()})
     materials = []
     for name in c.patch_ids:
         wall, _, zone = str(name).partition('@')

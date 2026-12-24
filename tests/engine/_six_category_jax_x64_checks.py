@@ -43,7 +43,7 @@ def fingerprint_check() -> None:
     for name, value in zip(c._fields, c, strict=True):
         assert isinstance(value, (np.ndarray, int, float, complex, bool))
         if name in PLAN_ONLY_FIELDS:
-            # 斜牆三欄長方體是空的（非長方形房間那一份考卷另外守，test_six_category_plan）。
+            # 斜牆那幾欄長方體是空的（非長方形房間那一份考卷另外守，test_six_category_plan）。
             assert np.asarray(value).size == 0, name
             continue
         changed = np.asarray(value).copy()

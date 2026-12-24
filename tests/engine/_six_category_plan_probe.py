@@ -27,7 +27,7 @@ from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import run
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.material_gradient import baseline_theta, design_names
+from aosr.gradient.material_gradient import SurfaceDesign, baseline_theta, design_names
 from aosr.gradient.material_gradient_ledger import objective_fingerprint
 from aosr.gradient.six_category_chain import design_materials, impedance_function
 from aosr.gradient.six_category_gpu import double_precision_score_arrays, score_array_names
@@ -40,6 +40,7 @@ from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.result import PairResult, SchemeResult
 from aosr.reporting.scheme import RoomPlan, Scheme
 from aosr.reporting.validation import checked_scheme_inputs
+from aosr.scoring.receiver_set import primary_cross
 from aosr.scoring.six_category_jax import (
     SixCategoryArrays, SixCategoryConstants, build_constants, constant_absorption_mask, six_category_costs,
 )
@@ -96,7 +97,7 @@ def angled_case(wool: dict[str, object] | None = None, *, slanted: dict[str, obj
     if walls_pa_s_m is not None:
         document['scene']['impedance_pa_s_per_m_by_wall'] = dict.fromkeys(Wall.wall_names(), walls_pa_s_m)
     document['source_model'] = 'omnidirectional'
-    document['receiver_set'] = cases.primary_cross(primary_position_m=(3.6, 1.1, 1.2), offset_m=.1).model_dump(mode='json')
+    document['receiver_set'] = primary_cross(primary_position_m=(3.6, 1.1, 1.2), offset_m=.1).model_dump(mode='json')
     first, second = (channel['speaker_id'] for channel in document['channel_group']['channels'])
     document['speakers'][second] = _position((2.8, 0.9, 1.2))  # 這個位置有路徑打到後右斜牆兩次、兩次角度不同
     placed = Scheme.model_validate(document)
@@ -128,9 +129,11 @@ def _layer_material(scheme: Scheme, layer: str) -> SurfaceMaterial:
     assert plan is not None and walls is not None  # 這間房的外框牆全是固定阻抗
     wall, _, zone = layer.partition('.')
     if zone:
-        return next(cell.material for cell in (plan.corner_zones or {})[wall] if cell.id == zone)
-    if wall in (plan.corner_materials or {}):
-        return (plan.corner_materials or {})[wall].material
+        return next(cell.material for corner, cells in (plan.corner_zones or {}).items() if corner == wall
+                    for cell in cells if cell.id == zone)
+    own = next((item.material for corner, item in (plan.corner_materials or {}).items() if corner == wall), None)
+    if own is not None:
+        return own
     return ConstantImpedance(impedance_pa_s_m=walls[plan.frame(scheme.scene.room_m).box_wall(wall)])
 
 
@@ -174,11 +177,12 @@ def _worst(actual: np.ndarray, expected: np.ndarray) -> float:
 def _against_independent(scheme: Scheme, pair: PairResult, searched: np.ndarray) -> dict[str, object]:
     """一支喇叭對主位：報表的路徑表與細軸反射能量、搜尋側的反射乘積，逐路徑逐頻對獨立答案。"""
     report = pair.report
-    assert report.path_table is not None and report.points is not None and scheme.scene.plan is not None
+    order = scheme.scene.reflection_order_k
+    assert report.path_table is not None and report.points is not None and scheme.scene.plan is not None and order is not None
     speaker = {channel.role: channel.speaker_id for channel in scheme.channel_group.channels}[pair.role]
     x, y, z = scheme.receiver_set.primary.position_m
     paths = shell_path_table(plan_faces(PlanRoom.of(scheme.scene.plan, scheme.scene.room_m)), scheme.speakers[speaker].as_tuple(),
-                             (x, y, z), max_order=scheme.scene.reflection_order_k, tol_m=SHELL_GEOMETRY_TOL_M)
+                             (x, y, z), max_order=order, tol_m=SHELL_GEOMETRY_TOL_M)
     axis = np.asarray(report.path_table.frequencies_hz)
     expected = independent_products(scheme, paths, axis)
     kept = 1.0-np.asarray(report.path_table.scattering_coefficient)
@@ -214,7 +218,7 @@ def angled() -> dict[str, object]:
     air, ranges = construction_environment(density_kg_m3=bare.scene.density_kg_m3, sound_speed_m_s=bare.scene.sound_speed_m_s)
     theta = np.asarray(baseline_theta(designs), dtype=np.float64)
     assert len(theta) == 1, design_names(designs)
-    chain = impedance_function(designs, before, air=air, ranges=ranges)(jnp.asarray([.1]))
+    chain = impedance_function(designs, before, air=air, ranges=ranges)(jnp.asarray([.1]), before)
     # #2077 之前的評分常數（每片一個 0° 角）：同一間房、同一組材料，指紋要不同，舊帳本才接不下去。
     count = len(c.patch_ids)
     old = c._replace(bounce_angle=np.zeros_like(c.bounce_angle), angle_offsets=np.arange(count+1), angles_deg=np.zeros(count),
@@ -223,7 +227,7 @@ def angled() -> dict[str, object]:
         chain_worst=[_worst(np.asarray(a), np.asarray(b)) for a, b in zip(chain[1:3], inputs[1:3], strict=True)])
 
 
-def _wool_designs(bare: Scheme) -> tuple[run.SurfaceDesign, ...]:
+def _wool_designs(bare: Scheme) -> tuple[SurfaceDesign, ...]:
     kept = run.scene_wall_materials(bare, capabilities=load_capabilities(config_path('capabilities.toml')), directivity=DIRECTIVITY)
     presets = tuple(TICKET_WOOL if name == 'back_right@wool' else None for name in surface_ids(scheme_patch_keys(bare)))
     return run.designs_for(presets, _settings(), kept=kept, mount=MOUNT_ON_WALL)
@@ -244,7 +248,7 @@ def angled_gradient() -> dict[str, object]:
     flags = jnp.asarray(constant_absorption_mask(design_materials(designs), c.union_frequencies_hz))
 
     def costs(theta: jax.Array, freeze: bool = False) -> SixCategoryArrays:
-        fem, normal, oblique, paris = impedances(theta)
+        fem, normal, oblique, paris = impedances(theta, c)
         return six_category_costs(c, fem, normal, jax.lax.stop_gradient(oblique) if freeze else oblique, paris, pressure, flags)
     theta = jnp.asarray(baseline_theta(designs), dtype=jnp.float64)
     evaluate = jax.jit(lambda t: costs(t).objective_total)
@@ -286,13 +290,15 @@ def measure(name: str) -> dict[str, object]:
     reference = cases.numpy_result(scheme, np.asarray(inputs[4]))
     values, total = cases.numpy_costs(reference)
     swapped = six_category_costs(c._replace(fixed_normal=c.fixed_normal[::-1], fixed_late_alpha=c.fixed_late_alpha[::-1]), *inputs)
+    # 只動固定斜牆那幾格逐角阻抗（垂直入射與晚期吸音不動）：早期那一路真的用它才會變。
+    turned = six_category_costs(c._replace(fixed_early=c.fixed_early[:, ::-1]), *inputs)
     names = score_array_names(c)
     dynamic = jax.jit(lambda arrays, *args: six_category_costs(c._replace(**dict(zip(names, arrays, strict=True))), *args))(
         double_precision_score_arrays(c), *inputs) if name == 'whole' else None
     return dict(reference=values.tolist(), reference_total=total, double=np.asarray(result[:6]).tolist(),
         compiled=np.asarray(compiled[:6]).tolist(), dynamic=None if dynamic is None else np.asarray(dynamic[:6]).tolist(),
         dynamic_names=[n for n in names if n.startswith('fixed_')], product_total=float(result.product_total), flags=np.asarray(result[6:12]).tolist(),
-        swapped=np.asarray(swapped[:6]).tolist(), weights=c.category_weights.tolist(),
+        swapped=np.asarray(swapped[:6]).tolist(), turned=np.asarray(turned[:6]).tolist(), weights=c.category_weights.tolist(),
         patch_ids=[str(x) for x in c.patch_ids], fixed_patch_ids=[str(x) for x in c.fixed_patch_ids],
         angles=c.angles_deg.tolist(), angle_offsets=c.angle_offsets.tolist(),
         reflection_orders=[int(max(c.order[int(c.path_offsets[int(i)]):int(c.path_offsets[int(i)+1])])) for i in c.primary_pair_indices],

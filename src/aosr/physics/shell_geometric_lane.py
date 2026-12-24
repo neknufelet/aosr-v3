@@ -4,6 +4,11 @@
 路徑表（含遮擋）、晚期分格與形狀因子。:func:`solve_shell_geometric_lane` 每個候選算一次，
 只吃各材料圖層的阻抗與散射係數，所以最佳化時不會重算幾何。
 
+鏡像法每一次反彈的阻抗照那一次的入射角取（#2077）：呼叫端把每個圖層的材料交進來（``bounces``，
+:class:`~aosr.physics.shell_bounce_impedance.BounceSurfaces`）。``impedance_by_layer`` 是垂直入射那一列，
+只給合成散射的權重與晚期吸音用；沒給 ``bounces`` 就只收每個圖層一個固定數，逐頻的阻抗會被擋下，
+不會悄悄把垂直入射的值拿去算斜著打的反射。
+
 **四欄的定義跟長方體那一路相同**（:mod:`aosr.physics.geometric_lane` 模組說明的那一條式子）：
 直達 ``|p_d|²``、反射 ``|Σ_k p̃_k|²``、干涉 ``2·Re(p_d·conj(Σ_k p̃_k))``、晚期
 ``Σ_{k≤K}[1−(1−s̄)^k]·A_k + 尾巴``。差別只在散射跟著材料走：
@@ -53,8 +58,9 @@ from aosr.physics.geometric_lane import (
 from aosr.physics.report_furniture import AbsoluteFurniture
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.late_energy import LateEnergyOrderResult
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
-from aosr.physics.shell_paths import ComplexArray, ShellPathTable, path_pressures, shell_path_table
+from aosr.physics.shell_paths import BounceImpedance, ComplexArray, ShellPathTable, path_pressures, shell_path_table
 from aosr.physics.source_directivity import SourceModel, pressure_factor_for_direction, two_parameter_power_ratio
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 
@@ -171,6 +177,19 @@ def _tables_for(prepared: ShellAcoustics, frequencies_hz: tuple[float, ...],
     return tables
 
 
+def _bounce_impedance(prepared: ShellAcoustics, impedance_by_layer: Mapping[str, LayerImpedance],
+                      table: ComplexArray, frequencies_hz: tuple[float, ...],
+                      bounces: BounceSurfaces | None) -> BounceImpedance:
+    """每一次反彈的阻抗：給了材料就照入射角求；沒給只收每個圖層一個固定數（固定阻抗，哪個角度都一樣）。"""
+    if bounces is not None:
+        return bounces.along(prepared.paths, table, frequencies_hz)
+    varying = [layer for layer in prepared.faces.layers if np.ndim(impedance_by_layer[layer]) != 0]
+    if varying:
+        raise ValueError("這些圖層的阻抗逐頻不同，要連材料一起交，才能照每次反彈的入射角求："
+                         + "、".join(varying))
+    return BounceImpedance.by_layer(prepared.paths, table)
+
+
 def _scattering_weights(areas: FloatArray, impedance: ComplexArray, rho_c: float) -> FloatArray:
     """房間合成散射的權重：每個圖層的面積 × 垂直入射反射能量（圖層數 × 頻點數）。"""
     return np.asarray(areas[:, None] * np.abs((impedance - rho_c) / (impedance + rho_c)) ** 2, dtype=np.float64)
@@ -276,6 +295,7 @@ def scattered_path_pressures(
     frequencies_hz: tuple[float, ...],
     impedance_by_layer: Mapping[str, LayerImpedance],
     scattering_by_layer: Mapping[str, LayerScattering] | None = None,
+    bounces: BounceSurfaces | None = None,
 ) -> ComplexArray:
     """每條路徑每個頻點留在鏡面的聲壓（全向聲源）：路徑聲壓乘 ``Π_b √(1−s_b)``。第 0 列是直達。"""
     if not frequencies_hz:
@@ -283,7 +303,8 @@ def scattered_path_pressures(
     tables = shell_lane_tables(prepared.faces, frequencies_hz=frequencies_hz, impedance_by_layer=impedance_by_layer,
                                scattering_by_layer=scattering_by_layer)
     impedance, scattering = tables.impedance, tables.scattering
-    pressure = path_pressures(prepared.paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
+    each = _bounce_impedance(prepared, impedance_by_layer, impedance, frequencies_hz, bounces)
+    pressure = path_pressures(prepared.paths, each, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     kept = _retained_by_path(prepared, scattering)
     return np.asarray(pressure * kept, dtype=np.complex128)
 
@@ -293,7 +314,8 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
                     impedance_by_layer: Mapping[str, LayerImpedance],
                     scattering_by_layer: Mapping[str, LayerScattering] | None, retention: Retention = "per_face",
                     tables: ShellLaneTables | None = None,
-                    path_factors: FloatArray | None = None) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
+                    path_factors: FloatArray | None = None,
+                    bounces: BounceSurfaces | None = None) -> tuple[tuple[complex, ...], tuple[complex, ...], ComplexArray, FloatArray, FloatArray]:
     """（直達, 反射和, 阻抗表, 散射表, 功率比）：細軸與早期密軸共用的那一段。
 
     ``retention`` 是鏡面留存怎麼扣：``per_face`` 每一次反彈扣那一面自己的散射（自訂房間那一頁）；
@@ -306,7 +328,8 @@ def _pair_pressures(prepared: ShellAcoustics, source_model: SourceModelSpec, sou
     shared = _tables_for(prepared, frequencies_hz, impedance_by_layer, scattering_by_layer, tables)
     impedance, scattering = shared.impedance, shared.scattering
     paths = prepared.paths
-    pressure = path_pressures(paths, impedance, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
+    each = _bounce_impedance(prepared, impedance_by_layer, impedance, frequencies_hz, bounces)
+    pressure = path_pressures(paths, each, rho_c_pa_s_per_m, sound_speed_m_s, np.asarray(frequencies_hz))
     factors, power_ratio = _directivity(prepared, source_model, frequencies_hz)
     if retention == "per_face":
         kept = _retained_by_path(prepared, scattering)
@@ -337,6 +360,7 @@ def solve_shell_geometric_lane(
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
     tables: ShellLaneTables | None = None, path_factors: FloatArray | None = None,
+    bounces: BounceSurfaces | None = None,
 ) -> GeometricLaneResult:
     """每個候選一次：各材料圖層的阻抗與散射 → 報表四欄與幾何能量（細軸逐頻）。
 
@@ -345,10 +369,11 @@ def solve_shell_geometric_lane(
     ``added_reflected`` 把已經乘過散射留存的反射和再加上別的鏡面（家具一次反射，#1403 第四刀 b），不再乘散射；
     ``furniture`` 原樣帶進結果。``tables`` 是同一份阻抗與散射已經轉好的陣列（:func:`shell_lane_tables`），給了就不再轉。
     ``path_factors`` 是（路徑數, 頻點數）的實數聲壓倍率，直達與反射都乘（家具遮擋，#702）；不給就逐位照舊。
+    ``bounces`` 是每個圖層的材料，每一次反彈照自己的入射角求阻抗；不給只收固定阻抗（見模組說明）。
     """
     direct, reflected, impedance, scattering, power_ratio = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention, tables, path_factors)
+        scattering_by_layer, retention, tables, path_factors, bounces)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     paths = prepared.paths
@@ -398,12 +423,13 @@ def solve_shell_early_lane(
     added_reflected: ReflectedHook | None = None,
     furniture: tuple[AbsoluteFurniture, ...] | None = None,
     tables: ShellLaneTables | None = None, path_factors: FloatArray | None = None,
+    bounces: BounceSurfaces | None = None,
 ) -> GeometricEarlyResult:
     """早期那三欄（直達、反射、干涉）加房間散射係數，任意頻率軸；三路報表的密軸早期用這一支。
-    ``added_reflected``、``furniture``、``tables``、``path_factors`` 同 :func:`solve_shell_geometric_lane`。"""
+    ``added_reflected``、``furniture``、``tables``、``path_factors``、``bounces`` 同 :func:`solve_shell_geometric_lane`。"""
     direct, reflected, impedance, scattering, _ = _pair_pressures(
         prepared, source_model, sound_speed_m_s, rho_c_pa_s_per_m, frequencies_hz, impedance_by_layer,
-        scattering_by_layer, retention, tables, path_factors)
+        scattering_by_layer, retention, tables, path_factors, bounces)
     if added_reflected is not None:
         reflected = added_reflected(reflected)
     room_s = _combined_scattering(prepared, impedance, scattering, rho_c_pa_s_per_m, retention)

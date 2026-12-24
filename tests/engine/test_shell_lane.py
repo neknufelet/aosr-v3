@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from aosr import runtime
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import RoomShellImportSettings, load_room_shell_import_settings
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
@@ -23,12 +24,15 @@ from aosr.geometry.room_shell import LayerTriangle, Placement, RoomShell, Solid,
 from aosr.geometry import shell_faces as shell_faces_module
 from aosr.geometry.shell_faces import FloatArray, IntArray, ShellFaces, make_occluders, shell_faces
 from aosr.geometry.shoebox import Point, Room
+from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, SurfaceMaterial
 from aosr.physics.amplitude import Materials
 from aosr.physics.geometric_lane import solve_geometric_lane
 from aosr.physics import late_energy
 from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_order
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
+from aosr.physics.layer_impedance import normal_impedance
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_geometric_lane import (
     Retention, ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,
     solve_shell_geometric_lane,
@@ -36,8 +40,9 @@ from aosr.physics.shell_geometric_lane import (
 from aosr.physics.shell_late_energy import (
     normalized_form_factors, shell_late_geometry, solve_shell_late_energy_by_order,
 )
-from aosr.physics.shell_paths import _Level, _Traced, _distinct, load_path_table, path_pressures, save_path_table, shell_path_table
+from aosr.physics.shell_paths import BounceImpedance, ShellPathTable, _Level, _Traced, _distinct, load_path_table, path_pressures, save_path_table, shell_path_table
 from aosr.physics.wall_surfaces import impedance_absorption_rows
+from tests.engine._bonded_backing_cases import MELAMINE_100
 
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
@@ -110,7 +115,7 @@ def test_faceted_shoebox_reproduces_old_image_paths(settings: RoomShellImportSet
     old = image_source_paths(Room(L, W, H), Point(*SOURCE), Point(*RECEIVER), C, max_order=3,
                              materials=Materials(RHO_C, FREQUENCIES, {k: (v,) * len(FREQUENCIES)
                                                                       for k, v in IMPEDANCE.items()}))
-    pressure = path_pressures(table, _impedance_table(faces), RHO_C, C, np.array(FREQUENCIES))
+    pressure = path_pressures(table, BounceImpedance.by_layer(table, _impedance_table(faces)), RHO_C, C, np.array(FREQUENCIES))
     assert table.path_count == len(old) == 63 and table.blocked_count == 0
     for order in range(4):
         expected = np.sum([path.path_pressure for path in old if path.order == order], axis=0)
@@ -118,6 +123,78 @@ def test_faceted_shoebox_reproduces_old_image_paths(settings: RoomShellImportSet
         assert np.allclose(pressure[table.order == order].sum(axis=0), expected, rtol=1e-11, atol=0)
     old_lengths = sorted(path.dist_m for path in old)
     assert np.allclose(np.sort(table.dist_m), old_lengths, rtol=1e-13, atol=0)
+
+
+# 多孔材 100 mm、剛背：阻抗隨入射角變。
+WOOL = Assembly.model_validate({"kind": "assembly", "backing": "rigid", "layers": [MELAMINE_100]})
+
+
+def _bounce_room(settings: RoomShellImportSettings) -> tuple[ShellPathTable, tuple[str, ...]]:
+    table = shell_path_table(_faces(_shoebox_shell(), settings), SOURCE, RECEIVER, max_order=3, tol_m=TOL)
+    return table, table.layers
+
+
+def _normal(material: SurfaceMaterial) -> np.ndarray[tuple[int, ...], np.dtype[np.complex128]]:
+    values, _ = normal_impedance(material, FREQUENCIES, density_kg_m3=RHO_C / C, sound_speed_m_s=C)
+    return np.asarray(np.broadcast_to(np.asarray(values, dtype=np.complex128), (len(FREQUENCIES),)))
+
+
+def _along(table: ShellPathTable, materials: dict[str, SurfaceMaterial]) -> tuple[BounceImpedance, BounceImpedance]:
+    """（照材料逐反彈求的, 每個圖層只用垂直入射那一列的）。"""
+    rows = np.stack([_normal(materials[layer]) for layer in table.layers])
+    surfaces = BounceSurfaces(table.layers, tuple(materials[layer] for layer in table.layers), table.layers, RHO_C / C, C)
+    return surfaces.along(table, rows, FREQUENCIES), BounceImpedance.by_layer(table, rows)
+
+
+def test_angle_free_materials_keep_their_row_at_every_bounce(settings: RoomShellImportSettings) -> None:
+    """抓：固定阻抗、或整條軸都在表內的實測表被照入射角改寫（決策紙第 5 條：表內值不隨角度變）；逐位相同。"""
+    with runtime.double_precision():
+        table, layers = _bounce_room(settings)
+        inside = MeasuredImpedance.model_validate({"points": [
+            {"frequency_hz": 0.5 * FREQUENCIES[0], "real_pa_s_m": 900.0, "imag_pa_s_m": -700.0},
+            {"frequency_hz": 2.0 * FREQUENCIES[-1], "real_pa_s_m": 500.0, "imag_pa_s_m": 90.0}],
+            "base_assembly": WOOL.model_dump(), "source_and_conditions": "考卷自編"})
+        flat: dict[str, SurfaceMaterial] = {layer: ConstantImpedance(impedance_pa_s_m=IMPEDANCE[layer].real) for layer in layers}
+        each, normal = _along(table, flat | {"xL": inside})
+    axis = np.array(FREQUENCIES)
+    assert np.array_equal(path_pressures(table, each, RHO_C, C, axis), path_pressures(table, normal, RHO_C, C, axis))
+
+
+def test_each_bounce_reads_its_own_angle_even_twice_on_one_wall(settings: RoomShellImportSettings) -> None:
+    """抓：同一個圖層整條路徑只取一個角、或兩個圖層同一種材料時角度錯位；表只蓋一半的實測表，表內照表值、表外照角度。"""
+    with runtime.double_precision():
+        import jax.numpy as jnp
+        from aosr.config.construction_environment import construction_environment
+        from aosr.materials.construction import surface_impedance_at_angles
+
+        table, layers = _bounce_room(settings)
+        middle = FREQUENCIES[len(FREQUENCIES) // 2]
+        half = MeasuredImpedance.model_validate({"points": [
+            {"frequency_hz": 0.5 * FREQUENCIES[0], "real_pa_s_m": 900.0, "imag_pa_s_m": -700.0},
+            {"frequency_hz": middle, "real_pa_s_m": 500.0, "imag_pa_s_m": 90.0}],
+            "base_assembly": WOOL.model_dump(), "source_and_conditions": "考卷自編"})
+        materials: dict[str, SurfaceMaterial] = {layer: half if layer == "floor" else WOOL for layer in layers}
+        each, normal = _along(table, materials)
+        air, ranges = construction_environment(density_kg_m3=RHO_C / C, sound_speed_m_s=C)
+        for path in range(table.path_count):
+            for bounce in range(int(table.order[path])):
+                layer = table.layers[int(table.bounce_layer[path, bounce])]
+                angle = math.degrees(math.acos(min(float(table.bounce_cos[path, bounce]), 1.0)))
+                expected = np.asarray(surface_impedance_at_angles(materials[layer], jnp.asarray(FREQUENCIES), jnp.asarray([angle]),
+                                                                  air=air, ranges=ranges)[0])[:, 0]
+                assert np.allclose(each.values[each.row[path, bounce]], expected, rtol=1e-12, atol=0), (layer, angle)
+    inside = np.array(FREQUENCIES) <= middle
+    floor = each.row[table.bounce_layer == layers.index("floor")]
+    assert np.array_equal(each.values[floor][:, inside], np.broadcast_to(normal.values[layers.index("floor")][inside], (len(floor), int(inside.sum()))))
+    assert not np.allclose(each.values[floor][:, ~inside], normal.values[layers.index("floor")][~inside], rtol=1e-3, atol=0)
+
+
+def test_frequency_dependent_impedance_without_the_material_is_refused(settings: RoomShellImportSettings) -> None:
+    """抓：呼叫端漏交材料時，靜靜拿垂直入射的阻抗算斜著打的反射（#2077 之前的算法）。"""
+    prepared = prepare_shell_acoustics(_shoebox_shell(), SOURCE, RECEIVER, settings)
+    with pytest.raises(ValueError, match="連材料一起交.*xL"):
+        solve_shell_geometric_lane(prepared=prepared, source_model=OMNI, sound_speed_m_s=C, rho_c_pa_s_per_m=RHO_C,
+                                   frequencies_hz=FREQUENCIES, impedance_by_layer=IMPEDANCE | {"xL": (900 - 500j,) * len(FREQUENCIES)})
 
 
 def test_faceted_shoebox_lane_matches_old_lane(settings: RoomShellImportSettings) -> None:
@@ -357,7 +434,8 @@ def test_scattering_follows_each_bounce_material(settings: RoomShellImportSettin
                                       rho_c_pa_s_per_m=RHO_C, frequencies_hz=FREQUENCIES,
                                       impedance_by_layer=IMPEDANCE, scattering_by_layer=scattering)
     paths = prepared.paths
-    pressure = path_pressures(paths, np.array([[IMPEDANCE[layer]] * len(FREQUENCIES) for layer in paths.layers]),
+    pressure = path_pressures(paths, BounceImpedance.by_layer(
+        paths, np.array([[complex(IMPEDANCE[layer])] * len(FREQUENCIES) for layer in paths.layers])),
                               RHO_C, C, np.array(FREQUENCIES))
     ceiling = paths.layers.index("ceiling")
     hits = (paths.bounce_layer == ceiling).sum(axis=1)

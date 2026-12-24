@@ -29,7 +29,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.plan_furniture import path_transmission, unblocked_paths
-from aosr.physics.plan_layer_materials import plan_wall_materials
+from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_materials
 from aosr.physics.report_path_table import (
     FURNITURE_MODEL, DirectionAnglesData, PathRowData, PathTableData, _furniture_materials, _furniture_rows, mean_loss_db,
 )
@@ -37,7 +37,8 @@ from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial, RoomPl
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.report_surfaces import ZonesByWall
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
-from aosr.physics.shell_paths import ShellPathTable, path_pressures, shell_order_lower_bound_m, shell_path_table, shell_window_paths
+from aosr.physics.shell_bounce_impedance import BounceSurfaces
+from aosr.physics.shell_paths import BounceImpedance, ShellPathTable, path_pressures, shell_order_lower_bound_m, shell_path_table, shell_window_paths
 from aosr.physics.source_directivity import SourceModel, off_axis_degrees, pressure_factor_for_direction, speaker_axis
 from aosr.physics.three_lane_report_plan import PlanRoom, layer_impedance_rows, plan_faces, report_wall_name
 
@@ -50,11 +51,18 @@ ImpedanceTable = np.ndarray[tuple[int, int], np.dtype[np.complex128]]
 
 
 class PlanImpedance(NamedTuple):
-    """每個圖層在報表軸上的垂直入射阻抗；只看房間與材料，同一個候選的路徑表與時間窗共用，不准改。"""
+    """每個圖層在報表軸上的垂直入射阻抗與材料；只看房間與材料，同一個候選的路徑表與時間窗共用，不准改。
+
+    路徑表與時間窗的每一次反彈照自己的入射角從 ``bounces`` 求阻抗（#2077）；``table`` 給不隨角度變的材料用。"""
 
     frequencies_hz: tuple[float, ...]
     layers: tuple[str, ...]
     table: ImpedanceTable
+    bounces: BounceSurfaces
+
+    def along(self, paths: ShellPathTable) -> BounceImpedance:
+        """這張路徑表每一次反彈的阻抗。"""
+        return self.bounces.along(paths, self.table, self.frequencies_hz)
 
 
 def plan_impedance(*, plan: RoomPlan, room_m: Room, materials_by_wall: Mapping[Wall, SurfaceMaterial],
@@ -63,15 +71,17 @@ def plan_impedance(*, plan: RoomPlan, room_m: Room, materials_by_wall: Mapping[W
     """路徑表與時間窗用的阻抗表；逐對重算時也走這一支，所以共用與重算逐位相同。"""
     room = PlanRoom.of(plan, room_m, surface_zones_by_wall)
     faces = plan_faces(room)
+    walls = plan_wall_materials(materials_by_wall, surface_zones_by_wall)
+    layers = PlanLayerMaterials.of(room.frame, faces.layers, plan.corner_materials, room.zone_map(), room.corner_zone_map())
     return PlanImpedance(frequencies_hz, faces.layers, _impedance_table(
-        room, faces, plan_wall_materials(materials_by_wall, surface_zones_by_wall), frequencies_hz,
-        density_kg_m3, sound_speed_m_s, plan.corner_materials))
+        room, faces, walls, frequencies_hz, density_kg_m3, sound_speed_m_s, plan.corner_materials),
+        layers.bounce_surfaces(walls, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s))
 
 
-def _shared_table(given: PlanImpedance, faces: ShellFaces, frequencies_hz: tuple[float, ...]) -> ImpedanceTable:
+def _checked(given: PlanImpedance, faces: ShellFaces, frequencies_hz: tuple[float, ...]) -> PlanImpedance:
     if given.layers != faces.layers or given.frequencies_hz != frequencies_hz:
         raise ValueError("共用的阻抗表跟這一次的圖層或頻率軸不同")
-    return given.table
+    return given
 
 
 def _impedance_table(room: PlanRoom, faces: ShellFaces, materials_by_wall: Mapping[Wall, SurfaceMaterial],
@@ -92,7 +102,7 @@ def _unit(vector: np.ndarray[tuple[int], np.dtype[np.float64]]) -> tuple[float, 
     return (float(vector[0]) / norm, float(vector[1]) / norm, float(vector[2]) / norm)
 
 
-def _rows(room: PlanRoom, paths: ShellPathTable, impedance: np.ndarray[tuple[int, int], np.dtype[np.complex128]], *,
+def _rows(room: PlanRoom, paths: ShellPathTable, impedance: BounceImpedance, *,
           source_model: SourceModelSpec, frequencies_hz: tuple[float, ...], scattering_coefficient: tuple[float, ...],
           sound_speed_m_s: float, rho_c: float,
           transmission: FloatArray | None = None) -> tuple[tuple[PathRowData, ...], tuple[float, ...]]:
@@ -174,10 +184,10 @@ def plan_path_table(*, plan: RoomPlan, room_m: Room, source: Point, receiver: Po
     shared = impedance if impedance is not None else plan_impedance(
         plan=plan, room_m=room_m, materials_by_wall=materials_by_wall, surface_zones_by_wall=surface_zones_by_wall,
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-    table_z = _shared_table(shared, faces, frequencies_hz)
+    checked = _checked(shared, faces, frequencies_hz)
     rho_c = density_kg_m3 * sound_speed_m_s
     transmission = path_transmission(paths, furniture, frequencies_hz, c=sound_speed_m_s)
-    rows, direct_energy = _rows(room, paths, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
+    rows, direct_energy = _rows(room, paths, checked.along(paths), source_model=source_model, frequencies_hz=frequencies_hz,
                                 scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s, rho_c=rho_c,
                                 transmission=transmission)
     if furniture is not None:
@@ -218,8 +228,8 @@ def plan_window_rows(*, plan: RoomPlan, room_m: Room, source: Point, receiver: P
     shared = impedance if impedance is not None else plan_impedance(
         plan=plan, room_m=room_m, materials_by_wall=materials_by_wall, surface_zones_by_wall=surface_zones_by_wall,
         frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-    table_z = _shared_table(shared, faces, frequencies_hz)
-    rows, _ = _rows(room, table, table_z, source_model=source_model, frequencies_hz=frequencies_hz,
+    checked = _checked(shared, faces, frequencies_hz)
+    rows, _ = _rows(room, table, checked.along(table), source_model=source_model, frequencies_hz=frequencies_hz,
                  scattering_coefficient=scattering_coefficient, sound_speed_m_s=sound_speed_m_s,
                  rho_c=density_kg_m3 * sound_speed_m_s,
                  transmission=path_transmission(table, furniture, frequencies_hz, c=sound_speed_m_s))

@@ -61,13 +61,17 @@ class SixCategoryArrays(NamedTuple):
 
 def path_table(c: SixCategoryConstants, index: int) -> amplitude.PathTable:
     start, end = (int(v) for v in c.path_offsets[index:index+2])
-    fixed = _fixed_count(c)
-    # 斜牆（非長方形房間的固定面片）每片一個角：垂直入射，跟房間殼那一路的局部反應同一條式子。
-    angles = tuple(c.angles_deg[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))+(np.zeros(1),)*fixed
-    cosines = tuple(c.cosines[int(a):int(b)] for a, b in zip(c.angle_offsets[:-1], c.angle_offsets[1:], strict=True))+(np.ones(1),)*fixed
+    # 整面固定斜牆（非長方形房間）接在設計面片後面，每片的角表另外放（長方體是空的）。
+    angles = _segments(c.angles_deg, c.angle_offsets)+_segments(c.fixed_angles_deg, c.fixed_angle_offsets)
+    cosines = _segments(c.cosines, c.angle_offsets)+_segments(c.fixed_cosines, c.fixed_angle_offsets)
     return amplitude.PathTable(c.frequencies_hz, c.order[start:end], c.dist_m[start:end], c.delay_s[start:end],
         c.bounce_wall[start:end], c.bounce_cos[start:end], c.bounce_mask[start:end], c.inverse_distance[start:end],
         c.phase[start:end], c.path_patch_ids(), c.bounce_patch[start:end], c.bounce_angle[start:end], cosines, angles)
+
+
+def _segments(values: np.ndarray, offsets: np.ndarray) -> tuple[np.ndarray, ...]:
+    """一維陣列照每片的起訖切段。"""
+    return tuple(values[int(a):int(b)] for a, b in zip(offsets[:-1], offsets[1:], strict=True))
 
 
 def _fixed_count(c: SixCategoryConstants) -> int:
@@ -182,7 +186,8 @@ def _six_category_costs(c: SixCategoryConstants, impedance_fem: jax.Array, imped
         # 精度跟呼叫端走；阻抗是複數，實數輸入就升成同精度的複數，不丟虛部。
         fixed = jnp.asarray(c.fixed_normal, dtype=jnp.result_type(impedance_normal.dtype, jnp.complex64))
         early_dtype = jnp.result_type(impedance_early.dtype, jnp.complex64)
-        rows = rows+tuple(fixed[i][:, None].astype(early_dtype) for i in range(_fixed_count(c)))
+        fixed_early = jnp.asarray(c.fixed_early, dtype=early_dtype)
+        rows = rows+tuple(fixed_early[:, int(a):int(b)] for a, b in zip(c.fixed_angle_offsets[:-1], c.fixed_angle_offsets[1:], strict=True))
         normal = jnp.concatenate((impedance_normal, fixed), axis=0)
     table = geometric_early_table(c)
     scattering_by_patch = jnp.asarray(c.scattering_by_patch)

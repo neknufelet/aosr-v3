@@ -1,16 +1,16 @@
 """非長方形房間（平面描出的房間殼，#1403 第四刀 e2）的六類常數：幾何那幾段換成三路報表房間殼那一路的同一份。
 
 長方體那一路（:mod:`aosr.scoring._six_category_build`）的鏡像、晚期分格、體積與時間窗全照外框算；這裡每一段換成
-:mod:`aosr.physics.three_lane_report_plan` 用的那一支，評分與 JAX（可微陣列）那一半只多接斜牆三欄：
+:mod:`aosr.physics.three_lane_report_plan` 用的那一支，評分與 JAX（可微陣列）那一半只多接斜牆那幾欄：
 
 - 路徑表：房間殼鏡像法（:func:`~aosr.physics.shell_paths.shell_path_table`），家具遮擋的逐頻倍率乘進指向性那一格；指向性照出發方向。
-- 早期：房間殼那一路是局部反應（每次反彈用垂直入射阻抗乘入射角餘弦），所以每個面片只留一個 0° 的角，
-  呼叫端照 ``angles_deg`` 求的斜入射阻抗就是垂直入射那一個。
+- 早期：每一次反彈照自己的入射角取 ``Z(f,θ)``（#2077），跟長方體那一路同一張角表：每個面片列出全部喇叭、座位與反射窗
+  真的打到的角，設計面片由呼叫端照 ``angles_deg`` 求斜入射阻抗，整面固定斜牆的在這裡求好（``fixed_early``）。
 - 晚期：房間殼的分格與形狀因子；一個材料圖層一列（「牆」那一軸），面積照平面算（Eyring、家具分母、空氣 4V/S）。
 - 反射窗：房間殼路徑表接上窗內補算的高階列（:func:`~aosr.physics.shell_paths.shell_window_paths`），窗外證明同一個下界。
-- 斜牆：第三階段照固定材質，不是設計面片（``fixed_*`` 三欄）；每一面切出來的斜牆都要自己給材質，
+- 斜牆：第三階段照固定材質，不是設計面片（``fixed_*`` 那幾欄）；每一面切出來的斜牆都要自己給材質，
   不准跟著側牆走——側牆是設計面片，搜尋換了它的材料，斜牆不能偷偷跟著換。斜牆分了區（#2026）的那一角，
-  每一區是一片設計面片（#2026 第二棒，面片代號「角名@區代號」，排在外框牆的面片之後）；只有整面斜牆在固定三欄。
+  每一區是一片設計面片（#2026 第二棒，面片代號「角名@區代號」，排在外框牆的面片之後）；只有整面斜牆在固定那幾欄。
 """
 from __future__ import annotations
 
@@ -36,14 +36,11 @@ from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_mate
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
+from aosr.physics.shell_bounce_impedance import angle_impedances, incidence_cosines
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table, shell_window_paths
 from aosr.physics.source_directivity import SourceModel, pressure_factor_for_direction
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
-
-# 早期每個面片只有一個角：垂直入射（局部反應，見模組說明）。
-_NORMAL_ANGLE_DEG = np.zeros(1, dtype=np.float64)
-_NORMAL_COSINE = np.ones(1, dtype=np.float64)
 
 Coverage = tuple[int, float, float | None]
 
@@ -139,7 +136,7 @@ def _appended(table: ShellPathTable, extra: ShellPathTable, keep: NDArray[np.boo
 
 def _path_table(shell: PlanShell, paths: ShellPathTable, frequencies_hz: tuple[float, ...],
                 sound_speed_m_s: float) -> aj.PathTable:
-    """房間殼路徑表換成六類那一型；反彈的面片照圖層對面片，每片一個 0° 角，相位與距離同房間殼那一路的寫法。"""
+    """房間殼路徑表換成六類那一型；反彈的面片照圖層對面片，每片列出打到它的入射角，相位與距離同房間殼那一路的寫法。"""
     width = max(1, int(paths.order.max()))
     layer = paths.bounce_layer[:, :width]
     mask = layer >= 0
@@ -147,15 +144,15 @@ def _path_table(shell: PlanShell, paths: ShellPathTable, frequencies_hz: tuple[f
     boxes = np.asarray([CANONICAL_WALLS.index(shell.room.frame.box_wall(plan_wall_of(name))) for name in shell.layers])
     delay = paths.dist_m / sound_speed_m_s
     axis = np.asarray(frequencies_hz, dtype=np.float64)
-    count = len(shell.all_patch_ids)
+    patch = np.where(mask, shell.layer_patch[safe], 0)
+    cos = np.where(mask, paths.bounce_cos[:, :width], 1.0)
+    cosines, angles, indices = aj._angle_tables(patch, incidence_cosines(cos), mask, len(shell.all_patch_ids))
     return aj.PathTable(
         frequencies_hz=axis, order=paths.order.copy(), dist_m=paths.dist_m.copy(), delay_s=delay,
-        bounce_wall=np.where(mask, boxes[safe], 0), bounce_cos=np.where(mask, paths.bounce_cos[:, :width], 1.0),
+        bounce_wall=np.where(mask, boxes[safe], 0), bounce_cos=cos,
         bounce_mask=mask, inverse_distance=1.0 / paths.dist_m,
         phase=np.exp(-1j * (2.0 * np.pi * axis)[None, :] * delay[:, None]),
-        patch_ids=shell.all_patch_ids, bounce_patch=np.where(mask, shell.layer_patch[safe], 0),
-        bounce_angle=np.zeros(mask.shape, dtype=np.int64),
-        incidence_cosines=(_NORMAL_COSINE,) * count, incidence_angles_deg=(_NORMAL_ANGLE_DEG,) * count)
+        patch_ids=shell.all_patch_ids, bounce_patch=patch, bounce_angle=indices, incidence_cosines=cosines, incidence_angles_deg=angles)
 
 
 def _directions(paths: ShellPathTable) -> NDArray[np.float64]:
@@ -218,8 +215,11 @@ def plan_geometry(shell: PlanShell, sound_speed_m_s: float) -> dict[str, NDArray
 
 
 def plan_room_values(shell: PlanShell, item: ReportInput, report_hz: tuple[float, ...],
-                     union_hz: tuple[float, ...]) -> dict[str, NDArray[np.generic]]:
-    """體積、空氣、面片面積（散射加權用晚期留下的面積）、散射與斜牆三欄。"""
+                     union_hz: tuple[float, ...], fixed_cosines: tuple[NDArray[np.float64], ...],
+                     ) -> dict[str, NDArray[np.generic]]:
+    """體積、空氣、面片面積（散射加權用晚期留下的面積）、散射與整面固定斜牆那幾欄。
+
+    ``fixed_cosines`` 是每一面固定斜牆被打到的入射角餘弦（跟 ``shell.fixed_patch_ids`` 同序）。"""
     solved = solver_inputs(item)
     volume = shell.room.volume_m3()
     temperature, humidity, pressure = air_absorption_environment()
@@ -239,17 +239,21 @@ def plan_room_values(shell: PlanShell, item: ReportInput, report_hz: tuple[float
     own = shell.layer_materials.own_normal_impedances(report_hz, density_kg_m3=rho, sound_speed_m_s=c)
     materials = plan_wall_materials(solved.materials_by_wall, solved.surface_zones_by_wall)
     absorption = shell.layer_materials.random_absorption(materials, union_hz, density_kg_m3=rho, sound_speed_m_s=c)
-    normal = []
-    for corner in shell.fixed_patch_ids:
+    normal, oblique = [], []
+    for corner, cosines in zip(shell.fixed_patch_ids, fixed_cosines, strict=True):
         value = own[corner]
         if value is None:
             raise ValueError(f"非長方形房間還不收剛性牆：{corner}")
-        normal.append(np.full(len(report_hz), complex(value)) if isinstance(value, float) else np.asarray(value))
+        row = np.asarray(np.broadcast_to(np.asarray(value, dtype=np.complex128), (len(report_hz),)))
+        normal.append(row)
+        oblique.append(angle_impedances(shell.layer_materials.own[corner].material, row, cosines, report_hz,
+                                        density_kg_m3=rho, sound_speed_m_s=c, label=corner))
     return dict(
         volume_m3=np.asarray(volume), air_absorption_fraction=np.asarray(epsilon, dtype=np.float64),
         patch_areas_m2=np.bincount(shell.layer_patch, weights=shell.late.layer_areas(), minlength=patch_count),
         scattering_by_patch=scattering, fixed_patch_ids=np.asarray(shell.fixed_patch_ids, dtype=np.str_),
         fixed_normal=np.asarray(normal, dtype=np.complex128).reshape(len(shell.fixed_patch_ids), len(report_hz)),
+        fixed_early=np.concatenate([np.zeros((0, len(report_hz)), dtype=np.complex128), *oblique]).T,
         fixed_late_alpha=np.asarray([absorption[corner] for corner in shell.fixed_patch_ids],
                                     dtype=np.float64).reshape(len(shell.fixed_patch_ids), len(union_hz)),
         fixed_scattering_source=np.asarray([_scattering_source(shell, corner) for corner in shell.fixed_patch_ids], dtype=np.int64))

@@ -186,8 +186,10 @@ def test_slanted_wall_values_stay_out_of_the_ledger_fingerprint_bytes() -> None:
     """抓：顯卡工人算的斜牆阻抗（最後一位跟 CPU 不同）進了帳本指紋，CPU 的終點核帳本標頭就對不上；名字與形狀還是要進。"""
     values = {name: np.asarray(0.) for name in SixCategoryConstants._fields}
     plan = SixCategoryConstants(**values)._replace(
-        fixed_patch_ids=np.asarray(["back_left"]), fixed_normal=np.full((1, 3), 1300.+0j), fixed_late_alpha=np.full((1, 4), .2))
+        fixed_patch_ids=np.asarray(["back_left"]), fixed_normal=np.full((1, 3), 1300.+0j), fixed_late_alpha=np.full((1, 4), .2),
+        fixed_early=np.full((3, 2), 1300.+0j))
     nudged = plan._replace(fixed_normal=np.nextafter(plan.fixed_normal.real, 2e3)+0j,
+                           fixed_early=np.nextafter(plan.fixed_early.real, 2e3)+0j,
                            fixed_late_alpha=np.nextafter(plan.fixed_late_alpha, 1.))
     assert objective_fingerprint(nudged) == objective_fingerprint(plan)
     assert objective_fingerprint(plan._replace(fixed_normal=np.full((1, 4), 1300.+0j))) != objective_fingerprint(plan)
