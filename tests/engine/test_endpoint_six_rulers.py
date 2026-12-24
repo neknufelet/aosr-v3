@@ -81,9 +81,10 @@ def test_two_rulers_never_mix_in_one_record() -> None:
 
 
 @pytest.mark.parametrize("extra", [{"proxy_db": 1.0}, {"low_frequency_objective": 9.0}, {"proxy_db": None},
-                                   {"objective_total": 12.5}])
+                                   {"objective_total": 12.5}, {"low_frequency_axes": None}])
 def test_new_ruler_scores_refuse_any_old_ruler_field(extra: dict[str, float | None]) -> None:
-    """#2142 審查：舊終點檔改個版本字串、補上三軸就讀得進來。三軸在的分數不准再帶舊尺的欄位，兩個總分必須相等。"""
+    """#2142 審查：舊終點檔改個版本字串、補上三軸就讀得進來。三軸在的分數不准再帶舊尺的欄位，兩個總分必須相等；
+    三軸那一格寫空的、舊尺也沒有，兩把尺都不是。"""
     new = _scores(old=False).model_dump()
     assert endpoint_six.SixScores.model_validate(new) == _scores(old=False)
     with pytest.raises(ValidationError, match="新舊兩把低頻尺"):
