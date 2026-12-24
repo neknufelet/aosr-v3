@@ -93,6 +93,7 @@ CLOSURE = (
     'aosr.physics.room_paths',
     'aosr.physics.room_preparation',
     'aosr.physics.shared_normal_rows',
+    'aosr.physics.shell_bounce_impedance',
     'aosr.physics.shell_geometric_lane',
     'aosr.physics.shell_late_energy',
     'aosr.physics.shell_paths',
@@ -301,4 +302,7 @@ PYTHON_MINOR = (3, 12)
 # 移除已預驗路徑上的 debug.callback 以寫入並命中 JAX 持久化磁碟快取；_gpu_memory_2024_probe.py 16,209 bytes 輸出 0 ULP 逐位不變。
 # 閉包與資料清單不變，依正式 physics_identity_parts 重錄（舊存結果需重算／重驗）。
 # #2080 物理變更（數字逐位不變）：runtime 加 select_gpu（指定第幾張顯卡，只寫環境、不碰計算）；閉包與資料清單不變，疊在 #2076 之後依正式 physics_identity_parts 重錄。
-CODE_DIGEST = "9621fcae324654a8bd83a424de1c2508933a5d32b398af92227fa0cb7186604b"
+# #2077 物理變更（fem-v1 不變）：非長方形房與自訂房間的鏡像法，每次反彈照自己的入射角取 Z(f,θ)，跟長方體同一條規矩；
+# 閉包多 shell_bounce_impedance 一支，資料清單不變。長方體四種與全固定阻抗／全在表內實測表的切角房，六類與報表改前改後逐位相同，
+# 只差計時。Florian 2026-12-24 拍板要改，依正式 physics_identity_parts 重錄（貼了構造的切角房舊存結果需重算、替身收據需重驗）。
+CODE_DIGEST = "53025b48035ebc1fc6b64526cf8f8dbf60547ddaed48b3ad2cd37de27b2b1045"
