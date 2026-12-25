@@ -180,7 +180,7 @@ def main(directory: Path) -> None:
             step_gradient = jax.jit(jax.grad(lambda values: objective(values)[0]))
             descent_gradients = [_hex(step_gradient(jnp.asarray(step.theta))) for step in first.steps]
             snapped = gradient_search.snap_to_specs(first.theta, designs)
-            snapped_value, snapped_aux = objective(jnp.asarray(snapped.theta))
+            (snapped_value, snapped_aux), _ = jax.jit(jax.value_and_grad(objective, has_aux=True))(jnp.asarray(snapped.theta))  # 同產品前段：編譯後求值（#2146）
             retuned = gradient_search.retune_cavities(objective, snapped.theta, designs, settings)
             single_descent = gradient_search.projected_descent(objective, start.astype(np.float32), bounds, settings.descent,
                                                                limits=limits)

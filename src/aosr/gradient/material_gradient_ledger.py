@@ -34,6 +34,8 @@ v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟�
 #1795（版本不升）：每一列多一格 ``matching_floor_breached``（那一點的最差聲道差有沒有超過硬底線），決定另記重調後的基準與每個
 候選各自的旗標，讀回時照同一條規則（``matching_floor.accepted_index``）重算接受了誰。沒有旗標的不寫、缺這一格讀成 None＝沒記：
 舊帳本照舊規則讀得回，報告明講沒記，不當成沒超線。
+
+#2146（版本不升、寫的內容不變）：同一點記了兩列的（例如取規格列與重調首列），讀回時分數與旗標要一樣（:func:`check_same_point`）。
 """
 from __future__ import annotations
 
@@ -42,7 +44,8 @@ import json
 import math
 import os
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import BinaryIO, Final, Literal, Protocol, Self
 
@@ -219,6 +222,44 @@ def check_scores(constants: ScoreConstants, rows: Sequence[ScoredRow]) -> None:
             raise ValueError(f"第 {index} 列的值 value／objective_total 不等於六類搜尋加權和")
         if not _close(finite[10], product):
             raise ValueError(f"第 {index} 列的 product_total 不等於六類產品加權和")
+
+
+class PointRow(Protocol):
+    """帳本列（兩本都是）：核同一點要看的那幾格。"""
+
+    @property
+    def step(self) -> int: ...
+    @property
+    def phase(self) -> str: ...
+    @property
+    def value(self) -> float: ...
+    @property
+    def screening_total(self) -> float | None: ...
+    @property
+    def components(self) -> tuple[float | None, ...]: ...
+    @property
+    def matching_floor_breached(self) -> bool | None: ...
+
+
+def neighbours_at_one_point[R: PointRow](rows: Sequence[R], point: Callable[[R], object]) -> list[tuple[R, R]]:
+    """相鄰、而且 ``point``（θ 與評分設定）逐位相同的兩列（兩本帳本共用）。
+
+    基準重調首列跟它前一列不算：一輪從這裡開始，中間可能停下來、換一個行程接續，顯卡換行程重算同一點末幾位會不同
+    （同一個行程裡逐位相同，#2146 實量）；拿來比會擋掉程式自己寫的帳本。"""
+    return [(first, second) for first, second in pairwise(rows) if point(first) == point(second)
+            and not (second.phase == "baseline_retune" and first.phase != "baseline_retune")]
+
+
+def check_same_point(pairs: Iterable[tuple[PointRow, PointRow]], where: str) -> None:
+    """同一點記了兩列的，分數（J、低頻那一格、分項）逐位要一樣，超線旗標也要一樣（兩本帳本共用，#2146）；
+    有一列沒記旗標（舊帳本）就只核分數。不一樣就拒收，訊息講哪兩列。"""
+    for first, second in pairs:
+        same = f"{where}第 {first.step} 列與第 {second.step} 列是同一點"
+        if (first.value, first.screening_total, first.components) != (second.value, second.screening_total, second.components):
+            raise ValueError(f"{same}，分數卻不同")
+        flags = (first.matching_floor_breached, second.matching_floor_breached)
+        if None not in flags and flags[0] != flags[1]:
+            raise ValueError(f"{same}，左右聲道差有沒有超過硬底線卻記得不同")
 
 
 class MaterialGradientHeader(BaseModel):
@@ -806,6 +847,8 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             total = last.decision.total_evaluations
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
+    twice = neighbours_at_one_point(rows, lambda row: row.theta_hex)
+    check_same_point(twice, "帳本")
 
 
 # ---- 寫與讀 ----

@@ -156,6 +156,7 @@ def _parser() -> argparse.ArgumentParser:
     start.add_argument("--purpose", required=True, help="用途（評分設定）")
     start.add_argument("--root", type=Path, required=True, help="資料夾根（不要放在網頁讀的 searches/ 底下）")
     start.add_argument("--settings", type=Path, default=config_path("material_gradient.toml"))
+    start.add_argument("--settings-fingerprint", default=None, metavar="SHA256", help="--settings 該是哪一版（網頁按下開始那一刻的指紋）；讀到的不同就不跑")
     start.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="搜尋裝置：cpu 雙精度；gpu 單精度鏈")
     start.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限 --device gpu：" + gpu_cards.INDEX_HELP)
     start.add_argument("--frequency-batch", type=_frequency_batch, default=None, metavar="N",
@@ -690,8 +691,10 @@ def _start_materials(args: argparse.Namespace, settings_path: Path,
     from aosr.config.material_gradient import load_material_gradient_settings, with_max_steps
     from aosr.gradient.fixed_surfaces import fixed_targets_of, listed_material_ids
     from aosr.gradient.run import presets_table
+    from aosr.gradient.start_config import refuse_changed_settings
 
     base = load_material_gradient_settings(settings_path)
+    refuse_changed_settings(base, args.settings_fingerprint)
     entries: tuple[LibraryEntry, ...] = ()
     if args.materials is None:
         materials = SearchMaterials(base, presets_table(), ())

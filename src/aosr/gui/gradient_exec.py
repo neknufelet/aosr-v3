@@ -12,6 +12,10 @@
 ``--then``（#2114「做完自動接著做」才有）：``… <離開碼檔> <輸出檔> --then <另一支…> -- <命令列…>``，命令列結束、離開碼寫好之後，
 在同一個服務裡再叫另一支，由它決定下一步開不開。收過訊號、或命令列回「已停止」就不叫。它的離開碼與輸出另寫
 ``<n>.carry.exit.json``、``<n>.carry.log``，這一步自己的兩份不動。
+
+``--permit <准跑記號>``（#2095，排在最前面）：網頁送出服務之前先放好的一個空檔，放在整台共用的執行期資料夾，不在工作資料夾。
+服務一起來先拿走它，拿到才跑命令；網頁開服務沒開成（逾時多半只是晚到）就換網頁拿走，拿到就是撤銷，之後才起來的服務找不到
+記號就自己退出，什麼檔都不寫。刪檔只有一方會成功，中間沒有空檔。建替身的服務沒帶這一格，照舊。
 """
 from __future__ import annotations
 
@@ -88,6 +92,16 @@ def classify_launch_error(
     return "unknown" if uncertain else "failed"
 
 
+def take(permit: Path) -> bool:
+    """拿走准跑記號，只有一方拿得到：服務拿到才跑，網頁拿到就是撤銷（那個服務之後不管什麼時候起來都不會跑）。
+    回假＝別人先拿走了；拿不掉照丟 ``OSError``，服務就不跑，網頁當成還不確定。"""
+    try:
+        permit.unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 POLL_S = 0.5
 
 
@@ -143,13 +157,19 @@ def run_then(record: Path, log: Path, command: list[str], then: list[str]) -> in
 
 def main(argv: list[str]) -> int:
     then: list[str] = []
+    permit: Path | None = None
+    if argv[2:3] == ["--permit"] and len(argv) > 3:
+        permit, argv = Path(argv[3]), [*argv[:2], *argv[4:]]
     if argv[2:3] == ["--then"] and "--" in argv:
         cut = argv.index("--")
         then, argv = argv[3:cut], [*argv[:2], *argv[cut:]]
     if len(argv) < 4 or argv[2] != "--":
-        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--then <另一支…>] -- <命令列…>\n")
+        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--permit <准跑記號>] [--then <另一支…>] -- <命令列…>\n")
         return 2
     record, log, command = Path(argv[0]), Path(argv[1]), argv[3:]
+    if permit is not None and not take(permit):
+        sys.stderr.write(f"這一步已經撤銷，服務晚到，不跑：{record}\n")
+        return EXIT_STOPPED
     return run_then(record, log, command, then) if then else run_step(record, log, command)
 
 
