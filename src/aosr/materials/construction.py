@@ -25,6 +25,7 @@ from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.materials import transfer_matrix as tmm
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
 from aosr.materials.construction_models import AirLayer, BoardLayer, ConstantImpedance, ConstructionNote, FabricLayer, Layer, MeasuredImpedance, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer, SurfaceMaterial, layer_open_area
+from aosr.materials.volume_coefficients import VolumeCoefficients, air_coefficients, fluid_coefficients, is_volume_lining
 
 
 # 布的兩個物性明給後不讀厚度；正數只滿足傳遞矩陣的必填位置。
@@ -113,16 +114,21 @@ def _komatsu_notes(material: SurfaceMaterial, frequencies: jax.Array, ranges: Po
     return tuple(notes)
 
 
+def _porous_parameters(layer: PorousLayer) -> _PorousParameters:
+    """只轉交模型真的讀的參數；不用未提供值冒充材料物性。"""
+    parameters: _PorousParameters = {}
+    if layer.porosity is not None:
+        parameters["porosity"] = jnp.asarray(layer.porosity)
+    if layer.tortuosity is not None:
+        parameters["tortuosity"] = jnp.asarray(layer.tortuosity)
+    return parameters
+
+
 def _layer_matrix(layer: Layer, frequencies: jax.Array, air: PhysicsConstants,
                   angles: jax.Array | None) -> jax.Array:
     """唯一層到矩陣入口；連續參數不轉成普通浮點數，保留陣列計算路徑。"""
     if isinstance(layer, PorousLayer):
-        # 只轉交模型真的讀的參數；不用未提供值冒充材料物性。
-        parameters: _PorousParameters = {}
-        if layer.porosity is not None:
-            parameters["porosity"] = jnp.asarray(layer.porosity)
-        if layer.tortuosity is not None:
-            parameters["tortuosity"] = jnp.asarray(layer.tortuosity)
+        parameters = _porous_parameters(layer)
         matrix = tmm.porous_layer(frequencies, jnp.asarray(layer.thickness_m),
             jnp.asarray(layer.flow_resistivity_pa_s_m2), air=air, model=layer.model,
             incidence_angles_deg=angles, **parameters)
@@ -245,6 +251,34 @@ def _wall_load(material: MountedOnWall, frequencies: jax.Array, angles: jax.Arra
     return impedance, tuple(note.model_copy(update={
         "message": "原牆" + note.message,
         **({} if note.layer_index is None else {"layer_index": offset + note.layer_index})}) for note in notes)
+
+
+def lining_volume_coefficients(material: MountedOnWall, frequencies_hz: jax.Array, *, air: PhysicsConstants,
+                               ranges: PorousModelRanges) -> tuple[VolumeCoefficients, ...] | None:
+    """貼材每一層的體積薄層係數（#2167，順序同 ``layers``：房間側 → 牆體側）；有一層沒有體積模型就回 None（整塊當活塞）。
+
+    棉的 kc、zc 跟表面阻抗同一支等效流體、同一套參數與流阻範圍檢查；不在這裡重寫任何材料公式。
+    非有限的係數拒收。三木模型在高流阻（約 5 萬 Pa·s/m² 以上）的最低頻，m 的虛部會略大於零（模型外推的限制，
+    整塊的表面阻抗實部仍是正的）：照模型算，不裁切、不換模型。
+    """
+    if not is_volume_lining(material):
+        return None
+    context = _context(material)
+    _require_precision(jnp.asarray(0.), "float64", context)
+    frequencies = _axis(frequencies_hz)
+    _komatsu_notes(material, frequencies, ranges)
+    rows = []
+    for index, layer in enumerate(material.layers, start=1):
+        if not isinstance(layer, PorousLayer):
+            rows.append(air_coefficients(frequencies))
+            continue
+        kc, zc = tmm.equivalent_fluid_model(frequencies, jnp.asarray(layer.flow_resistivity_pa_s_m2), air=air,
+                                            model=layer.model, **_porous_parameters(layer))
+        row = fluid_coefficients(kc, zc, frequencies, air=air)
+        if not all(np.all(np.isfinite(np.asarray(values))) for values in row):
+            raise ValueError(f"{context}：第 {index} 層的體積係數不是有限數；請檢查流阻與模型參數，或明確指定別的多孔模型")
+        rows.append(row)
+    return tuple(rows)
 
 
 def wall_note_place(material: MountedOnWall, layer_index: int) -> str:

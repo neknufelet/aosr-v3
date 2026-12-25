@@ -6,6 +6,10 @@
 
 求解跟長方體那一路同一個逐頻分解（處理器 PARDISO 或顯卡，見 :mod:`aosr.physics.fem_sweep`），模態用 scipy 的位移反轉 Lanczos（ARPACK）。
 物理量（聲速、密度）一律由呼叫端傳入。
+
+房間裡有不是空氣的介質（貼材，#2167）時多給 ``regions``：每一區在空氣矩陣上疊
+``(a−1)·K法 + (b−1)·K切 − k²·(m−1)·M``，a、b、m 是那一區逐頻的法向、切向與壓縮係數（空氣是 1，疊上去是零）。
+沒給就完全照上面那條式子，逐位不變。
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import eigsh
-from skfem import Basis, ElementTetP2, FacetBasis, MeshTet, asm
+from skfem import Basis, BilinearForm, ElementTetP2, FacetBasis, MeshTet, asm
 from skfem.models.poisson import laplace, mass
 
 from aosr.geometry.room_shell_mesh import ShellMesh
@@ -37,6 +41,38 @@ class ShellOperators:
     stiffness: csr_matrix[np.float64]
     mass: csr_matrix[np.float64]
     layer_mass: dict[str, csr_matrix[np.float64]]
+
+
+CoefficientRow = tuple[complex, ...]
+
+
+@dataclass(frozen=True)
+class MediumRegion:
+    """房間裡一塊不是空氣的介質：佔哪些四面體、整條頻率軸的 a（法向）、b（切向）、m（壓縮）。
+
+    ``normal`` 是法向（單位向量）；a 跟 b 整列相同（等向的棉）時不分方向，可以給 None。
+    """
+
+    elements: NDArray[np.int64]
+    normal_factor: CoefficientRow
+    tangential_factor: CoefficientRow
+    mass_factor: CoefficientRow
+    normal: Vec3 | None = None
+
+
+@dataclass(frozen=True)
+class RegionOperators:
+    """一塊介質自己的 K法、K切 與 M；等向的那種 K法是 None，整份剛度放在 K切。"""
+
+    region: MediumRegion
+    normal: csr_matrix[np.float64] | None
+    tangential: csr_matrix[np.float64]
+    mass: csr_matrix[np.float64]
+
+    def shifts(self, index: int) -> tuple[complex, complex, complex]:
+        """第 ``index`` 個頻點三個係數各比空氣多多少。"""
+        region = self.region
+        return (region.normal_factor[index] - 1.0, region.tangential_factor[index] - 1.0, region.mass_factor[index] - 1.0)
 
 
 def _csr(matrix: csr_matrix[np.float64]) -> csr_matrix[np.float64]:
@@ -73,6 +109,41 @@ def assemble_shell_operators(mesh: ShellMesh) -> ShellOperators:
         for name, facets in _layer_facets(finite, mesh).items()
     }
     return ShellOperators(basis, _csr(asm(laplace, basis)), _csr(asm(mass, basis)), layer_mass)
+
+
+def assemble_region(operators: ShellOperators, region: MediumRegion) -> RegionOperators:
+    """只在這一塊的四面體上組 K法、K切 與 M；基底、積分階數跟整張網格同一份。"""
+    basis = Basis(operators.basis.mesh, ElementTetP2(), intorder=P2_PRODUCT_INTEGRATION_ORDER,
+                  elements=np.asarray(region.elements, dtype=np.int64))
+    stiffness, inertia = _csr(asm(laplace, basis)), _csr(asm(mass, basis))
+    if region.normal is None:
+        if region.normal_factor != region.tangential_factor:
+            raise ValueError("法向與切向係數不同的介質要給法向")
+        return RegionOperators(region, None, stiffness, inertia)
+    nx, ny, nz = region.normal
+    if not math.isclose(math.hypot(nx, ny, nz), 1.0, rel_tol=1e-9):
+        raise ValueError("介質的法向必須是單位向量")
+
+    @BilinearForm
+    def along_normal(u, v, _w):  # type: ignore[no-untyped-def]
+        return (nx * u.grad[0] + ny * u.grad[1] + nz * u.grad[2]) * (nx * v.grad[0] + ny * v.grad[1] + nz * v.grad[2])
+
+    normal = _csr(asm(along_normal, basis))
+    return RegionOperators(region, normal, _csr(stiffness - normal), inertia)
+
+
+def _region_operators(operators: ShellOperators, regions: Sequence[MediumRegion],
+                      frequencies_hz: Sequence[float]) -> tuple[RegionOperators, ...]:
+    """每塊介質的係數列要跟頻率軸等長、有限，而且彼此不搶同一個四面體。"""
+    taken = np.zeros(operators.basis.mesh.t.shape[1], dtype=np.int64)
+    for region in regions:
+        for row in (region.normal_factor, region.tangential_factor, region.mass_factor):
+            if len(row) != len(frequencies_hz) or not np.all(np.isfinite(np.asarray(row, dtype=np.complex128))):
+                raise ValueError("介質係數列必須跟頻率軸等長且全為有限數")
+        np.add.at(taken, region.elements, 1)
+    if np.any(taken > 1):
+        raise ValueError("同一個四面體不能屬於兩塊介質")
+    return tuple(assemble_region(operators, region) for region in regions)
 
 
 def rigid_mode_frequencies(operators: ShellOperators, *, count: int, sound_speed_m_s: float) -> NDArray[np.float64]:
@@ -152,9 +223,10 @@ def solve_shell_responses(
 def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
     operators: ShellOperators, *, layer_impedances: LayerImpedances, sources: Mapping[SourceKey, Vec3],
     receivers: Mapping[ReceiverKey, Vec3], frequencies_hz: Sequence[float], density_kg_m3: float,
-    sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None,
+    sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None, regions: Sequence[MediumRegion] = (),
 ) -> dict[tuple[SourceKey, ReceiverKey], tuple[complex, ...]]:
     """好幾個聲源共用每頻一次分解：每一對（聲源, 接收點）一列複數聲壓，只算 ``frequency_indices`` 那幾頻。
+    ``regions`` 是房間裡不是空氣的介質（貼材，#2167）；沒有就是空的。
 
     算式、聲源強度、分解與取值跟 :func:`solve_shell_responses` 一樣；差別只在一次分解解好幾個右側
     （第一階段兩支喇叭共用一張網格）。阻抗照整條頻率軸給，切段只挑要算的那幾頻。
@@ -169,12 +241,14 @@ def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
              for name, point in sources.items()}
     probes = {name: _probe(operators, point) for name, point in receivers.items()}
     rows: dict[tuple[SourceKey, ReceiverKey], list[complex]] = {(s, r): [] for s in sources for r in receivers}
-    pattern = _Pattern(operators.stiffness, operators.mass, operators.layer_mass)
+    media = _region_operators(operators, regions, frequencies_hz)
+    pattern = _Pattern(operators.stiffness, operators.mass, operators.layer_mass, media)
     sweep: FrequencySweep | None = None
     try:
         for index in indices:
             row_impedances = {name: row[index] for name, row in impedances.items()}
-            system = pattern.system(row_impedances, float(frequencies_hz[index]), density_kg_m3, sound_speed_m_s)
+            system = pattern.system(row_impedances, float(frequencies_hz[index]), density_kg_m3, sound_speed_m_s,
+                                    [medium.shifts(index) for medium in media])
             if sweep is None:
                 sweep = open_sweep(system)
             solutions = sweep.solve(system, list(loads.values()), float(frequencies_hz[index]))
@@ -192,14 +266,18 @@ class _Pattern:
 
     pydiso 的 refactor 只比非零個數；若某頻剛好有一格加起來精確為零，scipy 相加會把它丟掉，
     位置就跟第一頻不同。所以先把每個運算子的每一格對到聯集裡的位置，每頻只填數值、不重排位置。
-    圖層照名字排序後依序疊加，呼叫端字典的次序不影響末位。
+    圖層照名字排序後依序疊加，呼叫端字典的次序不影響末位。``media`` 是貼材那幾塊介質（#2167），照給的次序疊在最後。
     """
 
     def __init__(self, stiffness: csr_matrix[np.float64], mass: csr_matrix[np.float64],
-                 layer_mass: Mapping[str, csr_matrix[np.float64]]) -> None:
+                 layer_mass: Mapping[str, csr_matrix[np.float64]], media: Sequence[RegionOperators] = ()) -> None:
         union = abs(stiffness) + abs(mass)
         for name in sorted(layer_mass):
             union = union + abs(layer_mass[name])
+        for medium in media:
+            for part in (medium.normal, medium.tangential, medium.mass):
+                if part is not None:
+                    union = union + abs(part)
         union = _csr(union)
         # PARDISO 吃 32 位元索引；超過就明說，不讓索引溢位成負數。
         if union.nnz >= np.iinfo(np.int32).max:
@@ -220,10 +298,13 @@ class _Pattern:
         self.stiffness = slots(stiffness)
         self.mass = slots(mass)
         self.layers = {name: slots(layer_mass[name]) for name in sorted(layer_mass)}
+        self.media = [(None if medium.normal is None else slots(medium.normal), slots(medium.tangential),
+                       slots(medium.mass)) for medium in media]
 
     def system(self, impedances: Mapping[str, complex | None], frequency_hz: float,
-               density_kg_m3: float, sound_speed_m_s: float) -> csr_matrix[np.complex128]:
-        """一個頻點的 ``K - k²M + jωρ Σ B_l/Z_l``，非零位置每頻一樣。"""
+               density_kg_m3: float, sound_speed_m_s: float,
+               shifts: Sequence[tuple[complex, complex, complex]] = ()) -> csr_matrix[np.complex128]:
+        """一個頻點的 ``K - k²M + jωρ Σ B_l/Z_l``，非零位置每頻一樣；每塊介質再疊 (a−1)K法＋(b−1)K切−k²(m−1)M。"""
         omega = 2.0 * math.pi * frequency_hz
         data = np.zeros(len(self.indices), dtype=np.complex128)
         np.add.at(data, self.stiffness[0], self.stiffness[1])
@@ -232,4 +313,9 @@ class _Pattern:
             z = impedances[name]
             if z is not None:
                 np.add.at(data, where, (1j * omega * density_kg_m3 / z) * values)
+        for (normal, tangential, inertia), (a, b, m) in zip(self.media, shifts, strict=True):
+            if normal is not None:
+                np.add.at(data, normal[0], a * normal[1])
+            np.add.at(data, tangential[0], b * tangential[1])
+            np.add.at(data, inertia[0], -((omega / sound_speed_m_s) ** 2) * m * inertia[1])
         return csr_matrix((data, self.indices.copy(), self.indptr.copy()), shape=self.shape)

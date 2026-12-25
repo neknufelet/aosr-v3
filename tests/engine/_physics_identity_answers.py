@@ -48,6 +48,7 @@ CLOSURE = (
     'aosr.materials.scattering',
     'aosr.materials.scattering_defaults',
     'aosr.materials.transfer_matrix',
+    'aosr.materials.volume_coefficients',
     'aosr.physics',
     'aosr.physics.air_absorption',
     'aosr.physics.amplitude',
@@ -72,6 +73,7 @@ CLOSURE = (
     'aosr.physics.plan_corner_impedances',
     'aosr.physics.plan_furniture',
     'aosr.physics.plan_layer_materials',
+    'aosr.physics.plan_linings',
     'aosr.physics.plan_report_paths',
     'aosr.physics.receivers',
     'aosr.physics.reflection_orders',
@@ -305,4 +307,8 @@ PYTHON_MINOR = (3, 12)
 # #2077 物理變更（fem-v1 不變）：非長方形房與自訂房間的鏡像法，每次反彈照自己的入射角取 Z(f,θ)，跟長方體同一條規矩；
 # 閉包多 shell_bounce_impedance 一支，資料清單不變。長方體四種與全固定阻抗／全在表內實測表的切角房，六類與報表改前改後逐位相同，
 # 只差計時。Florian 2026-12-24 拍板要改，依正式 physics_identity_parts 重錄（貼了構造的切角房舊存結果需重算、替身收據需重驗）。
-CODE_DIGEST = "53025b48035ebc1fc6b64526cf8f8dbf60547ddaed48b3ad2cd37de27b2b1045"
+# #2167 物理變更（modal-v1 逐位不變、fem-v1 換）：非長方形房貼在原牆上的材料，低頻有限元素改算真的體積（棉是等效流體、側邊裸露、
+# 空腔是空氣；沒有體積模型的整塊當活塞），喇叭或座位落在貼材裡改成報錯。閉包多 volume_coefficients、plan_linings 兩支，資料清單不變。
+# 沒貼材的平面房（四角切、前牆分區、斜牆分區、斜側牆四種）網格、分片鑰匙與低頻聲壓改前改後逐位相同；長方形房與第三階段替身照舊。
+# Florian 2026-12-25 核准做法，依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
+CODE_DIGEST = "19fec889f836155088c9df534bb5bca35b820dd79fab01260adfff959ee66612"

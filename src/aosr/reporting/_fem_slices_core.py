@@ -22,7 +22,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions
 from aosr.physics import report_input
 from aosr.physics.fem_batch import (
-    FemEnergyValues, corner_zone_arguments, solve_fem_energies_many, solve_plan_fem_energies_many,
+    FemEnergyValues, corner_zone_arguments, lining_arguments, solve_fem_energies_many, solve_plan_fem_energies_many,
 )
 from aosr.physics.fem_sweep import gpu_refinement_target, gpu_residual_limit, take_short_of_target
 from aosr.physics.fem_helmholtz import (
@@ -32,8 +32,9 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, corner_weld_problem, zone_layer
 from aosr.physics.plan_corner_impedances import own_normal_impedance
+from aosr.physics.plan_linings import LiningLayer, MediumKind, PlanLining, plan_linings
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
-from aosr.physics.report_surfaces import mesh_partitions
+from aosr.physics.report_surfaces import RectangleZone, mesh_partitions
 from aosr.physics.report_plan import ordered_corner_zones, shell_snap_m
 from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
@@ -42,6 +43,7 @@ FROZEN = ConfigDict(frozen=True, extra="forbid")
 HexPoint = tuple[str, str, str]
 Index = Annotated[int, Field(strict=True, ge=0)]
 CornerRow = tuple[Impedance | None, ...]
+HexRow = tuple[tuple[str, str], ...]
 
 
 class _ZonedFemArguments(TypedDict):
@@ -57,6 +59,14 @@ def _hex_value(text: str) -> float:
     if not math.isfinite(value) or value.hex() != text:
         raise ValueError("分片數值必須是有限、標準 float.hex 字串")
     return value
+
+
+def _complex_hex(row: Sequence[complex]) -> HexRow:
+    return tuple((complex(z).real.hex(), complex(z).imag.hex()) for z in row)
+
+
+def _complex_row(row: HexRow) -> tuple[complex, ...]:
+    return tuple(complex(_hex_value(real), _hex_value(imag)) for real, imag in row)
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,9 @@ class FemInputs:
     corner_impedances: Mapping[str, CornerRow] = field(default_factory=dict)
     # 斜牆分區的位置（#2026）：角名 → (區代號, u, v)，斜牆座標見 aosr.geometry.plan_zones；沒有就是空的。
     corner_partitions: Mapping[str, tuple[MeshRectangle, ...]] = field(default_factory=dict)
+    # 非長方形房間貼在原牆上的材料佔的體積（#2167）：材料寫在哪裡 → 各層深度、係數與背後的阻抗；沒有就是空的。
+    # 長方形房間照舊把貼材當牆面阻抗，不填這一格。
+    linings: Mapping[str, PlanLining] = field(default_factory=dict)
 
 
 def fem_inputs(
@@ -109,7 +122,30 @@ def fem_inputs(
             density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s),
         corner_partitions={} if effective is None else {
             corner: tuple((cell.id, cell.u_m, cell.v_m) for cell in cells)
-            for corner, cells in ordered_corner_zones(effective.corner_zones)})
+            for corner, cells in ordered_corner_zones(effective.corner_zones)},
+        linings=_plan_linings(solved, effective, materials_by_wall, frequencies))
+
+
+def _plan_linings(solved: report_input.SolverInputs, plan: RoomPlan | None,
+                  materials_by_wall: Mapping[Wall, SurfaceMaterial | None],
+                  frequencies: tuple[float, ...]) -> dict[str, PlanLining]:
+    """非長方形房間的貼材（#2167），跟單一方案那一路（``three_lane_report_plan``）同一支；長方形房間沒有這一格。"""
+    if plan is None:
+        return {}
+    walls = {wall.wall_name(): material for wall, material in materials_by_wall.items()}
+    zones: dict[str, tuple[RectangleZone, ...]] = {}
+    for name, cells in (solved.surface_zones_by_wall or {}).items():
+        rectangles = tuple(cell for cell in cells if isinstance(cell, RectangleZone))
+        if rectangles:
+            zones[name] = rectangles
+        else:
+            walls[name] = cells[0].material
+    cut = {edge.wall for edge in plan.plan_walls(solved.room).edges(plan_limits())}
+    return plan_linings(
+        walls=walls, zones=zones,
+        corner_materials={str(name): item for name, item in (plan.corner_materials or {}).items() if name in cut},
+        corner_zones=dict(ordered_corner_zones(plan.corner_zones)), frequencies_hz=frequencies,
+        density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s)
 
 
 def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[float, ...], *, density_kg_m3: float,
@@ -161,6 +197,61 @@ def _checked_fem_inputs(scheme: Scheme, *, capabilities: CapabilityTable, direct
     return checked, fem_inputs(checked, solved, materials_by_wall=solved.materials_by_wall)
 
 
+class FemLiningLayer(BaseModel):
+    """鑰匙裡貼材的一層：離牆多深到多深、哪一種介質；棉另記整條軸的剛度與壓縮係數（實虛部 hex）。"""
+
+    model_config = FROZEN
+    start_hex: str
+    end_hex: str
+    kind: MediumKind
+    stiffness_hex: HexRow = Field(default=(), exclude_if=lambda v: not v)
+    mass_hex: HexRow = Field(default=(), exclude_if=lambda v: not v)
+
+
+class FemLining(BaseModel):
+    """鑰匙裡的一塊貼材（#2167）：材料寫在哪裡（外框牆名、「牆名.區代號」、角名或「角名.區代號」）、由牆往房間的各層，
+    以及原牆與貼材背後那片牆的阻抗列。只差貼材厚度、分層或原牆的兩間房，網格與矩陣不同，鑰匙一定不同。"""
+
+    model_config = FROZEN
+    address: str
+    layers: tuple[FemLiningLayer, ...]
+    wall_hex: HexRow
+    face_hex: HexRow
+
+    @classmethod
+    def of(cls, address: str, lining: PlanLining) -> Self:
+        return cls(address=address, wall_hex=_complex_hex(lining.wall), face_hex=_complex_hex(lining.face),
+                   layers=tuple(FemLiningLayer(
+                       start_hex=float(layer.start_m).hex(), end_hex=float(layer.end_m).hex(), kind=layer.kind,
+                       stiffness_hex=_complex_hex(layer.stiffness), mass_hex=_complex_hex(layer.mass))
+                       for layer in lining.layers))
+
+    def lining(self) -> PlanLining:
+        """讀回來的貼材；hex 不是標準寫法或不是有限數就報錯。"""
+        return PlanLining(tuple(LiningLayer(_hex_value(layer.start_hex), _hex_value(layer.end_hex), layer.kind,
+                                            _complex_row(layer.stiffness_hex), _complex_row(layer.mass_hex))
+                                for layer in self.layers), _complex_row(self.wall_hex), _complex_row(self.face_hex))
+
+    def problem(self, frequencies: tuple[float, ...]) -> str | None:
+        """深度要從牆面起一層接一層、每層有厚度；棉要有整條軸的係數，空腔與活塞不帶；活塞只能整塊一層。"""
+        lining = self.lining()
+        ends = [0.0, *(layer.end_m for layer in lining.layers)]
+        if not lining.layers or any(layer.start_m != before or layer.end_m <= before
+                                    for before, layer in zip(ends, lining.layers, strict=False)):
+            return "各層深度要從牆面起一層接一層"
+        if any(layer.kind == "piston" for layer in lining.layers) and len(lining.layers) != 1:
+            return "沒有體積模型的貼材要整塊一層"
+        for layer in lining.layers:
+            expected = len(frequencies) if layer.kind == "fluid" else 0
+            if len(layer.stiffness) != expected or len(layer.mass) != expected:
+                return "體積係數列的長度不對"
+        for name, row in (("原牆", lining.wall), ("貼材背後", lining.face)):
+            if len(row) != len(frequencies):
+                return f"{name}阻抗列的長度不對"
+            _corner_row(row, frequencies, f"{self.address} {name}")
+        return None
+
+
 class FemKey(BaseModel):
     """固定牆序的六面阻抗與整條頻率軸；只有改變矩陣的條件進鑰匙。"""
 
@@ -180,6 +271,8 @@ class FemKey(BaseModel):
         default=(), exclude_if=lambda v: not v)
     # 斜牆分區的位置（#2026）：角名照 CORNERS、區照方案，接 u、v 起迄的 hex（斜牆座標）。沒有就不寫，舊鑰匙逐字不變。
     corner_partition_hex: tuple[tuple[str, str, str, str, str, str], ...] = Field(default=(), exclude_if=lambda v: not v)
+    # 貼材佔的體積（#2167）：照材料寫在哪裡的字母序。沒貼材就不寫，舊鑰匙逐字不變；只跟著平面（長方形房間照舊只套阻抗）。
+    lining_hex: tuple[FemLining, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _valid_physics(self) -> Self:
@@ -200,8 +293,11 @@ class FemKey(BaseModel):
         if self.plan_hex:
             plan = plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
             self._valid_corners(plan, frequencies)
+            self._valid_linings(frequencies)
         elif self.corner_impedance_hex or self.corner_partition_hex:
             raise ValueError("斜牆阻抗與斜牆分區只跟著平面")
+        elif self.lining_hex:
+            raise ValueError("貼材體積只跟著平面")
         return self
 
     def corner_partitions(self) -> dict[str, tuple[MeshRectangle, ...]]:
@@ -211,6 +307,26 @@ class FemKey(BaseModel):
             found[corner] = (*found.get(corner, ()), (zone, (_hex_value(u0), _hex_value(u1)),
                                                       (_hex_value(v0), _hex_value(v1))))
         return found
+
+    def linings(self) -> dict[str, PlanLining]:
+        """鑰匙讀回貼材（材料寫在哪裡 → 貼材）。"""
+        return {item.address: item.lining() for item in self.lining_hex}
+
+    def _valid_linings(self, frequencies: tuple[float, ...]) -> None:
+        """貼材（#2167）：位置照字母序不重複，而且是這把鑰匙裡有阻抗的牆、分區、斜牆或斜牆分區。"""
+        names = [item.address for item in self.lining_hex]
+        if names != sorted(set(names)):
+            raise ValueError("貼材的位置要照字母序、不重複")
+        zoned = {name for name, *_rest in self.partition_hex}
+        places = ({wall.wall_name() for wall in Wall.all()} - zoned
+                  | {zone_layer(name, zone) for name, zone, *_rest in self.partition_hex}
+                  | {name for name, _row in self.corner_impedance_hex})
+        if not set(names) <= places:
+            raise ValueError(f"貼材貼在鑰匙裡沒有的牆或分區：{sorted(set(names) - places)}")
+        for item in self.lining_hex:
+            problem = item.problem(frequencies)
+            if problem is not None:
+                raise ValueError(f"貼材 {item.address}：{problem}")
 
     def _valid_corners(self, plan: RoomPlan, frequencies: tuple[float, ...]) -> None:
         """斜牆阻抗：名字照字母序不重複、那個角真的有切，每一列整條軸照六面同一套驗。
@@ -297,7 +413,8 @@ class FemKey(BaseModel):
                                          for name, row in sorted(inputs.corner_impedances.items()))),
                    corner_partition_hex=tuple(
                        (corner, name, float(u[0]).hex(), float(u[1]).hex(), float(v[0]).hex(), float(v[1]).hex())
-                       for corner in CORNERS for name, u, v in inputs.corner_partitions.get(corner, ())))
+                       for corner in CORNERS for name, u, v in inputs.corner_partitions.get(corner, ())),
+                   lining_hex=tuple(FemLining.of(address, lining) for address, lining in sorted(inputs.linings.items())))
 
 
 _PLAN_SIDES = ("left", "right")
@@ -495,7 +612,8 @@ def solve_slice(
                    for wall, cells in first.partitions.items()} or None,
             zone_impedances=first.zone_impedances or None,
             **corner_zone_arguments({corner: tuple(ZoneCell(name, u, v) for name, u, v in cells)
-                                     for corner, cells in first.corner_partitions.items()}))
+                                     for corner, cells in first.corner_partitions.items()}),
+            **lining_arguments(first.linings))
     else:
         energies = solve_fem_energies_many(
             room=first.room, candidates=candidates,

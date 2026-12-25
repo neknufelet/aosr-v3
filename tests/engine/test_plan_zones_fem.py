@@ -28,6 +28,7 @@ from aosr.reporting.fem_slices import solve_slice
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.search.seat_lock import check_room_plan
+from tests.engine import _plan_lining_probe
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._search_run_cases import make_store
 from tests.engine._surface_zone_cases import NEW, rectangle_scene
@@ -178,3 +179,12 @@ def test_zone_edge_microns_from_a_wall_end_is_snapped_at_the_weld_distance() -> 
                                     elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=343.0,
                                     random_seed=FEM_MESH_RANDOM_SEED)
     assert "left.b" in mesh.layer_names  # 之前網格產生器在這裡報重疊的面停下
+
+
+def test_slice_key_carries_the_lining_volume(tmp_path: Path) -> None:
+    """分片鑰匙帶貼材佔的體積（#2167）：厚度不同鑰匙不同；「棉貼在原牆外」與「棉就是原牆的一部分」前表面阻抗
+    只差捨入、但只有前者佔房間體積，鑰匙也要不同。沒貼材的方案送給求解器的引數與鑰匙都沒有這一格。"""
+    found = _plan_lining_probe.measure(tmp_path, "slice_key_tells_linings_apart")["slice_key_tells_linings_apart"]
+    assert found == {"bare_has_no_lining": True, "solver_gets_linings": [False, True, True, True, False],
+                     "ends": [[0.05], [0.10]], "round_trip": True, "thickness_differs": True,
+                     "same_surface_impedance": True, "on_wall_differs_from_in_wall": True}

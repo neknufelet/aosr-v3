@@ -12,6 +12,8 @@ class option:
 class model:
     @staticmethod
     def add(name: str) -> None: ...
+    @staticmethod
+    def getEntities(dim: int = ...) -> list[tuple[int, int]]: ...
 
     class occ:
         @staticmethod
@@ -19,6 +21,18 @@ class model:
             objectDimTags: list[tuple[int, int]], toolDimTags: list[tuple[int, int]],
             tag: int = ..., removeObject: bool = ..., removeTool: bool = ...,
         ) -> tuple[list[tuple[int, int]], list[list[tuple[int, int]]]]: ...
+        @staticmethod
+        def cut(
+            objectDimTags: list[tuple[int, int]], toolDimTags: list[tuple[int, int]],
+            tag: int = ..., removeObject: bool = ..., removeTool: bool = ...,
+        ) -> tuple[list[tuple[int, int]], list[list[tuple[int, int]]]]: ...
+        @staticmethod
+        def intersect(
+            objectDimTags: list[tuple[int, int]], toolDimTags: list[tuple[int, int]],
+            tag: int = ..., removeObject: bool = ..., removeTool: bool = ...,
+        ) -> tuple[list[tuple[int, int]], list[list[tuple[int, int]]]]: ...
+        @staticmethod
+        def getMass(dim: int, tag: int) -> float: ...
         @staticmethod
         def addPoint(x: float, y: float, z: float, meshSize: float = ..., tag: int = ...) -> int: ...
         @staticmethod
@@ -64,6 +78,10 @@ class model:
     class mesh:
         @staticmethod
         def generate(dim: int = ...) -> None: ...
+        @staticmethod
+        def optimize(
+            method: str = ..., force: bool = ..., niter: int = ..., dimTags: list[tuple[int, int]] = ...,
+        ) -> None: ...
         @staticmethod
         def getNodes(
             dim: int = ...,

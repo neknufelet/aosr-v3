@@ -21,22 +21,33 @@
 
 呼叫端傳入焊點距離、最高頻率、每波長格數與聲速；網格大小固定為
 ``聲速 / 最高頻率 / 每波長格數``，跟長方體那一支同一個定義。gmsh 錯誤不攔、不退回。
+
+**牆上貼了材料的房間（#2167）走另一支** :func:`generate_lined_room_mesh`：貼材照真實厚度從牆面沿那面牆自己的法線
+往房間裡長出來，每一層各一塊體積（空腔也自己一塊），側邊直接露在房間空氣裡，跟房間空氣共用節點。原牆自己的構造
+不佔房間體積，外殼還是原牆的牆面。沒貼材的房間照舊走 :func:`generate_room_shell_mesh`，一行都沒動，逐位不變。
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import gmsh
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import ConvexHull
 
-from aosr.geometry.room_shell import LayerTriangle, RoomShell, welded_vertex_ids
+from aosr.geometry.room_shell import LayerTriangle, RoomShell, Vec3, welded_vertex_ids
 from aosr.geometry.shoebox_mesh import gmsh_mesh_session
 
 
 _GMSH_TRIANGLE_3_TYPE = 2
 _GMSH_TETRAHEDRON_4_TYPE = 4
+# 貼材網格每個四面體的品質下限（正四面體是 1、壓扁成一片是 0，算法見 :func:`tetrahedron_quality`）。
+# 貼材邊角一定有薄片，切完先過 Netgen 優化；還有比這更扁的就停，不拿去算。
+LINED_MESH_MIN_QUALITY = 0.01
+# 外殼上被「別塊」貼材蓋住的那一片，圖層名寫成「原圖層@蓋住它的那塊貼材的圖層」。圖層名與區代號都不收這個字元。
+COVERED_SEPARATOR = "@"
 
 
 @dataclass(frozen=True)
@@ -183,3 +194,308 @@ def generate_room_shell_mesh(
     layers = np.concatenate([np.full(len(block), layer, dtype=np.int64) for block, layer in blocks])
     oriented = _positive(nodes, tetrahedra)
     return ShellMesh(nodes + origin, oriented, boundary, layers, tuple(layer_names))
+
+
+@dataclass(frozen=True)
+class LiningDomain:
+    """一塊貼材的一層：貼在哪個圖層、由牆往房間數第幾層（0 起算）、離牆多深到多深、那面牆朝房內的單位法線。"""
+
+    layer: str
+    index: int
+    start_m: float
+    end_m: float
+    normal: Vec3
+
+
+@dataclass(frozen=True)
+class LinedRoomMesh:
+    """牆上貼了材料的房間網格：外殼照原牆，貼材是裡面的子域。
+
+    ``tetrahedron_domain`` 逐四面體寫它屬於 ``domains`` 的第幾塊，-1 是房間空氣。``mesh.layer_names`` 是原牆圖層；
+    那一片外殼前面是別塊貼材時（角落），名字是「原圖層@那塊貼材的圖層」。
+    """
+
+    mesh: ShellMesh
+    domains: tuple[LiningDomain, ...]
+    tetrahedron_domain: NDArray[np.int64]
+
+
+@dataclass(frozen=True)
+class _LayerFace:
+    """外殼一個圖層的凸多邊形（照法線逆時針）與朝房內的單位法線。"""
+
+    points: NDArray[np.float64]
+    normal: NDArray[np.float64]
+
+
+def covered_layer(layer: str) -> tuple[str, str | None]:
+    """貼材網格的外殼圖層名拆成（原圖層, 蓋住它的別塊貼材的圖層）；沒被別塊蓋住的第二格是 None。"""
+    name, _, owner = layer.partition(COVERED_SEPARATOR)
+    return name, owner or None
+
+
+def lining_priority(depths_m: Mapping[str, Sequence[float]]) -> list[str]:
+    """兩塊貼材在角落搶同一塊空間時的先後：較厚的佔走，一樣厚照圖層名順序。"""
+    return sorted(depths_m, key=lambda name: (-round(depths_m[name][-1], 9), name))
+
+
+def _layer_faces(shell: Sequence[LayerTriangle]) -> dict[str, _LayerFace]:
+    """每個圖層的三角形併回一個多邊形：相鄰三角形共用的邊方向相反、互相抵銷，剩下的繞成一圈。"""
+    grouped: dict[str, list[LayerTriangle]] = {}
+    for triangle in shell:
+        grouped.setdefault(triangle.layer, []).append(triangle)
+    faces = {}
+    for layer, triangles in grouped.items():
+        edges = {edge for t in triangles for edge in ((t.a, t.b), (t.b, t.c), (t.c, t.a))}
+        following = {a: b for a, b in edges if (b, a) not in edges}
+        start = min(following)
+        ring = [start]
+        while (after := following.pop(ring[-1], start)) != start:
+            ring.append(after)
+        if following or len(ring) < 3:
+            raise ValueError(f"圖層 {layer} 不是一整片多邊形，貼材長不出來")
+        points = np.asarray(ring, dtype=np.float64)
+        normal = np.cross(points, np.roll(points, -1, axis=0)).sum(axis=0)
+        faces[layer] = _LayerFace(_without_collinear(points), normal / np.linalg.norm(normal))
+    return faces
+
+
+def _without_collinear(points: NDArray[np.float64]) -> NDArray[np.float64]:
+    """拿掉落在前後兩點連線上的頂點（分區接縫補的點），只留真的轉角。"""
+    scale = float(np.ptp(points, axis=0).max())
+    kept = [point for index, point in enumerate(points) if np.linalg.norm(np.cross(
+        point - points[index - 1], points[(index + 1) % len(points)] - points[index - 1])) > 1e-9 * scale ** 2]
+    return np.asarray(kept, dtype=np.float64)
+
+
+def points_in_linings(room: RoomShell, depths_m: Mapping[str, Sequence[float]], points: Mapping[str, Vec3], *,
+                      tol_m: float) -> list[tuple[str, str]]:
+    """哪些點落在貼材的深度範圍裡（含剛好碰到貼材表面）；回（點的名字, 貼材圖層）。"""
+    faces = _layer_faces(room.shell)
+    hits = []
+    for name, point in points.items():
+        for layer, ends in depths_m.items():
+            face = faces.get(layer)
+            if face is None:
+                continue
+            offset = np.asarray(point, dtype=np.float64) - face.points
+            height = float(offset[0] @ face.normal)
+            sides = np.cross(face.normal, np.roll(face.points, -1, axis=0) - face.points)
+            inside = np.einsum("ij,ij->i", offset, sides) / np.linalg.norm(sides, axis=1)
+            if -tol_m <= height <= ends[-1] + tol_m and bool(np.all(inside >= -tol_m)):
+                hits.append((name, layer))
+    return hits
+
+
+def tetrahedron_quality(nodes: NDArray[np.float64], tetrahedra: NDArray[np.int64]) -> NDArray[np.float64]:
+    """每個四面體的品質 ``12·(3V)^(2/3) / Σ邊長²``：正四面體是 1，越扁越接近 0；反過來的（體積不為正）給 0。"""
+    corners = nodes[tetrahedra]
+    volume = np.linalg.det(corners[:, 1:] - corners[:, :1]) / 6.0
+    edges = sum(((corners[:, i] - corners[:, j]) ** 2).sum(axis=1) for i in range(4) for j in range(i))
+    return np.asarray(12.0 * np.cbrt(3.0 * np.clip(volume, 0.0, None)) ** 2 / edges, dtype=np.float64)
+
+
+def _plane_loop(points: NDArray[np.float64]) -> int:
+    occ = gmsh.model.occ
+    tags = [occ.addPoint(float(point[0]), float(point[1]), float(point[2])) for point in points]
+    lines = [occ.addLine(tag, tags[(index + 1) % len(tags)]) for index, tag in enumerate(tags)]
+    return int(occ.addPlaneSurface([occ.addCurveLoop(lines)]))
+
+
+def _slab(face: _LayerFace, start_m: float, end_m: float) -> list[tuple[int, int]]:
+    """牆面多邊形沿自己的法線，從離牆 ``start_m`` 長到 ``end_m`` 的一塊實體。"""
+    base = _plane_loop(face.points + face.normal * start_m)
+    dx, dy, dz = (float(value) for value in face.normal * (end_m - start_m))
+    extruded = gmsh.model.occ.extrude([(2, base)], dx, dy, dz)
+    return [item for item in extruded if item[0] == 3]
+
+
+def _slab_box(face: _LayerFace, depth_m: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    points = np.concatenate([face.points, face.points + face.normal * depth_m])
+    return points.min(axis=0), points.max(axis=0)
+
+
+def _lining_solids(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]],
+                   room: list[tuple[int, int]], weld_m: float) -> list[tuple[tuple[int, int], LiningDomain]]:
+    """每塊貼材的每一層長成實體：先讓給順位在前的（整個厚度都讓），再裁到房間裡。"""
+    occ = gmsh.model.occ
+    solids: list[tuple[tuple[int, int], LiningDomain]] = []
+    before: list[str] = []
+    for layer in lining_priority(depths_m):
+        face, start = faces[layer], 0.0
+        low, high = _slab_box(face, depths_m[layer][-1])
+        rivals = []
+        for other in before:
+            other_low, other_high = _slab_box(faces[other], depths_m[other][-1])
+            if bool(np.all(np.minimum(high, other_high) - np.maximum(low, other_low) > weld_m)):
+                rivals.append(other)
+        for index, end in enumerate(depths_m[layer]):
+            piece = _slab(face, start, end)
+            if rivals:
+                tools = [item for other in rivals for item in _slab(faces[other], 0.0, depths_m[other][-1])]
+                piece = occ.cut(piece, tools)[0]
+            if piece:
+                piece = occ.intersect(piece, room, removeTool=False)[0]
+            domain = LiningDomain(layer, index, start, float(end), (float(face.normal[0]), float(face.normal[1]),
+                                                                   float(face.normal[2])))
+            solids.extend((item, domain) for item in piece if item[0] == 3)
+            start = float(end)
+        before.append(layer)
+    return solids
+
+
+def _room_solid(shell: Sequence[LayerTriangle], origin: NDArray[np.float64]) -> list[tuple[int, int]]:
+    """直立牆、凸平面的房間實體：外殼頂點從上往下看的凸包，從地板長到天花。"""
+    points = _local_points(shell, origin)
+    low, high = float(points[:, 2].min()), float(points[:, 2].max())
+    plan = np.unique(points[:, :2], axis=0)
+    ring = plan[ConvexHull(plan).vertices]
+    outline = _without_collinear(np.column_stack([ring, np.full(len(ring), low)]))
+    extruded = gmsh.model.occ.extrude([(2, _plane_loop(outline))], 0.0, 0.0, high - low)
+    return [item for item in extruded if item[0] == 3]
+
+
+def _checked_depths(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]]) -> None:
+    unknown = sorted(set(depths_m) - set(faces))
+    if unknown:
+        raise ValueError(f"貼材貼在房間殼裡沒有的圖層：{unknown}")
+    for layer, ends in depths_m.items():
+        if not len(ends) or any(not math.isfinite(end) for end in ends) or any(
+                b <= a for a, b in zip((0.0, *ends), ends, strict=False)):
+            raise ValueError(f"圖層 {layer} 的貼材深度必須是由牆往房間遞增的正公尺數，拿到 {tuple(ends)}")
+
+
+def generate_lined_room_mesh(
+    room: RoomShell, *, depths_m: Mapping[str, Sequence[float]], weld_m: float, max_frequency_hz: float,
+    elements_per_wavelength: int, sound_speed_m_s: float, random_seed: int,
+    min_quality: float = LINED_MESH_MIN_QUALITY,
+) -> LinedRoomMesh:
+    """直立牆的凸房間（平面描出來的房間殼）加上貼材，切成一張相合的四面體網格。
+
+    ``depths_m`` 是圖層名對「由牆往房間每一層的外緣離牆多遠」（例：5 公分空腔加 10 公分棉是 ``(0.05, 0.15)``）。
+    角落兩塊貼材搶同一塊空間時照 :func:`lining_priority`。切完逐項核對，對不上就停、不退回別的切法：每個四面體體積
+    為正、品質不低於 ``min_quality``；整間房與每一塊貼材的體積等於實體幾何的體積；每個圖層的面積等於原牆那一面。
+    """
+    if room.solids:
+        raise ValueError("房內有造型（天雲、板子）的房間殼還不收貼材體積")
+    size = sound_speed_m_s / max_frequency_hz / elements_per_wavelength
+    shell_points = _local_points(room.shell, np.zeros(3))
+    origin = (shell_points.min(axis=0) + shell_points.max(axis=0)) / 2.0
+    faces = {name: _LayerFace(face.points - origin, face.normal) for name, face in _layer_faces(room.shell).items()}
+    _checked_depths(faces, depths_m)
+    layer_names = list(faces)
+    with gmsh_mesh_session():
+        for name, value in (("General.Terminal", 0.0), ("General.NumThreads", 1.0),
+                            ("Mesh.MaxNumThreads3D", 1.0), ("Mesh.RandomSeed", float(random_seed)),
+                            ("Mesh.MeshSizeMin", size), ("Mesh.MeshSizeMax", size),
+                            ("Mesh.MeshSizeFromPoints", 0.0), ("Mesh.MeshSizeFromCurvature", 0.0),
+                            ("Mesh.MeshSizeExtendFromBoundary", 0.0)):
+            gmsh.option.setNumber(name, value)
+        gmsh.model.add("lined_room")
+        occ = gmsh.model.occ
+        body = _room_solid(room.shell, origin)
+        solids = _lining_solids(faces, depths_m, body, weld_m)
+        outlines = [(2, _plane_loop(face.points)) for face in faces.values()]  # 每個原牆圖層的界線印在外殼上
+        _, mapping = occ.fragment(body, [item for item, _ in solids] + outlines)
+        occ.synchronize()
+        domains = tuple(dict.fromkeys(domain for _, domain in solids))
+        volumes = sorted(tag for dimension, tag in mapping[0] if dimension == 3)
+        owner: dict[int, int] = {}
+        for (_, domain), pieces in zip(solids, mapping[len(body):len(body) + len(solids)], strict=True):
+            for _, tag in pieces:
+                if tag in owner or tag not in volumes:
+                    raise ValueError("貼材的體積彼此重疊或跑到房間外面")
+                owner[tag] = domains.index(domain)
+        if sorted(tag for _, tag in gmsh.model.getEntities(3)) != volumes:
+            raise ValueError("貼材切出不屬於房間的體積")
+        solid_volume = np.zeros(len(domains) + 1, dtype=np.float64)  # 最後一格是房間空氣
+        for tag in volumes:
+            solid_volume[owner.get(tag, -1)] += occ.getMass(3, tag)
+        surface_layer: dict[int, int] = {}
+        for index, pieces in enumerate(mapping[len(body) + len(solids):]):
+            for _, tag in pieces:
+                if surface_layer.setdefault(tag, index) != index:
+                    raise ValueError(f"外殼有一片同時屬於 {layer_names[index]} 與 {layer_names[surface_layer[tag]]}")
+        gmsh.model.mesh.generate(3)
+        gmsh.model.mesh.optimize("Netgen")
+        nodes, sorted_tags = _sorted_nodes()
+        blocks = [(_elements(3, tag, _GMSH_TETRAHEDRON_4_TYPE, 4, sorted_tags), owner.get(tag, -1)) for tag in volumes]
+        skins = [(_elements(2, tag, _GMSH_TRIANGLE_3_TYPE, 3, sorted_tags), layer)
+                 for tag, layer in sorted(surface_layer.items())]
+    tetrahedra = np.concatenate([block for block, _ in blocks])
+    where = np.concatenate([np.full(len(block), domain, dtype=np.int64) for block, domain in blocks])
+    triangles = np.concatenate([block for block, _ in skins])
+    layers = np.concatenate([np.full(len(block), layer, dtype=np.int64) for block, layer in skins])
+    # 幾何核心可能留下沒有四面體用到的節點（例如被切掉的角點）；只留用到的。
+    used = np.unique(tetrahedra)
+    tetrahedra, triangles, nodes = np.searchsorted(used, tetrahedra), np.searchsorted(used, triangles), nodes[used]
+    tetrahedra = _positive(nodes, tetrahedra)
+    _check_lined_mesh(room, faces, nodes, tetrahedra, where, triangles, layers, domains, solid_volume, origin,
+                      weld_m=weld_m, min_quality=min_quality)
+    layers, names = _covered_layers(tetrahedra, where, triangles, layers, domains, layer_names)
+    return LinedRoomMesh(ShellMesh(nodes + origin, tetrahedra, triangles, layers, names), domains, where)
+
+
+def _check_lined_mesh(room: RoomShell, faces: Mapping[str, _LayerFace], nodes: NDArray[np.float64],
+                      tetrahedra: NDArray[np.int64], where: NDArray[np.int64], triangles: NDArray[np.int64],
+                      layers: NDArray[np.int64], domains: tuple[LiningDomain, ...], solid_volume: NDArray[np.float64],
+                      origin: NDArray[np.float64], *, weld_m: float, min_quality: float) -> None:
+    """切完逐項核對：體積為正、品質、整間房與每塊貼材的體積、每個圖層的面積。"""
+    quality = tetrahedron_quality(nodes, tetrahedra)
+    worst = int(np.argmin(quality))
+    if not quality[worst] >= min_quality:
+        place = "房間空氣" if where[worst] < 0 else f"{domains[int(where[worst])].layer} 的貼材"
+        x, y, z = nodes[tetrahedra[worst]].mean(axis=0) + origin
+        raise ValueError(f"貼材的低頻網格品質不夠：最扁的四面體品質 {quality[worst]:.2g}，下限 {min_quality:g}，"
+                         f"在{place}、座標約 ({x:.2f}, {y:.2f}, {z:.2f})；通常是貼材的邊離別塊貼材或牆角只差一點點，"
+                         "請對齊或拉開")
+    corners = nodes[tetrahedra]
+    volume = np.linalg.det(corners[:, 1:] - corners[:, :1]) / 6.0
+    tolerance = len(tetrahedra) * weld_m ** 3 + 1e-9 * float(volume.sum())
+    expected = -_welded_volume(room.shell, weld_m, origin)[0]
+    if abs(float(volume.sum()) - expected) > tolerance:
+        raise ValueError(f"切出來的房間體積 {float(volume.sum()):.6f} m³ 對不上外殼的 {expected:.6f} m³")
+    measured = np.bincount(np.where(where < 0, len(domains), where), weights=volume, minlength=len(domains) + 1)
+    for index, name in enumerate([*(f"{domain.layer} 第 {domain.index + 1} 層" for domain in domains), "房間空氣"]):
+        if abs(float(measured[index] - solid_volume[index])) > tolerance:
+            raise ValueError(f"{name}切出來的體積 {float(measured[index]):.6f} m³ 對不上實體的 {float(solid_volume[index]):.6f} m³")
+    corner = nodes[triangles]
+    area = np.linalg.norm(np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1) / 2.0
+    found = np.bincount(layers, weights=area, minlength=len(faces))
+    for index, (name, face) in enumerate(faces.items()):
+        spokes = face.points[1:] - face.points[0]
+        whole = float(np.linalg.norm(np.cross(spokes[:-1], spokes[1:]).sum(axis=0))) / 2.0
+        if abs(float(found[index]) - whole) > (len(triangles) + 1) * weld_m ** 2 + 1e-9 * whole:
+            raise ValueError(f"圖層 {name} 切出來的面積 {float(found[index]):.6f} m² 對不上原牆的 {whole:.6f} m²")
+
+
+def _covered_layers(tetrahedra: NDArray[np.int64], where: NDArray[np.int64], triangles: NDArray[np.int64],
+                    layers: NDArray[np.int64], domains: tuple[LiningDomain, ...], layer_names: Sequence[str],
+                    ) -> tuple[NDArray[np.int64], tuple[str, ...]]:
+    """外殼三角形看它緊鄰的四面體：前面是別塊貼材的，換成「原圖層@那塊貼材」這個名字。"""
+    count = int(tetrahedra.max()) + 1
+
+    def codes(rows: NDArray[np.int64]) -> NDArray[np.int64]:
+        """三個節點編號（排序後）併成一個整數；節點數到兩百萬都不溢位，網格遠小於這個數。"""
+        ordered = np.sort(rows, axis=1).astype(np.int64)
+        return np.asarray((ordered[:, 0] * count + ordered[:, 1]) * count + ordered[:, 2], dtype=np.int64)
+
+    sides = codes(np.concatenate([np.delete(tetrahedra, k, axis=1) for k in range(4)]))
+    order = np.argsort(sides, kind="stable")
+    wanted = codes(triangles)
+    place = np.minimum(np.searchsorted(sides[order], wanted), len(sides) - 1)
+    if not np.array_equal(sides[order][place], wanted):
+        raise ValueError("外殼三角形不是任何四面體的面")
+    lined = {domain.layer for domain in domains}
+    names: list[str] = []
+    result = np.empty_like(layers)
+    for index, (domain, layer) in enumerate(zip(where[order[place] % len(tetrahedra)], layers, strict=True)):
+        name = layer_names[int(layer)]
+        if domain < 0 and name in lined:
+            raise ValueError(f"圖層 {name} 貼了材料，網格上它前面卻有一片是房間空氣")
+        if domain >= 0 and domains[int(domain)].layer != name:
+            name = f"{name}{COVERED_SEPARATOR}{domains[int(domain)].layer}"
+        if name not in names:
+            names.append(name)
+        result[index] = names.index(name)
+    return result, tuple(names)

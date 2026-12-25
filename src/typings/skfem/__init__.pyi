@@ -14,6 +14,7 @@ type _FormFunction = Callable[..., complex | float]
 
 class MeshTet:
     facets: _IntArray
+    t: _IntArray
     def __init__(
         self,
         doflocs: _FloatArray = ...,

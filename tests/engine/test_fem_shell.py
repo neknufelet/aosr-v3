@@ -3,12 +3,16 @@
 三道關：①同一張長方體網格，用「每圖層一份邊界」那一路算出來要跟舊的「每面牆一份」那一路
 逐點相同（只差浮點加法次序）；②長方體畫成碎面走新的切網格那一路，硬牆模態要對上解析解；
 ③老闆的測試房切得出來、空氣體積等於外殼扣掉天雲、每個材料圖層都在邊界上。
+
+後半是貼材佔真的厚度（#2167）：角落歸屬與斜牆法向看網格，物理對照（純空氣、解析盒、空腔、活塞）在子行程
+``_plan_lining_probe`` 裡量，這裡只比數字。
 """
 from __future__ import annotations
 
 import itertools
 import math
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -18,6 +22,8 @@ from scipy.sparse import csr_matrix
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import PhysicsConstants, load_physics_constants
 from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.geometry import room_shell_mesh
+from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.rhino_room import read_rhino_room
 from aosr.geometry.room_shell import LayerTriangle, RoomShell, Solid, signed_volume
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
@@ -25,6 +31,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr.physics.fem_helmholtz import solve_fem_helmholtz
 from aosr.physics.fem_shell import _Pattern, assemble_shell_operators, rigid_mode_frequencies, solve_shell_responses
+from tests.engine import _plan_lining_probe
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
 
@@ -286,3 +293,99 @@ def test_nested_solids_are_refused_instead_of_meshing_nothing(air: PhysicsConsta
         generate_room_shell_mesh(RoomShell("m", shell, (outer, inner), (), ()), weld_m=WELD_M,
                                  max_frequency_hz=80.0, elements_per_wavelength=6,
                                  sound_speed_m_s=air.sound_speed_m_s, random_seed=1)
+
+
+# ---- 貼材佔真的厚度（#2167）---------------------------------------------------------------------------------------
+
+
+def _lined(corner: CornerCut, depths_m: dict[str, tuple[float, ...]]) -> room_shell_mesh.LinedRoomMesh:
+    """2.0×1.5×1.2 m、前左角照 ``corner`` 切的平面房貼上 ``depths_m``，用粗網格（只看幾何）。"""
+    none = CornerCut(0.0, 0.0)
+    plan = PlanWalls(2.0, 1.5, SideWall(0.0, 0.0), SideWall(0.0, 0.0), (corner, none, none, none))
+    shell = plan.room_shell(1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(2.0, 1.5, 1.2)))
+    return room_shell_mesh.generate_lined_room_mesh(
+        shell, depths_m=depths_m, weld_m=WELD_M, max_frequency_hz=120.0, elements_per_wavelength=6,
+        sound_speed_m_s=343.0, random_seed=1)
+
+
+def _domain_volumes(mesh: room_shell_mesh.LinedRoomMesh) -> dict[tuple[str, int], float]:
+    corners = mesh.mesh.nodes[mesh.mesh.tetrahedra]
+    volumes = np.linalg.det(corners[:, 1:] - corners[:, :1]) / 6.0
+    assert volumes.min() > 0.0
+    return {(domain.layer, domain.index): float(volumes[mesh.tetrahedron_domain == index].sum())
+            for index, domain in enumerate(mesh.domains)}
+
+
+@pytest.mark.parametrize("front, left, owner", [(0.10, 0.20, "left"), (0.20, 0.10, "front"), (0.15, 0.15, "front")])
+def test_thicker_lining_owns_the_corner_and_ties_go_by_name(front: float, left: float, owner: str) -> None:
+    """前牆與左牆的貼材在牆角重疊：較厚的佔走整條角柱，一樣厚照牆名順序（front 在 left 前面）；另一塊剛好少掉那一條。
+    前牆那塊分兩層（空腔、棉），每一層各讓各的。整間房的體積不變：貼材長在房間裡，不是房間外。"""
+    mesh = _lined(CornerCut(0.0, 0.0), {"front": (0.04, front), "left": (left,)})
+    found = _domain_volumes(mesh)
+    front_width = 1.5 - (left if owner == "left" else 0.0)
+    left_length = 2.0 - (front if owner == "front" else 0.0)
+    assert found == pytest.approx({("front", 0): 0.04 * front_width * 1.2, ("front", 1): (front - 0.04) * front_width * 1.2,
+                                   ("left", 0): left * left_length * 1.2}, rel=1e-9)
+    assert mesh.mesh.volume_m3() == pytest.approx(2.0 * 1.5 * 1.2, rel=1e-12)
+    loser = "front" if owner == "left" else "left"
+    covered = f"{loser}@{owner}"
+    assert {name for name in mesh.mesh.layer_names if "@" in name and name.split("@")[0] in ("front", "left")} == {covered}
+    assert mesh.mesh.layer_area_m2(covered) == pytest.approx((left if owner == "left" else front) * 1.2, rel=1e-9)
+
+
+def test_lining_on_a_slanted_wall_grows_along_its_own_normal() -> None:
+    """45° 斜牆貼 5 公分空腔加 7 公分棉：每一層沿斜牆自己的法線長，離斜牆多深到多深剛好是材料寫的，不是照外框的牆。"""
+    mesh = _lined(CornerCut(0.6, 0.6), {"front_left": (0.05, 0.12)})
+    normal = np.array([1.0, 1.0, 0.0]) / math.sqrt(2.0)
+    assert {domain.index: (domain.start_m, domain.end_m) for domain in mesh.domains} == {0: (0.0, 0.05), 1: (0.05, 0.12)}
+    for index, domain in enumerate(mesh.domains):
+        np.testing.assert_allclose(domain.normal, normal, rtol=0, atol=1e-12)
+        nodes = mesh.mesh.nodes[mesh.mesh.tetrahedra[mesh.tetrahedron_domain == index]].reshape(-1, 3)
+        depth = (nodes - np.array([0.6, 0.0, 0.0])) @ normal
+        assert (depth.min(), depth.max()) == pytest.approx((domain.start_m, domain.end_m), abs=1e-9)
+    width = 0.6 * math.sqrt(2.0)
+    assert _domain_volumes(mesh) == pytest.approx({("front_left", 0): 0.05 * width * 1.2,
+                                                   ("front_left", 1): 0.07 * width * 1.2}, rel=1e-9)
+
+
+def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
+    """兩塊貼材只差 0.05 公釐沒對齊，夾出一片很扁的四面體：停下來講是哪裡，不拿去算。"""
+    with pytest.raises(ValueError, match="網格品質不夠"):
+        _lined(CornerCut(0.0, 0.0), {"front": (0.1, 0.10005)})
+
+
+@pytest.fixture(scope="module")
+def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
+    """物理對照全部在同一支子行程量一次。"""
+    return _plan_lining_probe.measure(tmp_path_factory.mktemp("lining"), *PHYSICS_LIMITS, "points_inside_lining_are_refused")
+
+
+# 題名 → 整組最大差 ÷ 整組最大聲壓的上限。
+PHYSICS_LIMITS = {
+    "air_equals_bare_wall": 0.03, "layered_wall_takes_no_room": 0.03, "full_wall_absorber_matches_exact": 0.03,
+    "absorber_over_cavity_matches_exact": 0.03, "cavity_equals_longer_room": 0.03, "piston_equals_smaller_room": 0.03,
+    "slanted_piston_equals_carved_room": 0.03,
+}
+
+
+@pytest.mark.parametrize("name", PHYSICS_LIMITS)
+def test_lining_volume_matches_an_independent_answer(lining: dict[str, dict[str, object]], name: str) -> None:
+    """貼材佔真的厚度之後要對上的獨立答案，每一題的做法寫在 ``_plan_lining_probe`` 同名函式。"""
+    assert "error" not in lining[name], lining[name]
+    assert cast(float, lining[name]["relative"]) < PHYSICS_LIMITS[name]
+
+
+@pytest.mark.parametrize("name", ["full_wall_absorber_matches_exact", "absorber_over_cavity_matches_exact"])
+def test_lined_box_resonances_match_the_exact_solution(lining: dict[str, dict[str, object]], name: str) -> None:
+    """整面貼滿的長方盒，共振頻率（垂直打貼材的與沿貼材掠過的都在裡面）一個不少地對上解析解。"""
+    assert "error" not in lining[name], lining[name]
+    peaks, exact = cast(list[float], lining[name]["peaks"]), cast(list[float], lining[name]["exact_peaks"])
+    assert len(exact) >= 3 and peaks == pytest.approx(exact, rel=5e-3)
+
+
+def test_speakers_and_seats_inside_a_lining_are_refused(lining: dict[str, dict[str, object]]) -> None:
+    """喇叭或座位落在貼材厚度裡就停、點名是哪一支與哪面牆；貼材外 1 公分照算。"""
+    found = lining["points_inside_lining_are_refused"]
+    assert "座位 seat" in str(found["seat"]) and "front" in str(found["seat"])
+    assert "喇叭 main" in str(found["speaker"]) and "front" in str(found["speaker"])
+    assert found["outside"] == ""
