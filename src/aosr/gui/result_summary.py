@@ -176,15 +176,18 @@ def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
 
 def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: QualityTargets) -> SummaryFigure | None:
     """貼了以後低頻哪一項多扣最多分（份量乘上那一軸的權重，加起來就是低頻扣分）；沒有哪一項多扣就沒有。"""
-    def parts(result: SchemeResult) -> dict[ComponentName, float]:
-        score = low_frequency_score(result, registry)
+    def parts(score: ThreeAxisScore | None) -> dict[ComponentName, float]:
         weights = dict(score.axis_weights) if score is not None else {}
         return {} if score is None else {item.name: weights[item.axis] * item.weighted_cost for item in score.components}
 
-    before, after = parts(baseline), parts(design)
+    was, now = low_frequency_score(baseline, registry), low_frequency_score(design, registry)
+    before, after = parts(was), parts(now)
     gaps = {name: after[name] - before[name] for name in after if name in before}
     name = max(gaps, key=lambda item: gaps[item], default=None)
-    if name is None or gaps[name] <= _FLOAT_TAIL:
+    # 低頻扣分整體變多時，改善表與標題都說變差：再小也點名。沒變多才濾掉浮點尾數。
+    old, new = (score.sum3 if score is not None else None for score in (was, now))
+    worse = old is not None and new is not None and new > old
+    if name is None or gaps[name] <= (0.0 if worse else _FLOAT_TAIL):
         return None
     shown = f"{gaps[name]:.1f}"
     return _low_figure("low_worst", "變差最多", LABELS[name], "扣分多不到 0.1" if shown == "0.0" else f"扣分多 {shown}")

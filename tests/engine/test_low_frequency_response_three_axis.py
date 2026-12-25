@@ -451,6 +451,19 @@ def test_a_small_step_back_is_still_named_and_a_tie_or_an_all_round_gain_is_not(
     assert improvement(even, tilted, _registry()).low_frequency_worst is None
 
 
+def test_a_tiny_step_back_the_table_calls_worse_is_named_too(saved: SchemeResult) -> None:
+    """#2163：左右差只多 5e-10 dB、剛好跨過 17.65：改善表說變差、卡片 17.6 → 17.7，就一定要點名是哪一項；反過來是全改善，沒有這一列。"""
+    left = ref.rough_seats(ref.axis_hz(LowFrequencyAxis.SEARCH_48), 4)
+    before, after = (_with_low(_renamed(saved, name), ref.energies(left, {seat: curve + gap for seat, curve in left.items()}))
+                     for name, gap in (("before", 0.02789468965220456), ("after", 0.02789469015220456)))
+    assert [_figures(item)["low_frequency"][0] for item in (before, after)] == ["17.6", "17.7"]
+    found = improvement(after, before, _registry())
+    assert [row.verdict for row in found.rows if row.category == "低頻頻響"] == ["worse"]
+    worst = found.low_frequency_worst
+    assert worst is not None and (worst.value_text, worst.detail_text) == ("中低頻左右差", "扣分多不到 0.1")
+    assert improvement(before, after, _registry()).low_frequency_worst is None
+
+
 def test_result_page_figures_keep_their_meaning_under_the_new_ruler(saved: SchemeResult) -> None:
     """主位低頻起伏仍是主位扣掉自己那條直線的均方根（30–300 Hz）、標明不計分；座位間差異是新尺的座位差。答案另外算。"""
     hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
