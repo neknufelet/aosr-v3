@@ -26,8 +26,9 @@ from typing import TYPE_CHECKING, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
-from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
+from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable, unit_card
 from aosr.gui.gradient_carry import write_carry
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, has_started, launch_timed_out, revoke, write_exit
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_progress import final_score, search_now, search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
@@ -49,6 +50,7 @@ Which = Literal[1, 2]
 MOVED_TEXT: Final = "能用的卡剛變了，還沒開跑"
 NOT_SENT_TEXT: Final = "網頁中斷了，這一份還沒送出。"
 NOT_STARTED_TEXT: Final = "開服務沒有回應，後來查明沒有開始。"
+UNSETTLED_TEXT: Final = "一時查不到有沒有在跑，先不能再開"
 
 
 class SeenRun(BaseModel):
@@ -169,6 +171,49 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
     busy = jobs.cards.conflicting(card)
     if busy is not None:
         raise JobBusy(busy, card=jobs.cards.blocked_on(card))
+
+
+# ---- 送出去沒回應的那一步（#2095） ----
+
+def turned_out_running(jobs: GradientJobs, job: GradientJob, error: Exception) -> bool:
+    """開服務丟錯之後：最後一步其實起來了回真；其餘先撤銷它，晚到的服務會自己退出（:func:`~aosr.gui.gradient_exec.revoke`）。
+    撤銷掉、也查得清楚才記「沒開起來」；撤銷不掉或查不出來的不寫，下次要開時 :func:`refuse_unsettled` 再撤銷一次。"""
+    index = len(job.steps) - 1
+    record = jobs._exit_path(job.job_id, index)
+    verdict = classify_launch_error(error, is_active=lambda: jobs.launcher.is_active(job.steps[index].unit),
+                                    has_exit=lambda: jobs._exit(job.job_id, index) is not None)
+    if verdict == "running":
+        return True
+    try:
+        revoked = revoke(record)
+    except OSError:
+        _LOG.warning("開服務沒開成，也撤銷不掉：%s", job.steps[index].unit, exc_info=True)
+        return False
+    if revoked and verdict == "failed":
+        message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
+        write_exit(record, StepExit(exit_code=None, error=message, finished_at=time.time(),
+                                    unanswered=job.batch is not None and launch_timed_out(error)))  # 只有同一次兩份的才記
+    return not revoked
+
+
+def refuse_unsettled(jobs: GradientJobs, cards: Sequence[int | None]) -> None:
+    """要在這幾張卡（None＝整台）開服務之前：同一張卡上沒有真的離開碼的最後一步，都要確定不會再起來。撤銷不掉就不開；
+    撤銷時發現它剛好先起來了、還在跑，照有別的在算擋。呼叫端拿著開跑鎖與工作鎖、查過忙不忙。"""
+    for job in jobs._jobs():
+        if not job.steps:
+            continue
+        used, index = unit_card(job.steps[-1].unit), len(job.steps) - 1
+        if None not in cards and used is not None and used not in cards:
+            continue
+        record = jobs._exit(job.job_id, index)
+        if record is not None and record.exit_code is not None:
+            continue
+        try:
+            revoked = revoke(jobs._exit_path(job.job_id, index))
+        except OSError as error:
+            raise LaunchFailed(UNSETTLED_TEXT) from error
+        if not revoked and jobs.launcher.is_active(job.steps[-1].unit):
+            raise JobBusy(job.job_id, card=used)
 
 
 @dataclass(frozen=True)
@@ -293,6 +338,42 @@ def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None
         _LOG.warning("同一次的另一份沒開起來，原因寫不進 %s", job_id, exc_info=True)
 
 
+def _was_sent(jobs: GradientJobs, job_id: str) -> bool:
+    """確定這一份的服務真的開了：起來過、寫過東西、還在跑或有離開碼。查不到、或只是準備好還沒開的都不算。"""
+    try:
+        job = jobs._job(job_id)
+        if not job.steps:
+            return False
+        if has_started(jobs._exit_path(job_id, 0)) or _has_data(jobs._dir(job_id)):
+            return True
+        state, record = jobs._step_state(job, 0)
+    except (LaunchFailed, OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    return state == "running" or (record is not None and record.exit_code is not None)
+
+
+def _not_sent_is_stale(jobs: GradientJobs, job: GradientJob) -> bool:
+    """這一份還記著「另一份還沒送出」，其實另一份已經送出了：兩份送完、網頁在回寫之前中斷才會這樣（#2095）。"""
+    return job.not_opened is not None and job.not_opened.job_id is not None and _was_sent(jobs, job.not_opened.job_id)
+
+
+def _clear_sent_notes(jobs: GradientJobs) -> None:
+    """清掉上面那種殘留的記號。呼叫端拿著開跑鎖與工作鎖。"""
+    for job in jobs._jobs():
+        if _not_sent_is_stale(jobs, job):
+            _write_note(jobs, job.job_id, None)
+
+
+def tidy_sent_notes(jobs: GradientJobs, found: Sequence[GradientJob]) -> None:
+    """清單輪詢順手清那種殘留：``found`` 裡真的有才去拿開跑鎖（改工作紀錄要拿著它），拿不到就下次再清。"""
+    if any(_not_sent_is_stale(jobs, job) for job in found):
+        try:
+            with jobs.launching():
+                _clear_sent_notes(jobs)
+        except LaunchFailed:
+            _LOG.warning("拿不到開跑鎖，「還沒送出」的殘留記號下次再清", exc_info=True)
+
+
 def _clear_unsent(jobs: GradientJobs, scheme_id: str) -> None:
     """真的要開之前（兩把鎖都在手上）收掉這份方案上次準備好、還沒送出網頁就中斷的資料夾。"""
     for job in jobs._jobs():
@@ -404,8 +485,10 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
                   after_job_lock: Callable[[], None] | None = None, carry_on: bool = False) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
     它不讓開就什麼都不留。``carry_on``：做完自動接著做（#2114），記在每一份自己的資料夾。"""
+    _clear_sent_notes(jobs)
     same = opening.same(jobs)
     chosen = _choose(jobs, opening, auto, asked, same)
+    refuse_unsettled(jobs, [run.card for run in chosen.runs])
     ids = [uuid.uuid4().hex for _run in chosen.runs]
     batch = ids[0] if len(ids) > 1 else None if chosen.partner is None else chosen.partner.group
     try:

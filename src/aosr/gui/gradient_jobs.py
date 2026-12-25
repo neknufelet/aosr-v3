@@ -5,7 +5,7 @@
 - ``scheme.json``、``design.json``：開跑那一刻方案與設計設定的快照。接續與終點要求方案檔逐位不變，命令列指向快照，
   不指向網頁之後還會再存的那一份；
 - ``root/<搜尋代號>/``：搜尋命令列自己的資料夾（``project.json``、``status.json``、帳本、``result.json``、``endpoint.json``…）；
-- ``steps/<n>.log``、``steps/<n>.exit.json``：每一步的輸出與離開碼（``gradient_exec`` 寫）。
+- ``steps/<n>.log``、``steps/<n>.exit.json``：每一步的輸出與離開碼（``gradient_exec`` 寫）；``steps/<n>.claim``：這一步起來了還是被撤銷（#2095）。
 
 每一步開一個使用者層的獨立服務（``systemd-run --user``，有記憶體上限；不是 ``--scope``，網頁重開、分頁被收都不連坐）。
 網頁不記任何行程狀態在記憶體裡：狀態照「離開碼檔在不在、服務還在不在」現算，網頁重開也接得回來。
@@ -72,9 +72,10 @@ from aosr.gui.gradient_records import (
 )
 from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
-    Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
+    UNSETTLED_TEXT, Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
+    refuse_unsettled, tidy_sent_notes, turned_out_running,
 )
-from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, write_exit
+from aosr.gui.gradient_exec import StepExit
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, live_progress
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments, fixed_depths,
@@ -143,7 +144,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "endpoint_failed": "終點失敗，可以重跑終點",
     "endpoint_blocked": "已有終點檔但核對不過；請將 endpoint.json 與 scheme-endpoint.json 改名保留後再重試終點",
     "done": "做完了：終點算好、方案已匯出",
-    "unknown": "一時查不到有沒有在跑，先不能再開",
+    "unknown": UNSETTLED_TEXT,
 }
 # 指定了卡的搜尋還沒算出任何東西就停下（#2081）：沒有搜尋資料夾，接續不了，不說「可以接續」。
 NO_DATA_TEXTS: Final[dict[str, str]] = {
@@ -642,17 +643,8 @@ class GradientJobs:
         try:
             self.launcher.launch(step.unit, argv, env=env, cwd=REPO_ROOT)
         except (LaunchFailed, OSError, subprocess.TimeoutExpired) as error:
-            verdict = classify_launch_error(
-                error, is_active=lambda: self.launcher.is_active(step.unit),
-                has_exit=lambda: self._exit(job.job_id, index) is not None)
-            if verdict == "running":
-                return job
-            message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
-            if verdict == "failed":
-                write_exit(self._exit_path(job.job_id, index), StepExit(
-                    exit_code=None, error=message, finished_at=time.time(),
-                    unanswered=job.batch is not None and launch_timed_out(error)))  # 只有同一次兩份的才記
-            raise LaunchFailed(message) from error
+            if not turned_out_running(self, job, error):
+                raise LaunchFailed("啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)) from error
         return job
 
     def set_baseline(self, scheme_id: str, original: str) -> dict[str, object]:
@@ -805,7 +797,9 @@ class GradientJobs:
         """清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
         查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。"""
         with self.lock:
-            snapshots = [self._completion_snapshot(job) for job in self._jobs()]
+            found = self._jobs()
+            snapshots = [self._completion_snapshot(job) for job in found]
+        tidy_sent_notes(self, found)
         for snapshot in snapshots:
             self._completion.check(snapshot)
         self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
@@ -879,6 +873,7 @@ class GradientJobs:
             if action == "resume":
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
             refuse_busy(self, card)
+            refuse_unsettled(self, (card,))
             if action == "resume":
                 job = self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card)
                 new_round(self, job, read_groups(self, self._jobs()))
