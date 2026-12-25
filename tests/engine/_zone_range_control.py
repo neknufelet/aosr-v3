@@ -123,6 +123,8 @@ def preview_bytes(tmp_path: Path) -> bytes:
     reply = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest(max_steps=5))
     # #1979：labels 多了厚吸音窗簾一筆名字；拿掉它再比，釘值不動（其餘逐位元組不變）。
     cast(dict[str, str], reply["labels"]).pop(CURTAIN, None)
+    # #2102：輸入版本多了點後面那一段（搜尋設定檔的指紋）；拿掉它再比，釘值不動。
+    reply["input_version"] = str(reply["input_version"]).partition(".")[0]
     return json.dumps(reply, ensure_ascii=False, sort_keys=True).replace(str(tmp_path), "<tmp>").encode()
 
 

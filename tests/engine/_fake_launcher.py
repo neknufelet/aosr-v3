@@ -1,7 +1,10 @@
 """考卷用的假「開服務、查忙不忙」那一層：不碰跑考卷那台機器的 systemd（使用者服務管理）。"""
 from __future__ import annotations
 
+import shutil
+import tempfile
 import threading
+import weakref
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -18,9 +21,14 @@ class FakeLauncher:
         self.active: set[str] = set()
         self.fail: str | None = None
         self.start_lock = threading.Lock()
+        self._permits = Path(tempfile.mkdtemp(prefix="aosr-permits-"))
+        weakref.finalize(self, shutil.rmtree, self._permits, ignore_errors=True)
 
     def starting(self) -> AbstractContextManager[object]:
         return self.start_lock
+
+    def permits(self) -> Path:
+        return self._permits
 
     def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
         if self.fail is not None:

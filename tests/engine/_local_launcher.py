@@ -25,6 +25,9 @@ class LocalLauncher:
     def starting(self) -> AbstractContextManager[object]:
         return self.start_lock
 
+    def permits(self) -> Path:
+        return self.tmp / "permits"
+
     def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
         child = forward_cpu_pins(env)
         child["TMPDIR"] = str(self.tmp)

@@ -750,7 +750,7 @@ def test_the_page_computes_the_same_settings_fingerprint_as_the_search(tmp_path:
     jobs = _jobs(data_dir, launcher, Cards(2))
     _text, scheme, design = jobs.inputs(NAME)
     plan, _materials, entries = jobs.plan(scheme, design, GradientRequest(max_steps=steps))
-    args = argparse.Namespace(materials=user_library_path(data_dir), presets=list(plan.presets), max_steps=steps)
+    args = argparse.Namespace(materials=user_library_path(data_dir), presets=list(plan.presets), max_steps=steps, settings_fingerprint=None)
     _found, settings, _snapshot, _digest = cli._start_materials(args, config_path("material_gradient.toml"), dict(plan.allowed),
                                                                 names=plan.surfaces, fixed=plan.fixed_surfaces)
     assert engine_settings(jobs.search_settings(), plan, plan.presets, entries).full_fingerprint == settings.full_fingerprint
