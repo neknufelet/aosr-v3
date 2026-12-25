@@ -171,7 +171,8 @@ def solve_plan_fem_energies_many(
                      volume, {layer: [sheet.depth_m for sheet in lining.sheets] for layer, lining in lined.items()}).items()}
         sheet_rows = {name: row for name, (_, row) in faces.items()}
         mesh = volume.mesh
-        operators = with_sheets(assemble_shell_operators(mesh), volume, {name: face for name, (face, _) in faces.items()})
+        operators = with_sheets(assemble_shell_operators(mesh), volume, {name: face for name, (face, _) in faces.items()},
+                                {name: row for name, (_, row) in faces.items()})
     else:
         mesh = generate_room_shell_mesh(
             room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,

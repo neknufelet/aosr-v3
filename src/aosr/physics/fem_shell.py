@@ -44,11 +44,15 @@ def _csr(matrix: csr_matrix[np.float64]) -> csr_matrix[np.float64]:
 class DofSplit:
     """薄布兩側聲壓不同時，介面上的自由度一側一份。``domain`` 逐四面體是第幾塊介質（0 是房間空氣）；
     ``numbers[d, i]`` 是第 d 塊介質的第 i 個自由度分開後的編號（那塊介質沒有這一格是 -1）；``size`` 是分開後的總數。
-    房間空氣的編號跟原來一樣。"""
+    房間空氣的編號跟原來一樣。
+
+    系統矩陣的未知數不是每一側的聲壓，是「原編號那一份的聲壓」加上「跨過布的聲壓差」：``pressures`` 把未知數換成每一側的
+    聲壓（:mod:`aosr.physics.fem_sheets` 說明為什麼）。原編號那一格兩種寫法是同一個數，喇叭與座位的取值列不受影響。"""
 
     domain: NDArray[np.int64]
     numbers: NDArray[np.int64]
     size: int
+    pressures: csr_matrix[np.float64]
 
     def widen(self, matrix: csr_matrix[np.float64], row_domain: int, column_domain: int) -> csr_matrix[np.float64]:
         """照原編號組好的矩陣換成分開後的編號；列、欄各屬於哪塊介質。"""
@@ -62,7 +66,7 @@ class DofSplit:
         result = csr_matrix((self.size, self.size), dtype=np.float64)
         for part in parts:
             result = result + part
-        return _csr(result)
+        return _csr(csr_matrix(self.pressures.T @ result @ self.pressures))
 
     def assemble(self, form: BilinearForm, mesh: MeshTet, elements: NDArray[np.int64]) -> csr_matrix[np.float64]:
         """只在這些四面體上組，每塊介質各組各的再換編號。"""

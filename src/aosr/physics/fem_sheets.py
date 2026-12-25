@@ -7,6 +7,11 @@
 把兩側連起來。這一項的形狀跟牆面的 ``jωρ0/Z · ∫p·q dS`` 一樣，所以組好的介面矩陣直接當一個「圖層」交給既有的那條
 路（阻抗列給 ``Zs``），系統矩陣照舊複對稱。
 
+**未知數是聲壓差，不是另一側的聲壓。** 布越透明 ``1/Zs`` 越大；若兩側聲壓各當一個未知數，那個大數同時加在兩側，
+兩側共同的聲壓要靠大數相減才看得到，布薄到 1e-13 就錯八成卻不報錯。改成「原編號那一份的聲壓」加「跨過布的聲壓差」
+（``p = T·u``，每個矩陣換成 ``Tᵀ·A·T``，照舊對稱），布的項只落在聲壓差那幾格，共同的聲壓不沾到它。一條線上有三份以上
+聲壓時，差值順著阻抗小的布先接：極透明的那片一定自成一個未知數，不會變成兩個未知數相減。
+
 **哪些自由度要分開**：不看它在不在布上，看布兩側的介質在那一點還有沒有別的路相連。棉的側邊直接露在房間空氣裡時，
 布的邊緣上棉與空氣還貼在一起，那一圈照舊共用；同一塊布橫跨兩塊相鄰的貼材時，兩塊棉彼此照舊相連。做法是把「第幾塊
 介質的第幾個自由度」當成節點，不是布的介面把兩側對應的節點連起來，連得到的就是同一個自由度。房間空氣那一側沿用原來的
@@ -19,8 +24,8 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix, csr_matrix
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse import coo_matrix, csr_matrix, identity
+from scipy.sparse.csgraph import breadth_first_order, connected_components, minimum_spanning_tree
 from skfem import ElementTetP2, FacetBasis, asm
 from skfem.models.poisson import laplace, mass
 
@@ -37,8 +42,9 @@ def _interior_pairs(operators: ShellOperators, domain: NDArray[np.int64]) -> tup
     return inner[differs], beside[:, inner[differs]]
 
 
-def _split(operators: ShellOperators, domain: NDArray[np.int64], sheet_facets: NDArray[np.int64]) -> DofSplit:
-    """``domain`` 是每個四面體屬於第幾塊介質（0 是房間空氣）。"""
+def _numbers(operators: ShellOperators, domain: NDArray[np.int64],
+             sheet_facets: NDArray[np.int64]) -> tuple[NDArray[np.int64], int]:
+    """分開後的編號（介質, 自由度）與總數；``domain`` 是每個四面體屬於第幾塊介質（0 是房間空氣）。"""
     dofs = np.asarray(operators.basis.element_dofs, dtype=np.int64)
     count, blocks = int(operators.basis.N), int(domain.max()) + 1
     present = np.unique((domain[None, :] * count + dofs).ravel())
@@ -63,7 +69,33 @@ def _split(operators: ShellOperators, domain: NDArray[np.int64], sheet_facets: N
     place = np.full(size, -1, dtype=np.int64)
     by_leader = np.argsort(leaders)
     place[present] = number[by_leader][np.searchsorted(leaders[by_leader], leader[label[present]])]
-    return DofSplit(domain, place.reshape(blocks, count), count + int(np.count_nonzero(~first)))
+    return place.reshape(blocks, count), count + int(np.count_nonzero(~first))
+
+
+def _jump_basis(size: int, links: Sequence[tuple[NDArray[np.int64], NDArray[np.int64], float]]) -> csr_matrix[np.float64]:
+    """未知數（原編號的聲壓、跨過布的聲壓差）換成每一側聲壓的矩陣 T。
+
+    ``links`` 是每片布連起來的兩側編號與那片布最小的阻抗大小。每一組由布連起來的編號，以最小的那個（原編號）為根，
+    照阻抗由小到大長成一棵樹；每一份聲壓等於一路到根的聲壓差加總。沒碰到布的那一格就是自己。"""
+    ends = np.concatenate([np.sort(np.stack([one, two]), axis=0) for one, two, _ in links], axis=1)
+    ease = np.concatenate([np.full(len(one), 1.0 / impedance) for one, _, impedance in links])
+    apart = ends[0] != ends[1]  # 布的邊緣兩側本來就是同一份
+    ends, ease = ends[:, apart], ease[apart]
+    joined = csr_matrix((ease, (ends[0], ends[1])), shape=(size, size))  # 同兩份之間有兩片布時加起來
+    tree = minimum_spanning_tree(csr_matrix((1.0 / joined.data, joined.indices, joined.indptr), shape=joined.shape)).tocoo()
+    _, group = connected_components(tree, directed=False)
+    roots = np.unique(group, return_index=True)[1]
+    # 多一個總根接到每組的根，走一次就知道每一份的上一份是誰。
+    rows, columns = (np.concatenate(pair) for pair in ((tree.row, np.full(len(roots), size)), (tree.col, roots)))
+    _, before = breadth_first_order(csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(size + 1, size + 1)), size,
+                                    directed=False)
+    linked = np.flatnonzero(before[:size] != size)
+    step = csr_matrix((np.ones(len(linked)), (linked, before[linked])), shape=(size, size))
+    basis = csr_matrix(identity(size, format="csr"))
+    path = step
+    while path.nnz:
+        basis, path = csr_matrix(basis + path), csr_matrix(path @ step)
+    return basis
 
 
 @dataclass(frozen=True)
@@ -81,30 +113,34 @@ def _pairs(interface: DomainInterface, facets: NDArray[np.int64]) -> list[_Pair]
             for pair in np.unique(sides, axis=1).T]
 
 
-def with_sheets(operators: ShellOperators, volume: LinedRoomMesh, sheets: Mapping[str, DomainInterface]) -> ShellOperators:
-    """把每片布的介面自由度分成兩側，矩陣照分開後的編號重組；每片布多一個同名的「圖層」，阻抗由呼叫端給。
+def with_sheets(operators: ShellOperators, volume: LinedRoomMesh, sheets: Mapping[str, DomainInterface],
+                impedances: Mapping[str, Sequence[complex]]) -> ShellOperators:
+    """把每片布的介面自由度分成兩側，矩陣照分開後的未知數重組；每片布多一個同名的「圖層」，阻抗由呼叫端給
+    （``impedances`` 在這裡只用來決定未知數怎麼取，不乘進矩陣）。
 
-    沒有布就原樣交回（同一個物件，矩陣逐位不變）。布全部頂在挖掉的貼材上、沒有露出來的那一片不算錯：它不動，矩陣是空的。
+    沒有布就原樣交回（同一個物件，矩陣逐位不變）。布全部被更厚的貼材佔走、或頂在挖掉的貼材上，那一片的矩陣是空的；
+    一片露出來的都沒有時，其餘矩陣也原樣不動。
     """
     if not sheets:
         return operators
     basis = operators.basis
     domain = volume.tetrahedron_domain + 1
     pairs = {name: _pairs(sheet, facets_of(basis.mesh, sheet.triangles)) for name, sheet in sheets.items()}
-    split = _split(operators, domain, np.concatenate([pair.facets for rows in pairs.values() for pair in rows]
-                                                     or [np.zeros(0, dtype=np.int64)]))
+    if not any(pairs.values()):
+        nothing = csr_matrix((basis.N, basis.N), dtype=np.float64)
+        return replace(operators, layer_mass={**operators.layer_mass, **dict.fromkeys(sheets, nothing)})
+    numbers, size = _numbers(operators, domain, np.concatenate([pair.facets for rows in pairs.values() for pair in rows]))
     element = ElementTetP2()
+
+    def on_sheet(pair: _Pair) -> NDArray[np.int64]:
+        return np.asarray(basis.get_dofs(pair.facets).all(), dtype=np.int64)
+
+    links = [(numbers[pair.wall_side, dofs], numbers[pair.room_side, dofs], float(np.abs(impedances[name]).min()))
+             for name, rows in pairs.items() for pair in rows for dofs in (on_sheet(pair),)]
+    split = DofSplit(domain, numbers, size, _jump_basis(size, links))
 
     def on_facets(facets: NDArray[np.int64]) -> csr_matrix[np.float64]:
         return asm(mass, FacetBasis(basis.mesh, element, intorder=P2_PRODUCT_INTEGRATION_ORDER, facets=facets))
-
-    def on_sheet(facets: NDArray[np.int64]) -> csr_matrix[np.float64]:
-        # 面積分會連整個四面體的自由度一起列進來，不在面上的那幾個形狀函數在面上是零（只剩進位渣）；另一側沒有它們。
-        on_face = np.zeros(basis.N, dtype=bool)
-        on_face[np.asarray(basis.get_dofs(facets).all(), dtype=np.int64)] = True
-        cells = on_facets(facets).tocoo()
-        kept = on_face[cells.row] & on_face[cells.col]
-        return csr_matrix((cells.data[kept], (cells.row[kept], cells.col[kept])), shape=cells.shape)
 
     def wall(name: str) -> csr_matrix[np.float64]:
         facets = facets_of(basis.mesh, volume.mesh.boundary_triangles[
@@ -114,11 +150,16 @@ def with_sheets(operators: ShellOperators, volume: LinedRoomMesh, sheets: Mappin
                             for index in np.unique(owner)])
 
     def sheet(rows: Sequence[_Pair]) -> csr_matrix[np.float64]:
-        parts = []
+        result = csr_matrix((size, size), dtype=np.float64)
         for pair in rows:
-            face, a, b = on_sheet(pair.facets), pair.wall_side, pair.room_side
-            parts += [split.widen(face, a, a), split.widen(face, b, b), split.widen(-face, a, b), split.widen(-face, b, a)]
-        return split.total(parts)
+            dofs = on_sheet(pair)  # 只取面上的：面積分連整個四面體的自由度都列進來，另一側沒有它們
+            sides = (csr_matrix((np.ones(len(dofs)), (dofs, numbers[side, dofs])), shape=(basis.N, size))
+                     for side in (pair.wall_side, pair.room_side))
+            behind, front = (side @ split.pressures for side in sides)
+            jump = csr_matrix(front - behind)  # 都是 0、±1，共同的聲壓在這裡剛好消掉，不留捨入
+            jump.eliminate_zeros()
+            result = result + jump.T @ on_facets(pair.facets) @ jump
+        return csr_matrix(result)
 
     everything = np.arange(len(domain), dtype=np.int64)
     return replace(operators, stiffness=split.assemble(laplace, basis.mesh, everything),

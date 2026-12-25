@@ -51,9 +51,11 @@ LINED_MESH_MIN_QUALITY = 0.01
 COVERED_SEPARATOR = "@"
 # 挖掉的貼材露出來的側邊（不進聲）全部歸這一個圖層。
 HARD_SIDE_LAYER = COVERED_SEPARATOR
-# 牆角不是剛好直角時，貼材垂直於牆的側邊跟隔壁那面牆會夾出一條楔形縫。最寬處不到這個寬度（m）就貼到隔壁牆為止、
-# 不留縫：現場不會留這種縫，網格也會被它夾出很扁的四面體（側牆只歪一兩公分的房間就會）。更寬的照實留著，側邊照樣裸露。
+# 牆角不是剛好直角時，貼材垂直於牆的側邊跟隔壁那面牆會夾出一條楔形縫。最寬處不超過這個寬度（m，剛好等於也算）就貼到
+# 隔壁牆為止、不留縫：現場不會留這種縫，網格也會被它夾出很扁的四面體（側牆只歪一兩公分的房間就會）。更寬的照實留著，側邊照樣裸露。
 CORNER_GAP_M = 0.01
+# 比縫寬時容許的座標捨入（m）：左右對稱的兩條縫算出來只差末位，要一起補或一起留。遠小於任何量得到的尺寸，不是放寬 1 公分。
+_GAP_ROUNDING_M = 1e-9
 
 
 @dataclass(frozen=True)
@@ -220,12 +222,13 @@ class LinedRoomMesh:
 
     ``tetrahedron_domain`` 逐四面體寫它屬於 ``domains`` 的第幾塊，-1 是房間空氣。``mesh.layer_names`` 是原牆圖層；
     那一片外殼前面是別塊貼材時（角落），名字是「原圖層@那塊貼材的圖層」。挖掉的貼材露出來的前表面用它貼的那個圖層名，
-    側邊是 :data:`HARD_SIDE_LAYER`。
+    側邊是 :data:`HARD_SIDE_LAYER`。``depths_m`` 是切的時候宣告的每一層外緣；整層被更厚的貼材佔走時 ``domains`` 沒有它。
     """
 
     mesh: ShellMesh
     domains: tuple[LiningDomain, ...]
     tetrahedron_domain: NDArray[np.int64]
+    depths_m: Mapping[str, tuple[float, ...]]
 
 
 @dataclass(frozen=True)
@@ -300,7 +303,7 @@ def _without_collinear(points: NDArray[np.float64]) -> NDArray[np.float64]:
 
 def _closed_corners(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]],
                     weld_m: float) -> dict[str, _LayerFace]:
-    """貼材用的牆面多邊形：整條邊都落在同一面隔壁牆上、側邊到前表面跟那面牆夾出的縫不到 :data:`CORNER_GAP_M` 的
+    """貼材用的牆面多邊形：整條邊都落在同一面隔壁牆上、側邊到前表面跟那面牆夾出的縫不超過 :data:`CORNER_GAP_M` 的
     （直角與更尖的牆角都算）往外推過那面牆，超出房間的部分切網格時裁掉；其餘（分區的邊、夠寬的縫）跟原牆一樣。
     分區的邊兩端可以各自碰到一面不同的牆，那不是牆角。只有貼了材料的圖層。"""
     planes = [(face.points[0], face.normal) for face in faces.values()]
@@ -318,7 +321,7 @@ def _closed_corners(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequ
                 if against <= 1e-9 or max(abs(float((p - base) @ normal)) for p in (start, (start + end) / 2.0, end)) > weld_m:
                     continue
                 front = max(float((p + face.normal * ends_m[-1] - base) @ normal) for p in (start, end))
-                if front / against < CORNER_GAP_M:
+                if front / against <= CORNER_GAP_M + _GAP_ROUNDING_M:
                     return True
             return False
 
@@ -578,7 +581,8 @@ def generate_lined_room_mesh(
         _mesh_lined_volumes()
         nodes, tetrahedra, where, triangles, layers = _read_lined_mesh(
             index_of, {tag: names.index(name) for tag, name in surfaces.items()})
-    mesh = LinedRoomMesh(ShellMesh(nodes + space.origin, tetrahedra, triangles, layers, names), domains, where)
+    mesh = LinedRoomMesh(ShellMesh(nodes + space.origin, tetrahedra, triangles, layers, names), domains, where,
+                         space.depths_m)
     _check_lined_mesh(mesh, nodes, solid_volume, solid_area, expected_m3=-_welded_volume(room.shell, weld_m, space.origin)[0],
                       carved_m3=carved_volume, weld_m=weld_m, min_quality=min_quality)
     return mesh
@@ -624,8 +628,8 @@ def _check_lined_mesh(mesh: LinedRoomMesh, nodes: NDArray[np.float64], solid_vol
 
 
 def lining_interfaces(mesh: LinedRoomMesh, depths_m: Mapping[str, Sequence[float]]) -> dict[tuple[str, int], DomainInterface]:
-    """每塊貼材（圖層名）在指定深度的介面，鍵是（圖層名, 第幾個深度）。深度一定是某一層的外緣，兩側都還在網格裡；
-    頂在挖掉的貼材上的那幾片只有一側，不是介面。"""
+    """每塊貼材（圖層名）在指定深度的介面，鍵是（圖層名, 第幾個深度）。深度一定是切網格時宣告過的某一層的外緣，不是就停；
+    兩側都還在網格裡才算，頂在挖掉的貼材上的那幾片只有一側，不是介面。那一層整塊被更厚的貼材佔走時是空的介面。"""
     tetrahedra, where = mesh.mesh.tetrahedra, mesh.tetrahedron_domain
     sides = np.sort(np.concatenate([np.delete(tetrahedra, k, axis=1) for k in range(4)]), axis=1)
     order = np.lexsort(sides.T)
@@ -637,8 +641,12 @@ def lining_interfaces(mesh: LinedRoomMesh, depths_m: Mapping[str, Sequence[float
     for layer, ends in depths_m.items():
         for index, depth in enumerate(ends):
             inner = [k for k, domain in enumerate(mesh.domains) if domain.layer == layer and domain.end_m == depth]
-            if len(inner) != 1:
+            if depth not in mesh.depths_m.get(layer, ()):
                 raise ValueError(f"圖層 {layer} 的貼材沒有一層的外緣剛好離牆 {depth:g} m")
+            if not inner:
+                nothing = np.zeros(0, dtype=np.int64)
+                found[layer, index] = DomainInterface(np.zeros((0, 3), dtype=np.int64), nothing, nothing)
+                continue
             domain = mesh.domains[inner[0]]
             height = (mesh.mesh.nodes[triangles] - np.array(domain.base)) @ np.array(domain.normal)
             here = (one != two) & ((one == inner[0]) | (two == inner[0])) & np.all(np.abs(height - depth) < 1e-7, axis=1)

@@ -313,4 +313,4 @@ PYTHON_MINOR = (3, 12)
 # plan_linings、fem_sheets 三支，資料清單不變。
 # 沒貼材的平面房（四角切、前牆分區、斜牆分區、斜側牆四種）網格、分片鑰匙與低頻聲壓改前改後逐位相同；長方形房與第三階段替身照舊。
 # Florian 2026-12-25 核准做法，依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
-CODE_DIGEST = "1b16ab475a79eaf2e474d2a735dd69a24cd299b371b71c27a6f7d4f43ffee29f"
+CODE_DIGEST = "380e89a8c8b7f92f2da6cbfc4f0889791a606bcc361f0d7375e3eac145a36d16"
