@@ -50,6 +50,13 @@ function resultFrequencyCurves(view, keep, upTo = Infinity) {
     return {...curve, x: curve.x.slice(0, last), y: curve.y.slice(0, last)};
   });
 }
+// 低頻計分用的曲線（伺服器給的 summary.low_frequency.curves，不含幾何聲學）；形狀同 resultFrequencyCurves。
+function resultScoredCurves(view, keep, upTo) {
+  return view.summary.low_frequency.curves.filter(keep).map((item) => {
+    const last = item.frequencies_hz.findLastIndex((value) => value <= upTo) + 1;
+    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), y: item.level_db.slice(0, last)};
+  });
+}
 const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
 
 // 兩聲道頻率點不同時並列原有頻率點，不內插。undefined 是另一聲道的點，null 仍保留原曲線的缺口。
@@ -68,7 +75,7 @@ const NS = "http://www.w3.org/2000/svg";
 const MORE_KEY = "aosr-result-more", TAB_KEY = "aosr-result-tab", VIEW_KEY = "aosr-result-view";
 const TABS = ["overview", "response", "low", "reflect", "decay", "seats", "unsure", "build"];
 const VIEWS = ["3d", "plan", "side"];
-const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency"], reflect: ["reflection", "flutter"],
+const FIGURE_KEYS = {response: ["low_frequency"], low: ["low_frequency", "low_worst", "left_right", "low_ripple"], reflect: ["reflection", "flutter"],
   decay: ["reverberation"], seats: ["seats"], unsure: [], build: []};
 const first = {view: null, zones: null, baseline: null, baselineFor: null, baselineError: "", charts: [], tab: "overview", view3: "3d", wantBuild: false, path: null};
 let responseRange = "low";
@@ -126,7 +133,7 @@ function figureCard(figure, before) {
   if (before) value.append(element("span", "rs-before", before.value_text), element("span", "rs-arrow", "→"));
   value.append(element("span", "rs-number", figure.value_text), ...(pickedChoice ? [] : tagsFor(figure.category).map(({index}) => tag(index))));
   const example = first.tab === "overview" && first.zones?.build ? {
-    low_frequency: "越小越好", seats: "越小越好", reflection: "建議低於 −10 dB（待定）",
+    seats: "越小越好", reflection: "建議低於 −10 dB（待定）",
     flutter: "越少越好",
   }[figure.key] : null;
   const notes = [example || figure.target_text, figure.detail_text].filter(Boolean);
@@ -146,19 +153,23 @@ function headline() {
   // 淘汰是最重要的一句，放最前面；伺服器那一句開頭就是它，後面接的要拿掉那一段才不會講兩次（#1843）。
   const out = summary.eliminated_text || "", rest = out ? summary.issues_text.slice(out.length + 1) : summary.issues_text;
   const say = (...texts) => `${texts.filter(Boolean).join("，")}。`;
-  if (parts.length && first.baseline) return say(out, ...parts, summary.unjudged_text);
-  if (first.baseline && changes.some((row) => row.verdict === "same")) return say(out, "可比的項目沒有變化", rest);
+  const total = first.zones.improvement?.total_text;  // 各類有好有壞時，這一句才看得出整體贏還是輸（#2163）
+  if (parts.length && first.baseline) return say(out, total, ...parts, summary.unjudged_text);
+  if (first.baseline && changes.some((row) => row.verdict === "same")) return say(out, total, "可比的項目沒有變化", rest);
   const known = summary.figures.filter((figure) => figure.value_text !== "量不到").slice(0, 2);
   if (!known.length) return summary.issues_text;
-  return say(out, `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}`, rest);
+  return say(out, total, `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}`, rest);
 }
+const allFigures = (summary) => summary ? [...summary.figures, ...summary.low_frequency.figures] : [];
 function drawFigures() {
   const summary = first.view.summary, before = pickedChoice ? null : first.baseline?.summary;
+  const worst = first.baseline && first.zones?.improvement?.low_frequency_worst;
+  const everything = [...allFigures(summary), ...(worst ? [worst] : [])], was = allFigures(before);
   const figures = first.tab === "overview" ? pickedChoice?.preview.figures || summary.figures
-    : summary.figures.filter((figure) => FIGURE_KEYS[first.tab]?.includes(figure.key));
+    : (FIGURE_KEYS[first.tab] ?? []).map((key) => everything.find((figure) => figure.key === key)).filter(Boolean);
   byId("result-figure-before").hidden = !before;
   byId("result-figures").replaceChildren(...figures.map((figure) =>
-    figureCard(figure, before?.figures.find((item) => item.key === figure.key))), byId("baseline-box"));
+    figureCard(figure, was.find((item) => item.key === figure.key))), byId("baseline-box"));
   byId("result-headline").textContent = headline();
   const count = pickedChoice ? 0 : unsure().length, link = byId("unsure-button");
   link.hidden = !count;
@@ -477,12 +488,12 @@ function responseLine(curve, original) {
   return {...curve, label, stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
 
-function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} = {}) {
+function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = [], curves = resultFrequencyCurves} = {}) {
   const baseline = pickedChoice ? null : first.baseline;
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
   const before = baseline && byId("result-overlay").checked
-    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
+    ? curves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
   chart(box, [...after.map((curve) => responseLine(curve, false)),
     ...matching.map((curve) => responseLine(curve, true))], height, spreads);
@@ -500,14 +511,15 @@ function panePrimaryResponse(pane) {
   const after = lines.filter((curve) => roles.has(curve.role));
   const box = element("div", "rs-chart");
   box.id = "summary-chart";
-  if (!overview) pane.append(element("p", "rs-cap", "主位頻響 · 全頻"));
+  const note = first.view.summary.full_range_note;
+  pane.append(element("p", "rs-cap", overview ? note : `主位頻響 · 全頻 · ${note}`));
   pane.append(box);
   chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320});
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
-function seatChannels() {
-  const lines = resultFrequencyCurves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
+function seatChannels(curves = resultFrequencyCurves) {
+  const lines = curves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
   const mains = lines.filter((line) => isPrimary(line.item) && line.x.length > 1);
   const roles = showMainChannels(mains.map((curve) => curve.role));
   return mains.filter((main) => roles.has(main.role)).map((main) => ({
@@ -542,16 +554,17 @@ function channelNumbers(groups, figures) {
   return numbers;
 }
 
-// 低頻：每聲道的主位頻響及主位與周圍各點的範圍，仍用 20–300 Hz。
+// 低頻：每聲道計分用的主位曲線，及主位與周圍各點的範圍。
 function paneLow(pane) {
-  const figures = Object.fromEntries(first.view.summary.figures.map((figure) => [figure.key, figure]));
-  const groups = seatChannels();
+  const figures = Object.fromEntries(allFigures(first.view.summary).map((figure) => [figure.key, figure]));
+  const groups = seatChannels(resultScoredCurves), axis = groups[0]?.main.x;
+  const span = axis ? ` ${Math.round(axis[0])}–${Math.round(axis.at(-1))} Hz` : "";
   const box = element("div", "rs-chart");
   box.id = "low-chart";
-  pane.append(element("p", "rs-cap", `主位 ${figures.low_frequency?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
-    channelNumbers(groups, [["起伏", figures.low_frequency], ["座位差異", figures.seats]]), box);
+  pane.append(element("p", "rs-cap", `計分用的低頻曲線${span} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
+    channelNumbers(groups, [["起伏", figures.low_ripple], ["座位差異", figures.seats]]), box);
   const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
-  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads});
+  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads, curves: resultScoredCurves});
   pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
 

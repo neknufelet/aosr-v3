@@ -2,10 +2,11 @@
 
 只讀結果裡已經算好的評估與結果頁那一份（:class:`~aosr.gui.result_view.ResultView`），不另立量法也不另訂線：
 - 殘響：500 與 1000 Hz 兩帶 T20 的平均，目標與「太短／太長」照那兩帶的逐帶判定（跟殘響表同一份）。
-- 主位低頻起伏：低頻頻響評估存下的主位起伏（逐聲道平均），範圍照評估；只給人看，不是那一類的分數。沒有目標線，不判好壞。
-- 座位間差異：同一份評估周圍點對主位的差（逐聲道平均）。同樣不判好壞。
+- 低頻扣分：三項低頻尺照登記簿合出來的那一個數，跟分項表低頻頻響那一列同一個（#2163）。
+- 座位間差異：低頻頻響評估周圍點對主位的差（逐聲道平均）。沒有目標線，不判好壞。
 - 最強早期反射：主位、時間窗內、兩支喇叭裡最大的那一條（相對直達），寫打到哪一面、晚多少。
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
+低頻分頁另有 ``low_frequency``：左右差、主位低頻起伏（逐聲道平均，只給人看、不計分），與計分用的那幾條曲線。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
 結論先講被淘汰，再標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）、
 顫動回音；都沒有才講顫動還有幾個頻帶沒判，連這個也沒有才說沒有超過警戒線（#1843）。
@@ -18,16 +19,21 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.config.quality_targets import QualityTargets
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import QualityTargets, load_quality_targets
+from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.gui.labels import LABELS
 from aosr.gui.result_flutter import flutter_gap, flutter_gap_text
-from aosr.gui.result_view import ResultView, ReverberationBandView
+from aosr.gui.result_view import ResultView, ReverberationBandView, ScoredCurve, scored_low_frequency_curves
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_three_axis import score_three_axis
+from aosr.scoring.low_frequency_three_axis_contract import ComponentName, ThreeAxisScore
+from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionsAndEchoPayload
 from aosr.scoring.timbre_cost import timbre_review_alerts
 from aosr.scoring.review_alert import PeakDipReviewAlert
@@ -36,11 +42,14 @@ from aosr.scoring.reverberation_cost import target_intervals
 MID_BANDS_HZ = (500.0, 1000.0)
 Verdict = Literal["within", "below", "above", "mixed", "none"]
 NOTHING_OVER = "沒有超過警戒線的地方"
+# 總能量那條線從這裡起加進幾何聲學（切換頻率的下限）；低於它跟計分曲線是同一條。
+FULL_RANGE_NOTE = f"{CROSSOVER_LOWER_FLOOR_HZ:g} Hz 以上含幾何聲學"
 
 
 class SummaryFigure(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    key: Literal["reverberation", "low_frequency", "seats", "reflection", "flutter"]
+    key: Literal["reverberation", "low_frequency", "seats", "reflection", "flutter",
+                 "left_right", "low_ripple", "low_worst"]
     category: str
     label: str
     value_text: str
@@ -54,12 +63,22 @@ class SummaryFigure(BaseModel):
     bands_text: str = Field(default="", exclude_if=lambda value: not value)
 
 
+class LowFrequencyDetail(BaseModel):
+    """低頻分頁自己的兩個數與計分用的那幾條曲線（#2163）；原牆那一份也帶，頁面才寫得出「原牆 → 貼後」。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    figures: tuple[SummaryFigure, ...]
+    curves: tuple[ScoredCurve, ...]
+
+
 class ResultSummary(BaseModel):
     """``issues_text`` 接在施工清單那一句（「貼 37.5 m² 以後」）後面；不是分區的結果就自己一句。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     issues_text: str
     figures: tuple[SummaryFigure, ...]
+    low_frequency: LowFrequencyDetail
+    full_range_note: str = FULL_RANGE_NOTE
     # 有原牆可比時第一句改講改善多少，頁面另外要拿這兩段（#1843）：淘汰放最前面，還沒評估與顫動整個量不到接在後面。
     # 兩段都已經在 ``issues_text`` 裡（淘汰一定是開頭那一段）；沒有就不寫出來。
     eliminated_text: str = Field(default="", exclude_if=lambda value: not value)
@@ -108,20 +127,67 @@ def _mixed_text(bands: list[ReverberationBandView]) -> str:
     return "、".join(f"{band.center_frequency_hz:g} Hz {words[band.verdict]}" for band in bands if band.verdict in words)
 
 
-def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "seats"]) -> SummaryFigure:
+def low_frequency_score(result: SchemeResult, registry: QualityTargets) -> ThreeAxisScore | None:
+    """照登記簿把存下的量測合一次分，跟分項表同一支算式；舊低頻尺的檔、量法跟登記簿不同的檔合不了，是 None。"""
     payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
-    own, span = dict[str, float](), ""
-    if isinstance(payload, LowFrequencyResponsePayload):
-        own = payload.ripples_db if key == "low_frequency" else payload.seat_differences_db
-        low, high = payload.ripple_range_hz
-        span = f"{low:g}–{high:g} Hz · 不計分"  # 三項低頻尺不含主位起伏，這一格只列出。
+    if not isinstance(payload, LowFrequencyResponsePayload):
+        return None
+    try:
+        return score_three_axis(payload.evaluation, three_axis_settings(registry, result.scheme.purpose))
+    except (KeyError, ValueError):
+        return None
+
+
+def _low_figure(key: Literal["low_frequency", "seats", "left_right", "low_ripple", "low_worst"], label: str, value: str,
+                detail: str = "", channels: dict[str, str] | None = None) -> SummaryFigure:
+    return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value, label=label, value_text=value,
+                         target_text="", detail_text=detail, verdict="none", channels=channels or {})
+
+
+def _mean_db(own: dict[str, float]) -> str:
+    return f"{math.fsum(own.values()) / len(own):.1f} dB" if own else "量不到"
+
+
+def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "seats"],
+                          registry: QualityTargets | None = None) -> SummaryFigure:
+    if key == "low_frequency":
+        score = low_frequency_score(result, registry or load_quality_targets(config_path("quality_targets.toml")))
+        cost = score.sum3 if score is not None else None
+        return _low_figure(key, "低頻扣分", "量不到" if cost is None else f"{cost:.1f}")
+    payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
+    own = payload.seat_differences_db if isinstance(payload, LowFrequencyResponsePayload) else {}
     around = sum(1 for point in result.scheme.receiver_set.points if point.role.value == "surrounding")
-    detail = span if key == "low_frequency" else f"主位與周圍 {around} 點"
-    return SummaryFigure(key=key, category=QualityCategory.LOW_FREQUENCY_RESPONSE.value,
-                         label="主位低頻起伏" if key == "low_frequency" else "座位間差異",
-                         value_text=f"{math.fsum(own.values()) / len(own):.1f} dB" if own else "量不到",
-                         target_text="", detail_text=detail, verdict="none",
-                         channels=_channel_texts(result, own))
+    return _low_figure(key, "座位間差異", _mean_db(own), f"主位與周圍 {around} 點", _channel_texts(result, own))
+
+
+def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
+    """左右差（計分的那一段）與主位低頻起伏（三項低頻尺不含它，只列出）。"""
+    payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
+    side, band, own, span = None, "", dict[str, float](), ""
+    if isinstance(payload, LowFrequencyResponsePayload):
+        measured, (low, high) = payload.evaluation.payload, payload.evaluation.measure.mid_band_hz
+        side, band = measured.lr_diff_rms_mid_db if measured is not None else None, f"{low:g}–{high:g} Hz"
+        own, (low, high) = payload.ripples_db, payload.ripple_range_hz
+        span = f"{low:g}–{high:g} Hz · 不計分"
+    return LowFrequencyDetail(
+        figures=(_low_figure("left_right", "左右差", "量不到" if side is None else f"{side:.1f} dB", band),
+                 _low_figure("low_ripple", "主位低頻起伏", _mean_db(own), span, _channel_texts(result, own))),
+        curves=scored_low_frequency_curves(result))
+
+
+def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: QualityTargets) -> SummaryFigure | None:
+    """貼了以後低頻哪一項多扣最多分（份量乘上那一軸的權重，加起來就是低頻扣分）；沒有哪一項多扣到 0.1 就沒有。"""
+    def parts(result: SchemeResult) -> dict[ComponentName, float]:
+        score = low_frequency_score(result, registry)
+        weights = dict(score.axis_weights) if score is not None else {}
+        return {} if score is None else {item.name: weights[item.axis] * item.weighted_cost for item in score.components}
+
+    before, after = parts(baseline), parts(design)
+    gaps = {name: after[name] - before[name] for name in after if name in before}
+    name = max(gaps, key=lambda item: gaps[item], default=None)
+    if name is None or float(f"{gaps[name]:.1f}") <= 0:
+        return None
+    return _low_figure("low_worst", "變差最多", LABELS[name], f"扣分多 {gaps[name]:.1f}")
 
 
 def _channel_texts(result: SchemeResult, own: dict[str, float]) -> dict[str, str]:
@@ -217,6 +283,7 @@ def build_summary(result: SchemeResult, view: ResultView, registry: QualityTarge
     unmeasurable = "" if flutter_gap(result)[0] else gap
     issues.append(unmeasurable if any(issues) else gap)
     return ResultSummary(issues_text="，".join(filter(None, issues)) or NOTHING_OVER,
-                         figures=(reverberation, _low_frequency_figure(result, "low_frequency"),
+                         figures=(reverberation, _low_frequency_figure(result, "low_frequency", registry),
                                   _low_frequency_figure(result, "seats"), _reflection(result), flutter),
+                         low_frequency=_low_frequency_detail(result),
                          eliminated_text=eliminated, unjudged_text="，".join(filter(None, (pending, unmeasurable))))

@@ -59,6 +59,15 @@ def test_each_tab_shows_its_own_cards_and_chart(
             expect(page.locator("#baseline-box")).to_be_hidden()
             assert cards.first.evaluate("node => getComputedStyle(node).borderTopWidth") == "0px"
 
+            # 低頻分頁（#2163）：扣分、左右差、起伏三格，圖說寫明是計分用的曲線；全頻圖註明高頻含幾何聲學。
+            page.locator('#result-tabs [data-tab="low"]').click()
+            assert cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)") == [
+                "low_frequency", "left_right", "low_ripple"]
+            expect(cards.locator(".rs-label")).to_have_text(["低頻扣分", "左右差", "主位低頻起伏"])
+            expect(page.locator("#rs-pane > .rs-cap").first).to_contain_text("計分用的低頻曲線")
+            page.locator('#result-tabs [data-tab="response"]').click()
+            expect(page.locator("#rs-pane > .rs-cap").first).to_have_text("主位頻響 · 全頻 · 150 Hz 以上含幾何聲學")
+
             page.locator('#result-tabs [data-tab="decay"]').click()
             assert cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)") == ["reverberation"]
             expect(page.locator("#decay-chart")).to_be_visible()

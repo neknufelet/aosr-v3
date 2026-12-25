@@ -232,12 +232,12 @@ def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(res
     assert summary.issues_text == "有項目還沒評估"  # 有別的話要講就不重複，量不到幾帶看那一格
 
 
-def _headline(changed: SchemeResult, verdicts: tuple[tuple[str, str], ...]) -> object:
+def _headline(changed: SchemeResult, verdicts: tuple[tuple[str, str], ...], total: str = "") -> object:
     """有原牆可比時頁面那一句（每一項是類別與改善判定）。"""
     rows = [{"category": name, "verdict": verdict} for name, verdict in verdicts]
     return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
         "view": {"summary": _summary(changed)[1].model_dump(mode="json")}, "baseline": {},
-        "zones": {"build": {}, "improvement": {"rows": rows}}})
+        "zones": {"build": {}, "improvement": {"rows": rows, "total_text": total}}})
 
 
 @pytest.mark.parametrize(("verdicts", "clean", "bad"), [
@@ -250,6 +250,14 @@ def test_1843_the_sentence_with_an_original_wall_says_eliminated_first(
     """分區方案有原牆可比時第一句改講改善多少，淘汰、還沒評估、顫動沒判一個字都沒帶（#1843）。"""
     assert _headline(reevaluated(result), verdicts) == clean
     assert _headline(reevaluated(result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,)), verdicts) == bad
+
+
+def test_2163_the_first_sentence_says_the_total_before_the_categories(result: SchemeResult) -> None:
+    """各類有好有壞時看不出整體輸贏：總分那一句放在各類前面，只有淘汰排在它前面。"""
+    mixed, total = (("低頻", "better"), ("殘響", "worse")), "總分比原牆差 0.63"
+    assert _headline(reevaluated(result), mixed, total) == "總分比原牆差 0.63，低頻改善，殘響變差。"
+    assert _headline(reevaluated(result, mismatch_db=8.0), mixed, total) == (
+        "被淘汰（聲道音量差超線），總分比原牆差 0.63，低頻改善，殘響變差。")
 
 
 @pytest.mark.parametrize(("missing_flutter", "mismatch_db", "missing", "room_t20_s", "sentence"), [

@@ -220,7 +220,8 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(
     offsets = {"left": 1.0, "right": 6.0}
     roles = {channel.speaker_id: channel.role for channel in changed.scheme.channel_group.channels}
     view = build_result_view(changed, quality_targets_path=TARGETS)
-    _, low, seats, _, _ = build_summary(changed, view, load_quality_targets(TARGETS)).figures
+    summary = build_summary(changed, view, load_quality_targets(TARGETS))
+    seats, (_, low) = summary.figures[2], summary.low_frequency.figures
     assert low.channels == {roles[key]: f"{value:.1f} dB" for key, value in ripples.items()}
     assert seats.channels == {roles[key]: f"{value:.1f} dB" for key, value in offsets.items()}
     assert len(set(low.channels.values())) == len(set(seats.channels.values())) == 2
@@ -232,8 +233,8 @@ def test_each_speaker_has_its_own_numbers_on_the_result_page(
 
     def remove_channel_figures(route: Route) -> None:
         data = route.fetch().json()
-        for figure in data["summary"]["figures"]:
-            if figure["key"] in {"low_frequency", "seats"}:
+        for figure in (*data["summary"]["figures"], *data["summary"]["low_frequency"]["figures"]):
+            if figure["key"] in {"low_ripple", "seats"}:
                 figure.pop("channels", None)
         route.fulfill(json=data)
 
