@@ -289,6 +289,26 @@ def test_improvement_numbers_equal_each_result_page_and_the_sign_flips_with_the_
     assert {row.verdict for row in view.rows} >= {"better"} or {row.verdict for row in view.rows} >= {"worse"}
 
 
+def test_total_sentence_says_who_wins_and_by_how_much(control_pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """#2163：04 第一句用的總分輸贏＝兩份總分相減（越低越好）；對調兩邊就換字。"""
+    first, second = control_pair
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    gap = _costs(first)[1] - _costs(second)[1]
+    assert abs(gap) >= 0.01
+    word, other = ("好", "差") if gap < 0 else ("差", "好")
+    assert improvement(first, second, registry).total_text == f"總分比原牆{word} {abs(gap):.2f}"
+    assert improvement(second, first, registry).total_text == f"總分比原牆{other} {abs(gap):.2f}"
+
+
+@pytest.mark.parametrize(("baseline", "design", "text"), [
+    (6.342, 6.969, "總分比原牆差 0.63"), (6.314, 6.091, "總分比原牆好 0.22"), (6.0, 6.0, "總分跟原牆一樣"),
+    (6.0, 6.001, "總分比原牆差（不到 0.01）"), (6.0, 5.999, "總分比原牆好（不到 0.01）")])
+def test_total_sentence_never_prints_a_zero_gap(baseline: float, design: float, text: str) -> None:
+    from aosr.gui.zone_result import total_words
+
+    assert total_words(baseline, design) == text
+
+
 def test_improvement_without_a_category_cost_shows_no_total_and_no_percent(
         control_pair: tuple[SchemeResult, SchemeResult]) -> None:
     first, second = control_pair
@@ -298,6 +318,7 @@ def test_improvement_without_a_category_cost_shows_no_total_and_no_percent(
     reverberation = next(row for row in view.rows if row.category == "殘響")
     assert (reverberation.baseline, reverberation.change, reverberation.verdict) == ("—", "缺分數，不比", "missing")
     assert view.total is None and view.total_note.startswith("總分不比：原牆基準")
+    assert view.total_text == ""  # 沒有總分可比就不講輸贏
 
 
 def test_improvement_refuses_results_from_different_physics(control_pair: tuple[SchemeResult, SchemeResult]) -> None:

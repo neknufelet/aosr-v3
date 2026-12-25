@@ -491,19 +491,37 @@ def _unscored_lines(record: EndpointRecord) -> list[str]:
 
 
 def _endpoint_section(record: EndpointRecord) -> list[str]:
+    """有六類結果就不印舊低頻那一組分數（舊合分、新合分、代理、大峰）：總分變差時「新合分 +」會讓人以為變好（#2164）。
+
+    那幾個數照存在 endpoint.json；沒有六類結果的歷史檔照舊印。"""
     if record.six_category is not None:
         return [f"{ENDPOINT_HEADING}{record.finished_at}，引擎 {record.engine_commit or '沒記'}）：",
                 *six_endpoint_lines(record.six_category),
                 f"  完整解次數：終點 {record.report.full_solves}、原牆 {record.baseline.full_solves}",
-                ("  低頻歷史對照（舊的低頻分數與大峰，只當診斷，不進上面的總分）：" if record.six_category.same_ruler()
-                 else "  低頻歷史對照（以下舊合分／新合分只含低頻，不是上列六類 J）："),
-                *_legacy_endpoint_section(record)[1:]]
+                _frequency_gap_line(record.report), *_closing_lines(record)]
     return _legacy_endpoint_section(record)
 
 
-def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
-    report, baseline, gain, seconds = record.report, record.baseline, record.improvement, record.seconds
+def _frequency_gap_line(report: EndpointReport) -> str:
+    return (f"  每座位最大逐頻差（替身對完整模型）：{_dbs(report.frequency_db_by_seat)}；"
+            f"全部最大 {report.max_frequency_db:.6f} dB")
+
+
+def _closing_lines(record: EndpointRecord) -> list[str]:
+    """不是分數的那幾行：不計分頻段、空腔、匯出方案、秒數。"""
+    report, seconds = record.report, record.seconds
     dropped = "、".join(report.dropped_cavities) if report.dropped_cavities else "沒有"
+    return [
+        *_unscored_lines(record),
+        f"  拿掉的空腔（小於最小空腔不放空氣層）：{dropped}",
+        f"  匯出方案：{record.exported_scheme}（SHA-256 {record.exported_scheme_sha256}）",
+        f"  秒數：匯出算子 {seconds.export_operators:.1f}、終點重算 {seconds.endpoint:.1f}、基準 {seconds.baseline:.1f}"
+        + ("" if seconds.six_category is None else f"、六類評分對照 {seconds.six_category:.1f}"),
+    ]
+
+
+def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
+    report, baseline, gain = record.report, record.baseline, record.improvement
     bound = report.proxy_gap_bound_db
     new_gain = ("" if gain.objective_total is None or gain.proxy_db is None
                 else f"；新合分 {gain.objective_total:+.6f}、代理 {gain.proxy_db:+.3f} dB")
@@ -516,8 +534,7 @@ def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
         *proxy_lines("終點", report.full_proxy_db, report.full_interior_max_db, report.big_peak_db, bound,
                      report.rms_floor_db),
         f"  舊合分的差（完整減替身）{report.total_difference:+.6f}；上界 {report.total_difference_bound:.6f}",
-        f"  每座位最大逐頻差（替身對完整模型）：{_dbs(report.frequency_db_by_seat)}；"
-        f"全部最大 {report.max_frequency_db:.6f} dB",
+        _frequency_gap_line(report),
         f"  真大峰（完整模型）：{_dbs(report.big_peak_db_by_speaker)}；較差 {_peak(report.big_peak_db)}",
         f"  基準（方案原本六面，完整模型）：{_baseline_scores(baseline, bound)}（主位起伏 {baseline.full_components[0]:.6f} dB、"
         f"座位穩健性 {baseline.full_components[1]:.6f} dB）；真大峰 {_dbs(baseline.big_peak_db_by_speaker)}",
@@ -525,11 +542,7 @@ def _legacy_endpoint_section(record: EndpointRecord) -> list[str]:
                      report.rms_floor_db),
         f"  改善（基準減終點，完整模型）：舊合分 {gain.total:+.6f}（主位起伏 {gain.components[0]:+.6f} dB、"
         f"座位穩健性 {gain.components[1]:+.6f} dB）{new_gain}",
-        *_unscored_lines(record),
-        f"  拿掉的空腔（小於最小空腔不放空氣層）：{dropped}",
-        f"  匯出方案：{record.exported_scheme}（SHA-256 {record.exported_scheme_sha256}）",
-        f"  秒數：匯出算子 {seconds.export_operators:.1f}、終點重算 {seconds.endpoint:.1f}、基準 {seconds.baseline:.1f}"
-        + ("" if seconds.six_category is None else f"、六類評分對照 {seconds.six_category:.1f}"),
+        *_closing_lines(record),
     ]
 
 
