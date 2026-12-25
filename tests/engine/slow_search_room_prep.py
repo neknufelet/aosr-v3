@@ -15,9 +15,11 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.reporting.physics_identity import physics_identity
+from aosr.runtime import COMPILATION_CACHE_DIR_VAR
 from aosr.search.run import CandidateJob
 from aosr.search.worker import SubprocessCompute
 from tests.engine import _room_prep_cases as cases
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 
 
 class _Recording(SubprocessCompute):
@@ -53,7 +55,10 @@ def _results(folder: Path, kind: str, identity: str, *, shared: bool) -> tuple[l
 
 
 @pytest.mark.parametrize("kind", ["box-zoned", "plan-zoned"])
-def test_two_batches_share_one_preparation_and_keep_every_bit(kind: str, tmp_path: Path) -> None:
+def test_two_batches_share_one_preparation_and_keep_every_bit(
+        kind: str, tmp_path: Path, slow_jax_cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 產品的搜尋子行程只轉交上游開的編譯快取（inherited_jax_cache_dir）；網頁平常就開著，這裡指到本輪暫存。
+    monkeypatch.setenv(COMPILATION_CACHE_DIR_VAR, str(slow_jax_cache))
     identity = physics_identity(capabilities=load_capabilities(config_path("capabilities.toml")),
                                 directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     alone, plain_commands = _results(tmp_path / "alone", kind, identity, shared=False)

@@ -14,6 +14,7 @@ from aosr.gradient.report import render_report
 from aosr.reporting.scheme import load_scheme
 from aosr.physics.report_surfaces import WholeWallZone
 from tests.engine.test_material_gradient import _presets
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._six_search_cli_case import model as model, operators as operators

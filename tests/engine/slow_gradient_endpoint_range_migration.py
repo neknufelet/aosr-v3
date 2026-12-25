@@ -11,6 +11,7 @@ import pytest
 from aosr.gradient import endpoint_run
 from aosr.gradient.endpoint_run import EndpointRecord
 from aosr.gradient.report import ENDPOINT_HEADING
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine.test_material_gradient_cli import Record, _command, _json, _run
 from tests.engine.test_material_gradient_endpoint_cli import (
     _PROXY_FIELDS, _folder, _record, model as model, operators as operators, minimal_runs as runs,

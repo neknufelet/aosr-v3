@@ -63,6 +63,7 @@ from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _fem_shared_cases as shared_cases
 from tests.engine._fem_reduced_cache import shared_holdout_report
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import opened_jax_cache_dir
 from tests.engine.test_fem_reduced import DENSITY, SOUND_SPEED
 from tests.engine._six_search_cli_case import ROOM as CLI_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient import (
@@ -214,7 +215,7 @@ def _inputs(directory: Path) -> None:
 
 
 def _env(directory: Path) -> dict[str, str]:
-    env = child_process_env(threads=1).copy()
+    env = child_process_env(threads=1, jax_cache_dir=opened_jax_cache_dir()).copy()
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(directory), "1"

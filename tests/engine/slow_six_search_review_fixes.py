@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import cast
 import pytest
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._scheme_cache import shared_json
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import _env

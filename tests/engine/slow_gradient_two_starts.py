@@ -32,6 +32,7 @@ from aosr.reporting.scheme import Scheme
 from governance.exit_codes import note
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_outcomes import digest, only_folder
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._six_search_cli_case import model as model, operators as operators
 from tests.engine.test_material_gradient_cli import WAIT_S, _env, _inputs, _surrogates
 

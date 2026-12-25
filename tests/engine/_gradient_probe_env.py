@@ -9,11 +9,12 @@ import os
 from pathlib import Path
 
 from aosr.runtime import child_process_env, configure_jax
+from tests.engine._probe_jax_cache import opened_jax_cache_dir
 
 
 def endpoint_probe_env(directory: Path) -> dict[str, str]:
-    """雙精度 CPU 探針：執行緒與正式工作行程一致，另加入考卷模組與暫存路徑。"""
-    env = child_process_env(threads=1)
+    """雙精度 CPU 探針：執行緒與正式工作行程一致，另加入考卷模組與暫存路徑；慢考卷開了同輪共用編譯快取就帶上。"""
+    env = child_process_env(threads=1, jax_cache_dir=opened_jax_cache_dir())
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
     env["TMPDIR"], env["PYTHONDONTWRITEBYTECODE"] = str(directory), "1"

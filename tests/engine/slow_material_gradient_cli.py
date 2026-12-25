@@ -45,6 +45,7 @@ from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _fem_shared_cases as shared_cases
 from tests.engine._fem_reduced_cache import shared_holdout_report
 from tests.engine._precision_contracts import contract_value
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine.test_fem_reduced import DENSITY, SOUND_SPEED
 from tests.engine._six_search_cli_case import ROOM as CLI_ROOM, model as model, operators as operators
 from tests.engine.test_material_gradient import (

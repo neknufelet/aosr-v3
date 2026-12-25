@@ -41,6 +41,7 @@ from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from tests.engine._material_gradient_templates_probe import kept_walls
 from tests.engine import _zone_rom_case as zone_rom_case
+from tests.engine._probe_jax_cache import slow_jax_cache as slow_jax_cache
 from tests.engine._scheme_cache import shared_json
 from tests.engine._legacy_gradient_search_probe import legacy_endpoint_copy
 from tests.engine._material_gradient_legacy import legacy_stopping_settings

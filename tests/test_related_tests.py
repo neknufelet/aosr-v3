@@ -22,6 +22,7 @@ from governance.test_picker import tiers
 from governance.test_picker.git_tree import GitTree
 from governance.test_picker.manual import MAPPING, ManualMap
 from governance.verify_shards import Registry, Tiers, load_registry
+from tests._write_flow import word_of, writes_in
 from tests.conftest import GitSandbox
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -731,6 +732,11 @@ window.shown = hidden;
     assert plan["tests"] == sorted([*GOVERNANCE, named, *map(engine_test, calls)]), plan
 
 
+def _joined(script: str) -> str:
+    """樣本裡正規式後面的 ``.test`` 隔一格寫，用的時候接回去：連著寫會被 refs-and-links-resolve 當成 repo 外的絕對路徑。"""
+    return script.replace(" .test(", ".test(")
+
+
 def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) -> None:
     """同一段裡，回呼參數或內層宣告只蓋住自己那一塊；外面直接叫全域的那一支照樣要挑到，只在裡面用的不算。"""
     calls = {"arrow": "() => { ['x'].map(sendNow => sendNow); return sendNow('floor'); }",
@@ -740,15 +746,54 @@ def test_name_shadowed_in_one_scope_still_counts_outside_it(repo: GitSandbox) ->
              "block": "() => { if (1) { const sendNow = 1; } return sendNow('floor'); }",
              "loop": "() => { for (const sendNow of [1]) { sendNow; } return sendNow('floor'); }",
              "pattern": "() => { ['x'].map(sendNow => { sendNow.split(/[{]/); }); return sendNow('floor'); }",
-             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')"}
+             "broken": "() => { ['x'].map(sendNow => { sendNow; ); sendNow('floor')",
+             "other_branch": "() => (false ? sendNow => sendNow : sendNow('floor'))",
+             "other_branch_wrapped": "() => (false ? (sendNow) => sendNow : sendNow('floor'))",
+             "brace_in_regex": '() => (false ? sendNow => /{/ .test(sendNow) : sendNow("floor") + /}/ .test("}"))',
+             "quote_in_regex": """() => (false ? sendNow => /'/ .test(sendNow) : sendNow("floor"))""",
+             "slash_in_regex_set": """() => { ['x'].map(sendNow => /[/'"]/g .test(sendNow)); return sendNow('floor'); }""",
+             "regex_after_condition": """x => { if (x) /'/ .test(x); return sendNow('floor'); }""",
+             "regex_after_block": """x => { if (x) { x(); } /'/ .test(x); return sendNow('floor'); }""",
+             "division": """x => { const half = (x + 1) / 2, quote = "'"; return half / sendNow('floor') / x[0] / 2; }""",
+             "division_after_template": "x => `${x}` / sendNow('floor') / 2"}
     noise = {"parameter": "sendNow => { sendNow(); return () => sendNow; }", "pair": "([sendNow, b]) => sendNow + b",
              "top": "() => { const sendNow = () => 1; ['x'].map(() => sendNow()); return sendNow(); }",
              "declared": "() => { sendNow(); function sendNow() {} }", "each": "() => { for (const sendNow of [1]) { sendNow(); } }",
-             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }"}
+             "escaped": r"() => { ['x'].map(sendNow => { sendNow.split(/\{/); }); }",
+             "own_branch": "() => (false ? sendNow => sendNow + 1 : null)", "last_branch": "() => (true ? null : sendNow => sendNow + 1)",
+             "own_regex": """() => ['x'].map(sendNow => /[/'{]/ .test(sendNow))""", "word_in_regex": "x => /sendNow()/ .test(x)",
+             "own_division": "sendNow => sendNow / 2 + sendNow / 3"}
     base_tree(repo, {SCRIPT: "function sendNow() {}\n", engine_test("named_file"): f"FILE = {Path(SCRIPT).name!r}",
-                     **{engine_test(name): f"def test_it(page): page.evaluate({text!r})" for name, text in {**calls, **noise}.items()}})
+                     **{engine_test(name): f"def test_it(page): page.evaluate({_joined(text)!r})" for name, text in {**calls, **noise}.items()}})
     plan = decided(repo, merged(repo, {SCRIPT: "function sendNow() { return 1; }\n"}))
     assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named_file"), *map(engine_test, calls)]), plan
+
+
+@pytest.mark.parametrize("line", ["const clean = text => text.replace(/`/g, '');", "if (window.old) { tidy(); } /`/ .test(location.hash);"])
+def test_regex_in_the_script_does_not_hide_names_after_it(repo: GitSandbox, line: str) -> None:
+    """腳本自己的正規式裡有反引號，後面宣告的名字照樣算這支腳本的；大括號後面分不清是不是正規式的也一樣。"""
+    line = _joined(line)
+    base_tree(repo, {SCRIPT: f"{line}\nfunction sendNow() {{}}\n", engine_test("named"): f"FILE = {Path(SCRIPT).name!r}",
+                     engine_test("called"): "page.evaluate('sendNow()')"})
+    plan = decided(repo, merged(repo, {SCRIPT: f"{line}\nfunction sendNow() {{ return 1; }}\n"}))
+    assert plan["tests"] == sorted([*GOVERNANCE, engine_test("named"), engine_test("called")]), plan
+
+
+@pytest.mark.parametrize(("script", "snippet"), [
+    ("if (true) {} /`/ .test('x');\nconst n = {valueOf:()=>8} / 2; window.sendNow = x => x / 2;\n", "sendNow(8)"),
+    ("function sendNow(){return 2}\n", "() => { const e\u0301 = 8; return e\u0301 / sendNow() / 2 }"),
+    ("function sendNow(){return 2}\n", "() => { const \u2118 = 8; return \u2118 / sendNow() / 2 }"),
+    ("function sendNow(){return 2}\n", "() => new (class { #return = 8; go() { return this.#return / sendNow() / 2 } })().go()"),
+    ("function sendNow(){return 2}\n", "async xs => { for await (const x of xs) /'/ .test(x); return sendNow(); }"),
+    ("if (true) {} /`/ .test('x');\nconst home = 'http://a/b';\nfunction sendNow(){return 2}\n", "sendNow()"),
+], ids=["regex_then_division", "combining_accent", "letter_outside_word_class", "private_name", "for_await", "url_before_declaration"])
+def test_slash_the_scanner_cannot_place_still_picks_the_caller(repo: GitSandbox, script: str, snippet: str) -> None:
+    """同一支腳本兩種斜線都有、斜線前面是 Python 不當成字的識別字：窄檔位照樣要挑到真的呼叫它的考卷，只當參數名的不拉。"""
+    script, called = _joined(script), f"def test_it(page): page.evaluate({_joined(snippet)!r})"
+    base_tree(repo, {SCRIPT: script, engine_test("named"): f"FILE = {Path(SCRIPT).name!r}", engine_test("called"): called,
+                     engine_test("own"): "def test_it(page): page.evaluate('sendNow => { const e\u0301 = 8; return e\u0301 / sendNow / 2 }')"})
+    plan = decided(repo, merged(repo, {SCRIPT: script.replace("2", "3")}))
+    assert plan["tier"] == "gui" and plan["tests"] == sorted([*GOVERNANCE, engine_test("named"), engine_test("called")]), plan
 
 
 # 只讀檔、不定存檔格式的畫面檔，各一句為什麼。新的一支不在這裡也不在登記簿就紅；會寫檔的只能進登記簿，寫在這裡也紅。
@@ -761,45 +806,12 @@ SHOWS_ONLY = {
     "search_job_routes": "網址分派；存交給 search_openings", "systemd_launcher": "只開鎖檔",
 }
 READS = {"read_text", "read_bytes", "open", "fdopen", "save_choices"}
-WRITES = {"write", "writelines", "dump", "mkstemp", "mkdtemp", "NamedTemporaryFile", "unlink", "rename", "renames", "rmtree", "touch",
-          "truncate", "copyfile", "copy2", "symlink_to", "hardlink_to", "save_diagnosis"}
 # 免登記的檔裡唯一准開寫入模式的一行：整台同一個使用者搶的開跑鎖，裡面不寫東西。
 LOCKS = {"systemd_launcher": {"(self.lock_dir / START_LOCK).open('a')"}}
 
 
-def _opens_to_write(call: ast.Call) -> bool:
-    """開檔是不是寫入模式；模式不是寫死的就當會寫。"""
-    owner = ast.unparse(call.func.value) if isinstance(call.func, ast.Attribute) else ""
-    if owner == "SearchStore":
-        return False
-    given = call.args[1 if owner in {"", "os", "io"} else 0:]
-    if owner == "os" and isinstance(call.func, ast.Attribute) and call.func.attr == "open":
-        flags = set(re.findall(r"O_\w+", ast.unparse(given[0]))) if given else set()
-        return not flags or not flags <= {"O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"}
-    modes = [*given[:1], *(item.value for item in call.keywords if item.arg in {"mode", None})]
-    return any(not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or set(mode.value) & set("wax+") for mode in modes)
-
-
-def _word(node: ast.AST) -> str:
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else ""
-
-
-def _writes(tree: ast.Module) -> set[str]:
-    """會寫、換、刪檔的地方，各印出那一段程式；沒有直接呼叫、只把寫檔函式拿來用也算。"""
-    found = {ast.unparse(node) for node in ast.walk(tree) if (_word(node) in WRITES or _word(node).startswith("write_"))
-             and not ast.unparse(node).startswith("sys.std")}
-    for call in ast.walk(tree):
-        if isinstance(call, ast.Call) and (_word(call.func) in {"open", "fdopen"} and _opens_to_write(call)
-                or isinstance(call.func, ast.Attribute) and call.func.attr == "replace"
-                and (len(call.args) == 1 and not call.keywords or ast.unparse(call.func.value) == "os")):
-            found.add(ast.unparse(call))
-    return found
-
-
 def _reads(tree: ast.Module) -> bool:
-    return any(isinstance(node, ast.Call) and _word(node.func) in READS
+    return any(isinstance(node, ast.Call) and word_of(node.func) in READS
                and not ast.unparse(node.func).startswith("SearchStore.") for node in ast.walk(tree))
 
 
@@ -819,11 +831,12 @@ def _stored_models(trees: dict[str, ast.Module]) -> set[str]:
 def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     """畫面資料夾裡寫檔、定義存檔欄位的每一支都要登記成存讀格式；只讀檔的可以改寫明它只排畫面。"""
     folder = ROOT / "src" / "aosr" / "gui"
-    trees = {path.stem: ast.parse(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.py"))}
+    texts = {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.py"))}
+    trees = {name: ast.parse(text) for name, text in texts.items()}
     found = {pattern: list(ROOT.glob(pattern)) for pattern in rules().formats}
     assert all(found.values()), "登記簿寫了不在的檔"
     listed = {path.stem for paths in found.values() for path in paths if path.suffix == ".py"}
-    writes = {name: _writes(tree) - LOCKS.get(name, set()) for name, tree in trees.items()}
+    writes = {name: writes_in(text) - LOCKS.get(name, set()) for name, text in texts.items()}
     touching = {name for name, tree in trees.items() if writes[name] or _reads(tree)}
     assert not listed & SHOWS_ONLY.keys()
     writers = {name: sorted(found) for name, found in writes.items() if found and name not in listed}
@@ -833,20 +846,61 @@ def test_every_gui_file_that_owns_a_saved_format_runs_everything() -> None:
     assert _stored_models(trees) <= listed, sorted(_stored_models(trees) - listed)
 
 
+def _plant(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
+    """讀到 ``name`` 那支畫面檔時，尾巴多一個帶著 ``line`` 的函式；真檔不動。"""
+    read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
+        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+
+
 @pytest.mark.parametrize(("name", "line"), [
     ("home_view", 'path.write_text("{}", encoding="utf-8")'), ("home_view", "json.dump({}, handle)"),
     ("home_view", "save = path.write_bytes"), ("result_choices", 'open(path, "w")'), ("result_choices", "path.open(mode=mode)"),
     ("result_choices", "temporary.replace(path)"), ("placement_history", "os.open(path, os.O_CREAT)"),
     ("room_model_high", "path.unlink()"), ("result_views", "write_text_atomic(path, text)"),
     ("systemd_launcher", 'path.write_text("{}")'), ("systemd_launcher", 'path.open("a")'), ("__main__", "path.unlink()"),
+    ("result_choices", "temporary.replace(target=path)"), ("home_view", "shutil.copy(temporary, path)"),
+    ("home_view", "shutil.copy2(temporary, path)"), ("home_view", "shutil.copyfile(temporary, path)"),
+    ("home_view", "from shutil import copy as keep; keep(temporary, path)"), ("home_view", "import shutil as tools; tools.copy(temporary, path)"),
+    ("home_view", "save = shutil.copy"), ("home_view", "shutil.move(temporary, path)"), ("home_view", "shutil.copytree(temporary, path)"),
+    ("home_view", "import shutil; tools = shutil; tools.copy(temporary, path)"), ("home_view", "save = temporary.replace; save(target=path)"),
+    ("home_view", "save = temporary.replace; save(path)"), ("home_view", "tools = shutil; again = tools; again.move(temporary, path)"),
+    ("home_view", "save: object = temporary.replace; again = save; again(path)"), ("home_view", "import os as system; system.replace(temporary, path)"),
+    ("home_view", "swap = os.replace; swap(temporary, path)"), ("home_view", "from os import replace as swap; swap(temporary, path)"),
+    ("home_view", "opener = path.open; opener('w')"),
+    ("home_view", "import shutil; (tools := shutil).copy(temporary, path)"), ("home_view", "(save := temporary.replace)(target=path)"),
+    ("home_view", "tools = shutil\n    if mode: tools = {}\n    tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    for _ in text:\n        if mode:\n            tools = shutil\n            break\n        tools = {}\n"
+                  "    tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    while mode:\n        tools.copy(temporary, path)\n        tools = shutil"),
+    ("home_view", "tools = shutil\n    try:\n        handle()\n        tools = {}\n    except OSError:\n        tools.copy(temporary, path)"),
+    ("home_view", "tools = {}\n    match mode:\n        case 1: tools = shutil\n    tools.copy(temporary, path)"),
+    ("home_view", "tools = shutil\n    def inner(): tools.copy(temporary, path)\n    inner()\n    tools = {}"),
+    ("home_view", "def pick():\n        global tools\n        tools = shutil\n    pick(); tools.copy(temporary, path)"),
+    ("home_view", "def pick(self): self.tools = shutil\n    def use(self): self.tools.copy(temporary, path)"),
 ])
 def test_display_file_that_starts_writing_fails_the_guard(monkeypatch: pytest.MonkeyPatch, name: str, line: str) -> None:
     """已經寫了免登記理由的檔，後來多了寫檔也要紅；開跑鎖的例外只到那一行。"""
-    read = Path.read_text
-    monkeypatch.setattr(Path, "read_text", lambda self, encoding: read(self, encoding=encoding) + (
-        f"\ndef added(path, text, mode, handle, temporary):\n    {line}\n" if self.stem == name else ""))
+    _plant(monkeypatch, name, line)
     with pytest.raises(AssertionError, match=name):
         test_every_gui_file_that_owns_a_saved_format_runs_everything()
+
+
+@pytest.mark.parametrize("line", [
+    "handle = {}; handle.copy()", "tools = handle; tools.copy()", "text.replace('a', 'b')", "swap = text.replace; swap('a', 'b')",
+    "opener = path.open; opener('r')",
+    "import shutil; tools = shutil; size = tools.disk_usage('.'); tools = {}; tools.copy()",
+    "tools = shutil; del tools; tools = {}; tools.copy()", "tools = shutil; (tools := {}).copy()",
+    "tools = shutil\n    def inner(tools): tools.copy()\n    inner({})", "tools = shutil\n    def inner():\n        tools = {}\n        tools.copy()",
+    "tools = {}\n    if mode:\n        tools = shutil\n        return tools.disk_usage('.')\n    tools.copy()",
+    "tools = shutil\n    if mode: tools = {}\n    else: tools = {1: 2}\n    tools.copy()",
+    "def pick():\n        global tools\n        tools = shutil\n    def use():\n        tools = {}\n        tools.copy()",
+    "tools = shutil; [tools.copy() for tools in ({}, {})]", "save = temporary.replace; save = text.replace; save('a', 'b')",
+])
+def test_lookalike_calls_that_write_nothing_pass_the_guard(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    """字典的 copy、換字的 replace 跟讀檔，換了名字再叫也不算寫檔。"""
+    _plant(monkeypatch, "home_view", line)
+    test_every_gui_file_that_owns_a_saved_format_runs_everything()
 
 
 @pytest.mark.parametrize("name", [
