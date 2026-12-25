@@ -258,13 +258,14 @@ def _peaks(frequencies_hz: Sequence[float], values: Pressures) -> list[float]:
     return found
 
 
-def _analytic_pair(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None) -> tuple[Pressures, Pressures]:
-    """x0 整面貼 ``layers`` 的盒子：（產品, 解析）。``split_m`` 給了就把 x0 切成左右兩區、兩區貼同一種，答案不該變。"""
-    lined, room = MountedOnWall(layers=layers, wall=HARD), _box(*ANALYTIC_BOX)
+def _analytic_pair(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None,
+                   wall: ConstantImpedance = HARD) -> tuple[Pressures, Pressures]:
+    """x0（原牆是 ``wall``）整面貼 ``layers`` 的盒子：（產品, 解析）。``split_m`` 給了就把 x0 切成左右兩區、兩區貼同一種，答案不該變。"""
+    lined, room = MountedOnWall(layers=layers, wall=wall), _box(*ANALYTIC_BOX)
     if split_m is not None:
         room = dataclasses.replace(room, zones=(("x0", _strips(split_m, ANALYTIC_BOX[1], ANALYTIC_BOX[2], lined, lined)),))
     actual = solve(room, _materials(RIGID, x0=lined), axis, {"s": ANALYTIC_SOURCE}, {"r": ANALYTIC_RECEIVER})[0]
-    return actual, layered_box(ANALYTIC_BOX, _stack(layers), HARD.impedance_pa_s_m, axis, ANALYTIC_SOURCE, ANALYTIC_RECEIVER)
+    return actual, layered_box(ANALYTIC_BOX, _stack(layers), wall.impedance_pa_s_m, axis, ANALYTIC_SOURCE, ANALYTIC_RECEIVER)
 
 
 def _strips(split_m: float, end_m: float, height_m: float, first: SurfaceMaterial,
@@ -274,8 +275,9 @@ def _strips(split_m: float, end_m: float, height_m: float, first: SurfaceMateria
             RectangleZone(area="rectangle", id="b", u_m=(split_m, end_m), v_m=(0.0, height_m), material=second))
 
 
-def _against_exact(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None) -> dict[str, object]:
-    actual, exact = _analytic_pair(layers, axis, split_m)
+def _against_exact(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None,
+                   wall: ConstantImpedance = HARD) -> dict[str, object]:
+    actual, exact = _analytic_pair(layers, axis, split_m, wall)
     return {**_compared(actual, exact), "peaks": _peaks(axis, actual), "exact_peaks": _peaks(axis, exact)}
 
 
@@ -321,8 +323,9 @@ def fabric_over_cavity_matches_exact() -> dict[str, object]:
 
 
 def fabric_inside_and_behind_matches_exact() -> dict[str, object]:
-    """布夾在棉與空腔中間，另一片直接貼著原牆。"""
-    return _against_exact((_porous(0.05), PET_B, AirLayer(thickness_m=0.10), PET_A), FABRIC_AXIS)
+    """布夾在棉與空腔中間，另一片直接貼著原牆。原牆取軟的：牆很硬時漏掉貼牆那片只差 0.3%，看不出來；這裡差 4.6%。"""
+    return _against_exact((_porous(0.05), PET_B, AirLayer(thickness_m=0.10), PET_B), FABRIC_AXIS,
+                          wall=ConstantImpedance(impedance_pa_s_m=1000.0))
 
 
 SLANTED = (1.65, 1.39, 1.12)
