@@ -25,6 +25,8 @@ v4（#2142）：低頻那一類換成跟正式評分同一把的三項低頻尺�
 換樣板沿用這一次搜尋的安裝方式（不列舉安裝方式）。
 
 #1795（版本不升）：每一列、每個進重調的候選與重調後的基準多一格左右聲道差的超線旗標，同庚二帳本；沒有不寫、缺了讀成沒記。
+
+#2146（版本不升）：候選的快速評分列與它的重調首列是同一點，讀回時分數與旗標要一樣，同庚二帳本共用一支核對。
 """
 from __future__ import annotations
 
@@ -41,7 +43,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
-    CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_scores,
+    CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
+    neighbours_at_one_point,
 )
 from aosr.gradient.folder_files import TEMPLATES_FILE
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
@@ -735,10 +738,13 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
     _check_segments(rows)
     previous: TemplateRow | TemplateStart | None = start
     surfaces, total, seconds = header.initial_surfaces, 0, 0.0
+    twice = neighbours_at_one_point(rows, lambda row: (row.surfaces, row.variable_names, row.theta_hex))
     for block in _round_blocks(rows):
         label = f"第 {block[0].round} 輪"
         parts = _check_round(block, previous, surfaces, settings, header.fixed_surfaces, header.allowed_targets,
                              header.max_depths, header.ties)
+        # 換樣板沒有取規格列：候選的快速評分列就是它重調首列那一點（_check_round 核過），中間只隔著同一輪別的列。
+        twice.extend((row, segment[0]) for row in parts.quick for name, segment in parts.candidates if name == row.candidate)
         if parts.decision is None:
             continue
         decision = _check_decision(label, parts, previous, total, parts.decision is rows[-1], header.ties)
@@ -752,6 +758,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
             check_row_ties(header.ties, row.variable_names, row.theta_hex, f"換樣板帳本第 {row.step} 列")
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
+    check_same_point(twice, "換樣板帳本")
 
 
 def decisions_seconds(rows: Sequence[TemplateRow]) -> float:

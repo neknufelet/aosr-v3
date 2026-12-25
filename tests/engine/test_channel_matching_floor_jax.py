@@ -281,16 +281,21 @@ def _dump(path: Path, documents: Sequence[object]) -> None:
     path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in documents), encoding="utf-8")
 
 
-def test_1795_snapping_into_a_breach_is_recorded_and_said(tmp_path: Path) -> None:
-    # 連續下降停在線內（厚度不到 9.95 公分），取到合法厚度 10 公分就超線：帳本與報告都要看得出來。
+def _snapping_problem() -> run.GradientProblem:
+    """連續下降停在線內、取到合法厚度 10 公分就超線的四面合成房。"""
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     designs = search.designs_from_presets(_FACES, settings, load_construction_presets(config_path("construction_presets.toml")))
-    header = loop_probe.synthetic_header(designs, settings)
+    objective = _flagged(loop_probe.synthetic_objective(designs, [0]), lambda theta: theta[6] > 0.0995)
+    return cast(run.GradientProblem, SimpleNamespace(designs=designs, settings=settings, objective=objective,
+                                                     header=loop_probe.synthetic_header(designs, settings)))
+
+
+def test_1795_snapping_into_a_breach_is_recorded_and_said(tmp_path: Path) -> None:
+    # 連續下降停在線內（厚度不到 9.95 公分），取到合法厚度 10 公分就超線：帳本與報告都要看得出來。
     path = tmp_path / "ledger.jsonl"
-    ledger.write_ledger(path, header, ())
     with jax.enable_x64():
-        objective = _flagged(loop_probe.synthetic_objective(designs, [0]), lambda theta: theta[6] > 0.0995)
-        problem = cast(run.GradientProblem, SimpleNamespace(designs=designs, settings=settings, objective=objective, header=header))
+        problem = _snapping_problem()
+        ledger.write_ledger(path, problem.header, ())
         run._pre_loop(problem, path, None)
     rows = ledger.read_ledger(path)[1]
     descent = [row for row in rows if row.phase == "descent"]
@@ -305,8 +310,9 @@ _SWAPS = {"floor": ("none",), "ceiling": ("glass_wool_48k", "none"), "x0": ("gla
           **{face: ("glass_wool_48k",) for face in ("xL", "y0", "yL")}}
 
 
-def _template_case(breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], threshold: float) -> templates_probe._Case:
-    """六面合成房只准 x0 換 24K（改善 1.0）與天花板不貼（改善 0.6）；旗標照配置與 θ 給。"""
+def _template_case(breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], threshold: float,
+                   x0: tuple[str, ...] = _SWAPS["x0"]) -> templates_probe._Case:
+    """六面合成房只准 x0 換 24K（改善 1.0）與天花板不貼（改善 0.6）；旗標照配置與 θ 給。``x0`` 是那一面另外准用的家族。"""
     case = templates_probe._Case(
         load_material_gradient_settings(config_path("material_gradient.toml")),
         load_construction_presets(config_path("construction_presets.toml")),
@@ -320,7 +326,7 @@ def _template_case(breached: Callable[[rounds.Surfaces, jax.Array], jax.Array], 
             made[surfaces] = _flagged(plain(designs), lambda theta: breached(surfaces, theta))
         return made[surfaces]
 
-    case.header = templates.TemplateHeader.model_validate({**case.header.model_dump(), "allowed_targets": _SWAPS})
+    case.header = templates.TemplateHeader.model_validate({**case.header.model_dump(), "allowed_targets": {**_SWAPS, "x0": x0}})
     case.context = case.context._replace(objective_for=factory, allowed=case.header.allowed_targets)
     case.start = templates_probe.start_point(case.context, case.surfaces)
     return case
@@ -375,6 +381,130 @@ def test_1795_template_round_reads_the_retuned_position(
         result = rounds.template_round(case.context.objective_for(designs), point, case.context, budget_left=10**6)
     assert (result.accepted.quick.candidate_id if result.accepted is not None else None) == accepted
     assert [item.quick.candidate_id for item in result.retuned][:2] == ["x0->glass_wool_24k", "ceiling->none"]
+
+
+# ---- #2146：同一點記了兩列的，讀回時分數與超線旗標要一樣 ----
+
+_SCORES = ("value", "screening_total", "components")
+type _Documents = list[dict[str, object]]
+
+
+def _reads(kind: str, path: Path) -> Sequence[ledger.MaterialGradientRow | templates.TemplateRow]:
+    return ledger.read_ledger(path)[1] if kind == "thickness" else templates.read_template_ledger(path)[1]
+
+
+@pytest.fixture(scope="module")
+def written(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """程式自己寫的兩本帳：換厚度的前段（下降、取規格、重調）與換樣板整段（x0 的 24K、96K 都進快速評分，θ 一樣、配置不同）。"""
+    folder = tmp_path_factory.mktemp("same-point")
+    paths = {"thickness": folder / "ledger.jsonl", "template": folder / "templates.jsonl"}
+    with jax.enable_x64():
+        problem = _snapping_problem()
+        ledger.write_ledger(paths["thickness"], problem.header, ())
+        run._pre_loop(problem, paths["thickness"], None)
+        _template_case(_unless_x0_96k, 0.05, x0=("glass_wool_48k", "glass_wool_24k", "glass_wool_96k")).run(paths["template"])
+    return paths
+
+
+def _unless_x0_96k(surfaces: rounds.Surfaces, theta: jax.Array) -> jax.Array:
+    """只有 x0 換 96K 沒超線：起點本來就超線，只比分數，拿掉旗標之後接受的候選不變（舊帳本讀得回）。"""
+    return jnp.asarray(dict(surfaces)["x0"] != "glass_wool_96k_50mm")
+
+
+def _last_bits_off(objective: ChainObjective) -> ChainObjective:
+    """分數每一格都差最後幾位（比例 2⁻⁴⁰）：顯卡換一個行程重算同一點就是這樣，同一個行程裡才逐位相同。"""
+    def wrapped(theta: jax.Array) -> tuple[jax.Array, SixCategoryChainAux]:
+        output = cast(Callable[[jax.Array], tuple[jax.Array, SixCategoryChainAux]], objective)(theta)
+        return cast(tuple[jax.Array, SixCategoryChainAux], jax.tree.map(
+            lambda leaf: leaf * (1.0 + 2.0 ** -40) if jnp.issubdtype(leaf.dtype, jnp.floating) else leaf, output))
+    return wrapped
+
+
+def _documents(path: Path) -> _Documents:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _twice(kind: str, documents: _Documents) -> tuple[int, int]:
+    """同一點記的兩列（全帳本第幾列）：取規格列與重調首列；換樣板帳本沒有取規格，是快速評分列與那個候選的重調首列。"""
+    rows = documents[1:]
+    later = next(index for index, row in enumerate(rows) if row["phase"] == ("retune" if kind == "thickness" else "candidate_retune"))
+    first = later - 1 if kind == "thickness" else next(
+        index for index, row in enumerate(rows) if row["phase"] == "quick_score" and row["candidate"] == rows[later]["candidate"])
+    assert rows[first]["phase"] in ("snap", "quick_score")
+    assert all(rows[first].get(key) == rows[later].get(key) for key in ("theta_hex", "surfaces", "variable_names", _FLAG, *_SCORES))
+    return first, later
+
+
+@pytest.mark.parametrize("damage", ["flag", "score", "old_ledger_score"])
+@pytest.mark.parametrize("kind", ["thickness", "template"])
+def test_2146_two_rows_of_the_same_point_must_agree(kind: str, damage: str, written: dict[str, Path], tmp_path: Path) -> None:
+    """只改其中一列：旗標翻面，或三格分數換成下一步那一列的（自己算得通，單看一列看不出來）。都要拒收、講是哪兩列。
+    沒有旗標的舊帳本只核分數。"""
+    documents = _documents(written[kind])
+    first, later = _twice(kind, documents)
+    if damage == "old_ledger_score":
+        _strip_flags(documents)
+    if damage == "flag":
+        documents[first + 1][_FLAG] = not documents[first + 1][_FLAG]
+    else:
+        changed, following = documents[later + 1], documents[later + 2]
+        assert following["phase"] == changed["phase"] and following["value"] != changed["value"]
+        changed.update({key: following[key] for key in _SCORES})
+    _dump(tmp_path / "changed.jsonl", documents)
+    with pytest.raises(ValueError, match=f"第 {first} 列與第 {later} 列是同一點"):
+        _reads(kind, tmp_path / "changed.jsonl")
+
+
+@pytest.mark.parametrize("kind", ["thickness", "template"])
+def test_2146_neighbours_at_another_point_or_setup_may_differ(kind: str, written: dict[str, Path], tmp_path: Path) -> None:
+    """對照：相鄰兩列的點不同（取規格換了厚度）、或 θ 一樣但配置不同（x0 換 24K 與換 96K），分數與旗標本來就可以不同；
+    有旗標、拿掉旗標都讀得回，檔案一個位元組都不動。"""
+    path = written[kind]
+    before = path.read_bytes()
+    rows = _reads(kind, path)
+    neighbours = [(one, two) for one, two in zip(rows, rows[1:]) if one.value != two.value and getattr(one, _FLAG) != getattr(two, _FLAG)]
+    if kind == "thickness":
+        assert any((one.phase, two.phase) == ("descent", "snap") and one.theta_hex != two.theta_hex for one, two in neighbours)
+    else:
+        assert any(one.theta_hex == two.theta_hex and (one.candidate, two.candidate) == ("x0->glass_wool_24k", "x0->glass_wool_96k")
+                   for one, two in neighbours)
+    assert path.read_bytes() == before
+    documents = _documents(path)
+    _strip_flags(documents)
+    _dump(tmp_path / "old.jsonl", documents)
+    assert [row.model_copy(update={_FLAG: None, "decision": None}) for row in rows] == [
+        row.model_copy(update={"decision": None}) for row in _reads(kind, tmp_path / "old.jsonl")]
+
+
+def test_2146_a_search_resumed_with_other_last_bits_still_reads_back(tmp_path: Path) -> None:
+    """對照：停在一輪的決定之後、換一個行程接續，下一輪基準重調首列跟上一輪決定列是同一點，分數卻差最後幾位。
+    這是程式自己寫的帳本，接續要跑得完、讀得回；兩本都是。"""
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    designs = search.designs_from_presets(_FACES, settings, load_construction_presets(config_path("construction_presets.toml")))
+    header, path, second = loop_probe.synthetic_header(designs, settings), tmp_path / "ledger.jsonl", tmp_path / "templates.jsonl"
+    with jax.enable_x64():
+        objective = loop_probe.synthetic_objective(designs, [0])
+        start = loop_probe._start_ledger(path, header, designs, objective, search.baseline_theta(designs))
+        loop.run_rounds(objective, start, designs, settings, path, header)
+        cut = loop_probe._cut_copy(path, tmp_path / "cut.jsonl", _first_decided(ledger.read_ledger(path)[1]))
+        loop.resume_rounds(_last_bits_off(objective), designs, settings, cut, header)
+        case = _template_case(_x0_swapped, 0.05)
+        case.run(second)
+        other = templates_probe._cut_copy(second, tmp_path / "cut-templates.jsonl",
+                                          _first_decided(templates.read_template_ledger(second)[1]))
+        plain = case.context.objective_for
+        case.context = case.context._replace(objective_for=lambda designs: _last_bits_off(plain(designs)))
+        case.resume(other)
+    for rows in (ledger.read_ledger(cut)[1], templates.read_template_ledger(other)[1]):
+        decided = rows[_first_decided(rows) - 1]
+        again = next(row for row in rows if row.phase == "baseline_retune" and row.round == 1)
+        assert again.theta_hex == decided.theta_hex and again.value != decided.value
+        assert again.value == pytest.approx(decided.value, rel=1e-11)
+
+
+def _first_decided(rows: Sequence[ledger.MaterialGradientRow | templates.TemplateRow]) -> int:
+    """第一輪決定列（含）為止有幾列。"""
+    return next(index for index, row in enumerate(rows) if row.decision is not None) + 1
 
 
 # ---- #1795 審查：過了門檻、只因超線被擋下時，停止原因照原句，後面多接一句講有幾個 ----
