@@ -877,8 +877,8 @@ class GradientJobs:
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
             if action == "resume":
                 self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
+            refuse_unsettled(self, card)
             refuse_busy(self, card)
-            refuse_unsettled(self, (card,))
             if action == "resume":
                 job = self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card)
                 new_round(self, job, read_groups(self, self._jobs()))

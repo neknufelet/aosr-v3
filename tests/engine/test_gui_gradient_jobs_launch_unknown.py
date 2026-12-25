@@ -21,6 +21,7 @@ from aosr.gui import gradient_exec, gradient_start
 from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_records import GradientJob
+from aosr.gui.gradient_start import RepeatFound
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher
@@ -89,6 +90,7 @@ class LateLauncher(FakeLauncher):
         self.asked: Callable[[str], object] = lambda unit: None
         self.down = False
         self.stopping: Callable[[], object] = lambda: None
+        self.listed: Callable[[], object] = lambda: None  # 拿著開跑鎖查忙：服務清單列好了、還沒交回去的那一刻
         self.waiting: list[subprocess.Popen[bytes]] = []
 
     def stop(self, unit: str) -> None:
@@ -113,7 +115,10 @@ class LateLauncher(FakeLauncher):
     def active_units(self) -> set[str]:
         if self.down:
             raise LaunchFailed("服務管理沒有回應")
-        return super().active_units()
+        units = super().active_units()
+        if self.start_lock.locked():
+            self.listed()
+        return units
 
     def begin(self, unit: str) -> subprocess.Popen[bytes]:
         """那個服務這一刻才起來：照送出去的命令列跑包一層的執行入口。"""
@@ -215,7 +220,7 @@ def _cannot_revoke(error: BaseException, launcher: LateLauncher) -> Iterator[Non
     real = gradient_start.revoke
 
     def fail(path: Path) -> bool:
-        if launcher.sent and launcher.sent[launcher.late][0].split("-")[2] in str(path):
+        if len(launcher.sent) > max(launcher.late, 0) and launcher.sent[launcher.late][0].split("-")[2] in str(path):
             raise error
         return real(path)
 
@@ -224,14 +229,22 @@ def _cannot_revoke(error: BaseException, launcher: LateLauncher) -> Iterator[Non
         yield
 
 
-def _together(launcher: LateLauncher) -> list[str]:
-    """送出去的都起來、都不放行，後送的先起來；回同時進到搜尋的是哪幾份。"""
+def _enters(launcher: LateLauncher, unit: str) -> None:
+    """這個服務起來，等到它進了搜尋（不放行）或自己退出。"""
+    launcher.active.add(unit)
+    process, deadline = launcher.begin(unit), time.monotonic() + 60
+    while unit not in launcher.searched() and process.poll() is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    if process.poll() is not None:
+        launcher.active.discard(unit)
+
+
+def _together(launcher: LateLauncher, units: Sequence[str] | None = None) -> list[str]:
+    """送出去的都起來、都不放行，後送的先起來（``units``：只有這幾個還沒起來的）；回同時進到搜尋的是哪幾份。"""
     try:
-        for unit, _argv in reversed(launcher.sent):
-            process, deadline = launcher.begin(unit), time.monotonic() + 60
-            while unit not in launcher.searched() and process.poll() is None:
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
+        for unit in [unit for unit, _argv in reversed(launcher.sent)] if units is None else units:
+            _enters(launcher, unit)
         return launcher.searched()
     finally:
         (launcher.folder / "release").touch()
@@ -258,6 +271,58 @@ def test_a_page_on_another_folder_never_opens_beside_the_late_one(tmp_path: Path
     assert len(launcher.sent) == kept
     second.start(NAME, on_card)
     assert _together(launcher) == [unit for unit, _argv in reversed(launcher.sent[1:])]
+
+
+@pytest.mark.parametrize("comes", ["as-services-are-listed", "just-after-asked"])
+@pytest.mark.parametrize("entry", ["start", "resume", "auto"])
+def test_the_late_one_is_settled_before_the_services_are_listed(tmp_path: Path, entry: str, comes: str) -> None:
+    """抓先列服務、後看准跑記號：撤銷不掉的那一份在兩者之間拿走記號進了搜尋，兩邊都看不到它，另一個網頁在同一張卡又開一份。
+    開始、接續、自動分卡都一樣。``just-after-asked`` 是對照：問完「不在」它才起來，就算它的，另一個網頁不開那張卡。"""
+    launcher = LateLauncher(tmp_path, late=1 if entry == "resume" else 0)
+    first, second = (_card_jobs(_data(tmp_path / name), launcher, Cards(2)) for name in ("first", "second"))
+    on_card, stopped = GradientRequest(gpu_index=0), ""
+    if entry == "resume":
+        view = second.start(NAME, on_card)
+        _folder(tmp_path / "second" / "data", view)
+        _finish(tmp_path / "second" / "data", launcher, view, 1)
+        stopped = str(view["job_id"])
+    with _cannot_revoke(PermissionError("寫不進去"), launcher), pytest.raises(LaunchFailed):
+        first.start(NAME, on_card)
+    late, before = launcher.sent[-1][0], len(launcher.sent)
+
+    def comes_now(*_unit: str) -> None:
+        if launcher.start_lock.locked() and not launcher.waiting:
+            _enters(launcher, late)
+
+    if comes == "as-services-are-listed":
+        launcher.listed = comes_now
+    else:
+        launcher.asked = comes_now
+    try:
+        if entry == "start":
+            second.start(NAME, on_card)
+        elif entry == "resume":
+            second.resume(stopped)
+        else:
+            _auto(second)
+    except (JobBusy, RepeatFound):
+        assert comes == "just-after-asked"
+    assert launcher.waiting, "晚到的那一份要真的在這一刻起來"
+    searched = _together(launcher, [unit for unit, _argv in launcher.sent[before:]])
+    assert len([unit for unit in searched if unit.endswith("-gpu0")]) == 1, searched
+    assert (late in searched) == (comes == "just-after-asked")
+
+
+def test_a_run_that_was_just_sent_is_not_revoked_by_the_next_press(tmp_path: Path) -> None:
+    """控制組：正常送出、服務在了、還沒拿走准跑記號的那一份，別人再按（同一張卡、另一張卡、自動）都不能把它撤銷掉。"""
+    launcher = LateLauncher(tmp_path, late=-1)
+    first, second = (_card_jobs(_data(tmp_path / name), launcher, Cards(2)) for name in ("first", "second"))
+    first.start(NAME, GradientRequest(gpu_index=0))
+    with pytest.raises(JobBusy):
+        second.start(NAME, GradientRequest(gpu_index=0))
+    _auto(second)
+    assert [unit[-5:] for unit, _argv in launcher.sent] == ["-gpu0", "-gpu1"]
+    assert sorted(_together(launcher)) == sorted(unit for unit, _argv in launcher.sent)
 
 
 def test_a_step_folder_that_is_gone_for_a_while_is_not_a_revocation(tmp_path: Path) -> None:
