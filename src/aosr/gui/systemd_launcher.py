@@ -21,6 +21,7 @@ MEMORY_MAX: Final = "32G"
 RUNNING_UNIT_STATES: Final = ("active", "activating", "deactivating", "reloading")
 GONE_UNIT_STATES: Final = ("inactive", "failed", "unknown")
 START_LOCK: Final = "aosr-gradient-start.lock"
+PERMITS: Final = "aosr-gradient-permits"
 # systemd 替每個使用者開的執行期資料夾（``XDG_RUNTIME_DIR`` 指的就是 /run/user/<使用者編號>）：跟 ``systemctl --user`` 同一個範圍。
 USER_RUNTIME_ROOT: Final = Path("/run/user")
 
@@ -42,6 +43,10 @@ class Launcher(Protocol):
 
     def starting(self) -> AbstractContextManager[object]:
         """查忙到開好服務整段要拿的鎖；凡是看得到同一批服務的網頁行程（不管開哪一個資料夾）都要搶同一把。"""
+        ...
+
+    def permits(self) -> Path:
+        """放准跑記號的資料夾（#2095）：看得到同一批服務的網頁行程都要看到同一個，拿著 :meth:`starting` 才能動。"""
         ...
 
 
@@ -78,6 +83,10 @@ class SystemdLauncher:
                 yield
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def permits(self) -> Path:
+        """跟開跑鎖放一起：不分工作資料夾；重開機時跟使用者層的服務一起清空，舊的記號不會一直擋著。"""
+        return self.lock_dir / PERMITS
 
     def command(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> list[str]:
         return ["systemd-run", "--user", f"--unit={unit}", "--collect", "--quiet",

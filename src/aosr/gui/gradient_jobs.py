@@ -5,7 +5,7 @@
 - ``scheme.json``、``design.json``：開跑那一刻方案與設計設定的快照。接續與終點要求方案檔逐位不變，命令列指向快照，
   不指向網頁之後還會再存的那一份；
 - ``root/<搜尋代號>/``：搜尋命令列自己的資料夾（``project.json``、``status.json``、帳本、``result.json``、``endpoint.json``…）；
-- ``steps/<n>.log``、``steps/<n>.exit.json``：每一步的輸出與離開碼（``gradient_exec`` 寫）；``steps/<n>.claim``：這一步起來了還是被撤銷（#2095）。
+- ``steps/<n>.log``、``steps/<n>.exit.json``：每一步的輸出與離開碼（``gradient_exec`` 寫）；准跑記號不在這裡，在整台共用的執行期資料夾（#2095）。
 
 每一步開一個使用者層的獨立服務（``systemd-run --user``，有記憶體上限；不是 ``--scope``，網頁重開、分頁被收都不連坐）。
 網頁不記任何行程狀態在記憶體裡：狀態照「離開碼檔在不在、服務還在不在」現算，網頁重開也接得回來。
@@ -67,11 +67,11 @@ from aosr.gui.gradient_carry import GOING_TEXT, between_steps, carry_extras, hol
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
-    input_version as input_version, write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
+    editing, input_version as input_version, write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
 )
 from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
-    UNSETTLED_TEXT, Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
+    UNSETTLED_TEXT, Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, grant, job_extras, open_searches, read_groups, refuse_busy,
     refuse_changed_input, refuse_unsettled, tidy_sent_notes, turned_out_running,
 )
 from aosr.gui.gradient_exec import StepExit
@@ -409,7 +409,18 @@ class GradientJobs:
         return bool(steps) and steps[0].kind == "start" and "--materials" in steps[0].argv
 
     def _save(self, job: GradientJob) -> None:
-        write_text_atomic(self._dir(job.job_id) / "job.json", job.model_dump_json())
+        """整份寫回。別的網頁剛記下的「要停」留著：停止不拿開跑鎖，``job`` 可能是它記之前讀的（#2095）。"""
+        with editing(self._dir(job.job_id)):
+            path = self._dir(job.job_id) / "job.json"
+            asked = {step.unit for step in self._job(job.job_id).steps if step.stop_requested} if path.is_file() else set()
+            write_text_atomic(path, job.with_stop(asked).model_dump_json())
+
+    def _ask_stop(self, job_id: str, unit: str) -> GradientJob:
+        """只在這一步記下「要停」，其餘照磁碟上現在的。"""
+        with editing(self._dir(job_id)):
+            job = self._job(job_id).with_stop({unit})
+            write_text_atomic(self._dir(job_id) / "job.json", job.model_dump_json())
+        return job
 
     def _exit_path(self, job_id: str, index: int) -> Path:
         return self._dir(job_id) / "steps" / f"{index}.exit.json"
@@ -627,9 +638,10 @@ class GradientJobs:
 
     def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str], card: int | None = None) -> GradientJob:
         index = len(job.steps)
+        unit = step_unit(job.job_id, index, card)
         argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(job.job_id, index)),
-                str(self._log_path(job.job_id, index)), *then_arguments(self, job.job_id, index), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
-        step = JobStep(kind=kind, unit=step_unit(job.job_id, index, card), launched_at=time.time(), argv=argv)
+                str(self._log_path(job.job_id, index)), "--permit", str(grant(self, unit)), *then_arguments(self, job.job_id, index), "--", self.python, "-m", "aosr.gradient.cli", *arguments)
+        step = JobStep(kind=kind, unit=unit, launched_at=time.time(), argv=argv)
         job = job.model_copy(update={"steps": (*job.steps, step)})
         self._save(job)
         env = child_process_env(threads=1, jax_cache_dir=default_jax_cache_dir())
@@ -846,9 +858,7 @@ class GradientJobs:
                 (folder / STOP_FILE).touch()
             else:
                 self.launcher.stop(step.unit)
-            job = job.model_copy(update={"steps": (*job.steps[:-1], step.model_copy(update={"stop_requested": True}))})
-            self._save(job)
-            hold_waiting(self, job, groups)
+            hold_waiting(self, self._ask_stop(job.job_id, step.unit), groups)
             return self.view(self._job(job_id))
 
     def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:

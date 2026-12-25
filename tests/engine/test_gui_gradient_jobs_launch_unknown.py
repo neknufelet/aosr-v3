@@ -7,10 +7,12 @@
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ import pytest
 from aosr.gui import gradient_exec, gradient_start
 from aosr.gui.gradient_jobs import GradientJobs, JobBusy, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.gradient_records import GradientJob
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher
@@ -85,7 +88,12 @@ class LateLauncher(FakeLauncher):
         self.opening: Callable[[], object] = lambda: None
         self.asked: Callable[[str], object] = lambda unit: None
         self.down = False
+        self.stopping: Callable[[], object] = lambda: None
         self.waiting: list[subprocess.Popen[bytes]] = []
+
+    def stop(self, unit: str) -> None:
+        super().stop(unit)
+        self.stopping()
 
     def launch(self, unit: str, argv: Sequence[str], *, env: dict[str, str], cwd: Path) -> None:
         self.sent.append((unit, list(argv)))
@@ -201,35 +209,126 @@ def test_a_service_that_got_going_first_is_the_run(tmp_path: Path) -> None:
             process.wait(timeout=60)
 
 
+@contextmanager
+def _cannot_revoke(error: BaseException, launcher: LateLauncher) -> Iterator[None]:
+    """逾時的那一份撤銷不掉（寫不進去，或網頁剛好在這一刻中斷）；別份照常。"""
+    real = gradient_start.revoke
+
+    def fail(path: Path) -> bool:
+        if launcher.sent and launcher.sent[launcher.late][0].split("-")[2] in str(path):
+            raise error
+        return real(path)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(gradient_start, "revoke", fail)
+        yield
+
+
+def _together(launcher: LateLauncher) -> list[str]:
+    """送出去的都起來、都不放行，後送的先起來；回同時進到搜尋的是哪幾份。"""
+    try:
+        for unit, _argv in reversed(launcher.sent):
+            process, deadline = launcher.begin(unit), time.monotonic() + 60
+            while unit not in launcher.searched() and process.poll() is None:
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+        return launcher.searched()
+    finally:
+        (launcher.folder / "release").touch()
+        for process in launcher.waiting:
+            process.wait(timeout=60)
+
+
+@pytest.mark.parametrize("why", ["cannot-revoke", "page-died"])
+def test_a_page_on_another_folder_never_opens_beside_the_late_one(tmp_path: Path, why: str) -> None:
+    """抓兩個網頁各用一個工作資料夾、共用開跑鎖：第一份逾時後撤銷寫不進去，或撤銷前網頁就中斷，另一個網頁在同一張卡再開，
+    兩份一起搜尋。撤銷不掉的時候兩邊都不准開（別張卡照開）；撤得掉了就開，晚到的自己退出。"""
+    launcher = LateLauncher(tmp_path, late=0)
+    first, second = (_card_jobs(_data(tmp_path / name), launcher, Cards(2)) for name in ("first", "second"))
+    on_card, kept = GradientRequest(gpu_index=0), 1
+    with _cannot_revoke(PermissionError("寫不進去") if why == "cannot-revoke" else KeyboardInterrupt(), launcher):
+        with pytest.raises((LaunchFailed, KeyboardInterrupt)):
+            first.start(NAME, on_card)
+        if why == "cannot-revoke":
+            for page in (second, first):
+                with pytest.raises(LaunchFailed, match="先不能再開"):
+                    page.start(NAME, on_card)
+            second.start(NAME, GradientRequest(gpu_index=1))
+            kept = 2
+    assert len(launcher.sent) == kept
+    second.start(NAME, on_card)
+    assert _together(launcher) == [unit for unit, _argv in reversed(launcher.sent[1:])]
+
+
+def test_a_step_folder_that_is_gone_for_a_while_is_not_a_revocation(tmp_path: Path) -> None:
+    """抓逾時那一刻步驟的資料夾剛好不見（改名、掛載斷了），就當成撤銷掉了；資料夾回來、晚到的那一份照樣搜尋。"""
+    data_dir, launcher = _data(tmp_path), LateLauncher(tmp_path, late=0)
+    jobs = _card_jobs(data_dir, launcher, Cards(2))
+    gone: list[Path] = []
+
+    def vanish(unit: str) -> None:
+        steps = data_dir / "gradient" / unit.split("-")[2] / "steps"
+        gone.append(steps.rename(steps.with_name("steps-away")))
+
+    launcher.timed_out = vanish
+    with _cannot_revoke(PermissionError("寫不進去"), launcher):
+        for _again in range(2):  # 沒有真的寫下撤銷：資料夾在不在都不准開第二份
+            with pytest.raises((LaunchFailed, OSError)):
+                jobs.start(NAME, GradientRequest(gpu_index=0))
+    assert len(launcher.sent) == 1
+    jobs.start(NAME, GradientRequest(gpu_index=0))
+    gone[0].rename(gone[0].with_name("steps"))
+    assert _together(launcher) == [launcher.sent[1][0]]
+
+
+@pytest.mark.parametrize("page", ["same-folder", "other-folder"])
+@pytest.mark.parametrize("then", ["rebooted", "folder-gone", "ended-long-ago"])
+def test_a_card_is_never_blocked_for_good(tmp_path: Path, then: str, page: str) -> None:
+    """抓擋住之後再也開不了：重開過機（執行期資料夾清空、服務都不在了）、那份工作整個搬走了、或早就結束但沒留離開碼，都要開得了。"""
+    data_dir, launcher = _data(tmp_path / "first"), LateLauncher(tmp_path, late=-1 if then == "ended-long-ago" else 0)
+    first = _card_jobs(data_dir, launcher, Cards(2))
+    other = first if page == "same-folder" else _card_jobs(_data(tmp_path / "second"), launcher, Cards(2))
+    on_card = GradientRequest(gpu_index=0)
+    if then == "ended-long-ago":
+        first.start(NAME, on_card)
+        launcher.active.clear()
+    else:
+        with _cannot_revoke(PermissionError("寫不進去"), launcher):
+            for _again in range(2):
+                with pytest.raises(LaunchFailed):
+                    first.start(NAME, on_card)
+            if then == "rebooted":
+                shutil.rmtree(launcher.permits())
+                other.start(NAME, on_card)
+        if then == "folder-gone":
+            folder = data_dir / "gradient" / launcher.sent[0][0].split("-")[2]
+            folder.rename(tmp_path / "moved-away")
+    if then != "rebooted":
+        other.start(NAME, on_card)
+    assert len(launcher.sent) == 2 and launcher.sent[1][0] in launcher.active
+
+
 @pytest.mark.parametrize("trouble", ["cannot-revoke", "cannot-ask"])
 def test_nothing_opens_on_that_card_until_the_late_one_is_settled(tmp_path: Path, trouble: str) -> None:
     """抓撤銷不掉、或查不出在不在的時候照樣開第二份。別張卡照開；查得清楚之後再按就開，晚到的那一份自己退出。"""
     data_dir, launcher = _data(tmp_path), LateLauncher(tmp_path, late=0)
     jobs = _card_jobs(data_dir, launcher, Cards(2))
-    broken: list[tuple[Path, Path]] = []
 
     def fail(unit: str) -> None:
-        if trouble == "cannot-ask":
-            launcher.down = True
-            return
-        steps = data_dir / "gradient" / unit.split("-")[2] / "steps"  # 那個位置暫時不是資料夾：什麼檔都寫不進去
-        broken.append((steps.rename(steps.with_name("steps-away")), steps))
-        steps.touch()
+        launcher.down = trouble == "cannot-ask"
 
     launcher.timed_out = fail
-    with pytest.raises((LaunchFailed, OSError)):
-        jobs.start(NAME, GradientRequest(gpu_index=0))
-    late = launcher.sent[0][0]
-    for _again in range(2):
-        with pytest.raises(LaunchFailed, match="先不能再開" if trouble == "cannot-revoke" else "沒有回應"):
+    with _cannot_revoke(PermissionError("寫不進去"), launcher):
+        with pytest.raises(LaunchFailed):
             jobs.start(NAME, GradientRequest(gpu_index=0))
-        assert len(launcher.sent) == 1
-    if trouble == "cannot-revoke":
-        jobs.start(NAME, GradientRequest(gpu_index=1))
+        late = launcher.sent[0][0]
+        for _again in range(2):
+            with pytest.raises(LaunchFailed, match="先不能再開" if trouble == "cannot-revoke" else "沒有回應"):
+                jobs.start(NAME, GradientRequest(gpu_index=0))
+            assert len(launcher.sent) == 1
+        if trouble == "cannot-revoke":
+            jobs.start(NAME, GradientRequest(gpu_index=1))
     launcher.down = False
-    for away, steps in broken:
-        steps.unlink()
-        away.rename(steps)
     jobs.start(NAME, GradientRequest(gpu_index=0))
     launcher.arrive(late)
     for unit in sorted(launcher.active):
@@ -285,6 +384,29 @@ def test_the_not_sent_note_is_cleared_once_the_other_is_known_to_be_sent(tmp_pat
     assert _waiting(data_dir, first) is None and _saved(data_dir)[first].not_opened is None
     after = _files(data_dir)
     assert {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)} == {str(Path("gradient", first, "job.json"))}
+
+
+@pytest.mark.parametrize("last_to_write", ["tidying", "stopping"])
+def test_tidying_the_note_and_stopping_keep_each_other(tmp_path: Path, last_to_write: str) -> None:
+    """抓兩個網頁同一刻改同一份工作紀錄、拿舊內容整份蓋掉對方：一邊輪詢清殘留記號，一邊按停止。兩件都要留下。"""
+    data_dir, launcher = _data(tmp_path), LateLauncher(tmp_path, late=-1)
+    tidying, first, _second = _dies_before_writing_back(data_dir, launcher)
+    stopping = _card_jobs(data_dir, launcher, Cards(2))
+    if last_to_write == "tidying":
+        save = tidying._save
+
+        def stopped_meanwhile(job: GradientJob) -> None:
+            stopping.stop(first)
+            save(job)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(tidying, "_save", stopped_meanwhile)
+            tidying.listing()
+    else:
+        launcher.stopping = tidying.listing
+        stopping.stop(first)
+    assert launcher.stopped == [launcher.sent[0][0]]
+    saved = _saved(data_dir)[first]
+    assert saved.not_opened is None and saved.steps[-1].stop_requested and tidying.get(first)["state"] == "stopping"
 
 
 @pytest.mark.parametrize("why", ["cannot-ask", "never-came"])
