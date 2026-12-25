@@ -311,4 +311,4 @@ PYTHON_MINOR = (3, 12)
 # 空腔是空氣；沒有體積模型的整塊當活塞），喇叭或座位落在貼材裡改成報錯。閉包多 volume_coefficients、plan_linings 兩支，資料清單不變。
 # 沒貼材的平面房（四角切、前牆分區、斜牆分區、斜側牆四種）網格、分片鑰匙與低頻聲壓改前改後逐位相同；長方形房與第三階段替身照舊。
 # Florian 2026-12-25 核准做法，依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
-CODE_DIGEST = "19fec889f836155088c9df534bb5bca35b820dd79fab01260adfff959ee66612"
+CODE_DIGEST = "11e71a397d3a4548b91320f48419c20e32bb20508611eb73add1110a79d5bcbb"

@@ -29,7 +29,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 import gmsh
@@ -48,6 +48,9 @@ _GMSH_TETRAHEDRON_4_TYPE = 4
 LINED_MESH_MIN_QUALITY = 0.01
 # 外殼上被「別塊」貼材蓋住的那一片，圖層名寫成「原圖層@蓋住它的那塊貼材的圖層」。圖層名與區代號都不收這個字元。
 COVERED_SEPARATOR = "@"
+# 牆角不是剛好直角時，貼材垂直於牆的側邊跟隔壁那面牆會夾出一條楔形縫。最寬處不到這個寬度（m）就貼到隔壁牆為止、
+# 不留縫：現場不會留這種縫，網格也會被它夾出很扁的四面體（側牆只歪一兩公分的房間就會）。更寬的照實留著，側邊照樣裸露。
+CORNER_GAP_M = 0.01
 
 
 @dataclass(frozen=True)
@@ -212,7 +215,8 @@ class LinedRoomMesh:
     """牆上貼了材料的房間網格：外殼照原牆，貼材是裡面的子域。
 
     ``tetrahedron_domain`` 逐四面體寫它屬於 ``domains`` 的第幾塊，-1 是房間空氣。``mesh.layer_names`` 是原牆圖層；
-    那一片外殼前面是別塊貼材時（角落），名字是「原圖層@那塊貼材的圖層」。
+    那一片外殼前面是別塊貼材時（角落），名字是「原圖層@那塊貼材的圖層」；兩塊側邊不進聲的貼材相接、前表面頂到對方的
+    那一段也是（見 :func:`generate_lined_room_mesh` 的 ``hard_sided``）。
     """
 
     mesh: ShellMesh
@@ -268,23 +272,60 @@ def _without_collinear(points: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.asarray(kept, dtype=np.float64)
 
 
+def _closed_corners(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]],
+                    weld_m: float) -> dict[str, _LayerFace]:
+    """貼材用的牆面多邊形：靠隔壁牆的那一邊，側邊到前表面夾出的縫不到 :data:`CORNER_GAP_M` 的（直角與更尖的牆角都算）
+    往外推過那面牆，超出房間的部分切網格時裁掉；其餘（分區的邊、夠寬的縫）跟原牆一樣。只有貼了材料的圖層。"""
+    planes = [(face.points[0], face.normal) for face in faces.values()]
+    grown = {}
+    for layer in depths_m:
+        if layer not in faces:
+            continue
+        face = faces[layer]
+        count = len(face.points)
+        outward = np.cross(np.roll(face.points, -1, axis=0) - face.points, face.normal)
+        outward /= np.linalg.norm(outward, axis=1)[:, None]
+
+        def reach(point: NDArray[np.float64], direction: NDArray[np.float64]) -> float:
+            """從這一點往外走多遠碰到房間的牆（房間是凸的，取最近的一面）。"""
+            return min((float((point - base) @ normal) / -float(normal @ direction)
+                        for base, normal in planes if float(normal @ direction) < -1e-9), default=math.inf)
+
+        push = np.zeros(count)
+        for edge in range(count):
+            ends = (face.points[edge], face.points[(edge + 1) % count])
+            at_wall = max(reach(point, outward[edge]) for point in ends)
+            at_front = max(reach(point + face.normal * depths_m[layer][-1], outward[edge]) for point in ends)
+            if at_wall <= weld_m and at_front < CORNER_GAP_M:
+                push[edge] = 2.0 * CORNER_GAP_M
+        moved = [face.points[i] + np.linalg.solve(np.array([outward[i - 1], outward[i], face.normal]),
+                                                  np.array([push[i - 1], push[i], 0.0])) for i in range(count)]
+        grown[layer] = _LayerFace(np.asarray(moved, dtype=np.float64), face.normal)
+    return grown
+
+
 def points_in_linings(room: RoomShell, depths_m: Mapping[str, Sequence[float]], points: Mapping[str, Vec3], *,
                       tol_m: float) -> list[tuple[str, str]]:
     """哪些點落在貼材的深度範圍裡（含剛好碰到貼材表面）；回（點的名字, 貼材圖層）。"""
-    faces = _layer_faces(room.shell)
+    faces = _closed_corners(_layer_faces(room.shell), depths_m, tol_m)
     hits = []
     for name, point in points.items():
         for layer, ends in depths_m.items():
             face = faces.get(layer)
             if face is None:
                 continue
-            offset = np.asarray(point, dtype=np.float64) - face.points
-            height = float(offset[0] @ face.normal)
-            sides = np.cross(face.normal, np.roll(face.points, -1, axis=0) - face.points)
-            inside = np.einsum("ij,ij->i", offset, sides) / np.linalg.norm(sides, axis=1)
-            if -tol_m <= height <= ends[-1] + tol_m and bool(np.all(inside >= -tol_m)):
+            if _in_slab(face, ends[-1], np.asarray(point, dtype=np.float64), tol_m):
                 hits.append((name, layer))
     return hits
+
+
+def _in_slab(face: _LayerFace, depth_m: float, point: NDArray[np.float64], tol_m: float) -> bool:
+    """這一點在不在牆面多邊形沿法線長 ``depth_m`` 的那一塊裡（邊界往外讓 ``tol_m``）。"""
+    offset = point - face.points
+    height = float(offset[0] @ face.normal)
+    sides = np.cross(face.normal, np.roll(face.points, -1, axis=0) - face.points)
+    inside = np.einsum("ij,ij->i", offset, sides) / np.linalg.norm(sides, axis=1)
+    return -tol_m <= height <= depth_m + tol_m and bool(np.all(inside >= -tol_m))
 
 
 def tetrahedron_quality(nodes: NDArray[np.float64], tetrahedra: NDArray[np.int64]) -> NDArray[np.float64]:
@@ -315,6 +356,14 @@ def _slab_box(face: _LayerFace, depth_m: float) -> tuple[NDArray[np.float64], ND
     return points.min(axis=0), points.max(axis=0)
 
 
+def _slabs_meet(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]], one: str, other: str,
+                weld_m: float) -> bool:
+    """兩塊貼材的外框盒有沒有重疊（比焊點距離多）；沒有就不必動幾何核心去切。"""
+    low, high = _slab_box(faces[one], depths_m[one][-1])
+    other_low, other_high = _slab_box(faces[other], depths_m[other][-1])
+    return bool(np.all(np.minimum(high, other_high) - np.maximum(low, other_low) > weld_m))
+
+
 def _lining_solids(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]],
                    room: list[tuple[int, int]], weld_m: float) -> list[tuple[tuple[int, int], LiningDomain]]:
     """每塊貼材的每一層長成實體：先讓給順位在前的（整個厚度都讓），再裁到房間裡。"""
@@ -323,12 +372,7 @@ def _lining_solids(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Seque
     before: list[str] = []
     for layer in lining_priority(depths_m):
         face, start = faces[layer], 0.0
-        low, high = _slab_box(face, depths_m[layer][-1])
-        rivals = []
-        for other in before:
-            other_low, other_high = _slab_box(faces[other], depths_m[other][-1])
-            if bool(np.all(np.minimum(high, other_high) - np.maximum(low, other_low) > weld_m)):
-                rivals.append(other)
+        rivals = [other for other in before if _slabs_meet(faces, depths_m, layer, other, weld_m)]
         for index, end in enumerate(depths_m[layer]):
             piece = _slab(face, start, end)
             if rivals:
@@ -342,6 +386,44 @@ def _lining_solids(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Seque
             start = float(end)
         before.append(layer)
     return solids
+
+
+def _shadow_columns(slabs: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequence[float]], hard_sided: Collection[str],
+                    solids: Sequence[tuple[tuple[int, int], LiningDomain]], weld_m: float) -> list[tuple[int, int]]:
+    """兩塊側邊不進聲的貼材在角落相接：佔走角落的那一塊，前表面有一段頂在另一塊的側邊上。回那一段沿自己的法線
+    退回牆面的柱體，切網格時一起切進去。
+
+    不切的話，界線兩邊的牆面三角形混在一起，那一段該是硬的卻會漏掉一份吸音。用封閉的柱體、不用單獨一片界線：
+    一片面有一邊懸在貼材裡時幾何核心會整個行程當掉。
+    """
+    occ = gmsh.model.occ
+    order = lining_priority(depths_m)
+
+    def through(layer: str) -> list[tuple[int, int]]:
+        """那塊貼材連同它背後（房間外）一截：柱體的邊才不會剛好落在微斜的牆面上，退回來時又夾出一條細縫。"""
+        return _slab(slabs[layer], -10.0 * CORNER_GAP_M, depths_m[layer][-1])
+
+    columns: list[tuple[int, int]] = []
+    for index, owner in enumerate(order):
+        face, depth = slabs[owner], depths_m[owner][-1]
+        dx, dy, dz = (float(value) for value in -face.normal * depth)
+        mine = [item for item, domain in solids if domain.layer == owner]
+        for place, other in enumerate(order[index + 1:], start=index + 1):
+            parallel = float(np.linalg.norm(np.cross(face.normal, slabs[other].normal))) < 1e-6  # 同一面牆上並排的兩塊
+            if not {owner, other} <= set(hard_sided) or parallel or not mine or not _slabs_meet(
+                    slabs, depths_m, owner, other, weld_m):
+                continue
+            front = [(2, _plane_loop(face.points + face.normal * depth))]
+            touching = occ.intersect(front, through(other))[0]
+            # 那一段空間要是被順位更前的別塊佔走，頂到的就不是這一塊
+            nearer = [name for name in order[:place] if name != owner and _slabs_meet(slabs, depths_m, other, name, weld_m)]
+            if touching and nearer:
+                touching = occ.cut(touching, [item for name in nearer for item in through(name)])[0]
+            touching = [item for item in touching if item[0] == 2]
+            if touching:
+                column = [item for item in occ.extrude(touching, dx, dy, dz) if item[0] == 3]
+                columns.extend(item for item in occ.intersect(column, mine, removeTool=False)[0] if item[0] == 3)
+    return columns
 
 
 def _room_solid(shell: Sequence[LayerTriangle], origin: NDArray[np.float64]) -> list[tuple[int, int]]:
@@ -365,16 +447,38 @@ def _checked_depths(faces: Mapping[str, _LayerFace], depths_m: Mapping[str, Sequ
             raise ValueError(f"圖層 {layer} 的貼材深度必須是由牆往房間遞增的正公尺數，拿到 {tuple(ends)}")
 
 
+def _mesh_options(size_m: float, random_seed: int) -> None:
+    """貼材網格的 gmsh 設定，跟 :func:`generate_room_shell_mesh` 同一組：單緒、固定種子、整間同一個大小。"""
+    for name, value in (("General.Terminal", 0.0), ("General.NumThreads", 1.0),
+                        ("Mesh.MaxNumThreads3D", 1.0), ("Mesh.RandomSeed", float(random_seed)),
+                        ("Mesh.MeshSizeMin", size_m), ("Mesh.MeshSizeMax", size_m),
+                        ("Mesh.MeshSizeFromPoints", 0.0), ("Mesh.MeshSizeFromCurvature", 0.0),
+                        ("Mesh.MeshSizeExtendFromBoundary", 0.0)):
+        gmsh.option.setNumber(name, value)
+
+
+def _mesh_lined_volumes() -> None:
+    """切四面體再用 Netgen 優化；gmsh 切不出來就停（不退回別的切法），把它的原文接在看得懂的說明後面。"""
+    try:
+        gmsh.model.mesh.generate(3)
+        gmsh.model.mesh.optimize("Netgen")
+    except Exception as exc:  # gmsh 的錯誤只有這一型
+        raise ValueError(f"貼材的低頻網格切不出來：{exc}。通常是貼材的邊離別塊貼材或牆角只差一點點，請對齊或拉開") from exc
+
+
 def generate_lined_room_mesh(
     room: RoomShell, *, depths_m: Mapping[str, Sequence[float]], weld_m: float, max_frequency_hz: float,
     elements_per_wavelength: int, sound_speed_m_s: float, random_seed: int,
-    min_quality: float = LINED_MESH_MIN_QUALITY,
+    min_quality: float = LINED_MESH_MIN_QUALITY, hard_sided: Collection[str] = (),
 ) -> LinedRoomMesh:
     """直立牆的凸房間（平面描出來的房間殼）加上貼材，切成一張相合的四面體網格。
 
     ``depths_m`` 是圖層名對「由牆往房間每一層的外緣離牆多遠」（例：5 公分空腔加 10 公分棉是 ``(0.05, 0.15)``）。
-    角落兩塊貼材搶同一塊空間時照 :func:`lining_priority`。切完逐項核對，對不上就停、不退回別的切法：每個四面體體積
-    為正、品質不低於 ``min_quality``；整間房與每一塊貼材的體積等於實體幾何的體積；每個圖層的面積等於原牆那一面。
+    角落兩塊貼材搶同一塊空間時照 :func:`lining_priority`。``hard_sided`` 是側邊不進聲的那幾塊（沒有體積模型的貼材）：
+    兩塊這種貼材相接時，前表面頂在對方身上的那一段牆面改名成「原圖層@對方的圖層」，由呼叫端當硬的。
+
+    切完逐項核對，對不上就停、不退回別的切法：每個四面體體積為正、品質不低於 ``min_quality``；整間房與每一塊貼材的
+    體積等於實體幾何的體積；每個圖層的面積等於原牆那一面。
     """
     if room.solids:
         raise ValueError("房內有造型（天雲、板子）的房間殼還不收貼材體積")
@@ -385,18 +489,15 @@ def generate_lined_room_mesh(
     _checked_depths(faces, depths_m)
     layer_names = list(faces)
     with gmsh_mesh_session():
-        for name, value in (("General.Terminal", 0.0), ("General.NumThreads", 1.0),
-                            ("Mesh.MaxNumThreads3D", 1.0), ("Mesh.RandomSeed", float(random_seed)),
-                            ("Mesh.MeshSizeMin", size), ("Mesh.MeshSizeMax", size),
-                            ("Mesh.MeshSizeFromPoints", 0.0), ("Mesh.MeshSizeFromCurvature", 0.0),
-                            ("Mesh.MeshSizeExtendFromBoundary", 0.0)):
-            gmsh.option.setNumber(name, value)
+        _mesh_options(size, random_seed)
         gmsh.model.add("lined_room")
         occ = gmsh.model.occ
         body = _room_solid(room.shell, origin)
-        solids = _lining_solids(faces, depths_m, body, weld_m)
+        slabs = _closed_corners(faces, depths_m, weld_m)
+        solids = _lining_solids(slabs, depths_m, body, weld_m)
         outlines = [(2, _plane_loop(face.points)) for face in faces.values()]  # 每個原牆圖層的界線印在外殼上
-        _, mapping = occ.fragment(body, [item for item, _ in solids] + outlines)
+        _, mapping = occ.fragment(body, [item for item, _ in solids] + outlines + _shadow_columns(
+            slabs, depths_m, hard_sided, solids, weld_m))
         occ.synchronize()
         domains = tuple(dict.fromkeys(domain for _, domain in solids))
         volumes = sorted(tag for dimension, tag in mapping[0] if dimension == 3)
@@ -412,12 +513,11 @@ def generate_lined_room_mesh(
         for tag in volumes:
             solid_volume[owner.get(tag, -1)] += occ.getMass(3, tag)
         surface_layer: dict[int, int] = {}
-        for index, pieces in enumerate(mapping[len(body) + len(solids):]):
+        for index, pieces in enumerate(mapping[len(body) + len(solids):len(body) + len(solids) + len(outlines)]):
             for _, tag in pieces:
                 if surface_layer.setdefault(tag, index) != index:
                     raise ValueError(f"外殼有一片同時屬於 {layer_names[index]} 與 {layer_names[surface_layer[tag]]}")
-        gmsh.model.mesh.generate(3)
-        gmsh.model.mesh.optimize("Netgen")
+        _mesh_lined_volumes()
         nodes, sorted_tags = _sorted_nodes()
         blocks = [(_elements(3, tag, _GMSH_TETRAHEDRON_4_TYPE, 4, sorted_tags), owner.get(tag, -1)) for tag in volumes]
         skins = [(_elements(2, tag, _GMSH_TRIANGLE_3_TYPE, 3, sorted_tags), layer)
@@ -432,7 +532,15 @@ def generate_lined_room_mesh(
     tetrahedra = _positive(nodes, tetrahedra)
     _check_lined_mesh(room, faces, nodes, tetrahedra, where, triangles, layers, domains, solid_volume, origin,
                       weld_m=weld_m, min_quality=min_quality)
-    layers, names = _covered_layers(tetrahedra, where, triangles, layers, domains, layer_names)
+    centers = nodes[triangles].mean(axis=1)
+
+    def facing(layer: str, triangle: int) -> str | None:
+        """這片牆面的貼材往前一直走到前表面，外面緊接著的是哪一塊貼材；是房間空氣就是 None。"""
+        front = centers[triangle] + faces[layer].normal * (depths_m[layer][-1] + weld_m)
+        return next((other for other in lining_priority(depths_m)
+                     if other != layer and _in_slab(slabs[other], depths_m[other][-1], front, 0.0)), None)
+
+    layers, names = _covered_layers(tetrahedra, where, triangles, layers, domains, layer_names, hard_sided, facing)
     return LinedRoomMesh(ShellMesh(nodes + origin, tetrahedra, triangles, layers, names), domains, where)
 
 
@@ -471,8 +579,10 @@ def _check_lined_mesh(room: RoomShell, faces: Mapping[str, _LayerFace], nodes: N
 
 def _covered_layers(tetrahedra: NDArray[np.int64], where: NDArray[np.int64], triangles: NDArray[np.int64],
                     layers: NDArray[np.int64], domains: tuple[LiningDomain, ...], layer_names: Sequence[str],
+                    hard_sided: Collection[str], facing: Callable[[str, int], str | None],
                     ) -> tuple[NDArray[np.int64], tuple[str, ...]]:
-    """外殼三角形看它緊鄰的四面體：前面是別塊貼材的，換成「原圖層@那塊貼材」這個名字。"""
+    """外殼三角形看它緊鄰的四面體：前面是別塊貼材的，換成「原圖層@那塊貼材」這個名字。自己的貼材側邊不進聲、
+    前表面又頂在另一塊側邊不進聲的貼材上的，也換成「原圖層@那一塊」。"""
     count = int(tetrahedra.max()) + 1
 
     def codes(rows: NDArray[np.int64]) -> NDArray[np.int64]:
@@ -495,6 +605,8 @@ def _covered_layers(tetrahedra: NDArray[np.int64], where: NDArray[np.int64], tri
             raise ValueError(f"圖層 {name} 貼了材料，網格上它前面卻有一片是房間空氣")
         if domain >= 0 and domains[int(domain)].layer != name:
             name = f"{name}{COVERED_SEPARATOR}{domains[int(domain)].layer}"
+        elif name in hard_sided and (ahead := facing(name, index)) in hard_sided:
+            name = f"{name}{COVERED_SEPARATOR}{ahead}"
         if name not in names:
             names.append(name)
         result[index] = names.index(name)

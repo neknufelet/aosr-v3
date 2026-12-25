@@ -164,7 +164,8 @@ def solve_plan_fem_energies_many(
         volume = generate_lined_room_mesh(
             room, depths_m={layer: lining.ends_m() for layer, lining in lined.items()}, weld_m=weld_m,
             max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
-            sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED)
+            sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED,
+            hard_sided={layer for layer, lining in lined.items() if _is_piston(lining)})
         mesh: ShellMesh = volume.mesh
         media = _MediumArguments(regions=_medium_regions(volume, lined, len(frequencies_hz)))
     else:
@@ -247,15 +248,20 @@ def _medium_regions(volume: LinedRoomMesh, lined: Mapping[str, PlanLining], coun
     return tuple(regions)
 
 
+def _is_piston(lining: PlanLining) -> bool:
+    """沒有體積模型、整塊當活塞的貼材：側邊不進聲。"""
+    return any(part.kind == "piston" for part in lining.layers)
+
+
 def _backing_impedance(name: str, lined: Mapping[str, PlanLining], bare: Callable[[str], LayerRow]) -> LayerRow:
     """有貼材的房間，外殼一片要套的阻抗（``name`` 是 :class:`LinedRoomMesh` 的圖層名）。
 
     自己的貼材背後照那塊貼材的 ``face``；前面是別塊貼材（角落）時：棉或空腔背後是這面牆貼上去之前的原牆，
-    活塞的側邊不進聲、是硬的；沒貼材的牆照舊。"""
+    活塞的側邊不進聲、是硬的；兩塊活塞相接、自己的前表面頂在對方身上的那一段也是硬的；沒貼材的牆照舊。"""
     layer, owner = covered_layer(name)
     if owner is None:
         return lined[layer].face if layer in lined else bare(layer)
-    if any(part.kind == "piston" for part in lined[owner].layers):
+    if _is_piston(lined[owner]):
         return None
     return lined[layer].wall if layer in lined else bare(layer)
 

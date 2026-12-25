@@ -348,6 +348,49 @@ def test_lining_on_a_slanted_wall_grows_along_its_own_normal() -> None:
                                                    ("front_left", 1): 0.07 * width * 1.2}, rel=1e-9)
 
 
+@pytest.mark.parametrize("inset", [0.02, 0.002, 0.0002])
+def test_a_barely_slanted_side_wall_leaves_no_hairline_gap(inset: float) -> None:
+    """側牆只歪 2 公分到 0.2 公釐的房間，前後左右都貼：貼材貼到隔壁牆為止，不留施工做不出來的楔形縫，網格切得出來。
+    左後角的牆角比直角大：後牆的貼材較厚、佔走牆角，左牆離後牆不到貼材厚的那一條全被它蓋住，沒有一片碰到空氣或左牆的貼材。"""
+    plan = PlanWalls(2.0, 1.5, SideWall(0.0, inset), SideWall(inset, 0.0), (CornerCut(0.0, 0.0),) * 4)
+    shell = plan.room_shell(1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(2.0, 1.5, 1.2)))
+    mesh = room_shell_mesh.generate_lined_room_mesh(
+        shell, depths_m={"front": (0.15,), "back": (0.15,), "left": (0.1,), "right": (0.1,)}, weld_m=WELD_M,
+        max_frequency_hz=120.0, elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1)
+    assert mesh.mesh.volume_m3() == pytest.approx(2.0 * (1.5 - inset) * 1.2, rel=1e-9)
+    length = math.hypot(2.0, inset)
+    for side in ("left", "right"):
+        assert mesh.mesh.layer_area_m2(f"{side}@front") == pytest.approx(0.15 * 1.2 * length / 2.0, rel=1e-6)
+        assert mesh.mesh.layer_area_m2(f"{side}@back") == pytest.approx(0.15 * 1.2 * length / 2.0, rel=1e-6)
+
+
+def test_pistons_meeting_in_a_corner_mark_the_wall_strip_that_faces_the_other_one() -> None:
+    """前牆 0.2 m、左牆 0.1 m 都是側邊不進聲的貼材：前牆那塊佔走牆角，它的前表面靠左 0.1 m 頂在左牆那塊的側邊上。
+    前牆那 0.1 m 寬的一條要獨立成一片（呼叫端當硬的）；棉不必分，聲音本來就穿得過去。"""
+    def strips(hard_sided: tuple[str, ...]) -> dict[str, float]:
+        shell = PlanWalls.rectangle(2.0, 1.5).room_shell(1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(2.0, 1.5, 1.2)))
+        mesh = room_shell_mesh.generate_lined_room_mesh(
+            shell, depths_m={"front": (0.2,), "left": (0.1,)}, weld_m=WELD_M, max_frequency_hz=120.0,
+            elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, hard_sided=hard_sided).mesh
+        return {name: mesh.layer_area_m2(name) for name in mesh.layer_names if name.startswith("front")}
+
+    assert strips(("front", "left")) == pytest.approx({"front": 1.4 * 1.2, "front@left": 0.1 * 1.2}, rel=1e-9)
+    assert strips(("front",)) == pytest.approx({"front": 1.5 * 1.2}, rel=1e-9)
+
+
+def test_every_wall_of_a_cut_corner_room_takes_a_hard_lining() -> None:
+    """四角都切、十面都貼厚度不同的板類構造：八塊兩兩相接，網格照樣切得出來（以前的切法會讓整個行程當掉）。"""
+    plan = PlanWalls(4.0, 3.0, SideWall(0.0, 0.0), SideWall(0.0, 0.0), (CornerCut(0.7, 0.7),) * 4)
+    depths = {"front": 0.12, "left": 0.1, "right": 0.1, "back": 0.15, "ceiling": 0.08, "floor": 0.03,
+              "front_left": 0.1, "front_right": 0.05, "back_left": 0.2, "back_right": 0.12}
+    shell = plan.room_shell(2.4, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(4.0, 3.0, 2.4)))
+    mesh = room_shell_mesh.generate_lined_room_mesh(
+        shell, depths_m={name: (depth,) for name, depth in depths.items()}, weld_m=WELD_M, max_frequency_hz=120.0,
+        elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, hard_sided=set(depths))
+    assert {domain.layer for domain in mesh.domains} == set(depths)
+    assert mesh.mesh.volume_m3() == pytest.approx((4.0 * 3.0 - 4 * 0.7 * 0.7 / 2.0) * 2.4, rel=1e-9)
+
+
 def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
     """兩塊貼材只差 0.05 公釐沒對齊，夾出一片很扁的四面體：停下來講是哪裡，不拿去算。"""
     with pytest.raises(ValueError, match="網格品質不夠"):
@@ -362,9 +405,9 @@ def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, obje
 
 # 題名 → 整組最大差 ÷ 整組最大聲壓的上限。
 PHYSICS_LIMITS = {
-    "air_equals_bare_wall": 0.03, "layered_wall_takes_no_room": 0.03, "full_wall_absorber_matches_exact": 0.03,
-    "absorber_over_cavity_matches_exact": 0.03, "cavity_equals_longer_room": 0.03, "piston_equals_smaller_room": 0.03,
-    "slanted_piston_equals_carved_room": 0.03,
+    "air_equals_bare_wall": 0.02, "layered_wall_takes_no_room": 0.02, "full_wall_absorber_matches_exact": 0.02,
+    "absorber_over_cavity_matches_exact": 0.02, "cavity_equals_longer_room": 0.02, "piston_equals_smaller_room": 0.02,
+    "slanted_piston_equals_carved_room": 0.02,
 }
 
 
