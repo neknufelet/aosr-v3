@@ -5,7 +5,7 @@
 
 資料全是考卷自己編的：區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample，前牆 yL 五區）與左右對稱考卷那間假房間
 （``_zone_symmetry_room``），材料庫是合成那 12 筆（``_sample_material_library``）；可調的三種玻璃棉是產品內建的那幾筆
-（材料頁的範圍：棉厚 5、10、20 cm，48K 空腔 0～25 cm、24K 與 96K 沒有空腔）。編的範圍都含 48K 的起跑值（棉 5 cm、空腔 5 cm），
+（材料頁的範圍：棉厚 5、10、15、20 cm，48K 空腔 0～25 cm、24K 與 96K 沒有空腔）。編的範圍都含 48K 的起跑值（棉 5 cm、空腔 5 cm），
 畫面不靠起跑值在不在範圍裡的那一句。截圖存這一題的暫存資料夾（tmp_path），不寫進工作樹。"""
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def test_a_narrowed_range_is_written_in_metres_into_the_picked_zones_only(tmp_pa
         expect(page.locator("#zone-panel-materials")).to_have_attribute("href", "/materials")
         options = page.locator(_cell(page, WOOL, "porous", "low") + " option")
         assert options.evaluate_all("items => items.map(item => [item.textContent, item.value])") == [
-            ["50", "0.05"], ["100", "0.1"], ["200", "0.2"]]
+            ["50", "0.05"], ["100", "0.1"], ["150", "0.15"], ["200", "0.2"]]
         for part, end, value in (("porous", "low", "0.05"), ("porous", "high", "0.2"), ("cavity", "low", "0"), ("cavity", "high", "250")):
             expect(page.locator(_cell(page, WOOL, part, end))).to_have_value(value)
         row_options(page, THIN)

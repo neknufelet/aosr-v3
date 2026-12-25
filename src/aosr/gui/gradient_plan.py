@@ -57,7 +57,7 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.depth_fit import ZoneRange, material_boards_unmeasured, narrowed_family, ranged_misfits
+from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
 from aosr.gui.params_view import advanced_text
@@ -155,7 +155,8 @@ class SearchPlan(BaseModel):
 
 class TargetLine(BaseModel):
     """一組材料在一片的判決：目標代號（命令列寫法）、名字、可不可用、生效上限（公尺；不可用是 None）、
-    哪一條擋住（``case`` 個案上限／``material`` 材料組自己）與一句白話。"""
+    哪一條擋住（``case`` 個案上限／``material`` 材料組自己）與一句白話；放得下的可調材料另記 ``thickest_m``：
+    棉最厚走到哪個規格（公尺，#2162，跟搜尋的厚度上界同一個數字），其餘與舊計畫沒有這一格。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     target: str
@@ -164,6 +165,7 @@ class TargetLine(BaseModel):
     effective_m: float | None
     blocker: Literal["case", "material"] | None
     text: str
+    thickest_m: float | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def zone_of(surface: str) -> tuple[str, str]:
@@ -297,14 +299,15 @@ def _ranges(design: DesignSettings | None) -> dict[tuple[str, str], dict[str, Zo
 
 def used_ranges(plan: SearchPlan, settings: MaterialGradientSettings) -> dict[str, dict[str, dict[str, object]]]:
     """開跑預覽給畫面的（#1199）：有範圍的每一片每一族實際用的範圍——棉厚下上、切過的產品厚度、空腔下上
-    （材料搜尋不調空腔是 None）。只排給人看，不進計畫。"""
+    （材料搜尋不調空腔是 None）。棉厚切到那一片深度放得下的最厚規格（#2162，同搜尋的厚度上界）。只排給人看，不進計畫。"""
     found: dict[str, dict[str, dict[str, object]]] = {}
     for surface, families in plan.ranges.items():
         for code, given in families.items():
             family = settings.family_by_id(code)
             narrowed = narrowed_family(family, given)
+            narrowed = fitting_family(narrowed, plan.max_depths.get(surface, narrowed.max_total_depth_m))
             found.setdefault(surface, {})[code] = {
-                "porous_m": list(given.porous_m), "thicknesses_m": list(narrowed.thicknesses_m),
+                "porous_m": [narrowed.thicknesses_m[0], narrowed.thicknesses_m[-1]], "thicknesses_m": list(narrowed.thicknesses_m),
                 "cavity_m": None if family.initial_cavity_m is None else list(narrowed.cavity_range_m)}
     return found
 

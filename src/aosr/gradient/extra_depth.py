@@ -67,28 +67,16 @@ def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.fl
     return not stack_exceeds_cap(extras_total(thickness, cavity_low, extras), fixed, float(top) if cap is None else cap)
 
 
-def reachable_thickness(top: np.floating, low: float, high: float, cavity_low: np.floating, extras: Sequence[np.floating],
-                        legal: Sequence[float], fixed: float = 0.0, cap: float | None = None) -> float:
-    """棉厚在 ``[low, high]`` 裡搜尋求得到值的最厚那一點（雙精度；逐塊審主線第三步高 3b-01）：連續下降的投影照嚴格比
-    （「厚度＋空腔下界＋板厚」≤ ``top``，同 ``project_to_limits``）走到的最厚，與取規格落得到的最厚合法厚度
-    （:func:`fits_with_extras`，共用比法），取大。替身的訓練盒界與涵蓋說明共用這一把，替身才涵蓋搜尋求值的每一點；
-    只取合法厚度時，上限落在兩格之間（5／7.5／10 cm、上限 8 cm），搜尋走到 8 cm、替身只訓練到 7.5 cm。
-    最薄也放不下就是 ``low``（搜尋把它留在下界）。"""
-    def within(value: np.floating) -> bool:
-        return bool(extras_total(value, cavity_low, extras) <= top)
-
-    good, bad = np.float64(low), np.float64(high)
-    if within(bad):
-        good = bad
-    elif within(good):
-        while good < (middle := good + (bad - good) / 2) < bad:
-            if within(middle):
-                good = middle
-            else:
-                bad = middle
-    snapped = [value for value in legal if low <= value <= high
-               and fits_with_extras(top, np.float64(value), cavity_low, extras, fixed, cap)]
-    return float(max([float(good), *snapped]))
+def wool_cut_by_depth(design: SurfaceDesign, thickness: float) -> bool:
+    """這個棉厚在盒外，而且是深度放不下（空腔與板厚都在下界，:func:`fits_with_extras`）造成的：厚度上界對齊放得下的最厚規格
+    （#2162）之後，起跑樣板可能比它厚，起點要投影進可行域、不是拒收。深度放得下卻在盒外（比可調範圍厚、比材料的最厚規格厚）回 False、照舊拒收。"""
+    if thickness <= design.upper[0]:
+        return False
+    assert design.max_total_depth_m is not None
+    lower = np.asarray(design.lower, dtype=np.float64)
+    low = lower[1] if design.cavity_variable is not None else np.float64(0.0)
+    return not fits_with_extras(np.float64(design.max_total_depth_m), np.float64(thickness), low, depth_extras(lower, design, 0),
+                                design.fixed_depth_m, design.max_total_depth_m)
 
 
 def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,

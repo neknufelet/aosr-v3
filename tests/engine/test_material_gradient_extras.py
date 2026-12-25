@@ -33,6 +33,7 @@ from aosr.materials.construction_models import Assembly, BoardLayer, PorousLayer
 from aosr.materials.search_library import LibraryPreset
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._material_gradient_legacy import before_150mm_settings
 
 PROBE = Path(__file__).with_name("_material_gradient_extras_probe.py")
 PLATE = "plate_wool_gap"
@@ -89,10 +90,12 @@ def _designs(settings: MaterialGradientSettings, preset: str) -> tuple[search.Su
 
 
 def test_old_settings_fingerprints_do_not_move() -> None:
-    """舊家族沒有其他可調參數：寫出來沒有這一格，兩個指紋逐位等於改動前。"""
+    """舊家族沒有其他可調參數：寫出來沒有這一格，兩個指紋逐位等於改動前。#2162 起正式設定多了 150 mm 這一格合法厚度，
+    指紋本來就要變；把那一格拿掉重算仍等於改動前——變的只有它（施工清單寫字用的疊層登記不進指紋）。"""
     settings = _base()
-    assert settings.fingerprint == FINGERPRINT
-    assert settings.full_fingerprint == FULL_FINGERPRINT
+    before = before_150mm_settings(settings)
+    assert settings.stacked and before.fingerprint == FINGERPRINT and before.full_fingerprint == FULL_FINGERPRINT
+    assert settings.fingerprint != FINGERPRINT and settings.full_fingerprint != FULL_FINGERPRINT
     assert all("extra" not in family for family in settings.model_dump(mode="json")["family"])
 
 
@@ -402,3 +405,22 @@ def test_five_variable_slotted_family_writes_and_reads_template_ledger(tmp_path:
     tl.append_template_rows(path, header, rows, start=origin)
     _, loaded = tl.read_template_ledger(path, expected_header=header, start=origin)
     assert loaded[2].phase == "candidate_retune" and loaded[2].variable_names == names
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.parametrize("over", [0.0, 0.02])
+def test_wool_upper_bound_counts_the_layers_in_front(fixed: bool, over: float) -> None:
+    """#2162：棉前面有開縫板的家族，扣完板厚再判最厚合法規格。板厚可調（最薄 9 mm）與不調（12 mm）兩種都核：
+    上限剛好等於「100 mm 棉＋板」時停在 100 mm，再多 20 mm 也不走到買不到的厚度；少 1 mm 就退到 50 mm。
+    只拿棉厚比上限會讓少 1 mm 那一組照樣走到 100 mm。"""
+    from aosr.gradient.fixed_surfaces import designs_with_max_depths
+
+    extras = SLOT_EXTRAS[1:] if fixed else SLOT_EXTRAS
+    plate = 0.012 if fixed else 0.009
+    settings = _settings(_family(SLOT, extras) | {"thicknesses_m": [0.05, 0.1, 0.15]})
+    designs = _designs(settings, SLOT)
+    roomy = designs_with_max_depths(designs, settings, {"floor": round(0.1 + plate + over, 6)})[0]
+    assert roomy.upper[0] == 0.1 and roomy.legal_thicknesses_m == (0.05, 0.1)
+    assert roomy.lower[1:] == designs[0].lower[1:] and roomy.upper[1:] == designs[0].upper[1:]
+    tight = designs_with_max_depths(designs, settings, {"floor": round(0.1 + plate - 0.001, 6)})[0]
+    assert tight.upper[0] == 0.05 and tight.legal_thicknesses_m == (0.05,)

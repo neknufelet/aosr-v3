@@ -9,7 +9,8 @@
 阻抗路徑跟終點同一條：``run.designs_for`` → θ → ``endpoint.materials_from_surfaces`` → ``endpoint.material_impedances``。
 
 訓練：全部原牆、方案存檔（跟全部原牆不同時）、每個家族的角點（每一片同一個角點）、一組混搭、設定檔那幾組隨機。
-留出：全部原牆、方案存檔（跟全部原牆不同時）、一組厚度與空腔都取中間值的混搭、另一個種子的隨機組。
+留出：全部原牆、方案存檔（跟全部原牆不同時）、一組厚度與空腔都取中間值的混搭、每個產品家族夾在最薄與最厚之間的每個合法規格
+（例如 100、150 mm，#2162）指名各放一次、另一個種子的隨機組。
 留出只拿來驗、不拿來建；替身准不准用照舊由精度契約那兩把尺判（:mod:`aosr.physics.fem_reduced_check`）。
 
 材料庫的可最佳化材料（#1082 段 2-3c）：跟開跑同一份家族清單（設定檔的在前、使用者的接在後），樣板構造照那一份構造清單找。
@@ -21,7 +22,7 @@
 補訓練（#1082 段 2-8，:meth:`TrainingSets.extension_sets`）：建好的替身在開跑那一組起跑配置對某個固定材料候選不夠準時，
 再補幾組「候選放在准用它的片、其他片圍著起跑配置變」的訓練材料（交給搜尋的片換原牆／各家族最薄／隨機，其他片多半照方案
 存檔）；核對用的那一組本身不准進訓練（呼叫端比過阻抗剔除），它要留著當留出。
-沒有使用者家族、也沒有固定材料候選時權重、組、訓練說明一個位元都不動；有的話訓練說明換 v2、多記 ``coverage``（:mod:`aosr.gradient.surrogate_coverage`）。
+沒有使用者家族、也沒有固定材料候選時權重不動；有的話訓練說明換 v2、多記 ``coverage``（:mod:`aosr.gradient.surrogate_coverage`）。
 
 家族的其他可調參數（#1564：板厚、縫寬、縫距、孔徑、孔距）也抽：角點多兩組「其他參數都取上限」（最薄棉、空腔下界與放得下的最深），
 原本的角點、最薄與混搭取下限，中間值取中間，隨機組各自在範圍裡均勻抽；權重照「連續變數數」多算這幾格。板厚佔深度，
@@ -46,7 +47,6 @@ from aosr.config.surrogate_training import SurrogateTrainingSettings
 from aosr.gradient import run
 from aosr.gradient.boundary import BoundaryKey, WallBoundaryKey, surface_id
 from aosr.gradient.endpoint import material_impedances, materials_from_surfaces
-from aosr.gradient.extra_depth import reachable_thickness
 from aosr.gradient.material_gradient import (SurfaceDesign, cavity_with, checked_theta, depth_limits, depth_room,
                                              design_top, fits_with, fitted_cavity, layered, limit_exceeds, limit_total)
 from aosr.gradient.surrogate_coverage import COVERAGE_VERSION, TRAINING_VERSION, Coverage, FixedTarget
@@ -236,16 +236,9 @@ class TrainingSets:
         extras = tuple(zip(design.lower[first:], design.upper[first:], strict=True))
         if top is not None and layered(design):
             top = float(design_top(design, np.float64))
-        if top is not None and design.max_total_depth_m is not None:
-            # 厚度上界只取放得進總深度上限（加空腔下界）的：角點、中點、隨機點才都抽得到可行配置（#1113 r1-7）。
-            # 有板厚時加最薄的板（#1564）。取規格那一半跟搜尋同一支（fits_with_extras：不調的層加回去對原上限判），
-            # 不先把板厚下限從頂扣掉再判——兩次減法的捨入跟搜尋的加法不同，最厚那一格搜尋走得到、盒子卻拒（#1468 審查 M2）。
-            plates = [np.float64(bottom) for (bottom, _), extra in zip(extras, design.extras, strict=True) if extra.depth]
-            floor = np.float64(cavity[0] if cavity is not None else 0.0)
-            # 上界是搜尋求得到值的最厚（連續下降走到的、取規格落到的取大，逐塊審主線第三步高 3b-01）：只取合法厚度時上限落在兩格
-            # 之間，搜尋走到上限、替身只訓練到較薄那一格。
-            high = reachable_thickness(np.float64(top), low, high, floor, plates, design.legal_thicknesses_m,
-                                       design.fixed_depth_m, design.max_total_depth_m)
+        # 厚度上界跟搜尋同一份設計：``run.designs_for`` 已經把它對齊放得進總深度上限（加空腔下界、最薄的板、不調的層）的
+        # 最厚合法規格（``fixed_surfaces.depth_fitted_design``，#2162），角點、中點、隨機點才都抽得到可行配置（#1113 r1-7），
+        # 也不會訓練搜尋走不到的厚度。
         return _FamilyBox((low, high), cavity, design.max_total_depth_m, extras, tuple(extra.depth for extra in design.extras),
                           top if layered(design) else None, design.fixed_depth_m)
 
@@ -387,6 +380,22 @@ class TrainingSets:
             sets.append(self._uniform("方案存檔那一份", SAVED))
         return sets
 
+    def _spec_sets(self) -> list[MaterialSet]:
+        """每個產品家族夾在最薄與最厚之間的每一個合法規格（例如 100、150 mm，#2162）指名各放一次，不靠隨機碰巧抽到；
+        各片輪流放，一組放不完接著放下一組。空腔取中間、其他參數取下限。使用者家族照舊只有保證的那一組中間值。"""
+        faces = []
+        for family in self.families:
+            low, high = self.boxes[family].thickness
+            if family in self.user_families:
+                continue
+            for value in self.settings.family_by_id(family).thicknesses_m:
+                if low < value < high:
+                    box = self.boxes[family]
+                    faces.append(self._mounted(family, value, None if box.cavity is None else (box.cavity[0] + box.room(value)) / 2))
+        size = len(self.keys)
+        return [self._cycle(f"各家族中間規格輪流 {start // size}（{'、'.join(_face_word(face) for face in faces[start:start + size])}）",
+                            faces[start:start + size]) for start in range(0, len(faces), size)]
+
     def training_sets(self) -> list[MaterialSet]:
         sets = self._base_sets()
         for family in self.families:
@@ -410,6 +419,7 @@ class TrainingSets:
         for item in self.fixed:
             sets.append(self._fixed_set(f"固定 {item.target}（准用的面片放它、其他各家族中間值輪流，保證留出驗到）", item,
                                         [self._middle(family) for family in self.families]))
+        sets += self._spec_sets()
         holdout = self.sampling.holdout
         return sets + self._random_sets(holdout.seed, holdout.random_sets, "留出")
 

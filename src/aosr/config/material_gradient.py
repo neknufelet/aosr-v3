@@ -15,6 +15,7 @@ import hashlib
 import json
 import tomllib
 from collections.abc import Sequence
+from decimal import Decimal
 from math import inf, nextafter
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
@@ -275,6 +276,24 @@ class ExtraVariableSettings(BaseModel):
         return self
 
 
+class StackedBoards(BaseModel):
+    """一個合法厚度在現場怎麼疊（#2162）：沒有這麼厚的單片時，用幾片產品厚度貼成（例如 150 mm ＝ 100＋50 兩層）。
+    同一種棉緊貼著疊，計算照單一厚度；這一份只給施工清單寫字用，不進搜尋、不進設定指紋。
+    家族與厚度對不對得上由讀檔那一步核（:func:`load_material_gradient_settings`）。"""
+
+    model_config = _FROZEN
+
+    families: tuple[StrictStr, ...] = Field(min_length=1)
+    thickness_m: ExactFloat
+    boards_m: tuple[ExactFloat, ...] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def _adds_up(self) -> Self:
+        if sum(Decimal(repr(value)) for value in self.boards_m) != Decimal(repr(self.thickness_m)):
+            raise ValueError(f"疊層 {list(self.boards_m)} m 加起來不是 {self.thickness_m} m")
+        return self
+
+
 class FamilySettings(BaseModel):
     """一個樣板家族：哪些 preset、合法棉板厚度、空腔範圍、每面總深度上限（公尺），與換樣板用的構造和合法初值。
 
@@ -342,7 +361,7 @@ class FamilySettings(BaseModel):
 
 
 class MaterialGradientSettings(BaseModel):
-    """六節：下降、重調、候選確認、換樣板、匯出、家族；一個 preset 最多屬於一個家族。"""
+    """六節：下降、重調、候選確認、換樣板、匯出、家族；一個 preset 最多屬於一個家族。另有施工清單用的疊層登記（``stacked``，#2162）。"""
 
     model_config = _FROZEN
 
@@ -352,6 +371,7 @@ class MaterialGradientSettings(BaseModel):
     templates: TemplateSettings
     export: ExportSettings
     family: tuple[FamilySettings, ...] = Field(min_length=1)
+    stacked: tuple[StackedBoards, ...] = Field(default=(), exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _distinct_families(self) -> Self:
@@ -387,7 +407,7 @@ class MaterialGradientSettings(BaseModel):
         """庚二以前的欄位（扣掉 ``[templates]`` 與家族的換樣板三欄）驗證後內容的正規化 JSON SHA-256 十六進位指紋，
         寫進庚二步驟帳本標頭與 ``project.json``；跟加欄之前同一份設定算出來逐位相同（``warm_start`` 加欄之後只在關著時成立，
         開著指紋就變，#1050）。"""
-        content = self.model_dump(mode="json", exclude={"templates"})
+        content = self.model_dump(mode="json", exclude={"templates", "stacked"})
         _drop_warm_start_off(content)
         content["family"] = [{key: value for key, value in family.items() if key not in _TEMPLATE_FIELDS}
                              for family in content["family"]]
@@ -395,8 +415,8 @@ class MaterialGradientSettings(BaseModel):
 
     @property
     def full_fingerprint(self) -> str:
-        """全部欄位（含 ``[templates]`` 與家族的換樣板三欄）的指紋，寫進換樣板帳本標頭。"""
-        content = self.model_dump(mode="json")
+        """全部欄位（含 ``[templates]`` 與家族的換樣板三欄）的指紋，寫進換樣板帳本標頭；施工清單寫字用的 ``stacked`` 不影響搜尋，不算。"""
+        content = self.model_dump(mode="json", exclude={"stacked"})
         _drop_warm_start_off(content)
         return _digest(content)
 
@@ -419,10 +439,29 @@ def _digest(content: object) -> str:
 
 
 def load_material_gradient_settings(path: str | Path) -> MaterialGradientSettings:
-    """讀 ``[descent]``、``[retune]``、``[candidates]``、``[templates]``、``[export]``、``[[family]]``；缺節、多欄或數字不合就報錯。"""
+    """讀 ``[descent]``、``[retune]``、``[candidates]``、``[templates]``、``[export]``、``[[family]]``、``[[stacked]]``；缺節、多欄或數字不合就報錯。"""
     with Path(path).open("rb") as config_file:
         data = tomllib.load(config_file)
-    return MaterialGradientSettings.model_validate(data)
+    settings = MaterialGradientSettings.model_validate(data)
+    _check_stacks(settings)
+    return settings
+
+
+def _check_stacks(settings: MaterialGradientSettings) -> None:
+    """設定檔的疊層登記要對得上家族（#2162）：疊成的厚度與每一片都是那一族的合法厚度、同一族同一厚度只列一次。
+    這一份沒有的家族跳過（換過家族代號的設定檔照收），施工清單對不到就不寫；出貨的那一份有沒有寫錯代號由考卷守。"""
+    legal = {family.id: family.thicknesses_m for family in settings.family}
+    seen: set[tuple[str, float]] = set()
+    for item in settings.stacked:
+        for family_id in item.families:
+            if family_id not in legal:
+                continue
+            unknown = [value for value in (item.thickness_m, *item.boards_m) if value not in legal[family_id]]
+            if unknown:
+                raise ValueError(f"疊層 {item.thickness_m} m：{unknown} 不是家族 {family_id} 的合法厚度")
+            if (family_id, item.thickness_m) in seen:
+                raise ValueError(f"家族 {family_id} 的疊層 {item.thickness_m} m 列了兩次")
+            seen.add((family_id, item.thickness_m))
 
 
 def with_max_steps(settings: MaterialGradientSettings, max_steps: int) -> MaterialGradientSettings:

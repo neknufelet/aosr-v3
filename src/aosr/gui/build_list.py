@@ -2,7 +2,7 @@
 
 只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。切角房改過的斜牆
 也列（4a-01），貼哪裡寫角名、3D 照斜牆兩端塗。
-名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
+名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組），沒有單片的棉厚另寫怎麼疊（150 mm 寫「100＋50 兩層」）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
 沒填板厚的薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
 """
 from __future__ import annotations
@@ -13,20 +13,24 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CORNERS, PlanEdge
-from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
+from aosr.gui.material_names import MaterialName, layers_name, material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
     SurfaceMaterial, layer_depth_m)
-from aosr.materials.library import LibraryEntry
+from aosr.materials.library import LibraryEntry, OptimizableEntry
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_plan import RoomPlan, plan_limits
 from aosr.reporting.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
 _WALL_ORDER = ("x0", "xL", "y0", "yL", "ceiling", "floor", *CORNER_WORDS)
+# 認「這一層是不是那個疊出來的厚度」時放過的差（公尺）：名字只寫到公釐，小於它的差現場看不出來。
+_SAME_THICKNESS_M = 1e-6
 
 
 class BuildPatch(BaseModel):
@@ -86,10 +90,28 @@ class _Piece:
     area_known: bool = True
 
 
-def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
-    if piece.scattering_known:
-        return scattered_material_name(piece.design, piece.scattering, library).text
-    return material_name(piece.design, library).text
+def _stack_note(layer: Layer, library: Sequence[LibraryEntry], settings: MaterialGradientSettings) -> str:
+    """沒有這麼厚的單片、現場要疊的棉（#2162）：「（100＋50 兩層）」；其他層是空字串。哪個厚度怎麼疊只讀搜尋設定
+    的 ``[[stacked]]``，家族照材料庫那一筆（除了厚度其餘參數都一樣）認。"""
+    if not isinstance(layer, PorousLayer):
+        return ""
+    alike = {entry.id for entry in library if isinstance(entry, OptimizableEntry)
+             and entry.porous.model_copy(update={"thickness_m": layer.thickness_m}) == layer}
+    boards = next((item.boards_m for item in settings.stacked if alike & set(item.families)
+                   and abs(item.thickness_m - layer.thickness_m) < _SAME_THICKNESS_M), None)
+    if boards is None:
+        return ""
+    count = "兩" if len(boards) == 2 else str(len(boards))
+    return f"（{'＋'.join(f'{board * 1000:g}' for board in boards)} {count}層）"
+
+
+def _name(piece: _Piece, library: Sequence[LibraryEntry], settings: MaterialGradientSettings) -> str:
+    found: MaterialName = (scattered_material_name(piece.design, piece.scattering, library) if piece.scattering_known
+                           else material_name(piece.design, library))
+    if not found.composed:
+        return found.text  # 材料庫登記過的一筆照它自己的名字
+    return "＋".join(layers_name([layer], library).text + _stack_note(layer, library, settings)
+                    for layer in _layers(piece.design))
 
 
 def _clip_2d(points: list[tuple[float, float]], axis: int, bound: float, keep_above: bool) -> list[tuple[float, float]]:
@@ -208,11 +230,12 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
     # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     groups: dict[tuple[str, str, str], list[_Piece]] = {}
     for piece in changed:
         # 散射只比數字、不比出處文字（跟 03 換材料同一套判法，丙丁 Fable L1）：只差出處的兩區照樣併成一行。
         scattering = repr(scattering_numbers(piece.scattering))
-        groups.setdefault((_name(piece, library), _method_key(piece.design), scattering), []).append(piece)
+        groups.setdefault((_name(piece, library, settings), _method_key(piece.design), scattering), []).append(piece)
     names = wall_words(scheme) | CORNER_WORDS
 
     def order(item: tuple[tuple[str, str, str], list[_Piece]]) -> tuple[float, str, str, str]:
