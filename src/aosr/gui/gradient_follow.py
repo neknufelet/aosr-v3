@@ -44,6 +44,8 @@ from starlette.routing import Route
 
 from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
+from aosr.config.paths import config_path
+from aosr.config.quality_targets import load_quality_targets
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
@@ -62,6 +64,7 @@ from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
 from aosr.materials.construction_models import MountedOnWall
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"
 ADOPTED_FROM: Final = "adopted_from_gradient_job"
@@ -197,11 +200,33 @@ def _ledger_version(path: Path) -> object:
     return header.get("ledger_version") if isinstance(header, dict) else None
 
 
+def _scored_as_now(folder: Path) -> bool:
+    """這一場搜尋記的評分身分是不是現在開跑會記的那一個。照原始 JSON 讀（網頁行程不載入物理）；沒記、讀不出都是否。"""
+    try:
+        project = json.loads((folder / PROJECT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    purpose = project.get("purpose") if isinstance(project, dict) else None
+    if not isinstance(purpose, str):
+        return False
+    try:
+        present = gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), purpose).fingerprint
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+    return bool(project.get("objective_settings_fingerprint") == present)
+
+
 def search_rulers(folder: Path) -> tuple[reference_only.SearchRuler | None, reference_only.SearchRuler | None]:
-    """這一次搜尋用哪把低頻尺：照主帳本認的、照換樣板那張表認的（兩本成對才算）；認不出是 None，畫面就不寫頻段、不講能不能比。"""
+    """這一次搜尋用哪把低頻尺：照主帳本認的、照換樣板那張表認的（兩本成對才算）；認不出是 None，畫面就不寫頻段、不講能不能比。
+
+    帳本版本是現在的還不夠：左右差改成先平滑（#2161）沒有換帳本版本。``project.json`` 記的評分身分跟現在不同、沒記或讀不出，
+    就不說是現在的尺：頻段不寫（舊尺那一段的頻段是更早那一把），換樣板那張表講不能跟總分比。"""
     found = _ledger_version(folder / LEDGER_FILE), _ledger_version(folder / TEMPLATES_FILE)
-    return (next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None),
-            next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None))
+    main = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None)
+    templates = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None)
+    if main != "current" or _scored_as_now(folder):
+        return main, templates
+    return None, "old" if templates == "current" else templates
 
 
 def _tried_ids(rounds: Sequence[Mapping[str, object]]) -> list[str]:

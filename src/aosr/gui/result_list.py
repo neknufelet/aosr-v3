@@ -213,7 +213,7 @@ class ResultList:
         self.quality_targets_path = quality_targets_path
         self.settings_fingerprints: dict[str, str] = {}
         self.stage_one_fingerprints: dict[str, str] = {}
-        self._cache: dict[Path, tuple[tuple[int, int], ResultSummary, dict[str, object] | None]] = {}
+        self._cache: dict[Path, tuple[tuple[int, int, int, int], ResultSummary, dict[str, object] | None]] = {}
 
     def list(self, paths: list[Path], result_status: Callable[[str], ResultStatus],
              saved_scheme: SchemeLookup = _no_saved_scheme) -> list[ResultSummary]:
@@ -234,7 +234,8 @@ class ResultList:
                 stat = path.stat()
             except OSError:
                 continue
-            key = (stat.st_mtime_ns, stat.st_size)
+            # 修改時間與大小可以照原樣搬回來，檔案編號與狀態變更時間不行（同 search_best.BestCache；#2161 審查）。
+            key = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
             cached = self._cache.get(path)
             # 搜尋帳和檢查結果可能在這一跑之後才補齊，組名跟著結果頁現讀。
             if cached is None or cached[0] != key or cached[1].calculation_label in SEARCH_RESULT_LABELS.values():

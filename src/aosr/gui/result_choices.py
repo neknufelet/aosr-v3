@@ -12,6 +12,10 @@ from aosr.gui.result_view import ResultView, _frequency_plot_data, frequency_res
 from aosr.gui.search_view import search_path
 from aosr.gui.zone_result import BaselineRefused, derive_baseline, is_zoned
 from aosr.reporting.result import SchemeResult
+from aosr.scoring.contract import QualityCategory
+from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
+from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint
+from aosr.scoring.low_frequency_three_axis_contract import THREE_AXIS_EVALUATOR_VERSION, THREE_AXIS_SCORE_VERSION
 from aosr.search.labels import STABILITY_LIMITATION
 from aosr.search.placement_stability import StabilityArithmetic
 from aosr.search.placement_stability_attach import _read_refined, fresh_summary
@@ -24,6 +28,10 @@ from aosr.search.store import SearchStore
 
 GROUP_NAMES = ("A 組", "B 組", "C 組")
 _SEARCH_ORIGINS = ("search_candidate", "search_baseline")
+# 名次與擺位檢查是舊低頻尺排的（#2161）：頁面上的分數用現在的尺重量過，兩邊不能講誰好誰壞。
+OLD_RULER_NOTICE = "這場搜尋用的是舊的低頻算法，名次不能跟現在的分數比；下面幾組只供查閱。"
+_OLD_RULER_NOTE = "原搜尋的候選，只供查閱。"
+_OLD_RULER_STABILITY = "擺位搜尋時的 2 公分檢查也是舊的低頻算法，不列出。"
 
 
 @dataclass(frozen=True)
@@ -114,7 +122,34 @@ def _ordered_choices(store: SearchStore, ranked: tuple[RefineRow, ...],
     return _ChoiceSet(ranked, arithmetic, tuple(available))
 
 
-def _cards(opened: SchemeResult, choices: _ChoiceSet) -> dict[str, object]:
+def _on_present_ruler(saved: SchemeResult, registry: QualityTargets) -> bool:
+    """這一組存的低頻分數是不是現在這把三項低頻尺算的：設定指紋、量測版本、分數版本都要對上。
+
+    沒評低頻那一類的就沒有兩把尺的問題；評了但讀不出版本、登記簿查不到這個用途，一律當不是。"""
+    low = [item for item in saved.candidate.evaluations if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE]
+    try:
+        present = low_frequency_settings_fingerprint(registry.stage_one(saved.scheme.purpose)) if low else ""
+    except (KeyError, TypeError, ValueError):
+        return False
+    return all(item.settings_fingerprint == present and isinstance(item.payload, LowFrequencyResponsePayload)
+               and item.payload.evaluation.evaluator_version == THREE_AXIS_EVALUATOR_VERSION
+               and item.payload.score_version == THREE_AXIS_SCORE_VERSION for item in low)
+
+
+def _reading_cards(opened: SchemeResult, choices: _ChoiceSet) -> dict[str, object]:
+    """名次是舊尺排的：各組照樣能切換查閱，不標推薦與最好，也不講誰扣分多。"""
+    cards: list[dict[str, object]] = []
+    for name, _row, saved in choices.available:
+        current = saved.origin == opened.origin
+        cards.append({"label": name, "current": current, "recommended": False, "top_score": False,
+                      "note": _OLD_RULER_NOTE, "preview": None if current else _preview(saved)})
+    return {"cards": cards, "notice": OLD_RULER_NOTICE,
+            "stability_note": _OLD_RULER_STABILITY if choices.arithmetic else _stability_note(None, {})}
+
+
+def _cards(opened: SchemeResult, choices: _ChoiceSet, registry: QualityTargets) -> dict[str, object]:
+    if not all(_on_present_ruler(saved, registry) for _name, _row, saved in choices.available):
+        return _reading_cards(opened, choices)
     recommended = choices.available[0][1]
     arithmetic = choices.arithmetic
     winner = arithmetic.minimax_winner if arithmetic else None
@@ -163,7 +198,7 @@ def result_summary_fields(data_dir: Path, result: SchemeResult, view: ResultView
                           registry: QualityTargets) -> dict[str, object]:
     fields: dict[str, object] = {"summary": build_summary(result, view, registry).model_dump()}
     if choices := _result_choices(data_dir, result):
-        fields["result_choices"] = _cards(result, choices)
+        fields["result_choices"] = _cards(result, choices, registry)
     elif result.origin.kind in _SEARCH_ORIGINS:
         fields["result_choices"] = {"cards": [], "notice": "讀不到搜尋推薦。"}
     return fields

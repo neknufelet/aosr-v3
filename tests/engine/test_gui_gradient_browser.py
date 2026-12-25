@@ -44,6 +44,7 @@ from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
 )
 from tests.engine.test_material_gradient_library import _optimizable
+from tests.engine.test_gui_vpr_stage3 import UNSMOOTHED_OBJECTIVE, scored_with
 
 POLL_MS = 5000
 NOTE = "注意：材料 my_wool 的空腔不調（固定 0.05 m）"
@@ -813,9 +814,15 @@ def test_template_tries_table_keeps_quick_and_retuned_apart_and_says_why_a_round
         expect(box).to_contain_text("第 1 輪：現狀 2.9358；都沒換：沒有超過改善門檻")
         expect(box).to_contain_text("第 2 輪沒開：換樣板求值到上限")
         # 表下那一句照這一次用的低頻尺講（#2142 審查）：認不出就不提跟總分比不比得起來；換尺之前搜的才講不能比。
+        # 帳本版本一樣、評分身分是左右差還沒平滑那時的（#2161 審查），也講不能比。
         hint = box.locator("p.hint")
         expect(hint).to_contain_text("合分越小越好。快篩是")
-        for ledger_version, template_version, words in (("v7", "v4", "算法跟結果頁的總分一樣"), ("v6", "v3", "用的是舊的低頻分數，不能跟總分比")):
+        unlike = "用的是舊的低頻分數，不能跟總分比"
+        for ledger_version, template_version, project, words in (
+                ("v7", "v4", scored_with(), "算法跟結果頁的總分一樣"), ("v6", "v3", scored_with(), unlike),
+                ("v7", "v4", scored_with(), "算法跟結果頁的總分一樣"),
+                ("v7", "v4", scored_with(objective_settings_fingerprint=UNSMOOTHED_OBJECTIVE), unlike)):
+            (folder / folder_files.PROJECT_FILE).write_text(json.dumps(project), encoding="utf-8")
             (folder / folder_files.LEDGER_FILE).write_text(
                 json.dumps({"ledger_version": f"aosr.material_gradient_ledger.{ledger_version}"}) + "\n", encoding="utf-8")
             header = {"ledger_version": f"aosr.material_gradient_templates.{template_version}"}

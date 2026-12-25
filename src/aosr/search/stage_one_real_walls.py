@@ -80,10 +80,17 @@ def ruler_of(result: StageOneResult) -> str:
     return result.three_axis_settings.fingerprint
 
 
+def _ruler_versions(result: StageOneResult) -> tuple[str | None, str | None]:
+    return (None if result.three_axis_evaluation is None else result.three_axis_evaluation.evaluator_version,
+            None if result.three_axis is None else result.three_axis.score_version)
+
+
 def _same_ruler(result: StageOneResult, shell: StageOneResult) -> None:
     """真牆要跟那一席的空殼驗證結果用同一把三項尺才能並列；兩邊的牆本來就不同，不比牆。"""
     if ruler_of(result) != ruler_of(shell):
         raise ComputeFailed("三項低頻尺的設定指紋跟這一席的空殼驗證結果不同，不能並列")
+    if _ruler_versions(result) != _ruler_versions(shell):
+        raise ComputeFailed("三項低頻尺的量測或分數版本跟這一席的空殼驗證結果不同，不能並列")
 
 
 def read_verified(store: SearchStore, job: CandidateJob, shell: StageOneResult) -> StageOneResult:

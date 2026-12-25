@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
 from tests.engine._gui_cache import gui_startup_identity_memo
+from aosr.gui import result_list
 from aosr.gui.app import STATIC, GuiSettings, create_app
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_list import ResultList, summarize_result
@@ -129,6 +131,51 @@ def test_result_list_sees_stage_one_weight_change(tmp_path: Path, result: Scheme
     assert old in text
     registry.write_text(text.replace(old, 'name = "wide_dip_rms_low_db"\nvalue = 3.0', 1), encoding="utf-8")
     assert rows.list([path], lambda _: ResultStatus())[0].registry_text == "改過：打開時自動重新排名或重量，不用再計算完整數據"
+
+
+def test_result_list_notices_a_file_swapped_at_the_same_size_and_time(tmp_path: Path, result: SchemeResult) -> None:
+    """#2161 審查：同一個檔名換成另一份同大小、同修改時間的檔（保留時間戳的還原），清單不准沿用換掉之前的摘要。
+
+    換檔分兩種：整份換上去（檔案編號變）、原地改寫（只有狀態變更時間變）。沒動過的檔照樣不重讀。"""
+    path = tmp_path / "results" / f"{'b' * 32}{'.json'}"
+    path.parent.mkdir()
+    texts = [item.model_dump_json() for item in (result, result.model_copy(update={"purpose_settings": changed_snapshot(result)}))]
+    size = max(len(text.encode()) for text in texts)
+    now, other = (text.encode().ljust(size) for text in texts)
+    stamp = (1_700_000_000_000_000_000,) * 2
+
+    def put(content: bytes, *, whole: bool) -> None:
+        target = path.with_suffix(".part") if whole else path
+        target.write_bytes(content)
+        os.utime(target, ns=stamp)
+        if whole:
+            target.replace(path)
+
+    rows = ResultList(result.physics_identity, control.TARGETS)
+    seen = []
+    for content, whole in ((now, True), (other, True), (now, False), (other, False)):
+        put(content, whole=whole)
+        assert (path.stat().st_mtime_ns, path.stat().st_size) == (stamp[0], size)
+        seen.append(rows.list([path], lambda _: ResultStatus())[0].registry_text)
+    changed = "改過：打開時自動重新排名或重量，不用再計算完整數據"
+    assert seen == ["跟現在相同", changed, "跟現在相同", changed]
+
+
+def test_result_list_reads_an_untouched_file_once(tmp_path: Path, result: SchemeResult, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "results" / f"{'b' * 32}{'.json'}"
+    path.parent.mkdir()
+    save_result(result, path)
+    rows = ResultList(result.physics_identity, control.TARGETS)
+    calls: list[Path] = []
+    real = result_list.summarize_result
+
+    def counted(path: Path, physics: str, current: dict[str, str], stage_one: dict[str, str]) -> result_list.ResultSummary:
+        calls.append(path)
+        return real(path, physics, current, stage_one)
+
+    monkeypatch.setattr(result_list, "summarize_result", counted)
+    assert rows.list([path], lambda _: ResultStatus()) == rows.list([path], lambda _: ResultStatus())
+    assert calls == [path]
 
 
 def test_summary_v3_is_old_format(tmp_path: Path, result: SchemeResult) -> None:

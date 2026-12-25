@@ -31,7 +31,7 @@ from aosr.scoring.low_frequency_three_axis import (
     evaluate_coherent_sum, evaluate_three_axis, recompute_stored_score, score_three_axis,
 )
 from aosr.scoring.low_frequency_three_axis_contract import (
-    AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisMeasureSettings,
+    AXIS_COMPONENTS, COHERENT_SUM_ID, SCORE_VERSIONS, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisMeasureSettings,
     ThreeAxisPayload, ThreeAxisPressureInput, ThreeAxisScore,
 )
 from aosr.scoring.low_frequency_three_axis_settings import ThreeAxisSettings, three_axis_settings
@@ -332,6 +332,10 @@ class StageOneResult(BaseModel):
         # 目標與分項權重的列由設定自己守；三軸相加那張表它不守，多一列少一列在這裡擋。
         if tuple(name for name, _ in settings.axis_weights) != tuple(AXIS_COMPONENTS):
             raise ValueError("結果存下的三項低頻尺設定，三軸相加的權重必須剛好是三軸各一次")
+        # 兩份量測是同一次算出來的；分開核都對得上自己的分數，湊起來版本不同就是兩份檔拼的（#2161 審查）。
+        if summed is not None and summed.evaluator_version != pair.evaluator_version:
+            raise ValueError("結果的三項低頻尺，左右各自量與左右疊加的版本不同，不是同一次算的："
+                             f"{pair.evaluator_version} 配 {summed.evaluator_version}")
         self._check_three_axis(pair, self.three_axis, settings, "speaker_pair")
         if summed is not None:
             self._check_three_axis(summed, self.three_axis_coherent_sum, settings, "coherent_sum")
@@ -508,6 +512,10 @@ def reload_stage_one_result(
     return LoadedStageOneResult(result=result, standing=standing, stored=stored, note=seats_note, comparable=not misplaced)
 
 
+# 比較身分還沒記三項低頻尺版本時唯一的那一版（#2161 之前）。
+_FIRST_THREE_AXIS_VERSION: Final = "aosr.scoring.low_frequency_three_axis.v1"
+
+
 @dataclass(frozen=True)
 class StageOneComparisonIdentity:
     """同表必須固定的量法、聲道、相對座位與材料；房型與絕對擺位留給比較。"""
@@ -528,6 +536,15 @@ class StageOneComparisonIdentity:
     # 三項低頻尺的設定（#1966 起搜尋照它排）：換了頻段、平滑或權重就不是同一把尺。舊紀錄沒有這一格是空字串，跟任何一把尺
     # 都不同；不進 == 的理由同 purpose。
     three_axis_settings_fingerprint: str = field(default="", compare=False, metadata={"label": "三項低頻尺設定指紋"})
+    # 量法改了（#2161 左右差先平滑）就不是同一個量；設定指紋是檔案自己寫的，量測與分數版本另外各比一次。不進 == 的理由同上。
+    three_axis_evaluator_version: str = field(default="", compare=False, metadata={"label": "三項低頻尺量測版本"})
+    three_axis_score_version: str = field(default="", compare=False, metadata={"label": "三項低頻尺分數版本"})
+
+    def __post_init__(self) -> None:
+        """記過設定指紋、沒記版本的舊細算摘要：那時只有第一版，照第一版讀。連指紋都沒有的更舊摘要照樣留空。"""
+        if self.three_axis_settings_fingerprint and not self.three_axis_evaluator_version and not self.three_axis_score_version:
+            object.__setattr__(self, "three_axis_evaluator_version", _FIRST_THREE_AXIS_VERSION)
+            object.__setattr__(self, "three_axis_score_version", SCORE_VERSIONS[_FIRST_THREE_AXIS_VERSION])
 
 
 def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonIdentity:
@@ -546,7 +563,9 @@ def stage_one_comparison_identity(result: StageOneResult) -> StageOneComparisonI
         receiver_layout_fingerprint=result.scheme.receiver_set.layout_fingerprint,
         low_frequency_axis=result.low_frequency_axis, energy_column=result.evaluation.energy_column,
         wall_and_air_assumptions=wall_and_air, purpose=result.scheme.purpose,
-        three_axis_settings_fingerprint="" if result.three_axis is None else result.three_axis.settings_fingerprint)
+        three_axis_settings_fingerprint="" if result.three_axis is None else result.three_axis.settings_fingerprint,
+        three_axis_evaluator_version="" if result.three_axis_evaluation is None else result.three_axis_evaluation.evaluator_version,
+        three_axis_score_version="" if result.three_axis is None else result.three_axis.score_version)
 
 
 def identity_differences(a: StageOneComparisonIdentity, b: StageOneComparisonIdentity) -> tuple[str, ...]:
