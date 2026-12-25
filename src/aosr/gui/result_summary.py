@@ -42,6 +42,7 @@ from aosr.scoring.reverberation_cost import target_intervals
 MID_BANDS_HZ = (500.0, 1000.0)
 Verdict = Literal["within", "below", "above", "mixed", "none"]
 NOTHING_OVER = "沒有超過警戒線的地方"
+_FLOAT_TAIL = 1e-9  # 同一條曲線整條平移後各項會差 1e-15 左右，那是浮點尾數，不是變差
 # 頻響那條線從這裡起加進幾何聲學（切換頻率的下限）。
 FULL_RANGE_NOTE = f"{CROSSOVER_LOWER_FLOOR_HZ:g} Hz 以上含幾何聲學"
 
@@ -174,7 +175,7 @@ def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
 
 
 def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: QualityTargets) -> SummaryFigure | None:
-    """貼了以後低頻哪一項多扣最多分（份量乘上那一軸的權重，加起來就是低頻扣分）；沒有哪一項多扣到 0.1 就沒有。"""
+    """貼了以後低頻哪一項多扣最多分（份量乘上那一軸的權重，加起來就是低頻扣分）；沒有哪一項多扣就沒有。"""
     def parts(result: SchemeResult) -> dict[ComponentName, float]:
         score = low_frequency_score(result, registry)
         weights = dict(score.axis_weights) if score is not None else {}
@@ -183,9 +184,10 @@ def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: 
     before, after = parts(baseline), parts(design)
     gaps = {name: after[name] - before[name] for name in after if name in before}
     name = max(gaps, key=lambda item: gaps[item], default=None)
-    if name is None or float(f"{gaps[name]:.1f}") <= 0:
+    if name is None or gaps[name] <= _FLOAT_TAIL:
         return None
-    return _low_figure("low_worst", "變差最多", LABELS[name], f"扣分多 {gaps[name]:.1f}")
+    shown = f"{gaps[name]:.1f}"
+    return _low_figure("low_worst", "變差最多", LABELS[name], "扣分多不到 0.1" if shown == "0.0" else f"扣分多 {shown}")
 
 
 def _channel_texts(result: SchemeResult, own: dict[str, float]) -> dict[str, str]:

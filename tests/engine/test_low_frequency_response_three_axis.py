@@ -439,6 +439,18 @@ def test_the_low_frequency_item_that_got_worst_is_named_with_its_cost(saved: Sch
     assert improvement(even, tilted, _registry()).low_frequency_worst is None
 
 
+@pytest.mark.parametrize(("gap_db", "words"), [(0.04, "扣分多不到 0.1"), (0.08, "扣分多 0.1"), (0.0, None)])
+def test_a_small_step_back_is_still_named_and_a_tie_or_an_all_round_gain_is_not(
+        saved: SchemeResult, gap_db: float, words: str | None) -> None:
+    """#2163：左右差只多 0.04 dB 也是變差，照樣點名、寫不到 0.1；一樣大、或反過來每一項都沒變差，就沒有這一列。"""
+    left = ref.rough_seats(ref.axis_hz(LowFrequencyAxis.SEARCH_48), 4)
+    even, tilted = (_with_low(_renamed(saved, name), ref.energies(left, {seat: curve + gap for seat, curve in left.items()}))
+                    for name, gap in (("even", 0.0), ("tilted", gap_db)))
+    worst = improvement(tilted, even, _registry()).low_frequency_worst
+    assert (worst and (worst.value_text, worst.detail_text)) == (words and ("中低頻左右差", words))
+    assert improvement(even, tilted, _registry()).low_frequency_worst is None
+
+
 def test_result_page_figures_keep_their_meaning_under_the_new_ruler(saved: SchemeResult) -> None:
     """主位低頻起伏仍是主位扣掉自己那條直線的均方根（30–300 Hz）、標明不計分；座位間差異是新尺的座位差。答案另外算。"""
     hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
