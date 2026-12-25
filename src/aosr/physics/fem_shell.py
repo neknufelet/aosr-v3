@@ -22,6 +22,7 @@ from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import eigsh
 from skfem import Basis, BilinearForm, ElementTetP2, FacetBasis, MeshTet, asm
+from skfem.helpers import grad
 from skfem.models.poisson import laplace, mass
 
 from aosr.geometry.room_shell_mesh import ShellMesh
@@ -124,11 +125,14 @@ def assemble_region(operators: ShellOperators, region: MediumRegion) -> RegionOp
     if not math.isclose(math.hypot(nx, ny, nz), 1.0, rel_tol=1e-9):
         raise ValueError("介質的法向必須是單位向量")
 
-    @BilinearForm
-    def along_normal(u, v, _w):  # type: ignore[no-untyped-def]
-        return (nx * u.grad[0] + ny * u.grad[1] + nz * u.grad[2]) * (nx * v.grad[0] + ny * v.grad[1] + nz * v.grad[2])
+    def slope(field: NDArray[np.float64]) -> NDArray[np.float64]:
+        gradient = grad(field)
+        return np.asarray(nx * gradient[0] + ny * gradient[1] + nz * gradient[2], dtype=np.float64)
 
-    normal = _csr(asm(along_normal, basis))
+    def along_normal(u: NDArray[np.float64], v: NDArray[np.float64], _w: object) -> NDArray[np.float64]:
+        return slope(u) * slope(v)
+
+    normal = _csr(asm(BilinearForm(along_normal), basis))
     return RegionOperators(region, normal, _csr(stiffness - normal), inertia)
 
 

@@ -1,6 +1,6 @@
 """#2167 貼材體積的量測子行程（構造求值要雙精度，由父行程注入環境）：逐題算出數字，考卷只比數字。
 
-用法：``python -m tests.engine._plan_lining_probe 題名…``，標準輸出最後一行是 ``{題名: 量到的數或 {"error": 訊息}}``。
+用法：``python -m tests.engine._plan_lining_probe 輸出檔 題名…``，輸出檔是 ``{題名: 量到的數或 {"error": 訊息}}``；不給題名就全跑。
 
 每一題都走新舊程式都有的入口（報表那一路 :func:`solve_plan_reports`、分片那一路 :func:`fem_slices.solve_slice`），
 在求解器交回聲壓的那一刻攔下來；所以改動前的主線跑這一支會得到不一樣的數，不是匯入失敗。房間、材料都是考卷自己編的。
@@ -31,7 +31,7 @@ from aosr.materials.construction_models import (
 )
 from aosr.physics import fem_batch, three_lane_report_plan as plan_report
 from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses
-from aosr.physics.report_plan import PlanCornerMaterial
+from aosr.physics.report_plan import CornerName, PlanCornerMaterial
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.wall_surfaces import wall_normal_impedances
 from aosr.runtime import child_process_env, configure_calculation_jax, configure_jax
@@ -66,12 +66,15 @@ def solve(room: plan_report.PlanRoom, materials: Mapping[Wall, SurfaceMaterial],
           corners: Mapping[str, SurfaceMaterial] | None = None) -> Pressures:
     """報表那一路真的送給求解器的東西，真解 ``frequencies_hz`` 這幾頻；回 (喇叭×座位, 頻點) 的複數聲壓。"""
     axis = tuple(float(value) for value in frequencies_hz)
-    real_axis, real_solver = low_frequency_axis_frequencies, fem_batch.solve_plan_fem_energies_many
+    real_axis = low_frequency_axis_frequencies
+    real_solver = cast(Callable[..., dict[str, dict[tuple[str, str], fem_batch.FemEnergyValues]]],
+                       fem_batch.solve_plan_fem_energies_many)
 
     def capture(**kwargs: object) -> object:
-        solved = real_solver(**kwargs)["case"]  # type: ignore[arg-type]
-        raise _Solved(np.array([solved[s, r].pressures for s in sources for r in receivers]))  # type: ignore[attr-defined]
+        solved = real_solver(**kwargs)["case"]
+        raise _Solved(np.array([solved[s, r].pressures for s in sources for r in receivers]))
 
+    corner_materials = {cast(CornerName, name): PlanCornerMaterial(material=item) for name, item in (corners or {}).items()}
     plan_report._solve_room.cache_clear()
     with (patch.object(plan_report, "low_frequency_axis_frequencies", lambda axis_name: (axis, real_axis(axis_name)[1])),
           patch.object(plan_report, "solve_plan_fem_energies_many", capture)):
@@ -80,8 +83,7 @@ def solve(room: plan_report.PlanRoom, materials: Mapping[Wall, SurfaceMaterial],
                 room=room, source_model=OMNI, sources=dict(sources), receivers=dict(receivers), sound_speed_m_s=SPEED,
                 density_kg_m3=RHO, materials_by_wall=dict(materials), scattering_by_wall=None, capability=None,
                 reflection_order_k=1, low_frequency_axis=LowFrequencyAxis.SEARCH,
-                corner_materials={name: PlanCornerMaterial(material=item)  # type: ignore[misc]
-                                  for name, item in (corners or {}).items()} or None)
+                corner_materials=corner_materials or None)
         except _Solved as done:
             return done.pressures
     raise AssertionError("報表那一路沒有叫有限元素求解器")
@@ -347,8 +349,8 @@ def slice_key_tells_linings_apart() -> dict[str, object]:
 
     def record(**kwargs: object) -> object:
         seen.append(kwargs)
-        ((name, (sources, receivers)),) = kwargs["candidates"].items()  # type: ignore[attr-defined]
-        count = len(kwargs["frequency_indices"])  # type: ignore[arg-type]
+        ((name, (sources, receivers)),) = cast(fem_batch.Candidates, kwargs["candidates"]).items()
+        count = len(cast(Sequence[int], kwargs["frequency_indices"]))
         return {name: {(s, r): (1.0,) * count for s in sources for r in receivers}}
 
     def shard(material: SurfaceMaterial | None) -> fem_slices.FemShard:
@@ -391,13 +393,14 @@ def measure(directory: Path, *names: str) -> dict[str, dict[str, object]]:
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory)
     env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
-    process = subprocess.run([sys.executable, "-m", "tests.engine._plan_lining_probe", *names], cwd=directory, env=env,
+    output = directory / "lining.json"
+    process = subprocess.run([sys.executable, "-m", "tests.engine._plan_lining_probe", str(output), *names], cwd=directory, env=env,
                              capture_output=True, text=True, timeout=300)
     assert process.returncode == 0, process.stdout + process.stderr
-    return cast(dict[str, dict[str, object]], json.loads(process.stdout.splitlines()[-1]))
+    return cast(dict[str, dict[str, object]], json.loads(output.read_text(encoding="utf-8")))
 
 
-def main(names: Sequence[str]) -> None:
+def main(output: Path, names: Sequence[str]) -> None:
     configure_calculation_jax()
     found: dict[str, object] = {}
     for name in names or tuple(CASES):
@@ -405,8 +408,8 @@ def main(names: Sequence[str]) -> None:
             found[name] = CASES[name]()
         except (ValueError, RuntimeError, TypeError) as exc:
             found[name] = {"error": f"{type(exc).__name__}: {exc}"}
-    print(json.dumps(found, ensure_ascii=False))
+    output.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main(Path(sys.argv[1]), sys.argv[2:])

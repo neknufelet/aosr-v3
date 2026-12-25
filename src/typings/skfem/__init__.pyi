@@ -10,7 +10,7 @@ type _FloatArray = NDArray[np.float64]
 type _IntArray = NDArray[np.int64]
 type _ComplexArray = NDArray[np.complex128]
 type _Quadrature = tuple[_FloatArray, _FloatArray]
-type _FormFunction = Callable[..., complex | float]
+type _FormFunction = Callable[..., complex | float | NDArray[np.float64]]
 
 class MeshTet:
     facets: _IntArray
