@@ -1,4 +1,4 @@
-"""03 原地切區（#2112）：切不成時框留在原地，斜牆直切橫切，兩邊一起切，整面變回一塊。拖框到接上貼法的流程在
+"""03 原地切區（#2112）：切不成時框留在原地，斜牆直切橫切，兩邊一起切，整面變回一塊；「切成左右一樣」先看再切（#2174）。拖框到接上貼法的流程在
 ``test_gui_zone_cut_flow_browser.py``，底座共用 ``_zone_cut_flow_room``。"""
 from __future__ import annotations
 
@@ -7,13 +7,16 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui.zone_design import DesignSettings, write_design
+from aosr.reporting.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_cut_flow_room import (
     ASK, AREAS, BOX, START, ZONES, Shared, cutting, drag, land, numbers, opened, saved, selected, served, title,
 )
+from tests.engine._zone_tally_room import SEARCH, Record
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_cut_link_browser import _cut_done
@@ -26,7 +29,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[Shared]:
-    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair",)) as found:
+    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides")) as found:
         yield found
 
 
@@ -139,6 +142,90 @@ def test_the_whole_wall_goes_back_to_one_and_the_door_stays(shared: Shared) -> N
         _cut_done(page)
         title(page, START)
         assert page.evaluate(ZONES) == before
+
+
+SIDES_SHOWN = """() => ['y0', 'yL'].map(wall => [...document.querySelectorAll(`#zone-mirror-map [data-face=${wall}] [data-role]`)]
+    .map(node => [node.dataset.role, node.dataset.pair ?? '', getComputedStyle(node.querySelector('rect')).fill, node.textContent]))"""
+
+
+def _searched_sides(folder: Path, name: str) -> Record:
+    """左牆整面、右牆窗以外每一區都最佳化材料；回右牆那扇窗。"""
+    right = saved(folder, name, "yL")
+    zones = {"y0": {"whole_wall": SEARCH}, "yL": {cast(str, zone["id"]): SEARCH for zone in right if zone["id"] != "window"}}
+    scheme = Scheme.model_validate_json((folder / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
+    write_design(folder, DesignSettings.model_validate({"schema_version": "aosr.zone_design.v1", "scheme_id": name, "zones": zones}), scheme)
+    return next(zone for zone in right if zone["id"] == "window")
+
+
+def _state(page: Page, folder: Path, name: str) -> object:
+    return page.evaluate(ZONES), {path: path.read_bytes() for path in folder.rglob(f"*{name}*") if path.is_file()}
+
+
+def _left_modes(page: Page) -> dict[str, str]:
+    return cast(dict[str, str], page.evaluate("() => Object.fromEntries(Object.entries(zoneDesign.zones.y0).map(([key, item]) => [key, item.mode]))"))
+
+
+def test_making_both_sides_the_same_shows_first_and_changes_nothing_when_left(shared: Shared, folder: Path) -> None:
+    """左牆整面、右牆有一扇窗：按「切成左右一樣」先看圖，一對一對同號同色，左牆對著窗那一塊畫斜線寫不貼；取消或 Esc 一個字都不動。"""
+    name, page = "sides", shared[1].page
+    _searched_sides(folder, name)
+    opened(shared, name)
+    start = page.locator("#zone-symmetry-cut")
+    assert start.count() == 1
+    expect(start).to_have_text("切成左右一樣")
+    before = _state(page, folder, name)
+    for leave in ("cancel", "Escape"):
+        start.click()
+        expect(page.locator("#zone-mirror-title")).to_have_text("切成 3 對，剩餘 1 塊")
+        left, right = page.evaluate(SIDES_SHOWN)
+        pairs = [[item for item in side if item[0] == "pair"] for side in (left, right)]
+        assert sorted(pairs[0]) == sorted(pairs[1]) and [item[1] for item in pairs[0]] == ["1", "2", "3"] and len({item[2] for item in pairs[0]}) == 1
+        rest, = [item for item in left if item[0] == "rest"]
+        assert "zv-hatch" in rest[2] and rest[3] == "不貼" and [item[3] for item in right if item[0] != "pair"] == ["窗"]
+        assert _state(page, folder, name) == before
+        if leave == "cancel":
+            page.locator("#zone-mirror-cancel").click()
+        else:
+            page.keyboard.press(leave)
+        expect(page.locator("#zone-mirror-map")).to_have_count(0)
+        expect(start).to_be_focused()
+        assert _state(page, folder, name) == before
+    assert shared[1].page_errors == [] and shared[1].console_errors == []
+
+
+def test_making_both_sides_the_same_writes_pairs_and_leaves_the_rest_bare(shared: Shared, folder: Path) -> None:
+    """存不進去就整個放回去、圖還在；再按一次才寫：兩面切在同位置、窗原樣、剩餘是不貼、三對都配成。之後那一塊改得回最佳化材料。"""
+    name, page = "sides", shared[1].page
+    window = _searched_sides(folder, name)
+    opened(shared, name)
+    page.locator("#zone-symmetry-cut").click()
+    before, broken, store = page.evaluate(ZONES), ["PUT"], f"**/api/schemes/{name}"
+    page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method in broken else route.fallback())
+    page.locator("#zone-mirror-apply").click()
+    expect(page.locator("#zone-mirror-why")).to_contain_text("考卷故意存不進去")
+    assert page.evaluate(ZONES) == before and [zone["area"] for zone in saved(folder, name, "y0")] == ["whole_wall"]
+    broken.clear()
+    page.locator("#zone-mirror-apply").click()
+    expect(page.locator("#zone-mirror-map")).to_have_count(0)
+    expect(page.locator("#zone-page-note")).to_contain_text("切成 3 對，剩餘 1 塊先不貼")
+    wait_settled(page)
+    page.unroute(store)
+    left, right = saved(folder, name, "y0"), saved(folder, name, "yL")
+    spots = [sorted((zone["u_m"], zone["v_m"]) for zone in wall) for wall in (left, right)]
+    assert spots[0] == spots[1] and len(left) == 4 and window in right
+    bare, = [cast(str, zone["id"]) for zone in left if (zone["u_m"], zone["v_m"]) == (window["u_m"], window["v_m"])]
+    assert _left_modes(page) == {cast(str, zone["id"]): "keep_original" if zone["id"] == bare else "search" for zone in left}
+    assert page.evaluate("() => zoneLimits.symmetry.pairs.filter(pair => pair.first.startsWith('y')).length") == 3
+    page.locator("#zone-symmetry-cut").click()  # 已經一樣了：只講一句，不出圖
+    expect(page.locator("#zone-symmetry-cut-why")).to_contain_text("已經切得一樣")
+    expect(page.locator("#zone-mirror-map")).to_have_count(0)
+    page.locator("#zone-mini-plan [data-face=y0]").first.click()
+    page.locator(f"#zone-face-map [data-wall=y0][data-zone={bare}]").click()
+    page.locator("#zone-panel-mode-search").click()
+    page.locator("#zone-panel-apply").click()
+    wait_settled(page)
+    assert _left_modes(page)[bare] == "search"
+    assert shared[1].page_errors == [] and [text for text in shared[1].console_errors if "Failed to load resource" not in text] == []
 
 
 def test_a_late_line_about_preparing_data_waits_until_the_cut_is_over(shared: Shared) -> None:

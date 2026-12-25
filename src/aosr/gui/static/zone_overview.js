@@ -948,6 +948,7 @@ function steer(navigate, nextWall = null) {
 }
 // 頂列（換步驟、開房間、材料庫）：框還沒落定就停在這裡。頂列自己的接手在 document 的 capture，這裡掛在更外面一層才先接到。
 window.addEventListener("click", event => {
+  if (sidesCut?.busy && event.target.closest?.(".app-top")) { event.preventDefault(); event.stopImmediatePropagation(); return; }  // 切成左右一樣正在寫
   if (!cutting || !overviewOpen || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   if (!event.target.closest?.(".app-top") || !cutHeld()) return;
   event.preventDefault(); event.stopImmediatePropagation();
@@ -3408,6 +3409,137 @@ function setSymmetry(on) {
 }
 // 立面圖問的是「現在這一刀另一邊跟不跟」：切區中照這一次的勾選，其餘時候照整間房的開關。
 window.zoneSymmetry = {isOn: () => cutting && !cutting.closing ? cutting.mirror : symmetryIsOn(), set: setSymmetry};
+/* ───── 切成左右一樣（#2174） ─────
+   伺服器照真的牆算好切法（/api/zone-symmetric-cut），這裡只畫給人看、按「確定」才寫。sidesCut：mark 問的那一刻（之後改過就不算數）、
+   reply 伺服器回的切法（還沒回來是 null）、busy 正在寫、why 寫不成的原因；sidesSaid 是切不了的那一句，也只認那一刻。 */
+let sidesCut = null, sidesSaid = null;
+const sidesMark = () => [editRevision, zoneDesignGeneration, unsavedMark].join();
+async function previewSides() {
+  if (cutting || sidesCut || inputBusy || holdDraft()) return;
+  const asked = sidesCut = {mark: sidesMark(), reply: null, busy: false, why: ""};
+  sidesSaid = null;
+  renderZoneOverview();
+  let why = "";
+  const drafted = [view.roles.left, view.roles.right].find(wall => measuredDrafts[wall]);
+  if (drafted) why = `${zoneFaceNaturalName(drafted)}有還沒套用的實測阻抗草稿：先套用或取消。`;
+  else try {
+    const {response, data} = await reply(fetch("/api/zone-symmetric-cut", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({scheme: draftWallDocument(), design: zoneDesign})}));
+    why = response.ok ? data.reason : data.error;
+    asked.reply = why ? null : data;
+  } catch (error) { why = `沒有算成：${errorText(error)}`; }
+  if (sidesCut !== asked) return;
+  if (cutting || !overviewOpen || hasPendingDraft()) { sidesCut = null; renderZoneOverview(); return; }  // 等的時候已經去做別的：這張圖不出來
+  if (asked.mark !== sidesMark()) why = "算的時候又改過，再按一次。";
+  if (why) { sidesCut = null; sidesSaid = {mark: sidesMark(), why}; }
+  else if (selected.length) { selected = []; followed = []; draft = null; draftTouched = false; }
+  renderZoneOverview();
+  $(why ? "zone-symmetry-cut" : "zone-mirror-apply")?.focus({preventScroll: true});
+}
+function leaveSides() {
+  if (!sidesCut || sidesCut.busy) return;
+  sidesCut = null;
+  renderZoneOverview();
+  $("zone-symmetry-cut")?.focus({preventScroll: true});
+}
+const sidesWords = ({pairs, rest}) => { const left = Object.values(rest).reduce((sum, count) => sum + count, 0); return `切成 ${pairs} 對${left ? `，剩餘 ${left} 塊` : ""}`; };
+// 寫進方案：先切、再把剩餘改成不貼、再存檔。有一步沒成就整個放回按之前的樣子，圖還在、原因寫在右欄。
+async function applySides() {
+  const plan = sidesCut;
+  if (!plan?.reply || plan.busy || inputBusy) return;
+  const {walls, faces} = plan.reply, before = window.zoneCutting.snapshot(), broken = planVerdict.state === "problem";
+  const generation = zoneDesignGeneration, gone = () => sidesCut !== plan || generation !== zoneDesignGeneration;  // 換了方案：這一次不算數，也不准放回去
+  Object.assign(plan, {busy: true, why: ""});
+  renderZoneOverview();
+  const why = await (async () => {
+    const put = await window.zoneCutting.put(walls);
+    if (put.why || gone()) return put.why;
+    renderZoneOverview();
+    const bare = Object.entries(faces).flatMap(([wall, face]) => face.zones.filter(zone => ["rest", "outside"].includes(zone.role)).map(zone => view.byId.get(`${wall}/${zone.id}`)));
+    if (bare.length && !await applyMethod(bare, {mode: "keep_original"})) return zoneNoteText || "剩餘沒辦法改成不貼。";
+    if (bare.some(item => zoneSetting(item.wall, item.key).mode === "search")) return "剩餘那幾塊看不出原本的牆，沒辦法改成不貼，所以沒有切。請先在上面「原方案」選切之前那一份。";
+    markUnsaved();
+    await window.flushAutosave();
+    const stuck = broken ? "" : window.autosaveStuck();
+    return stuck ? `沒有切成，存不進去：${stuck}` : "";
+  })().catch(error => `沒有切成：${errorText(error)}`);
+  if (gone()) return;
+  if (why) {
+    try { await window.zoneCutting.restore(before); } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
+    if (gone()) return;
+    Object.assign(plan, {busy: false, why, mark: sidesMark()});
+    zoneNote("", "");
+    renderZoneOverview();
+    $("zone-mirror-apply")?.focus({preventScroll: true});
+    return;
+  }
+  sidesCut = null;
+  zoneNote(`${sidesWords(plan.reply)}${sidesWords(plan.reply).includes("剩餘") ? "先不貼，要貼就點那一塊改" : ""}。`, "ok");
+  renderZoneOverview();
+  $("zone-symmetry-cut")?.focus({preventScroll: true});
+}
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !sidesCut?.reply || !overviewOpen) return;
+  event.preventDefault();
+  if (!event.repeat) leaveSides();
+});
+// 兩面牆上下排（各照站在房間裡面向那一面看，所以左右相反）：同一對同一個號碼、同一種灰；剩餘畫斜線；門窗雙框、指定只有外框。
+function sidesDrawing({faces}) {
+  const {wallSize, screenBox} = window.elevationGeometry, {W, H} = canvasSize(), walls = Object.keys(faces);
+  const map = svg("svg", {id: "zone-mirror-map", class: "zv-map", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "切完之後的左右兩面牆"});
+  map.append(hatchDefs());
+  const [width, height] = wallSize(walls[0]), top = 34, under = 30, scale = Math.min((W - 80) / width, H / 2 / height - (top + under) / height);
+  walls.forEach((wall, row) => {
+    const ox = (W - width * scale) / 2, oy = row * H / 2 + top, group = svg("g", {"data-face": wall}), ends = zoneView(wall), floor = oy + height * scale;
+    for (const zone of faces[wall].zones) {
+      const [a0, a1, b0, b1] = screenBox(ends, width, height, zone), rect = {x: ox + a0 * scale, y: oy + (height - b1) * scale, width: (a1 - a0) * scale, height: (b1 - b0) * scale};
+      const words = {pair: String(zone.pair), rest: "不貼", outside: "切角"}[zone.role] ?? zone.words, door = zone.role === "held" && !["指定", "待確認"].includes(zone.words);
+      const piece = svg("g", {class: "zv-side-piece", "data-role": zone.role, ...(zone.pair ? {"data-pair": zone.pair} : {})});
+      piece.append(svg("rect", rect));
+      if (door && rect.width > 14 && rect.height > 14) piece.append(svg("rect", {class: "zv-open-in", x: rect.x + 4, y: rect.y + 4, width: rect.width - 8, height: rect.height - 8}));
+      piece.append(svg("text", {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 + 5, "text-anchor": "middle"}, words));
+      group.append(piece);
+    }
+    group.append(svg("rect", {class: "zv-outline", x: ox, y: oy, width: width * scale, height: height * scale}), faceTitle(wall, ox, oy - 9),
+      svg("text", {class: "zv-quiet", x: ox, y: floor + 18}, `◂ ${zoneFaceNaturalName(ends.left)}`),
+      svg("text", {class: "zv-quiet", x: ox + width * scale, y: floor + 18, "text-anchor": "end"}, `${zoneFaceNaturalName(ends.right)} ▸`));
+    map.append(group);
+  });
+  return map;
+}
+// 看圖的時候右欄只問這一件事：切成幾對、剩幾塊，確定或取消；底下一塊一列。
+function sidesPanel({reply: found, busy, why}) {
+  const side = el("div", "zv-side zc-side"), guide = el("div", "zc-guide"), title = el("h2", null, sidesWords(found)), row = el("div", "zc-row");
+  title.id = "zone-mirror-title"; title.setAttribute("aria-live", "polite");
+  const zones = Object.entries(found.faces).flatMap(([wall, face]) => face.zones.map(zone => ({...zone, wall})));
+  const notes = [zones.some(zone => zone.role === "rest") ? "斜線是剩餘：只有一邊能貼，先不貼，之後可以一塊一塊改。" : "", zones.some(zone => zone.role === "held") ? "門窗和指定材料不動。" : "",
+    found.differ ? `有 ${found.differ} 對兩邊現在貼的不一樣，切完照舊。` : ""];
+  if (why) { const line = el("p", "zc-why", why); line.id = "zone-mirror-why"; line.setAttribute("role", "alert"); guide.append(line); }
+  const apply = button("zc-solid", busy ? "正在切…" : "確定", "zone-mirror-apply", () => action(applySides)), cancel = button("zc-quiet", "取消", "zone-mirror-cancel", leaveSides);
+  apply.disabled = cancel.disabled = busy;
+  row.append(apply, cancel);
+  guide.append(title, ...notes.filter(Boolean).map(text => el("p", "zc-note", text)), row);
+  const first = Object.keys(found.faces)[0], list = el("div", "zc-list"); list.id = "zone-mirror-list";
+  const line = (zone, name, words) => { const item = el("div", "zc-item");
+    item.append(window.zoneFrame.swatch(zone.role === "pair" ? "search" : "fixed"), el("b", null, name), el("span", null, words),
+      el("span", "zv-size", `${(zone.u_m[1] - zone.u_m[0]).toFixed(2)} × ${(zone.v_m[1] - zone.v_m[0]).toFixed(2)}`)); return item; };
+  list.append(...zones.filter(zone => zone.role === "pair" && zone.wall === first).map(zone => line(zone, String(zone.pair), "左右各一塊")),
+    ...zones.filter(zone => zone.role === "rest").map(zone => line(zone, "剩餘", `${zoneFaceName(zone.wall)}，不貼`)));
+  side.append(guide, list);
+  return side;
+}
+function sidesParts(head) {
+  const bar = el("div", "zv-facebar"), name = el("strong", null, "切成左右一樣"), top = el("div"), keys = el("div"), canvas = el("div", "zv-mapwrap"); name.id = "zone-head-title";
+  bar.append(name, el("span", "zf-sub", "還沒切，按「確定」才會改。")); top.append(bar);
+  for (const [kind, word] of [["search", "成對（同號一對）"], ["fixed", "剩餘，不貼"], ["opening", "門窗"]]) {
+    const key = el("span", "zf-key"); key.append(window.zoneFrame.swatch(kind), el("span", "zf-word", word)); keys.append(key);
+  }
+  canvas.append(sidesDrawing(sidesCut.reply));
+  const nav = miniPlanNav(null), {main, side} = window.zoneFrame.shell({head: top, keys, canvas, nav, body: sidesPanel(sidesCut)}), foot = resultBar(false);
+  top.id = "zone-head"; keys.id = "zone-keys"; keys.classList.add("zv-legend"); side.id = "zone-side"; nav.inert = true;
+  foot.inert = true; foot.setAttribute("aria-disabled", "true");
+  return [head, main, foot];
+}
 // 句子裡的 {first}／{second}／{other} 換成那一區的牆名與號碼。
 function withZones(text, entry) {
   const line = el("span");
@@ -3427,7 +3559,9 @@ function symmetryBox() {
     item.setAttribute("aria-pressed", String(pairing.on === on));
     toggle.append(item);
   }
-  head.append(title, toggle);
+  const same = button("zf-tool", sidesCut ? "正在算…" : "切成左右一樣", "zone-symmetry-cut", () => action(previewSides)); same.disabled = Boolean(sidesCut);
+  same.title = "左右兩面牆切成同位置的一對一對，先看圖再決定";
+  head.append(title, same, toggle);
   const body = el("div", "zv-sym-body");
   if (pairing.state === "pending") body.append(el("div", "zv-sym-quiet", "配對計算中…"));
   else if (pairing.state === "unavailable") body.append(el("div", null, pairing.message));
@@ -3466,6 +3600,7 @@ function symmetryBox() {
     const left = pairing.axis.left, right = zoneLimits.symmetry.projections[left][0];
     body.prepend(el("div", null, `鏡子不在正中，左牆 ${zoneList(left).length} 區、右牆 ${zoneList(right).length} 區，各自切區。`));
   }
+  if (sidesSaid?.mark === sidesMark()) { const why = el("div", "zv-sym-why-cut", sidesSaid.why); why.id = "zone-symmetry-cut-why"; why.setAttribute("role", "status"); body.append(why); }
   box.append(head, body);
   return box;
 }
@@ -3609,20 +3744,20 @@ function footFacts(cannotApply) {
       : {head: limitsRedWhy(), bad: false, red: true};
   }
   return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
-          cutting: !cutting ? false : cutting.box ? "box" : cutting.history.length ? "cut" : true, missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
+          cutting: !cutting ? Boolean(sidesCut?.reply) : cutting.box ? "box" : cutting.history.length ? "cut" : true, missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
 }
 function resultBar(cannotApply) {
   const facts = footFacts(cannotApply), state = window.zoneFrame.footState(facts), {pending} = facts;
   const notes = cutting?.why ? el("div", "zv-notes") : noteLines(), lines = [];  // 切區擋下的原因只寫在右欄那一處
   // 小字：為什麼按不下去；沒有就寫這個狀況的一句說明（下面那幾行已經有話要講時讓給它們）。
-  const why = !pending && !cutting ? facts.block?.why ?? (state.head.includes("檢查") || state.head.includes("確認") ? facts.why : "") : "";
+  const why = !pending && !facts.cutting ? facts.block?.why ?? (state.head.includes("檢查") || state.head.includes("確認") ? facts.why : "") : "";
   const said = [...notes.children].some(node => node.textContent.trim());
   if (why) { const line = el("p", null, why); if (facts.block?.why) line.id = "zone-page-search-why"; lines.push(line); }
   else if (state.note && !said) lines.push(el("p", null, state.note));
-  if (facts.calcOff && !pending && !cutting) lines.push(el("p", null, "改的正在存成新的一份，存好就能算。"));
+  if (facts.calcOff && !pending && !facts.cutting) lines.push(el("p", null, "改的正在存成新的一份，存好就能算。"));
   lines.push(notes);
   if (!why && said && facts.pairs && state.note.startsWith(facts.pairs)) lines.push(el("p", null, facts.pairs));  // 有別句話時，幾對一起調照樣寫
-  const beside = el("span", "zv-gobox"), reason = cutting ? null : surrogateLine();
+  const beside = el("span", "zv-gobox"), reason = facts.cutting ? null : surrogateLine();
   if (state.to04) {
     const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
     link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
@@ -3923,7 +4058,7 @@ function overviewParts() {
   const {wallSize} = window.elevationGeometry;
   if (!scheme || !inputDefaults || Object.keys(wallNames).some(wall => !wallSize(wall))) return needParts(head, back);
   // 換了方案（打開別份、從範本開新的）：上一份選的區、面板上點的都不算數。
-  if (seenGeneration !== zoneDesignGeneration) { seenGeneration = zoneDesignGeneration; previousZone = null; selected = []; draft = null; draftTouched = false; holding = false; keptRule = null; keptRuleZone = null; unsaved = symmetryEditGeneration === zoneDesignGeneration; keptSaid = ""; faceOpen = null; lastFace = null; only = null; returning = takeLeftFace(); }
+  if (seenGeneration !== zoneDesignGeneration) { seenGeneration = zoneDesignGeneration; sidesCut = null; previousZone = null; selected = []; draft = null; draftTouched = false; holding = false; keptRule = null; keptRuleZone = null; unsaved = symmetryEditGeneration === zoneDesignGeneration; keptSaid = ""; faceOpen = null; lastFace = null; only = null; returning = takeLeftFace(); }
   const roles = overviewRoles();
   const room = {Lx: wallSize("floor")[0], Ly: wallSize("floor")[1], Lz: wallSize("x0")[1]};
   const depth = roles.front[0] === "x" ? room.Lx : room.Ly, across = roles.front[0] === "x" ? room.Ly : room.Lx;
@@ -3958,6 +4093,8 @@ function overviewParts() {
   if (returning && Object.hasOwn(faces, returning)) { lastFace = faceOpen = returning; returning = null; }
   else if (zoneFacesReady()) returning = null;  // 面名都回來了還是沒有那一面：照預設的看法
   if (!tallyMissing() && ![...byId.values()].some(item => item.shown === only)) only = null;  // 那一類一區都不剩：回到全部
+  if (sidesCut && !sidesCut.busy && sidesCut.mark !== sidesMark()) sidesCut = null;  // 看圖的時候方案換過：這張圖不算數
+  if (sidesCut?.reply) return sidesParts(head);
   const now = faceOpen ? "face" : window.zone3d && !window.zone3d.flatChosen() ? "3d" : "flat";
   const canvas = el("div", "zv-mapwrap");
   let title = "全部", sub = "點一區就能改，點字母看那一面。", tools = [];
@@ -4232,6 +4369,7 @@ window.openZoneOverview = id => {
   window.showInputStep?.("03");  // 這一頁屬於 03 材料：關掉回來停在 03
   if (!overviewOpen) {
     overviewReturnY = window.scrollY;
+    if (!sidesCut?.busy) sidesCut = null;
     window.materialPreferences.load();
   }
   overviewOpen = true; pageSaid = ""; pendingNote(false);

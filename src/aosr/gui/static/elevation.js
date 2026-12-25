@@ -960,7 +960,13 @@ async function wholeWall(wall, openings) {
   if (!result.why) await refreshPlan().catch(() => {});
   return result;
 }
-window.zoneCutting = {snapshot: zoneSnapshot, restore: restoreZones, land: landBox, twinCheck, twinOf, whole: wholeWall, typed: typedBox, draw: drawHeldNow, clearThin: () => { elevationThin = []; }};
+// 伺服器已經切好的幾面（切成左右一樣，#2174）：同一條寫入的路，全成才寫。
+async function putCuts(cuts) {
+  const result = await cutFaces(Object.keys(cuts), (_, wall) => cuts[wall]);
+  if (!result.why) await refreshPlan().catch(() => {});
+  return result;
+}
+window.zoneCutting = {snapshot: zoneSnapshot, restore: restoreZones, land: landBox, twinCheck, twinOf, whole: wholeWall, put: putCuts, typed: typedBox, draw: drawHeldNow, clearThin: () => { elevationThin = []; }};
 function startDrawing(svg, event, geometry, view, wall) {
   const start = pointerMetres(svg, event, geometry);
   const preview = node("rect", {class: "zone-preview", x: 0, y: 0, width: 0, height: 0});
