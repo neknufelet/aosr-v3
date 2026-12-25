@@ -29,7 +29,7 @@ from aosr.search.store import SearchStore
 GROUP_NAMES = ("A 組", "B 組", "C 組")
 _SEARCH_ORIGINS = ("search_candidate", "search_baseline")
 # 名次與擺位檢查是舊低頻尺排的（#2161）：頁面上的分數用現在的尺重量過，兩邊不能講誰好誰壞。
-OLD_RULER_NOTICE = "這場搜尋用的是舊的低頻算法，名次不能跟現在的分數比；下面幾組只供查閱。"
+OLD_RULER_NOTICE = "這場搜尋用的是舊的低頻算法，名次不能跟現在的分數比；這幾組只供查閱。"
 _OLD_RULER_NOTE = "原搜尋的候選，只供查閱。"
 _OLD_RULER_STABILITY = "擺位搜尋時的 2 公分檢查也是舊的低頻算法，不列出。"
 
@@ -125,8 +125,9 @@ def _ordered_choices(store: SearchStore, ranked: tuple[RefineRow, ...],
 def _on_present_ruler(saved: SchemeResult, registry: QualityTargets) -> bool:
     """這一組存的低頻分數是不是現在這把三項低頻尺算的：設定指紋、量測版本、分數版本都要對上。
 
-    沒評低頻那一類的就沒有兩把尺的問題；評了但讀不出版本、登記簿查不到這個用途，一律當不是。"""
-    low = [item for item in saved.candidate.evaluations if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE]
+    沒評低頻那一類、或那一類不可估（沒有數字進總分）的，就沒有兩把尺的問題；登記簿查不到這個用途一律當不是。"""
+    low = [item for item in saved.candidate.evaluations
+           if item.category is QualityCategory.LOW_FREQUENCY_RESPONSE and item.payload is not None]
     try:
         present = low_frequency_settings_fingerprint(registry.stage_one(saved.scheme.purpose)) if low else ""
     except (KeyError, TypeError, ValueError):

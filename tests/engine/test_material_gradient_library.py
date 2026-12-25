@@ -33,6 +33,7 @@ from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.endpoint import checked_design_identity
 from aosr.gradient.endpoint_run import checked_result
+from aosr.gui.gradient_follow import search_rulers
 from aosr.gui.gradient_jobs import GradientJobs, NeedsSurrogate
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.surrogate_slots import surrogate_path
@@ -337,6 +338,12 @@ def test_start_without_user_families_writes_no_snapshot(tmp_path: Path, monkeypa
     document = json.loads((folder / run.PROJECT_FILE).read_text(encoding="utf-8"))
     assert "materials_path" not in document and "materials_sha256" not in document
     assert document["settings_fingerprint"] == _base().fingerprint
+    # 命令列真的寫出來的評分身分，網頁那一頁要認得是現在的尺（#2161）；身分換一個就認不得。
+    for name, version in ((run.LEDGER_FILE, ledger.LEDGER_VERSION), (run.TEMPLATES_FILE, templates.TEMPLATE_LEDGER_VERSION)):
+        (folder / name).write_text(json.dumps({"ledger_version": version}) + "\n", encoding="utf-8")
+    assert search_rulers(folder) == ("current", "current")
+    (folder / run.PROJECT_FILE).write_text(json.dumps(document | {"objective_settings_fingerprint": "0" * 64}), encoding="utf-8")
+    assert search_rulers(folder) == (None, "old")
 
 
 def test_start_refuses_a_fixed_material_as_start_before_any_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

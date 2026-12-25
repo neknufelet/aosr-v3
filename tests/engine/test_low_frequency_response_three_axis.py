@@ -553,8 +553,12 @@ def _as_unsmoothed(result: SchemeResult) -> SchemeResult:
         "settings_fingerprint": old["settings_fingerprint"], "raw_quantities": tuple(
             item.model_copy(update={"value": raw}) if item.name == "lr_diff_rms_mid_db" else item
             for item in low.raw_quantities)}).model_dump())
+    return _with_low(result, changed)
+
+
+def _with_low(result: SchemeResult, low: CategoryEvaluation) -> SchemeResult:
     return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
-        changed if item.category is LF else item for item in result.candidate.evaluations)})})
+        low if item.category is LF else item for item in result.candidate.evaluations)})})
 
 
 def _sum3(result: SchemeResult) -> float:
@@ -613,7 +617,7 @@ def _choice_fields(data_dir: Path, opened: SchemeResult) -> _Choices:
     return TypeAdapter(_Choices).validate_python(fields["result_choices"])
 
 
-@pytest.mark.parametrize("stale", [(HOLE, WIDE), (HOLE,), (WIDE,)], ids=["both-old", "hole-old", "wide-old"])
+@pytest.mark.parametrize("stale", [(HOLE,), (WIDE,), (HOLE, WIDE)], ids=["hole-old", "wide-old", "both-old"])
 def test_an_old_searchs_winner_is_not_recommended_beside_the_new_score(
         two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         stale: tuple[int, ...]) -> None:
@@ -632,9 +636,9 @@ def test_an_old_searchs_winner_is_not_recommended_beside_the_new_score(
     assert totals[HOLE] < totals[WIDE] and before[WIDE] < before[HOLE]  # 名次真的倒過來，這一題才有意義
     stored = (old[0] if HOLE in stale else now[0], old[1] if WIDE in stale else now[1])
     _searched(tmp_path, search_id, stored, (before[0], before[1]), monkeypatch)
-    for number in (HOLE, WIDE):
+    for number in stale:  # 打開舊尺那一組；兩組都舊就兩組都打開
         loaded = _load(_write(tmp_path / f"opened-{number}.json", stored[number]), TARGETS, stored[number])
-        assert loaded.standing is (ResultStanding.REMEASURED if number in stale else ResultStanding.CURRENT)
+        assert loaded.standing is ResultStanding.REMEASURED
         assert _low(loaded.result) == _low(now[number])  # 主結果照樣用現在的尺重量，看得到
         fields = _choice_fields(tmp_path, loaded.result)
         cards = fields["cards"]
@@ -661,6 +665,10 @@ def test_a_search_on_the_present_ruler_still_recommends(
     fields = _choice_fields(tmp_path / "now", now[WIDE])
     assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(True, True), (False, False)]
     assert "扣分較多" in fields["cards"][1]["note"] and "notice" not in fields
+    blank = _with_low(now[HOLE], CategoryEvaluation.model_validate(_low(now[HOLE]).model_dump() | {
+        "state": EvaluationState.UNAVAILABLE, "payload": None, "raw_quantities": (), "reason_codes": (ReasonCode.MISSING_POINTS,)}))
+    _searched(tmp_path / "blank", search_id, (blank, now[WIDE]), (4.0, 5.0), monkeypatch)
+    assert "notice" not in _choice_fields(tmp_path / "blank", now[WIDE])  # 低頻不可估＝沒有數字，不是舊尺
     monkeypatch.setattr(result_choices, "_stability", lambda _store: _steady(WIDE, (4.0, 5.0)))
     assert "B 組 最穩" not in (steady := _choice_fields(tmp_path / "now", now[WIDE]))["stability_note"]
     assert "A 組 最穩" in steady["stability_note"] and steady["cards"][0]["current"]

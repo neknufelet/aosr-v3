@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui import result_choices
 from aosr.gui.app import GuiHandlers
 from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting.evaluation import LoadedResult, ResultStanding
@@ -195,6 +196,30 @@ def test_missing_search_ledger_does_not_invent_a_recommendation(
         items = page.request.get(f"{base}/api/results").json()["results"]
         saved = next(item for item in items if item["run_id"] == RUN_ID)
         assert saved["selected_label"] == ""
+
+
+def test_cards_ranked_by_an_old_ruler_are_shown_for_reading_only(
+        tmp_path: Path, browser: Browser, saved_result_search: SearchStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2161 審查：名次是舊低頻尺排的，頁面上看得到「只供查閱」那一句，三組照樣能切換，沒有一組標推薦或分數最好。
+
+    搜尋帳替身沒評低頻那一類，這裡直接指定「不是現在的尺」；真的舊存檔由 test_low_frequency_response_three_axis 考。"""
+    monkeypatch.setattr(result_choices, "_on_present_ruler", lambda _saved, _registry: False)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
+        expect(page.locator("#result-choice-notice")).to_be_visible()
+        expect(page.locator("#result-choice-notice")).to_have_text(result_choices.OLD_RULER_NOTICE)
+        choices = page.locator("#result-choices")
+        expect(choices.locator(".rs-choice-badge")).to_have_text(["備選"] * 3)
+        expect(choices.get_by_role("radio", name="B 組")).to_be_checked()
+        for word in ("推薦", "分數最好", "最穩", "扣分"):
+            expect(page.locator("#result-choice-box")).not_to_contain_text(word)
+            expect(page.locator("#result-stability-note")).not_to_contain_text(word)
+        choices.get_by_role("radio", name="A 組").check()
+        expect(page.locator("#result-choice-context")).to_have_text("正在看 A 組")
+        _screenshot(page, "05-舊尺的候選只供查閱.png")
+        assert watched.page_errors == []
 
 
 def test_open_details_identify_the_opened_result_when_an_alternate_is_selected(
