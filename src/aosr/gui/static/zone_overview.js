@@ -3467,6 +3467,9 @@ async function applySides() {
   if (why) {
     try { await window.zoneCutting.restore(before); } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
     if (gone()) return;
+    markUnsaved();
+    await window.flushAutosave();  // 做到一半時自動存檔可能存過一次：檔案也馬上放回去
+    if (gone()) return;
     Object.assign(plan, {busy: false, why, mark: sidesMark()});
     zoneNote("", "");
     renderZoneOverview();

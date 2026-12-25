@@ -2,6 +2,7 @@
 ``test_gui_zone_cut_flow_browser.py``，底座共用 ``_zone_cut_flow_room``。"""
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -29,7 +30,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[Shared]:
-    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides")) as found:
+    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides", "made")) as found:
         yield found
 
 
@@ -165,6 +166,21 @@ def _left_modes(page: Page) -> dict[str, str]:
     return cast(dict[str, str], page.evaluate("() => Object.fromEntries(Object.entries(zoneDesign.zones.y0).map(([key, item]) => [key, item.mode]))"))
 
 
+def _confirm(page: Page) -> None:
+    """按「確定」、等它做完（切、改剩餘、存檔，沒成的話放回去）：機器忙的時候這一段不只 5 秒。"""
+    page.locator("#zone-mirror-apply").click()
+    page.wait_for_function("() => !document.getElementById('zone-mirror-apply')?.disabled")
+    wait_settled(page)
+
+
+def _keys(folder: Path, name: str) -> object:
+    """兩份存檔裡每一層有哪些欄位（分區、做法各合成一組），比有沒有多出欄位。"""
+    scheme, design = (json.loads((folder / place / f"{name}.json").read_text(encoding="utf-8")) for place in ("schemes", "designs"))
+    zones = [zone for wall in ("y0", "yL") for zone in scheme["scene"]["surface_zones_by_wall"][wall] if zone["area"] == "rectangle"]
+    return set(scheme), set(scheme["scene"]), {key for zone in zones for key in zone}, set(design), {
+        key for wall in design["zones"].values() for item in wall.values() for key in item}
+
+
 def test_making_both_sides_the_same_shows_first_and_changes_nothing_when_left(shared: Shared, folder: Path) -> None:
     """左牆整面、右牆有一扇窗：按「切成左右一樣」先看圖，一對一對同號同色，左牆對著窗那一塊畫斜線寫不貼；取消或 Esc 一個字都不動。"""
     name, page = "sides", shared[1].page
@@ -194,25 +210,32 @@ def test_making_both_sides_the_same_shows_first_and_changes_nothing_when_left(sh
 
 
 def test_making_both_sides_the_same_writes_pairs_and_leaves_the_rest_bare(shared: Shared, folder: Path) -> None:
-    """存不進去就整個放回去、圖還在；再按一次才寫：兩面切在同位置、窗原樣、剩餘是不貼、三對都配成。之後那一塊改得回最佳化材料。"""
-    name, page = "sides", shared[1].page
-    window = _searched_sides(folder, name)
+    """剩餘改不成不貼、或存不進去，都整個放回去、圖還在；再按一次才寫：兩面切在同位置、窗原樣、剩餘是不貼、三對都配成，
+    存檔沒有多出欄位。之後那一塊改得回最佳化材料。"""
+    name, page = "made", shared[1].page
+    window, right_before = _searched_sides(folder, name), saved(folder, name, "yL")
     opened(shared, name)
     page.locator("#zone-symmetry-cut").click()
-    before, broken, store = page.evaluate(ZONES), ["PUT"], f"**/api/schemes/{name}"
+    before, broken, store, batch = page.evaluate(ZONES), ["PUT"], f"**/api/schemes/{name}", "**/api/zone-material/batch"
+    page.route(batch, lambda route: route.fulfill(status=500, json={"error": "考卷故意不給改"}))
+    _confirm(page)
+    expect(page.locator("#zone-mirror-why")).to_contain_text("考卷故意不給改")
+    assert page.evaluate(ZONES) == before
+    assert saved(folder, name, "yL") == right_before and [zone["area"] for zone in saved(folder, name, "y0")] == ["whole_wall"]
+    keys = _keys(folder, name)  # 網頁自己存過、還沒切的那一份（第一次存會補上既有的斜牆欄位，跟切區無關）
+    page.unroute(batch)
     page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method in broken else route.fallback())
-    page.locator("#zone-mirror-apply").click()
+    _confirm(page)
     expect(page.locator("#zone-mirror-why")).to_contain_text("考卷故意存不進去")
     assert page.evaluate(ZONES) == before and [zone["area"] for zone in saved(folder, name, "y0")] == ["whole_wall"]
     broken.clear()
-    page.locator("#zone-mirror-apply").click()
+    _confirm(page)
     expect(page.locator("#zone-mirror-map")).to_have_count(0)
     expect(page.locator("#zone-page-note")).to_contain_text("切成 3 對，剩餘 1 塊先不貼")
-    wait_settled(page)
     page.unroute(store)
     left, right = saved(folder, name, "y0"), saved(folder, name, "yL")
     spots = [sorted((zone["u_m"], zone["v_m"]) for zone in wall) for wall in (left, right)]
-    assert spots[0] == spots[1] and len(left) == 4 and window in right
+    assert spots[0] == spots[1] and len(left) == 4 and window in right and _keys(folder, name) == keys
     bare, = [cast(str, zone["id"]) for zone in left if (zone["u_m"], zone["v_m"]) == (window["u_m"], window["v_m"])]
     assert _left_modes(page) == {cast(str, zone["id"]): "keep_original" if zone["id"] == bare else "search" for zone in left}
     assert page.evaluate("() => zoneLimits.symmetry.pairs.filter(pair => pair.first.startsWith('y')).length") == 3
