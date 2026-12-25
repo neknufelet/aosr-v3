@@ -163,7 +163,7 @@ def assert_details(text: str, evaluation: CategoryEvaluation) -> None:
     """七個細項各印一次原始 dB，最差的座位指名是哪一支喇叭；最差的座位從存下的逐座位數字另外找。"""
     assert {item.name for item in evaluation.raw_quantities} == set(NAMES)
     for item in evaluation.raw_quantities:
-        how = "左右相減" if item.name == "lr_diff_rms_mid_db" else "逐聲道平均"
+        how = "平滑後左右相減" if item.name == "lr_diff_rms_mid_db" else "逐聲道平均"
         assert f"{NAMES[item.name]} {item.value:.3f} dB（{how}）" in text
     payload = evaluation.payload
     assert isinstance(payload, LowFrequencyResponsePayload) and payload.evaluation.payload is not None

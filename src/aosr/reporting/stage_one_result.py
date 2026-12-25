@@ -27,7 +27,9 @@ from aosr.reporting.result import ResultOrigin
 from aosr.reporting.scheme import FROZEN, Scheme
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
-from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
+from aosr.scoring.low_frequency_three_axis import (
+    evaluate_coherent_sum, evaluate_three_axis, recompute_stored_score, score_three_axis,
+)
 from aosr.scoring.low_frequency_three_axis_contract import (
     AXIS_COMPONENTS, COHERENT_SUM_ID, Basis, PressureSeatCurve, SpeakerPressures, ThreeAxisEvaluation, ThreeAxisMeasureSettings,
     ThreeAxisPayload, ThreeAxisPressureInput, ThreeAxisScore,
@@ -346,7 +348,8 @@ class StageOneResult(BaseModel):
             raise ValueError("結果三項低頻尺說不可估的那支喇叭，不是這份結果的喇叭")
         if evaluation.payload is not None:
             self._check_three_axis_payload(evaluation.payload, evaluation.measure, reports)
-        if score_three_axis(evaluation, settings) != score:
+        # 照存檔自己的版本核：左右差還沒平滑的舊檔（#2161 之前）照樣讀得回，要不要重量由 reload_stage_one_result 判。
+        if recompute_stored_score(evaluation, settings) != score:
             raise ValueError("結果三項低頻尺的分數跟存下的量測與設定逐位重算不同")
 
     def _three_axis_reports(self, basis: Basis) -> dict[str, tuple[str, ...]]:

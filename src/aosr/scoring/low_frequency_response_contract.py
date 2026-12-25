@@ -10,7 +10,7 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import Field, model_validator
 
 from aosr.scoring.contract_base import FrequencyRange, FrozenModel, WorstChannel
-from aosr.scoring.low_frequency_three_axis_contract import Basis, ThreeAxisEvaluation
+from aosr.scoring.low_frequency_three_axis_contract import SCORE_VERSIONS, Basis, ThreeAxisEvaluation, ThreeAxisScoreVersion
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyEvaluation
 
 # 兩支喇叭怎麼合：代號與給人看的那一句，照量法種類取。
@@ -27,7 +27,8 @@ class LowFrequencyResponsePayload(FrozenModel):
     category: Literal["low_frequency_response"]
     evaluation: ThreeAxisEvaluation
     basis: Basis
-    score_version: Literal["aosr.scoring.low_frequency_three_axis_score.v1"]
+    # 含左右差還沒平滑的 v1（#2161 之前）：讀得回、照存檔顯示，代價那一支不收。
+    score_version: ThreeAxisScoreVersion
     settings_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     primary_receiver_id: str = Field(min_length=1)
     # 量的時候交進來的喇叭；相干疊加那一版的曲線只剩一條，喇叭是誰只有這裡記得。
@@ -41,6 +42,8 @@ class LowFrequencyResponsePayload(FrozenModel):
     def _matches_the_evaluation(self) -> Self:
         if self.evaluation.payload is None:
             raise ValueError("低頻頻響的酬載只裝量得到的評估")
+        if self.score_version != SCORE_VERSIONS[self.evaluation.evaluator_version]:
+            raise ValueError(f"量測與分數的版本對不上：{self.evaluation.evaluator_version} 配 {self.score_version}")
         if self.basis != self.evaluation.basis:
             raise ValueError(f"basis 寫 {self.basis}，裡面的評估是 {self.evaluation.basis}")
         if (self.channel_summation, self.channel_summation_text) != CHANNEL_SUMMATION[self.basis]:

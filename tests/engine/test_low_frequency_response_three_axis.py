@@ -18,13 +18,14 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, WeightTable, load_quality_targets
+from aosr.gui.placement_figures import OTHER_MEASURE, three_axes
 from aosr.gui.placement_rows import _low_frequency
 from aosr.gui.result_list import ResultList
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_summary import build_summary
 from aosr.gui.result_view import build_result_view
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, _shown_as_stored, load_result
-from aosr.reporting.low_frequency_display import low_frequency_response_note
+from aosr.reporting.low_frequency_display import low_frequency_response_lines, low_frequency_response_note
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
@@ -54,8 +55,11 @@ PURPOSE = "dedicated_two_channel_listening_room"
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
 COMPONENTS = tuple(name for names in AXIS_COMPONENTS.values() for name in names)
 V1 = Path(__file__).parent / "data" / "low_frequency_response_v1_evaluation.json"
+# 左右差還沒平滑的那一版三項尺（#2161 之前）：改之前的程式對同一個合成控制組實跑存下的，不是改版號假裝的。
+UNSMOOTHED = Path(__file__).parent / "data" / "low_frequency_three_axis_v1_unsmoothed_difference.json"
 # 這個指紋收三項低頻尺與另外五類（早期反射在內）的設定：#2142 換尺後重錄。
-GRADIENT_FINGERPRINT = "e00c351a0948340853fa43b3040fc0dbe722514508e9007869f6c93398368774"
+# #2161 中低段左右差改成兩邊各自平滑後再相減、分數版本進到 v2：這個指紋跟著重錄。
+GRADIENT_FINGERPRINT = "4f8d2bfde0a60071892c5da8907b3ca702a7f3f87908770206399ec44f861359"
 # #2142 換尺之前的那一個：只拿來認出舊搜尋。
 OLD_RULER_FINGERPRINT = "77fcd946c791b53b508dacceb5f1831794db6f868c8de66b9a872122abe2919a"
 TOLERANCE = 1e-12
@@ -437,3 +441,55 @@ def test_an_old_result_shown_as_stored_still_opens(saved: SchemeResult) -> None:
     assert note.endswith("這幾類現在的評分不認得，先不顯示：低頻頻響")
     assert build_result_view(shown, quality_targets_path=TARGETS).ranking_status == "rankable"
     assert _figures(shown)["low_frequency"][0] == "量不到"
+
+
+# ---- 左右差改成先平滑再相減之前存下的檔（#2161） ----
+
+def _unsmoothed(result: SchemeResult) -> SchemeResult:
+    old = CategoryEvaluation.model_validate(json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["category"])
+    assert isinstance(old.payload, LowFrequencyResponsePayload) and old.candidate_id == result.scheme.scheme_id
+    assert old.payload.evaluation.evaluator_version == "aosr.scoring.low_frequency_three_axis.v1"
+    assert old.payload.score_version == "aosr.scoring.low_frequency_three_axis_score.v1"
+    return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
+        old if item.category is LF else item for item in result.candidate.evaluations)})})
+
+
+def test_a_result_with_the_unsmoothed_difference_reads_back_and_is_remeasured(saved: SchemeResult, tmp_path: Path) -> None:
+    """整份嚴格讀得回（搜尋報告、分區頁都這樣讀）；打開結果頁時用現在的量法重新量，存檔那一份留著查證。"""
+    old = _unsmoothed(saved)
+    assert SchemeResult.model_validate_json(old.model_dump_json()) == old
+    loaded = _load(_write(tmp_path / "old.json", old), TARGETS, saved)
+    assert loaded.standing is ResultStanding.REMEASURED
+    assert loaded.stored_candidate == old.candidate and _low(loaded.result) == _low(saved)
+
+
+def test_the_unsmoothed_difference_is_never_ranked_with_the_new_ruler(saved: SchemeResult) -> None:
+    """頻段、平滑、權重一格都沒變，只有左右差的量法變了：照樣不准混排，02 的三項拆項也不拿它合成。"""
+    old = _unsmoothed(saved)
+    assert _low(old).settings_fingerprint != _low(saved).settings_fingerprint
+    with pytest.raises(ValueError, match="舊版"):
+        rank_candidates([old.candidate], _registry(), _context(saved))
+    assert three_axes(saved.candidate, PURPOSE)["state"] == "scored"
+    assert three_axes(old.candidate, PURPOSE) == {"state": "none", "reason": OTHER_MEASURE}
+
+
+def test_the_result_list_marks_the_unsmoothed_difference_as_changed(saved: SchemeResult, tmp_path: Path) -> None:
+    path = _write(tmp_path / ("0" * 32 + ".json"), _unsmoothed(saved))
+    row, = ResultList(saved.physics_identity, TARGETS).list([path], lambda _: ResultStatus("done"))
+    assert row.registry_text.startswith("改過")
+
+
+def test_each_version_says_how_its_left_right_difference_was_made(saved: SchemeResult) -> None:
+    """現在的印「平滑後左右相減」；照存檔印舊的，不准冒充平滑過。"""
+    now, before = low_frequency_response_lines(_low(saved)), low_frequency_response_lines(_low(_unsmoothed(saved)))
+    assert [line for line in now if line.startswith("中低頻左右差")][0].endswith("（平滑後左右相減）")
+    assert [line for line in before if line.startswith("中低頻左右差")][0].endswith("dB（左右相減）")
+
+
+def test_payload_versions_must_agree_with_each_other(saved: SchemeResult) -> None:
+    """量測寫一版、分數寫另一版：拒收，不猜是哪一把尺。"""
+    payload = _low(saved).payload
+    assert isinstance(payload, LowFrequencyResponsePayload)
+    document = payload.model_dump(mode="json") | {"score_version": "aosr.scoring.low_frequency_three_axis_score.v1"}
+    with pytest.raises(ValueError, match="版本"):
+        LowFrequencyResponsePayload.model_validate_json(json.dumps(document))

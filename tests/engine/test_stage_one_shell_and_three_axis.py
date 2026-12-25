@@ -669,6 +669,30 @@ def test_old_file_without_the_new_fields_reads_back_unchanged(tmp_path: Path, mo
     assert getattr(loaded.result, "three_axis") is None and getattr(loaded.result, "three_axis_coherent_sum") is None
 
 
+def test_file_with_the_unsmoothed_difference_reads_back_and_is_remeasured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """左右差改成先平滑再相減之前存的檔（#2161）：分數照當時的版本核得過、讀得回；重新讀取改判重量，不能跟現在的同表。
+
+    那五格是改之前的程式對同一個合成控制組實跑存下的。"""
+    now = _run(monkeypatch, cases.scheme())
+    data = Path(__file__).parent / "data" / "low_frequency_three_axis_v1_unsmoothed_difference.json"
+    old_part = json.loads(data.read_text(encoding="utf-8"))["stage_one"]
+    document = {**json.loads(now.model_dump_json()), **old_part}
+    path = tmp_path / "unsmoothed.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    stored = load_stage_one_result(path)
+    assert stored.three_axis is not None and stored.three_axis.score_version == "aosr.scoring.low_frequency_three_axis_score.v1"
+    assert json.loads(stored.model_dump_json()) == document
+    assert identity_differences(stage_one_comparison_identity(stored), stage_one_comparison_identity(now)) == ("三項低頻尺設定指紋",)
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=now.physics_identity)
+    assert loaded.standing is ResultStanding.REMEASURED
+    assert loaded.stored == stored and loaded.result == now
+    # 舊檔的分數照樣守：改一個數字、或把分數改成新版號都拒收。
+    for change in ({"sum3": 0.125}, {"score_version": "aosr.scoring.low_frequency_three_axis_score.v2"}):
+        path.write_text(json.dumps({**document, "three_axis": {**old_part["three_axis"], **change}}), encoding="utf-8")
+        with pytest.raises(ValidationError):
+            load_stage_one_result(path)
+
+
 def _changed_registry(change: str) -> QualityTargets:
     """只動三項尺自己的登記格：``weights`` 換合分權重，``range`` 換量法頻段。"""
     registry = cases.run_kwargs()["registry"]

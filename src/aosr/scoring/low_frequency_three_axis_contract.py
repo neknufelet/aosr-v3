@@ -26,8 +26,17 @@ from aosr.scoring.stage_one_low_frequency_contract import (
 )
 
 
-THREE_AXIS_EVALUATOR_VERSION: Final = "aosr.scoring.low_frequency_three_axis.v1"
-THREE_AXIS_SCORE_VERSION: Final = "aosr.scoring.low_frequency_three_axis_score.v1"
+# v2（#2161，Florian 2026-12-25）：左右差改成兩支主位各自去頭去尾平滑再相減；v1 是沒平滑直接相減，其餘每一項逐位相同。
+# v1 只供讀回與查證：准讀、准照當時的版本核分數，不准拿去跟 v2 一起合分或排名。
+THREE_AXIS_EVALUATOR_VERSION: Final = "aosr.scoring.low_frequency_three_axis.v2"
+THREE_AXIS_SCORE_VERSION: Final = "aosr.scoring.low_frequency_three_axis_score.v2"
+ThreeAxisEvaluatorVersion = Literal["aosr.scoring.low_frequency_three_axis.v1", "aosr.scoring.low_frequency_three_axis.v2"]
+ThreeAxisScoreVersion = Literal["aosr.scoring.low_frequency_three_axis_score.v1", "aosr.scoring.low_frequency_three_axis_score.v2"]
+# 哪一版量法配哪一版分數；存檔兩格對不上就是壞檔。
+SCORE_VERSIONS: Final[dict[ThreeAxisEvaluatorVersion, ThreeAxisScoreVersion]] = {
+    "aosr.scoring.low_frequency_three_axis.v1": "aosr.scoring.low_frequency_three_axis_score.v1",
+    THREE_AXIS_EVALUATOR_VERSION: THREE_AXIS_SCORE_VERSION,
+}
 ComponentName = Literal[
     "wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db",
     "wide_dip_rms_mid_db", "raw_peak_rms_mid_db", "lr_diff_rms_mid_db", "seat_rms_db",
@@ -236,7 +245,7 @@ class ThreeAxisUnavailable(_FrozenModel):
 class ThreeAxisEvaluation(_FrozenModel):
     """一個候選的量測：只有量到的東西與怎麼量的，不含權重；任一支不可估整個候選不可估。"""
 
-    evaluator_version: Literal["aosr.scoring.low_frequency_three_axis.v1"]
+    evaluator_version: ThreeAxisEvaluatorVersion
     candidate_id: str = Field(min_length=1)
     basis: Basis
     low_frequency_axis: LowFrequencyAxis
@@ -297,7 +306,7 @@ class ThreeAxisComponent(_FrozenModel):
 class ThreeAxisScore(_FrozenModel):
     """三軸與三項和（都是越小越好）。第一階段看三軸、不看 ``sum3``；``sum3`` 給第二階段低頻頻響那一類用。"""
 
-    score_version: Literal["aosr.scoring.low_frequency_three_axis_score.v1"]
+    score_version: ThreeAxisScoreVersion
     candidate_id: str = Field(min_length=1)
     basis: Basis
     state: Literal["scored", "unavailable"]
