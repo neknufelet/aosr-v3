@@ -32,7 +32,7 @@ from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, has_started, launch_timed_out, revoke, write_exit
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_progress import final_score, search_now, search_score
-from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
+from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, only_settings_changed, write_snapshot_atomic, write_text_atomic
 from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.second_start import no_second_reason, second_start, start_families
@@ -174,6 +174,17 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
     busy = jobs.cards.conflicting(card)
     if busy is not None:
         raise JobBusy(busy, card=jobs.cards.blocked_on(card))
+
+
+def refuse_changed_input(checked: str | None, now: str, auto: bool) -> None:
+    """預覽之後輸入改過了就不開；只有搜尋設定檔改過就照實講，不怪到方案或材料庫。沒帶 ``checked`` 不核。
+    自動分卡的頁面收到時還沒重新預覽好，後半句不說已經好了（#2097）。"""
+    if checked in (None, now):
+        return
+    if only_settings_changed(checked, now):
+        raise ActionRefused(SETTINGS_CHANGED_TEXT)
+    raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                         + ("重新看過再按一次" if auto else "已照現在的內容重新預覽，看過再按一次"))
 
 
 # ---- 送出去沒回應的那一步（#2095） ----

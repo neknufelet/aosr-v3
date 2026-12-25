@@ -72,7 +72,7 @@ from aosr.gui.gradient_records import (
 from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
     UNSETTLED_TEXT, Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, job_extras, open_searches, read_groups, refuse_busy,
-    refuse_unsettled, tidy_sent_notes, turned_out_running,
+    refuse_changed_input, refuse_unsettled, tidy_sent_notes, turned_out_running,
 )
 from aosr.gui.gradient_exec import StepExit
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, live_progress
@@ -244,12 +244,6 @@ def _unchecked(surrogate: Path, plan: SearchPlan, scheme: Scheme, fixed: tuple[F
     """准用清單有固定材料時：替身裝進格子之前有沒有用這一組起跑配置核過每個候選（#1082 段 2-8）；沒有就回原因、要重建
     （開跑那一道自己再比一次身分：逐欄相同才沿用紀錄的數字、否則照舊重核，#1142；這裡只讓網頁先講、不說「可以直接開搜尋」）。"""
     return unchecked_reason(surrogate.parent, manifest_path(surrogate), plan_configuration(plan, scheme), fixed, plan.ties)
-
-
-def changed_since_preview(auto: bool) -> ActionRefused:
-    """預覽之後輸入改過了。自動分卡的頁面收到時還沒重新預覽好，後半句不說已經好了（#2097）。"""
-    return ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
-                         + ("重新看過再按一次" if auto else "已照現在的內容重新預覽，看過再按一次"))
 
 
 class GradientJobs:
@@ -739,8 +733,7 @@ class GradientJobs:
         settings = self.search_settings()
 
         def stale(entries: tuple[LibraryEntry, ...]) -> None:
-            if checked is not None and checked != input_version(text, design, entries, settings):
-                raise changed_since_preview(auto)
+            refuse_changed_input(checked, input_version(text, design, entries, settings), auto)
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
         stale(self._library_entries())
         warnings: list[str] = []

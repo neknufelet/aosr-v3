@@ -97,13 +97,17 @@ class GradientJob(BaseModel):
 
 def input_version(text: str, design: DesignSettings | None, entries: tuple[LibraryEntry, ...],
                   settings: MaterialGradientSettings) -> str:
-    """開跑輸入這一版的指紋：方案快照、設計設定（沒有就空字串）、使用者材料庫（有才放）與搜尋設定的 SHA-256。預覽與開跑之間
-    有沒有被改存，就比這一格；材料庫也算（別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7），
-    搜尋設定檔也算（只改厚度、空腔的數字一樣搜另一組，#2102；只改註解不算）。"""
-    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ()),
-             settings.full_fingerprint]
+    """開跑輸入這一版的指紋，預覽與開跑之間有沒有被改存就比這一格。點的前面是方案快照、設計設定（沒有就空字串）與使用者材料庫
+    （有才放；別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7）的 SHA-256；後面是搜尋設定檔的指紋
+    （只改厚度、空腔的數字一樣搜另一組，#2102；只改註解不算）。"""
+    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ())]
     payload = json.dumps(parts, ensure_ascii=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"{hashlib.sha256(payload.encode('utf-8')).hexdigest()}.{settings.full_fingerprint}"
+
+
+def only_settings_changed(before: str, now: str | None) -> bool:
+    """兩版 :func:`input_version` 只差搜尋設定檔。"""
+    return now is not None and before != now and before.partition(".")[0] == now.partition(".")[0]
 
 
 def write_text_atomic(path: Path, text: str) -> None:
