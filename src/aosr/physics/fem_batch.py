@@ -18,16 +18,18 @@ from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import (
-    LinedRoomMesh, ShellMesh, covered_layer, generate_lined_room_mesh, generate_room_shell_mesh, points_in_linings,
+    HARD_SIDE_LAYER, LinedRoomMesh, covered_layer, generate_lined_room_mesh, generate_room_shell_mesh, lining_interfaces,
+    lining_space, points_in_linings, points_off_air,
 )
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
 from aosr.physics.fem_shell import MediumRegion, assemble_shell_operators, solve_shell_responses_many
+from aosr.physics.fem_sheets import with_sheets
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, assemble_p2_operators, point_source_load,
 )
 from aosr.physics.fem_sweep_systems import solve_frequency_responses_many
-from aosr.physics.plan_linings import MediumKind, PlanLining, Row, lining_address
+from aosr.physics.plan_linings import PlanLining, Row, lining_address
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
 
@@ -142,8 +144,9 @@ def solve_plan_fem_energies_many(
     沒給就停，不退回側牆的值。能量照長方體那一路逐個純量 ``float(abs(value) ** 2)``。
 
     ``linings``（#2167）是貼在原牆上的材料（:func:`~aosr.physics.plan_linings.plan_linings`，鍵是材料寫在哪裡）：貼材照
-    真的厚度從那面牆往房間裡長出來，是網格裡另外的介質；那面牆改套貼材背後的阻抗，不再用 ``wall_impedances``
-    那幾格的整塊表面阻抗。喇叭或座位落在貼材裡就停。沒有貼材落在房間殼上時，網格、矩陣與結果跟沒有這一格逐位相同。
+    真的厚度從那面牆往房間裡長出來。照體積算的是網格裡另外的介質，那面牆改套貼材背後的阻抗；沒有體積模型的從房間裡
+    挖掉，前表面套整塊的阻抗、側邊是硬的；布是介面上的壓力跳躍。喇叭或座位落在貼材裡就停：切網格前照同一份幾何先看，
+    切完再用網格核一次。沒有貼材落在房間殼上時，網格、矩陣與結果跟沒有這一格逐位相同。
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
@@ -159,22 +162,23 @@ def solve_plan_fem_energies_many(
     own = layer_impedances or {}
     shell_layers = tuple(dict.fromkeys(triangle.layer for triangle in room.shell))
     lined = _lined_layers(linings or {}, shell_layers, frame, own, zones=zones or {}, corner_zones=corner_zones or {})
+    sheet_rows: dict[str, LayerRow] = {}
     if lined:
-        _check_points_outside(room, lined, candidates, weld_m)
-        volume = generate_lined_room_mesh(
-            room, depths_m={layer: lining.ends_m() for layer, lining in lined.items()}, weld_m=weld_m,
-            max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
-            sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED,
-            hard_sided={layer for layer, lining in lined.items() if _is_piston(lining)})
-        mesh: ShellMesh = volume.mesh
-        media = _MediumArguments(regions=_medium_regions(volume, lined, len(frequencies_hz)))
+        volume = _lined_mesh(room, lined, candidates, weld_m=weld_m, sound_speed_m_s=sound_speed_m_s)
+        media = _MediumArguments(regions=_medium_regions(volume, lined))
+        faces = {f"{layer} 的布 {index}": (interface, lined[layer].sheets[index].impedance)
+                 for (layer, index), interface in lining_interfaces(
+                     volume, {layer: [sheet.depth_m for sheet in lining.sheets] for layer, lining in lined.items()}).items()}
+        sheet_rows = {name: row for name, (_, row) in faces.items()}
+        mesh = volume.mesh
+        operators = with_sheets(assemble_shell_operators(mesh), volume, {name: face for name, (face, _) in faces.items()})
     else:
         mesh = generate_room_shell_mesh(
             room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
             elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
             random_seed=FEM_MESH_RANDOM_SEED)
         media = _MediumArguments()
-    operators = assemble_shell_operators(mesh)
+        operators = assemble_shell_operators(mesh)
     # 房間殼裡有、網格焊接後整塊消失的圖層（比焊接距離還窄的分區角）不算錯：它在網格上沒有面積，阻抗用不到。
     # 只認房間殼裡也沒有的才擋——第一版連前者也擋，反射那一路留著的窄區讓整個方案在求解前被拒（Astra 再審 #1470 r1-3）。
     unknown = sorted(set(own) - set(shell_layers))
@@ -184,7 +188,7 @@ def solve_plan_fem_energies_many(
     def bare(name: str) -> LayerRow:
         return own[name] if name in own else _layer_impedance(name, frame, wall_impedances, zone_impedances)
 
-    layers = {name: _backing_impedance(name, lined, bare) if lined else bare(name) for name in mesh.layer_names}
+    layers = {name: _backing_impedance(name, lined, bare) if lined else bare(name) for name in mesh.layer_names} | sheet_rows
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
     pressures = solve_shell_responses_many(
         operators, layer_impedances=layers,
@@ -220,50 +224,56 @@ def _lined_layers(linings: Mapping[str, PlanLining], shell_layers: Sequence[str]
     return found
 
 
-def _check_points_outside(room: RoomShell, lined: Mapping[str, PlanLining], candidates: Candidates, tol_m: float) -> None:
-    """喇叭與座位都要在房間空氣裡；落在貼材的深度範圍（含剛好碰到表面）就停，點名是哪一支、哪一塊貼材。"""
+def _lined_mesh(room: RoomShell, lined: Mapping[str, PlanLining], candidates: Candidates, *, weld_m: float,
+                sound_speed_m_s: float) -> LinedRoomMesh:
+    """切貼了材料的房間，喇叭與座位都要在房間空氣裡；落在貼材的深度範圍（含剛好碰到表面）就停，點名是哪一支、哪一塊。
+
+    切之前照切網格用的同一份幾何先看一次（不必等網格），切完再看每一點落在哪個四面體：兩邊講的不一樣時，以網格為準。
+    """
+    depths = {layer: lining.ends_m() for layer, lining in lined.items()}
     points = {f"{kind} {name}" if len(candidates) == 1 else f"方案 {candidate} 的{kind} {name}": point.as_tuple()
               for candidate, (sources, receivers) in candidates.items()
               for kind, items in (("喇叭", sources), ("座位", receivers)) for name, point in items.items()}
-    hits = points_in_linings(room, {layer: lining.ends_m() for layer, lining in lined.items()}, points, tol_m=tol_m)
-    if hits:
-        text = "；".join(f"{name} 在 {layer} 的貼材裡（厚 {lined[layer].ends_m()[-1]:g} m）" for name, layer in hits)
-        raise ValueError(f"喇叭與座位不能落在牆面貼材的厚度裡：{text}。請往房間裡移，或換薄一點的貼材")
+
+    def refuse(hits: Iterable[tuple[str, str]]) -> None:
+        text = "；".join(f"{name} 在 {layer} 的貼材裡（厚 {depths[layer][-1]:g} m）" for name, layer in hits)
+        if text:
+            raise ValueError(f"喇叭與座位不能落在牆面貼材的厚度裡：{text}。請往房間裡移，或換薄一點的貼材")
+
+    refuse(points_in_linings(lining_space(room, depths, weld_m=weld_m), points, tol_m=weld_m))
+    volume = generate_lined_room_mesh(
+        room, depths_m=depths, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
+        elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
+        random_seed=FEM_MESH_RANDOM_SEED, carved={layer for layer, lining in lined.items() if lining.carved()})
+    off = points_off_air(volume, points)
+    refuse((name, layer) for name, layer in off.items() if layer is not None)
+    if off:
+        raise ValueError(f"喇叭與座位要在房間的空氣裡，這幾個不在低頻網格裡：{'、'.join(off)}")
+    return volume
 
 
-def _medium_regions(volume: LinedRoomMesh, lined: Mapping[str, PlanLining], count: int) -> tuple[MediumRegion, ...]:
-    """貼材的每一層變成一塊介質：同一種棉不管貼在哪面牆併成一塊；活塞照各面牆自己的法線分；空腔就是空氣，不必另外疊。"""
-    groups: dict[tuple[MediumKind, Row, Row, tuple[float, float, float] | None], list[int]] = {}
+def _medium_regions(volume: LinedRoomMesh, lined: Mapping[str, PlanLining]) -> tuple[MediumRegion, ...]:
+    """貼材裡的棉變成一塊塊介質：同一種棉不管貼在哪面牆併成一塊；空腔就是空氣，不必另外疊。"""
+    groups: dict[tuple[Row, Row], list[int]] = {}
     for index, domain in enumerate(volume.domains):
         layer = lined[domain.layer].layers[domain.index]
-        if layer.kind != "air":
-            normal = domain.normal if layer.kind == "piston" else None
-            groups.setdefault((layer.kind, layer.stiffness, layer.mass, normal), []).append(index)
-    zero, one = (0j,) * count, (1 + 0j,) * count
-    regions = []
-    for (kind, stiffness, mass, normal), indices in groups.items():
-        elements = np.flatnonzero(np.isin(volume.tetrahedron_domain, indices)).astype(np.int64)
-        regions.append(MediumRegion(elements, one, zero, zero, normal) if kind == "piston" else
-                       MediumRegion(elements, stiffness, stiffness, mass))
-    return tuple(regions)
-
-
-def _is_piston(lining: PlanLining) -> bool:
-    """沒有體積模型、整塊當活塞的貼材：側邊不進聲。"""
-    return any(part.kind == "piston" for part in lining.layers)
+        if layer.kind == "fluid":
+            groups.setdefault((layer.stiffness, layer.mass), []).append(index)
+    return tuple(MediumRegion(np.flatnonzero(np.isin(volume.tetrahedron_domain, indices)).astype(np.int64), stiffness, mass)
+                 for (stiffness, mass), indices in groups.items())
 
 
 def _backing_impedance(name: str, lined: Mapping[str, PlanLining], bare: Callable[[str], LayerRow]) -> LayerRow:
     """有貼材的房間，外殼一片要套的阻抗（``name`` 是 :class:`LinedRoomMesh` 的圖層名）。
 
-    自己的貼材背後照那塊貼材的 ``face``；前面是別塊貼材（角落）時：棉或空腔背後是這面牆貼上去之前的原牆，
-    活塞的側邊不進聲、是硬的；兩塊活塞相接、自己的前表面頂在對方身上的那一段也是硬的；沒貼材的牆照舊。"""
-    layer, owner = covered_layer(name)
-    if owner is None:
-        return lined[layer].face if layer in lined else bare(layer)
-    if _is_piston(lined[owner]):
+    叫貼材圖層名的那一片照那塊貼材的 ``face``（照體積算的是背後的牆，挖掉的是前表面）；挖掉的貼材露出來的側邊不進聲、
+    是硬的；前面是別塊棉或空腔（角落）時，背後是這面牆貼上去之前的原牆；沒貼材的牆照舊。"""
+    if name == HARD_SIDE_LAYER:
         return None
-    return lined[layer].wall if layer in lined else bare(layer)
+    layer, owner = covered_layer(name)
+    if layer not in lined:
+        return bare(layer)
+    return lined[layer].face if owner is None else lined[layer].wall
 
 
 def _layer_impedance(name: str, frame: PlanFrame, wall_impedances: FrequencyWallImpedances,

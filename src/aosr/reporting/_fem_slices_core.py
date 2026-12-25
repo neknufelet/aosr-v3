@@ -32,7 +32,7 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, corner_weld_problem, zone_layer
 from aosr.physics.plan_corner_impedances import own_normal_impedance
-from aosr.physics.plan_linings import LiningLayer, MediumKind, PlanLining, plan_linings
+from aosr.physics.plan_linings import LiningLayer, LiningSheet, MediumKind, PlanLining, plan_linings
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
 from aosr.physics.report_surfaces import RectangleZone, mesh_partitions
 from aosr.physics.report_plan import ordered_corner_zones, shell_snap_m
@@ -208,15 +208,25 @@ class FemLiningLayer(BaseModel):
     mass_hex: HexRow = Field(default=(), exclude_if=lambda v: not v)
 
 
+class FemLiningSheet(BaseModel):
+    """鑰匙裡貼材的一片布：離牆多深、整條軸的壓力跳躍阻抗（實虛部 hex）。"""
+
+    model_config = FROZEN
+    depth_hex: str
+    impedance_hex: HexRow
+
+
 class FemLining(BaseModel):
-    """鑰匙裡的一塊貼材（#2167）：材料寫在哪裡（外框牆名、「牆名.區代號」、角名或「角名.區代號」）、由牆往房間的各層，
-    以及原牆與貼材背後那片牆的阻抗列。只差貼材厚度、分層或原牆的兩間房，網格與矩陣不同，鑰匙一定不同。"""
+    """鑰匙裡的一塊貼材（#2167）：材料寫在哪裡（外框牆名、「牆名.區代號」、角名或「角名.區代號」）、由牆往房間的各層、
+    裡面或表面的布，以及原牆與這塊貼材那一片要套的阻抗列。只差貼材厚度、分層、布或原牆的兩間房，網格或矩陣不同，
+    鑰匙一定不同。"""
 
     model_config = FROZEN
     address: str
     layers: tuple[FemLiningLayer, ...]
     wall_hex: HexRow
     face_hex: HexRow
+    sheets: tuple[FemLiningSheet, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @classmethod
     def of(cls, address: str, lining: PlanLining) -> Self:
@@ -224,28 +234,36 @@ class FemLining(BaseModel):
                    layers=tuple(FemLiningLayer(
                        start_hex=float(layer.start_m).hex(), end_hex=float(layer.end_m).hex(), kind=layer.kind,
                        stiffness_hex=_complex_hex(layer.stiffness), mass_hex=_complex_hex(layer.mass))
-                       for layer in lining.layers))
+                       for layer in lining.layers),
+                   sheets=tuple(FemLiningSheet(depth_hex=float(sheet.depth_m).hex(), impedance_hex=_complex_hex(sheet.impedance))
+                                for sheet in lining.sheets))
 
     def lining(self) -> PlanLining:
         """讀回來的貼材；hex 不是標準寫法或不是有限數就報錯。"""
         return PlanLining(tuple(LiningLayer(_hex_value(layer.start_hex), _hex_value(layer.end_hex), layer.kind,
                                             _complex_row(layer.stiffness_hex), _complex_row(layer.mass_hex))
-                                for layer in self.layers), _complex_row(self.wall_hex), _complex_row(self.face_hex))
+                                for layer in self.layers), _complex_row(self.wall_hex), _complex_row(self.face_hex),
+                          tuple(LiningSheet(_hex_value(sheet.depth_hex), _complex_row(sheet.impedance_hex))
+                                for sheet in self.sheets))
 
     def problem(self, frequencies: tuple[float, ...]) -> str | None:
-        """深度要從牆面起一層接一層、每層有厚度；棉要有整條軸的係數，空腔與活塞不帶；活塞只能整塊一層。"""
+        """深度要從牆面起一層接一層、每層有厚度；棉要有整條軸的係數，空腔與挖掉的不帶；挖掉的只能整塊一層、不帶布；
+        布要剛好在某一層的外緣，由牆往房間排。"""
         lining = self.lining()
         ends = [0.0, *(layer.end_m for layer in lining.layers)]
         if not lining.layers or any(layer.start_m != before or layer.end_m <= before
                                     for before, layer in zip(ends, lining.layers, strict=False)):
             return "各層深度要從牆面起一層接一層"
-        if any(layer.kind == "piston" for layer in lining.layers) and len(lining.layers) != 1:
+        if lining.carved() and (len(lining.layers) != 1 or lining.sheets):
             return "沒有體積模型的貼材要整塊一層"
+        places = [sheet.depth_m for sheet in lining.sheets]
+        if places != sorted(set(places)) or not set(places) <= set(lining.ends_m()):
+            return "布要剛好在某一層的外緣，由牆往房間排、不重複"
         for layer in lining.layers:
             expected = len(frequencies) if layer.kind == "fluid" else 0
             if len(layer.stiffness) != expected or len(layer.mass) != expected:
                 return "體積係數列的長度不對"
-        for name, row in (("原牆", lining.wall), ("貼材背後", lining.face)):
+        for name, row in (("原牆", lining.wall), ("貼材那一片", lining.face), *(("布", sheet.impedance) for sheet in lining.sheets)):
             if len(row) != len(frequencies):
                 return f"{name}阻抗列的長度不對"
             _corner_row(row, frequencies, f"{self.address} {name}")

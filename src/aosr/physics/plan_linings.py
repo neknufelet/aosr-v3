@@ -3,11 +3,11 @@
 只看 :class:`~aosr.materials.construction_models.MountedOnWall` 新貼的那幾層；原牆自己的多層構造、固定阻抗與實測表
 照舊是牆面阻抗，不佔房間體積。每塊貼材兩種算法擇一：
 
-- **體積**：每一層都是棉或空腔。棉用等效流體的係數、空腔用空氣，側邊直接露在房間空氣裡（裸棉），空腔裡沒有隔板；
-  背後那片牆套原牆自己的阻抗。
-- **活塞**：有一層是板、布、微孔板、圓孔板、長縫板或黏住薄板的背襯（這些沒有體積模型）。整塊當成只能沿法線進退、
-  不壓縮、側邊不進聲的一塊，背後那片牆套「整塊的垂直入射表面阻抗 − jωρ·深度」，於是貼材前表面看到的正好是原本的
-  表面阻抗，等於把房間縮到貼材表面。
+- **體積**：每一層都是棉、空腔或布。棉用等效流體的係數、空腔用空氣，側邊直接露在房間空氣裡（裸棉），空腔裡沒有隔板；
+  布是零厚度的壓力跳躍面（:class:`LiningSheet`），蓋在外面或夾在中間都一樣，後面的棉與空腔照舊是體積；背後那片牆套
+  原牆自己的阻抗，直接貼著原牆的布併進這一格。
+- **挖掉**（``piston``）：有一層是板、微孔板、圓孔板、長縫板或黏住薄板的背襯（這些沒有體積模型）。整塊從房間裡拿掉，
+  前表面直接套「整塊的垂直入射表面阻抗」，露出來的側邊是硬的，等於把房間縮到貼材表面。
 
 單一方案（``three_lane_report_plan``）與分片（``_fem_slices_core``）兩路都從這一支取，資料才會同源。這一支不匯入
 圖層材料那一支（它帶晚期吸音）：只改晚期一族不准換有限元素身分（#1453 回頭審）。
@@ -23,7 +23,7 @@ from aosr.geometry.plan_walls import CORNERS, PlanFrame
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.physics.plan_corner_impedances import LayerImpedance, own_normal_impedance
-from aosr.physics.wall_surfaces import lining_volume_rows
+from aosr.physics.wall_surfaces import SheetRow, lining_volume_rows
 
 Row = tuple[complex, ...]
 MediumKind = Literal["air", "fluid", "piston"]
@@ -47,8 +47,8 @@ class _ZoneMaterial(_HasMaterial, Protocol):
 class LiningLayer:
     """一塊貼材的一層：離牆多深到多深、是哪一種介質。
 
-    ``fluid``（棉）帶整條頻率軸的剛度係數（法向與切向同一列）與壓縮係數；``air``（空腔）與 ``piston``（活塞）的係數
-    是定值，兩列留空。
+    ``fluid``（棉）帶整條頻率軸的剛度係數（法向與切向同一列）與壓縮係數；``air``（空腔）跟房間同一種空氣、
+    ``piston``（沒有體積模型、整塊挖掉）不在網格裡，兩列都留空。
     """
 
     start_m: float
@@ -59,15 +59,31 @@ class LiningLayer:
 
 
 @dataclass(frozen=True)
+class LiningSheet:
+    """貼材裡的一片布：離牆多深、整條頻率軸的壓力跳躍阻抗（同一個深度疊了好幾片就是加起來）。"""
+
+    depth_m: float
+    impedance: Row
+
+
+@dataclass(frozen=True)
 class PlanLining:
-    """一塊貼材：由牆往房間的各層、原牆自己的阻抗列，與這塊貼材背後那片牆要套的阻抗列（活塞的已扣掉 jωρ·深度）。"""
+    """一塊貼材：由牆往房間的各層、原牆自己的阻抗列、這塊貼材的 ``face``，與裡面或表面的布。
+
+    ``face`` 是網格上叫這塊貼材圖層名的那一片要套的阻抗列：照體積算的是背後的牆，挖掉的是它的前表面。
+    """
 
     layers: tuple[LiningLayer, ...]
     wall: Row
     face: Row
+    sheets: tuple[LiningSheet, ...] = ()
 
     def ends_m(self) -> tuple[float, ...]:
         return tuple(layer.end_m for layer in self.layers)
+
+    def carved(self) -> bool:
+        """沒有體積模型、整塊從房間裡挖掉的貼材。"""
+        return any(layer.kind == "piston" for layer in self.layers)
 
 
 def _row(value: LayerImpedance, count: int, label: str) -> Row:
@@ -96,18 +112,21 @@ def plan_lining(material: SurfaceMaterial | None, frequencies_hz: tuple[float, .
         raise ValueError(f"{label}：{exc}") from exc
     ends = [math.fsum(depths[:count]) for count in range(1, len(depths) + 1)]
     if rows is None:
-        depth = ends[-1]
-        face = tuple(z - 2j * math.pi * f * density_kg_m3 * depth
-                     for z, f in zip(impedance(material), frequencies_hz, strict=True))
-        return PlanLining((LiningLayer(0.0, depth, "piston"),), wall, face)
-    layers = []
-    for start, end, layer, (normal, tangential, mass) in zip([0.0, *ends], ends, reversed(material.layers),
-                                                             reversed(rows), strict=False):
-        if normal != tangential:
+        return PlanLining((LiningLayer(0.0, ends[-1], "piston"),), wall, impedance(material))
+    layers: list[LiningLayer] = []
+    sheets: dict[float, Row] = {}
+    for start, end, layer, row in zip([0.0, *ends], ends, reversed(material.layers), reversed(rows), strict=False):
+        if isinstance(row, SheetRow):
+            sheets[end] = tuple(a + b for a, b in zip(sheets.get(end, (0j,) * len(row.impedance)), row.impedance, strict=True))
+        elif layer.kind == "air":
+            layers.append(LiningLayer(start, end, "air"))
+        elif row.normal != row.tangential:
             raise ValueError(f"{label}：法向與切向係數不同的棉還不收")
-        layers.append(LiningLayer(start, end, "air") if layer.kind == "air" else
-                      LiningLayer(start, end, "fluid", normal, mass))
-    return PlanLining(tuple(layers), wall, wall)
+        else:
+            layers.append(LiningLayer(start, end, "fluid", row.normal, row.mass))
+    behind = sheets.pop(0.0, None)
+    face = wall if behind is None else tuple(z + sheet for z, sheet in zip(wall, behind, strict=True))
+    return PlanLining(tuple(layers), wall, face, tuple(LiningSheet(depth, row) for depth, row in sorted(sheets.items())))
 
 
 def plan_linings(*, walls: Mapping[str, SurfaceMaterial | None], zones: Mapping[str, Sequence[_ZoneMaterial]],

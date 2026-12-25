@@ -25,7 +25,7 @@ from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.materials import transfer_matrix as tmm
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
 from aosr.materials.construction_models import AirLayer, BoardLayer, ConstantImpedance, ConstructionNote, FabricLayer, Layer, MeasuredImpedance, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer, SurfaceMaterial, layer_open_area
-from aosr.materials.volume_coefficients import VolumeCoefficients, air_coefficients, fluid_coefficients, is_volume_lining
+from aosr.materials.volume_coefficients import SheetImpedance, VolumeCoefficients, air_coefficients, fluid_coefficients, is_volume_lining
 
 
 # 布的兩個物性明給後不讀厚度；正數只滿足傳遞矩陣的必填位置。
@@ -254,10 +254,12 @@ def _wall_load(material: MountedOnWall, frequencies: jax.Array, angles: jax.Arra
 
 
 def lining_volume_coefficients(material: MountedOnWall, frequencies_hz: jax.Array, *, air: PhysicsConstants,
-                               ranges: PorousModelRanges) -> tuple[VolumeCoefficients, ...] | None:
-    """貼材每一層的體積薄層係數（#2167，順序同 ``layers``：房間側 → 牆體側）；有一層沒有體積模型就回 None（整塊當活塞）。
+                               ranges: PorousModelRanges) -> tuple[VolumeCoefficients | SheetImpedance, ...] | None:
+    """貼材每一層的體積薄層係數，布是壓力跳躍阻抗（#2167，順序同 ``layers``：房間側 → 牆體側）；有一層沒有體積模型就回
+    None（整塊從房間裡挖掉）。
 
-    棉的 kc、zc 跟表面阻抗同一支等效流體、同一套參數與流阻範圍檢查；不在這裡重寫任何材料公式。
+    棉的 kc、zc 跟表面阻抗同一支等效流體、同一套參數與流阻範圍檢查；布的阻抗就是它那一層傳遞矩陣右上角那一格
+    （面流阻與質量並聯），不在這裡重寫任何材料公式。
     非有限的係數拒收。三木模型在高流阻（約 5 萬 Pa·s/m² 以上）的最低頻，m 的虛部會略大於零（模型外推的限制，
     整塊的表面阻抗實部仍是正的）：照模型算，不裁切、不換模型。
     """
@@ -267,14 +269,17 @@ def lining_volume_coefficients(material: MountedOnWall, frequencies_hz: jax.Arra
     _require_precision(jnp.asarray(0.), "float64", context)
     frequencies = _axis(frequencies_hz)
     _komatsu_notes(material, frequencies, ranges)
-    rows = []
+    rows: list[VolumeCoefficients | SheetImpedance] = []
     for index, layer in enumerate(material.layers, start=1):
-        if not isinstance(layer, PorousLayer):
-            rows.append(air_coefficients(frequencies))
-            continue
-        kc, zc = tmm.equivalent_fluid_model(frequencies, jnp.asarray(layer.flow_resistivity_pa_s_m2), air=air,
-                                            model=layer.model, **_porous_parameters(layer))
-        row = fluid_coefficients(kc, zc, frequencies, air=air)
+        row: VolumeCoefficients | SheetImpedance
+        if isinstance(layer, FabricLayer):
+            row = SheetImpedance(_layer_matrix(layer, frequencies, air, None)[..., 0, 1])
+        elif isinstance(layer, PorousLayer):
+            kc, zc = tmm.equivalent_fluid_model(frequencies, jnp.asarray(layer.flow_resistivity_pa_s_m2), air=air,
+                                                model=layer.model, **_porous_parameters(layer))
+            row = fluid_coefficients(kc, zc, frequencies, air=air)
+        else:
+            row = air_coefficients(frequencies)
         if not all(np.all(np.isfinite(np.asarray(values))) for values in row):
             raise ValueError(f"{context}：第 {index} 層的體積係數不是有限數；請檢查流阻與模型參數，或明確指定別的多孔模型")
         rows.append(row)

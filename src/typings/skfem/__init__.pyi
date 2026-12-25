@@ -14,6 +14,7 @@ type _FormFunction = Callable[..., complex | float | NDArray[np.float64]]
 
 class MeshTet:
     facets: _IntArray
+    f2t: _IntArray
     t: _IntArray
     def __init__(
         self,
@@ -47,6 +48,7 @@ class DofsView:
     def all(self, key: str | None = ...) -> _IntArray: ...
 
 class Basis:
+    element_dofs: _IntArray
     N: int
     mesh: MeshTet
     elem: ElementTetP2
