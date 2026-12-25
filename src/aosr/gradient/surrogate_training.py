@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 
 import numpy as np
@@ -383,16 +383,20 @@ class TrainingSets:
     def _spec_sets(self) -> list[MaterialSet]:
         """每個產品家族夾在最薄與最厚之間的每一個合法規格（例如 100、150 mm，#2162）指名各放一次，不靠隨機碰巧抽到；
         各片輪流放，一組放不完接著放下一組。空腔取中間、其他參數取下限。使用者家族照舊只有保證的那一組中間值。
-        疊出來的規格（設定檔 ``[[stacked]]``，150 mm）就算是那一族放得下的最厚一格（自己的總深上限 150～199 mm）也要放：那時訓練
-        只有整房同一種的角點，這裡各片輪流、不會跟它重複。一組只剩這一種面時會跟訓練的角點逐位相同、被剔掉，所以夾一片原牆。"""
+        放得下的最厚一格也要放的情況：被總深上限切短了（150 mm 在上限 150～199 mm 時）、最薄以外只有一兩格、或它是疊出來的規格
+        （設定檔 ``[[stacked]]``；不靠那一節有沒有寫）。那時訓練只有整房同一種的角點，這裡各片輪流、不會跟它重複。一組只剩這一種面時
+        會跟訓練的角點逐位相同、被剔掉，所以夾一片原牆。其餘（預設的 200 mm）照舊只有訓練的角點。"""
         stacked = {(family, item.thickness_m) for item in self.settings.stacked for family in item.families}
         faces = []
         for family in self.families:
             low, high = self.boxes[family].thickness
             if family in self.user_families:
                 continue
-            for value in self.settings.family_by_id(family).thicknesses_m:
-                if low < value < high or (value == high and (family, value) in stacked):
+            listed = self.settings.family_by_id(family).thicknesses_m
+            above = [value for value in listed if low < value <= high]
+            top = high < max(listed) or len(above) <= 2 or (family, high) in stacked
+            for value in above:
+                if value < high or top:
                     box = self.boxes[family]
                     faces.append(self._mounted(family, value, None if box.cavity is None else (box.cavity[0] + box.room(value)) / 2))
         size = len(self.keys)
@@ -503,7 +507,10 @@ class TrainingSets:
     def independent_sets(self, training: Sequence[FrequencyBoundaryImpedances], candidates: Sequence[MaterialSet],
                          *, deduplicate: bool = False
                          ) -> tuple[list[MaterialSet], list[FrequencyBoundaryImpedances]]:
-        """逐位排除訓練組；初始留出可另開 deduplicate 去重、保留首組，預設補訓練行為不變。"""
+        """逐位排除訓練組；初始留出可另開 deduplicate 去重、保留首組，預設補訓練行為不變。
+
+        去重時指名放規格的那幾組（:meth:`_spec_sets`）撞到訓練或前面的留出（例如存檔的方案剛好就是那一組，#2162），改把同一批面
+        換位子放、照同一把比對找到第一個不重複的補上；每一種換法都重複就拋錯，不讓那幾個規格沒驗到。"""
         from aosr.geometry.shoebox import Wall
         from aosr.physics.fem_reduced import group_digest, impedance_rows
 
@@ -515,14 +522,22 @@ class TrainingSets:
         excluded = {digest(configuration) for configuration in training}
         kept: list[MaterialSet] = []
         impedances: list[FrequencyBoundaryImpedances] = []
+        named = self._spec_sets() if deduplicate else []
         for item in candidates:
-            configuration = self.impedances(item)
-            identity = digest(configuration)
-            if identity not in excluded:
-                kept.append(item)
-                impedances.append(configuration)
-                if deduplicate:
-                    excluded.add(identity)
+            moved = [replace(item, label=f"{item.label}（跟別組重複，往後挪 {shift} 片放）", faces=(*item.faces[-shift:], *item.faces[:-shift]))
+                     for shift in range(1, len(item.faces))] if item in named else []
+            for option in (item, *moved):
+                configuration = self.impedances(option)
+                identity = digest(configuration)
+                if identity not in excluded:
+                    kept.append(option)
+                    impedances.append(configuration)
+                    if deduplicate:
+                        excluded.add(identity)
+                    break
+            else:
+                if item in named:
+                    raise ValueError(f"留出「{item.label}」怎麼換位子都跟訓練或別組留出逐位相同：這幾個規格沒有獨立的驗證點")
         return kept, impedances
 
     def require_every_family(self, training: Sequence[MaterialSet], holdout: Sequence[MaterialSet]) -> None:

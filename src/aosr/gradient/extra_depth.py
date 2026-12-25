@@ -67,14 +67,13 @@ def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.fl
     return not stack_exceeds_cap(extras_total(thickness, cavity_low, extras), fixed, float(top) if cap is None else cap)
 
 
-def wool_cut_by_depth(design: SurfaceDesign, own: Sequence[float]) -> bool:
-    """起跑樣板（``own`` 照 ``design.variables`` 的格序）只因為厚度上界被深度切掉（#2162）才在盒外：棉厚在切掉之前的上界以內、
-    其他每一格都在盒界裡，起點要投影進可行域、不是拒收。樣板本來就超出這一族的規格或這一區的範圍時，不管上限多少都回 False、
-    照舊由盒界檢查拒收（修前深度一變嚴，本來不合的樣板反而被投影放行）。"""
-    uncut = design.uncut_thickness_m
-    if uncut is None or not design.upper[0] < own[0] <= uncut:
-        return False
-    return all(low <= value <= high for value, low, high in zip(own[1:], design.lower[1:], design.upper[1:], strict=True))
+def start_is_moved(design: SurfaceDesign, own: Sequence[float], ranged: bool) -> bool:
+    """起跑樣板（``own`` 照 ``design.variables`` 的格序）要不要投影進可行域：先核它每一格都在這一族原本的盒界裡
+    （收窄之前的，``SurfaceDesign.original_box``），再看是這一區有可調範圍（``ranged``，#1199）、還是棉厚被深度切到盒外（#2162）。
+    樣板本來就超出這一族時不管上限、範圍怎麼寫都回 False，由盒界檢查拒收，不悄悄投影成合法的。"""
+    low, high = design.original_box()
+    return (all(first <= value <= last for value, first, last in zip(own, low, high, strict=True))
+            and (ranged or own[0] > design.upper[0]))
 
 
 def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,

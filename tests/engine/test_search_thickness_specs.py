@@ -13,9 +13,15 @@ from typing import cast
 
 import pytest
 
-from aosr.config.material_gradient import FamilySettings, MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.material_gradient import MOUNT_ON_WALL, FamilySettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient.depth_fit import target_fit
+from aosr.gradient import cli, run
+from aosr.gradient.boundary import scheme_patch_keys, surface_id
+from aosr.gradient.depth_fit import ZoneRange, target_fit
+from aosr.gradient.fixed_surfaces import ranged_starts
+from aosr.gradient.material_gradient import baseline_theta
 from aosr.gradient.surrogate_training import TrainingSets
 from aosr.gradient.ties import TieRefused
 from aosr.gui.app import STATIC
@@ -23,10 +29,12 @@ from aosr.gui.build_list import build_list
 from aosr.gui.gradient_plan import SearchPlan, used_ranges
 from aosr.gui.zone_result import derive_baseline
 from aosr.materials.construction_models import MountedOnWall
-from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, builtin_entries
+from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, builtin_entries, dump_user_library, full_library
+from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
-from tests.engine._zone_range_control import SETTINGS, WOOL, control_plan
+from tests.engine._zone_range_control import SETTINGS, WOOL, control_plan, control_scheme
+from tests.engine._material_gradient_zones_case import scheme as zoned_scheme
 from tests.engine._zone_result_cases import original_x0
 from tests.engine._zoned_report_cases import split_x0, with_x0
 from tests.engine.test_surrogate_training import SAMPLING, _sets
@@ -231,6 +239,34 @@ def test_another_material_of_150_mm_is_not_two_boards() -> None:
     assert "兩層" not in _method(material.model_copy(update={"layers": (other,)}), builtin_entries())
 
 
+def _saved_library(folder: Path, *entries: LibraryEntry) -> Sequence[LibraryEntry]:
+    """真的存成使用者材料庫再讀回來（順序照給的）。"""
+    path = folder / "materials.json"
+    path.write_text(dump_user_library(entries), encoding="utf-8")
+    return full_library(path)
+
+
+@pytest.mark.parametrize("product_first", [False, True])
+def test_the_order_of_the_library_never_turns_a_whole_product_into_two_boards(product_first: bool, tmp_path: Path) -> None:
+    """抓同一份構造登記了兩筆（一筆普通、一筆整塊成品）時，照排在前面的那一筆斷言要疊兩層：牆上只剩層、看不出選的是哪一筆，
+    兩種順序都只准寫中性的那一句。"""
+    material = _wool_on_wall(WOOL, 0.15)
+    ordinary = _named(material)
+    product = _named(material, product=True).model_copy(update={"id": "whole", "label": "整塊購買"})
+    pair = (product, ordinary) if product_first else (ordinary, product)
+    words = _method(material, _saved_library(tmp_path, *pair))
+    assert "兩層" not in words and "單片或疊厚" in words
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(0.02, "單片或疊厚"), (0.04, "100＋50 兩層"), (0.05, "100＋50 兩層")])
+def test_a_single_board_that_is_too_deep_for_itself_does_not_count(gap: float, expected: str, tmp_path: Path) -> None:
+    """抓單片那一種自己的總深硬上限沒算進去：它只賣 150／200 mm、空腔 20～50 mm、總深最多 170 mm；150＋20 剛好到上限、分不出來，
+    150＋40、150＋50 它做不出來，只剩 48K 疊兩層。"""
+    limited = OptimizableEntry.model_validate(_sold_as(0.15, 0.2).model_dump() | {"max_total_depth_m": 0.17})
+    words = _method(_wool_on_wall(WOOL, 0.15, gap), _saved_library(tmp_path, limited))
+    assert expected in words and ("兩層" in words) == (gap > 0.02)
+
+
 # ---- 厚度尺（退修第 3 項） ----
 
 _NODE = """globalThis.window = globalThis; require(process.argv[1]);
@@ -313,6 +349,53 @@ def test_ranges_that_really_differ_still_do_not_pair(left: tuple[float, float], 
         start_designs(plan.model_copy(update={"ties": (FRONT,)}))
 
 
+# ---- 寫了可調範圍的區，起跑樣板本來就不合家族照樣拒收（第二輪退修第 3 項） ----
+
+
+def _start(settings: MaterialGradientSettings, preset: str, cap: float | None, given: ZoneRange) -> list[float]:
+    """命令列組起跑配置那一條：只有 x0@b 起跑貼 ``preset``，回它的起點。"""
+    placed, where = control_scheme(), FRONT[0]
+    names = [surface_id(key) for key in scheme_patch_keys(placed)]
+    ranges = {where: {WOOL: given}}
+    designs, _ = cli.start_designs(
+        placed, settings, run.presets_table(), tuple(preset if name == where else None for name in names), mount=MOUNT_ON_WALL,
+        fixed={}, caps={} if cap is None else {where: cap}, allowed={}, capabilities=load_capabilities(config_path("capabilities.toml")),
+        directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ranges=ranges)
+    return [float(value) for value in baseline_theta(designs, ranged_starts(designs, ranges))]
+
+
+@pytest.mark.parametrize("cap", [0.08, 0.12, None])
+@pytest.mark.parametrize(("preset", "old", "new", "given", "words"), [
+    ("glass_wool_48k_100mm", "thicknesses_m = [0.050, 0.100, 0.150, 0.200]", "thicknesses_m = [0.050]",
+     ZoneRange(porous_m=(0.05, 0.05)), "layer1.thickness_m"),
+    ("glass_wool_48k_50mm_gap100", "cavity_range_m = [0.0, 0.250]", "cavity_range_m = [0.0, 0.050]",
+     ZoneRange(porous_m=(0.05, 0.2)), "layer2.thickness_m"),
+    ("glass_wool_48k_50mm_gap100", "cavity_range_m = [0.0, 0.250]", "cavity_range_m = [0.0, 0.050]",
+     ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.03)), "layer2.thickness_m")])
+def test_writing_a_range_does_not_let_in_a_start_the_family_never_allowed(
+        preset: str, old: str, new: str, given: ZoneRange, words: str, cap: float | None, tmp_path: Path) -> None:
+    """抓這一區只要寫了範圍（原封不動也算），本來就超出家族的起跑樣板就被悄悄投影成合法的：48K 只賣 50 mm 卻拿 100 mm 起跑、
+    或空腔最多 50 mm 卻拿 100 mm 起跑，不管上限多少、範圍怎麼寫都拒收。"""
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    assert old in text
+    path = tmp_path / "settings.toml"
+    path.write_text(text.replace(old, new, 1).replace('families = ["glass_wool_48k", ', "families = ["), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"超出盒界.*{words}"):
+        _start(load_material_gradient_settings(path), preset, cap, given)
+
+
+@pytest.mark.parametrize(("preset", "cap", "given", "expected"), [
+    ("glass_wool_48k_100mm", None, ZoneRange(porous_m=(0.05, 0.05)), [0.05]),
+    ("glass_wool_48k_100mm", 0.08, ZoneRange(porous_m=(0.05, 0.2)), [0.05]),
+    ("glass_wool_48k_100mm", 0.12, ZoneRange(porous_m=(0.05, 0.2)), [0.1]),
+    ("glass_wool_48k_50mm_gap100", None, ZoneRange(porous_m=(0.1, 0.2), cavity_m=(0.0, 0.03)), [0.1, 0.03]),
+    ("glass_wool_48k_50mm_gap100", 0.12, ZoneRange(porous_m=(0.05, 0.2)), [0.05, 0.07])])
+def test_a_legal_start_cut_by_the_range_or_the_depth_is_still_moved(preset: str, cap: float | None, given: ZoneRange,
+                                                                   expected: list[float]) -> None:
+    """抓上一題守過頭：樣板本來合這一族，只是被這一區的範圍或深度切到外面，照舊投影進去（#1199）。"""
+    assert _start(SETTINGS, preset, cap, given) == pytest.approx(expected)
+
+
 # ---- 150 mm 是最厚那一格時也要驗到（退修第 6 項） ----
 
 
@@ -359,3 +442,51 @@ def test_a_leftover_middle_spec_is_still_checked_on_every_face() -> None:
     sets.keys = sets.keys[:5]
     last = [item for item in sets.holdout_sets() if item.label.startswith("各家族中間規格輪流")][-1]
     assert {(face.family, face.thickness_m) for face in last.faces} == {("glass_wool_96k", 0.15)}
+
+
+def _write_specs_after_a_clash(target: str) -> None:
+    """（在開了雙精度的子行程裡跑）兩種情況剔掉重複之後，留出組裡每一族指名放過的厚度，寫進 ``target``：
+    ``saved``＝把指名的那一組存進方案（訓練因此先有了它）；``plain``＝沒有 ``[[stacked]]`` 的舊寫法。
+    每一種都核：補完再剔一次一組都不少（真的跟訓練、彼此都不重複）。"""
+    base, found = _sets(), {}
+
+    def kept(saved: TrainingSets, settings: MaterialGradientSettings) -> dict[str, list[float]]:
+        sets = TrainingSets(saved.saved, settings, SAMPLING, air=saved.air, ranges=saved.ranges, frequencies_hz=(125.0, 250.0))
+        training = [sets.impedances(item) for item in sets.training_sets()]
+        held, impedances = sets.independent_sets(training, sets.holdout_sets(), deduplicate=True)
+        assert len(held) == len(impedances) and sets.independent_sets(training, held, deduplicate=True)[0] == held
+        sets.require_every_family(sets.training_sets(), held)
+        return {name: sorted({face.thickness_m for item in held if "隨機" not in item.label for face in item.faces
+                              if face.family == name and face.thickness_m is not None}) for name in FAMILIES}
+
+    for total in (0.15, 0.17, 0.199, 0.3):
+        settings = SETTINGS.model_copy(update={"family": tuple(
+            family.model_copy(update={"max_total_depth_m": total}) for family in SETTINGS.family)})
+        first = TrainingSets(base.saved, settings, SAMPLING, air=base.air, ranges=base.ranges, frequencies_hz=(125.0, 250.0))
+        named = next(item for item in first.holdout_sets() if item.label.startswith("各家族中間規格輪流"))
+        document = zoned_scheme().model_dump(mode="json")
+        for key, material in first.materials(named).items():
+            assert isinstance(key, tuple) and material is not None
+            wall, name = key
+            for zone in document["scene"]["surface_zones_by_wall"][wall.wall_name()]:
+                if zone.get("id", "") == name:
+                    zone["material"] = material.model_dump(mode="json")
+        found[f"saved {total}"] = kept(_sets(Scheme.model_validate(document)), settings)
+        found[f"plain {total}"] = kept(base, settings.model_copy(update={"stacked": ()}))
+    found["plain, 150 is the thickest sold"] = kept(base, SETTINGS.model_copy(update={"stacked": (), "family": tuple(
+        family.model_copy(update={"thicknesses_m": (0.05, 0.1, 0.15)}) for family in SETTINGS.family)}))
+    Path(target).write_text(json.dumps(found), encoding="utf-8")
+
+
+def test_150_mm_is_still_checked_when_the_saved_room_took_the_named_set(tmp_path: Path) -> None:
+    """抓存檔的方案剛好就是指名那一組（訓練先有了它，留出那一組被當重複剔掉）、或設定檔沒有疊層那一節時，三族的 150 mm
+    一片都沒驗到：剔掉重複之後每一族都要還有 100 與 150，而且真的跟訓練不重複。"""
+    target = tmp_path / "specs.json"
+    code = ("from aosr.runtime import configure_jax; configure_jax(platforms='cpu', enable_x64=True); "
+            f"from tests.engine.test_search_thickness_specs import _write_specs_after_a_clash as write; write({str(target)!r})")
+    done = subprocess.run([sys.executable, "-c", code], env=forward_cpu_pins(child_process_env(threads=1)) | {"TMPDIR": str(tmp_path)},
+                          cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
+    assert done.returncode == 0, done.stderr
+    found = cast(dict[str, dict[str, list[float]]], json.loads(target.read_text(encoding="utf-8")))
+    missing = {case: [name for name in FAMILIES if not {0.10, 0.15} <= set(specs[name])] for case, specs in found.items()}
+    assert len(found) == 9 and missing == dict.fromkeys(found, []), found

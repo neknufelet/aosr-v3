@@ -36,7 +36,7 @@ from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.gradient.extra_depth import (
     cavity_with_extras, cone_projection_any, depth_extras, extra_start, extras_total, fits_with_extras, floor_choice, nearest_choice, project_sum,
-    stack_exceeds_cap, wool_cut_by_depth,
+    stack_exceeds_cap, start_is_moved,
 )
 from aosr.gradient.extra_depth import design_top as design_top
 from aosr.gradient.extra_depth import layered as layered
@@ -263,7 +263,7 @@ def baseline_theta(designs: Sequence[SurfaceDesign], ranged: Collection[str] = (
 
     ``ranged`` 是起跑那一族有可調範圍的面片（#1199，``fixed_surfaces.ranged_starts``）：這幾面的樣板值先用換樣板那一把
     （:func:`project_initial`：盒界 ∩ 總深，再取規格）投影進收窄後的範圍，不拒收；樣板本來就在範圍裡、總深也放得下時
-    投影不動它（逐位等於樣板）。樣板本來合這一族、只是棉厚被深度切到盒外的（#2162）也這樣投影。"""
+    投影不動它（逐位等於樣板）。樣板本來合這一族、只是棉厚被深度切到盒外的（#2162）也這樣投影；本來就不合的照舊拒收。"""
     values: list[float] = []
     for design in designs:
         if design.material is None:
@@ -272,7 +272,7 @@ def baseline_theta(designs: Sequence[SurfaceDesign], ranged: Collection[str] = (
         for name in design.variables:
             layer, field = name.split(".", 1)
             own.append(float(getattr(design.material.layers[int(layer.removeprefix("layer")) - 1], field)))
-        moved = design.surface_id in ranged or wool_cut_by_depth(design, own)
+        moved = start_is_moved(design, own, design.surface_id in ranged)
         values.extend(project_initial(np.asarray(own, dtype=np.float64), design) if moved else own)
     theta = np.asarray(values, dtype=np.float64)
     return checked_theta(theta, designs)
