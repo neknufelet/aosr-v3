@@ -692,6 +692,10 @@ def test_a_search_on_the_present_ruler_still_recommends(
     assert "A 組 最穩" in steady["stability_note"] and "notice" not in steady
     assert [(card["current"], card["recommended"], card["top_score"]) for card in steady["cards"]] == [
         (True, True, False), (False, False, True)]
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path / "now", startup_physics_identity=now[HOLE].physics_identity)
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
+        _write(tmp_path / "now" / "results" / f"{'b' * 32}.json", now[HOLE])
+        assert client.get("/api/results").json()["results"][0]["selected_label"] == "B 組"  # 清單的組名跟頁面照同一份檢查排
 
 
 @pytest.fixture(scope="module")
