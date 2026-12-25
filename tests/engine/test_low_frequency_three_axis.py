@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityPurpose, load_quality_targets
+from aosr.gui.low_frequency_places import LowFrequencyPlace, ScoredCurve, low_frequency_places
 from aosr.scoring import (
     low_frequency_three_axis, low_frequency_three_axis_contract, low_frequency_three_axis_jax, low_frequency_three_axis_settings, timbre,
 )
@@ -194,10 +195,8 @@ def test_worst_points_name_the_speaker_frequency_and_seat(settings: ThreeAxisSet
 
 # ---- 低頻分頁指出來的位置（網頁上方那兩格與圖上的淡底）----
 
-def _places(left: dict[str, ref.Curve], right: dict[str, ref.Curve], settings: ThreeAxisSettings) -> dict[str, Any]:
+def _places(left: dict[str, ref.Curve], right: dict[str, ref.Curve], settings: ThreeAxisSettings) -> dict[str, LowFrequencyPlace]:
     """照網頁那條路：評估、合分，加上計分用的曲線，問要指哪裡；細項代號 → 那一格。"""
-    from aosr.gui.low_frequency_places import ScoredCurve, low_frequency_places
-
     data = ref.energies(left, right)
     evaluation = evaluate_three_axis(data, settings.measure)
     curves = [ScoredCurve(role=f"role-{speaker.speaker_id}", receiver_id=seat.receiver_id,
@@ -285,8 +284,6 @@ def test_seat_difference_and_missing_bass_point_at_their_own_ranges(settings: Th
 
 
 def test_a_flat_or_unmeasurable_room_points_nowhere(settings: ThreeAxisSettings) -> None:
-    from aosr.gui.low_frequency_places import low_frequency_places
-
     flat = ref.flat_seats(ref.axis_hz())
     assert _places(flat, flat, settings) == {}
     evaluation = evaluate_three_axis(ref.energies(flat, flat), settings.measure)
