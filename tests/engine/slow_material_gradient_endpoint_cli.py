@@ -183,8 +183,9 @@ def test_report_after_endpoint_prints_endpoint_section(runs: tuple[Path, Record]
     interior = report.full_interior_max_db
     assert interior is not None and -report.rms_floor_db <= report.full_proxy_db - interior <= (
         report.proxy_gap_bound_db + report.rms_floor_db)
-    text = "\n".join(lines)
-    assert not [word for word in ("舊合分", "新合分", "真大峰", "內部最大殘差") if word in text]
+    # 只看終點那一節（報告最後一節）：前面逐輪那幾行照這份帳本自己的尺印，這一份是舊低頻尺的搜尋。
+    section = lines[next(at for at, line in enumerate(lines) if line.startswith(ENDPOINT_HEADING)):]
+    assert not [word for word in ("舊合分", "新合分", "真大峰", "內部最大殘差") if word in "\n".join(section)]
     assert any(line.startswith("  每座位最大逐頻差（替身對完整模型）") for line in lines)
     assert any(f"匯出方案：{record.exported_scheme}" in line for line in lines)
 
