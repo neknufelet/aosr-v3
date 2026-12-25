@@ -77,6 +77,9 @@ class Finished:
     def starting(self) -> AbstractContextManager[object]:
         return nullcontext()
 
+    def permits(self) -> Path:
+        return self._launcher.permits()
+
 
 def _beside(jobs: GradientJobs, units: frozenset[str]) -> GradientJobs:
     """同一個資料夾的另一個管理員，只差 :class:`Finished`。選卡規則綁著管理員自己，所以整個重建，不只換開服務那一層。"""

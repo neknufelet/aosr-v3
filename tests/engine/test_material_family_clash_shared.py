@@ -53,7 +53,7 @@ def _clash_library(tmp_path: Path) -> Path:
 def test_command_line_start_refuses_a_clash_with_the_web_words_and_runs_without_one(tmp_path: Path) -> None:
     """抓：命令列開跑（``--materials``）沒擋同名，撞名的可最佳化材料一路走進家族驗證丟 pydantic 的原始錯誤（修前），
     或句子跟網頁不一樣。控制組：同一份材料庫配內建搜尋設定（不撞名）照接成家族、照寫材料快照。"""
-    args = argparse.Namespace(materials=_clash_library(tmp_path), presets=(None,), max_steps=None)
+    args = argparse.Namespace(materials=_clash_library(tmp_path), presets=(None,), max_steps=None, settings_fingerprint=None)
     with pytest.raises(MaterialsRefused) as refused:
         cli._start_materials(args, _clash_settings_path(tmp_path), {})
     assert str(refused.value) == WEB_WORDS
