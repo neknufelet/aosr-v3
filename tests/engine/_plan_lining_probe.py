@@ -26,7 +26,9 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.room_shell import LayerTriangle, RoomShell
-from aosr.geometry.room_shell_mesh import LinedRoomMesh, generate_lined_room_mesh, generate_room_shell_mesh
+from aosr.geometry.room_shell_mesh import (
+    LinedRoomMesh, generate_lined_room_mesh, generate_room_shell_mesh, lining_interfaces,
+)
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, ConstantImpedance, FabricLayer, Layer, MountedOnWall, PerforatedLayer, PorousLayer,
@@ -333,6 +335,69 @@ SLANTED_SOURCES = {"s": Point(1.32, 0.74, 0.49)}
 SLANTED_RECEIVERS = {"a": Point(0.39, 0.58, 0.58), "b": Point(0.61, 1.18, 0.31)}
 
 
+FAINT = FabricLayer(surface_mass_kg_m2=1e-13, flow_resistance_pa_s_m=1e-13)
+EXTREME_AXIS = (90.0, 110.0, 150.0, 180.0)
+
+
+def fabrics_from_nothing_to_solid_match_exact() -> dict[str, object]:
+    """棉＋空腔外面蓋一層布，面密度與面流阻從 1e-13（近乎不存在）、兩種 PET 到 1e12（近乎實牆），逐一對解析解。
+
+    布越透明，跳躍項的係數越大；兩側聲壓各當一個未知數時，要的那一點共同聲壓會被它吃掉有效位數，解出來錯八成卻不報錯。
+    """
+    fabrics = {f"{value:g}": FabricLayer(surface_mass_kg_m2=value, flow_resistance_pa_s_m=value)
+               for value in (1e-13, 1e-12, 1e-8, 1e12)} | {"PET_A": PET_A, "PET_B": PET_B}
+    return {name: _compared(*_analytic_pair((fabric, _porous(0.05), AirLayer(thickness_m=0.10)), EXTREME_AXIS))
+            for name, fabric in fabrics.items()}
+
+
+def faint_fabric_among_other_fabrics_changes_nothing() -> dict[str, object]:
+    """極透明的布放在好幾塊介質相接的地方，要跟同一張網格沒有那片布一樣。
+
+    ``corner``：前牆較厚的棉包 PET 乙、佔走牆角；左牆的棉中間夾一片極透明的布，側邊頂在 PET 乙上。那條線上有三份聲壓，
+    兩份之間是極透明的布、各自跟第三份隔著 PET。``slanted``：極透明的布只蓋斜牆的一段，側邊裸露。
+    """
+    front = MountedOnWall(layers=(PET_B, _porous(0.12)), wall=HARD)
+
+    def corner(*middle: Layer) -> Pressures:
+        side = MountedOnWall(layers=(_porous(0.03), *middle, _porous(0.02, 9000.0)), wall=HARD)
+        return solve(_box(*BOX), _materials(HARD, x0=front, y0=side), EXTREME_AXIS, BOX_SOURCES, BOX_RECEIVERS)
+
+    def slanted(*outside: Layer) -> Pressures:
+        patch_on = MountedOnWall(layers=(*outside, _porous(0.05), AirLayer(thickness_m=0.05)), wall=HARD)
+        return solve(_slanted_room(0.31, patch_on), _materials(HARD), EXTREME_AXIS, SLANTED_SOURCES, SLANTED_RECEIVERS)
+
+    return {"corner": _compared(corner(FAINT), corner()), "slanted": _compared(slanted(FAINT), slanted())}
+
+
+def _patch_room(width_m: float, patch_on: SurfaceMaterial) -> plan_report.PlanRoom:
+    """2.0×1.5×1.2 m、右牆後端內推 2 公分；左牆從前牆起 ``width_m`` 寬的一條貼 ``patch_on``，其餘原牆。"""
+    plan = PlanWalls(2.0, 1.5, SideWall(0.0, 0.0), SideWall(0.0, 0.02), (CornerCut(0.0, 0.0),) * 4)
+    return plan_report.PlanRoom(plan, PlanFrame("x0", Room(2.0, 1.5, 1.2)), LIMITS,
+                                zones=(("y0", _strips(width_m, 2.0, 1.2, patch_on, HARD)),))
+
+
+def fabric_patches_under_a_thicker_lining() -> dict[str, object]:
+    """前牆貼 12 公分（圓孔板構造、或包 PET 乙的棉），左牆靠角落一條貼 5 公分包 PET 甲的棉：較厚的佔走牆角。
+
+    8、12 公分寬的整條被蓋住，布跟著棉一起消失，答案要跟同一條裸棉一樣；20 公分寬的露出 8 公分，布只剩那 0.096 m²。
+    """
+    points = {"s": Point(1.6, 1.1, 0.4)}, {"r": Point(0.9, 0.7, 0.8)}
+    bare, wrapped = (MountedOnWall(layers=(*outside, _porous(0.05)), wall=HARD) for outside in ((), (PET_A,)))
+    found: dict[str, object] = {}
+    for name, front in (("panel", MountedOnWall(layers=PERFORATED, wall=HARD)),
+                        ("cotton", MountedOnWall(layers=(PET_B, _porous(0.12)), wall=HARD))):
+        materials = _materials(HARD, x0=front)
+        for width in (0.08, 0.12, 0.20):
+            run = functools.partial(solve, _patch_room(width, wrapped), materials, (60.0, 170.0), *points)
+            mesh = lined_mesh(run)[0]
+            triangles = lining_interfaces(mesh, {"left.a": (0.05,)})["left.a", 0].triangles
+            corners = mesh.mesh.nodes[triangles]
+            area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1).sum() / 2.0
+            without = solve(_patch_room(width, bare), materials, (60.0, 170.0), *points)
+            found[f"{name} {width:g}"] = {"fabric_m2": float(area), "change": _relative(run(), without)}
+    return found
+
+
 def _slanted_room(patch_m: float | None = None, lined: SurfaceMaterial | None = None) -> plan_report.PlanRoom:
     """1.65×1.39×1.12 m、前左角切掉 0.36×0.48 m：斜牆長 0.6 m、法線 (0.8, 0.6)。``patch_m`` 給了就只貼靠前牆那一段。"""
     length, width, height = SLANTED
@@ -572,7 +637,8 @@ def floor_and_ceiling_zones_stay_inside_their_own_edges() -> dict[str, object]:
 
 def scheme_points_near_linings() -> dict[str, str]:
     """整份方案走前置驗證與分片那一路，喇叭、座位各試一次（回錯誤訊息，放行是空字串）：
-    ``floor`` 是地板分區外 1 公分的空白處，``gap`` 是剛好 1 公分的牆角縫裡、網格上落在棉裡的一點。"""
+    ``floor`` 是地板分區外 1 公分的空白處，``gap`` 是剛好 1 公分的牆角縫裡、網格上落在棉裡的一點；``mirror_left``、
+    ``mirror_right`` 是左右對稱的房間、兩側各一條剛好 1 公分的縫，兩個互為鏡像的點。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.reporting import fem_slices
     from aosr.reporting.scheme import Scheme
@@ -583,7 +649,9 @@ def scheme_points_near_linings() -> dict[str, str]:
     capabilities = load_capabilities(config_path("capabilities.toml"))
     cotton = MountedOnWall(layers=(_porous(0.10),), wall=HARD).model_dump(mode="json")
     found = {}
-    for case, insets, point in (("floor", (0.02, 0.02), (1.01, 0.75, 0.05)), ("gap", (0.2, 0.0), (1.928, 0.197, 0.51))):
+    for case, insets, point in (("floor", (0.02, 0.02), (1.01, 0.75, 0.05)), ("gap", (0.2, 0.0), (1.928, 0.197, 0.51)),
+                                ("mirror_left", (0.2, 0.2), (1.928, 0.197, 0.51)),
+                                ("mirror_right", (0.2, 0.2), (1.928, 1.303, 0.51))):
         for kind in ("speaker", "seat"):
             document = scheme("points", plan_document(), zoned_walls=True).model_dump(mode="json")
             plan = plan_document()
@@ -591,7 +659,7 @@ def scheme_points_near_linings() -> dict[str, str]:
                 cast(dict[str, float], plan[side])["back_inset_m"] = inset
             walls: dict[str, object] = {name: [{"area": "whole_wall", "material": constant(8000.0)}]
                                         for name in document["scene"]["surface_zones_by_wall"]}
-            if case == "gap":
+            if case != "floor":
                 walls["xL"] = [{"area": "whole_wall", "material": cotton}]
             else:
                 walls["floor"] = [cell("mat", (0.0, 1.0), (0.0, 1.5), 8000.0) | {"material": cotton},
@@ -731,7 +799,8 @@ CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     fabric_inside_and_behind_matches_exact, sheer_fabric_on_a_slanted_patch_equals_bare_absorber,
     cavity_step_moves_the_energy_the_same_way, piston_beside_absorber_equals_smaller_room, slanted_patch_equals_carved_room,
     meeting_pistons_equal_carved_room, floor_and_ceiling_zones_stay_inside_their_own_edges, scheme_points_near_linings,
-    slice_key_carries_every_lining_number)}
+    slice_key_carries_every_lining_number, fabrics_from_nothing_to_solid_match_exact,
+    faint_fabric_among_other_fabrics_changes_nothing, fabric_patches_under_a_thicker_lining)}
 
 
 # 逐點的上限（只看不低於整組最大值一成的點）：複壓相對差與音量差 dB。

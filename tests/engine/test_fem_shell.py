@@ -364,6 +364,43 @@ def test_a_barely_slanted_side_wall_leaves_no_hairline_gap(inset: float) -> None
         assert mesh.mesh.layer_area_m2(f"{side}@back") == pytest.approx(0.15 * 1.2 * length / 2.0, rel=1e-6)
 
 
+@pytest.mark.parametrize(("offset_m", "filled"), [(-1e-6, True), (0.0, True), (1e-6, False)])
+def test_mirrored_corners_close_the_same_gap(offset_m: float, filled: bool) -> None:
+    """左右對稱的兩個牆角，縫一樣寬就一起補或一起留：剛好 1 公分算補，多 1 微米就留；點位檢查左右也要一樣。"""
+    for length, thick, width in ((2.0, 0.1, 1.5), (2.0, 0.2, 1.5), (3.0, 0.15, 2.0), (2.0, 0.25, 1.5), (2.0, 0.1, 1.6),
+                                 (2.0, 0.1, 2.0), (2.0, 0.1, 2.4), (4.0, 0.2, 3.0)):
+        inset = (0.01 + offset_m) * length / thick
+        slanted, straight = SideWall(0.0, inset), SideWall(0.0, 0.0)
+        for left, right in ((slanted, straight), (straight, slanted), (slanted, slanted)):
+            shell = PlanWalls(length, width, left, right, (CornerCut(0.0, 0.0),) * 4).room_shell(
+                1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(length, width, 1.2)))
+            space = room_shell_mesh.lining_space(shell, {"back": (thick,)}, weld_m=WELD_M)
+            deep = length - 0.72 * thick
+            points = {"left": (deep, inset - 0.003, 0.5), "right": (deep, width - inset + 0.003, 0.5)}
+            wedges = {name: point for name, point in points.items() if {"left": left, "right": right}[name] is slanted}
+            hits = {name for name, _ in room_shell_mesh.points_in_linings(space, wedges, tol_m=WELD_M)}
+            assert hits == (set(wedges) if filled else set()), (length, thick, width, len(wedges))
+
+
+def test_a_symmetric_room_with_exact_gaps_is_lined_symmetrically() -> None:
+    """兩側都剛好 1 公分的縫：後牆 10 公分的棉左右都貼到側牆，體積照手算、兩邊各半。"""
+    shell = PlanWalls(2.0, 1.5, SideWall(0.0, 0.2), SideWall(0.0, 0.2), (CornerCut(0.0, 0.0),) * 4).room_shell(
+        1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(2.0, 1.5, 1.2)))
+    mesh = room_shell_mesh.generate_lined_room_mesh(
+        shell, depths_m={"back": (0.1,)}, weld_m=WELD_M, max_frequency_hz=120.0, elements_per_wavelength=6,
+        sound_speed_m_s=343.0, random_seed=1)
+    assert _domain_volumes(mesh) == pytest.approx({("back", 0): 0.1 * (1.1 + 0.01) * 1.2}, rel=1e-9)
+    assert mesh.mesh.layer_area_m2("left@back") == pytest.approx(mesh.mesh.layer_area_m2("right@back"), rel=1e-9)
+
+
+def test_an_undeclared_fabric_depth_is_refused() -> None:
+    """要一片布的介面，深度不是那塊貼材任何一層的外緣，或根本沒有那塊貼材：停下來，不當成被蓋住。"""
+    mesh = _lined(CornerCut(0.0, 0.0), {"front": (0.05, 0.12)})
+    for wrong in ({"front": (0.06,)}, {"left": (0.05,)}):
+        with pytest.raises(ValueError, match="沒有一層的外緣剛好離牆"):
+            room_shell_mesh.lining_interfaces(mesh, wrong)
+
+
 def test_every_wall_of_a_cut_corner_room_can_be_carved() -> None:
     """四角都切、十面都貼厚度不同的板類構造：八塊兩兩相接，挖掉之後網格照樣切得出來。"""
     plan = PlanWalls(4.0, 3.0, SideWall(0.0, 0.0), SideWall(0.0, 0.0), (CornerCut(0.7, 0.7),) * 4)
@@ -394,7 +431,7 @@ def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
 def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     """物理對照全部在同一支子行程量一次。"""
     return _plan_lining_probe.measure(tmp_path_factory.mktemp("lining"), *PHYSICS_LIMITS, "points_inside_lining_are_refused",
-                                      "cavity_step_moves_the_energy_the_same_way")
+                                      "cavity_step_moves_the_energy_the_same_way", "fabric_patches_under_a_thicker_lining")
 
 
 # 題名 → 整組最大差 ÷ 整組最大聲壓的上限。
@@ -438,6 +475,18 @@ def test_the_finished_mesh_alone_also_refuses_points_inside_a_lining(lining: dic
     assert (found["mesh_seat"], found["mesh_speaker"], found["mesh_outside"]) == (found["seat"], found["speaker"], "")
     assert "不在低頻網格裡" in str(found["mesh_carved_seat"]) and "座位 seat" in str(found["mesh_carved_seat"])
     assert "不在低頻網格裡" in str(found["mesh_carved_speaker"]) and "喇叭 main" in str(found["mesh_carved_speaker"])
+
+
+def test_fabric_buried_under_a_thicker_lining_disappears_with_it(lining: dict[str, dict[str, object]]) -> None:
+    """靠角落的包布棉整條被較厚的貼材蓋住：照算，答案跟沒有那片布一樣；只蓋掉一段的，剩下的布剛好是露出來那一段。"""
+    found = lining["fabric_patches_under_a_thicker_lining"]
+    assert set(found) == {f"{front} {width}" for front in ("panel", "cotton") for width in ("0.08", "0.12", "0.2")}, found
+    for name, row in found.items():
+        measured = cast(dict[str, float], row)
+        if name.endswith("0.2"):
+            assert measured["fabric_m2"] == pytest.approx(0.08 * 1.2, rel=1e-9) and measured["change"] > 1e-4, (name, found)
+        else:
+            assert (measured["fabric_m2"], measured["change"]) == (0.0, 0.0), (name, found)
 
 
 def test_pistons_meeting_at_a_slanted_wall_expose_exactly_the_uncovered_faces(lining: dict[str, dict[str, object]]) -> None:

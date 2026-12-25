@@ -192,7 +192,8 @@ FABRIC_CASES = ("sheer_fabric_equals_bare_absorber", "fabric_over_absorber_and_c
 def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     return _plan_lining_probe.measure(
         tmp_path_factory.mktemp("lining"), *FABRIC_CASES, "floor_and_ceiling_zones_stay_inside_their_own_edges",
-        "scheme_points_near_linings", "slice_key_tells_linings_apart", "slice_key_carries_every_lining_number")
+        "scheme_points_near_linings", "slice_key_tells_linings_apart", "slice_key_carries_every_lining_number",
+        "fabrics_from_nothing_to_solid_match_exact", "faint_fabric_among_other_fabrics_changes_nothing")
 
 
 @pytest.mark.parametrize("name", FABRIC_CASES)
@@ -201,6 +202,20 @@ def test_fabric_and_partial_linings_match_an_independent_answer(lining: dict[str
     assert "error" not in lining[name], lining[name]
     assert cast(float, lining[name]["relative"]) < 0.02, lining[name]
     _plan_lining_probe.assert_pointwise(lining[name])
+
+
+@pytest.mark.parametrize(("case", "names"), [
+    ("fabrics_from_nothing_to_solid_match_exact", {"1e-13", "1e-12", "1e-08", "PET_A", "PET_B", "1e+12"}),
+    ("faint_fabric_among_other_fabrics_changes_nothing", {"corner", "slanted"}),
+])
+def test_fabric_answers_hold_from_nothing_to_solid(lining: dict[str, dict[str, object]], case: str, names: set[str]) -> None:
+    """布從近乎不存在到近乎實牆都解得準：對解析解，或對同一張網格沒有那片布的答案。"""
+    found = lining[case]
+    assert set(found) == names, found
+    for name, row in found.items():
+        measured = cast(dict[str, float], row)
+        assert measured["relative"] < 0.02, (name, found)
+        _plan_lining_probe.assert_pointwise(measured)
 
 
 def test_floor_and_ceiling_zones_do_not_grow_into_the_next_zone(lining: dict[str, dict[str, object]]) -> None:
@@ -237,3 +252,6 @@ def test_checked_schemes_agree_with_the_mesh_about_points_near_linings(lining: d
     assert (found["floor speaker"], found["floor seat"]) == ("", "")
     assert "喇叭 left" in str(found["gap speaker"]) and "back" in str(found["gap speaker"])
     assert "座位" in str(found["gap seat"]) and "back" in str(found["gap seat"])
+    for side in ("left", "right"):
+        assert "喇叭 left" in str(found[f"mirror_{side} speaker"]) and "back" in str(found[f"mirror_{side} speaker"]), side
+        assert "座位" in str(found[f"mirror_{side} seat"]) and "back" in str(found[f"mirror_{side} seat"]), side
