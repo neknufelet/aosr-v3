@@ -546,10 +546,10 @@ def test_what_opens_is_what_the_page_listed(page: Page, choice: Choice, when: st
         before, since = _files(data_dir), len(launcher.launched)
     if when == "waiting":
         launcher.waiting = meanwhile
-    # 等鎖時才改的方案、設定不算：送出去的是按下去時讀的那一版。「跑過沒有」拿現在的設定比，所以「只跑沒跑過的」會變。
+    # 等鎖時才改的方案不算：送出去的是按下去時讀的那一版。搜尋設定檔改了就不開（#2102）。
     # 別頁跑完了，「照樣再跑」列的還是一樣。
     as_listed = (change in ("same", "one", "flicker") or (choice, change) == ("all", "finished")
-                 or (when == "waiting" and change in ("design", "families") and choice != "new"))
+                 or (when == "waiting" and change == "design" and choice != "new"))
     if as_listed:
         _press(prepare, choice, seen, version)
         assert _opened(data_dir, launcher, since) == seen
@@ -561,7 +561,7 @@ def test_what_opens_is_what_the_page_listed(page: Page, choice: Choice, when: st
         now = _line(prepare)
         assert when == "waiting" or now == _offered(refused.value, "all")  # 提醒那一格與上面那一行講的一樣
     else:
-        assert change in ("full", "gone", "gap", "uncounted", "design")
+        assert change in ("full", "gone", "gap", "uncounted", "design", "families")
         now = _settle(page)
     _press(prepare, "all", now)
     assert _opened(data_dir, launcher, since) == now and (now != seen or change in ("full", "gone", "gap", "uncounted", "finished"))
@@ -631,11 +631,11 @@ def test_a_finished_build_opens_what_was_listed_or_nothing(bare_page: Page, case
         launcher.waiting = lambda: _change(bare_page, change)
     view = _installed(bare_page, str(build["build_id"]))
     kept = len(launcher.launched)
-    if change in ("same", "flicker") or (when == "handing_over" and change == "families"):
+    if change in ("same", "flicker"):
         assert view["state"] == "started" and _opened(data_dir, launcher, 1) == seen
         return
     assert view["state"] == "stale" and kept == (2 if change == "taken" else 1) and surrogate_path(data_dir, _axis_scheme()).is_file()
-    assert re.search("沒有(自動)?開跑", str(view["message"])) or change == "design"
+    assert re.search("沒有(自動)?開跑", str(view["message"])) or change in ("design", "families")
     now = _settle(bare_page)
     assert (now == seen) == (change in ("busy", "full", "gone", "gap", "uncounted"))
     if change == "taken":

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target
+from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable, unit_card
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, has_started, launch_timed_out, revoke, write_exit
@@ -82,7 +83,8 @@ class RepeatFound(ActionRefused):
 
 @dataclass(frozen=True)
 class Opening:
-    """這一次要開的搜尋，輸入都核過了；``plan`` 的起點是第 1 份的。"""
+    """這一次要開的搜尋，輸入都核過了；``plan`` 的起點是第 1 份的。``settings`` 已接上材料庫；``settings_fingerprint`` 是
+    按下開始時讀的那一份搜尋設定檔本身的指紋。"""
 
     scheme_id: str
     text: str
@@ -92,6 +94,7 @@ class Opening:
     entries: tuple[LibraryEntry, ...]
     surrogate: Path
     settings: MaterialGradientSettings
+    settings_fingerprint: str
 
     def same(self, jobs: GradientJobs) -> SameRuns:
         return SameRuns(jobs, SearchInput(self.scheme_id, self.text, self.plan, self.entries, self.surrogate))
@@ -462,7 +465,7 @@ def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, b
     # 每一跑都照規定表比對實際用什麼跑，不合就停下報錯（老闆 12-04，compute_devices.toml）。
     arguments = ["start", "--scheme", str(snapshot), "--surrogate", str(opening.surrogate), "--purpose", opening.scheme.purpose,
                  "--root", str(directory / "root"), "--capabilities", str(jobs.capabilities),
-                 "--engine-commit", jobs.engine_commit, "--compute-check"]
+                 "--engine-commit", jobs.engine_commit, "--compute-check", "--settings-fingerprint", opening.settings_fingerprint]
     if jobs.settings_path is not None:
         arguments.extend(("--settings", str(jobs.settings_path)))
     if opening.entries:
@@ -481,6 +484,16 @@ def _write_inputs(jobs: GradientJobs, opening: Opening, run: Run, job_id: str, b
     return job, [*arguments, *start_arguments(plan)]
 
 
+def _refuse_changed_settings(jobs: GradientJobs, opening: Opening) -> None:
+    """搜尋設定檔在按下開始之後改過（或讀不進來了）就不開（#2102）。之後才改的由引擎讀檔時比同一個指紋。"""
+    try:
+        now = jobs.search_settings().full_fingerprint
+    except (OSError, ValueError):
+        now = None
+    if now != opening.settings_fingerprint:
+        raise ActionRefused(SETTINGS_CHANGED_TEXT)
+
+
 def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: Asked,
                   after_job_lock: Callable[[], None] | None = None, carry_on: bool = False) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
@@ -497,6 +510,7 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
             write_carry(jobs._dir(job_id))
         if after_job_lock is not None:
             after_job_lock()  # 查忙、寫快照的空檔裡關站或被判中斷就不開（#1742 HIGH-1 尾巴）
+        _refuse_changed_settings(jobs, opening)
     except BaseException:
         for job_id in ids:
             shutil.rmtree(jobs._dir(job_id), ignore_errors=True)

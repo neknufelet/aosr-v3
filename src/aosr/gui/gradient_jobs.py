@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import re
 import shutil
@@ -68,7 +67,7 @@ from aosr.gui.gradient_carry import GOING_TEXT, between_steps, carry_extras, hol
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
-    write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
+    input_version as input_version, write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
 )
 from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
@@ -113,7 +112,7 @@ from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.gui.zone_block_names import face_labels
 from aosr.gui.zone_map import zone_map
 from aosr.gui.material_names import family_display_name
-from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface, load_user_library
+from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface, load_user_library
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, fixed_candidates, refuse_family_clash, refuse_fixed_as_family, refuse_zone_wall,
@@ -282,12 +281,12 @@ class GradientJobs:
         except (OSError, ValueError, ValidationError) as error:
             raise PlanRefused(f"使用者材料庫（{USER_LIBRARY_NAME}）讀不進來，搜尋不開：{plain_error(error)}") from error
 
-    def _materials(self, *, required: frozenset[str] | None = None) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
+    def _materials(self, settings: MaterialGradientSettings, *,
+                   required: frozenset[str] | None = None) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
         """搜尋設定接上使用者材料庫的可最佳化材料（#1082 段 2-3a），與使用者材料本身；材料庫讀不進來照講原因、不開。
 
         接材料庫之前先比材料代號與家族代號的重疊（#1202-2）：撞名就拒收（判斷住材料層 ``refuse_family_clash``，命令列叫同一支）。
         擋在這裡，``plan`` 與 ``depth_targets`` 都拿到同一句話，也走在 ``with_user_materials`` 的家族驗證之前——可最佳化材料撞名才不會先丟出 pydantic 的原始錯誤。"""
-        settings = self.search_settings()
         entries = self._library_entries()
         try:
             refuse_family_clash(settings, entries)
@@ -297,15 +296,15 @@ class GradientJobs:
             raise PlanRefused(str(error)) from error
 
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
-             pair: bool = True, read_original: OriginalReader | None = None,
+             pair: bool = True, read_original: OriginalReader | None = None, settings: MaterialGradientSettings | None = None,
              material_warnings: list[str] | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
         """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
-        只讀一次的，#1285-3）；沒給就每次現讀。"""
+        只讀一次的，#1285-3）；沒給就每次現讀。``settings``：已經讀好的搜尋設定，沒給就現讀。"""
         from aosr.gradient.material_checks import check_reachable_materials
 
         required = _listed_families(design)
-        materials, entries = self._materials(required=required)
+        materials, entries = self._materials(settings or self.search_settings(), required=required)
         listed = () if design is None else tuple(target for zones in design.zones.values() for item in zones.values()
                                                  for target in item.allowed or ())
         try:
@@ -352,7 +351,7 @@ class GradientJobs:
 
     def depth_targets(self) -> DepthTargets:
         """立面圖限制檢查判准用材料組放不放得下用的那一份（跟開跑同一份材料庫）；材料庫讀不進來丟 :class:`PlanRefused`。"""
-        materials, entries = self._materials()
+        materials, entries = self._materials(self.search_settings())
         return library_depth_targets(materials.settings, entries, read_original=self._read_original)
 
     def search_settings(self) -> MaterialGradientSettings:
@@ -672,7 +671,8 @@ class GradientJobs:
         # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
         reader = functools.cache(self._read_original)
         warnings: list[str] = []
-        plan, materials, entries = self.plan(scheme, design, request, read_original=reader, material_warnings=warnings)
+        on_file = self.search_settings()
+        plan, materials, entries = self.plan(scheme, design, request, read_original=reader, settings=on_file, material_warnings=warnings)
         settings = materials.settings
         path = surrogate_path(self.data_dir, scheme)
         missing = missing_parts(path)
@@ -684,7 +684,7 @@ class GradientJobs:
             or _unchecked(path, plan, scheme, fixed))
         self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
         opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries, surrogate=path,
-                          settings=settings)
+                          settings=settings, settings_fingerprint=on_file.full_fingerprint)
         with self.lock:
             busy, cards = self.active_job(), self.cards.view()
             auto = auto_view(self, opening, built=not missing and refused is None) if cards else {}  # 兩張卡才有（#2081）
@@ -720,8 +720,8 @@ class GradientJobs:
                 "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
                              "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
                              "device": GradientRequest().device},
-                # 預覽的是方案與設計設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
-                "input_version": input_version(text, design, entries),
+                # 預覽的是方案、設計設定與搜尋設定的哪一版：開跑時帶回來核（:meth:`start` 的 ``checked``）。
+                "input_version": input_version(text, design, entries, on_file),
                 "busy": busy, **cards}
 
     def start(self, scheme_id: str, request: GradientRequest, checked: str | None = None,
@@ -731,18 +731,20 @@ class GradientJobs:
         """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
         ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問；``carry_on``：做完自動接著做（#2114）。
 
+        搜尋設定檔只在這裡讀一次，之後（排隊、送出之前、引擎讀檔時）跟這一份不同就不跑（#2102）。
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
         text, scheme, design = self.inputs(scheme_id)
         self.cards.check(request)
+        settings = self.search_settings()
 
         def stale(entries: tuple[LibraryEntry, ...]) -> None:
-            if checked is not None and checked != input_version(text, design, entries):
+            if checked is not None and checked != input_version(text, design, entries, settings):
                 raise changed_since_preview(auto)
         # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
         stale(self._library_entries())
         warnings: list[str] = []
-        plan, materials, entries = self.plan(scheme, design, request, material_warnings=warnings)
+        plan, materials, entries = self.plan(scheme, design, request, settings=settings, material_warnings=warnings)
         stale(entries)
         # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
         # 不讓人建完替身才知道開不了；什麼都還沒寫。
@@ -755,7 +757,7 @@ class GradientJobs:
         if refused is not None:
             raise NeedsSurrogate(refused, surrogate.parent)
         opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries,
-                          surrogate=surrogate, settings=materials.settings)
+                          surrogate=surrogate, settings=materials.settings, settings_fingerprint=settings.full_fingerprint)
         with self.launcher.starting():
             if before_launch is not None:
                 before_launch()
@@ -890,15 +892,6 @@ class GradientJobs:
 
 
 # ---- 網址 ----
-
-def input_version(text: str, design: DesignSettings | None, entries: tuple[LibraryEntry, ...] = ()) -> str:
-    """開跑輸入這一版的指紋：方案快照、設計設定（沒有就空字串）與使用者材料庫的 SHA-256。預覽與開跑之間有沒有被改存，
-    就比這一格；材料庫也算（別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7）。
-    沒有使用者材料時不多放那一格，指紋跟以前逐位相同。"""
-    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ())]
-    payload = json.dumps(parts, ensure_ascii=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
 
 def _error(message: str, code: int, **extra: object) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=code)

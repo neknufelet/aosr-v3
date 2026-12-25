@@ -412,7 +412,7 @@ class GradientPrepare:
         try:
             text, _scheme, design = self.jobs.inputs(scheme_id)
             entries = self.jobs._library_entries()
-            return input_version(text, design, entries)
+            return input_version(text, design, entries, self.jobs.search_settings())
         except (OSError, ValueError, PlanRefused, FileNotFoundError):
             return None
 
@@ -754,14 +754,14 @@ class GradientPrepare:
         self.advance()
         text, scheme, design = self.jobs.inputs(scheme_id)
         self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
-        entries_pre = self.jobs._library_entries()
-        if checked is not None and checked != input_version(text, design, entries_pre):
+        settings, entries_pre = self.jobs.search_settings(), self.jobs._library_entries()
+        if checked is not None and checked != input_version(text, design, entries_pre, settings):
             raise changed_since_preview(auto)
-        plan, materials, entries = self.jobs.plan(scheme, design, request)
-        if checked is not None and checked != input_version(text, design, entries):
+        plan, materials, entries = self.jobs.plan(scheme, design, request, settings=settings)
+        if checked is not None and checked != input_version(text, design, entries, settings):
             raise changed_since_preview(auto)
         reference_only.scheme_stage_three_block(scheme)
-        current_version = input_version(text, design, entries)
+        current_version = input_version(text, design, entries, settings)
         slot = slot_dir(self.jobs.data_dir, scheme)
         if not self.slot_refused(slot):
             try:

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import cast
+from typing import Final, cast
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
@@ -27,6 +27,15 @@ from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
+
+
+SETTINGS_CHANGED_TEXT: Final = "搜尋設定檔剛改過，這次沒有開跑；重新看過再按一次"
+
+
+def refuse_changed_settings(settings: MaterialGradientSettings, expected: str | None) -> None:
+    """按下開始那一刻的搜尋設定指紋（``full_fingerprint``）跟剛讀到的這一份不同就拒收（#2102）；沒給就不比。"""
+    if expected not in (None, settings.full_fingerprint):
+        raise ValueError(SETTINGS_CHANGED_TEXT)
 
 
 def presets_table() -> tuple[ConstructionPreset, ...]:
