@@ -59,6 +59,8 @@ def test_overview_names_the_treatment_consistently(treated_page: Page) -> None:
 @pytest.mark.parametrize("tab", ["overview", "response", "low", "unsure"])
 def test_response_chart_uses_the_page_background_and_channel_line_styles(treated_page: Page, tab: str) -> None:
     treated_page.locator(f'#result-tabs [data-tab="{tab}"]').click()
+    if tab == "low":  # 低頻的原牆預設是灰細虛線，勾了才上左右的顏色
+        treated_page.get_by_role("checkbox", name="原牆分左右", exact=True).check()
     canvas = treated_page.locator("#rs-pane canvas")
     expect(canvas).to_be_visible()
     strokes = canvas.evaluate("node => new Promise(resolve => requestAnimationFrame(() => resolve(node.strokes)))")
@@ -203,7 +205,7 @@ def test_frequency_details_keep_the_channel_color_at_each_position(treated_page:
         toggle.click()
 
 
-@pytest.mark.parametrize("tab", ["頻響", "不確定", "低頻"])
+@pytest.mark.parametrize("tab", ["頻響", "不確定"])
 def test_r4_original_wall_checkbox_controls_each_overlay(treated_page: Page, tab: str) -> None:
     overlay = treated_page.get_by_role("checkbox", name="原牆", exact=True)
     original_position = overlay.bounding_box()
@@ -273,6 +275,8 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
     left, right = group.get_by_role("button").all()
     expect(left).to_have_css("background-color", "rgb(127, 178, 232)")
     expect(right).to_have_css("background-color", "rgb(243, 154, 91)")
+    if tab == "低頻":
+        treated_page.get_by_role("checkbox", name="座位範圍", exact=True).check()
     _assert_bands_and_values(treated_page, l_values, r_values)
     expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text(f"{around} 個周圍點", timeout=2_000)
     right.click()
@@ -302,6 +306,116 @@ def _assert_bands_and_values(page: Page, l_values: tuple[str, ...], r_values: tu
             expect(marks.first).to_be_visible()
         else:
             expect(marks).to_have_count(0)
+
+
+GREY = "#a3a7ae"
+PAINT = """node => new Promise(resolve => requestAnimationFrame(() => resolve({
+    fills: (node.fills || []).filter(([, , , alpha]) => alpha > 0 && alpha < 255).length,
+    lines: (node.strokes || []).map(([color, dashed]) => `${color} ${dashed ? "虛" : "實"}`)})))"""
+# 記下低頻那張圖每次畫出來的縱軸上下界（圖表物件藏在頁面程式裡，從建立那一步攔）。
+SCALES = """() => {
+    let real;
+    window.lowScales = [];
+    Object.defineProperty(window, "uPlot", {configurable: true, get: () => real, set: (made) => {
+        real = new Proxy(made, {construct(target, [options, data, place]) {
+            const chart = new target(options, data, place);
+            if (place.id === "low-chart") requestAnimationFrame(() => window.lowScales.push([chart.scales.y.min, chart.scales.y.max]));
+            return chart;
+        }});
+    }});
+}"""
+
+
+def _low_with_two_places(route: Route) -> None:
+    """兩個靠很近的標註（左邊那支的凹洞、左右差），右邊的原牆整條低 40 dB：兩條原牆分得開，縱軸也看得出有沒有跟著開關跳。"""
+    data = route.fetch().json()
+    words = {"title_text": "第一行", "place_text": "約 95 Hz", "note_text": "小字", "marked": True}
+    data["summary"]["low_frequency"]["places"] = [
+        {**words, "component": "dip", "mark_text": "寬凹洞最深", "low_hz": 90.0, "high_hz": 100.0, "roles": ["left"]},
+        {**words, "component": "side", "mark_text": "左右差主要在這段", "low_hz": 101.0, "high_hz": 115.0, "roles": ["left", "right"]},
+        {**words, "component": "quiet", "mark_text": "不標的那一格", "low_hz": 40.0, "high_hz": 50.0, "roles": [], "marked": False}]
+    route.fulfill(json=data)
+
+
+def _lower_right_original(route: Route) -> None:
+    data = route.fetch().json()
+    for curve in data["summary"]["low_frequency"]["curves"]:
+        if curve["role"] == "right":
+            curve["level_db"] = [None if level is None else level - 40 for level in curve["level_db"]]
+    route.fulfill(json=data)
+
+
+def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(treated_page: Page) -> None:
+    """低頻分頁一打開只有貼後兩條實線當主角：原牆是灰細虛線、座位範圍不畫；開關打得開原本每一條，縱軸不跟著跳。"""
+    page = treated_page
+    page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
+    page.route(f"**/api/results/{'b' * 32}", _lower_right_original)
+    page.add_init_script(f"({BAND_PAINT})()")
+    page.add_init_script(f"({SCALES})()")
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("tab", name="低頻", exact=True).click()
+    original, split, bands = (page.get_by_role("checkbox", name=name, exact=True) for name in ("原牆", "原牆分左右", "座位範圍"))
+    legend, canvas = page.locator("#low-chart .rs-key span"), page.locator("#low-chart canvas")
+    after = ["L 貼後", "R 貼後"]
+    solid = {f"{BLUE} 實", f"{ORANGE} 實"}
+
+    def assert_drawn(words: list[str], lines: set[str], *, bands_drawn: bool) -> None:
+        expect(legend).to_have_text(words)
+        paint = canvas.evaluate(PAINT)
+        assert {line for line in paint["lines"] if line.split()[0] in (BLUE, ORANGE, GREY)} == lines
+        assert (paint["fills"] > 0) == bands_drawn
+
+    expect(original).to_be_checked()
+    expect(split).not_to_be_checked()
+    expect(bands).not_to_be_checked()
+    assert_drawn([*after, "原牆（L、R 各一條）"], {*solid, f"{GREY} 虛"}, bands_drawn=False)
+    split.check()
+    assert_drawn([*after, "L 原牆", "R 原牆"], {*solid, f"{BLUE} 虛", f"{ORANGE} 虛"}, bands_drawn=False)
+    split.uncheck()
+    original.uncheck()
+    expect(split).to_be_hidden()
+    assert_drawn(after, solid, bands_drawn=False)
+    bands.check()
+    assert_drawn([*after, "L 座位範圍", "R 座位範圍"], solid, bands_drawn=True)
+    expect(page.locator("#rs-pane > .rs-cap").first).to_contain_text("個周圍點的範圍")
+    bands.uncheck()
+    original.check()
+    # 有原牆之後每一次重畫縱軸都一樣，而且裝得下低 40 dB 的那一條。
+    scales = page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => resolve(window.lowScales)))")[-6:]
+    assert len(scales) == 6 and len({tuple(scale) for scale in scales}) == 1
+    low, high = scales[0]
+    assert high - low >= 40 and low % 5 == high % 5 == 0
+
+
+def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page: Page) -> None:
+    """上面每一格都寫；圖上只標該標的，兩個字不疊、不出圖；只看一支時，左右差與另一支的凹洞不標。"""
+    page = treated_page
+    page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("tab", name="低頻", exact=True).click()
+    names, shades = page.locator("#low-chart .rs-place-name"), page.locator("#low-chart .rs-place-shade")
+    expect(page.locator(".rs-places > div")).to_have_count(3)
+    expect(page.locator(".rs-place-at").first).to_have_text("約 95 Hz")
+    for width in (1440, 420):
+        page.set_viewport_size({"width": width, "height": 1000})
+        expect(names).to_have_text(["寬凹洞最深", "左右差主要在這段"])
+        boxes = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+            const box = (node) => { const {left, right} = node.getBoundingClientRect(); return [left, right]; };
+            resolve([...document.querySelectorAll("#low-chart .u-over, #low-chart .rs-place-name, #low-chart .rs-place-shade")]
+                .map((node) => [node.className, ...box(node)]));
+        })))""")
+        plot, = ((left, right) for kind, left, right in boxes if kind == "u-over")
+        spots = [(left, right) for kind, left, right in boxes if kind == "rs-place-name"]
+        assert spots[0][1] <= spots[1][0]
+        assert all(plot[0] - 1 <= left < right <= plot[1] + 1 for kind, left, right in boxes if kind != "u-over")
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    channels = page.get_by_role("group", name="看哪一支喇叭")
+    for hidden, left_over in (("R", ["寬凹洞最深"]), ("L", [])):
+        toggle = channels.get_by_role("button", name=hidden, exact=True)
+        toggle.click()
+        expect(names).to_have_text(left_over)
+        expect(shades).to_have_count(len(left_over))
+        toggle.click()
 
 
 def test_r4_reflection_channels_filter_stems_in_the_shared_toolbar(treated_page: Page) -> None:

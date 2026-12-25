@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, Route, expect
@@ -59,12 +60,13 @@ def test_each_tab_shows_its_own_cards_and_chart(
             expect(page.locator("#baseline-box")).to_be_hidden()
             assert cards.first.evaluate("node => getComputedStyle(node).borderTopWidth") == "0px"
 
-            # 低頻分頁（#2163）：扣分、左右差、起伏三格，圖說寫明是計分用的曲線；全頻圖註明高頻含幾何聲學。
+            # 低頻分頁（#2163）：扣分、左右差、起伏三格，圖說用白話講這是什麼、看哪一段、不含幾何聲學；全頻圖註明高頻含幾何聲學。
             page.locator('#result-tabs [data-tab="low"]').click()
             assert cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)") == [
                 "low_frequency", "left_right", "low_ripple"]
             expect(cards.locator(".rs-label")).to_have_text(["低頻扣分", "左右差", "主位低頻起伏"])
-            expect(page.locator("#rs-pane > .rs-cap").first).to_contain_text("計分用的低頻曲線")
+            expect(page.locator("#rs-pane > .rs-cap").first).to_have_text(
+                re.compile(r"^主位聽到的低頻(，扣分看 30–250 Hz)? · 線越平、L 和 R 越貼近越好 · 不含幾何聲學$"))
             page.locator('#result-tabs [data-tab="response"]').click()
             expect(page.locator("#rs-pane > .rs-cap").first).to_have_text("主位頻響 · 全頻 · 150 Hz 以上含幾何聲學")
 
