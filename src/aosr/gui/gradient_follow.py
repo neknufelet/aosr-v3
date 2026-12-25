@@ -190,41 +190,65 @@ _RULER_VERSIONS: Final[Mapping[reference_only.SearchRuler, tuple[str, str]]] = {
     "old": ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")}
 
 
-def _ledger_version(path: Path) -> object:
-    """帳本標頭的版本；沒有檔或讀不懂回 None。"""
+def _ledger_header(path: Path) -> Mapping[str, object]:
+    """帳本第一列（標頭）；沒有檔或讀不懂回空的。"""
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
             header = json.loads(stream.readline())
     except (OSError, ValueError):
-        return None
-    return header.get("ledger_version") if isinstance(header, dict) else None
+        return {}
+    return header if isinstance(header, dict) else {}
 
 
-def _scored_as_now(folder: Path) -> bool:
-    """這一場搜尋記的評分身分是不是現在開跑會記的那一個。照原始 JSON 讀（網頁行程不載入物理）；沒記、讀不出都是否。"""
+def _project_document(folder: Path) -> Mapping[str, object]:
+    """``project.json`` 原樣（網頁行程不載入物理）；沒有檔或讀不懂回空的。"""
     try:
         project = json.loads((folder / PROJECT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    purpose = project.get("purpose") if isinstance(project, dict) else None
+        return {}
+    return project if isinstance(project, dict) else {}
+
+
+def _one_search(project: Mapping[str, object], main: Mapping[str, object], templates: Mapping[str, object]) -> bool:
+    """``project.json`` 跟兩本帳的標頭是不是同一場（#2161 審查第二輪：新專案不准替別場的帳背書）。
+
+    欄位關係照開跑（``gradient.cli``）與寫標頭（``run.template_header_for``）：程式指紋三份相同；主帳與換樣板帳各記自己那份
+    設定指紋；兩本帳的評分常數相同。沒記就當不是。只比這一場自己一不一致，不跟網頁現在的程式比。換樣板帳還沒開就不核它。"""
+    def agree(name: str, recorded: str, header: Mapping[str, object], source: Mapping[str, object]) -> bool:
+        value = source.get(recorded)
+        return value is not None and header.get(name) == value
+
+    books = [(main, "settings_fingerprint")] + ([(templates, "template_settings_fingerprint")] if templates else [])
+    return (all(agree("program_fingerprint", "program_fingerprint", header, project)
+                and agree("settings_fingerprint", recipe, header, project) for header, recipe in books)
+            and (not templates or all(agree(name, name, templates, main) for name in ("objective_fingerprint", "score_constants"))))
+
+
+def _scored_as_now(project: Mapping[str, object]) -> bool:
+    """這一場搜尋記的評分身分是不是現在開跑會記的那一個；沒記、讀不出都是否。"""
+    purpose = project.get("purpose")
     if not isinstance(purpose, str):
         return False
     try:
         present = gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), purpose).fingerprint
     except (OSError, KeyError, TypeError, ValueError):
         return False
-    return bool(project.get("objective_settings_fingerprint") == present)
+    return project.get("objective_settings_fingerprint") == present
 
 
 def search_rulers(folder: Path) -> tuple[reference_only.SearchRuler | None, reference_only.SearchRuler | None]:
     """這一次搜尋用哪把低頻尺：照主帳本認的、照換樣板那張表認的（兩本成對才算）；認不出是 None，畫面就不寫頻段、不講能不能比。
 
     帳本版本是現在的還不夠：左右差改成先平滑（#2161）沒有換帳本版本。``project.json`` 記的評分身分跟現在不同、沒記或讀不出，
-    就不說是現在的尺：頻段不寫（舊尺那一段的頻段是更早那一把），換樣板那張表講不能跟總分比。"""
-    found = _ledger_version(folder / LEDGER_FILE), _ledger_version(folder / TEMPLATES_FILE)
+    或兩本帳跟它對不起來，就不說是現在的尺：頻段不寫（舊尺那一段的頻段是更早那一把），換樣板那張表講不能跟總分比。"""
+    headers = _ledger_header(folder / LEDGER_FILE), _ledger_header(folder / TEMPLATES_FILE)
+    found = headers[0].get("ledger_version"), headers[1].get("ledger_version")
     main = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None)
     templates = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None)
-    if main != "current" or _scored_as_now(folder):
+    if main != "current":
+        return main, templates
+    project = _project_document(folder)
+    if _scored_as_now(project) and _one_search(project, *headers):
         return main, templates
     return None, "old" if templates == "current" else templates
 
