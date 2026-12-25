@@ -159,7 +159,7 @@ def test_numbers_changed_before_sending_open_nothing(tmp_path: Path, monkeypatch
         jobs.start(NAME, GradientRequest(), checked=version, before_launch=change if when == "queued" else None,
                    after_job_lock=change if when == "sending" else None)
     assert launcher.launched == [] and _files(data_dir) == before
-    with pytest.raises(ActionRefused, match="改過了"):  # 畫面還是舊的
+    with pytest.raises(ActionRefused, match=REFUSED):  # 畫面還是舊的；只有設定檔改過，不怪到方案或材料庫
         jobs.start(NAME, GradientRequest(), checked=version)
     jobs.start(NAME, GradientRequest(), checked=str(jobs.preview(NAME, GradientRequest())["input_version"]))
     assert _engine_reads(launcher) == jobs.search_settings()
@@ -176,9 +176,30 @@ def test_numbers_changed_while_the_surrogate_is_built_open_nothing(tmp_path: Pat
         _place_surrogate(data_dir, _axis_scheme())
         _finish_build(data_dir, launcher, str(cast(Record, started["build"])["build_id"]), exit_code=EXIT_INSTALLED, verdict="installed")
         view = cast(Record, prepare.status()["prepare"])
-        assert view["state"] == "stale" and "看過再按一次" in str(view["message"]) and len(launcher.launched) == 1
+        assert view["state"] == "stale" and view["message"] == REFUSED and len(launcher.launched) == 1
         prepare.start(NAME, GradientRequest(), checked=str(prepare.preview(NAME, GradientRequest())["input_version"]))
         assert len(launcher.launched) == 2 and _engine_reads(launcher) == jobs.search_settings()
+    finally:
+        prepare.close()
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["version", "no-version"])
+def test_the_prepare_entry_opens_with_the_numbers_it_read_or_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told: bool) -> None:
+    """準備入口自己先核一次、再交給開跑；兩次之間改了空腔上限：抓沒帶預覽版本時，開跑那一支拿改過的當成本來就這樣，照開。"""
+    launcher = FakeLauncher()
+    jobs = _own_settings(_data(tmp_path), launcher)
+    prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=10.0)
+    version, real = str(prepare.preview(NAME, GradientRequest())["input_version"]), jobs.start
+
+    def changed_meanwhile(*args: object, **kwargs: object) -> object:
+        _narrow_cavity(jobs)
+        return cast(Callable[..., object], real)(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "start", changed_meanwhile)
+    try:
+        with pytest.raises(ActionRefused, match=REFUSED):
+            prepare.start(NAME, GradientRequest(), checked=version if told else None)
+        assert launcher.launched == []
     finally:
         prepare.close()
 

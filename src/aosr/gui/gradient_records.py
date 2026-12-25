@@ -1,9 +1,13 @@
 """第三階段搜尋的工作紀錄（``job.json``）、寫檔的兩支，開不了時的兩種拒收，與開跑輸入的指紋；``gradient_jobs`` 原名轉出。"""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
 import uuid
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final, Literal
 
@@ -94,16 +98,36 @@ class GradientJob(BaseModel):
     def group(self) -> str:
         return self.batch or self.job_id
 
+    def with_stop(self, units: Collection[str]) -> GradientJob:
+        """這幾步記成「要停」，其餘不動。"""
+        steps = tuple(step.model_copy(update={"stop_requested": True}) if step.unit in units else step for step in self.steps)
+        return self.model_copy(update={"steps": steps})
+
 
 def input_version(text: str, design: DesignSettings | None, entries: tuple[LibraryEntry, ...],
                   settings: MaterialGradientSettings) -> str:
-    """開跑輸入這一版的指紋：方案快照、設計設定（沒有就空字串）、使用者材料庫（有才放）與搜尋設定的 SHA-256。預覽與開跑之間
-    有沒有被改存，就比這一格；材料庫也算（別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7），
-    搜尋設定檔也算（只改厚度、空腔的數字一樣搜另一組，#2102；只改註解不算）。"""
-    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ()),
-             settings.full_fingerprint]
+    """開跑輸入這一版的指紋，預覽與開跑之間有沒有被改存就比這一格。點的前面是方案快照、設計設定（沒有就空字串）與使用者材料庫
+    （有才放；別的分頁收窄了材料的可調範圍，開跑就搜另一組範圍，逐塊審主線第一步 #7）的 SHA-256；後面是搜尋設定檔的指紋
+    （只改厚度、空腔的數字一樣搜另一組，#2102；只改註解不算）。"""
+    parts = [text, None if design is None else design.model_dump_json(), *((dump_user_library(entries),) if entries else ())]
     payload = json.dumps(parts, ensure_ascii=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"{hashlib.sha256(payload.encode('utf-8')).hexdigest()}.{settings.full_fingerprint}"
+
+
+def only_settings_changed(before: str, now: str | None) -> bool:
+    """兩版 :func:`input_version` 只差搜尋設定檔。"""
+    return now is not None and before != now and before.partition(".")[0] == now.partition(".")[0]
+
+
+@contextmanager
+def editing(directory: Path) -> Iterator[None]:
+    """讀、改、寫一份工作紀錄的那一小段：鎖工作資料夾本身，別的網頁行程也排得到（#2095）。不可以巢狀。"""
+    handle = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
 
 
 def write_text_atomic(path: Path, text: str) -> None:

@@ -33,13 +33,15 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.config.material_gradient import Mount
+from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
 from aosr.gui import reference_only
 from aosr.gui.gradient_cards import CardRefused
 from aosr.gui.gradient_jobs import (
-    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, changed_since_preview, input_version, write_text_atomic,
+    ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
 )
 from aosr.gui.gradient_plan import DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused
-from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun, seen_before_build
+from aosr.gui.gradient_records import only_settings_changed
+from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun, refuse_changed_input, seen_before_build
 from aosr.gui.surrogate_builds import RUNNING_STATES, SurrogateBuilds, SurrogateRequest
 from aosr.gui.surrogate_slots import SURROGATE_FILE, slot_dir
 
@@ -531,8 +533,8 @@ class GradientPrepare:
             return None
         if current != fresh.input_version:
             self._commit(fresh.model_copy(update={
-                "state": "stale", "build_state": "installed",
-                "message": STALE_MESSAGE, "log_tail": log_tail,
+                "state": "stale", "build_state": "installed", "log_tail": log_tail,
+                "message": SETTINGS_CHANGED_TEXT if only_settings_changed(fresh.input_version, current) else STALE_MESSAGE,
             }))
             return None
         return fresh
@@ -576,11 +578,11 @@ class GradientPrepare:
                     "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
-            except ActionRefused:
+            except ActionRefused as error:
                 base = claimed_box[0] if claimed_box else record
                 self._commit_after_launch(record.build_id, base.model_copy(update={
                     "state": "stale", "build_state": "installed",
-                    "message": STALE_MESSAGE, "log_tail": log_tail,
+                    "message": SETTINGS_CHANGED_TEXT if str(error) == SETTINGS_CHANGED_TEXT else STALE_MESSAGE, "log_tail": log_tail,
                 }), claimed=bool(claimed_box))
                 return
             except NeedsSurrogate:
@@ -755,17 +757,16 @@ class GradientPrepare:
         text, scheme, design = self.jobs.inputs(scheme_id)
         self.jobs.cards.check(request)  # 指定了不存在的卡（#2080）：建替身之前就講，不建完才說
         settings, entries_pre = self.jobs.search_settings(), self.jobs._library_entries()
-        if checked is not None and checked != input_version(text, design, entries_pre, settings):
-            raise changed_since_preview(auto)
+        refuse_changed_input(checked, input_version(text, design, entries_pre, settings), auto)
         plan, materials, entries = self.jobs.plan(scheme, design, request, settings=settings)
-        if checked is not None and checked != input_version(text, design, entries, settings):
-            raise changed_since_preview(auto)
-        reference_only.scheme_stage_three_block(scheme)
         current_version = input_version(text, design, entries, settings)
+        refuse_changed_input(checked, current_version, auto)
+        reference_only.scheme_stage_three_block(scheme)
         slot = slot_dir(self.jobs.data_dir, scheme)
         if not self.slot_refused(slot):
             try:
-                started = self.jobs.start(scheme_id, request, checked=checked, auto=auto, repeat=repeat, seen=seen, carry_on=carry_on)
+                # 沒帶預覽版本的也用這裡剛讀的那一版核：兩次讀檔之間改過就不開（#2102）
+                started = self.jobs.start(scheme_id, request, checked=current_version, auto=auto, repeat=repeat, seen=seen, carry_on=carry_on)
                 with self._lock:
                     if self.path.is_file() or self._committed is not None:
                         with self._file_lock():

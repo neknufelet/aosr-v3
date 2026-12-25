@@ -29,14 +29,14 @@ from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings,
 from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable, unit_card
 from aosr.gui.gradient_carry import write_carry
-from aosr.gui.gradient_exec import StepExit, classify_launch_error, has_started, launch_timed_out, revoke, write_exit
+from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, take, write_exit
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_progress import final_score, search_now, search_score
-from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, write_snapshot_atomic, write_text_atomic
+from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, only_settings_changed, write_snapshot_atomic, write_text_atomic
 from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.second_start import no_second_reason, second_start, start_families
-from aosr.gui.systemd_launcher import LaunchFailed
+from aosr.gui.systemd_launcher import UNIT_PREFIX, LaunchFailed
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.library import LibraryEntry, dump_user_library, load_user_library
 from aosr.reporting.scheme import Scheme
@@ -176,47 +176,73 @@ def refuse_busy(jobs: GradientJobs, card: int | None) -> None:
         raise JobBusy(busy, card=jobs.cards.blocked_on(card))
 
 
+def refuse_changed_input(checked: str | None, now: str, auto: bool) -> None:
+    """預覽之後輸入改過了就不開；只有搜尋設定檔改過就照實講，不怪到方案或材料庫。沒帶 ``checked`` 不核。
+    自動分卡的頁面收到時還沒重新預覽好，後半句不說已經好了（#2097）。"""
+    if checked in (None, now):
+        return
+    if only_settings_changed(checked, now):
+        raise ActionRefused(SETTINGS_CHANGED_TEXT)
+    raise ActionRefused("方案、每一區的做法或材料庫在預覽之後改過了（可能是別的分頁存的），這次沒有開跑；"
+                         + ("重新看過再按一次" if auto else "已照現在的內容重新預覽，看過再按一次"))
+
+
 # ---- 送出去沒回應的那一步（#2095） ----
 
+def grant(jobs: GradientJobs, unit: str) -> Path:
+    """送出服務之前放好它的准跑記號（:func:`~aosr.gui.gradient_exec.take`）；放不了就丟 ``OSError``，不送。"""
+    permit = jobs.launcher.permits() / unit
+    permit.parent.mkdir(parents=True, exist_ok=True)
+    permit.touch()
+    return permit
+
+
+def revoke(permit: Path) -> bool:
+    """網頁拿走准跑記號：回真＝撤銷了；回假＝那個服務已經先起來了。"""
+    return take(permit)
+
+
 def turned_out_running(jobs: GradientJobs, job: GradientJob, error: Exception) -> bool:
-    """開服務丟錯之後：最後一步其實起來了回真；其餘先撤銷它，晚到的服務會自己退出（:func:`~aosr.gui.gradient_exec.revoke`）。
-    撤銷掉、也查得清楚才記「沒開起來」；撤銷不掉或查不出來的不寫，下次要開時 :func:`refuse_unsettled` 再撤銷一次。"""
+    """開服務丟錯之後：最後一步其實起來了回真；其餘先撤銷它（拿走准跑記號），晚到的服務會自己退出。
+    撤銷掉、也查得清楚才記「沒開起來」；撤銷不掉的記號留著，下次要開時 :func:`refuse_unsettled` 再撤銷一次。"""
     index = len(job.steps) - 1
-    record = jobs._exit_path(job.job_id, index)
-    verdict = classify_launch_error(error, is_active=lambda: jobs.launcher.is_active(job.steps[index].unit),
+    unit, record = job.steps[index].unit, jobs._exit_path(job.job_id, index)
+    verdict = classify_launch_error(error, is_active=lambda: jobs.launcher.is_active(unit),
                                     has_exit=lambda: jobs._exit(job.job_id, index) is not None)
     if verdict == "running":
         return True
     try:
-        revoked = revoke(record)
+        if not revoke(jobs.launcher.permits() / unit):
+            return True
     except OSError:
-        _LOG.warning("開服務沒開成，也撤銷不掉：%s", job.steps[index].unit, exc_info=True)
+        _LOG.warning("開服務沒開成，也撤銷不掉：%s", unit, exc_info=True)
         return False
-    if revoked and verdict == "failed":
+    if verdict == "failed":
         message = "啟動服務逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
-        write_exit(record, StepExit(exit_code=None, error=message, finished_at=time.time(),
-                                    unanswered=job.batch is not None and launch_timed_out(error)))  # 只有同一次兩份的才記
-    return not revoked
+        try:
+            write_exit(record, StepExit(exit_code=None, error=message, finished_at=time.time(),
+                                        unanswered=job.batch is not None and launch_timed_out(error)))  # 只有同一次兩份的才記
+        except OSError:
+            _LOG.warning("服務已經撤銷，沒開起來的原因寫不進 %s", record, exc_info=True)
+    return False
 
 
 def refuse_unsettled(jobs: GradientJobs, cards: Sequence[int | None]) -> None:
-    """要在這幾張卡（None＝整台）開服務之前：同一張卡上沒有真的離開碼的最後一步，都要確定不會再起來。撤銷不掉就不開；
-    撤銷時發現它剛好先起來了、還在跑，照有別的在算擋。呼叫端拿著開跑鎖與工作鎖、查過忙不忙。"""
-    for job in jobs._jobs():
-        if not job.steps:
-            continue
-        used, index = unit_card(job.steps[-1].unit), len(job.steps) - 1
-        if None not in cards and used is not None and used not in cards:
-            continue
-        record = jobs._exit(job.job_id, index)
-        if record is not None and record.exit_code is not None:
-            continue
-        try:
-            revoked = revoke(jobs._exit_path(job.job_id, index))
-        except OSError as error:
-            raise LaunchFailed(UNSETTLED_TEXT) from error
-        if not revoked and jobs.launcher.is_active(job.steps[-1].unit):
-            raise JobBusy(job.job_id, card=used)
+    """要在這幾張卡（None＝整台）開服務之前：同一張卡上還留著的准跑記號，不管哪一個網頁、哪一個工作資料夾送的，都要先撤銷。
+    撤銷不掉就不開；撤銷時發現它剛好先起來了、還在跑，照有別的在算擋。呼叫端拿著開跑鎖與工作鎖、查過忙不忙：這時還在的
+    記號，不是逾時那一刻沒撤銷成、送出它的網頁中斷了，就是服務早就沒了。"""
+    folder = jobs.launcher.permits()
+    try:
+        left = sorted(folder.iterdir()) if folder.is_dir() else []
+        for permit in left:
+            used = unit_card(permit.name)
+            if None not in cards and used is not None and used not in cards:
+                continue
+            if jobs.launcher.is_active(permit.name) or (not revoke(permit) and jobs.launcher.is_active(permit.name)):
+                owner = permit.name.removeprefix(UNIT_PREFIX).partition("-")[0]
+                raise JobBusy(owner if (jobs.root / owner).is_dir() else permit.name, card=used)
+    except OSError as error:
+        raise LaunchFailed(UNSETTLED_TEXT) from error
 
 
 @dataclass(frozen=True)
@@ -342,12 +368,12 @@ def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None
 
 
 def _was_sent(jobs: GradientJobs, job_id: str) -> bool:
-    """確定這一份的服務真的開了：起來過、寫過東西、還在跑或有離開碼。查不到、或只是準備好還沒開的都不算。"""
+    """確定這一份的服務真的開了：寫過東西（一起來就開輸出檔）、還在跑或有離開碼。查不到、或只是準備好還沒開的都不算。"""
     try:
         job = jobs._job(job_id)
         if not job.steps:
             return False
-        if has_started(jobs._exit_path(job_id, 0)) or _has_data(jobs._dir(job_id)):
+        if _has_data(jobs._dir(job_id)):
             return True
         state, record = jobs._step_state(job, 0)
     except (LaunchFailed, OSError, ValueError, subprocess.TimeoutExpired):

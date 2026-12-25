@@ -13,8 +13,9 @@
 在同一個服務裡再叫另一支，由它決定下一步開不開。收過訊號、或命令列回「已停止」就不叫。它的離開碼與輸出另寫
 ``<n>.carry.exit.json``、``<n>.carry.log``，這一步自己的兩份不動。
 
-``<n>.claim``（#2095）：這一步准不准跑，只有一方搶得到。服務一起來先搶，搶到才跑命令；網頁開服務沒開成（逾時多半只是晚到）
-也去搶，搶到就是撤銷，之後才起來的服務看到已經被搶走就自己退出，什麼檔都不寫。誰先建成這個檔誰算數，中間沒有空檔。
+``--permit <准跑記號>``（#2095，排在最前面）：網頁送出服務之前先放好的一個空檔，放在整台共用的執行期資料夾，不在工作資料夾。
+服務一起來先拿走它，拿到才跑命令；網頁開服務沒開成（逾時多半只是晚到）就換網頁拿走，拿到就是撤銷，之後才起來的服務找不到
+記號就自己退出，什麼檔都不寫。刪檔只有一方會成功，中間沒有空檔。建替身的服務沒帶這一格，照舊。
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
-from typing import Final, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -91,39 +92,14 @@ def classify_launch_error(
     return "unknown" if uncertain else "failed"
 
 
-STARTED: Final = "started"
-REVOKED: Final = "revoked"
-
-
-def _claim_path(record: Path) -> Path:
-    return record.with_name(f"{record.name.removesuffix('exit.json')}claim")
-
-
-def _claim(record: Path, who: str) -> bool:
-    """搶這一步；檔已經在就是別人先搶到。檔建成就算數，內容只給人看是誰（建成、還沒寫完就中斷的，服務一樣不會再跑）。"""
+def take(permit: Path) -> bool:
+    """拿走准跑記號，只有一方拿得到：服務拿到才跑，網頁拿到就是撤銷（那個服務之後不管什麼時候起來都不會跑）。
+    回假＝別人先拿走了；拿不掉照丟 ``OSError``，服務就不跑，網頁當成還不確定。"""
     try:
-        with _claim_path(record).open("x", encoding="utf-8") as stream:
-            stream.write(who)
-    except FileExistsError:
+        permit.unlink()
+    except FileNotFoundError:
         return False
     return True
-
-
-def revoke(record: Path) -> bool:
-    """網頁撤銷送出去的這一步：回真＝這個服務不管什麼時候起來都不會跑；回假＝它已經先起來了。
-    步驟的資料夾不見了，服務一樣搶不到，也算撤銷了；其餘寫不進去、讀不到都照丟 ``OSError``，由呼叫端當成還不確定。"""
-    try:
-        return _claim(record, REVOKED) or _claim_path(record).read_text(encoding="utf-8") == REVOKED
-    except FileNotFoundError:
-        return True
-
-
-def has_started(record: Path) -> bool:
-    """這一步的服務真的起來過（搶到了）。"""
-    try:
-        return _claim_path(record).read_text(encoding="utf-8") == STARTED
-    except OSError:
-        return False
 
 
 POLL_S = 0.5
@@ -181,14 +157,17 @@ def run_then(record: Path, log: Path, command: list[str], then: list[str]) -> in
 
 def main(argv: list[str]) -> int:
     then: list[str] = []
+    permit: Path | None = None
+    if argv[2:3] == ["--permit"] and len(argv) > 3:
+        permit, argv = Path(argv[3]), [*argv[:2], *argv[4:]]
     if argv[2:3] == ["--then"] and "--" in argv:
         cut = argv.index("--")
         then, argv = argv[3:cut], [*argv[:2], *argv[cut:]]
     if len(argv) < 4 or argv[2] != "--":
-        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--then <另一支…>] -- <命令列…>\n")
+        sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--permit <准跑記號>] [--then <另一支…>] -- <命令列…>\n")
         return 2
     record, log, command = Path(argv[0]), Path(argv[1]), argv[3:]
-    if not _claim(record, STARTED):
+    if permit is not None and not take(permit):
         sys.stderr.write(f"這一步已經撤銷，服務晚到，不跑：{record}\n")
         return EXIT_STOPPED
     return run_then(record, log, command, then) if then else run_step(record, log, command)
