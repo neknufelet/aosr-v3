@@ -32,6 +32,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui import reference_only
 from aosr.gui.labels import LABELS, WALLS
+from aosr.gui.result_summary import SummaryFigure, low_frequency_worst
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
 from aosr.gui.problem_text import material_brief, measured_rows, plain_plan_message, rounded_number
@@ -739,6 +740,17 @@ class Improvement(BaseModel):
     # 設計或原牆基準的方案裡有「鋼板直接貼在棉上」的構造才有（#1208 第 3 支，字與要標的列都在
     # reference_only.improvement_block）；沒有時這一格不輸出，回覆逐位不變。
     reference_only: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 04 第一句的總分輸贏與低頻分頁「變差最多」那一項（#2163）；總分不能比、沒有變差的項目時不輸出。
+    total_text: str = Field(default="", exclude_if=lambda value: not value)
+    low_frequency_worst: SummaryFigure | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def total_words(baseline: float, design: float) -> str:
+    """總分輸贏一句（越低越好）；不一樣但兩位小數看不出來，就寫不到 0.01。"""
+    if design == baseline:
+        return "總分跟原牆一樣"
+    word, gap = "好" if design < baseline else "差", f"{abs(design - baseline):.2f}"
+    return f"總分比原牆{word}" + ("（不到 0.01）" if gap == "0.00" else f" {gap}")
 
 
 def _cost_text(value: float | None) -> str:
@@ -793,6 +805,7 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     rows = []
     costed: dict[str, bool] = {}
     printed: dict[str, str] = {}
+    worst = None
     design_hit, baseline_hit = (bool(reference_only.scheme_walls(result.scheme)) for result in (design, baseline))
     for category in QualityCategory:
         if category not in design_costs and category not in baseline_costs:
@@ -803,6 +816,8 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
         # 兩邊都算得出、比較身分卻不同（例如計入的殘響頻帶不同）：並列兩邊、不相減（Astra 補審第十二批 #1096 第 5 條）。
         if None not in (before, after) and before_identity != after_identity:
             change, verdict = INCOMPARABLE_TEXT, "incomparable"
+        elif category is QualityCategory.LOW_FREQUENCY_RESPONSE:
+            worst = low_frequency_worst(baseline, design, registry)
         rows.append(ImprovementRow(category=LABELS.get(category.value, category.value), baseline=_cost_text(before),
                                    design=_cost_text(after), change=change, verdict=verdict))
         # 這一列有沒有受影響的數字：同一邊既有這類構造、又有數字才算（#1223-b）；沒有這類構造那一邊的數字不受影響。
@@ -818,8 +833,8 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
     # 各自排一次就不可排名的，講各自的原因；各自可排名、放進同一張表才不行的，講同表的原因。
     statuses = {side: own if own is not CandidateStatus.RANKABLE else joint.status_of(result.scheme.scheme_id)
                 for side, own, result in (("設計", design_status, design), ("原牆基準", baseline_status, baseline))}
-    if all(status is CandidateStatus.RANKABLE for status in statuses.values()) and None not in (design_total,
-                                                                                                 baseline_total):
+    if (all(status is CandidateStatus.RANKABLE for status in statuses.values())
+            and design_total is not None and baseline_total is not None):
         change, verdict = _change(baseline_total, design_total)
         total = ImprovementRow(category=TOTAL_LABEL, baseline=_cost_text(baseline_total), design=_cost_text(design_total),
                                change=change, verdict=verdict)
@@ -828,7 +843,8 @@ def improvement(design: SchemeResult, baseline: SchemeResult, registry: QualityT
         # （src/aosr/scoring/ranking.py::_identity、_split_tables，不同的那一份是「不可同表」、沒有總分），所以基準那一邊是同一組。
         row = next(item for item in joint.rankable if item.candidate_id == design.scheme.scheme_id)
         counted = {line.identity.category.value: TOTAL_LABEL for line in row.categories if line.category_weight > 0}
-        return Improvement(rows=tuple(rows), total=total, total_note="", reference_only=block(counted))
+        return Improvement(rows=tuple(rows), total=total, total_note="", reference_only=block(counted),
+                           total_text=total_words(baseline_total, design_total), low_frequency_worst=worst)
     note = "總分不比：" + "；".join(f"{side}{STATUS_WORDS[status]}" for side, status in statuses.items()
                                     if status is not CandidateStatus.RANKABLE)
-    return Improvement(rows=tuple(rows), total=None, total_note=note, reference_only=block({}))
+    return Improvement(rows=tuple(rows), total=None, total_note=note, reference_only=block({}), low_frequency_worst=worst)

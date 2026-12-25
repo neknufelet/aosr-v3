@@ -367,7 +367,7 @@ def test_without_one_on_either_side_the_improvement_is_the_ordinary_one_and_noth
     _no_registry(monkeypatch)
     view = _improvement(_saved(plain, {"xL": _zone(LOOSE)}), baseline)
     assert view.total is not None and view.reference_only is None
-    assert set(view.model_dump(mode="json")) == {"rows", "total", "total_note", "note"}
+    assert set(view.model_dump(mode="json")) == {"rows", "total", "total_note", "total_text", "note"}
 
 
 def _without(result: SchemeResult, category: str) -> SchemeResult:

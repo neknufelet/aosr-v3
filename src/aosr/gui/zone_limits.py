@@ -78,6 +78,7 @@ from aosr.gui.zone_targets import (
     catalog_fixed_fit, catalog_refusal, default_candidates, depths_outside_cap, target_fits as target_fits, unknown_codes,
 )
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, ZoneCutError, draft_room, too_small
+from aosr.gui.zone_symmetry import SWITCHED_OFF
 from aosr.materials.construction_models import (
     Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial,
 )
@@ -933,7 +934,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
                       depth_targets: Callable[[], DepthTargets] | None = None,
                       symmetry: Callable[[object, object], dict[str, object]] | None = None) -> list[Route]:
     """請求格式錯回 400，草稿內容有問題一律回 200 照實說明。分區頁每次確定改動後都會重查方案與設計限制。
-    選填 ``symmetry`` 時，左右配對跟同一份草稿回來，前端依世代號過濾（#1206）。include_candidate_rows 取各搜尋區候選，include_face_labels 取牆面字母和牆段。"""
+    選填 ``symmetry`` 時，左右配對跟同一份草稿回來，前端依世代號過濾（#1206）；整間房關著另給 ``cut_mirror``，只供切區那一次照鏡子。include_candidate_rows 取各搜尋區候選，include_face_labels 取牆面字母和牆段。"""
 
     def judged(scheme: dict[str, object], design: object, include_candidate_rows: bool, include_face_labels: bool) -> dict[str, object]:
         snapshot = _read_once(depth_targets)
@@ -950,6 +951,9 @@ def zone_limit_routes(range_check: RangeCheck | None,
             result["reference_zones"] = flagged
         if symmetry is not None:
             result["symmetry"] = symmetry(scheme, design)
+            if isinstance(design, dict) and design.get("left_right_symmetry") == SWITCHED_OFF:
+                # 整間房關著，切區仍可以只這一次兩邊一起切（#2165）：鏡子在哪另外給，配對照舊是關的。
+                result["cut_mirror"] = symmetry(scheme, None)
         result["areas"] = draft_zone_areas(scheme)  # 裁過的真面積（逐塊審主線第五步 H3）
         scattering = corner_scattering(scheme)  # 斜牆分區沒自帶散射照側牆（#2026 第三棒）；沒有斜牆分區時回覆逐位不變
         if scattering:

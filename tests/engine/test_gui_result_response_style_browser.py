@@ -234,9 +234,9 @@ def _extra_surrounding_point(route: Route) -> None:
         data["frequency_responses"].append({**extra, "receiver_id": "extra-test-seat"})
         plots = data["frequency_plot_data"][role]
         plots.append([level + values[1] if level is not None else None for level in plots[-1]])
-        for key, value in zip(("low_frequency", "seats"), values, strict=True):
-            figure = next(entry for entry in data["summary"]["figures"] if entry["key"] == key)
-            figure.setdefault("channels", {})[role] = f"{value} dB"
+        figures = (*data["summary"]["figures"], *data["summary"]["low_frequency"]["figures"])
+        for key, value in zip(("low_ripple", "seats"), values, strict=True):
+            next(entry for entry in figures if entry["key"] == key).setdefault("channels", {})[role] = f"{value} dB"
     route.fulfill(json=data)
 
 

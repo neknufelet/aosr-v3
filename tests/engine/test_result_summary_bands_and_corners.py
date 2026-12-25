@@ -11,7 +11,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
-from aosr.gui.result_summary import NOTHING_OVER, ResultSummary, _reflection, build_summary
+from aosr.gui.result_summary import NOTHING_OVER, LowFrequencyDetail, ResultSummary, _reflection, build_summary
 from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import QualityCategory, ReverberationMetric, ReverberationPayload
@@ -232,12 +232,12 @@ def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(res
     assert summary.issues_text == "有項目還沒評估"  # 有別的話要講就不重複，量不到幾帶看那一格
 
 
-def _headline(changed: SchemeResult, verdicts: tuple[tuple[str, str], ...]) -> object:
+def _headline(summary: ResultSummary, verdicts: tuple[tuple[str, str], ...], total: str = "") -> object:
     """有原牆可比時頁面那一句（每一項是類別與改善判定）。"""
     rows = [{"category": name, "verdict": verdict} for name, verdict in verdicts]
     return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
-        "view": {"summary": _summary(changed)[1].model_dump(mode="json")}, "baseline": {},
-        "zones": {"build": {}, "improvement": {"rows": rows}}})
+        "view": {"summary": summary.model_dump(mode="json")}, "baseline": {},
+        "zones": {"build": {}, "improvement": {"rows": rows, "total_text": total}}})
 
 
 @pytest.mark.parametrize(("verdicts", "clean", "bad"), [
@@ -248,8 +248,19 @@ def _headline(changed: SchemeResult, verdicts: tuple[tuple[str, str], ...]) -> o
 def test_1843_the_sentence_with_an_original_wall_says_eliminated_first(
         result: SchemeResult, verdicts: tuple[tuple[str, str], ...], clean: str, bad: str) -> None:
     """分區方案有原牆可比時第一句改講改善多少，淘汰、還沒評估、顫動沒判一個字都沒帶（#1843）。"""
-    assert _headline(reevaluated(result), verdicts) == clean
-    assert _headline(reevaluated(result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,)), verdicts) == bad
+    assert _headline(_summary(reevaluated(result))[1], verdicts) == clean
+    assert _headline(_summary(reevaluated(
+        result, mismatch_db=8.0, missing_reverberation=(125.0,), missing_flutter=(1000,)))[1], verdicts) == bad
+
+
+def test_2163_the_first_sentence_says_the_total_before_the_categories() -> None:
+    """各類有好有壞時看不出整體輸贏：總分那一句放在各類前面，只有淘汰排在它前面。"""
+    mixed, total = (("低頻", "better"), ("殘響", "worse")), "總分比原牆差 0.63"
+    out = "被淘汰（聲道音量差超線）"  # 只考排列，摘要直接給字，不為這一題重評一次
+    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=LowFrequencyDetail(figures=()),
+                                       eliminated_text=text) for text in ("", out))
+    assert _headline(clean, mixed, total) == "總分比原牆差 0.63，低頻改善，殘響變差。"
+    assert _headline(eliminated, mixed, total) == f"{out}，總分比原牆差 0.63，低頻改善，殘響變差。"
 
 
 @pytest.mark.parametrize(("missing_flutter", "mismatch_db", "missing", "room_t20_s", "sentence"), [
@@ -287,7 +298,7 @@ def test_1843_the_sentence_with_an_original_wall_is_short_too(
     """哪幾項改善或變差也算有別的話；可比的都沒變化就要把還有幾帶量不到講出來。"""
     changed = reevaluated(result, missing_flutter=(1000,), mismatch_db=8.0 if bad else 0.0,
                           missing_reverberation=(125.0,) if bad else ())
-    assert _headline(changed, rows) == sentence
+    assert _headline(_summary(changed)[1], rows) == sentence
 
 
 def test_1843_an_unusable_reflection_category_says_flutter_is_not_measurable(result: SchemeResult) -> None:
@@ -300,8 +311,8 @@ def test_1843_an_unusable_reflection_category_says_flutter_is_not_measurable(res
     assert status == "rankable"
     assert (summary.figures[-1].value_text, summary.figures[-1].verdict) == ("量不到", "none")
     assert summary.issues_text == "顫動回音量不到"
-    assert _headline(changed, (("低頻", "same"), ("殘響", "same"))) == "可比的項目沒有變化，顫動回音量不到。"
-    assert _headline(changed, (("低頻", "better"), ("殘響", "worse"))) == "低頻改善，殘響變差，顫動回音量不到。"
+    assert _headline(summary, (("低頻", "same"), ("殘響", "same"))) == "可比的項目沒有變化，顫動回音量不到。"
+    assert _headline(summary, (("低頻", "better"), ("殘響", "worse"))) == "低頻改善，殘響變差，顫動回音量不到。"
 
 
 def _alert_texts(changed: SchemeResult) -> list[str]:

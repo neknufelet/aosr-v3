@@ -90,10 +90,9 @@ def test_the_five_figures_and_the_sentence_come_from_the_stored_evaluations(resu
     verdicts = {band.verdict for band in view.reverberation.bands if band.center_frequency_hz in (500.0, 1000.0)}
     assert reverberation.verdict == ("below" if "below_range" in verdicts else "above" if "above_range" in verdicts
                                      else "within")
-    # 這一份控制組低頻不可估（沒有原值）時寫「量不到」，有就照原值。
-    ripple = next((item.value for item in evaluations[QualityCategory.LOW_FREQUENCY_RESPONSE].raw_quantities
-                   if item.name == "own_line_ripple_rms_db"), None)
-    assert (low.value_text, low.verdict) == ("量不到" if ripple is None else f"{ripple:.1f} dB", "none")
+    # 低頻扣分＝分項表那一列（#2163）；這一份控制組低頻不可估（沒有代價）時寫「量不到」。
+    cost = next(item.cost for item in view.categories if item.category == QualityCategory.LOW_FREQUENCY_RESPONSE.value)
+    assert (low.value_text, low.verdict) == ("量不到" if cost is None else f"{cost:.1f}", "none")
     reflections = evaluations[QualityCategory.REFLECTIONS_AND_ECHO].payload
     assert isinstance(reflections, ReflectionsAndEchoPayload)
     level, strongest = max(((path.broadband_level_db, path) for channel in reflections.channels if channel.is_primary
