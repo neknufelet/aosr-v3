@@ -204,18 +204,22 @@ def test_fabric_and_partial_linings_match_an_independent_answer(lining: dict[str
     _plan_lining_probe.assert_pointwise(lining[name])
 
 
-@pytest.mark.parametrize(("case", "names"), [
-    ("fabrics_from_nothing_to_solid_match_exact", {"1e-13", "1e-12", "1e-08", "PET_A", "PET_B", "1e+12"}),
-    ("faint_fabric_among_other_fabrics_changes_nothing", {"corner", "slanted"}),
-])
-def test_fabric_answers_hold_from_nothing_to_solid(lining: dict[str, dict[str, object]], case: str, names: set[str]) -> None:
-    """布從近乎不存在到近乎實牆都解得準：對解析解，或對同一張網格沒有那片布的答案。"""
-    found = lining[case]
-    assert set(found) == names, found
+def test_fabric_answers_hold_from_nothing_to_solid(lining: dict[str, dict[str, object]]) -> None:
+    """布從近乎不存在到近乎實牆，都對得上解析解。"""
+    found = lining["fabrics_from_nothing_to_solid_match_exact"]
+    assert set(found) == {"1e-13", "1e-12", "1e-08", "PET_A", "PET_B", "1e+12"}, found
     for name, row in found.items():
         measured = cast(dict[str, float], row)
         assert measured["relative"] < 0.02, (name, found)
         _plan_lining_probe.assert_pointwise(measured)
+
+
+def test_a_faint_fabric_among_other_fabrics_changes_nothing(lining: dict[str, dict[str, object]]) -> None:
+    """極透明的布在好幾塊介質相接的線上、或只蓋一段斜牆：跟沒有那片布是同一張網格，沒有離散誤差可推，只准差捨入。
+    相接線上的未知數取錯，只壞那幾格，差 3e-5 到 1%，用離散誤差的尺看不出來。"""
+    found = lining["faint_fabric_among_other_fabrics_changes_nothing"]
+    assert set(found) == {"corner", "slanted"}, found
+    assert all(cast(dict[str, float], row)["pointwise"] < 1e-9 for row in found.values()), found
 
 
 def test_floor_and_ceiling_zones_do_not_grow_into_the_next_zone(lining: dict[str, dict[str, object]]) -> None:

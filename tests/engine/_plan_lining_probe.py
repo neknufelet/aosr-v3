@@ -388,13 +388,19 @@ def fabric_patches_under_a_thicker_lining() -> dict[str, object]:
                         ("cotton", MountedOnWall(layers=(PET_B, _porous(0.12)), wall=HARD))):
         materials = _materials(HARD, x0=front)
         for width in (0.08, 0.12, 0.20):
-            run = functools.partial(solve, _patch_room(width, wrapped), materials, (60.0, 170.0), *points)
-            mesh = lined_mesh(run)[0]
-            triangles = lining_interfaces(mesh, {"left.a": (0.05,)})["left.a", 0].triangles
-            corners = mesh.mesh.nodes[triangles]
+            meshes: list[LinedRoomMesh] = []
+
+            def kept(*args: object, into: list[LinedRoomMesh] = meshes, **kwargs: object) -> LinedRoomMesh:
+                into.append(cast(Callable[..., LinedRoomMesh], generate_lined_room_mesh)(*args, **kwargs))
+                return into[-1]
+
+            with patch.object(fem_batch, "generate_lined_room_mesh", kept):
+                covered = solve(_patch_room(width, wrapped), materials, (60.0, 170.0), *points)
+            triangles = lining_interfaces(meshes[-1], {"left.a": (0.05,)})["left.a", 0].triangles
+            corners = meshes[-1].mesh.nodes[triangles]
             area = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1).sum() / 2.0
             without = solve(_patch_room(width, bare), materials, (60.0, 170.0), *points)
-            found[f"{name} {width:g}"] = {"fabric_m2": float(area), "change": _relative(run(), without)}
+            found[f"{name} {width:g}"] = {"fabric_m2": float(area), "change": _relative(covered, without)}
     return found
 
 
