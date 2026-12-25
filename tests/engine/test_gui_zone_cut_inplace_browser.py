@@ -162,16 +162,25 @@ def test_all_faces_fit_and_done_can_be_hit(tmp_path: Path, browser: Browser) -> 
             expect(page.locator(f"#zone-cut-{face}")).to_be_visible()
 
 
-def test_cut_toolbar_controls_the_scheme_symmetry(tmp_path: Path, browser: Browser) -> None:
+def test_unticking_the_other_side_only_changes_this_cut_not_the_whole_room(tmp_path: Path, browser: Browser) -> None:
+    """#2165：切區取消「另一邊也照樣切」只管這一次切；整間房的左右對稱照舊開著，下一次進切區又是勾著的。"""
     with _room(tmp_path, browser) as page:
         in_step(page, "#zone-page-open").click()
         _enter(page)
-        words = page.locator("#cut-panel label:has(#cut-mirror)").inner_text()
+        assert page.locator("#cut-panel label:has(#cut-mirror)").inner_text() == "另一邊也照樣切"
         page.locator("#cut-mirror").uncheck()
+        _cut_here(page, W, H, START, END)
+        expect(page.locator("#cut-mirror")).not_to_be_checked()
+        assert set(_drawn(page)) == {"z1"}  # 這一次真的只切一邊
         page.locator("#zone-tab-cut").click()
-        expect(page.locator("#zone-symmetry-off")).to_have_attribute("aria-pressed", "true")
-        assert words == "另一邊也照樣切"
+        _settled(page)
         assert page.locator("#zone-symmetry-title").inner_text() == "左右對稱"
+        expect(page.locator("#zone-symmetry-on")).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("zoneDesign?.left_right_symmetry ?? null") is None
+        expect(page.locator("#elevation-symmetry-on")).to_have_attribute("aria-pressed", "true")  # 尺寸表那一頁的開關也沒被畫成關
+        page.locator("#zone-tab-flat").click()
+        _enter(page)
+        expect(page.locator("#cut-mirror")).to_be_checked()
 
 
 def test_one_done_click_applies_the_typed_width(tmp_path: Path, browser: Browser) -> None:
