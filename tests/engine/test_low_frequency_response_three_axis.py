@@ -425,27 +425,6 @@ def test_first_layer_shows_the_scored_low_frequency_cost_and_the_ripple_moves_to
         "左右差", f"{ref.band_rms(hz, left - right, ref.MID):.1f} dB", "100–250 Hz")
     assert ripple.label == "主位低頻起伏" and "不計分" in ripple.detail_text
     assert "越小越好" not in summary.model_dump_json()
-
-
-def test_low_tab_curves_are_the_stored_energy_the_score_reads(saved: SchemeResult) -> None:
-    """#2163：低頻分頁畫的是存檔逐點的有限元素能量（計分用那一條），不是含幾何聲學的總能量；全頻圖不動、帶一句註解。"""
-    summary, view = _summary(saved), build_result_view(saved, quality_targets_path=TARGETS)
-    assert {(item.role, item.receiver_id) for item in summary.low_frequency.curves} == {
-        (pair.role, pair.receiver_id) for pair in saved.pairs}
-    differs = False
-    for pair in saved.pairs:
-        assert pair.report.points is not None
-        rows = [(point.frequency_hz, point.fem_energy, point.total_energy) for point in pair.report.points
-                if point.fem_energy is not None]
-        curve, = (item for item in summary.low_frequency.curves
-                  if (item.role, item.receiver_id) == (pair.role, pair.receiver_id))
-        assert curve.frequencies_hz == tuple(frequency for frequency, _, _ in rows)
-        assert curve.level_db == pytest.approx([10 * math.log10(scored) for _, scored, _ in rows])
-        full, = (item for item in view.frequency_responses if (item.role, item.receiver_id) == (pair.role, pair.receiver_id))
-        assert [point.level_db for point in full.points] == pytest.approx(
-            [10 * math.log10(point.total_energy) for point in pair.report.points])
-        differs = differs or any(scored != total for _, scored, total in rows)
-    assert differs  # 兩條真的不同，畫錯哪一條分得出來
     assert summary.full_range_note == "150 Hz 以上含幾何聲學"
 
 

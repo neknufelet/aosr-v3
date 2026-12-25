@@ -50,13 +50,6 @@ function resultFrequencyCurves(view, keep, upTo = Infinity) {
     return {...curve, x: curve.x.slice(0, last), y: curve.y.slice(0, last)};
   });
 }
-// 低頻計分用的曲線（伺服器給的 summary.low_frequency.curves，不含幾何聲學）；形狀同 resultFrequencyCurves。
-function resultScoredCurves(view, keep, upTo) {
-  return view.summary.low_frequency.curves.filter(keep).map((item) => {
-    const last = item.frequencies_hz.findLastIndex((value) => value <= upTo) + 1;
-    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), y: item.level_db.slice(0, last)};
-  });
-}
 const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
 
 // 兩聲道頻率點不同時並列原有頻率點，不內插。undefined 是另一聲道的點，null 仍保留原曲線的缺口。
@@ -488,12 +481,12 @@ function responseLine(curve, original) {
   return {...curve, label, stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
 
-function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = [], curves = resultFrequencyCurves} = {}) {
+function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} = {}) {
   const baseline = pickedChoice ? null : first.baseline;
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
   const before = baseline && byId("result-overlay").checked
-    ? curves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
+    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
   chart(box, [...after.map((curve) => responseLine(curve, false)),
     ...matching.map((curve) => responseLine(curve, true))], height, spreads);
@@ -518,8 +511,8 @@ function panePrimaryResponse(pane) {
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
-function seatChannels(curves = resultFrequencyCurves) {
-  const lines = curves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
+function seatChannels() {
+  const lines = resultFrequencyCurves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
   const mains = lines.filter((line) => isPrimary(line.item) && line.x.length > 1);
   const roles = showMainChannels(mains.map((curve) => curve.role));
   return mains.filter((main) => roles.has(main.role)).map((main) => ({
@@ -554,17 +547,16 @@ function channelNumbers(groups, figures) {
   return numbers;
 }
 
-// 低頻：每聲道計分用的主位曲線，及主位與周圍各點的範圍。
+// 低頻：每聲道的主位頻響及主位與周圍各點的範圍，仍用 20–300 Hz。
 function paneLow(pane) {
   const figures = Object.fromEntries(allFigures(first.view.summary).map((figure) => [figure.key, figure]));
-  const groups = seatChannels(resultScoredCurves), axis = groups[0]?.main.x;
-  const span = axis ? ` ${Math.round(axis[0])}–${Math.round(axis.at(-1))} Hz` : "";
+  const groups = seatChannels();
   const box = element("div", "rs-chart");
   box.id = "low-chart";
-  pane.append(element("p", "rs-cap", `計分用的低頻曲線${span} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
+  pane.append(element("p", "rs-cap", `主位 ${figures.low_ripple?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
     channelNumbers(groups, [["起伏", figures.low_ripple], ["座位差異", figures.seats]]), box);
   const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
-  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads, curves: resultScoredCurves});
+  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads});
   pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
 

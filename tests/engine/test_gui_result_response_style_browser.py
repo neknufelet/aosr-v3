@@ -234,11 +234,6 @@ def _extra_surrounding_point(route: Route) -> None:
         data["frequency_responses"].append({**extra, "receiver_id": "extra-test-seat"})
         plots = data["frequency_plot_data"][role]
         plots.append([level + values[1] if level is not None else None for level in plots[-1]])
-        # 低頻分頁畫計分曲線、不畫總能量那一份（#2163）：這裡多加兩個點，兩頁的點數不同才分得出畫的是哪一份。
-        curves = data["summary"]["low_frequency"]["curves"]
-        around = next(item for item in curves if item["role"] == role and item["receiver_role"] == "surrounding")
-        curves.extend({**around, "receiver_id": f"extra-test-seat-{at}", "level_db": [
-            level + values[1] * at if level is not None else None for level in around["level_db"]]} for at in (1, 2))
         figures = (*data["summary"]["figures"], *data["summary"]["low_frequency"]["figures"])
         for key, value in zip(("low_ripple", "seats"), values, strict=True):
             next(entry for entry in figures if entry["key"] == key).setdefault("channels", {})[role] = f"{value} dB"
@@ -258,12 +253,12 @@ BAND_PAINT = """() => {
 }"""
 
 
-@pytest.mark.parametrize("tab, around, l_values, r_values", [
-    ("聽位", 2, ("1.1 dB",), ("2.4 dB",)),
-    ("低頻", 3, ("3.2 dB", "1.1 dB"), ("5.7 dB", "2.4 dB")),
+@pytest.mark.parametrize("tab, l_values, r_values", [
+    ("聽位", ("1.1 dB",), ("2.4 dB",)),
+    ("低頻", ("3.2 dB", "1.1 dB"), ("5.7 dB", "2.4 dB")),
 ])
 def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
-        treated_page: Page, tab: str, around: int, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
+        treated_page: Page, tab: str, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
     treated_page.route(f"**/api/results/{RUN_ID}", _extra_surrounding_point)
     treated_page.add_init_script(f"({BAND_PAINT})()")
     treated_page.reload(wait_until="domcontentloaded")
@@ -274,7 +269,7 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
     expect(left).to_have_css("background-color", "rgb(127, 178, 232)")
     expect(right).to_have_css("background-color", "rgb(243, 154, 91)")
     _assert_bands_and_values(treated_page, l_values, r_values)
-    expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text(f"{around} 個周圍點", timeout=2_000)
+    expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text("2 個周圍點", timeout=2_000)
     right.click()
     expect(left).to_be_disabled()
     _assert_bands_and_values(treated_page, l_values, ())
