@@ -7,7 +7,7 @@ from functools import lru_cache
 from math import isfinite
 from pathlib import Path
 
-from pydantic import BaseModel
+import pydantic_core
 
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui.build_list import build_list
@@ -70,33 +70,6 @@ def _low_on_present_ruler(outer: str | None, payload: object, present: str | Non
         and payload.evaluation.evaluator_version == THREE_AXIS_EVALUATOR_VERSION and payload.score_version == THREE_AXIS_SCORE_VERSION)
 
 
-class _PointEvaluation(BaseModel):
-    category: str
-    settings_fingerprint: str | None
-    payload: object
-
-    def on_present_ruler(self, present: str | None) -> bool:
-        if self.category != QualityCategory.LOW_FREQUENCY_RESPONSE:
-            return True
-        payload = None if self.payload is None else LowFrequencyResponsePayload.model_validate_json(json.dumps(self.payload))
-        return _low_on_present_ruler(self.settings_fingerprint, payload, present)
-
-
-class _PointCandidate(BaseModel):
-    evaluations: tuple[_PointEvaluation, ...]
-
-
-class _PointFile(BaseModel):
-    """移位點檔裡認出處、程式與低頻尺要看的欄位；其餘（逐點聲場等十幾 MB）不建。"""
-
-    scheme: Scheme
-    program_fingerprint: str
-    physics_identity: str
-    purpose_settings: PurposeSettings
-    origin: ResultOrigin
-    candidate: _PointCandidate
-
-
 @dataclass(frozen=True)
 class _PointIdentity:
     origin: ResultOrigin
@@ -105,12 +78,37 @@ class _PointIdentity:
     present: bool
 
 
+def _part(document: object, name: str) -> object:
+    if not isinstance(document, dict) or name not in document:
+        raise ValueError(f"移位點檔缺 {name}")
+    return document[name]
+
+
+def _point_on_present_ruler(document: object, present: str | None) -> bool:
+    """移位點檔裡每一筆低頻頻響都要過；其他類不看。"""
+    evaluations = _part(_part(document, "candidate"), "evaluations")
+    if not isinstance(evaluations, list):
+        raise ValueError("移位點檔的各類結果不是清單")
+    for item in evaluations:
+        if _part(item, "category") != QualityCategory.LOW_FREQUENCY_RESPONSE.value:
+            continue
+        saved, outer = _part(item, "payload"), _part(item, "settings_fingerprint")
+        payload = None if saved is None else LowFrequencyResponsePayload.model_validate_json(json.dumps(saved))
+        if not _low_on_present_ruler(outer if isinstance(outer, str) else None, payload, present):
+            return False
+    return True
+
+
 @lru_cache(maxsize=1024)
 def _point_identity(path: Path, _stamp: tuple[int, int, int, int], present: str | None) -> _PointIdentity:
-    """一場最多幾十個點檔，同一份檔只讀一次；鍵同 search_best.BestCache。"""
-    stored = _PointFile.model_validate_json(path.read_bytes())
-    return _PointIdentity(stored.origin, SearchIdentity(stored.physics_identity, stored.program_fingerprint, stored.purpose_settings),
-                          scheme_hash(stored.scheme), all(item.on_present_ruler(present) for item in stored.candidate.evaluations))
+    """一場最多幾十個點檔，同一份檔只讀一次；鍵同 search_best.BestCache。
+
+    只驗認出處、程式與低頻尺要看的幾格，各用原本的型別；其餘（逐點聲場等十幾 MB）不建。"""
+    document: object = pydantic_core.from_json(path.read_bytes())
+    identity = SearchIdentity(str(_part(document, "physics_identity")), str(_part(document, "program_fingerprint")),
+                              PurposeSettings.model_validate(_part(document, "purpose_settings")))
+    return _PointIdentity(ResultOrigin.model_validate(_part(document, "origin")), identity,
+                          scheme_hash(Scheme.model_validate(_part(document, "scheme"))), _point_on_present_ruler(document, present))
 
 
 def _point_confirmed(store: SearchStore, point: PointRecord, present: str | None) -> bool:
