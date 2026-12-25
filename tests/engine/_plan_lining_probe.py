@@ -615,19 +615,29 @@ def scheme_points_near_linings() -> dict[str, str]:
 
 
 def points_inside_lining_are_refused() -> dict[str, str]:
-    """前牆貼 20 公分棉：座位、喇叭各放一次在棉裡（x 0.15），另放一次在棉外 1 公分。回每一次的錯誤訊息，沒擋是空字串。"""
+    """前牆貼 20 公分棉：座位、喇叭各放一次在棉裡（x 0.15），另放一次在棉外 1 公分。回每一次的錯誤訊息，沒擋是空字串。
+
+    擋的地方有兩道，各自單獨驗：``before_meshing`` 讓切網格一叫就壞，還是要先拒收；``mesh_*`` 把切之前那道關掉，只剩
+    切好的網格來核（棉在網格裡；圓孔板挖掉了，那一點不在任何四面體裡）。"""
     room, lined = _box(*BOX), MountedOnWall(layers=(_porous(0.20),), wall=HARD)
     middle = Point(1.3, 0.4, 0.3)
 
-    def refusal(source: Point, receiver: Point) -> str:
+    def refusal(source: Point, receiver: Point, material: MountedOnWall = lined) -> str:
         try:
-            solve(room, _materials(HARD, x0=lined), (45.0,), {"main": source}, {"seat": receiver})
+            solve(room, _materials(HARD, x0=material), (45.0,), {"main": source}, {"seat": receiver})
         except ValueError as exc:
             return str(exc)
         return ""
 
     inside, outside = Point(0.15, 0.9, 0.7), Point(0.21, 0.9, 0.7)
-    return {"seat": refusal(middle, inside), "speaker": refusal(inside, middle), "outside": refusal(middle, outside)}
+    found = {"seat": refusal(middle, inside), "speaker": refusal(inside, middle), "outside": refusal(middle, outside)}
+    with patch.object(fem_batch, "generate_lined_room_mesh", side_effect=ValueError("切了網格")):
+        found["before_meshing"] = refusal(middle, inside)
+    deep, panel = Point(0.06, 0.9, 0.7), MountedOnWall(layers=PERFORATED, wall=HARD)
+    with patch.object(fem_batch, "points_in_linings", return_value=[]):
+        found.update(mesh_seat=refusal(middle, inside), mesh_speaker=refusal(inside, middle), mesh_outside=refusal(middle, outside),
+                     mesh_carved_seat=refusal(middle, deep, panel), mesh_carved_speaker=refusal(deep, middle, panel))
+    return found
 
 
 def slice_key_tells_linings_apart() -> dict[str, object]:

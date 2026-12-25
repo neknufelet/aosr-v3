@@ -429,6 +429,15 @@ def test_speakers_and_seats_inside_a_lining_are_refused(lining: dict[str, dict[s
     assert "座位 seat" in str(found["seat"]) and "front" in str(found["seat"])
     assert "喇叭 main" in str(found["speaker"]) and "front" in str(found["speaker"])
     assert found["outside"] == ""
+    assert found["before_meshing"] == found["seat"]
+
+
+def test_the_finished_mesh_alone_also_refuses_points_inside_a_lining(lining: dict[str, dict[str, object]]) -> None:
+    """切網格之前那道檢查關掉，切好的網格自己也要擋：棉裡的點說得出是哪塊貼材，挖掉的貼材裡的點不在任何四面體裡。"""
+    found = lining["points_inside_lining_are_refused"]
+    assert (found["mesh_seat"], found["mesh_speaker"], found["mesh_outside"]) == (found["seat"], found["speaker"], "")
+    assert "不在低頻網格裡" in str(found["mesh_carved_seat"]) and "座位 seat" in str(found["mesh_carved_seat"])
+    assert "不在低頻網格裡" in str(found["mesh_carved_speaker"]) and "喇叭 main" in str(found["mesh_carved_speaker"])
 
 
 def test_pistons_meeting_at_a_slanted_wall_expose_exactly_the_uncovered_faces(lining: dict[str, dict[str, object]]) -> None:
