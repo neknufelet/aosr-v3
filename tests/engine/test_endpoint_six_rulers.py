@@ -8,7 +8,10 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.gradient import endpoint_six
+from aosr.gradient.endpoint_run import ENDPOINT_VERSION, OLD_RULER_ENDPOINT_VERSION, EndpointRecord
 from aosr.gradient.endpoint_six_report import OLD_RULER_NOTE, six_endpoint_lines
+from aosr.gradient.report import _endpoint_section
+from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 
 FULL = (3.0, 1.0, 0.5, 0.25, 0.75, 8.0)
 NUMPY = (2.5, 1.0, 0.5, 0.5, 0.75, 41.0)
@@ -21,8 +24,8 @@ def _scores(*, old: bool, axes: endpoint_six.LowFrequencyAxes = (1.0, 4.5, 2.5))
     return endpoint_six.SixScores(categories=FULL, objective_total=12.0, product_total=12.0, low_frequency_axes=axes)
 
 
-def _report(differences: endpoint_six.Categories, total: float | None, *, old: bool,
-            reference: endpoint_six.Categories = NUMPY, **changes: object) -> list[str]:
+def _six(differences: endpoint_six.Categories, total: float | None, *, old: bool,
+         reference: endpoint_six.Categories = NUMPY, **changes: object) -> endpoint_six.EndpointSix:
     scores = _scores(old=old)
     comparison = endpoint_six.SixComparison(
         reduced=scores, full=scores, surrogate_difference=0.0, numpy_categories=reference, numpy_total=20.0,
@@ -30,9 +33,42 @@ def _report(differences: endpoint_six.Categories, total: float | None, *, old: b
         crossover=endpoint_six.CrossoverNotes(schroeder_frequency_hz=200.0, capped_by_upper_limit=False, reverberation_band_count=8))
     if changes:
         comparison = endpoint_six.SixComparison.model_validate({**comparison.model_dump(), 'numpy_total': None, **changes})
-    return six_endpoint_lines(endpoint_six.EndpointSix(
+    return endpoint_six.EndpointSix(
         search_range_hz=(30.0, 300.0), product_range_hz=(20.0, 300.0), endpoint=comparison, baseline=comparison,
-        improvement=endpoint_six.SixImprovement(reduced=scores, full=scores, numpy_categories=(0.0,) * 6, numpy_total=0.0)))
+        improvement=endpoint_six.SixImprovement(reduced=scores, full=scores, numpy_categories=(0.0,) * 6, numpy_total=0.0))
+
+
+def _report(differences: endpoint_six.Categories, total: float | None, *, old: bool,
+            reference: endpoint_six.Categories = NUMPY, **changes: object) -> list[str]:
+    return six_endpoint_lines(_six(differences, total, old=old, reference=reference, **changes))
+
+
+# 舊低頻分數那幾行才有的字；其餘幾行（逐頻差、30 Hz 以下、空腔、匯出方案、秒數）不是分數。
+OLD_SCORE_WORDS = ("舊合分", "新合分", "大峰", "低頻歷史對照", "主位起伏", "內部最大殘差")
+
+
+@pytest.mark.parametrize("old", [False, True], ids=("same_ruler", "old_ruler"))
+def test_2164_six_category_report_hides_the_old_combined_score_but_keeps_the_rest(old: bool) -> None:
+    """有六類結果就不印舊尺那一組分數（「新合分 +」看起來像總分變好）；檔裡的數字照存，不是分數的幾行照印。"""
+    snapshot = json.loads(SNAPSHOT_JSON)
+    six = _six((*SIX[:5], None), 0.4375, old=True) if old else _six(SIX, -8.0, old=False)
+    record = EndpointRecord.model_validate({
+        **snapshot["record"], "format_version": OLD_RULER_ENDPOINT_VERSION if old else ENDPOINT_VERSION,
+        "six_category": six.model_dump()})
+    lines, own = _endpoint_section(record), six_endpoint_lines(six)
+    assert lines[1:1 + len(own)] == own
+    rest = lines[1 + len(own):]
+    assert not [word for word in OLD_SCORE_WORDS if word in "\n".join(rest)], rest
+    kept = [line for line in snapshot["lines"][1:] if not any(word in line for word in OLD_SCORE_WORDS)]
+    assert len(kept) == 6 and [line for line in rest if line in kept] == kept
+    assert record.improvement.objective_total == snapshot["record"]["improvement"]["objective_total"]
+
+
+def test_2164_a_record_without_six_categories_still_prints_the_old_combined_score() -> None:
+    """沒有六類結果的歷史檔逐字照舊。"""
+    snapshot = json.loads(SNAPSHOT_JSON)
+    lines = _endpoint_section(EndpointRecord.model_validate(snapshot["record"]))
+    assert lines == snapshot["lines"] and any("新合分 -0.057209" in line for line in lines)
 
 
 def _line(lines: list[str], start: str) -> str:

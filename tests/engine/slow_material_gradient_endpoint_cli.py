@@ -25,7 +25,7 @@ from aosr.gradient import endpoint_run, run
 from aosr.gradient import template_ledger as templates
 from aosr.gradient.endpoint_run import EndpointRecord, read_result
 from aosr.gradient.report import (
-    ENDPOINT_HEADING, FULL_MODEL_LINE, LEGACY_ENDPOINT_NOTE, LEGACY_SCORE_NOTE, PROXY_MISMATCH, STALE_ENDPOINT_LINE,
+    ENDPOINT_HEADING, FULL_MODEL_LINE, LEGACY_ENDPOINT_NOTE, LEGACY_SCORE_NOTE, STALE_ENDPOINT_LINE,
 )
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.physics.fem_reduced import ReducedModel
@@ -167,9 +167,8 @@ def test_exported_scheme_keeps_original_walls_and_writes_specs(runs: tuple[Path,
     assert any(preset is None for preset in PRESETS) and any(preset is not None for preset in PRESETS)
 
 def test_report_after_endpoint_prints_endpoint_section(runs: tuple[Path, Record]) -> None:
-    """抓報告不讀 endpoint.json、或印了終點還留著「未做」那行、或沒改檔也印過期：有終點一節（替身、完整模型各自的
-    舊合分／新合分／代理，完整模型另有真大峰與上界、「代理 − 內部最大殘差」與「真大峰」兩行、真大峰不大於代理、基準、改善、匯出方案），數字由考卷從
-    endpoint.json 自己格式化；舊合分、新合分、代理、真大峰四個字樣都在（#561 壬一：舊分數與新分數並列）。"""
+    """抓報告不讀 endpoint.json、或印了終點還留著「未做」那行、或沒改檔也印過期：有終點一節（六類、逐頻差、匯出方案）。
+    有六類結果就不印舊低頻那一組分數（#2164），但檔裡照存、真大峰不大於代理；舊檔照舊印由 test_endpoint_six_rulers.py 守。"""
     lines = _report_lines(_section(runs, "endpoint", "report_after"))
     record = _record(_folder(runs))
     assert FULL_MODEL_LINE not in lines and STALE_ENDPOINT_LINE not in lines
@@ -180,25 +179,13 @@ def test_report_after_endpoint_prints_endpoint_section(runs: tuple[Path, Record]
     assert report.proxy_gap_bound_db is not None and report.big_peak_db is not None
     assert baseline.full_objective_total is not None and baseline.full_proxy_db is not None
     assert gain.objective_total is not None and gain.proxy_db is not None
-    assert (f"  替身：舊合分 {report.reduced_total:.6f}／新合分 {report.reduced_objective_total:.6f}／"
-            f"代理 {report.reduced_proxy_db:.3f} dB") in lines
-    assert any(line.startswith(
-        f"  完整模型：舊合分 {report.full_total:.6f}／新合分 {report.full_objective_total:.6f}／代理 {report.full_proxy_db:.3f} dB"
-        f"／真大峰 {report.big_peak_db:.3f} dB／上界 {report.proxy_gap_bound_db:.3f} dB") for line in lines)
+    assert record.six_category is not None and report.big_peak_db <= report.full_proxy_db
     interior = report.full_interior_max_db
-    assert interior is not None
-    gap = report.full_proxy_db - interior
-    assert (f"  終點代理 − 內部最大殘差 ＝ {gap:+.6f} dB（應在 0～上界 {report.proxy_gap_bound_db:.6f} dB 之間）") in lines
-    assert any(line.startswith(f"  終點真大峰 {report.big_peak_db:.3f} dB（偵測器；低於內部最大殘差 {interior:.3f} dB")
-               for line in lines)
-    assert report.big_peak_db <= report.full_proxy_db
-    assert any(f"基準（方案原本六面，完整模型）：舊合分 {baseline.full_total:.6f}／新合分 {baseline.full_objective_total:.6f}"
-               in line for line in lines)
-    assert any(f"改善（基準減終點，完整模型）：舊合分 {gain.total:+.6f}" in line
-               and f"新合分 {gain.objective_total:+.6f}、代理 {gain.proxy_db:+.3f} dB" in line for line in lines)
-    assert PROXY_MISMATCH not in "\n".join(lines)
+    assert interior is not None and -report.rms_floor_db <= report.full_proxy_db - interior <= (
+        report.proxy_gap_bound_db + report.rms_floor_db)
     text = "\n".join(lines)
-    assert all(word in text for word in ("舊合分", "新合分", "代理", "真大峰"))
+    assert not [word for word in ("舊合分", "新合分", "真大峰", "內部最大殘差") if word in text]
+    assert any(line.startswith("  每座位最大逐頻差（替身對完整模型）") for line in lines)
     assert any(f"匯出方案：{record.exported_scheme}" in line for line in lines)
 
 def test_endpoint_report_carries_proxy_fields_and_rejects_non_finite(runs: tuple[Path, Record]) -> None:
