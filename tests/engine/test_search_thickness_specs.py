@@ -351,3 +351,11 @@ def test_new_surrogates_are_checked_at_150_mm_even_when_it_is_the_thickest(tmp_p
     *shared, lone = cast(list[dict[str, list[float]]], json.loads(target.read_text(encoding="utf-8")))
     missing = {total: [name for name in FAMILIES if not {0.10, 0.15} <= set(found[name])] for total, found in zip(totals, shared, strict=True)}
     assert missing == dict.fromkeys(totals, []) and 0.15 in lone[WOOL24], (shared, lone)
+
+
+def test_a_leftover_middle_spec_is_still_checked_on_every_face() -> None:
+    """抓補原牆補太多：出貨設定三族的 150 mm 夾在中間、不會跟角點重複，五片的房間剩下單獨一種時照舊整房都放它。"""
+    sets = _sets()
+    sets.keys = sets.keys[:5]
+    last = [item for item in sets.holdout_sets() if item.label.startswith("各家族中間規格輪流")][-1]
+    assert {(face.family, face.thickness_m) for face in last.faces} == {("glass_wool_96k", 0.15)}
