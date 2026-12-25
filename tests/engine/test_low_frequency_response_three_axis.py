@@ -15,6 +15,7 @@ from typing import Any, NotRequired, TypedDict
 import numpy as np
 import pytest
 from pydantic import TypeAdapter
+from starlette.testclient import TestClient
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
@@ -23,13 +24,14 @@ from aosr.config.quality_targets import QualityTargets, WeightTable, load_qualit
 from aosr.gui.placement_figures import OTHER_MEASURE, three_axes
 from aosr.gui.placement_rows import _low_frequency
 from aosr.gui import result_choices
+from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.result_list import ResultList
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_summary import build_summary
 from aosr.gui.result_view import build_result_view
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, _shown_as_stored, load_result
 from aosr.reporting.low_frequency_display import low_frequency_response_lines, low_frequency_response_note
-from aosr.reporting.result import SchemeResult
+from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings, old_ruler_objective_fingerprint
@@ -43,10 +45,13 @@ from aosr.scoring.low_frequency_three_axis_contract import AXIS_COMPONENTS, Thre
 from aosr.scoring.low_frequency_three_axis_settings import SETTING_KEYS, three_axis_settings
 from aosr.scoring.ranking import category_identity, rank_candidates
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
-from aosr.search.placement_stability import Finalist, FinalistArithmetic, StabilityArithmetic
+from aosr.search.placement_stability import SHIFT_NAMES, report_arithmetic
+from aosr.search.placement_stability_attach import _read_refined, fresh_summary
+from aosr.search.placement_stability_record import PointRecord, scheme_hash, summary_path, write_summary
 from aosr.search.refine import RefineLedger, RefineRow
 from aosr.search.refine_run import header_for
 from aosr.search.report import build_report, render_text
+from aosr.search.run import IdentityChanged, SearchStatus
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore, refine_result_name, refine_scheme_id
 from tests.engine import _low_frequency_three_axis_reference as ref
@@ -646,32 +651,117 @@ def test_an_old_searchs_winner_is_not_recommended_beside_the_new_score(
         assert not any(card["recommended"] or card["top_score"] for card in cards)
         said = " ".join([fields["stability_note"], *(card["note"] for card in cards)])
         assert not any(word in said for word in ("推薦", "最高", "最少", "最穩", "優點", "代價", "扣分"))
-        assert "舊的低頻算法" in fields["notice"] and "只供查閱" in fields["notice"]
+        assert "低頻評分條件和現在不同" in fields["notice"] and "只供查閱" in fields["notice"]
 
 
-def _steady(number: int, totals: tuple[float, float]) -> StabilityArithmetic:
-    finalists = tuple(Finalist(n, total, rank, rank) for rank, (total, n) in enumerate(sorted(
-        (total, n) for n, total in enumerate(totals)), 1))
-    return StabilityArithmetic(tuple(FinalistArithmetic(item, item.original_cost, item.original_cost + 1.0, 7,
-                                                        item.original_cost, item.original_cost + 1.0, (), ()) for item in finalists),
-                               finalists[0], next(item for item in finalists if item.trial_number == number), ())
+def _attached(data_dir: Path, search_id: str, points: tuple[SchemeResult, SchemeResult], totals: tuple[float, float]) -> None:
+    """做完的 2 公分擺位檢查：移位點檔與摘要用產品自己的格式寫，讀回走 04 真的那條路；每個移位都用同一份合成結果。"""
+    store = SearchStore.open(data_dir / "searches" / search_id)
+    status = SearchStatus(state="budget_exhausted")
+    store.status_path.write_text(status.model_dump_json(), encoding="utf-8")
+    fresh, records = fresh_summary(store, status), []
+    summary_path(store.path).parent.mkdir(exist_ok=True)
+    for number, (result, total) in enumerate(zip(points, totals, strict=True)):
+        for shift in SHIFT_NAMES:
+            origin = ResultOrigin.model_validate({"kind": "search_placement_shift", "search_id": search_id,
+                                                  "trial_number": number, "shift_name": shift})
+            path = _write(summary_path(store.path).parent / f"point-{number}-{shift}.json", result.model_copy(update={"origin": origin}))
+            records.append(PointRecord.model_validate({"trial_number": number, "shift_name": shift, "outcome": "scored",
+                "scheme_hash": scheme_hash(result.scheme), "total_cost": total, "result_file": str(path.relative_to(store.path))}))
+    arithmetic = report_arithmetic(fresh.selection.finalists, {number: {
+        item.shift_name: item.as_outcome() for item in records if item.trial_number == number} for number in (HOLE, WIDE)})
+    write_summary(store.path, fresh.model_copy(update={"state": "done", "completed": True, "points": tuple(records),
+        "computed_points": len(records), "total_points": len(records), "arithmetic": arithmetic}))
 
 
 def test_a_search_on_the_present_ruler_still_recommends(
         two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """控制組：兩組都是現在的尺，推薦、分數最好、比較句與擺位檢查照舊；同一份擺位檢查配舊尺的結果就不講誰最穩。"""
+    """控制組：兩組都是現在的尺，推薦、分數最好、比較句照舊；同尺的 2 公分檢查照舊把最穩的排到最前面。"""
     search_id, now = two_refined
     _searched(tmp_path / "now", search_id, now, (4.0, 5.0), monkeypatch)
     fields = _choice_fields(tmp_path / "now", now[WIDE])
     assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(True, True), (False, False)]
     assert "扣分較多" in fields["cards"][1]["note"] and "notice" not in fields
+    assert fields["stability_note"] == "沒有存下可用的 2 公分擺位檢查。"
     blank = _with_low(now[HOLE], CategoryEvaluation.model_validate(_low(now[HOLE]).model_dump() | {
         "state": EvaluationState.UNAVAILABLE, "payload": None, "raw_quantities": (), "reason_codes": (ReasonCode.MISSING_POINTS,)}))
     _searched(tmp_path / "blank", search_id, (blank, now[WIDE]), (4.0, 5.0), monkeypatch)
     assert "notice" not in _choice_fields(tmp_path / "blank", now[WIDE])  # 低頻不可估＝沒有數字，不是舊尺
-    monkeypatch.setattr(result_choices, "_stability", lambda _store: _steady(WIDE, (4.0, 5.0)))
-    assert "B 組 最穩" not in (steady := _choice_fields(tmp_path / "now", now[WIDE]))["stability_note"]
-    assert "A 組 最穩" in steady["stability_note"] and steady["cards"][0]["current"]
-    _searched(tmp_path / "old", search_id, (_as_unsmoothed(now[0]), _as_unsmoothed(now[1])), (4.0, 5.0), monkeypatch)
-    shown = _choice_fields(tmp_path / "old", now[WIDE])
-    assert "最穩" not in shown["stability_note"] and not any(card["recommended"] for card in shown["cards"])
+    _attached(tmp_path / "now", search_id, now, (7.0, 5.5))
+    steady = _choice_fields(tmp_path / "now", now[WIDE])
+    assert "A 組 最穩" in steady["stability_note"] and "notice" not in steady
+    assert [(card["current"], card["recommended"], card["top_score"]) for card in steady["cards"]] == [
+        (True, True, False), (False, False, True)]
+
+
+@pytest.fixture(scope="module")
+def other_weights(two_refined: tuple[str, tuple[SchemeResult, SchemeResult]],
+                  tmp_path_factory: pytest.TempPathFactory) -> tuple[SchemeResult, SchemeResult]:
+    """同一版算法、同一份聲壓，照中低段權重改過的登記簿重評；用途快照與程式指紋都跟現在相同，只有低頻設定指紋不同。"""
+    folder = tmp_path_factory.mktemp("weights")
+    other = _rewrite(folder, 'name = "axis_mid"', "value", 3.0)
+    first, second = (_load(_write(folder / f"{number}.json", item), other, item).result for number, item in enumerate(two_refined[1]))
+    for item, now in zip((first, second), two_refined[1], strict=True):
+        assert item.purpose_settings == now.purpose_settings and item.program_fingerprint == now.program_fingerprint
+        assert _low(item).settings_fingerprint != _low(now).settings_fingerprint
+    return first, second
+
+
+@pytest.mark.parametrize("swapped", [(HOLE,), (WIDE,), (HOLE, WIDE)], ids=["hole", "wide", "both"])
+def test_an_outer_fingerprint_alone_does_not_make_a_card_current(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], other_weights: tuple[SchemeResult, SchemeResult],
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: tuple[int, ...]) -> None:
+    """#2161 審查第二輪：類別外層的設定指紋是現在的、低頻資料裡記的還是另一套權重，兩層矛盾就不准推薦。"""
+    search_id, now = two_refined
+    stored = [_with_low(other_weights[n], _low(other_weights[n]).model_copy(update={
+        "settings_fingerprint": _low(now[n]).settings_fingerprint})) if n in swapped else now[n] for n in (HOLE, WIDE)]
+    _searched(tmp_path, search_id, (stored[0], stored[1]), (4.0, 5.0), monkeypatch)
+    fields = _choice_fields(tmp_path, stored[HOLE])
+    assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(False, False)] * 2
+    assert "低頻評分條件和現在不同" in fields["notice"]
+
+
+@pytest.mark.parametrize("kind", ["other-weights", "unsmoothed", "one-point"])
+def test_an_attachment_on_another_ruler_never_reorders_present_cards(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], other_weights: tuple[SchemeResult, SchemeResult],
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """#2161 審查第二輪：兩張卡都是現在的尺，2 公分檢查卻是另一把尺算的（只混進一個點也算）：不准照它換推薦、不准講最穩。"""
+    search_id, now = two_refined
+    _searched(tmp_path, search_id, now, (4.0, 5.0), monkeypatch)
+    foreign = other_weights if kind == "other-weights" else (_as_unsmoothed(now[HOLE]), _as_unsmoothed(now[WIDE]))
+    _attached(tmp_path, search_id, now if kind == "one-point" else foreign, (7.0, 5.5))
+    if kind == "one-point":
+        path = summary_path(tmp_path / "searches" / search_id).parent / f"point-{WIDE}-{SHIFT_NAMES[-1]}.json"
+        origin = SchemeResult.model_validate_json(path.read_bytes()).origin
+        _write(path, foreign[WIDE].model_copy(update={"origin": origin}))
+    fields = _choice_fields(tmp_path, now[WIDE])
+    assert [(card["current"], card["recommended"], card["top_score"]) for card in fields["cards"]] == [
+        (False, True, True), (True, False, False)]
+    assert "最穩" not in fields["stability_note"] and "無法確認" in fields["stability_note"]
+    assert "2 公分時最差" not in " ".join(card["note"] for card in fields["cards"]) and "notice" not in fields
+
+
+@pytest.mark.parametrize("field", ["program_fingerprint", "physics_identity"])
+def test_a_card_from_another_program_leaves_the_page_and_the_list_readable(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        field: str) -> None:
+    """#2161 審查第二輪：搜尋資料夾裡一組換成別版程式（或別份物理）算的，搜尋端照樣拒收；網頁主結果與清單照樣打得開，
+    剩下的組只供查閱，不挑一組來推薦。"""
+    search_id, now = two_refined
+    _searched(tmp_path, search_id, now, (4.0, 5.0), monkeypatch)
+    store, run_id = SearchStore.open(tmp_path / "searches" / search_id), "b" * 32
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, startup_physics_identity=now[HOLE].physics_identity)
+    with TestClient(create_app(settings), base_url="http://localhost", raise_server_exceptions=False) as client:
+        _write(tmp_path / "results" / f"{run_id}.json", now[HOLE])
+        before = client.get(f"/api/results/{run_id}").json()["result_choices"]
+        assert [card["recommended"] for card in before["cards"]] == [True, False] and "notice" not in before
+        prefix = {"program_fingerprint": "calc-v1:", "physics_identity": "phys-v1:"}[field]
+        _write(store.refine_result_path(WIDE), now[WIDE].model_copy(update={field: prefix + "1" * 64}))
+        with pytest.raises(IdentityChanged):
+            _read_refined(store, WIDE)
+        detail, listed = client.get(f"/api/results/{run_id}"), client.get("/api/results")
+        assert (detail.status_code, listed.status_code) == (200, 200)
+        assert [row["run_id"] for row in listed.json()["results"]] == [run_id]
+        choices = detail.json()["result_choices"]
+        assert choices["cards"] and not any(card["recommended"] or card["top_score"] for card in choices["cards"])
+        assert "只供查閱" in choices["notice"]

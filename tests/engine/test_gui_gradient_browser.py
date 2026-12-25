@@ -44,7 +44,7 @@ from tests.engine.test_gui_gradient_jobs import (
     NAME, SEARCH, FakeLauncher, Record, _design, _finish, _jobs, _place_surrogate, _scheme,
 )
 from tests.engine.test_material_gradient_library import _optimizable
-from tests.engine.test_gui_vpr_stage3 import UNSMOOTHED_OBJECTIVE, scored_with
+from tests.engine.test_gui_vpr_stage3 import UNSMOOTHED_OBJECTIVE, books_of, scored_with
 
 POLL_MS = 5000
 NOTE = "注意：材料 my_wool 的空腔不調（固定 0.05 m）"
@@ -823,9 +823,9 @@ def test_template_tries_table_keeps_quick_and_retuned_apart_and_says_why_a_round
                 ("v7", "v4", scored_with(), "算法跟結果頁的總分一樣"),
                 ("v7", "v4", scored_with(objective_settings_fingerprint=UNSMOOTHED_OBJECTIVE), unlike)):
             (folder / folder_files.PROJECT_FILE).write_text(json.dumps(project), encoding="utf-8")
-            (folder / folder_files.LEDGER_FILE).write_text(
-                json.dumps({"ledger_version": f"aosr.material_gradient_ledger.{ledger_version}"}) + "\n", encoding="utf-8")
-            header = {"ledger_version": f"aosr.material_gradient_templates.{template_version}"}
+            main, header = books_of(f"aosr.material_gradient_ledger.{ledger_version}",
+                                    f"aosr.material_gradient_templates.{template_version}")
+            (folder / folder_files.LEDGER_FILE).write_text(json.dumps(main) + "\n", encoding="utf-8")
             (folder / folder_files.TEMPLATES_FILE).write_text(
                 "\n".join(json.dumps(row) for row in [header, *rows[1:]]) + "\n", encoding="utf-8")
             _tick(page)
