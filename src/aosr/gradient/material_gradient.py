@@ -263,7 +263,7 @@ def baseline_theta(designs: Sequence[SurfaceDesign], ranged: Collection[str] = (
 
     ``ranged`` 是起跑那一族有可調範圍的面片（#1199，``fixed_surfaces.ranged_starts``）：這幾面的樣板值先用換樣板那一把
     （:func:`project_initial`：盒界 ∩ 總深，再取規格）投影進收窄後的範圍，不拒收；樣板本來就在範圍裡、總深也放得下時
-    投影不動它（逐位等於樣板）。樣板的棉厚超過這一面放得下的（#2162 上界對齊規格後在盒外）也這樣投影。"""
+    投影不動它（逐位等於樣板）。樣板本來合這一族、只是棉厚被深度切到盒外的（#2162）也這樣投影。"""
     values: list[float] = []
     for design in designs:
         if design.material is None:
@@ -272,7 +272,7 @@ def baseline_theta(designs: Sequence[SurfaceDesign], ranged: Collection[str] = (
         for name in design.variables:
             layer, field = name.split(".", 1)
             own.append(float(getattr(design.material.layers[int(layer.removeprefix("layer")) - 1], field)))
-        moved = design.surface_id in ranged or wool_cut_by_depth(design, own[0])
+        moved = design.surface_id in ranged or wool_cut_by_depth(design, own)
         values.extend(project_initial(np.asarray(own, dtype=np.float64), design) if moved else own)
     theta = np.asarray(values, dtype=np.float64)
     return checked_theta(theta, designs)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -585,6 +586,32 @@ def test_a_start_thicker_than_the_thickest_fitting_spec_is_moved_to_that_spec() 
     start = np.asarray(search.descent_start(theta, search.design_bounds(designs), search.depth_limits(designs)))
     named = dict(zip(search.design_names(designs), start.tolist(), strict=True))
     assert named["x0.layer1.thickness_m"] == pytest.approx(0.05) and named["floor.layer1.thickness_m"] == pytest.approx(0.10)
+
+
+@pytest.mark.parametrize("cap", [None, 0.12, 0.08])
+@pytest.mark.parametrize(("changes", "words"), [({"thicknesses_m": (0.05,)}, "layer1.thickness_m"),
+                                               ({"cavity_range_m": (0.0, 0.05)}, "layer2.thickness_m")])
+def test_a_start_the_family_never_allowed_is_refused_at_every_depth(cap: float | None, changes: dict[str, object], words: str) -> None:
+    """抓深度變嚴反而放行：起跑樣板本來就超出這一族的規格（棉 100 mm、家族只賣 50；或空腔 100 mm、家族只到 50），
+    沒有上限、上限 120、上限 80 都要拒收，不准上限一變嚴就悄悄投影成合法的。只有深度造成的才投影（上一題）。"""
+    base = _settings()
+    settings = base.model_copy(update={"family": (base.family[0].model_copy(update=changes), *base.family[1:])})
+    preset = "glass_wool_48k_100mm" if "thicknesses_m" in changes else "glass_wool_48k_50mm_gap100"
+    designs = run.designs_for((preset,) * 6, settings, kept=_kept(), max_depths={} if cap is None else {wall.wall_name(): cap for wall in Wall.all()})
+    with pytest.raises(ValueError, match=words):
+        search.baseline_theta(designs)
+
+
+def test_a_depth_cut_does_not_hide_a_cavity_the_family_never_allowed() -> None:
+    """抓棉厚因深度投影時，把本來就超出家族的空腔也一起悄悄改掉：棉 100 mm 放不進 80 是深度的事，空腔 100 超出家族的 50 不是。"""
+    base = _settings()
+    settings = base.model_copy(update={"family": (base.family[0].model_copy(update={"cavity_range_m": (0.0, 0.05)}), *base.family[1:])})
+    design = run.designs_for(("glass_wool_48k_50mm_gap100",) * 6, settings, kept=_kept(), max_depths={"x0": 0.08})[2]
+    assert design.material is not None
+    wool, air = design.material.layers
+    thick = design.material.model_copy(update={"layers": (wool.model_copy(update={"thickness_m": 0.1}), air)})
+    with pytest.raises(ValueError, match="layer2.thickness_m|layer1.thickness_m"):
+        search.baseline_theta((replace(design, material=thick),))
 
 
 @pytest.mark.parametrize("target", ["glass_wool_24k", "glass_wool_96k"])

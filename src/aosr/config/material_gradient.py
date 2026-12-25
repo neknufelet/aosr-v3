@@ -284,8 +284,8 @@ class StackedBoards(BaseModel):
     model_config = _FROZEN
 
     families: tuple[StrictStr, ...] = Field(min_length=1)
-    thickness_m: ExactFloat
-    boards_m: tuple[ExactFloat, ...] = Field(min_length=2)
+    thickness_m: ExactFloat = Field(gt=0.0)
+    boards_m: tuple[Annotated[ExactFloat, Field(gt=0.0)], ...] = Field(min_length=2)
 
     @model_validator(mode="after")
     def _adds_up(self) -> Self:
@@ -448,14 +448,14 @@ def load_material_gradient_settings(path: str | Path) -> MaterialGradientSetting
 
 
 def _check_stacks(settings: MaterialGradientSettings) -> None:
-    """設定檔的疊層登記要對得上家族（#2162）：疊成的厚度與每一片都是那一族的合法厚度、同一族同一厚度只列一次。
-    這一份沒有的家族跳過（換過家族代號的設定檔照收），施工清單對不到就不寫；出貨的那一份有沒有寫錯代號由考卷守。"""
+    """設定檔的疊層登記要對得上家族（#2162）：每一個家族都在這一份的家族表裡、疊成的厚度與每一片都是那一族的
+    合法厚度、同一族同一厚度只列一次；有一項不合就整份拒收，不悄悄少寫疊法。完全沒有 ``[[stacked]]`` 的舊設定檔照收。"""
     legal = {family.id: family.thicknesses_m for family in settings.family}
     seen: set[tuple[str, float]] = set()
     for item in settings.stacked:
         for family_id in item.families:
             if family_id not in legal:
-                continue
+                raise ValueError(f"疊層 {item.thickness_m} m 列的家族 {family_id!r} 不在這份設定檔的家族表 {list(legal)} 裡")
             unknown = [value for value in (item.thickness_m, *item.boards_m) if value not in legal[family_id]]
             if unknown:
                 raise ValueError(f"疊層 {item.thickness_m} m：{unknown} 不是家族 {family_id} 的合法厚度")

@@ -67,16 +67,14 @@ def fits_with_extras(top: np.floating, thickness: np.floating, cavity_low: np.fl
     return not stack_exceeds_cap(extras_total(thickness, cavity_low, extras), fixed, float(top) if cap is None else cap)
 
 
-def wool_cut_by_depth(design: SurfaceDesign, thickness: float) -> bool:
-    """這個棉厚在盒外，而且是深度放不下（空腔與板厚都在下界，:func:`fits_with_extras`）造成的：厚度上界對齊放得下的最厚規格
-    （#2162）之後，起跑樣板可能比它厚，起點要投影進可行域、不是拒收。深度放得下卻在盒外（比可調範圍厚、比材料的最厚規格厚）回 False、照舊拒收。"""
-    if thickness <= design.upper[0]:
+def wool_cut_by_depth(design: SurfaceDesign, own: Sequence[float]) -> bool:
+    """起跑樣板（``own`` 照 ``design.variables`` 的格序）只因為厚度上界被深度切掉（#2162）才在盒外：棉厚在切掉之前的上界以內、
+    其他每一格都在盒界裡，起點要投影進可行域、不是拒收。樣板本來就超出這一族的規格或這一區的範圍時，不管上限多少都回 False、
+    照舊由盒界檢查拒收（修前深度一變嚴，本來不合的樣板反而被投影放行）。"""
+    uncut = design.uncut_thickness_m
+    if uncut is None or not design.upper[0] < own[0] <= uncut:
         return False
-    assert design.max_total_depth_m is not None
-    lower = np.asarray(design.lower, dtype=np.float64)
-    low = lower[1] if design.cavity_variable is not None else np.float64(0.0)
-    return not fits_with_extras(np.float64(design.max_total_depth_m), np.float64(thickness), low, depth_extras(lower, design, 0),
-                                design.fixed_depth_m, design.max_total_depth_m)
+    return all(low <= value <= high for value, low, high in zip(own[1:], design.lower[1:], design.upper[1:], strict=True))
 
 
 def cavity_with_extras(top: np.floating, thickness: np.floating, cavity: np.floating, cavity_low: np.floating,

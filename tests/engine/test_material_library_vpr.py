@@ -62,7 +62,8 @@ LATER_BUILTIN = (*FITTED_VPR_IDS, CURTAIN)
 # #2162：玻璃棉三族多 150 mm 這一格合法厚度，材料清單、材料頁、搜尋設定與指紋、計畫、限制檢查（另多回一格 thickest_m）跟著變，
 # 這五份照分支重存；同一份程式拿掉 150 mm 與 thickest_m 重算，五份都逐位等於前一個釘值
 # （builtin cbb101fb…、search_materials 180c9070…、plan 2f43f439…、api_materials_rows d017aba3…、api_zone_limits c481a05b…），
-# 其餘五份一個位元都沒動。
+# 其餘五份一個位元都沒動。退修再讓限制檢查多 ``reach_m``、``own_reach_m`` 兩格（厚度尺畫的可達總深）：拿掉這兩格重算等於
+# 98e21533…（3535），其餘九份一個位元都沒動。
 PINNED: dict[str, tuple[str, int]] = {
     "builtin.json": ("8a6b6b918adac59da0d8317d35511902cc04084860736858aef9fbe8be9c67fa", 120533),
     "user_library.json": ("dfdbb6d69d52d79dd1a35fba1fe62c7644e5554c713c4ab27ed5f7f7cc99f9d5", 3181),
@@ -75,7 +76,7 @@ PINNED: dict[str, tuple[str, int]] = {
     "api_materials_rows.json": ("2d03cbf26903f5d14a4b6002f3fa325e38afdf592299f4692eba7db5bb32c448", 142897),
     "api_materials_old_kind_labels.json": ("3bcd2f32eaaaca4e02ca9633ab80d1fefabdabb428e044fb335d78b9c32bdf8c", 69),
     "api_materials_rest.json": ("f39da21a44d281354d0469e793177a77a8bbfab3f07550becfa307983d10391d", 14634),
-    "api_zone_limits.json": ("98e21533671f7d45c22e4976a1e2d65026bf8e5a17942e5b3f6c3ae099e3ce2a", 3535),
+    "api_zone_limits.json": ("146f075feda8274405c961ca613d4d062adc9e327a5f73e1e5911d23de284c31", 3699),
 }
 
 

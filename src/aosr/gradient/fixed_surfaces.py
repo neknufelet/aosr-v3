@@ -193,7 +193,7 @@ def expanded_max_depths(value: Mapping[str, float], names: Sequence[str]) -> dic
 def depth_fitted_design(design: SurfaceDesign) -> SurfaceDesign:
     """厚度上界對齊這一面深度放得下的最厚合法規格（#2162，Florian 2026-12-25 核准，找法第 3 條）：合法厚度跟上界一起切
     （``SurfaceDesign`` 要厚度界等於合法厚度最薄到最厚），空腔界、其他可調參數與總深度上限不動。例：上限 120 mm 時連續厚度
-    停在 100 mm，不走到買不到的 120 mm。全部放得下（或沒有樣板）就原樣交回同一份；最薄也放不下時只留最薄那一格
+    停在 100 mm，不走到買不到的 120 mm。切掉之前的上界另記在 ``uncut_thickness_m``，起跑樣板合不合這一族照它判。全部放得下（或沒有樣板）就原樣交回同一份；最薄也放不下時只留最薄那一格
     （個案上限造成的，呼叫端已經拒收；材料自己的上限造成的，下降投影那一步照舊說「沒有交集」）。"""
     if design.material is None or design.max_total_depth_m is None:
         return design
@@ -204,7 +204,8 @@ def depth_fitted_design(design: SurfaceDesign) -> SurfaceDesign:
                                 design.fixed_depth_m) or design.legal_thicknesses_m[:1]
     if legal == design.legal_thicknesses_m:
         return design
-    return replace(design, upper=(legal[-1], *design.upper[1:]), legal_thicknesses_m=legal)
+    uncut = design.upper[0] if design.uncut_thickness_m is None else design.uncut_thickness_m
+    return replace(design, upper=(legal[-1], *design.upper[1:]), legal_thicknesses_m=legal, uncut_thickness_m=uncut)
 
 
 def designs_with_max_depths(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,

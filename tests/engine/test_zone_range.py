@@ -62,7 +62,9 @@ MAIN = {"plan": "5688155155310b1a063d2cd03a315518ce9d99aecd05ce93e7d80bf67747c41
         # #2088：zone_map 多了 tally（每一區的分類與號碼）與 faces（每一面的字母，含斜牆）兩格；拿掉這兩格重算等於 69799afa…，其餘逐位元組不變
         # #2110：預覽多了 face_labels（每一面的字母、名字與在平面上的那一段，小俯視圖與可轉的 3D 用）一格；拿掉這格重算等於 199ceeb6…，其餘逐位元組不變
         "preview": "00b6dda02efb0eb50578d428ea0feb9ec8ca33f300230713c7d6ef2e818e5881",
-        "limits": "9f348392ff55a2bdb3a7d65cd9d4b8d73a95fe985a9225ba91222a2ffbc844f4"}
+        # #2162 退修：分區頁每一組放得下的可調材料再多 ``reach_m``、``own_reach_m`` 兩格（厚度尺畫的可達總深）；拿掉這兩格重算
+        # 等於 9f348392…，其餘逐位元組不變
+        "limits": "44ff86322ca4fc1501cbd55376710371af0ea97916a9a063a814b00f8e71ec42"}
 
 
 def _steps_entry() -> library.LibraryEntry:

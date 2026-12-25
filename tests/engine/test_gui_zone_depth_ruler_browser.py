@@ -80,6 +80,11 @@ def _case(name: str, effective: float, own: float | None) -> Record:
             "text": f"{name}：生效 {effective:g} 公尺（這一塊的上限擋住{tail}）"}
 
 
+def _stepped(name: str, reach: float, own: float, cap: float) -> Record:
+    """沒有空腔的棉：生效上限是 ``cap``，照現成厚度只做得到 ``reach``、自己最厚 ``own``（#2162 退修第 3 項）。"""
+    return _case(name, cap, 0.3) | {"thickest_m": reach, "reach_m": reach, "own_reach_m": own}
+
+
 def _own(name: str, effective: float, cap: float) -> Record:
     return {"target": name, "label": name, "usable": True, "effective_m": effective, "blocker": "material",
             "text": f"{name}：生效 {effective:g} 公尺（材料組自己的上限擋住；{cap:g} 公尺（這一塊的上限）比較寬）"}
@@ -106,6 +111,12 @@ RULES: dict[str, tuple[Record, str, float | None, list[tuple[float | None, float
     "300 與 180": (_facts([_case("棉", 0.12, 0.3), _case("毛", 0.12, 0.18)]), "cap", 120, [(120, 300), (120, 180)], "材料自己可到 300、180，這一塊只留 120。"),
     "材料只有 80": (_facts([_own("薄板", 0.08, 0.12)]), "cap", 120, [(80, 80)], "材料自己最多 80，用不到 120。"),
     "80 與 300": (_facts([_own("薄板", 0.08, 0.12), _case("棉", 0.12, 0.3)]), "cap", 120, [(80, 80), (120, 300)], "薄板自己最多 80，其他用到 120。"),
+    "規格停在 100": (_facts([_stepped("板棉", 0.1, 0.2, 0.12)]), "cap", 120, [(100, 200)], "照現成厚度最多 100，用不到 120。"),
+    "規格停在 100、另一種用到": (_facts([_stepped("板棉", 0.1, 0.2, 0.12), _case("棉", 0.12, 0.3)]), "cap", 120, [(100, 200), (120, 300)],
+                     "板棉照現成厚度最多 100，其他用到 120。"),
+    "規格停在 100、另一種自己只有 80": (_facts([_stepped("板棉", 0.1, 0.2, 0.12), _own("薄板", 0.08, 0.12)]), "cap", 120, [(100, 200), (80, 80)],
+                         "薄板自己最多 80、板棉照現成厚度最多 100，用不到 120。"),
+    "規格剛好到上限": (_facts([_stepped("板棉", 0.15, 0.2, 0.15)], 0.15), "cap", 150, [(150, 200)], "材料自己可到 200，這一塊只留 150。"),
     "剛好一樣": (_facts([_case("棉", 0.3, None)], 0.3), "cap", 300, [(300, 300)], "材料自己剛好到 300。"),
     "固定成品 50": (_facts([_board("成品", 0.05, 0.12)]), "cap", 120, [(50, 50)], "材料自己最多 50，用不到 120。"),
     "放不下": (_facts([_too_deep("厚板", 0.15, 0.12), _case("棉", 0.12, 0.3)]), "cap", 120, [(None, 150), (120, 300)],
@@ -214,16 +225,16 @@ def test_the_line_cuts_every_material_and_the_numbers_are_the_servers(shared: tu
         _choose(page, "x0", "z1")
         verdict = cast(dict[str, object], page.evaluate("zoneLimits.caps.x0.z1"))
         assert verdict["value_m"] == 0.12
-        assert _marks(page) == {"cap": "最深 120", "crosses": True, "rows": [_row(wool, 120, 300) for wool in WOOLS]}
-        assert _say(page) == "材料自己可到 300，這一塊只留 120。"
+        assert _marks(page) == {"cap": "最深 120", "crosses": True, "rows": [_row(WOOLS[0], 120, 300), _row(WOOLS[1], 100, 200)]}
+        assert _say(page) == "24K 玻璃棉照現成厚度最多 100，其他用到 120。"  # 24K 沒有空腔，120 做不出來（#2162）
         _close(page)
         _choose(page, "x0", "auto4")  # 材料自己只有 80：停在 80，後面沒有虛線
         assert _marks(page) == {"cap": "最深 120", "crosses": True, "rows": [_row(THIN, 80, None)]}
         assert _say(page) == "材料自己最多 80，用不到 120。"
         _close(page)
         _choose(page, "y0", "z1")
-        assert cast(list[Record], _marks(page)["rows"]) == [_row(THIN, 80, None), *(_row(wool, 120, 300) for wool in WOOLS)]
-        assert _say(page) == "薄岩棉板自己最多 80，其他用到 120。"
+        assert cast(list[Record], _marks(page)["rows"]) == [_row(THIN, 80, None), _row(WOOLS[0], 120, 300), _row(WOOLS[1], 100, 200)]
+        assert _say(page) == "薄岩棉板自己最多 80、24K 玻璃棉照現成厚度最多 100，其他用到 120。"
         # 兩區一起選、上限與材料一樣：同一把尺；不一樣就不畫一把假的。
         _close(page)
         _choose(page, "x0", "z1")
@@ -242,6 +253,7 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
         """同一份真的回覆，數字換成別的：前端自己算的話不會跟著變。"""
         answer = route.fetch()
         text = answer.text().replace('"value_m":0.12', '"value_m":0.11').replace('"effective_m":0.12', '"effective_m":0.11').replace("自己 0.3 公尺", "自己 0.25 公尺")
+        text = text.replace('"reach_m":0.12', '"reach_m":0.11').replace('"own_reach_m":0.3', '"own_reach_m":0.25').replace('"reach_m":0.1,', '"reach_m":0.09,')
         route.fulfill(response=answer, body=text)
 
     page.route("**/api/zone-limits", altered)
@@ -249,8 +261,8 @@ def test_changed_numbers_follow_the_reply_and_no_cap_is_not_unknown(shared: tupl
     held: list[Route] = []
     with _room(shared):
         _choose(page, "x0", "z1")
-        assert _marks(page) == {"cap": "最深 110", "crosses": True, "rows": [_row(wool, 110, 250) for wool in WOOLS]}
-        assert _say(page) == "材料自己可到 250，這一塊只留 110。"
+        assert _marks(page) == {"cap": "最深 110", "crosses": True, "rows": [_row(WOOLS[0], 110, 250), _row(WOOLS[1], 90, 200)]}
+        assert _say(page) == "24K 玻璃棉照現成厚度最多 90，其他用到 110。"
         _close(page)
         _choose(page, "x0", "auto2")
         expect(page.locator("#zone-depth-ruler")).to_have_count(0)
@@ -341,5 +353,5 @@ def test_the_panel_offers_three_plain_choices(shared: tuple[str, Watched]) -> No
         expect(page.locator("#zone-panel")).to_have_count(0)
         wait_settled(page)
         _choose(page, "x0", "z2")
-        assert _marks(page)["cap"] == "最深 90" and _say(page) == "材料自己可到 300，這一塊只留 90。"
+        assert _marks(page)["cap"] == "最深 90" and _say(page) == "24K 玻璃棉照現成厚度最多 50，其他用到 90。"
         _close(page)

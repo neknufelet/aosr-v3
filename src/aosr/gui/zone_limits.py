@@ -610,7 +610,9 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
     fits = target_fits(allowed, cap.value_m, targets, ranges)
     if not fits:
         return [], []
-    lines = [target_line(fit, cap, targets) for fit in fits]
+    # 厚度尺另要兩格（#2162）：照規格組得出來、不超過上限的最深總深，與材料自己最深到多少。開跑預覽不畫尺，不帶。
+    lines = [target_line(fit, cap, targets) | ({} if fit.reach_m is None else {"reach_m": fit.reach_m, "own_reach_m": fit.own_reach_m})
+             for fit in fits]
     problems = [Problem(code="range_depth", level="red", text=ranged_misfit_words(fit, cap, targets, range_mm=range_mm))
                 for fit in ranged_misfits(fits, ranges)]
     if not any(fit.usable for fit in fits):

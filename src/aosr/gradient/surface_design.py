@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
@@ -87,6 +87,9 @@ class SurfaceDesign:
     extras: tuple[ExtraSpec, ...] = ()
     # 不是變數的層佔的深度（公尺，例如不調的開縫板）：總深度上限要扣掉它。舊家族只有棉與空腔，是 0。
     fixed_depth_m: float = 0.0
+    # 厚度上界因深度放不下切掉之前的那個上界（#2162，``fixed_surfaces.depth_fitted_design`` 記的；沒切過是 None）：起跑樣板的
+    # 棉厚本來合不合這一族照它判。只給起跑投影用，不是設計身分：不進比較，也不印進 repr（既有收據逐字照舊）。
+    uncut_thickness_m: float | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.surface_id.strip():

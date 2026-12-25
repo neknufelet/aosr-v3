@@ -8,9 +8,10 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Literal, Self
 
@@ -127,6 +128,9 @@ class TargetFit:
     ``material_m`` 家族是它自己的總深上限、固定材料是它的總深（量不出來是 None）；``shallowest_m`` 是家族排得出的最淺總深。
     ``thickest_m`` 是家族在生效上限下放得下的最厚合法規格（棉厚，#2162），也就是搜尋連續厚度走得到的最厚；
     固定材料、不貼與放不下的家族是 None。
+    ``reach_m`` 是照規格組得出來、又不超過生效上限的最深總深（棉＋空腔＋板＋不調的層，:func:`family_reach_m`），
+    ``own_reach_m`` 是沒有個案上限時的那一個：沒有空腔的棉做不出上限那麼深時會比 ``effective_m`` 小。只給厚度尺畫，不拿來判
+    收不收；只有 :func:`target_fit` 判得下的家族有，其餘是 None。
     """
 
     target: str
@@ -137,6 +141,8 @@ class TargetFit:
     material_m: float | None = None
     shallowest_m: float | None = None
     thickest_m: float | None = None
+    reach_m: float | None = None
+    own_reach_m: float | None = None
 
 
 def _has_cavity(family: FamilySettings, cavity: bool | None) -> bool:
@@ -191,6 +197,25 @@ def fitting_family(family: FamilySettings, cap: float, *, cavity: bool | None = 
     plates = [item.range_m[0] for item in family.extra if item.counts_depth]
     legal = fitting_thicknesses(family.thicknesses_m, min(cap, family.max_total_depth_m), low, plates, family.fixed_depth_m)
     return family.model_copy(update={"thicknesses_m": legal})
+
+
+def family_reach_m(family: FamilySettings, cap: float, min_cavity_m: float) -> float | None:
+    """這一族照規格組得出來、又不超過 ``cap`` 跟自己總深上限的最深總深（公尺）；一種都放不下是 None。
+
+    每一個產品厚度配空腔（連續；薄於 ``min_cavity_m`` 的匯出時整層拿掉，照 0 算）、算進深度的板（有規格的逐一配，連續的取一段）
+    與不調的層，各是一段「最淺～最深」：最淺那一頭放得下就取這一段在上限以內的最深處。收不收照共用比法
+    （:func:`exceeds_depth_cap`），十進位剛好等於上限的照收。"""
+    top = min(cap, family.max_total_depth_m)
+    low, high = family.cavity_range_m if _has_cavity(family, None) else (0.0, 0.0)
+    gaps = [(max(low, min_cavity_m), high)] if high >= min_cavity_m else []
+    if low < min_cavity_m:
+        gaps.append((0.0, 0.0))
+    plates = [[(value, value) for value in item.choices_m] if item.choices_m is not None else [item.range_m]
+              for item in family.extra if item.counts_depth]
+    spans = ((stack_total(wool, gap[0], [plate[0] for plate in chosen], family.fixed_depth_m),
+              stack_total(wool, gap[1], [plate[1] for plate in chosen], family.fixed_depth_m))
+             for wool in family.thicknesses_m for gap in gaps for chosen in itertools.product(*plates))
+    return max((min(deepest, top) for shallowest, deepest in spans if not exceeds_depth_cap(shallowest, top)), default=None)
 
 
 def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
@@ -290,7 +315,10 @@ def target_fit(target: str, cap: float, settings: MaterialGradientSettings,
         return fixed_fit(target, material, cap)
     family = settings.family_by_id(target)
     given = None if ranges is None else ranges.get(target)
-    return family_fit(family if given is None else narrowed_family(family, given), cap)
+    chosen = family if given is None else narrowed_family(family, given)
+    fit, floor = family_fit(chosen, cap), settings.export.min_cavity_m
+    return fit if not fit.usable else replace(fit, reach_m=family_reach_m(chosen, cap, floor),
+                                              own_reach_m=family_reach_m(chosen, chosen.max_total_depth_m, floor))
 
 
 def fit_words(fit: TargetFit, cap: float) -> str:

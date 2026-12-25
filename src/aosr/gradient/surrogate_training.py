@@ -382,19 +382,23 @@ class TrainingSets:
 
     def _spec_sets(self) -> list[MaterialSet]:
         """每個產品家族夾在最薄與最厚之間的每一個合法規格（例如 100、150 mm，#2162）指名各放一次，不靠隨機碰巧抽到；
-        各片輪流放，一組放不完接著放下一組。空腔取中間、其他參數取下限。使用者家族照舊只有保證的那一組中間值。"""
+        各片輪流放，一組放不完接著放下一組。空腔取中間、其他參數取下限。使用者家族照舊只有保證的那一組中間值。
+        疊出來的規格（設定檔 ``[[stacked]]``，150 mm）就算是那一族放得下的最厚一格（自己的總深上限 150～199 mm）也要放：那時訓練
+        只有整房同一種的角點，這裡各片輪流、不會跟它重複。一組只剩一種面時跟訓練的角點逐位相同、會被剔掉，所以夾一片原牆。"""
+        stacked = {(family, item.thickness_m) for item in self.settings.stacked for family in item.families}
         faces = []
         for family in self.families:
             low, high = self.boxes[family].thickness
             if family in self.user_families:
                 continue
             for value in self.settings.family_by_id(family).thicknesses_m:
-                if low < value < high:
+                if low < value < high or (value == high and (family, value) in stacked):
                     box = self.boxes[family]
                     faces.append(self._mounted(family, value, None if box.cavity is None else (box.cavity[0] + box.room(value)) / 2))
         size = len(self.keys)
-        return [self._cycle(f"各家族中間規格輪流 {start // size}（{'、'.join(_face_word(face) for face in faces[start:start + size])}）",
-                            faces[start:start + size]) for start in range(0, len(faces), size)]
+        chunks = [faces[start:start + size] for start in range(0, len(faces), size)]
+        return [self._cycle(f"各家族中間規格輪流 {index}（{'、'.join(_face_word(face) for face in chunk)}）",
+                            chunk if len(set(chunk)) > 1 else [chunk[0], ORIGINAL]) for index, chunk in enumerate(chunks)]
 
     def training_sets(self) -> list[MaterialSet]:
         sets = self._base_sets()
