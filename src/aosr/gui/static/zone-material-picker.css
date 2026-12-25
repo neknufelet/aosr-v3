@@ -143,3 +143,9 @@
 #zone-page .mp-quick :is(button,select){min-height:24px;padding-block:1px}
 #zone-page .mp-chips{gap:2px;padding:2px 4px}
 #zone-page .mp-chips button{min-height:24px;padding:1px 4px}
+/* #2162：玻璃棉多一格 150 mm，「程式調：棉厚 50／100／150／200 mm」在右欄排成兩行、每一筆高 16 px，1440×900 三筆就露不完整。
+   字與最矮 24 px 的按鈕都不動，只把這一格的上下留白與行距再收一點，三筆照舊看得完整。 */
+#zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{padding-block:1px}
+#zone-page .mp-group .zv-material strong{line-height:1.2}
+#zone-page .mp-group .zv-material .zv-description{line-height:1.25}
+#zone-page .mp-group details.zv-members{padding-bottom:0}
