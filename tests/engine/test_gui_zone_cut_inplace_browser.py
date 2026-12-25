@@ -13,8 +13,9 @@ from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_cut_link_browser import AUTO2, _box, _cut_done, _cut_here, _said
 from tests.engine.test_gui_zone_elevation_browser import _cut_by, _drag, _ready_pixel, _write
 from aosr.gui.zone_edit import CutBox
-from tests.engine.test_gui_zone_mirror_draw_browser import END, FIRST, H, SECOND, START, W, _drawn, _matches_mirror, _room
+from tests.engine.test_gui_zone_mirror_draw_browser import END, FIRST, H, NAME, SECOND, START, W, _drawn, _matches_mirror, _room
 from tests.engine.test_gui_zone_overview_tasks_browser import _SELECTED, _click_zone, _open_overview, _prepare, _settled
+from tests.engine._input_page_steps import wait_autosaved
 from tests.engine._input_step import in_step, show_step
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_zone_overview_browser import WOOLS
@@ -181,6 +182,48 @@ def test_unticking_the_other_side_only_changes_this_cut_not_the_whole_room(tmp_p
         page.locator("#zone-tab-flat").click()
         _enter(page)
         expect(page.locator("#cut-mirror")).to_be_checked()
+
+
+@pytest.mark.parametrize("path", ["untick_quit", "untick_cut", "mirrored_cut"])
+def test_ticking_the_other_side_in_a_room_with_symmetry_off_never_turns_the_room_on(
+        tmp_path: Path, browser: Browser, path: str) -> None:
+    """#2165：整間房的左右對稱本來關著，切區勾「另一邊也照樣切」只管這一次切：勾了再取消（切或不切）、勾著切兩塊，
+    磁碟上都還是關、離開後兩處開關都是關、下一次進切區也沒勾；勾著的時候另一邊照樣畫出來、照鏡子切下來。"""
+    with _room(tmp_path, browser, search_floor=True) as page:
+        saved = tmp_path / "designs" / f"{NAME}.json"
+        in_step(page, "#zone-page-open").click()
+        _settled(page)
+        page.locator("#zone-symmetry-off").click()
+        _settled(page)
+        wait_autosaved(page)
+        assert json.loads(saved.read_text(encoding="utf-8"))["left_right_symmetry"] == "off"
+        _enter(page)
+        toggle = page.locator("#cut-mirror")
+        expect(toggle).not_to_be_checked()
+        toggle.check()
+        _settled(page)
+        if path == "mirrored_cut":
+            _box(page, W, H, START, END)
+            expect(page.locator(".zone-held-twin")).to_be_visible()
+            page.locator("#cut-clear").click()
+        else:
+            toggle.uncheck()
+        if path != "untick_quit":
+            _cut_here(page, W, H, START, END)
+        page.locator("#zone-tab-cut").click()
+        _settled(page)
+        page.evaluate("window.flushAutosave()")
+        wait_autosaved(page)
+        assert json.loads(saved.read_text(encoding="utf-8")).get("left_right_symmetry") == "off"
+        boxes = _drawn(page)
+        assert set(boxes) == {"untick_quit": set(), "untick_cut": {"z1"}, "mirrored_cut": {"z1", "z2"}}[path]
+        if path == "mirrored_cut":
+            _matches_mirror(page, "yL", boxes["z1"], boxes["z2"])
+        expect(page.locator("#zone-symmetry-off")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#elevation-symmetry-off")).to_have_attribute("aria-pressed", "true")
+        page.locator("#zone-tab-flat").click()
+        _enter(page)
+        expect(toggle).not_to_be_checked()
 
 
 def test_one_done_click_applies_the_typed_width(tmp_path: Path, browser: Browser) -> None:

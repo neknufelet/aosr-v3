@@ -517,7 +517,8 @@ function trackDrag(svg, event, move, complete, cancelled = () => {}) {
   svg.addEventListener("lostpointercapture", lost);
 }
 function symmetryResult() {
-  return window.zoneSymmetry.isOn() && zoneLimitsFresh() ? zoneLimits.symmetry : null;
+  // 整間房關著、只有這一次切區要跟（#2165）：配對那一份是關的，鏡子在哪看 cut_mirror。
+  return window.zoneSymmetry.isOn() && zoneLimitsFresh() ? zoneLimits.cut_mirror ?? zoneLimits.symmetry : null;
 }
 // 對稱開著、限制判決還在路上（或標了舊還沒重問）：這時看不出一塊框跟不跟另一邊，搬框與拉把手也先交給預覽記下落點，
 // 判決回來再照 followsEdit 決定要不要問（#1468 分區線審查 L1，#1275 第 5 條只修了畫新框）。
