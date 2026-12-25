@@ -24,9 +24,10 @@ from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.gui.labels import LABELS
 from aosr.gui.result_flutter import flutter_gap, flutter_gap_text
-from aosr.gui.result_view import ResultView, ReverberationBandView, ScoredCurve, scored_low_frequency_curves
+from aosr.gui.result_view import ResultView, ReverberationBandView
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
+from aosr.reporting.display import level_db
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
@@ -61,6 +62,17 @@ class SummaryFigure(BaseModel):
     channels: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 殘響兩帶一短一長時第一句要講的那半句（「500 Hz 殘響太短、1000 Hz 殘響太長」）；其餘卡與其餘情形沒有。
     bands_text: str = Field(default="", exclude_if=lambda value: not value)
+
+
+class ScoredCurve(BaseModel):
+    """低頻計分用的那一條：存檔逐點的有限元素能量換成 dB；沒有那個能量的頻率點不在裡面。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    role: str
+    receiver_id: str
+    receiver_role: str
+    frequencies_hz: tuple[float, ...]
+    level_db: tuple[float | None, ...]
 
 
 class LowFrequencyDetail(BaseModel):
@@ -160,6 +172,19 @@ def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "s
     return _low_figure(key, "座位間差異", _mean_db(own), f"主位與周圍 {around} 點", _channel_texts(result, own))
 
 
+def _scored_low_frequency_curves(result: SchemeResult) -> tuple[ScoredCurve, ...]:
+    """每支喇叭到每個位置一條，只轉換存下的逐點值、不重算（#2163）；頻響那一份是總能量，高頻含幾何聲學。"""
+    roles = {point.receiver_id: point.role.value for point in result.scheme.receiver_set.points}
+    curves = []
+    for pair in result.pairs:
+        rows = [(point.frequency_hz, level_db(point.fem_energy)) for point in pair.report.points or ()
+                if point.fem_energy is not None]
+        curves.append(ScoredCurve(role=pair.role, receiver_id=pair.receiver_id, receiver_role=roles[pair.receiver_id],
+                                  frequencies_hz=tuple(frequency for frequency, _ in rows),
+                                  level_db=tuple(level for _, level in rows)))
+    return tuple(curves)
+
+
 def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
     """左右差（計分的那一段）與主位低頻起伏（三項低頻尺不含它，只列出）。"""
     payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
@@ -172,7 +197,7 @@ def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
     return LowFrequencyDetail(
         figures=(_low_figure("left_right", "左右差", "量不到" if side is None else f"{side:.1f} dB", band),
                  _low_figure("low_ripple", "主位低頻起伏", _mean_db(own), span, _channel_texts(result, own))),
-        curves=scored_low_frequency_curves(result))
+        curves=_scored_low_frequency_curves(result))
 
 
 def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: QualityTargets) -> SummaryFigure | None:

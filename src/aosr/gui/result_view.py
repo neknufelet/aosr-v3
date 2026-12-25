@@ -78,16 +78,6 @@ class FrequencyResponse(ViewModel):
     points: tuple[FrequencyPoint, ...]
 
 
-class ScoredCurve(ViewModel):
-    """低頻計分用的那一條：存檔逐點的有限元素能量換成 dB；沒有那個能量的頻率點不在裡面。"""
-
-    role: str
-    receiver_id: str
-    receiver_role: str
-    frequencies_hz: tuple[float, ...]
-    level_db: tuple[float | None, ...]
-
-
 class CategoryView(ViewModel):
     category: str
     state: str
@@ -417,19 +407,6 @@ def frequency_responses_for(scheme: Scheme, pairs: tuple[PairResult, ...]) -> tu
             ) for point in pair.report.points),
         ))
     return tuple(responses)
-
-
-def scored_low_frequency_curves(result: SchemeResult) -> tuple[ScoredCurve, ...]:
-    """每支喇叭到每個位置一條，只轉換存下的逐點值、不重算（#2163）；頻響那一份是總能量，高頻含幾何聲學。"""
-    roles = {point.receiver_id: point.role.value for point in result.scheme.receiver_set.points}
-    curves = []
-    for pair in result.pairs:
-        rows = [(point.frequency_hz, level_db(point.fem_energy)) for point in pair.report.points or ()
-                if point.fem_energy is not None]
-        curves.append(ScoredCurve(role=pair.role, receiver_id=pair.receiver_id, receiver_role=roles[pair.receiver_id],
-                                  frequencies_hz=tuple(frequency for frequency, _ in rows),
-                                  level_db=tuple(level for _, level in rows)))
-    return tuple(curves)
 
 
 def ranked_categories(ranking: RankingResult, candidate_id: str
