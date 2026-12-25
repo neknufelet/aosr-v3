@@ -36,7 +36,7 @@ from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, only_sett
 from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.second_start import no_second_reason, second_start, start_families
-from aosr.gui.systemd_launcher import UNIT_PREFIX, LaunchFailed
+from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.library import LibraryEntry, dump_user_library, load_user_library
 from aosr.reporting.scheme import Scheme
@@ -227,20 +227,15 @@ def turned_out_running(jobs: GradientJobs, job: GradientJob, error: Exception) -
     return False
 
 
-def refuse_unsettled(jobs: GradientJobs, cards: Sequence[int | None]) -> None:
-    """要在這幾張卡（None＝整台）開服務之前：同一張卡上還留著的准跑記號，不管哪一個網頁、哪一個工作資料夾送的，都要先撤銷。
-    撤銷不掉就不開；撤銷時發現它剛好先起來了、還在跑，照有別的在算擋。呼叫端拿著開跑鎖與工作鎖、查過忙不忙：這時還在的
-    記號，不是逾時那一刻沒撤銷成、送出它的網頁中斷了，就是服務早就沒了。"""
+def refuse_unsettled(jobs: GradientJobs, card: int | None) -> None:
+    """拿到開跑鎖、還沒列服務查忙之前先叫：這張卡（None＝每一張）留下的准跑記號，不管哪個網頁送的，服務不在就撤銷，撤銷不掉就不開。
+    順序不能倒：記號不是這裡拿走（它再也不會跑），就是它起來時拿走了，之後列的服務清單一定看得到它。服務在的不動，由查忙擋。"""
     folder = jobs.launcher.permits()
     try:
         left = sorted(folder.iterdir()) if folder.is_dir() else []
         for permit in left:
-            used = unit_card(permit.name)
-            if None not in cards and used is not None and used not in cards:
-                continue
-            if jobs.launcher.is_active(permit.name) or (not revoke(permit) and jobs.launcher.is_active(permit.name)):
-                owner = permit.name.removeprefix(UNIT_PREFIX).partition("-")[0]
-                raise JobBusy(owner if (jobs.root / owner).is_dir() else permit.name, card=used)
+            if (card is None or unit_card(permit.name) in (None, card)) and not jobs.launcher.is_active(permit.name):
+                revoke(permit)
     except OSError as error:
         raise LaunchFailed(UNSETTLED_TEXT) from error
 
@@ -524,10 +519,10 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
                   after_job_lock: Callable[[], None] | None = None, carry_on: bool = False) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
     它不讓開就什麼都不留。``carry_on``：做完自動接著做（#2114），記在每一份自己的資料夾。"""
+    refuse_unsettled(jobs, opening.plan.request.gpu_index)
     _clear_sent_notes(jobs)
     same = opening.same(jobs)
     chosen = _choose(jobs, opening, auto, asked, same)
-    refuse_unsettled(jobs, [run.card for run in chosen.runs])
     ids = [uuid.uuid4().hex for _run in chosen.runs]
     batch = ids[0] if len(ids) > 1 else None if chosen.partner is None else chosen.partner.group
     try:
