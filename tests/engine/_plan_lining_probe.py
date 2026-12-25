@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import dataclasses
+import functools
 import json
 import math
 import os
@@ -24,14 +26,17 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.room_shell import LayerTriangle, RoomShell
-from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
+from aosr.geometry.room_shell_mesh import LinedRoomMesh, generate_lined_room_mesh, generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import (
-    AirLayer, Assembly, BoardLayer, ConstantImpedance, MountedOnWall, PerforatedLayer, PorousLayer, SurfaceMaterial,
+    AirLayer, Assembly, BoardLayer, ConstantImpedance, FabricLayer, Layer, MountedOnWall, PerforatedLayer, PorousLayer,
+    SurfaceMaterial,
 )
 from aosr.physics import fem_batch, three_lane_report_plan as plan_report
 from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses
+from aosr.physics.plan_linings import LiningLayer, PlanLining
 from aosr.physics.report_plan import CornerName, PlanCornerMaterial
+from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.wall_surfaces import wall_normal_impedances
 from aosr.runtime import child_process_env, configure_calculation_jax, configure_jax
@@ -99,6 +104,50 @@ def _relative(actual: Pressures, expected: Pressures) -> float:
     return float(np.abs(actual - expected).max() / np.abs(expected).max())
 
 
+def _compared(actual: Pressures, expected: Pressures) -> dict[str, float]:
+    """整組相對差，加上逐點的複壓相對差與音量差（dB）：整組那一把會把單一頻點、單一座位近兩成的偏差藏在最大聲壓後面。
+
+    逐點只看參考聲壓不低於整組最大值一成的點；更低的是接近抵銷的谷，兩張不同網格本來就差得多，仍由整組那一把管。
+    """
+    loud = np.abs(expected) >= 0.1 * np.abs(expected).max()
+    ratio = actual[loud] / expected[loud]
+    return {"relative": _relative(actual, expected), "pointwise": float(np.abs(ratio - 1.0).max()),
+            "level_db": float(np.abs(20.0 * np.log10(np.abs(ratio))).max())}
+
+
+class _Meshed(Exception):
+    """網格切好、喇叭座位也放行了；只看幾何的題不必真解。"""
+
+
+def lined_mesh(run: Callable[[], object]) -> tuple[LinedRoomMesh, dict[str, object]]:
+    """跑 ``run``（任何會走到平面房求解器的入口），回真的切出來的貼材網格與各圖層套的阻抗；到求解那一刻就停。"""
+    meshes: list[LinedRoomMesh] = []
+    rows: dict[str, object] = {}
+
+    def mesher(*args: object, **kwargs: object) -> LinedRoomMesh:
+        meshes.append(cast(Callable[..., LinedRoomMesh], generate_lined_room_mesh)(*args, **kwargs))
+        return meshes[-1]
+
+    def stop(*_args: object, **kwargs: object) -> object:
+        rows.update(cast(Mapping[str, object], kwargs["layer_impedances"]))
+        raise _Meshed
+
+    with patch.object(fem_batch, "generate_lined_room_mesh", mesher), patch.object(fem_batch, "solve_shell_responses_many", stop):
+        try:
+            run()
+        except _Meshed:
+            return meshes[-1], rows
+    raise AssertionError("沒有走到平面房的求解器")
+
+
+def domain_volumes(mesh: LinedRoomMesh) -> dict[str, float]:
+    """每塊貼材的每一層在網格裡實際佔的體積，鍵是「圖層 第幾層」。"""
+    corners = mesh.mesh.nodes[mesh.mesh.tetrahedra]
+    volumes = np.linalg.det(corners[:, 1:] - corners[:, :1]) / 6.0
+    return {f"{domain.layer} {domain.index}": float(volumes[mesh.tetrahedron_domain == index].sum())
+            for index, domain in enumerate(mesh.domains)}
+
+
 # ---- ① 主反證與 ④ 原牆不佔體積 -----------------------------------------------------------------------------------
 
 BOX = (1.7, 1.3, 1.0)
@@ -137,14 +186,29 @@ def _komatsu(sigma: float, frequency: float) -> tuple[complex, complex]:
             RHO * SPEED * complex(1 + 0.00027 * y ** 6.2, -0.0047 * y ** 4.1))
 
 
-def layered_box(size: tuple[float, float, float], stack: Sequence[tuple[float | None, float]], wall_z: float,
+def _stack(layers: Sequence[Layer]) -> list[tuple[str, float, float]]:
+    """構造（房間側 → 牆體側）換成解析盒吃的一疊（由牆往房間）：棉（流阻, 厚）、空腔（0, 厚）、布（面流阻, 面密度）。"""
+    found = []
+    for layer in reversed(layers):
+        if isinstance(layer, PorousLayer):
+            found.append(("porous", float(layer.flow_resistivity_pa_s_m2), float(layer.thickness_m)))
+        elif isinstance(layer, FabricLayer):
+            found.append(("fabric", float(layer.flow_resistance_pa_s_m), float(layer.surface_mass_kg_m2)))
+        else:
+            assert isinstance(layer, AirLayer)
+            found.append(("air", 0.0, float(layer.thickness_m)))
+    return found
+
+
+def layered_box(size: tuple[float, float, float], stack: Sequence[tuple[str, float, float]], wall_z: float,
                 frequencies_hz: Sequence[float], source: Point, receiver: Point) -> Pressures:
-    """x=0 那一面整面貼 ``stack``（由牆往房間；流阻是 None 的是空腔）、其餘剛硬的長方盒，點音源的精確解。
+    """x=0 那一面整面貼 ``stack``（見 :func:`_stack`）、其餘剛硬的長方盒，點音源的精確解。布是零厚度的壓力跳躍：
+    兩側質點速度相同、壓力差是速度乘「面流阻與 jω×面密度並聯」。
 
     沿牆兩軸是剛硬盒的餘弦模態；每一個模態自己有切向波數 kt，貼材的導納照 kt 一層一層傳遞，垂直與掠射都在裡面。
     """
     length, width, height = size
-    depth = sum(thickness for _, thickness in stack)
+    depth = sum(thickness for kind, _, thickness in stack if kind != "fabric")
     result = []
     for frequency in frequencies_hz:
         k0, omega = 2 * math.pi * frequency / SPEED, 2 * math.pi * frequency
@@ -156,8 +220,12 @@ def layered_box(size: tuple[float, float, float], stack: Sequence[tuple[float | 
                 if kt2 > 60.0 ** 2:
                     continue
                 admittance: complex = 1.0 / wall_z
-                for sigma, thickness in stack:
-                    kc, zc = (complex(k0), complex(RHO * SPEED)) if sigma is None else _komatsu(sigma, frequency)
+                for kind, resistance, thickness in stack:
+                    if kind == "fabric":
+                        sheet = 1.0 / (1.0 / resistance + 1.0 / (1j * omega * thickness))
+                        admittance = admittance / (1.0 + admittance * sheet)
+                        continue
+                    kc, zc = (complex(k0), complex(RHO * SPEED)) if kind == "air" else _komatsu(resistance, frequency)
                     kn = np.sqrt(kc * kc - kt2 + 0j)
                     series = kc * zc  # 那一層的 ω·ρ有效
                     tangent = np.tan(kn * thickness)
@@ -190,14 +258,25 @@ def _peaks(frequencies_hz: Sequence[float], values: Pressures) -> list[float]:
     return found
 
 
-def _against_exact(layers: tuple[PorousLayer | AirLayer, ...], axis: Sequence[float]) -> dict[str, object]:
-    stack = [(layer.flow_resistivity_pa_s_m2 if isinstance(layer, PorousLayer) else None, layer.thickness_m)
-             for layer in reversed(layers)]
-    lined = MountedOnWall(layers=layers, wall=HARD)
-    actual = solve(_box(*ANALYTIC_BOX), _materials(RIGID, x0=lined), axis, {"s": ANALYTIC_SOURCE},
-                   {"r": ANALYTIC_RECEIVER})[0]
-    exact = layered_box(ANALYTIC_BOX, stack, HARD.impedance_pa_s_m, axis, ANALYTIC_SOURCE, ANALYTIC_RECEIVER)
-    return {"relative": _relative(actual, exact), "peaks": _peaks(axis, actual), "exact_peaks": _peaks(axis, exact)}
+def _analytic_pair(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None) -> tuple[Pressures, Pressures]:
+    """x0 整面貼 ``layers`` 的盒子：（產品, 解析）。``split_m`` 給了就把 x0 切成左右兩區、兩區貼同一種，答案不該變。"""
+    lined, room = MountedOnWall(layers=layers, wall=HARD), _box(*ANALYTIC_BOX)
+    if split_m is not None:
+        room = dataclasses.replace(room, zones=(("x0", _strips(split_m, ANALYTIC_BOX[1], ANALYTIC_BOX[2], lined, lined)),))
+    actual = solve(room, _materials(RIGID, x0=lined), axis, {"s": ANALYTIC_SOURCE}, {"r": ANALYTIC_RECEIVER})[0]
+    return actual, layered_box(ANALYTIC_BOX, _stack(layers), HARD.impedance_pa_s_m, axis, ANALYTIC_SOURCE, ANALYTIC_RECEIVER)
+
+
+def _strips(split_m: float, end_m: float, height_m: float, first: SurfaceMaterial,
+            second: SurfaceMaterial) -> tuple[RectangleZone, RectangleZone]:
+    """一面牆沿第一個座標切成兩區，第二個座標整段。"""
+    return (RectangleZone(area="rectangle", id="a", u_m=(0.0, split_m), v_m=(0.0, height_m), material=first),
+            RectangleZone(area="rectangle", id="b", u_m=(split_m, end_m), v_m=(0.0, height_m), material=second))
+
+
+def _against_exact(layers: tuple[Layer, ...], axis: Sequence[float], split_m: float | None = None) -> dict[str, object]:
+    actual, exact = _analytic_pair(layers, axis, split_m)
+    return {**_compared(actual, exact), "peaks": _peaks(axis, actual), "exact_peaks": _peaks(axis, exact)}
 
 
 # 沿 x 的第一個模態約 90 Hz（垂直打貼材）；沿 y 約 114 Hz、沿 z 約 156 Hz（掠過貼材）。
@@ -210,6 +289,79 @@ def full_wall_absorber_matches_exact() -> dict[str, object]:
 
 def absorber_over_cavity_matches_exact() -> dict[str, object]:
     return _against_exact((_porous(0.05), AirLayer(thickness_m=0.10)), ANALYTIC_AXIS)
+
+
+# ---- 布是壓力跳躍面，後面的棉與空腔照舊是體積 ---------------------------------------------------------------------
+
+PET_A = FabricLayer(surface_mass_kg_m2=0.065, flow_resistance_pa_s_m=196.0)
+PET_B = FabricLayer(surface_mass_kg_m2=0.120, flow_resistance_pa_s_m=462.0)
+SHEER = FabricLayer(surface_mass_kg_m2=1e-8, flow_resistance_pa_s_m=1e-8)  # 近乎不存在的布：答案要回到裸棉
+FABRIC_AXIS = tuple(np.arange(80.0, 181.0, 10.0))
+
+
+def sheer_fabric_equals_bare_absorber() -> dict[str, object]:
+    """透明到近乎不存在的布蓋在「5 公分棉＋10 公分空腔」上：對沒有布的解析解。布不該換掉整塊貼材的算法。"""
+    actual, _ = _analytic_pair((SHEER, _porous(0.05), AirLayer(thickness_m=0.10)), FABRIC_AXIS)
+    bare = layered_box(ANALYTIC_BOX, _stack((_porous(0.05), AirLayer(thickness_m=0.10))), HARD.impedance_pa_s_m, FABRIC_AXIS,
+                       ANALYTIC_SOURCE, ANALYTIC_RECEIVER)
+    return dict(_compared(actual, bare))
+
+
+def fabric_over_absorber_and_cavity_matches_exact() -> dict[str, object]:
+    """PET 甲布＋5 公分棉＋10 公分空腔，牆切成左右兩區貼同一種：接縫不該多出或少掉什麼。"""
+    return _against_exact((PET_A, _porous(0.05), AirLayer(thickness_m=0.10)), FABRIC_AXIS, split_m=0.65)
+
+
+def fabric_over_absorber_matches_exact() -> dict[str, object]:
+    return _against_exact((PET_B, _porous(0.10)), FABRIC_AXIS)
+
+
+def fabric_over_cavity_matches_exact() -> dict[str, object]:
+    return _against_exact((PET_B, AirLayer(thickness_m=0.10)), FABRIC_AXIS)
+
+
+def fabric_inside_and_behind_matches_exact() -> dict[str, object]:
+    """布夾在棉與空腔中間，另一片直接貼著原牆。"""
+    return _against_exact((_porous(0.05), PET_B, AirLayer(thickness_m=0.10), PET_A), FABRIC_AXIS)
+
+
+SLANTED = (1.65, 1.39, 1.12)
+SLANTED_SOURCES = {"s": Point(1.32, 0.74, 0.49)}
+SLANTED_RECEIVERS = {"a": Point(0.39, 0.58, 0.58), "b": Point(0.61, 1.18, 0.31)}
+
+
+def _slanted_room(patch_m: float | None = None, lined: SurfaceMaterial | None = None) -> plan_report.PlanRoom:
+    """1.65×1.39×1.12 m、前左角切掉 0.36×0.48 m：斜牆長 0.6 m、法線 (0.8, 0.6)。``patch_m`` 給了就只貼靠前牆那一段。"""
+    length, width, height = SLANTED
+    none = CornerCut(0.0, 0.0)
+    plan = PlanWalls(length, width, SideWall(0.0, 0.0), SideWall(0.0, 0.0),
+                     (CornerCut(along_end_m=0.48, along_side_m=0.36), none, none, none))
+    room = plan_report.PlanRoom(plan, PlanFrame("x0", Room(length, width, height)), LIMITS)
+    if patch_m is None or lined is None:
+        return room
+    return dataclasses.replace(room, zones=(("front_left", _strips(patch_m, 0.6, height, lined, HARD)),))
+
+
+def sheer_fabric_on_a_slanted_patch_equals_bare_absorber() -> dict[str, object]:
+    """斜牆只貼一段「棉＋空腔」：蓋上近乎不存在的布跟沒蓋一樣（布的邊懸在房間空氣裡）。"""
+    axis = (50.0, 110.0, 168.0, 202.0, 248.0, 290.0)
+    bare, covered = (solve(_slanted_room(0.31, MountedOnWall(layers=(*sheet, _porous(0.05), AirLayer(thickness_m=0.10)), wall=HARD)),
+                           _materials(HARD), axis, SLANTED_SOURCES, SLANTED_RECEIVERS) for sheet in ((), (SHEER,)))
+    return dict(_compared(covered, bare))
+
+
+# ---- 空腔移動的方向 ----------------------------------------------------------------------------------------------
+
+
+def cavity_step_moves_the_energy_the_same_way() -> dict[str, object]:
+    """5 公分裸棉後面的空腔以 10 公分為中心各增減 10、5 公釐：每一頻聲壓能量的增減方向跟解析解一樣。
+    再小的步距（1 公釐以下）兩張重切網格的離散誤差可能蓋過真的變化，不在這裡考。"""
+    found: dict[str, object] = {}
+    for step in (0.010, 0.005):
+        pairs = [_analytic_pair((_porous(0.05), AirLayer(thickness_m=0.10 + sign * step)), FABRIC_AXIS) for sign in (-1, 1)]
+        actual, exact = (np.abs(pairs[1][k]) ** 2 - np.abs(pairs[0][k]) ** 2 for k in (0, 1))
+        found[f"{step * 1000:g}"] = [bool(value) for value in actual * exact > 0.0]
+    return found
 
 
 # ---- ③ 空腔後面是真的空氣 ----------------------------------------------------------------------------------------
@@ -248,7 +400,29 @@ def piston_equals_smaller_room() -> dict[str, float]:
                       lambda **kwargs: real(**{name: value for name, value in kwargs.items() if name != "linings"})):
         shrunk = solve(_box(length - depth, width - depth, height), materials, BOX_AXIS, moved(BOX_SOURCES),
                        moved(BOX_RECEIVERS))
-    return {"relative": _relative(full, shrunk)}
+    return _compared(full, shrunk)
+
+
+def piston_beside_absorber_equals_smaller_room() -> dict[str, float]:
+    """x0 貼 12 公分圓孔板構造、y0 貼「5 公分棉＋3 公分空腔」：較厚的圓孔板佔走牆角，棉頂在它的側邊上（硬的）。
+    跟手工把房間縮 12 公分、只剩 y0 那塊棉比。"""
+    length, width, height = BOX
+    piston = MountedOnWall(layers=PERFORATED, wall=HARD)
+    materials = _materials(HARD, x0=piston, y0=MountedOnWall(layers=(_porous(0.05), AirLayer(thickness_m=0.03)), wall=HARD))
+    full = solve(_box(*BOX), materials, BOX_AXIS, BOX_SOURCES, BOX_RECEIVERS)
+    real = fem_batch.solve_plan_fem_energies_many
+
+    def without_piston(**kwargs: object) -> object:
+        linings = dict(cast(Mapping[str, object], kwargs.pop("linings")))
+        linings.pop("x0")
+        return cast(Callable[..., object], real)(**kwargs, linings=linings)
+
+    def moved(points: Mapping[str, Point]) -> dict[str, Point]:
+        return {name: Point(point.x - 0.12, point.y, point.z) for name, point in points.items()}
+
+    with patch.object(fem_batch, "solve_plan_fem_energies_many", without_piston):
+        shrunk = solve(_box(length - 0.12, width, height), materials, BOX_AXIS, moved(BOX_SOURCES), moved(BOX_RECEIVERS))
+    return _compared(full, shrunk)
 
 
 # ---- ⑥ 斜牆照自己的法線 ------------------------------------------------------------------------------------------
@@ -314,7 +488,124 @@ def slanted_piston_equals_carved_room() -> dict[str, float]:
         assemble_shell_operators(mesh), layer_impedances={"wall": HARD.impedance_pa_s_m, "front": face, "side": None},
         source=sources["s"].as_tuple(), receivers=[point.as_tuple() for point in receivers.values()],
         frequencies_hz=BOX_AXIS, density_kg_m3=RHO, sound_speed_m_s=SPEED)
-    return {"relative": _relative(full, np.asarray(carved).T)}
+    return _compared(full, np.asarray(carved).T)
+
+
+# 局部貼片的側邊漏聲在高頻才大：最後三點是整張低頻軸最上面兩點與 298 Hz。
+CARVED_AXIS = (50.0, 202.0, 285.0875898049086, 293.44129382549477, 298.0)
+SLANTED_PANEL = MountedOnWall(layers=(PerforatedLayer(thickness_m=0.012, open_area=0.11, hole_diameter_m=0.006),
+                                      AirLayer(thickness_m=0.138)), wall=HARD)
+
+
+def _against_carved(room: plan_report.PlanRoom, materials: Mapping[Wall, SurfaceMaterial], polygon: Sequence[tuple[float, float]],
+                    layers: Sequence[str], elements_per_wavelength: int,
+                    corners: Mapping[str, SurfaceMaterial] | None = None) -> dict[str, float]:
+    """產品對手工把 15 公分圓孔板構造挖掉的房間（另畫的平面、另切的網格）：front 套構造的整塊阻抗、side 是硬的。
+
+    兩邊都用比正式（每波長 6 格）細的網格：這種小房間 290 Hz 附近，6 格的網格連完全挖空的房間自己對收斂解都差一成多，
+    蓋過要考的「側邊漏不漏聲」。
+    """
+    mesh = generate_room_shell_mesh(_prism(polygon, layers, SLANTED[2]), weld_m=1e-4, max_frequency_hz=300.0,
+                                    elements_per_wavelength=elements_per_wavelength, sound_speed_m_s=SPEED, random_seed=1)
+    face = wall_normal_impedances({wall: SLANTED_PANEL for wall in Wall.all()}, CARVED_AXIS, density_kg_m3=RHO,
+                                  sound_speed_m_s=SPEED)[Wall.X0]
+    carved = solve_shell_responses(
+        assemble_shell_operators(mesh), layer_impedances={"wall": HARD.impedance_pa_s_m, "front": face, "side": None},
+        source=SLANTED_SOURCES["s"].as_tuple(), receivers=[point.as_tuple() for point in SLANTED_RECEIVERS.values()],
+        frequencies_hz=CARVED_AXIS, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+    with patch.object(fem_batch, "FEM_ELEMENTS_PER_WAVELENGTH", elements_per_wavelength):
+        full = solve(room, materials, CARVED_AXIS, SLANTED_SOURCES, SLANTED_RECEIVERS, corners=corners)
+    return _compared(full, np.asarray(carved).T)
+
+
+def slanted_patch_equals_carved_room() -> dict[str, float]:
+    """斜牆只有靠前牆那 0.31 m 貼圓孔板構造，兩側都露在房間空氣裡：側邊是硬的，兩側的聲壓不必相同。"""
+    length, width, _ = SLANTED
+    polygon = ((0.0, 0.48), (0.12, 0.57), (0.306, 0.322), (0.186, 0.232), (0.36, 0.0), (length, 0.0), (length, width), (0.0, width))
+    return _against_carved(_slanted_room(0.31, SLANTED_PANEL), _materials(HARD), polygon,
+                           ("side", "front", "side", *("wall",) * 5), 12)
+
+
+def meeting_pistons_equal_carved_room() -> dict[str, object]:
+    """前牆與斜牆都整面貼 15 公分圓孔板構造，前表面相交在 (0.15, 0.53)：聲壓對手工挖掉的房間，
+    另交兩面真正套到阻抗的面積，與每一片前表面三角形離兩面交線（沿牆 0.05 m 處）最近的位置。"""
+    room, materials = _slanted_room(), _materials(HARD, x0=SLANTED_PANEL)
+    corners = {"front_left": SLANTED_PANEL}
+    length, width, _ = SLANTED
+    polygon = ((0.15, 0.53), (0.48, 0.09), (0.36, 0.0), (length, 0.0), (length, width), (0.15, width))
+    found: dict[str, object] = dict(_against_carved(room, materials, polygon, ("front", "side", *("wall",) * 3, "front"), 10, corners))
+    mesh = lined_mesh(lambda: solve(room, materials, CARVED_AXIS, SLANTED_SOURCES, SLANTED_RECEIVERS, corners=corners))[0].mesh
+    for name, along in (("front", (0.0, 1.0, 0.0)), ("front_left", (0.6, -0.8, 0.0))):
+        shown = mesh.boundary_layers == mesh.layer_names.index(name)
+        offset = (mesh.nodes[mesh.boundary_triangles[shown]] - np.array([0.0, 0.48, 0.0])) @ np.array(along)
+        found[name] = {"area_m2": mesh.layer_area_m2(name), "nearest_m": float(offset.min())}
+    return found
+
+
+# ---- 地板天花的分區邊、剛好 1 公分的縫 -----------------------------------------------------------------------------
+
+
+def _floor_room(slope_m: float, wall: str, first: SurfaceMaterial, second: SurfaceMaterial) -> plan_report.PlanRoom:
+    """2.0×1.5×1.2 m、兩面側牆後端各內推 ``slope_m``；地板或天花照離前牆 1 公尺切成兩區。"""
+    none = CornerCut(0.0, 0.0)
+    plan = PlanWalls(2.0, 1.5, SideWall(0.0, slope_m), SideWall(0.0, slope_m), (none,) * 4)
+    return plan_report.PlanRoom(plan, PlanFrame("x0", Room(2.0, 1.5, 1.2)), LIMITS,
+                                zones=((wall, _strips(1.0, 2.0, 1.5, first, second)),))
+
+
+def floor_and_ceiling_zones_stay_inside_their_own_edges() -> dict[str, object]:
+    """斜牆房地板、天花的一區貼材料：分區的邊兩端剛好碰到兩面不同的側牆，體積照樣只到分區的邊。回每一塊的（切出來, 手算）。"""
+    cotton, thin = MountedOnWall(layers=(_porous(0.10),), wall=HARD), MountedOnWall(layers=(_porous(0.05),), wall=HARD)
+    points = {"s": Point(1.6, 0.75, 0.6)}, {"r": Point(0.5, 0.75, 0.6)}
+    found: dict[str, object] = {}
+    for slope in (0.02, 0.2):
+        near, far = 1.5 - slope / 2.0, 1.5 - 1.5 * slope  # 兩區各 1 公尺深，平均寬度
+        for wall, second, expected in (("floor", HARD, {"a 0": 0.10 * near}), ("ceiling", thin, {"a 0": 0.10 * near, "b 0": 0.05 * far})):
+            room = _floor_room(slope, wall, cotton, second)
+            volumes = domain_volumes(lined_mesh(functools.partial(solve, room, _materials(HARD), (100.0,), *points))[0])
+            found.update({f"{wall} {slope:g} {name}": [volumes[f"{wall}.{name}"], value] for name, value in expected.items()})
+    return found
+
+
+def scheme_points_near_linings() -> dict[str, str]:
+    """整份方案走前置驗證與分片那一路，喇叭、座位各試一次（回錯誤訊息，放行是空字串）：
+    ``floor`` 是地板分區外 1 公分的空白處，``gap`` 是剛好 1 公分的牆角縫裡、網格上落在棉裡的一點。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.reporting import fem_slices
+    from aosr.reporting.scheme import Scheme
+    from aosr.reporting.validation import checked_scheme_inputs
+    from tests.engine._corner_zoning_cases import cell, constant, plan_document, scheme
+    from tests.engine._directivity import DIRECTIVITY
+
+    capabilities = load_capabilities(config_path("capabilities.toml"))
+    cotton = MountedOnWall(layers=(_porous(0.10),), wall=HARD).model_dump(mode="json")
+    found = {}
+    for case, insets, point in (("floor", (0.02, 0.02), (1.01, 0.75, 0.05)), ("gap", (0.2, 0.0), (1.928, 0.197, 0.51))):
+        for kind in ("speaker", "seat"):
+            document = scheme("points", plan_document(), zoned_walls=True).model_dump(mode="json")
+            plan = plan_document()
+            for side, inset in zip(("left", "right"), insets, strict=True):
+                cast(dict[str, float], plan[side])["back_inset_m"] = inset
+            walls: dict[str, object] = {name: [{"area": "whole_wall", "material": constant(8000.0)}]
+                                        for name in document["scene"]["surface_zones_by_wall"]}
+            if case == "gap":
+                walls["xL"] = [{"area": "whole_wall", "material": cotton}]
+            else:
+                walls["floor"] = [cell("mat", (0.0, 1.0), (0.0, 1.5), 8000.0) | {"material": cotton},
+                                  cell("clear", (1.0, 2.0), (0.0, 1.5), 8000.0)]
+            document["scene"].update(plan=plan, room_m={"Lx": 2.0, "Ly": 1.5, "Lz": 1.2}, surface_zones_by_wall=walls)
+            if kind == "speaker":
+                document["speakers"]["left"] = dict(zip("xyz", point, strict=True))
+            else:
+                document["receiver_set"]["points"][-1]["position_m"] = point
+            item, _ = checked_scheme_inputs(Scheme.model_validate(document), capabilities=capabilities, directivity=DIRECTIVITY)
+            try:
+                lined_mesh(functools.partial(fem_slices.solve_slice, [item], capabilities=capabilities, directivity=DIRECTIVITY,
+                                             slices=94, slice_index=56, physics_identity="phys-v1:" + "0" * 64))
+                found[f"{case} {kind}"] = ""
+            except ValueError as exc:
+                found[f"{case} {kind}"] = str(exc)
+    return found
 
 
 # ---- ⑥ 喇叭與座位落在貼材裡、分片鑰匙 ------------------------------------------------------------------------------
@@ -380,10 +671,63 @@ def slice_key_tells_linings_apart() -> dict[str, object]:
             surface(outside), surface(inside), rtol=1e-9)), "on_wall_differs_from_in_wall": outside != inside}
 
 
+def slice_key_carries_every_lining_number() -> dict[str, object]:
+    """斜牆貼「布＋棉＋空腔」的方案：鑰匙讀回來的貼材跟真的送給求解器的逐項逐位相同（含布的那一列）；
+    前表面阻抗不動，只改裡面任何一個數（棉的剛度、壓縮、布的阻抗、布的位置、原牆、背後），鑰匙都要變。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.reporting import _fem_slices_core, fem_slices
+    from tests.engine._corner_zoning_cases import FOUR_CUTS, plan_document, scheme
+    from tests.engine._directivity import DIRECTIVITY
+
+    lined = MountedOnWall(layers=(PET_A, _porous(0.05), AirLayer(thickness_m=0.10)), wall=HARD)
+    item = scheme("lining", plan_document(cuts=FOUR_CUTS, corner_materials={"front_left": {"material": lined.model_dump(mode="json")}}))
+    _, inputs = fem_slices._checked_fem_inputs(item, capabilities=load_capabilities(config_path("capabilities.toml")),
+                                                    directivity=DIRECTIVITY)
+    key = _fem_slices_core.FemKey.from_inputs(inputs)
+    own = inputs.linings["front_left"]
+    back = _fem_slices_core.FemKey.model_validate_json(key.model_dump_json()).linings()["front_left"]
+    cotton = next((index for index, layer in enumerate(own.layers) if layer.kind == "fluid"), None)
+    found: dict[str, object] = {"kinds": [layer.kind for layer in own.layers], "same_numbers": back == own}
+    if cotton is None:
+        return found
+
+    def nudged(row: tuple[complex, ...]) -> tuple[complex, ...]:
+        return (*row[:40], row[40] * (1.0 + 1e-12), *row[41:])
+
+    part, (sheet,) = own.layers[cotton], own.sheets
+
+    def inside(layer: LiningLayer) -> PlanLining:
+        return dataclasses.replace(own, layers=(*own.layers[:cotton], layer, *own.layers[cotton + 1:]))
+
+    changes = {
+        "stiffness": inside(dataclasses.replace(part, stiffness=nudged(part.stiffness))),
+        "mass": inside(dataclasses.replace(part, mass=nudged(part.mass))),
+        "sheet": dataclasses.replace(own, sheets=(dataclasses.replace(sheet, impedance=nudged(sheet.impedance)),)),
+        "sheet_place": dataclasses.replace(own, sheets=(dataclasses.replace(sheet, depth_m=own.layers[0].end_m),)),
+        "wall": dataclasses.replace(own, wall=nudged(own.wall)), "face": dataclasses.replace(own, face=nudged(own.face))}
+    found["unchanged_keys"] = [name for name, lining in changes.items() if _fem_slices_core.FemKey.from_inputs(
+        dataclasses.replace(inputs, linings={"front_left": lining})) == key]
+    return found
+
+
 CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     air_equals_bare_wall, layered_wall_takes_no_room, full_wall_absorber_matches_exact, absorber_over_cavity_matches_exact,
     cavity_equals_longer_room, piston_equals_smaller_room, slanted_piston_equals_carved_room,
-    points_inside_lining_are_refused, slice_key_tells_linings_apart)}
+    points_inside_lining_are_refused, slice_key_tells_linings_apart, sheer_fabric_equals_bare_absorber,
+    fabric_over_absorber_and_cavity_matches_exact, fabric_over_absorber_matches_exact, fabric_over_cavity_matches_exact,
+    fabric_inside_and_behind_matches_exact, sheer_fabric_on_a_slanted_patch_equals_bare_absorber,
+    cavity_step_moves_the_energy_the_same_way, piston_beside_absorber_equals_smaller_room, slanted_patch_equals_carved_room,
+    meeting_pistons_equal_carved_room, floor_and_ceiling_zones_stay_inside_their_own_edges, scheme_points_near_linings,
+    slice_key_carries_every_lining_number)}
+
+
+# 逐點的上限（只看不低於整組最大值一成的點）：複壓相對差與音量差 dB。
+POINTWISE_LIMIT, LEVEL_LIMIT_DB = 0.05, 0.5
+
+
+def assert_pointwise(found: Mapping[str, object]) -> None:
+    assert cast(float, found["pointwise"]) < POINTWISE_LIMIT, found
+    assert cast(float, found["level_db"]) < LEVEL_LIMIT_DB, found
 
 
 def measure(directory: Path, *names: str) -> dict[str, dict[str, object]]:

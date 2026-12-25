@@ -364,31 +364,24 @@ def test_a_barely_slanted_side_wall_leaves_no_hairline_gap(inset: float) -> None
         assert mesh.mesh.layer_area_m2(f"{side}@back") == pytest.approx(0.15 * 1.2 * length / 2.0, rel=1e-6)
 
 
-def test_pistons_meeting_in_a_corner_mark_the_wall_strip_that_faces_the_other_one() -> None:
-    """前牆 0.2 m、左牆 0.1 m 都是側邊不進聲的貼材：前牆那塊佔走牆角，它的前表面靠左 0.1 m 頂在左牆那塊的側邊上。
-    前牆那 0.1 m 寬的一條要獨立成一片（呼叫端當硬的）；棉不必分，聲音本來就穿得過去。"""
-    def strips(hard_sided: tuple[str, ...]) -> dict[str, float]:
-        shell = PlanWalls.rectangle(2.0, 1.5).room_shell(1.2, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(2.0, 1.5, 1.2)))
-        mesh = room_shell_mesh.generate_lined_room_mesh(
-            shell, depths_m={"front": (0.2,), "left": (0.1,)}, weld_m=WELD_M, max_frequency_hz=120.0,
-            elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, hard_sided=hard_sided).mesh
-        return {name: mesh.layer_area_m2(name) for name in mesh.layer_names if name.startswith("front")}
-
-    assert strips(("front", "left")) == pytest.approx({"front": 1.4 * 1.2, "front@left": 0.1 * 1.2}, rel=1e-9)
-    assert strips(("front",)) == pytest.approx({"front": 1.5 * 1.2}, rel=1e-9)
-
-
-def test_every_wall_of_a_cut_corner_room_takes_a_hard_lining() -> None:
-    """四角都切、十面都貼厚度不同的板類構造：八塊兩兩相接，網格照樣切得出來（以前的切法會讓整個行程當掉）。"""
+def test_every_wall_of_a_cut_corner_room_can_be_carved() -> None:
+    """四角都切、十面都貼厚度不同的板類構造：八塊兩兩相接，挖掉之後網格照樣切得出來。"""
     plan = PlanWalls(4.0, 3.0, SideWall(0.0, 0.0), SideWall(0.0, 0.0), (CornerCut(0.7, 0.7),) * 4)
     depths = {"front": 0.12, "left": 0.1, "right": 0.1, "back": 0.15, "ceiling": 0.08, "floor": 0.03,
               "front_left": 0.1, "front_right": 0.05, "back_left": 0.2, "back_right": 0.12}
     shell = plan.room_shell(2.4, PlanLimits(0.3, 1e-9), frame=PlanFrame("x0", Room(4.0, 3.0, 2.4)))
     mesh = room_shell_mesh.generate_lined_room_mesh(
         shell, depths_m={name: (depth,) for name, depth in depths.items()}, weld_m=WELD_M, max_frequency_hz=120.0,
-        elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, hard_sided=set(depths))
-    assert {domain.layer for domain in mesh.domains} == set(depths)
-    assert mesh.mesh.volume_m3() == pytest.approx((4.0 * 3.0 - 4 * 0.7 * 0.7 / 2.0) * 2.4, rel=1e-9)
+        elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, carved=set(depths))
+    # 十塊全部挖掉：網格裡只剩房間空氣，每一面的前表面都還在，側邊歸到硬的那一片。
+    assert mesh.domains == () and set(mesh.tetrahedron_domain.tolist()) == {-1}
+    assert set(depths) <= set(mesh.mesh.layer_names) <= set(depths) | {room_shell_mesh.HARD_SIDE_LAYER}
+    solid = 0.0
+    for name, depth in depths.items():
+        # 不重疊的那一份體積至少是前表面面積 × 厚度（角落讓出去或佔到的另計）
+        solid += mesh.mesh.layer_area_m2(name) * depth
+    whole = (4.0 * 3.0 - 4 * 0.7 * 0.7 / 2.0) * 2.4
+    assert mesh.mesh.volume_m3() < whole - solid
 
 
 def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
@@ -400,14 +393,16 @@ def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
 @pytest.fixture(scope="module")
 def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     """物理對照全部在同一支子行程量一次。"""
-    return _plan_lining_probe.measure(tmp_path_factory.mktemp("lining"), *PHYSICS_LIMITS, "points_inside_lining_are_refused")
+    return _plan_lining_probe.measure(tmp_path_factory.mktemp("lining"), *PHYSICS_LIMITS, "points_inside_lining_are_refused",
+                                      "cavity_step_moves_the_energy_the_same_way")
 
 
 # 題名 → 整組最大差 ÷ 整組最大聲壓的上限。
 PHYSICS_LIMITS = {
     "air_equals_bare_wall": 0.02, "layered_wall_takes_no_room": 0.02, "full_wall_absorber_matches_exact": 0.02,
     "absorber_over_cavity_matches_exact": 0.02, "cavity_equals_longer_room": 0.02, "piston_equals_smaller_room": 0.02,
-    "slanted_piston_equals_carved_room": 0.02,
+    "slanted_piston_equals_carved_room": 0.02, "piston_beside_absorber_equals_smaller_room": 0.02,
+    "meeting_pistons_equal_carved_room": 0.02,
 }
 
 
@@ -416,6 +411,8 @@ def test_lining_volume_matches_an_independent_answer(lining: dict[str, dict[str,
     """貼材佔真的厚度之後要對上的獨立答案，每一題的做法寫在 ``_plan_lining_probe`` 同名函式。"""
     assert "error" not in lining[name], lining[name]
     assert cast(float, lining[name]["relative"]) < PHYSICS_LIMITS[name]
+    if "pointwise" in lining[name]:
+        _plan_lining_probe.assert_pointwise(lining[name])
 
 
 @pytest.mark.parametrize("name", ["full_wall_absorber_matches_exact", "absorber_over_cavity_matches_exact"])
@@ -432,3 +429,18 @@ def test_speakers_and_seats_inside_a_lining_are_refused(lining: dict[str, dict[s
     assert "座位 seat" in str(found["seat"]) and "front" in str(found["seat"])
     assert "喇叭 main" in str(found["speaker"]) and "front" in str(found["speaker"])
     assert found["outside"] == ""
+
+
+def test_pistons_meeting_at_a_slanted_wall_expose_exactly_the_uncovered_faces(lining: dict[str, dict[str, object]]) -> None:
+    """前牆與斜牆的活塞相接：兩面真正套到阻抗的面積照手算（各少掉頂在對方身上的 0.05 m），沒有一片三角形跨過交線。"""
+    found = lining["meeting_pistons_equal_carved_room"]
+    assert "error" not in found, found
+    for name, area in (("front", 0.86 * 1.12), ("front_left", 0.55 * 1.12)):
+        face = cast(dict[str, float], found[name])
+        assert face["area_m2"] == pytest.approx(area, rel=1e-9) and face["nearest_m"] == pytest.approx(0.05, abs=1e-9), name
+
+
+def test_moving_the_cavity_moves_the_energy_the_same_way_as_the_exact_solution(lining: dict[str, dict[str, object]]) -> None:
+    found = lining["cavity_step_moves_the_energy_the_same_way"]
+    count = len(_plan_lining_probe.FABRIC_AXIS)
+    assert found == {"10": [True] * count, "5": [True] * count}
