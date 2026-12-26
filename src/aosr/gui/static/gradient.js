@@ -1602,21 +1602,28 @@ function shownIsSelected(id) {
   return false;
 }
 
-// 又送了一個動作、或換看別的紀錄，之前那一個就作廢：不再重讀，也不再寫右欄那一句（#2182）。
-let sendSeq = 0;
-async function sendJob(id, path, waiting, done, stopFor = "") {
-  if (!id || sendingJob || !shownIsSelected(id)) return;
-  const turn = ++sendSeq, looking = selectedJob, here = () => [looking, id].includes(selectedJob);  // 右欄還是送出時那一筆，或已經點進這一次
-  sendingJob = id;
+// 同一筆又送了一個動作（頁底與並排卡片算同一筆）、或換看別的紀錄，之前那一個就作廢：不再重讀，也不再寫那一句（#2182）。
+const sendTurns = new Map();
+function newTurn(id) {
+  const turn = (sendTurns.get(id) ?? 0) + 1;
+  sendTurns.set(id, turn);
   jobFacts.set(id, {...jobFacts.get(id), problem: ""});
-  say("job-message", waiting);
+  return () => sendTurns.get(id) !== turn;  // 作廢了沒
+}
+// here：右欄還是送出時那一筆，或已經點進這一次；問過才停的那一趟沿用第一次按的那一份，不照問完時選著的那一筆重認。
+async function sendJob(id, path, waiting, done, stopFor = "", from = null) {
+  if (!id || sendingJob || !shownIsSelected(id)) return;
+  const stale = newTurn(id), looking = selectedJob, since = selectionSeq;
+  const here = from ?? (() => selectedJob === id || (selectedJob === looking && selectionSeq === since));
+  sendingJob = id;
+  if (here()) say("job-message", waiting);
   paintFoot();
   const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message", here);
   sendingJob = null;
   if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
     say("job-message", "");
     paintFoot();
-    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for);
+    if (here() && !stale() && await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for, here);
     return;
   }
   if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
@@ -1632,9 +1639,10 @@ async function sendJob(id, path, waiting, done, stopFor = "") {
   }
   if (!reply.ok) {
     // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉。這一趟被輪詢搶先、還沒換上去就再讀一次（#2182）。
-    const picked = selectionSeq, outdated = () => turn !== sendSeq || picked !== selectionSeq;
+    if (stale() && here()) say("job-message", "");  // 等回覆時同一筆又從並排卡片送了一個：「送出中…」收掉，原因不寫
+    const picked = selectionSeq, outdated = () => stale() || picked !== selectionSeq;
     while (stopFor && id === selectedJob && !outdated() && !(await refreshJob())) { /* 再讀 */ }
-    if (outdated()) return;
+    if (outdated()) { paintFoot(); return; }
     if (here()) say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
     paintFoot();

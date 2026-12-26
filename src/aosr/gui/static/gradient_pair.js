@@ -139,23 +139,27 @@ function showPair() {
   restoreSpot(changed ? null : spot);
 }
 
-async function pairAction(jobId, action, stopFor = "") {
+let pairLine = 0;  // 並排那一行現在寫的是第幾次送出的
+async function pairAction(jobId, action, stopFor = "", from = null) {
   if (jobLost(jobId)) { say("pair-message", "這一份還沒讀到，等畫面換好再按", true); showPair(); return; }
   const group = byId("pair-block").dataset.group;
-  const here = () => byId("pair-block").dataset.group === group;  // 回覆到的時候還看著同一次，才把話寫上去
-  const spot = heldSpot = spotOn(jobId, action);
-  say("pair-message", "送出中…");
-  for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
+  const here = from ?? (() => byId("pair-block").dataset.group === group);  // 回覆到的時候還看著同一次，才把話寫上去；問過才停的那一趟沿用第一次按的
+  const stale = newTurn(jobId), line = ++pairLine, spot = heldSpot = spotOn(jobId, action);
+  if (here()) {
+    say("pair-message", "送出中…");
+    for (const button of byId("pair-cards").querySelectorAll("button[data-action]")) button.disabled = true;
+  }
   const reply = await api(`/api/gradient/jobs/${jobId}/${action}${window.finishSteps.agreed(stopFor)}`, {}, "pair-message", here);
   if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
-    if (here()) say("pair-message", "");
+    if (here() && line === pairLine) say("pair-message", "");
     showPair();  // 按鈕放回來，焦點也回到那一顆：問完要回得去
     if (heldSpot === spot) heldSpot = null;
-    if (await window.finishSteps.askStop(reply.body.stop_asks)) await pairAction(jobId, action, reply.body.stop_for);
+    if (here() && !stale() && await window.finishSteps.askStop(reply.body.stop_asks)) await pairAction(jobId, action, reply.body.stop_for, here);
     return;
   }
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
-  if (here()) say("pair-message", reply.ok ? {stop: window.finishSteps.stopSaid(reply.body), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
+  const late = !reply.ok && stale();  // 同一份後來又送了一個：這一次沒做成的原因不寫，只收掉自己那句「送出中…」
+  if (here() && (!late || line === pairLine)) say("pair-message", late ? "" : reply.ok ? {stop: window.finishSteps.stopSaid(reply.body), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來
