@@ -160,6 +160,10 @@ def material_field_text(kind: str, name: str) -> str:
     return description.split("：", 1)[0] if "：" in description else description.split("，", 1)[0] if name == "kind" else description
 
 
+# 選單不列、舊檔照樣可讀可算的選項（Florian 2026-12-26，#2188）：``options`` 仍留著它，舊材料的名字從那裡查。
+UNLISTED_OPTIONS: dict[tuple[str, str], tuple[str, ...]] = {("porous", "model"): ("miki",)}
+
+
 def material_form_spec() -> dict[str, dict[str, object]]:
     """表單欄名、單位與選項全部執行期來自模型描述，不建立材料物件。"""
     specs: dict[str, dict[str, object]] = {}
@@ -175,6 +179,8 @@ def material_form_spec() -> dict[str, dict[str, object]]:
                             "default": field.default if not field.is_required() else None}
             if kind in ("fabric", "micro_perforated", "perforated", "slotted"):
                 cast(dict[str, object], fields[name])["required"] = field.is_required()
+            if (kind, name) in UNLISTED_OPTIONS:
+                cast(dict[str, object], fields[name])["unlisted"] = list(UNLISTED_OPTIONS[kind, name])
         specs[kind] = {"label": _enum_word(MATERIAL_WORDS[kind]["kind"], kind), "fields": fields}
     measured_fields = cast(dict[str, dict[str, object]], specs["measured_impedance"]["fields"])
     measured_fields["source_and_conditions"]["hint"] = MATERIAL_WORDS["measured_impedance"]["source_and_conditions"].partition("，")[2]
