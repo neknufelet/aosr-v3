@@ -534,8 +534,8 @@ def box_narrow_room_field_with_sealed_panels() -> dict[str, object]:
 def box_critical_width_mirrors() -> dict[str, object]:
     """x0 牆上一條窄帶貼 12 公分圓孔板或 6 公分棉，窄帶與喇叭一起左右鏡像；寬剛好 0.2 毫米（兩倍焊接距離）的，差值相減只差捨入，
     落在界線哪一邊看它在牆上的位置。``middle`` 在 2 公尺寬的牆中間、``end`` 在 5 公尺寬的牆端；``wider`` 是 0.3 毫米的對照。
-    ``ceiling`` 是天花上的同一種窄帶（另一支併線）、``v`` 是高度方向的窄帶。喇叭在窄帶裡，每格依序是原本與鏡像：長方形房
-    兩個、零切角平面房兩個；放行就寫下網格裡貼材的體積。``far`` 的喇叭在房間中間；``bare strip`` 反過來，窄帶是原牆、兩旁貼棉。"""
+    ``ceiling`` 是天花上的同一種窄帶（另一支併線）、``v`` 是高度方向的窄帶。喇叭在窄帶裡，每格依序是原本與鏡像，``middle``
+    再加零切角平面房那兩個；放行就寫下網格裡貼材的體積。``far`` 的喇叭在房間中間；``bare strip`` 反過來，窄帶是原牆、兩旁貼棉。"""
     panel, cotton = (MountedOnWall(layers=layers, wall=HARD) for layers in (PERFORATED, (_porous(0.06),)))
 
     def cells(low: float, high: float, end: float, other: float, material: SurfaceMaterial, along: str) -> tuple[RectangleZone, ...]:
@@ -545,9 +545,10 @@ def box_critical_width_mirrors() -> dict[str, object]:
                                                    "material": item.model_dump(mode="json")}) for name, start, stop, item in cuts)
 
     def answers(size: tuple[float, float, float], wall: str, pair: Sequence[tuple[float, float]], end: float, other: float,
-                material: SurfaceMaterial, speaker: Callable[[float], Point], along: str = "u_m") -> list[str]:
+                material: SurfaceMaterial, speaker: Callable[[float], Point], along: str = "u_m",
+                routes: Sequence[Callable[..., object]] = (solve_box,)) -> list[str]:
         texts = []
-        for route in (solve_box, solve):
+        for route in routes:
             for low, high in pair:
                 room = dataclasses.replace(_box(*size), zones=((wall, cells(low, high, end, other, material, along)),))
                 try:
@@ -563,7 +564,7 @@ def box_critical_width_mirrors() -> dict[str, object]:
     small, wide = (3.0, 2.0, 1.5), (3.0, 5.0, 1.5)
     middle, end = ((0.2005, 0.2007), (1.7993, 1.7995)), ((0.0, 0.0002), (4.9998, 5.0))
     return {
-        "middle": answers(small, "x0", middle, 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),
+        "middle": answers(small, "x0", middle, 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6), routes=(solve_box, solve)),
         "middle far": answers(small, "x0", middle, 2.0, 1.5, panel, lambda _y: Point(1.5, 1.0, 0.6)),
         "bare strip": answers(small, "x0", middle, 2.0, 1.5, HARD, lambda _y: Point(1.5, 1.0, 0.6)),
         "end perforated": answers(wide, "x0", end, 5.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),

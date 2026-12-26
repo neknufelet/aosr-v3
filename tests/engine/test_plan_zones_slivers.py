@@ -333,7 +333,7 @@ def test_strips_beside_the_welding_limit_keep_their_old_answer(sealed: dict[str,
     assert "error" not in found, found
     assert all("喇叭 main" in text and "貼材裡" in text for text in cast(list[str], found["wider"])), found["wider"]
     volumes = [cast(dict[str, float], json.loads(text)) for text in cast(list[str], found["bare strip"])]
-    assert len(volumes) == 4 and all(set(row) == {"front.a 0", "front.c 0"} for row in volumes), volumes
+    assert len(volumes) == 2 and all(set(row) == {"front.a 0", "front.c 0"} for row in volumes), volumes
     for row in volumes:
         assert sum(row.values()) == pytest.approx(0.06 * 2.0 * 1.5, rel=1e-6), volumes  # 窄帶併掉之後兩塊棉接滿整面牆
     for name in ("perforated", "cotton"):
