@@ -55,20 +55,31 @@
   （共用的到期檢查是隔天才紅，這一條刻意早一天，見 :func:`_expiry_hits`）。
 * 卡頂層 ``[[by_design]]``——凍結線。一桶一組「來源包 → 目的檔」，逐筆寫 ``原讀者=承接檔``：拆檔可以
   多列幾個承接檔，沒登記的讀者、換人、跨資料夾、已經沒有的線還留著登記，都紅。真的 git 工作樹上另外拿
-  範圍起點那張卡比一次：原讀者只准少不准多，所以改自己的表放行自己也會紅（:func:`_ratchet_hits`）。
+  範圍起點那張卡比一次：原讀者只准少不准多，還有人在拿的桶不准撤掉、也不准改列成另外兩類，
+  所以改自己的表放行自己也會紅（:func:`_ratchet_hits`）。
 * ``calculation_targets``——合法的計算層下行，``來源包 -> 目的檔`` 一條一行。
 
 **⑦ 第一道硬門：直解的新檔追到底不准碰到舊替身**
 
 新檔、入口、分組、可以直接接的舊檔都具名住在卡上（``direct_*``）。從每一支真的在樹上的新檔、以及接到
 新檔的舊檔出發，順著 import（函式內、只給型別用的、父套件、轉手的檔都算）與啟動字串往下追；碰到替身檔、
-還沒抽乾淨的混合檔、替身符號、資源檔名或舊路由就紅。幾何／材料／求解那一塊另外禁報表、評分、搜尋與網頁，
-也不准用上面三類的任何一條；``gradient`` 裡面的評分、找法、工作三組也守單向。
+還沒抽乾淨的混合檔、替身符號、降階的設定鍵、資源檔名或舊路由就紅；混合檔自己一樣要守這張通用禁令。
+幾何／材料／求解那一塊另外禁報表、評分、搜尋與網頁，也不准用上面三類的任何一條；``gradient`` 裡面的評分、
+找法、工作三組也守單向。借用方案與凍結線的規矩，鏈上走得到的舊工作檔一樣要守。
+
+啟動別支程式也算一條線：``-m 模組`` 與 ``.py`` 路徑都追；看不出目的的啟動要在 ``launch_declared`` 寫明跑誰，
+寫了就照樣往下追。鏈上提到的網頁檔、這次新增的網頁檔、卡上 ``direct_static_entries`` 點名的頁，連同它們再載入的
+檔，都逐行找舊替身的檔名與舊路由；還沒切換的舊頁不管。
+
+真的 git 工作樹上再跟範圍起點那一版的樹比（:func:`_reader_hits`、:func:`_growth_hits`）：舊替身不准長新讀者
+（拆檔要在 ``surrogate_readers`` 寫明接誰的）；``gradient`` 的新檔要分組；鏈上的舊檔新接一支沒分類的檔要先登記。
+跟這幾道門都沒關係的新檔不擋，但每一跑都印出名字。
 
 **⑧ 第二道硬門：04 的物理閉包不准碰到任何直解新檔**
 
 從卡上 ``identity_entries`` 往下追，口徑跟 ``aosr.reporting.import_closure`` 一樣（含父套件）。交集一定要空，
-不然加一支新檔就會換掉 04 的物理身分，存下的舊結果全部要重算。
+不然加一支新檔就會換掉 04 的物理身分，存下的舊結果全部要重算。別的檔也一樣會換身分，所以這一串比範圍起點
+多走到的每一支都要先寫進 ``identity_additions``。
 
 樹上還沒有任何新檔時，⑦ 沒有東西可判：這種「空」只在卡上 ``direct_empty_stages`` 列的階段合法，
 而且每一跑都會印出來；過了那個階段，``direct_required_modules`` 少一支就紅。
@@ -91,8 +102,8 @@ import re
 import sys
 import tomllib
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -103,15 +114,21 @@ from governance.layer_graph import (
     DOT,
     INIT_NAME,
     PYTHON_SUFFIX,
+    STATIC_SUFFIXES,
     WHOLE_MODULE,
+    Before,
     FileNode,
     Graph,
+    Known,
     absolute_module,
     escapes_root,
     file_node,
+    graph_before,
     module_name,
+    pages_named,
     reach,
     route,
+    static_lines,
 )
 from governance.loader import (
     BY_DESIGN_FIELD,
@@ -163,8 +180,11 @@ MAY_BE_EMPTY_KEYS = (
     "direct_solver_public", "direct_solver_internal", *ROLE_KEYS.values(),
     "core_forbidden", "strategy_forbidden", "forbidden_paths",
     "surrogate_modules", "surrogate_mixed", "surrogate_symbols", "surrogate_resources", "surrogate_strings",
-    "identity_entries",
+    "surrogate_setting_keys", "surrogate_readers", "launch_declared", "direct_static_entries",
+    "identity_entries", "identity_additions",
 )
+# 登記的啟動目的不在這個套件裡（nvidia-smi 那一類外部程式）時寫這個字。
+OUTSIDE = "外部程式"
 SETTINGS_KEYS = (*TEXT_KEYS, *LIST_KEYS, *MAY_BE_EMPTY_KEYS, LAYERS_KEY, ALLOW_KEY, DECLARED_EMPTY_KEY)
 ALLOW_FIELDS = ("sources", "target", "reason", "ticket", "expires")
 BY_DESIGN_KEYS = {"source": "text", "target": "text", "readers": "texts"}
@@ -361,6 +381,10 @@ class Gates:
     roles: Mapping[str, str]
     lists: Mapping[str, frozenset[str]]
     mixed: Mapping[str, frozenset[str]]
+    # 混合的設定檔：檔名 → {（節, 鍵）}；舊替身每一支的讀者 (目的, 原讀者, 承接檔)；登記的啟動目的。
+    setting_keys: Mapping[str, frozenset[tuple[str, str]]]
+    readers: frozenset[tuple[str, str, str]]
+    launches: Mapping[str, tuple[str, ...]]
     forbidden_paths: tuple[tuple[str, str], ...]
     core_prefixes: tuple[str, ...]
     scheme: str
@@ -378,6 +402,13 @@ class Gates:
         """完整模組名 → 套件根底下第一段（``aosr.gui.app`` → ``gui``）。"""
         parts = module.split(DOT)
         return parts[1] if len(parts) > 1 else ""
+
+    def heirs(self, target: str) -> set[str]:
+        """``surrogate_readers`` 登記誰准讀這支舊替身。"""
+        return {heir for old, _origin, heir in self.readers if old == target}
+
+    def sections(self) -> set[str]:
+        return {section for keys in self.setting_keys.values() for section, _key in keys}
 
     def named(self) -> set[str]:
         """卡上具名的每一支模組：檔不在樹上時，``from 包 import 名字`` 仍認得出它講的是模組。"""
@@ -471,6 +502,8 @@ def _role_problems(gates: Gates) -> list[str]:
         ("替身檔不准同時是新檔或有分組", (m for m in old if gates.is_new(m) or gates.role(m))),
         ("混合檔不准登記成新檔", (m for m in gates.mixed if gates.is_new(m))),
         ("替身整檔與混合檔重疊", lists["surrogate_modules"] & set(gates.mixed)),
+        ("准進第四階段那一串的登記不准是直解新檔", (m for m in lists["identity_additions"] if gates.is_new(m))),
+        ("surrogate_readers 的目的不是舊替身也不是混合檔", {t for t, _o, _h in gates.readers} - old - set(gates.mixed)),
     )
     return [f"{word}：{sorted(set(found))}" for word, found in rules if set(found)]
 
@@ -488,6 +521,18 @@ def _gates(data: Mapping[str, object], settings: dict[str, object], rel: str) ->
     for text in sorted(lists["surrogate_mixed"]):
         name, symbol = _pair(text, EQUALS, f"{rel} 的 surrogate_mixed")
         mixed[name].add(symbol)
+    setting_keys: defaultdict[str, set[tuple[str, str]]] = defaultdict(set)
+    for text in sorted(lists["surrogate_setting_keys"]):
+        path, key = _pair(text, EQUALS, f"{rel} 的 surrogate_setting_keys")
+        setting_keys[path.rsplit("/", 1)[-1]].add(_pair(key, DOT, f"{rel} 的 surrogate_setting_keys"))
+    readers: set[tuple[str, str, str]] = set()
+    for text in sorted(lists["surrogate_readers"]):
+        target, reader = _pair(text, ARROW, f"{rel} 的 surrogate_readers")
+        readers.add((target, *_pair(reader, EQUALS, f"{rel} 的 surrogate_readers")))
+    launches: defaultdict[str, list[str]] = defaultdict(list)
+    for text in sorted(lists["launch_declared"]):
+        source, target = _pair(text, ARROW, f"{rel} 的 launch_declared")
+        launches[source].append(target)
     stages, empties = setting_strings(settings, "direct_stages"), setting_strings(settings, "direct_empty_stages")
     stage = setting_text(settings, "direct_stage")
     if stage not in stages or set(empties) - set(stages):
@@ -501,6 +546,9 @@ def _gates(data: Mapping[str, object], settings: dict[str, object], rel: str) ->
         roles=roles,
         lists=lists,
         mixed={name: frozenset(symbols) for name, symbols in mixed.items()},
+        setting_keys={name: frozenset(keys) for name, keys in setting_keys.items()},
+        readers=frozenset(readers),
+        launches={name: tuple(targets) for name, targets in launches.items()},
         forbidden_paths=tuple(sorted(_pair(t, ARROW, f"{rel} 的 forbidden_paths") for t in lists["forbidden_paths"])),
         core_prefixes=tuple(sorted(lists["direct_core_prefixes"])),
         scheme=setting_text(settings, "scheme_module"),
@@ -527,14 +575,22 @@ def _package_files(scan_root: Path, files: list[Path], settings: dict[str, objec
     )
 
 
+def _static_files(scan_root: Path, files: list[Path], settings: dict[str, object]) -> dict[str, Path]:
+    """套件根底下的網頁靜態檔：路徑 → 檔案。只有直解新鏈走得到的那幾支會真的打開來判。"""
+    prefix = setting_text(settings, "package_root").strip("/") + "/"
+    found = {f.relative_to(scan_root).as_posix(): f for f in files if f.suffix in STATIC_SUFFIXES}
+    return {rel: path for rel, path in sorted(found.items()) if rel.startswith(prefix)}
+
+
 def targets(scan_root: Path, files: list[Path]) -> list[Path]:
-    """這支檢查真的會讀／會判的檔：所有規矩卡 ＋ 套件根底下每一支 .py。
+    """這支檢查真的會讀／會判的檔：所有規矩卡 ＋ 套件根底下每一支 .py 與網頁靜態檔。
 
     ``check()`` 自己也是叫這一支拿掃描面，所以 ``--list-files`` 印出來的清單就是真的
     被掃的那一組，不是第二份會各自漂的宣告。
     """
     settings = _card(scan_root, files)[0]
-    return sorted({*_card_files(scan_root, files), *_package_files(scan_root, files, settings)})
+    return sorted({*_card_files(scan_root, files), *_package_files(scan_root, files, settings),
+                   *_static_files(scan_root, files, settings).values()})
 
 
 def _module_of(rel: str, settings: dict[str, object]) -> str:
@@ -832,44 +888,65 @@ def _expiry_hits(gates: Gates, today: date) -> list[str]:
     ]
 
 
-def _base_revision(rng: git_range.Range, work_tree: Path) -> str:
-    """範圍起點那顆提交：三點差異是共同分支點，兩點差異就是左邊那一顆。"""
-    spec = rng.diff_args[0]
-    if "..." in spec:
-        base, _, head = spec.partition("...")
-        return git_range._merge_base(work_tree, base, head)
-    return spec.partition("..")[0]
+def _base_revision(scan_root: Path) -> tuple[str, str]:
+    """範圍起點那顆提交與它的標籤；掃描根不是 git 工作樹的根（樣本樹）就回空字串。
 
-
-def _ratchet_hits(scan_root: Path, gates: Gates, rel: str) -> list[str]:
-    """凍結線的原讀者只准少不准多：跟範圍起點那張卡比。
-
-    不比的話，把新讀者寫成「自己=自己」就等於自己放行自己；已經清掉的線也能再寫回來。樣本樹與考卷的假樹不是
-    git 工作樹的根，沒有起點可比；起點那張卡還沒有這一節（第一次落地）也沒有東西可比，兩種都照實印出來。
+    三點差異取「起點跟**現在簽出的這一顆**」的共同祖先，不是跟 PR 頭的：雲端簽出的是合併結果，用 PR 頭算的話，
+    主線這段時間自己新增的檔會全部變成「這一支帶進來的」。
     """
     if git_range._toplevel(scan_root) != scan_root.resolve():
-        return []
+        return "", ""
     rng = git_range.resolve_range(scan_root)
-    base = _base_revision(rng, scan_root)
+    base, dots, _head = rng.diff_args[0].partition("...")
+    if dots:
+        return git_range._merge_base(scan_root, base, "HEAD") or git_range._merge_base(scan_root, base, _head), rng.label
+    return base.partition("..")[0], rng.label
+
+
+def _base_card(scan_root: Path, base: str, rel: str) -> Mapping[str, object]:
+    """起點那張卡；起點還沒有這一節（第一次落地）就是空的。"""
     shown = git_range._run_git(["show", f"{base}:{rel}"], scan_root, what="讀範圍起點那張層次卡", allow=(0, 128))
     try:
         before = tomllib.loads(shown.stdout) if shown.returncode == 0 else {}
     except tomllib.TOMLDecodeError as exc:
         raise ToolBroken(f"範圍起點的 {rel} 解不開（{exc}）——沒有舊的那一份就看不出誰是新讀者") from exc
-    old_settings = before.get("settings")
-    if not isinstance(old_settings, dict) or "calculation_targets" not in old_settings:
-        note(f"範圍起點 {rng.label} 的卡還沒有凍結線這一節，這一跑是第一次落地，沒有舊名單可比")
+    settings = before.get("settings")
+    return before if isinstance(settings, dict) and "calculation_targets" in settings else {}
+
+
+def _ratchet_hits(graph: Graph, gates: Gates, card: Mapping[str, object], rel: str) -> list[str]:
+    """凍結線跟起點那張卡比：原讀者只准少不准多；線還活著，那一桶就不准撤、也不准改列別類。
+
+    不比的話，把新讀者寫成「自己=自己」就等於自己放行自己；把整桶改列「計算目的」也一樣，條數不變、讀者卻換了人。
+    """
+    if not card:
+        note("範圍起點的卡還沒有凍結線這一節，這一跑是第一次落地，沒有舊名單可比")
         return []
-    old = {(b.source, b.target, origin): heir for b in _bucket_table(before, rel) for origin, heir in b.readers}
-    new = {(b.source, b.target, origin): heir for b in gates.buckets for origin, heir in b.readers}
-    moved = sorted(f"{key[2]}：{old[key]}{ARROW}{heir}" for key, heir in new.items() if key in old and old[key] != heir)
+    buckets = _bucket_table(card, rel)
+    old, new = (_heirs_by_origin(found) for found in (buckets, gates.buckets))
+    moved = [f"{key[2]}（{key[0]}{ARROW}{key[1]}）：{sorted(old[key])}{ARROW}{sorted(heirs)}"
+             for key, heirs in sorted(new.items()) if key in old and old[key] != heirs]
     if moved:
         note("凍結線換了承接檔，審查要核用途沒變：" + "；".join(moved))
+    alive, kept = _boundary_edges(graph, gates), {(b.source, b.target) for b in gates.buckets}
     return [
         f"凍結線 {source}{ARROW}{target} 多了原讀者 {origin}，範圍起點那張卡沒有它"
         "——原讀者只准減少；新讀者不准寫成「自己=自己」放行，清掉的線也不准寫回來"
         for source, target, origin in sorted(new.keys() - old.keys())
+    ] + [
+        f"凍結線 {b.source}{ARROW}{b.target} 還有讀者 {sorted(alive[b.source, b.target])}，不准從 [[{BY_DESIGN_FIELD}]] 撤掉"
+        "或改列計算目的、共用資料——真的一個讀者都沒有了才撤"
+        for b in buckets if (b.source, b.target) not in kept and (b.source, b.target) in alive
     ]
+
+
+def _heirs_by_origin(buckets: Iterable[Bucket]) -> dict[tuple[str, str, str], set[str]]:
+    """（來源包, 目的, 原讀者）→ 它名下**全部**的承接檔。"""
+    out: defaultdict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for bucket in buckets:
+        for origin, heir in bucket.readers:
+            out[bucket.source, bucket.target, origin].add(heir)
+    return dict(out)
 
 
 # ── ⑦ 直解新檔的硬門 ───────────────────────────────────────────────────────
@@ -914,7 +991,7 @@ def _wiring_hits(graph: Graph, gates: Gates) -> tuple[list[str], set[str]]:
         if name in present:
             olds = {t for t in direct & graph.keys() if not gates.is_new(t) and not graph[t].is_package}
             used |= olds & reachable
-            banned = gates.lists["surrogate_modules"] | {m for m in gates.mixed if _still_mixed(m, graph, gates)}
+            banned = _old_surrogates(graph, gates)
             bad += [
                 f"{node.rel} 直接接到舊檔 {old}，卡上的 direct_reachable_old 沒有它——舊檔的新用法要先登記"
                 for old in sorted(olds - reachable - banned - {gates.scheme}) if not gates.role(old)
@@ -926,7 +1003,12 @@ def _wiring_hits(graph: Graph, gates: Gates) -> tuple[list[str], set[str]]:
                     f"{node.rel} 接到直解新檔 {sorted(direct & private)}，但它自己沒有分組"
                     "——新接線沒分類就不知道該守哪一條方向"
                 )
-    bad += [f"direct_reachable_old 的 {old} 沒有任何新檔直接接它——不准先開好門" for old in sorted(reachable - used)]
+    lent = _lent(graph, gates, present)
+    for name in graph.keys() - present:
+        if gates.role(name) and gates.top(name) == gates.role_package or name in lent:
+            used |= {*graph[name].imports, *graph[name].launches} & reachable
+    bad += [f"direct_reachable_old 的 {old} 沒有任何新檔直接接它，直解那條鏈上也沒有人接——不准先開好門"
+            for old in sorted(reachable - used)]
     for entry in sorted(gates.lists["direct_entries"] & graph.keys()):
         if private & reach(entry, graph, lambda _name: True).keys():
             seeds.add(entry)
@@ -934,9 +1016,19 @@ def _wiring_hits(graph: Graph, gates: Gates) -> tuple[list[str], set[str]]:
 
 
 def _still_mixed(module: str, graph: Graph, gates: Gates) -> set[str]:
-    """混合檔裡還留著哪些替身段的符號。空集合＝已經抽乾淨（或檔不在了）。"""
+    """混合檔裡還留著哪些替身段的名字（定義、匯入或用到都算）。空集合＝已經抽乾淨（或檔不在了）。"""
     node = graph.get(module)
-    return set(gates.mixed[module] & node.symbols.keys()) if node else set()
+    return set(gates.mixed[module] & (node.symbols.keys() | node.words.keys())) if node else set()
+
+
+def _old_surrogates(graph: Graph, gates: Gates) -> set[str]:
+    """舊替身整檔，加上還沒抽乾淨的混合檔。"""
+    return {*gates.lists["surrogate_modules"], *(m for m in gates.mixed if _still_mixed(m, graph, gates))}
+
+
+def _lent(graph: Graph, gates: Gates, present: Iterable[str]) -> set[str]:
+    """直解新檔自己走得到的檔。追到方案那一支就停：它裡面怎麼寫照原來的層序核。"""
+    return {found for name in present for found in reach(name, graph, lambda _name: True, (gates.scheme,))}
 
 
 def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[list[str], set[str]]:
@@ -955,7 +1047,7 @@ def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[l
                     f"{graph[seed].rel} 通得到還沒抽乾淨的混合檔 {old}（{route(came, old)}；還留著 {sorted(left)}）"
                     "——先把要用的抽到乾淨的新檔，整檔不准進新鏈"
                 )
-    for name in sorted(chain & graph.keys() - gates.mixed.keys() - gates.lists["surrogate_modules"]):
+    for name in sorted(chain & graph.keys() - gates.lists["surrogate_modules"]):
         bad += _surrogate_words(graph[name], gates)
     return bad, chain
 
@@ -963,10 +1055,19 @@ def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[l
 def _surrogate_words(node: FileNode, gates: Gates) -> list[str]:
     """新鏈上的一支檔有沒有替身符號、資源檔名、舊路由或舊參數。"""
     resources = {path.rsplit("/", 1)[-1] for path in gates.lists["surrogate_resources"]}
+    seen = {**node.words, **node.symbols}
     bad = [
-        f"{node.rel}:{node.symbols[symbol]} 新鏈上出現替身符號 {symbol}——換檔名、改別名或轉手都算同一個東西"
-        for symbol in sorted(gates.lists["surrogate_symbols"] & node.symbols.keys())
+        f"{node.rel}:{seen[symbol]} 新鏈上出現替身符號 {symbol}——換檔名、改別名、點屬性或當鍵去拿都算同一個東西"
+        for symbol in sorted(gates.lists["surrogate_symbols"] & seen.keys())
     ]
+    for resource, keys in sorted(gates.setting_keys.items()):
+        opens = any(resource in text for _line, text in node.strings)
+        whole = {section for section, _key in keys} if opens else set()
+        for line, section, key in node.reads:
+            if (section, key) in keys:
+                bad.append(f"{node.rel}:{line} 新鏈上讀 {resource} 的 {section}.{key}——那一格是降階建模的設定，跟著舊替身退")
+            elif not key and section in whole:
+                bad.append(f"{node.rel}:{line} 新鏈上把 {resource} 的 {section} 整節拿走——看不出用了哪幾格，要逐格具名拿")
     for word in sorted(resources | gates.lists["surrogate_strings"]):
         bad += [
             f"{node.rel}:{line} 新鏈上的字串提到 {word}——舊替身的設定檔、網頁檔、路由與參數都不准從這條路去拿"
@@ -993,8 +1094,8 @@ def _role_bans(gates: Gates) -> dict[str, tuple[Callable[[str], bool], str]]:
 
 
 def _role_hits(graph: Graph, gates: Gates, chain: set[str]) -> list[str]:
-    """求解那一塊的底線，以及 3.1／3.2／3.3 的單向。只判真的在新鏈上的檔。"""
-    bans = _role_bans(gates)
+    """求解那一塊的底線，以及 3.1／3.2／3.3 的單向。只判真的在新鏈上的檔；啟動別支也算走得到，不管是誰啟動的。"""
+    bans, lent = _role_bans(gates), _lent(graph, gates, (name for name in graph if gates.is_new(name)))
     bad: list[str] = []
     for name in sorted(chain & graph.keys()):
         node, role = graph[name], gates.role(name)
@@ -1003,23 +1104,27 @@ def _role_hits(graph: Graph, gates: Gates, chain: set[str]) -> list[str]:
                 bad.append(f"{node.rel} 在直解這條鏈上，卡上卻沒有替它分組——先歸到評分、找法、工作或純型別")
         if role in bans:
             banned, why = bans[role]
-            came = reach(name, graph, gates.is_new)
+            came = reach(name, graph, lambda _name: True)
             bad += [
                 f"{node.rel}（{ROLE_WORDS[role]}）通得到 {other}（{route(came, other)}）——{why}"
                 for other in sorted(came) if other != name and banned(other)
             ]
         if role != CORE:
-            bad += _direct_line_hits(node, role, gates)
+            bad += _direct_line_hits(node, role, gates, name in lent)
     for start, end in gates.forbidden_paths:
         if start in chain & graph.keys():
-            came = reach(start, graph, gates.is_new)
+            came = reach(start, graph, lambda _name: True)
             if end in came:
                 bad.append(f"{graph[start].rel} 又回頭拿到 {end}（{route(came, end)}）——設定與摘要改由參數傳進來")
     return bad
 
 
-def _direct_line_hits(node: FileNode, role: str, gates: Gates) -> list[str]:
-    """求解那一塊以外的檔，自己那幾行 import 還要守的：內部求解檔、共用資料與凍結線。"""
+def _direct_line_hits(node: FileNode, role: str, gates: Gates, lent: bool) -> list[str]:
+    """求解那一塊以外的檔，自己那幾行 import 還要守的：內部求解檔、共用資料與凍結線。
+
+    後面兩樣舊檔也要守，不然新檔叫舊檔代拿就過了：直解新檔走得到的（``lent``）每一支，以及從入口走到的評分、
+    找法與工作檔。網頁外層從入口走到的不歸這裡管。
+    """
     direct = {**{t: (line, {WHOLE_MODULE}) for t, line in node.launches.items()}, **node.imports}
     bad = [
         f"{node.rel}:{direct[solver][0]} 直接拿內部求解檔 {solver}"
@@ -1027,7 +1132,9 @@ def _direct_line_hits(node: FileNode, role: str, gates: Gates) -> list[str]:
         for solver in sorted(direct.keys() & gates.lists["direct_solver_internal"])
     ]
     sources = {source for source, _target in gates.directions}
-    if gates.top(node.name) not in sources or not (gates.is_new(node.name) or role in (SCORE, STRATEGY, TYPES)):
+    if gates.top(node.name) not in sources or not (lent or role in (SCORE, STRATEGY, TYPES, WORK)):
+        return bad
+    if node.name in gates.lists["surrogate_modules"]:
         return bad
     borrowed = {target for _source, target in gates.allow} | {bucket.target for bucket in gates.buckets}
     for target in sorted(direct.keys() & (borrowed | {gates.scheme})):
@@ -1056,24 +1163,148 @@ def _direct_hits(graph: Graph, gates: Gates) -> list[str]:
 # ── ⑧ 04 的物理閉包 ────────────────────────────────────────────────────────
 
 
-def _identity_hits(graph: Graph, gates: Gates) -> list[str]:
-    """第二道門：04 的閉包與新檔的交集一定要空。閉包裡的啟動字串指到新檔也算。"""
+def _identity_hits(graph: Graph, gates: Gates, before: Before | None) -> list[str]:
+    """第二道門：04 的閉包與新檔的交集一定要空，閉包裡啟動別支也算走得到。
+
+    名字認不出是直解的檔另外靠版本擋：比起點多走到的每一支都要先寫進 ``identity_additions``。
+    """
     bad: list[str] = []
+    added, inside = gates.lists["identity_additions"], set[str]()
     for entry in sorted(gates.lists["identity_entries"]):
         if entry not in graph:
             raise ToolBroken(f"卡上 identity_entries 的 {entry} 不在樹上——04 的閉包從哪裡開始都不知道，這一跑不算數")
-        came = reach(entry, graph)
-        inside = came.keys() & graph.keys()
-        packages = sum(graph[name].is_package for name in inside)
-        note(f"04 閉包 {entry}：含父套件 {len(inside)} 支、不含 {len(inside) - packages} 支")
+        closure = reach(entry, graph).keys() & graph.keys()
+        packages = sum(graph[name].is_package for name in closure)
+        note(f"04 閉包 {entry}：含父套件 {len(closure)} 支、不含 {len(closure) - packages} 支")
+        came = reach(entry, graph, lambda _name: True)
+        inside |= came.keys()
         bad += [
             f"04 的物理閉包碰到直解新檔 {name}（{route(came, name)}）——會換掉 04 的物理身分，存下的結果全部要重算"
             for name in sorted(came) if gates.is_new(name)
         ]
-        bad += [
-            f"{graph[name].rel}:{line} 在 04 的物理閉包裡，字串卻指到直解新檔 {target}"
-            for name in sorted(inside) for target, line in sorted(graph[name].launches.items()) if gates.is_new(target)
-        ]
+        if before is not None:
+            past = reach(entry, before.graph, lambda _name: True)
+            bad += [
+                f"04 的物理閉包多走到 {name}（{route(came, name)}），範圍起點沒有它——會換掉 04 的物理身分；"
+                "核過真的要進，才寫進卡上的 identity_additions"
+                for name in sorted(came.keys() & graph.keys() - past.keys() - added) if not gates.is_new(name)
+            ]
+    bad += [f"identity_additions 的 {name} 沒有進第四階段的物理那一串——登記同一批撤掉" for name in sorted(added - inside)]
+    return bad
+
+
+# ── 跟範圍起點比：新檔、新線、看不出目的的啟動 ─────────────────────────────
+
+
+def _reader_hits(graph: Graph, gates: Gates, before: Before | None, card: Mapping[str, object]) -> list[str]:
+    """舊替身只准原來那幾支讀。含舊替身的計算目的逐支寫出讀者；其他舊替身不准比起點多長讀者。"""
+    olds = _old_surrogates(graph, gates)
+    locked = {(source, target) for source, target in gates.calculation if target in olds}
+    actual: defaultdict[str, dict[str, int]] = defaultdict(dict)
+    for node in graph.values():
+        for target, line in {**node.launches, **{t: line for t, (line, _symbols) in node.imports.items()}}.items():
+            if target in olds and node.name != target:
+                actual[target][node.name] = line
+    bad: list[str] = []
+    for source, target in sorted(locked):
+        readers = {name: line for name, line in actual[target].items() if gates.top(name) == source}
+        bad += [f"{graph[name].rel}:{line} 計算目的 {target} 裡還有舊替身，surrogate_readers 沒有登記這個讀者"
+                "——舊替身不准再長新讀者" for name, line in sorted(readers.items()) if name not in gates.heirs(target)]
+    bad += [f"surrogate_readers 的 {heir} 已經不拿它了（{target}）——這一筆同批撤掉"
+            for target, _origin, heir in sorted(gates.readers) if target in olds and heir not in actual[target]]
+    bad += [f"surrogate_readers 的 {target} 已經抽乾淨，沒有舊替身了——這一筆同批撤掉"
+            for target in sorted({target for target, _origin, _heir in gates.readers} - olds)]
+    if before is None:
+        return bad
+    settings = card.get("settings")
+    past = {tuple(text.replace(EQUALS, ARROW).split(ARROW)[:2]) for text in setting_strings(settings, "surrogate_readers")
+            } if isinstance(settings, dict) and "surrogate_readers" in settings else set()
+    bad += [f"surrogate_readers 的 {target} 多了原讀者 {origin}：範圍起點那一版它沒在讀——承接檔要寫清楚是接誰的"
+            for target, origin, _heir in sorted(gates.readers)
+            if target not in before.old_lines(origin) and (target, origin) not in past]
+    frozen = {(bucket.target, heir) for bucket in gates.buckets for _origin, heir in bucket.readers}
+    for target, readers in sorted(actual.items()):
+        for name, line in sorted(readers.items()):
+            if (target in before.old_lines(name) or name in gates.lists["surrogate_modules"] or name in gates.heirs(target)
+                    or (target, name) in frozen or (gates.top(name), target) in locked):
+                continue
+            bad.append(f"{graph[name].rel}:{line} 新接到舊替身 {target}，範圍起點沒有這條線——舊替身不准再長新讀者；"
+                       "真的是拆檔就在 surrogate_readers 寫「目的 -> 原讀者=承接檔」送審")
+    return bad
+
+
+def _growth_hits(graph: Graph, gates: Gates, before: Before) -> list[str]:
+    """這次新增的檔與新接的線，跟直解有關的都要先分類；無關的只印名字。"""
+    fresh = {name for name in graph.keys() - before.graph.keys() if not gates.is_new(name) and not graph[name].is_package}
+    lent = _lent(graph, gates, (name for name in graph if gates.is_new(name)))
+    old_side, direct = _old_surrogates(graph, gates), gates.lists["direct_reachable_old"]
+    bad = [
+        f"{graph[name].rel} 是新檔 {name}，卡上沒有分組——{gates.role_package} 裡的新檔先歸到評分、找法、工作、純型別或外層，"
+        "不准默認成舊檔"
+        for name in sorted(fresh) if gates.top(name) == gates.role_package and not gates.role(name) and name not in old_side
+    ]
+    borrowed = {target for _source, target in gates.allow} | {bucket.target for bucket in gates.buckets}
+    for name, node in sorted(graph.items()):
+        grouped = bool(gates.role(name)) and gates.top(name) == gates.role_package
+        if gates.is_new(name) or node.is_package or name in old_side or not (grouped or name in lent and name != gates.scheme):
+            continue
+        for target in sorted({*node.imports, *node.launches} - before.old_lines(name)):
+            known = (gates.is_new(target) or gates.role(target) or target in direct or target in old_side or target in borrowed
+                     or (gates.top(name), target) in gates.calculation)
+            if known or target not in graph or graph[target].is_package or not (name in lent or target in fresh):
+                continue
+            line = node.launches[target] if target in node.launches else node.imports[target][0]
+            bad.append(f"{node.rel}:{line} 新接到 {target}，卡上沒有分類——直解那條鏈多走到的檔先核再寫進 direct_reachable_old")
+    said = {name for name in fresh if not any(name in hit for hit in bad)}
+    if said:
+        note(f"範圍內另有新檔 {len(said)} 支，沒碰到上面任何一道門、也不歸直解分組：{sorted(said)}")
+    return bad
+
+
+def _hidden_hits(graph: Graph, gates: Gates, before: Before | None) -> list[str]:
+    """直解那條鏈與第四階段那一串裡，看不出目的的啟動列。原來就有的不翻舊帳，這次新增的要登記目的。"""
+    news = {name for name in graph if gates.is_new(name)}
+    watched = _lent(graph, gates, news) | news | {
+        name for name in graph if gates.role(name) and gates.top(name) == gates.role_package}
+    for entry in gates.lists["identity_entries"]:
+        watched |= reach(entry, graph).keys()
+    bad: list[str] = []
+    for name in sorted(watched & graph.keys()):
+        node = graph[name]
+        old = before.graph.get(name) if before else None if gates.is_new(name) else node
+        past = [text for _line, text in old.hidden] if old else []
+        fresh = [(line, text) for line, text in node.hidden if text not in past]
+        if len(fresh) > len(gates.launches.get(name, ())):
+            bad += [f"{node.rel}:{line} 啟動別的程式卻看不出目的（{text[:80]}）——把模組名或腳本路徑寫出來，"
+                    "或核過之後寫進卡上的 launch_declared，一列一筆" for line, text in fresh]
+    bad += [f"launch_declared 的 {name} 沒有看不出目的的啟動了——登記同一批撤掉"
+            for name in sorted(gates.launches) if name not in graph or not graph[name].hidden]
+    return bad
+
+
+def _static_hits(graph: Graph, gates: Gates, pages: Mapping[str, Path], before: Before | None) -> list[str]:
+    """直解新檔提到的、卡上具名已切換的、這次才新增的網頁檔：一路追到底，不准拿舊替身的資源與路由。
+
+    還沒切換的舊頁不在這裡：它們要到切換那一批才寫進 ``direct_static_entries``。
+    """
+    entries = gates.lists["direct_static_entries"]
+    bad = [f"direct_static_entries 的 {rel} 不在樹上——切換過的頁面不可缺" for rel in sorted(entries - pages.keys())]
+    by_name: defaultdict[str, set[str]] = defaultdict(set)
+    for rel in pages:
+        by_name[rel.rsplit("/", 1)[-1]].add(rel)
+    queue = sorted((entries | (before.new_pages if before else frozenset())) & pages.keys())
+    for name in sorted(_lent(graph, gates, (name for name in graph if gates.is_new(name))) & graph.keys()):
+        for _line, text in graph[name].strings:
+            queue += sorted(rel for page in pages_named(text) for rel in by_name.get(page, ()))
+    banned = sorted({path.rsplit("/", 1)[-1] for path in gates.lists["surrogate_resources"]} | gates.lists["surrogate_strings"])
+    seen: set[str] = set()
+    for rel in queue:
+        if rel in seen or not pages[rel].is_file():
+            continue
+        seen.add(rel)
+        for line, text in static_lines(_read_text(pages[rel], rel)):
+            bad += [f"{rel}:{line} 直解這一側的網頁檔提到 {word}——舊替身的網頁檔與路由不准從這裡去拿" for word in banned if word in text]
+            queue += sorted(found for page in pages_named(text) for found in by_name.get(page, ()))
     return bad
 
 
@@ -1087,21 +1318,43 @@ def _parse(path: Path, rel: str) -> ast.Module:
         raise ToolBroken(f"{rel} 第 {exc.lineno} 行剖不開（{exc.msg}）——我沒看懂就不出結論") from exc
 
 
+def _declare_launches(graph: Graph, gates: Gates) -> None:
+    """登記過目的的啟動列當成一條真的線：登記不是放行，後面每一道門照樣往下追。"""
+    for name, targets in gates.launches.items():
+        for target in targets:
+            if target != OUTSIDE and target not in graph:
+                raise ToolBroken(f"launch_declared 的目的 {target} 不在樹上（外部程式請寫「{OUTSIDE}」）")
+            if name in graph and target != OUTSIDE:
+                node = graph[name]  # 換一份新的：沒改過的檔跟起點那一版共用同一個節點，直接改會連舊的一起改掉
+                graph[name] = replace(node, launches={target: node.hidden[0][0] if node.hidden else 1, **node.launches})
+
+
 def _gate_hits(scan_root: Path, trees: Mapping[str, ast.Module], settings: dict[str, object],
-               gates: Gates, rel: str) -> list[str]:
-    """⑥⑦⑧：先把整棵樹讀成檔對檔的圖，再逐條判。"""
-    known = {module_name(path, settings)[0] for path in trees} | gates.named()
+               gates: Gates, rel: str, pages: Mapping[str, Path]) -> list[str]:
+    """⑥⑦⑧：先把整棵樹讀成檔對檔的圖，再逐條判；是 git 工作樹的根就再跟範圍起點那一版比。"""
+    known = Known.of({module_name(path, settings)[0] for path in trees} | gates.named(), gates.sections())
     graph: Graph = {}
     for path, tree in trees.items():
         node = file_node(tree, path, settings, known)
         graph[node.name] = node
-    return [
+    base, label = _base_revision(scan_root)
+    before = graph_before(scan_root, base, graph, settings, known) if base else None
+    card = _base_card(scan_root, base, rel) if base else {}
+    _declare_launches(graph, gates)
+    bad = [
         *_boundary_hits(graph, gates),
         *_expiry_hits(gates, date.today()),
-        *_ratchet_hits(scan_root, gates, rel),
         *_direct_hits(graph, gates),
-        *_identity_hits(graph, gates),
+        *_identity_hits(graph, gates, before),
+        *_reader_hits(graph, gates, before, card),
+        *_hidden_hits(graph, gates, before),
+        *_static_hits(graph, gates, pages, before),
     ]
+    if before is None:
+        note("掃描根不是 git 工作樹的根（樣本樹），沒有範圍起點可比：新檔、新線與凍結線的增減這一跑沒判")
+        return bad
+    note(f"範圍起點 {label}：從 {base[:9]} 那一版比新檔與新線")
+    return bad + _ratchet_hits(graph, gates, card, rel) + _growth_hits(graph, gates, before)
 
 
 def check(scan_root: Path, files: list[Path]) -> list[str]:
@@ -1140,7 +1393,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     if not trees:
         raise ToolBroken(f"{scan_root}/{root} 列得出 {len(picked)} 支 .py，磁碟上卻一支都讀不到——這一跑不算數")
     bad += _cycle_hits(graph)
-    bad += _gate_hits(scan_root, trees, settings, gates, card_rel)
+    bad += _gate_hits(scan_root, trees, settings, gates, card_rel, _static_files(scan_root, files, settings))
     return sorted(bad)
 
 

@@ -60,6 +60,11 @@ declared_empty = [
   "surrogate_strings",
   "identity_entries",
   "allow",
+  "direct_static_entries",
+  "launch_declared",
+  "surrogate_setting_keys",
+  "surrogate_readers",
+  "identity_additions",
 ]
 direct_stage = "M0"
 direct_stages = ["M0"]
@@ -94,4 +99,9 @@ surrogate_symbols = []
 surrogate_resources = []
 surrogate_strings = []
 identity_entries = []
+direct_static_entries = []
+launch_declared = []
+surrogate_setting_keys = []
+surrogate_readers = []
+identity_additions = []
 allow = []
