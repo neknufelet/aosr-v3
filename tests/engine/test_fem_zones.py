@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 from functools import lru_cache
+from typing import cast
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from aosr.physics import fem_helmholtz as fem
 from aosr.physics import report_surfaces
 from aosr.physics.fem_reduced import mesh_hash
 from aosr.materials.construction_models import ConstantImpedance
+from tests.engine import _plan_lining_probe
 
 
 ROOM = Room(3.0, 2.0, 1.5)
@@ -475,3 +477,74 @@ def test_zone_edges_that_collapse_a_zone_to_nothing_are_refused() -> None:
     with pytest.raises(ValueError, match="分區邊界太近"):
         generate_shoebox_mesh(room, max_frequency_hz=80.0, elements_per_wavelength=5,
                               sound_speed_m_s=343.0, random_seed=1, partitions=partitions)
+
+
+# ---- 長方形房間的貼材佔真的體積（#2168）：對獨立答案 ----
+# 題目、參考答案與門檻都是非長方形房那一套（#2167），做法寫在 ``_plan_lining_probe`` 同名（去掉 ``box_``）的函式；這裡全部走長方形房
+# 自己的入口，所以改動前的主線也跑得起來、只是數字不對。
+
+BOX_ANSWERS = (
+    "box_air_equals_bare_wall", "box_layered_wall_takes_no_room", "box_full_wall_absorber_matches_exact",
+    "box_absorber_over_cavity_matches_exact", "box_cavity_equals_longer_room", "box_piston_equals_smaller_room",
+    "box_piston_beside_absorber_equals_smaller_room", "box_fabric_over_absorber_and_cavity_matches_exact",
+    "box_fabric_inside_and_behind_matches_exact")
+
+
+@pytest.fixture(scope="module")
+def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
+    """全部在同一支子行程量一次。"""
+    return _plan_lining_probe.measure(
+        tmp_path_factory.mktemp("lining"), *BOX_ANSWERS, "box_fabrics_from_nothing_to_solid_match_exact",
+        "box_cavity_step_moves_the_energy_the_same_way", "box_mesh_volumes", "box_points_inside_lining_are_refused")
+
+
+@pytest.mark.parametrize("name", BOX_ANSWERS)
+def test_box_lining_matches_an_independent_answer(box_lining: dict[str, dict[str, object]], name: str) -> None:
+    """純空氣等於空房、原牆多層構造不佔房間、棉與空腔與布對解析解、空腔等於加長的房間、挖掉等於縮短的房間。"""
+    assert "error" not in box_lining[name], box_lining[name]
+    assert cast(float, box_lining[name]["relative"]) < 0.02, box_lining[name]
+    if "pointwise" in box_lining[name]:
+        _plan_lining_probe.assert_pointwise(box_lining[name])
+    if "peaks" in box_lining[name]:
+        peaks, exact = cast(list[float], box_lining[name]["peaks"]), cast(list[float], box_lining[name]["exact_peaks"])
+        assert len(exact) >= 3 and peaks == pytest.approx(exact, rel=5e-3)
+
+
+def test_box_fabric_answers_hold_from_nothing_to_solid(box_lining: dict[str, dict[str, object]]) -> None:
+    """布從近乎不存在到近乎實牆，都對得上解析解。"""
+    found = box_lining["box_fabrics_from_nothing_to_solid_match_exact"]
+    assert set(found) == {"1e-13", "1e-12", "1e-08", "PET_A", "PET_B", "1e+12"}, found
+    for name, row in found.items():
+        measured = cast(dict[str, float], row)
+        assert measured["relative"] < 0.02, (name, found)
+        _plan_lining_probe.assert_pointwise(measured)
+
+
+def test_moving_the_cavity_in_a_box_moves_the_energy_like_the_exact_solution(box_lining: dict[str, dict[str, object]]) -> None:
+    found = box_lining["box_cavity_step_moves_the_energy_the_same_way"]
+    count = len(_plan_lining_probe.FABRIC_AXIS)
+    assert found == {"10": [True] * count, "5": [True] * count}
+
+
+def test_box_linings_take_exactly_their_own_volume(box_lining: dict[str, dict[str, object]]) -> None:
+    """沒有體積模型的（圓孔板、黏住薄板的背襯）從房間裡挖掉、側邊是硬的；棉只佔沒被較厚那塊佔走的地方；
+    原牆自己的多層構造與實測表不佔體積。"""
+    found = box_lining["box_mesh_volumes"]
+    assert set(found) == {"carved", "bonded", "layered", "measured"}, found
+    for name, row in found.items():
+        measured = cast(dict[str, object], row)
+        for item in ("room", "cotton", "front", "hard"):
+            actual, expected = cast(list[float], measured[item])
+            assert actual == pytest.approx(expected, rel=1e-6), (name, item)
+        assert measured["hard_impedance"] is None, (name, found)  # 側邊不進聲
+
+
+def test_speakers_and_seats_inside_a_box_lining_are_refused(box_lining: dict[str, dict[str, object]]) -> None:
+    """切網格之前、只靠切好的網格各擋一次，點名是哪一支與哪面牆；貼材外 1 公分照算。"""
+    found = {name: str(text) for name, text in box_lining["box_points_inside_lining_are_refused"].items()}
+    assert "座位 seat" in found["seat"] and "x0" in found["seat"]
+    assert "喇叭 main" in found["speaker"] and "x0" in found["speaker"]
+    assert (found["outside"], found["mesh_outside"]) == ("", "")
+    assert found["before_meshing"] == found["mesh_seat"] == found["seat"] and found["mesh_speaker"] == found["speaker"]
+    for name, point in (("mesh_carved_seat", "座位 seat"), ("mesh_carved_speaker", "喇叭 main")):
+        assert "不在低頻網格裡" in found[name] and point in found[name]
