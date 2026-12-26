@@ -313,4 +313,6 @@ PYTHON_MINOR = (3, 12)
 # plan_linings、fem_sheets 三支，資料清單不變。
 # 沒貼材的平面房（四角切、前牆分區、斜牆分區、斜側牆四種）網格、分片鑰匙與低頻聲壓改前改後逐位相同；長方形房與第三階段替身照舊。
 # Florian 2026-12-25 核准做法，依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
-CODE_DIGEST = "380e89a8c8b7f92f2da6cbfc4f0889791a606bcc361f0d7375e3eac145a36d16"
+# #2167 物理變更（modal-v1 逐位不變、fem-v1 換）：照體積算的多孔層算出負耗散就停下報錯，放行的材料數字不變；閉包與資料清單不變。
+# Florian 2026-12-26 拍板要擋，依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
+CODE_DIGEST = "47df1c1eaed8e88829bcde5a07ae92e801694f5f0a95acf06bc8c994ed2c2b41"
