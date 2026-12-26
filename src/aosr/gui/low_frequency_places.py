@@ -5,6 +5,7 @@
 - 缺低頻：登記簿的低音那一段。
 - 左右差、座位差：這兩項是一整段的均方根、沒有存最差點，所以找計分那一段裡「裝得下一半以上」的最短一段，
   頻率權重同量法（每八度等權、格子切到上下界）。一半是「主要」兩個字的意思，不是另訂的分貝門檻。
+  左右差跟計分一樣，左右各自先去頭去尾平滑再相減（#2161），用的就是計分那把尺；座位差計分沒平滑，這裡也不平滑。
 
 圖上最多標兩處：扣最多的那一項一定標；左右差只在它是中低頻那幾項裡扣最多的時候標，兩支本來就很貼的房間不會被標一段。
 """
@@ -13,10 +14,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from aosr.gui.labels import LABELS
 from aosr.scoring.contract_base import FrequencyRange
+from aosr.scoring.low_frequency_three_axis import _Ruler
 from aosr.scoring.low_frequency_three_axis_contract import (
     LR_DIFFERENCE, CurveExtreme, ThreeAxisComponent, ThreeAxisEvaluation, ThreeAxisPayload, ThreeAxisScore)
 
@@ -94,10 +97,18 @@ def _squares(first: ScoredCurve, second: ScoredCurve) -> list[float] | None:
     return [gap for gap in gaps if gap is not None] if None not in gaps else None
 
 
-def _left_right_stretch(curves: Sequence[ScoredCurve], bounds: FrequencyRange) -> FrequencyRange | None:
-    mains = [curve for curve in curves if curve.receiver_role == "primary"]
-    squares = _squares(*mains) if len(mains) == 2 else None
-    return None if squares is None else main_stretch(mains[0].frequencies_hz, squares, bounds)
+def _left_right_stretch(curves: Sequence[ScoredCurve], evaluation: ThreeAxisEvaluation) -> FrequencyRange | None:
+    """左右差主要在哪一段：兩支主位各自用計分那把尺平滑再相減；只有一個頻點的尖針進不了分數，也不會被標出來。
+
+    不是剛好兩支，或宣告軸上計分讀得到的頻率點有缺，就不指。"""
+    ruler = _Ruler.on(evaluation.low_frequency_axis, evaluation.measure)
+    axis = [float(hz) for hz in ruler.frequencies]
+    mains = [dict(zip(curve.frequencies_hz, curve.level_db, strict=True)) for curve in curves if curve.receiver_role == "primary"]
+    levels = [[level for hz in axis if (level := main.get(hz)) is not None] for main in mains]
+    if len(levels) != 2 or any(len(level) != len(axis) for level in levels):
+        return None
+    left, right = (ruler.smooth(np.asarray(level, dtype=np.float64)) for level in levels)
+    return main_stretch(axis, [float(gap) ** 2 for gap in left - right], evaluation.measure.mid_band_hz)
 
 
 def _seat_stretch(curves: Sequence[ScoredCurve], bounds: FrequencyRange) -> FrequencyRange | None:
@@ -122,7 +133,7 @@ def _stretch(name: str, evaluation: ThreeAxisEvaluation, payload: ThreeAxisPaylo
         return (point.frequency_hz / reach, point.frequency_hz * reach), (roles[point.speaker_id],)
     both = tuple(roles[curve.speaker_id] for curve in payload.curves)
     if name == LR_DIFFERENCE:
-        return _left_right_stretch(curves, measure.mid_band_hz), both
+        return _left_right_stretch(curves, evaluation), both
     return (_seat_stretch(curves, measure.seat_range_hz) if name == "seat_rms_db" else measure.bass_range_hz), both
 
 

@@ -263,6 +263,20 @@ def _raised(seats: dict[str, ref.Curve], *bumps: tuple[float, float, float]) -> 
     return {name: curve + gain for name, curve in seats.items()}
 
 
+def _assert_shortest_half(place: LowFrequencyPlace, gap: ref.Curve) -> None:
+    """標的那一段裝得下中低頻左右差的一半以上，少任何一端的一點就不到一半：是最短的一段，不是隨便一段夠大的。
+
+    ``gap`` 由獨立硬算的平滑相減而來，跟計分扣的是同一個差。"""
+    hz = ref.axis_hz()
+    cells = dict(zip(*ref.band_cells(hz, ref.MID), strict=True))
+    whole = math.fsum(cell * gap[at] ** 2 for at, cell in cells.items())
+    held = [at for at in cells if place.low_hz <= hz[at] <= place.high_hz]
+    assert math.sqrt(whole) == pytest.approx(ref.band_rms(hz, gap, ref.MID))
+    assert math.fsum(cells[at] * gap[at] ** 2 for at in held) >= whole / 2
+    for shorter in (held[1:], held[:-1]):
+        assert math.fsum(cells[at] * gap[at] ** 2 for at in shorter) < whole / 2
+
+
 def test_left_right_place_is_the_shortest_scored_stretch_holding_half_of_the_difference(settings: ThreeAxisSettings) -> None:
     """130 Hz 一帶差 3 dB、210 Hz 一帶差 9 dB，計分範圍外的 270 Hz 差 20 dB：指 210 那一段，不被範圍外拉走。"""
     hz, flat = ref.axis_hz(), ref.flat_seats(ref.axis_hz())
@@ -270,15 +284,23 @@ def test_left_right_place_is_the_shortest_scored_stretch_holding_half_of_the_dif
     place = _places(flat, right, settings)["lr_diff_rms_mid_db"]
     assert 190.0 < place.low_hz < place.high_hz < 230.0
     assert place.roles == ("role-left", "role-right")
-    gap = right["main"] - flat["main"]
+    _assert_shortest_half(place, ref.slow_trimmed(hz, right["main"]) - ref.slow_trimmed(hz, flat["main"]))
+
+
+def test_left_right_place_skips_a_needle_the_score_does_not_count(settings: ThreeAxisSettings) -> None:
+    """132 Hz 只有一個頻點差 40 dB、196–225 Hz 整段差 3 dB：計分先平滑、尖針進不了分數，標的也要是整段那一處（#2161、#2178）。"""
+    hz, flat = ref.axis_hz(), ref.flat_seats(ref.axis_hz())
+    needle = int(np.argmin(np.abs(hz - 132.0)))
+    right = _raised(flat, (196.0, 225.0, 3.0), (float(hz[needle]), float(hz[needle]), -40.0))
+    raw = right["main"] - flat["main"]
+    smoothed = ref.slow_trimmed(hz, right["main"]) - ref.slow_trimmed(hz, flat["main"])
+    # 這一題真的分得出新舊：沒平滑時那一個頻點自己就超過一半，平滑後它那裡一點差都不剩。
     cells = dict(zip(*ref.band_cells(hz, ref.MID), strict=True))
-    whole = math.fsum(cell * gap[at] ** 2 for at, cell in cells.items())
-    held = [at for at in cells if place.low_hz <= hz[at] <= place.high_hz]
-    assert math.sqrt(whole) == pytest.approx(ref.band_rms(hz, gap, ref.MID))
-    assert math.fsum(cells[at] * gap[at] ** 2 for at in held) >= whole / 2
-    # 少任何一端的一點就不到一半：是最短的一段，不是隨便一段夠大的。
-    for shorter in (held[1:], held[:-1]):
-        assert math.fsum(cells[at] * gap[at] ** 2 for at in shorter) < whole / 2
+    assert cells[needle] * raw[needle] ** 2 > math.fsum(cell * raw[at] ** 2 for at, cell in cells.items()) / 2
+    assert np.count_nonzero(raw == -40.0) == 1 and abs(smoothed[needle]) < TOLERANCE_DB
+    place = _places(flat, right, settings)["lr_diff_rms_mid_db"]
+    assert 190.0 < place.low_hz < place.high_hz < 230.0, place.place_text
+    _assert_shortest_half(place, smoothed)
 
 
 def test_a_difference_only_outside_the_scored_range_points_nowhere(settings: ThreeAxisSettings) -> None:
