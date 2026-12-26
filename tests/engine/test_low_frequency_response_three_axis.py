@@ -443,7 +443,7 @@ def test_first_layer_shows_the_scored_low_frequency_cost_and_the_ripple_moves_to
     assert not any("起伏" in item.label for item in summary.figures)
     side, ripple = summary.low_frequency.figures
     hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
-    left, right = (ref.rough_seats(hz, seed)["main"] for seed in (1, 101))
+    left, right = (ref.slow_trimmed(hz, ref.rough_seats(hz, seed)["main"]) for seed in (1, 101))  # 計分的左右差先各自平滑再相減（#2161）
     assert (side.label, side.value_text, side.detail_text) == (
         "左右差", f"{ref.band_rms(hz, left - right, ref.MID):.1f} dB", "100–250 Hz")
     assert ripple.label == "主位低頻起伏" and "不計分" in ripple.detail_text
