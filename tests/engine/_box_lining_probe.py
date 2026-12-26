@@ -5,8 +5,10 @@
 """
 from __future__ import annotations
 
+import base64
 import dataclasses
 import functools
+import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import cast
 from unittest.mock import patch
 
 import numpy as np
+from numpy.typing import NDArray
 
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.paths import config_path
@@ -25,10 +28,14 @@ from aosr.materials.construction_models import (
 )
 from aosr.physics import fem_batch, three_lane_report as box_report, three_lane_report_batch, three_lane_report_plan as plan_report
 from aosr.physics.plan_linings import plan_linings
+from aosr.physics.report_io import ReportInput
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone, mesh_partitions
 from aosr.physics.wall_surfaces import (
     WallSurfaceResponse, wall_normal_impedances, zoned_wall_normal_impedances,
 )
+from aosr.reporting.fem_slices import FemInputs
+from aosr.reporting.run_views_field import FieldSolve
+from aosr.reporting.scheme import Scheme
 from tests.engine import _plan_lining_probe
 from tests.engine._plan_lining_probe import (
     BOX, BOX_RECEIVERS, BOX_SOURCES, HARD, LAYERED_WALL, LIMITS, OMNI, PERFORATED, PET_A, Pressures, RHO, SHEER, SPEED,
@@ -403,10 +410,190 @@ def box_field_planes_see_the_lining() -> dict[str, object]:
             "solid_behind": float(np.sqrt(sheet[:, count:].max() / sheet[:, :count].max()))}
 
 
+def _cut_room_field(inputs: FemInputs, axis: int, cut_m: float, points: NDArray[np.float64]) -> FieldSolve:
+    """獨立答案：``axis`` 那一軸前面 ``cut_m`` 整段塞滿的房間，就是切短 ``cut_m``、切口換成硬牆的房間。沒有貼材，走長方形房原本
+    那張網格、原本那支組裝；取樣點是 ``points`` 平移過去的同一組。"""
+    from aosr.reporting.run_views_field import INSET_M, FieldPlane, solve_fem_with_field
+
+    class Moved(FieldPlane):
+        def points(self, room: Room) -> NDArray[np.float64]:
+            high = np.array((room.Lx, room.Ly, room.Lz)) - INSET_M
+            return np.asarray(np.clip(points - shift, INSET_M, high), dtype=np.float64)
+
+    shift = np.eye(3)[axis] * cut_m
+    sizes = np.array((inputs.room.Lx, inputs.room.Ly, inputs.room.Lz)) - shift
+    face = Wall.from_name(("x0", "y0")[axis])
+    smaller = dataclasses.replace(
+        inputs, room=Room(*(float(size) for size in sizes)), wall_impedances={**inputs.wall_impedances, face: None},
+        sources={name: Point(*(np.array(point.as_tuple()) - shift)) for name, point in inputs.sources.items()},
+        receivers={name: Point(*(np.array(point.as_tuple()) - shift)) for name, point in inputs.receivers.items()})
+    plane = Moved("moved", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), len(points), 1)
+    return solve_fem_with_field(smaller, (plane,))
+
+
+def _field_report(run: Callable[[], FieldSolve], bare: FemInputs, axis: int, cut_m: float, answer: FieldSolve | None) -> dict[str, object]:
+    """整張聲壓場：``axis`` 那一軸 ``cut_m`` 以內兩側貼了挖掉的板。``answer`` 是那一段整段塞滿時的獨立答案；沒給就是還留著縫，
+    那一段每一點都要有聲壓。剛好在切口上的取樣點貼著空氣，算有聲壓的那一邊。"""
+    from aosr.reporting.run_views import FIELD_LEVELS, NEAR_SOURCE_M, _field
+
+    try:
+        solved = run()
+    except ValueError as exc:
+        return {"error": str(exc)}
+    points = np.concatenate([plane.points(bare.room) for plane in solved.planes])
+    sealed = points[:, axis] < cut_m - 1e-9 if answer is not None else np.zeros(len(points), dtype=bool)
+    energy = np.array([solved.energy_by_speaker[name] for name in bare.sources])
+    stored = _field(solved, bare.room, bare.sources)
+    levels = np.array([np.concatenate([np.frombuffer(base64.b64decode(stored.speakers[name].planes[plane.name]), dtype=np.uint8).reshape(
+        len(solved.frequencies_hz), -1) for plane in solved.planes], axis=1) for name in bare.sources])
+    found: dict[str, object] = {
+        "points": len(points), "sealed": int(sealed.sum()), "pairs": len(solved.energies),
+        "all_finite": bool(np.isfinite(energy).all()) and bool(np.isfinite([row.max_db for row in stored.speakers.values()]).all()),
+        "silent_exactly_where_sealed": bool(((energy == 0.0) == sealed).all()),
+        "sealed_is_darkest": bool((levels[:, :, sealed] == FIELD_LEVELS).all())}
+    if answer is not None:
+        far = ~sealed & np.all([np.linalg.norm(points - np.array(point.as_tuple()), axis=1) > NEAR_SOURCE_M
+                                for point in bare.sources.values()], axis=0)
+        actual, exact = (np.sqrt(np.array([item.energy_by_speaker[name] for name in bare.sources])[:, :, far]) for item in (solved, answer))
+        seats, exact_seats = (np.sqrt(np.array([item.energies[s, r] for s in bare.sources for r in bare.receivers])) for item in (solved, answer))
+        found |= {"compared": int(far.sum()), "field": float(np.abs(actual - exact).max() / exact.max()),
+                  "seats": float(np.abs(seats - exact_seats).max() / exact_seats.max())}
+    return found
+
+
+def box_scheme_field_with_sealed_panels() -> dict[str, object]:
+    """整份方案走 ``solve_scheme_fem_with_field``：3×2×1.5 m，地板與天花（或只有地板）在 x 0～0.3 公尺貼圓孔板構造。``touching`` 兩塊
+    各 0.75 公尺剛好相碰、``overlapping`` 各 0.8 公尺、``to_the_wall`` 一塊 1.5 公尺剛好頂到對面、``past_the_wall`` 一塊 1.6 公尺；
+    ``gap`` 各 0.745 公尺留 1 公分縫。頻率軸換成一頻。"""
+    from aosr.config.capabilities import load_capabilities
+    from aosr.physics.report_io import solver_inputs
+    from aosr.reporting import _fem_slices_core as core, run_views_field
+    from aosr.reporting.scheme import Scheme
+    from aosr.reporting.validation import checked_scheme_inputs
+    from tests.engine._directivity import DIRECTIVITY
+
+    capabilities, real_axis, cut_m = load_capabilities(config_path("capabilities.toml")), low_frequency_axis_frequencies, 0.3
+
+    def one(name: LowFrequencyAxis) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        return (real_axis(name)[0][40],), real_axis(name)[1]
+
+    def checked(panel: SurfaceMaterial, *walls: str) -> tuple[Scheme, dict[tuple[str, str], tuple[object, ReportInput]]]:
+        document = cast(Scheme, _box_scheme("floor", panel)).model_dump(mode="json")
+        length, width = document["scene"]["room_m"]["Lx"], document["scene"]["room_m"]["Ly"]
+        for wall in walls:
+            document["scene"]["surface_zones_by_wall"][wall] = [
+                {"area": "rectangle", "id": name, "u_m": u, "v_m": [0.0, width], "material": material.model_dump(mode="json")}
+                for name, u, material in (("a", [0.0, cut_m], panel), ("b", [cut_m, length], HARD))]
+        scheme, documents = checked_scheme_inputs(Scheme.model_validate(document), capabilities=capabilities, directivity=DIRECTIVITY)
+        return scheme, cast(dict[tuple[str, str], tuple[object, ReportInput]], documents)
+
+    def panel(depth_m: float) -> MountedOnWall:
+        return MountedOnWall(layers=(PERFORATED[0], PERFORATED[1], AirLayer(thickness_m=depth_m - 0.062)), wall=HARD)
+
+    with patch.object(core, "low_frequency_axis_frequencies", one):
+        scheme, documents = checked(HARD)
+        solved = solver_inputs(next(iter(documents.values()))[1])
+        bare = core.fem_inputs(scheme, solved, materials_by_wall=_materials(HARD))
+        seat = Point(*scheme.receiver_set.primary.position_m)
+        points = np.concatenate([plane.points(bare.room) for plane in run_views_field.field_planes(bare.room, tuple(bare.sources.values()), seat)])
+        answer = _cut_room_field(bare, 0, cut_m, points)
+        both = ("floor", "ceiling")
+        return {name: _field_report(functools.partial(run_views_field.solve_scheme_fem_with_field, *checked(panel(depth_m), *walls)), bare, 0, cut_m,
+                                    None if name == "gap" else answer)
+                for name, depth_m, walls in (("touching", 0.75, both), ("overlapping", 0.80, both), ("to_the_wall", 1.5, both[:1]),
+                                             ("past_the_wall", 1.6, both[:1]), ("gap", 0.745, both))}
+
+
+def box_narrow_room_field_with_sealed_panels() -> dict[str, object]:
+    """方案收的房間每一軸至少 1 公尺，更窄的直接走結果頁聲壓場那一支：寬 1.3、高 1.0 公尺，x0、xL（或只有 x0）在 y 0～0.65 公尺貼
+    12 公分圓孔板構造。名字是房間長度，單位公分；25 公分那間留 1 公分縫。"""
+    from aosr.reporting.run_views_field import field_planes, solve_fem_with_field
+
+    axis, width, height, cut_m = (60.0, 180.0), 1.3, 1.0, 0.65
+    panel = MountedOnWall(layers=PERFORATED, wall=HARD)
+    found: dict[str, object] = {}
+    for length, walls in ((0.24, ("x0", "xL")), (0.22, ("x0", "xL")), (0.12, ("x0",)), (0.11, ("x0",)), (0.25, ("x0", "xL"))):
+        outline, materials = Room(length, width, height), _materials(HARD)
+        room = dataclasses.replace(_box(length, width, height), zones=tuple((wall, _strips(cut_m, width, height, panel, HARD)) for wall in walls))
+        zones = cast(dict[str, tuple[SurfaceZone, ...]], _box_zones(room, materials))
+        impedances, zone_impedances = zoned_wall_normal_impedances(outline, zones, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+        linings = plan_linings(walls={wall.wall_name(): HARD for wall in Wall.all() if wall.wall_name() not in walls}, zones=room.zone_map(),
+                               corner_materials={}, corner_zones={}, frequencies_hz=axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+        bare = FemInputs(room=outline, wall_impedances=wall_normal_impedances(materials, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED),
+                         density_kg_m3=RHO, sound_speed_m_s=SPEED, frequencies_hz=axis, sources={"s": Point(length / 2.0, 1.1, 0.3)},
+                         receivers={"a": Point(length / 2.0, 0.85, 0.7)})
+        lined = dataclasses.replace(bare, wall_impedances=impedances, zone_impedances=zone_impedances, partitions=mesh_partitions(outline, zones),
+                                    linings=linings)
+        planes = field_planes(outline, tuple(bare.sources.values()), bare.receivers["a"])
+        with patch("aosr.reporting.run_views_field.display_indices", lambda frequencies: tuple(range(len(frequencies)))):
+            answer = None if length == 0.25 else _cut_room_field(bare, 1, cut_m, np.concatenate([plane.points(outline) for plane in planes]))
+            found[f"{100.0 * length:.0f}"] = _field_report(functools.partial(solve_fem_with_field, lined, planes), bare, 1, cut_m, answer)
+    return found
+
+
+def box_critical_width_mirrors() -> dict[str, object]:
+    """x0 牆上一條窄帶貼 12 公分圓孔板或 6 公分棉，窄帶與喇叭一起左右鏡像；寬剛好 0.2 毫米（兩倍焊接距離）的，差值相減只差捨入，
+    落在界線哪一邊看它在牆上的位置。``middle`` 在 2 公尺寬的牆中間、``end`` 在 5 公尺寬的牆端；``wider`` 是 0.3 毫米的對照。
+    ``ceiling`` 是天花上的同一種窄帶（另一支併線）、``v`` 是高度方向的窄帶。喇叭在窄帶裡，每格依序是原本與鏡像：長方形房
+    兩個、零切角平面房兩個；放行就寫下網格裡貼材的體積。``far`` 的喇叭在房間中間；``bare strip`` 反過來，窄帶是原牆、兩旁貼棉。"""
+    panel, cotton = (MountedOnWall(layers=layers, wall=HARD) for layers in (PERFORATED, (_porous(0.06),)))
+
+    def cells(low: float, high: float, end: float, other: float, material: SurfaceMaterial, along: str) -> tuple[RectangleZone, ...]:
+        beside = cotton if material == HARD else HARD
+        cuts = [cut for cut in (("a", 0.0, low, beside), ("b", low, high, material), ("c", high, end, beside)) if cut[1] < cut[2]]
+        return tuple(RectangleZone.model_validate({"area": "rectangle", "id": name, along: (start, stop), "v_m" if along == "u_m" else "u_m": (0.0, other),
+                                                   "material": item.model_dump(mode="json")}) for name, start, stop, item in cuts)
+
+    def answers(size: tuple[float, float, float], wall: str, pair: Sequence[tuple[float, float]], end: float, other: float,
+                material: SurfaceMaterial, speaker: Callable[[float], Point], along: str = "u_m") -> list[str]:
+        texts = []
+        for route in (solve_box, solve):
+            for low, high in pair:
+                room = dataclasses.replace(_box(*size), zones=((wall, cells(low, high, end, other, material, along)),))
+                try:
+                    mesh, _ = lined_mesh(functools.partial(route, room, _materials(HARD), (100.0,), {"main": speaker((low + high) / 2.0)},
+                                                           {"main": Point(1.6, 0.7, 0.6)}))
+                    texts.append(json.dumps(domain_volumes(mesh), sort_keys=True))
+                except IndexError:  # 走到求解了，但沒切過貼材的網格
+                    texts.append("放行，貼材不見了")
+                except ValueError as exc:
+                    texts.append(str(exc))
+        return texts
+
+    small, wide = (3.0, 2.0, 1.5), (3.0, 5.0, 1.5)
+    middle, end = ((0.2005, 0.2007), (1.7993, 1.7995)), ((0.0, 0.0002), (4.9998, 5.0))
+    return {
+        "middle": answers(small, "x0", middle, 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),
+        "middle far": answers(small, "x0", middle, 2.0, 1.5, panel, lambda _y: Point(1.5, 1.0, 0.6)),
+        "bare strip": answers(small, "x0", middle, 2.0, 1.5, HARD, lambda _y: Point(1.5, 1.0, 0.6)),
+        "end perforated": answers(wide, "x0", end, 5.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),
+        "end cotton": answers(wide, "x0", end, 5.0, 1.5, cotton, lambda y: Point(0.03, y, 0.6)),
+        "ceiling": answers(small, "ceiling", ((0.2005, 0.2007), (2.7993, 2.7995)), 3.0, 2.0, panel, lambda x: Point(x, 1.0, 1.42)),
+        "v": answers(small, "x0", ((0.2005, 0.2007), (1.2993, 1.2995)), 1.5, 2.0, panel, lambda z: Point(0.08, 1.0, z), "v_m"),
+        "wider": answers(small, "x0", ((0.2005, 0.2008), (1.7992, 1.7995)), 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6))}
+
+
+def box_narrow_end_strip_is_mirrored() -> dict[str, dict[str, float]]:
+    """5 公尺寬的 x0 牆，端邊一條 0.3 毫米寬的圓孔板或棉（比兩倍焊接距離寬，照貼）：整間房左右鏡像，聲壓同一組。"""
+    found, width, height = {}, 5.0, 1.5
+    for name, layers in (("perforated", PERFORATED), ("cotton", (_porous(0.06),))):
+        strip, answers = MountedOnWall(layers=layers, wall=HARD), []
+        for cuts, side in (((("b", 0.0, 0.0003, strip), ("c", 0.0003, width, HARD)), 1.0),
+                           ((("a", 0.0, width - 0.0003, HARD), ("b", width - 0.0003, width, strip)), -1.0)):
+            room = dataclasses.replace(_box(3.0, width, height), zones=(("x0", tuple(
+                RectangleZone(area="rectangle", id=zone, u_m=(low, high), v_m=(0.0, height), material=material) for zone, low, high, material in cuts)),))
+            sources, receivers = ({key: Point(x, 2.5 + side * (y - 2.5), 0.6) for key, x, y in rows} for rows in (
+                (("s", 1.1, 0.4),), (("a", 0.2, 0.05), ("b", 1.6, 0.9))))
+            answers.append(solve_box(room, _materials(HARD), (60.0, 110.0), sources, receivers))
+        found[name] = _compared(answers[0], answers[1])
+    return found
+
+
 CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     box_equals_zero_cut_plan, box_is_reciprocal, box_mesh_volumes,
     box_without_volume_is_untouched, box_scheme_refusals, box_edges_on_both_sides, box_slice_key_and_entries,
-    box_field_planes_see_the_lining)} | {f"box_{item.__name__}": _on_box(item) for item in (
+    box_field_planes_see_the_lining, box_scheme_field_with_sealed_panels, box_narrow_room_field_with_sealed_panels,
+    box_critical_width_mirrors, box_narrow_end_strip_is_mirrored)} | {f"box_{item.__name__}": _on_box(item) for item in (
     air_equals_bare_wall, layered_wall_takes_no_room, full_wall_absorber_matches_exact, absorber_over_cavity_matches_exact,
     cavity_equals_longer_room, cavity_step_moves_the_energy_the_same_way, piston_equals_smaller_room,
     piston_beside_absorber_equals_smaller_room, fabric_over_absorber_and_cavity_matches_exact,

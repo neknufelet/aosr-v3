@@ -139,7 +139,11 @@ def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, 
 
 def test_box_equals_a_zero_cut_plan_with_the_same_linings(box_lining: dict[str, dict[str, object]]) -> None:
     """同一間房、同一組貼材（包布棉加空腔、挖掉的圓孔板、天花半面棉）：長方形房與零切角平面房同一個答案。前牆同一面時是
-    同一張網格，只准差捨入；換一面當前牆是另一張網格，用離散誤差的尺。一次一對的入口跟整批的只准差捨入。"""
+    同一張網格，只准差捨入；換一面當前牆是另一張網格，用離散誤差的尺。一次一對的入口跟整批的只准差捨入。
+
+    「換前牆只差離散誤差」只對厚度不同的相鄰貼材成立（這間房就是）。相鄰兩塊一樣厚、材料不同時，牆角重疊處照決策紙
+    ``wall-constructions-three-lanes-komatsu-measured-table.md``「較厚的佔走，一樣厚照牆名順序」給誰；平面房換了前牆，同一面
+    牆的名字跟著變、重疊處就換一塊佔，兩邊差的是佔位規則，不是網格誤差，不能拿這裡的 2% 去量。"""
     found = box_lining["box_equals_zero_cut_plan"]
     assert "error" not in found, found
     batch, single, turned = (cast(dict[str, float], found[name]) for name in ("batch", "one_by_one", "other_front_wall"))
