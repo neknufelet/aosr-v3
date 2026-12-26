@@ -27,8 +27,9 @@ from aosr.gui import result_choices
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.result_list import ResultList
 from aosr.gui.jobs import ResultStatus
-from aosr.gui.result_summary import build_summary
+from aosr.gui.result_summary import ResultSummary, build_summary
 from aosr.gui.result_view import build_result_view
+from aosr.gui.zone_result import improvement
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, _shown_as_stored, load_result
 from aosr.reporting.low_frequency_display import low_frequency_response_lines, low_frequency_response_note
 from aosr.reporting.result import ResultOrigin, SchemeResult
@@ -63,6 +64,7 @@ from tests.engine._search_store_cases import settings_document
 from tests.engine._stage_one_low_frequency_curves import AXIS_HZ, DIRECTIONS, candidate, speaker
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._placement import POINT_PLACEMENT
+from tests.engine.test_gui_compare_view import _renamed
 from tests.engine.test_low_frequency_response_reload import _context, saved as saved
 from tests.engine.test_low_frequency_three_axis import _pressures, _with_phase
 from tests.engine.test_ranking_recost import _PROVENANCE
@@ -412,10 +414,77 @@ def test_an_old_payload_is_never_ranked_with_the_new_ruler(saved: SchemeResult) 
         rank_candidates([_v1(saved).candidate], _registry(), _context(saved))
 
 
+def _summary(result: SchemeResult) -> ResultSummary:
+    return build_summary(result, build_result_view(result, quality_targets_path=TARGETS), _registry())
+
+
 def _figures(result: SchemeResult) -> dict[str, tuple[str, str, dict[str, str]]]:
-    view = build_result_view(result, quality_targets_path=TARGETS)
+    summary = _summary(result)
     return {item.key: (item.value_text, item.detail_text, item.channels)
-            for item in build_summary(result, view, _registry()).figures if item.key in ("low_frequency", "seats")}
+            for item in (*summary.figures, *summary.low_frequency.figures)}
+
+
+def _with_low(result: SchemeResult, curves: StageOneLowFrequencyInput) -> SchemeResult:
+    low = _measured(curves, _registry()).model_copy(update={"candidate_id": result.scheme.scheme_id})
+    return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
+        low if item.category is LF else item for item in result.candidate.evaluations)})})
+
+
+def test_first_layer_shows_the_scored_low_frequency_cost_and_the_ripple_moves_to_the_low_tab(saved: SchemeResult) -> None:
+    """#2163：第一層低頻那一格是正式的低頻扣分（跟分項表同一個數），不是不計分的起伏；左右差與起伏住低頻分頁。"""
+    result = _with_low(saved, _curves())
+    summary = _summary(result)
+    cost = next(item.cost for item in build_result_view(result, quality_targets_path=TARGETS).categories
+                if item.category == LF.value)
+    assert cost is not None
+    first = {item.key: item for item in summary.figures}
+    assert list(first) == ["reverberation", "low_frequency", "seats", "reflection", "flutter"]
+    assert (first["low_frequency"].label, first["low_frequency"].value_text) == ("低頻扣分", f"{cost:.1f}")
+    assert not any("起伏" in item.label for item in summary.figures)
+    side, ripple = summary.low_frequency.figures
+    hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
+    left, right = (ref.rough_seats(hz, seed)["main"] for seed in (1, 101))
+    assert (side.label, side.value_text, side.detail_text) == (
+        "左右差", f"{ref.band_rms(hz, left - right, ref.MID):.1f} dB", "100–250 Hz")
+    assert ripple.label == "主位低頻起伏" and "不計分" in ripple.detail_text
+    assert "越小越好" not in summary.model_dump_json()
+    assert summary.full_range_note == "150 Hz 以上含幾何聲學"
+
+
+def test_the_low_frequency_item_that_got_worst_is_named_with_its_cost(saved: SchemeResult) -> None:
+    """#2163：右邊整條比左邊大 3 dB 的貼法，只有左右差變差：點名它、寫多扣幾分；對調兩邊就沒有變差的項目。"""
+    left = ref.rough_seats(ref.axis_hz(LowFrequencyAxis.SEARCH_48), 1)
+    even, tilted = (_with_low(_renamed(saved, name), ref.energies(left, {seat: curve + gap for seat, curve in left.items()}))
+                    for name, gap in (("even", 0.0), ("tilted", 3.0)))
+    worst = improvement(tilted, even, _registry()).low_frequency_worst
+    assert worst is not None
+    assert (worst.label, worst.value_text, worst.detail_text) == ("變差最多", "中低頻左右差", "扣分多 3.0")
+    assert improvement(even, tilted, _registry()).low_frequency_worst is None
+
+
+@pytest.mark.parametrize(("gap_db", "words"), [(0.04, "扣分多不到 0.1"), (0.08, "扣分多 0.1"), (0.0, None)])
+def test_a_small_step_back_is_still_named_and_a_tie_or_an_all_round_gain_is_not(
+        saved: SchemeResult, gap_db: float, words: str | None) -> None:
+    """#2163：左右差只多 0.04 dB 也是變差，照樣點名、寫不到 0.1；一樣大、或反過來每一項都沒變差，就沒有這一列。"""
+    left = ref.rough_seats(ref.axis_hz(LowFrequencyAxis.SEARCH_48), 4)
+    even, tilted = (_with_low(_renamed(saved, name), ref.energies(left, {seat: curve + gap for seat, curve in left.items()}))
+                    for name, gap in (("even", 0.0), ("tilted", gap_db)))
+    worst = improvement(tilted, even, _registry()).low_frequency_worst
+    assert (worst and (worst.value_text, worst.detail_text)) == (words and ("中低頻左右差", words))
+    assert improvement(even, tilted, _registry()).low_frequency_worst is None
+
+
+def test_a_tiny_step_back_the_table_calls_worse_is_named_too(saved: SchemeResult) -> None:
+    """#2163：左右差只多 5e-10 dB、剛好跨過 17.65：改善表說變差、卡片 17.6 → 17.7，就一定要點名是哪一項；反過來是全改善，沒有這一列。"""
+    left = ref.rough_seats(ref.axis_hz(LowFrequencyAxis.SEARCH_48), 4)
+    before, after = (_with_low(_renamed(saved, name), ref.energies(left, {seat: curve + gap for seat, curve in left.items()}))
+                     for name, gap in (("before", 0.02789468965220456), ("after", 0.02789469015220456)))
+    assert [_figures(item)["low_frequency"][0] for item in (before, after)] == ["17.6", "17.7"]
+    found = improvement(after, before, _registry())
+    assert [row.verdict for row in found.rows if row.category == "低頻頻響"] == ["worse"]
+    worst = found.low_frequency_worst
+    assert worst is not None and (worst.value_text, worst.detail_text) == ("中低頻左右差", "扣分多不到 0.1")
+    assert improvement(before, after, _registry()).low_frequency_worst is None
 
 
 def test_result_page_figures_keep_their_meaning_under_the_new_ruler(saved: SchemeResult) -> None:
@@ -424,14 +493,12 @@ def test_result_page_figures_keep_their_meaning_under_the_new_ruler(saved: Schem
     seats = {"left": ref.rough_seats(hz, 1), "right": ref.rough_seats(hz, 101)}
     own = {side: ref.band_rms(hz, ref.off_own_line(hz, item["main"]), ref.FIT) for side, item in seats.items()}
     spread = {side: ref.curve_numbers(hz, item)["seat_rms_db"] for side, item in seats.items()}
-    low = _measured(_curves(), _registry()).model_copy(update={"candidate_id": saved.scheme.scheme_id})
-    figures = _figures(saved.model_copy(update={"candidate": saved.candidate.model_copy(update={"evaluations": tuple(
-        low if item.category is LF else item for item in saved.candidate.evaluations)})}))
-    assert figures["low_frequency"] == (f"{sum(own.values()) / 2:.1f} dB", "30–300 Hz · 不計分",
-                                        {side: f"{value:.1f} dB" for side, value in own.items()})
+    figures = _figures(_with_low(saved, _curves()))
+    assert figures["low_ripple"] == (f"{sum(own.values()) / 2:.1f} dB", "30–300 Hz · 不計分",
+                                     {side: f"{value:.1f} dB" for side, value in own.items()})
     assert figures["seats"] == (f"{sum(spread.values()) / 2:.1f} dB", "主位與周圍 6 點",
                                 {side: f"{value:.1f} dB" for side, value in spread.items()})
-    assert len(set(figures["low_frequency"][2].values())) == 2  # 左右不同，分得出「兩支都印同一支」
+    assert len(set(figures["low_ripple"][2].values())) == 2  # 左右不同，分得出「兩支都印同一支」
 
 
 def test_placement_rows_of_an_old_search_keep_the_stored_numbers(saved: SchemeResult) -> None:
@@ -459,7 +526,8 @@ def test_an_old_result_shown_as_stored_still_opens(saved: SchemeResult) -> None:
     assert {item.category for item in old.candidate.evaluations} - {item.category for item in shown.candidate.evaluations} == {LF}
     assert note.endswith("這幾類現在的評分不認得，先不顯示：低頻頻響")
     assert build_result_view(shown, quality_targets_path=TARGETS).ranking_status == "rankable"
-    assert _figures(shown)["low_frequency"][0] == "量不到"
+    figures = _figures(shown)
+    assert {figures[key][0] for key in ("low_frequency", "left_right", "low_ripple")} == {"量不到"}
 
 
 # ---- 左右差改成先平滑再相減之前存下的檔（#2161） ----
@@ -558,10 +626,10 @@ def _as_unsmoothed(result: SchemeResult) -> SchemeResult:
         "settings_fingerprint": old["settings_fingerprint"], "raw_quantities": tuple(
             item.model_copy(update={"value": raw}) if item.name == "lr_diff_rms_mid_db" else item
             for item in low.raw_quantities)}).model_dump())
-    return _with_low(result, changed)
+    return _with_category(result, changed)
 
 
-def _with_low(result: SchemeResult, low: CategoryEvaluation) -> SchemeResult:
+def _with_category(result: SchemeResult, low: CategoryEvaluation) -> SchemeResult:
     return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
         low if item.category is LF else item for item in result.candidate.evaluations)})})
 
@@ -683,7 +751,7 @@ def test_a_search_on_the_present_ruler_still_recommends(
     assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(True, True), (False, False)]
     assert "扣分較多" in fields["cards"][1]["note"] and "notice" not in fields
     assert fields["stability_note"] == "沒有存下可用的 2 公分擺位檢查。"
-    blank = _with_low(now[HOLE], CategoryEvaluation.model_validate(_low(now[HOLE]).model_dump() | {
+    blank = _with_category(now[HOLE], CategoryEvaluation.model_validate(_low(now[HOLE]).model_dump() | {
         "state": EvaluationState.UNAVAILABLE, "payload": None, "raw_quantities": (), "reason_codes": (ReasonCode.MISSING_POINTS,)}))
     _searched(tmp_path / "blank", search_id, (blank, now[WIDE]), (4.0, 5.0), monkeypatch)
     assert "notice" not in _choice_fields(tmp_path / "blank", now[WIDE])  # 低頻不可估＝沒有數字，不是舊尺
@@ -717,7 +785,7 @@ def test_an_outer_fingerprint_alone_does_not_make_a_card_current(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: tuple[int, ...]) -> None:
     """#2161 審查第二輪：類別外層的設定指紋是現在的、低頻資料裡記的還是另一套權重，兩層矛盾就不准推薦。"""
     search_id, now = two_refined
-    stored = [_with_low(other_weights[n], _low(other_weights[n]).model_copy(update={
+    stored = [_with_category(other_weights[n], _low(other_weights[n]).model_copy(update={
         "settings_fingerprint": _low(now[n]).settings_fingerprint})) if n in swapped else now[n] for n in (HOLE, WIDE)]
     _searched(tmp_path, search_id, (stored[0], stored[1]), (4.0, 5.0), monkeypatch)
     fields = _choice_fields(tmp_path, stored[HOLE])

@@ -852,6 +852,10 @@ def test_the_zone_page_gets_the_pairing_from_the_limits_route(tmp_path: Path) ->
     assert found["centred"] == ["ceiling@c"] and found["alone"] == 1 and found["missed"] == []
     off = client.post("/api/zone-limits", json={"scheme": document, "design": searching(ALL_ZONES, left_right_symmetry="off")}).json()
     assert off["symmetry"]["enabled"] is False and off["symmetry"]["pairs"] == []
+    # 整間房關著，切區仍可以只這一次兩邊一起切（#2165）：鏡子在哪跟開著時同一份；開著時不另外給。
+    assert {key: off["cut_mirror"][key] for key in ("axis", "projections", "partners")} == {
+        key: found[key] for key in ("axis", "projections", "partners")} and found["axis"] is not None
+    assert "cut_mirror" not in body
     none = client.post("/api/zone-limits", json={"scheme": document, "design": None}).json()["symmetry"]
     assert none["available"] is True and none["enabled"] is True and none["searched"] == [] and none["pairs"] == []
     half = deepcopy(document)
