@@ -591,9 +591,12 @@ function originalLines(before, split) {
     ...(before.length > 1 ? {label: at ? "" : "原牆（L、R 各一條）"} : {})}));
 }
 // 縱軸照這份結果所有畫得出來的線（含沒勾的座位範圍與原牆）取整到 5 dB：關開哪一個，刻度都不跳。
+// 每一條都平在同一個 5 dB 整數上時，上下各留 5 dB（不然高度是 0，畫不出來）。
 function lowRange(curves) {
   const levels = curves.flatMap((curve) => curve.y).filter(Number.isFinite);
-  return levels.length ? [Math.floor(Math.min(...levels) / 5) * 5, Math.ceil(Math.max(...levels) / 5) * 5] : undefined;
+  if (!levels.length) return undefined;
+  const low = Math.floor(Math.min(...levels) / 5) * 5, high = Math.ceil(Math.max(...levels) / 5) * 5;
+  return low < high ? [low, high] : [low - 5, high + 5];
 }
 function lowPlaces(places) {
   const box = element("div", "rs-places");
@@ -609,12 +612,13 @@ function paneLow(pane) {
   const upTo = 300, summary = first.view.summary, low = summary.low_frequency;
   const figures = Object.fromEntries(allFigures(summary).map((figure) => [figure.key, figure]));
   const groups = seatChannels(resultScoredCurves), roles = new Set(groups.map(({role}) => role));
-  const baseline = first.baseline, original = byId("result-overlay").checked, bands = byId("result-bands").checked;
+  const baseline = first.baseline, original = byId("result-overlay").checked;
+  const spread = groups.some(({others}) => others.length), bands = spread && byId("result-bands").checked;  // 沒有周圍點可畫：開關收起來，圖說也不講
   const every = baseline ? resultScoredCurves(baseline, isPrimary, upTo) : [];
   const before = every.filter((curve) => groups.some(({role, main}) => role === curve.role && sameAxis(main.x, curve.x)));
   byId("result-overlay-label").hidden = !baseline;
   byId("result-split-label").hidden = !original || before.length < 2;
-  byId("result-bands-label").hidden = !groups.some(({others}) => others.length);
+  byId("result-bands-label").hidden = !spread;
   const box = element("div", "rs-chart");
   box.id = "low-chart";
   const around = bands ? `淡帶＝主位與 ${surroundingPointCount(groups)} 個周圍點的範圍` : "";

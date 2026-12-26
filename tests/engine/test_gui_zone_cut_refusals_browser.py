@@ -30,7 +30,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[Shared]:
-    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides", "made")) as found:
+    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides", "made", "once", "lost")) as found:
         yield found
 
 
@@ -218,16 +218,19 @@ def test_making_both_sides_the_same_writes_pairs_and_leaves_the_rest_bare(shared
     page.locator("#zone-symmetry-cut").click()
     before, broken, store, batch = page.evaluate(ZONES), ["PUT"], f"**/api/schemes/{name}", "**/api/zone-material/batch"
     page.route(batch, lambda route: route.fulfill(status=500, json={"error": "考卷故意不給改"}))
+    untouched = _state(page, folder, name)
     _confirm(page)
     expect(page.locator("#zone-mirror-why")).to_contain_text("考卷故意不給改")
-    assert page.evaluate(ZONES) == before
+    assert _state(page, folder, name) == untouched  # 剩餘改不成：方案一格都還沒寫，檔案一個字都沒動
     assert saved(folder, name, "yL") == right_before and [zone["area"] for zone in saved(folder, name, "y0")] == ["whole_wall"]
-    keys = _keys(folder, name)  # 網頁自己存過、還沒切的那一份（第一次存會補上既有的斜牆欄位，跟切區無關）
     page.unroute(batch)
+    page.evaluate("async () => { markStale(); await flushAutosave(); }")
+    keys = _keys(folder, name)  # 網頁自己存過、還沒切的那一份（第一次存會補上既有的斜牆欄位，跟切區無關）
     page.route(store, lambda route: route.fulfill(status=500, json={"error": "考卷故意存不進去"}) if route.request.method in broken else route.fallback())
     _confirm(page)
     expect(page.locator("#zone-mirror-why")).to_contain_text("考卷故意存不進去")
     assert page.evaluate(ZONES) == before and [zone["area"] for zone in saved(folder, name, "y0")] == ["whole_wall"]
+    expect(page.locator("#zone-page-unsaved")).to_have_text("改的還沒存進檔案")  # 放回去的那一份也還存不進去
     broken.clear()
     _confirm(page)
     expect(page.locator("#zone-mirror-map")).to_have_count(0)
@@ -249,6 +252,78 @@ def test_making_both_sides_the_same_writes_pairs_and_leaves_the_rest_bare(shared
     wait_settled(page)
     assert _left_modes(page)[bare] == "search"
     assert shared[1].page_errors == [] and [text for text in shared[1].console_errors if "Failed to load resource" not in text] == []
+
+
+Spot = tuple[float, ...]
+
+
+def _spot(zone: Record) -> Spot:
+    """這一塊在哪：u、v 的起訖；整面一塊是空的。"""
+    return tuple(float(edge) for name in ("u_m", "v_m") for edge in cast(list[float], zone.get(name) or []))
+
+
+def _sent_left(route: Route) -> dict[Spot, str]:
+    """這一次送出去存的左牆：每一塊在哪、配什麼做法。"""
+    body = cast(Record, route.request.post_data_json)
+    zones = cast(dict[str, list[Record]], cast(Record, body["scene"])["surface_zones_by_wall"])["y0"]
+    modes = cast(dict[str, dict[str, Record]], cast(Record, cast(Record, body["zone_design"])["settings"])["zones"])["y0"]
+    return {_spot(zone): cast(str, modes[cast(str, zone.get("id", "whole_wall"))]["mode"]) for zone in zones}
+
+
+@pytest.mark.parametrize("name", ["once", "lost"])
+def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared, folder: Path, name: str) -> None:
+    """圖面檢查慢、每秒的自動存檔先跑、之後一直 503（合批審查抓到的那一種）：送去存的只准是切完、剩餘也改好的一整份。
+    第一次就存成了（once）：算切成，畫面跟檔案同一份。檔案其實寫了、回覆卻丟了（lost）：畫面放回去，明講還沒存進檔案。"""
+    page = shared[1].page
+    window = _searched_sides(folder, name)
+    opened(shared, name)
+    before, plans, sent = page.evaluate(ZONES), cast(list[Route], []), cast(list[dict[Spot, str]], [])
+
+    def slow(route: Route) -> None:
+        if plans:
+            route.continue_()
+        else:
+            plans.append(route)
+
+    def store(route: Route) -> None:
+        if route.request.method != "PUT":
+            route.fallback()
+            return
+        sent.append(_sent_left(route))
+        if len(sent) > 1:
+            route.fulfill(status=503, json={"error": "考卷故意存不進去"})
+        elif name == "once":
+            route.continue_()
+        else:
+            assert route.fetch().ok
+            route.fulfill(status=503, json={"error": "考卷故意丟掉回覆"})
+
+    page.locator("#zone-symmetry-cut").click()
+    page.locator("#zone-mirror-apply").wait_for()
+    page.route("**/api/plan", slow)
+    page.route(f"**/api/schemes/{name}", store)
+    try:
+        with page.expect_response(lambda reply: reply.url.endswith(f"/api/schemes/{name}") and reply.request.method == "PUT"):
+            page.locator("#zone-mirror-apply").click()
+        assert len(plans) == 1 and len(sent[0]) == 4
+        assert {spot: mode for spot, mode in sent[0].items() if mode != "search"} == {_spot(window): "keep_original"}
+        page.wait_for_function("() => !autosaving")
+    finally:
+        _release(plans)
+    page.wait_for_function("() => !document.getElementById('zone-mirror-apply')?.disabled")
+    wait_settled(page)
+    assert {_spot(zone) for zone in saved(folder, name, "y0")} == set(sent[0])
+    if name == "once":
+        expect(page.locator("#zone-page-note")).to_contain_text("切成 3 對，剩餘 1 塊先不貼")
+        assert len(sent) == 1 and sorted(_left_modes(page).values()) == ["keep_original", "search", "search", "search"]
+        assert json.loads(page.evaluate(ZONES))[0]["y0"] == saved(folder, name, "y0")
+    else:
+        expect(page.locator("#zone-mirror-why")).to_contain_text("存不進去")
+        expect(page.locator("#zone-page-unsaved")).to_have_text("改的還沒存進檔案")
+        assert page.evaluate(ZONES) == before
+    page.unroute("**/api/plan")
+    page.unroute(f"**/api/schemes/{name}")
+    assert shared[1].page_errors == []
 
 
 def test_a_late_line_about_preparing_data_waits_until_the_cut_is_over(shared: Shared) -> None:

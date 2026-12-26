@@ -21,9 +21,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from aosr.geometry.plan_walls import CORNERS
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
 from aosr.gui.wall_words import OPPOSITE
-from aosr.gui.zone_areas import zone_areas
+from aosr.gui.zone_areas import ZoneAreas, zone_areas
 from aosr.gui.zone_cut_surfaces import surface_key
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MAX_BOXES, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall
@@ -42,6 +43,7 @@ _ZONES: TypeAdapter[tuple[SurfaceZone, ...]] = TypeAdapter(tuple[SurfaceZone, ..
 _HELD_WORDS: Final = {"fixed": "指定", "unknown": "待確認"}
 _FREE_KINDS: Final = ("search", "keep")
 ALREADY: Final = "左右兩面牆已經切得一樣，不用再切。"
+WALLS_TOO_SHORT: Final = "房間的牆推得太裡面或切角切得太大，算不出側牆剩多長；請先回 01 改房間形狀。"
 NOTHING_SHARED: Final = "左右兩面牆沒有同一個位置都能貼的地方，切不出一對。"
 _ALIGN: Final = f"請把兩面牆的門窗或分區的邊對齊，或錯開 {MIN_SIDE_M:g} 公尺以上，再按一次。"
 
@@ -88,7 +90,7 @@ class _Piece:
 
 
 def _real_span(scheme: Scheme, wall: str, length: float) -> Span:
-    """這一面側牆真的在的那一段；沒有平面就是整面。"""
+    """這一面側牆真的在的那一段；沒有平面就是整面。平面的前牆不一定是聽的那一面：照外框的牆名找，不認平面自己的左右。"""
     plan = scheme.scene.plan
     if plan is None:
         return 0.0, length
@@ -97,9 +99,11 @@ def _real_span(scheme: Scheme, wall: str, length: float) -> Span:
     try:
         edges = plan.plan_walls(room).edges(plan_limits())
     except ValueError as exc:
-        raise SymmetricCutError("房間的牆推得太裡面或切角切得太大，算不出側牆剩多長；請先回 01 改房間形狀。") from exc
-    ends = [frame.to_room(point)[along] for edge in edges if edge.wall in ("left", "right") and frame.box_wall(edge.wall) == wall
+        raise SymmetricCutError(WALLS_TOO_SHORT) from exc
+    ends = [frame.to_room(point)[along] for edge in edges if edge.wall not in CORNERS and frame.box_wall(edge.wall) == wall
             for point in (edge.start, edge.end)]
+    if not ends:
+        raise SymmetricCutError(WALLS_TOO_SHORT)
     low, high = min(ends), max(ends)
     return 0.0 if abs(low) <= EDGE_MERGE_TOL else low, length if abs(high - length) <= EDGE_MERGE_TOL else high
 
@@ -320,6 +324,25 @@ def _cut(document: dict[str, object], design: object, frame: Frame, side: _Side,
         raise SymmetricCutError(f"{name}切不了：分區的框超出牆面或互相重疊，請先在立面圖改好。") from exc
 
 
+def _shells_mirrored(areas: ZoneAreas, frame: Frame, pairs: Iterable[tuple[ZoneFrame, ZoneFrame]]) -> bool:
+    """每一對在真的房間殼上都互為鏡像；跟配對用同一支核（``_shell_differs``），兩邊不會講得不一樣。"""
+    return all(_shell_differs(areas, first, second, frame) is None for first, second in pairs)
+
+
+def _framed(wall: str, key: str, box: _Old | _Piece) -> ZoneFrame:
+    return ZoneFrame(f"{wall}@{key}", wall, box.u, box.v)
+
+
+def _already_mirrored(scheme: Scheme, frame: Frame, grid: _Grid, walls: tuple[str, str]) -> bool:
+    """不用再切：框已經一對一對，而且推牆或切角之後真的牆面也一樣。"""
+    if not grid.already_same():
+        return False
+    if scheme.scene.plan is None:
+        return True
+    pairs = {(grid.owner[0][cell], grid.owner[1][cell]) for cell in grid.cells if grid.role[0][cell] == "pair"}
+    return _shells_mirrored(zone_areas(scheme), frame, [(_framed(walls[0], one.key, one), _framed(walls[1], other.key, other)) for one, other in pairs])
+
+
 def _check_shell(scheme: Scheme, frame: Frame, cuts: Mapping[str, dict[str, object]],
                  pairs: Iterable[tuple[tuple[str, _Piece], tuple[str, _Piece]]], walls: tuple[str, str]) -> None:
     """推牆或切角的房間：切完每一對在真的房間殼上也要互為鏡像。平的長方形房框就是牆，不用核。"""
@@ -329,10 +352,8 @@ def _check_shell(scheme: Scheme, frame: Frame, cuts: Mapping[str, dict[str, obje
     areas = zone_areas(scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"surface_zones_by_wall": zones})}))
     if not areas.known:
         raise SymmetricCutError("切完之後算不出每一塊在房間殼上的面積，沒辦法確認左右一不一樣，所以不切。")
-    for found in pairs:
-        first, second = (ZoneFrame(f"{wall}@{key}", wall, piece.u, piece.v) for wall, (key, piece) in zip(walls, found, strict=True))
-        if _shell_differs(areas, first, second, frame) is not None:
-            raise SymmetricCutError("左右兩面牆推牆或切角之後形狀不對稱，切不出左右一樣的分區；要切請先回 01 把兩面牆改成對稱。")
+    if not _shells_mirrored(areas, frame, [(_framed(walls[0], *one), _framed(walls[1], *other)) for one, other in pairs]):
+        raise SymmetricCutError("左右兩面牆推牆或切角之後形狀不對稱，切不出左右一樣的分區；要切請先回 01 把兩面牆改成對稱。")
 
 
 def symmetric_cut(document: dict[str, object], design: object, judge: Judge) -> dict[str, object]:
@@ -355,7 +376,7 @@ def symmetric_cut(document: dict[str, object], design: object, judge: Judge) -> 
     grid = _Grid(sides)
     if "pair" not in grid.role[0].values():
         raise SymmetricCutError(NOTHING_SHARED)
-    if grid.already_same():
+    if _already_mirrored(scheme, frame, grid, walls):
         raise SymmetricCutError(ALREADY)
     named = [_named(pieces, side) for pieces, side in zip(_pieces(grid, frame), sides, strict=True)]
     cuts = {side.wall: _cut(document, design, frame, side, items) for side, items in zip(sides, named, strict=True)}

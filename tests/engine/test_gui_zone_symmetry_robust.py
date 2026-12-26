@@ -24,7 +24,7 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import Symmetry, pair_zones
 from aosr.reporting.scheme import Scheme
-from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, Box, Doc, searching, symmetry_document
+from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, SIDE, Box, Doc, searching, symmetry_document
 from tests.engine._zone_tally_room import BARE, _put
 
 
@@ -246,6 +246,37 @@ def test_symmetric_cut_uses_the_walls_the_engine_builds(tmp_path: Path) -> None:
     faces = cast(dict[str, Doc], turned["faces"])
     assert faces["x0"]["name"] == "左牆" and faces["x0"]["span"] == pytest.approx([0.0, LENGTH - 0.6]) and faces["xL"]["span"] == [0.0, LENGTH]
     assert "形狀不對稱" in _refused(_ask(tmp_path, _planned(document, left={"front_inset_m": 0.4, "back_inset_m": 0.0}), design))
+
+
+def test_symmetric_cut_answers_whichever_wall_the_plan_calls_front(tmp_path: Path) -> None:
+    """平面的前牆跟聽的方向可以差 90 度或 180 度：沒切角時跟方正的房間切得一樣；切了角，扣在真的少一截的那一面。"""
+    document, design = _side_room(LEFT_WINDOW, RIGHT_WINDOW, BOTH_WINDOWS)
+    plain = _ask(tmp_path, document, design)
+    assert plain["pairs"] == 5
+    for front in ("x0", "xL", "y0", "yL"):
+        assert _ask(tmp_path, _planned(document, front), design) == plain, front
+    # 平面前牆是 y0：它的左前角在房間的 (5, 0)，沿前牆切掉 0.6 公尺，y0 剩 0～4.4；yL 沒少。
+    found = _ask(tmp_path, _planned(document, "y0", front_left={"along_end_m": 0.6, "along_side_m": 0.7}), design)
+    faces = cast(dict[str, Doc], found["faces"])
+    assert faces["y0"]["span"] == pytest.approx([0.0, 4.4]) and faces["yL"]["span"] == [0.0, LENGTH]
+    assert [pytest.approx(rect) for rect in _of(found, "y0", "outside").values()] == [(4.4, LENGTH, 0.0, HEIGHT)]
+    assert _of(found, "yL", "outside") == {} and _area(_of(found, "yL", "rest").values()) == pytest.approx(0.6 * HEIGHT + 1.0)
+
+
+def test_symmetric_cut_never_calls_two_different_real_walls_the_same(tmp_path: Path) -> None:
+    """兩面都是整面一塊、框一樣，只有左牆推斜：配對說形狀不對稱，這裡也不准說「已經切得一樣」。兩面推得一樣才算一樣。"""
+    pushed = {"front_inset_m": 0.4, "back_inset_m": 0.0}
+    for boxes in ([], SIDE):
+        document, design = _side_room(boxes, boxes)
+        slanted = _planned(document, left=pushed)
+        missed = pair_zones(Scheme.model_validate(slanted), DesignSettings.model_validate(design), _check).missed
+        assert any("形狀不對稱" in item.reason or "面積不一樣" in item.reason for item in missed)
+        reason = _refused(_ask(tmp_path, slanted, design))
+        assert "形狀不對稱" in reason and "已經切得一樣" not in reason
+        both = _planned(document, left=pushed, right=pushed)
+        paired = pair_zones(Scheme.model_validate(both), DesignSettings.model_validate(design), _check)
+        assert paired.pairs and paired.missed == ()
+        assert "已經切得一樣" in _refused(_ask(tmp_path, both, design))
 
 
 def test_symmetric_cut_says_why_it_cannot(tmp_path: Path) -> None:

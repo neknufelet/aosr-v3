@@ -319,7 +319,10 @@ SCALES = """() => {
     Object.defineProperty(window, "uPlot", {configurable: true, get: () => real, set: (made) => {
         real = new Proxy(made, {construct(target, [options, data, place]) {
             const chart = new target(options, data, place);
-            if (place.id === "low-chart") requestAnimationFrame(() => window.lowScales.push([chart.scales.y.min, chart.scales.y.max]));
+            if (place.id === "low-chart") requestAnimationFrame(() => {
+                window.lowScales.push([chart.scales.y.min, chart.scales.y.max]);
+                window.lowZeroAt = chart.valToPos(0, "y");
+            });
             return chart;
         }});
     }});
@@ -385,6 +388,59 @@ def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(t
     assert len(scales) == 6 and len({tuple(scale) for scale in scales}) == 1
     low, high = scales[0]
     assert high - low >= 40 and low % 5 == high % 5 == 0
+
+
+def _flat_low(route: Route) -> None:
+    data = route.fetch().json()
+    for curve in data["summary"]["low_frequency"]["curves"]:
+        curve["level_db"] = [None if level is None else 0.0 for level in curve["level_db"]]
+    route.fulfill(json=data)
+
+
+def test_low_tab_keeps_a_height_when_every_curve_is_flat(treated_page: Page) -> None:
+    """每一條都剛好 0 dB（整 5 dB 倍數）：縱軸還是有高度，0 dB 落在畫圖區裡。"""
+    page = treated_page
+    for run_id in (RUN_ID, "b" * 32):
+        page.route(f"**/api/results/{run_id}", _flat_low)
+    page.add_init_script(f"({SCALES})()")
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("tab", name="低頻", exact=True).click()
+    expect(page.locator("#low-chart .rs-key span")).to_have_text(["L 貼後", "R 貼後", "原牆（L、R 各一條）"])  # 原牆那一份也畫好了
+    # NaN 直接傳回來不好比：先轉成字。
+    low, high, zero_at, tall = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
+        resolve([...window.lowScales.at(-1), String(window.lowZeroAt), document.querySelector('#low-chart .u-over').clientHeight]))))""")
+    assert (low, high) == (-5, 5)
+    assert float(zero_at) == pytest.approx(tall / 2, abs=1)
+
+
+def _left_without_surrounding(route: Route) -> None:
+    data = route.fetch().json()
+    low = data["summary"]["low_frequency"]
+    low["curves"] = [curve for curve in low["curves"] if curve["role"] != "left" or curve["receiver_role"] == "primary"]
+    assert any(curve["receiver_role"] == "surrounding" for curve in low["curves"])
+    route.fulfill(json=data)
+
+
+def test_low_tab_only_explains_the_seat_range_while_it_is_drawn(treated_page: Page) -> None:
+    """只有右邊那支有周圍點：勾了座位範圍再關掉右邊，開關收起來、淡帶沒了，圖說也不准再講淡帶；開回來照舊。"""
+    page = treated_page
+    page.route(f"**/api/results/{RUN_ID}", _left_without_surrounding)
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("tab", name="低頻", exact=True).click()
+    bands, caption = page.locator("#result-bands-label"), page.locator("#rs-pane > .rs-cap").first
+    legend = page.locator("#low-chart .rs-key span")
+    page.get_by_role("checkbox", name="座位範圍", exact=True).check()
+    expect(caption).to_contain_text("個周圍點的範圍")
+    expect(legend.filter(has_text="座位範圍")).to_have_text(["R 座位範圍"])
+    right = page.get_by_role("group", name="看哪一支喇叭").get_by_role("button", name="R", exact=True)
+    right.click()
+    expect(bands).to_be_hidden()
+    expect(legend.filter(has_text="座位範圍")).to_have_count(0)
+    expect(caption).to_contain_text("主位聽到的低頻")
+    assert "淡帶" not in caption.inner_text()
+    right.click()
+    expect(bands).to_be_visible()
+    expect(caption).to_contain_text("個周圍點的範圍")
 
 
 def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page: Page) -> None:

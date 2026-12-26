@@ -1263,6 +1263,17 @@ function tickedList(item, ticks) {
 function pickedStays(method, change) { return method.mode === "search" && change?.origin === "unknown" && Boolean(change?.picked_entry); }
 // 伺服器回了、這一區卻留著不改：改回原牆看不出原牆，或上面那一種。材料、散射、設計設定都不寫。
 function stays(method, change) { return (method.mode === "keep_original" && change?.origin === "unknown") || pickedStays(method, change); }
+// 送伺服器換材料時，那一區存著的紀錄要一起送的幾格：背後換過之前的原牆與散射（backed），之前選上去的那幾筆、門窗紀錄（recorded）。
+const backed = setting => ({...(setting.backing_wall ? {backing_wall: setting.backing_wall} : {}),
+  ...(setting.backing_scattering ? {backing_scattering: setting.backing_scattering} : {})});
+const recorded = setting => ({picked_entry: setting.picked_entry ?? null,
+  ...(setting.replaced_entry ? {replaced_entry: setting.replaced_entry} : {}),
+  ...(setting.mounted_wall_scattering ? {mounted_wall_scattering: setting.mounted_wall_scattering} : {}),
+  ...(setting.kept_wall ? {kept_wall: true} : {}),
+  // 門窗紀錄（#2010）照存的送：解鎖封窗、說好的活動板，伺服器看這一份放行。
+  ...(setting.opening ? {opening: setting.opening} : {})});
+const postBatch = (document_, changes) => reply(fetch("/api/zone-material/batch", {method: "POST", headers: {"Content-Type": "application/json"},
+  body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null, changes})}));
 async function applyMethod(items, method, written = () => {}) {
   const generation = zoneDesignGeneration;
   const drafted = items.find(item => measuredDrafts[item.wall]);
@@ -1275,8 +1286,7 @@ async function applyMethod(items, method, written = () => {}) {
     ? {wall: item.wall, zone: item.key, choice: "fixed", material_id: method.materialId}
     : behind(item) ? {wall: item.wall, zone: item.key, choice: "backing", material_id: behind(item),
       ...(behind(item) === zoneSetting(item.wall, item.key).backing_entry ? {keep_backing: true} : {})} : {wall: item.wall, zone: item.key, choice: "original"}),
-  ...(zoneSetting(item.wall, item.key).backing_wall ? {backing_wall: zoneSetting(item.wall, item.key).backing_wall} : {}),
-  ...(zoneSetting(item.wall, item.key).backing_scattering ? {backing_scattering: zoneSetting(item.wall, item.key).backing_scattering} : {})}));
+  ...backed(zoneSetting(item.wall, item.key))}));
   for (const change of changes) {
     const version = zoneLibraryVersions.get(change.material_id);
     if (!change.keep_backing && version != null) change.material_version = version;
@@ -1288,14 +1298,7 @@ async function applyMethod(items, method, written = () => {}) {
     inputBusy = true;
     document.querySelector("main").inert = true; $("zone-page").inert = true;
     try {
-      const {response, data} = await reply(fetch("/api/zone-material/batch", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({scheme: document_, original_scheme_id: zoneDesign?.original_scheme_id ?? null,
-          changes: changes.map(change => ({...change, picked_entry: zoneSetting(change.wall, change.zone).picked_entry ?? null,
-            ...(zoneSetting(change.wall, change.zone).replaced_entry ? {replaced_entry: zoneSetting(change.wall, change.zone).replaced_entry} : {}),
-            ...(zoneSetting(change.wall, change.zone).mounted_wall_scattering ? {mounted_wall_scattering: zoneSetting(change.wall, change.zone).mounted_wall_scattering} : {}),
-            ...(zoneSetting(change.wall, change.zone).kept_wall ? {kept_wall: true} : {}),
-            // 門窗紀錄（#2010）照存的送：解鎖封窗、說好的活動板，伺服器看這一份放行。
-            ...(zoneSetting(change.wall, change.zone).opening ? {opening: zoneSetting(change.wall, change.zone).opening} : {})}))})}));
+      const {response, data} = await postBatch(document_, changes.map(change => ({...change, ...recorded(zoneSetting(change.wall, change.zone))})));
       if (generation !== zoneDesignGeneration) return false;
       if (!response.ok) {
         const where = data.wall && data.zone && view.byId.get(`${data.wall}/${data.zone}`);
@@ -3443,33 +3446,63 @@ function leaveSides() {
   $("zone-symmetry-cut")?.focus({preventScroll: true});
 }
 const sidesWords = ({pairs, rest}) => { const left = Object.values(rest).reduce((sum, count) => sum + count, 0); return `切成 ${pairs} 對${left ? `，剩餘 ${left} 塊` : ""}`; };
-// 寫進方案：先切、再把剩餘改成不貼、再存檔。有一步沒成就整個放回按之前的樣子，圖還在、原因寫在右欄。
+// 切法與剩餘不貼，先全部在草稿上做好：方案一格都還沒動。回 {why}，或 {draft, cuts（每一面切好的分區，剩餘的材料已經放回原樣）,
+// settle（寫進方案那一刻，把剩餘的做法改成不貼）}。
+async function draftSides({walls, faces}) {
+  const draft = draftWallDocument(), cuts = structuredClone(walls), method = {mode: "keep_original"};
+  const bare = Object.entries(cuts).flatMap(([wall, cut]) => faces[wall].zones.filter(zone => ["rest", "outside"].includes(zone.role)).map(({id}) =>
+    ({wall, key: id, id: `${wall}/${id}`, zone: cut.zones.find(zone => zoneKey(zone) === id), setting: zoneSetting(wall, cut.inherited[id])})));
+  if (!bare.length) return {draft, cuts, settle: () => {}};
+  for (const [wall, cut] of Object.entries(cuts)) draft.scene.surface_zones_by_wall[wall] = cut.zones;
+  const {response, data} = await postBatch(draft, bare.map(({wall, key, setting}) => ({wall, zone: key, choice: "original", ...backed(setting), ...recorded(setting)})));
+  if (!response.ok) return {why: `沒有改：${data.error}`};
+  const changed = bare.map((item, index) => ({item, change: data.changes[index]})).filter(({change}) => !stays(method, change));
+  if (bare.some(item => item.setting.mode === "search" && !changed.some(entry => entry.item === item)))
+    return {why: "剩餘那幾塊看不出原本的牆，沒辦法改成不貼，所以沒有切。請先在上面「原方案」選切之前那一份。"};
+  for (const {item: {zone}, change} of changed) {
+    zone.material = change.material;
+    if (change.scattering) zone.scattering = change.scattering; else delete zone.scattering;
+  }
+  return {draft, cuts, settle: () => { for (const {item, change} of changed) setZoneSetting(item.wall, item.key, settingAfter(item, method, change)); }};
+}
+// 寫進方案：整份做好才一次寫、再存檔。做的時候整頁鎖住（holdInput），自動存檔也停著；寫進去之後它存到的一定是整份。
+// 存不進去就放回按之前的樣子，圖還在、原因寫在右欄；放回去的也存不進去，上面那一列寫「改的還沒存進檔案」。
 async function applySides() {
   const plan = sidesCut;
   if (!plan?.reply || plan.busy || inputBusy) return;
-  const {walls, faces} = plan.reply, before = window.zoneCutting.snapshot(), broken = planVerdict.state === "problem";
+  const broken = planVerdict.state === "problem";
   const generation = zoneDesignGeneration, gone = () => sidesCut !== plan || generation !== zoneDesignGeneration;  // 換了方案：這一次不算數，也不准放回去
   Object.assign(plan, {busy: true, why: ""});
   renderZoneOverview();
-  const why = await (async () => {
-    const put = await window.zoneCutting.put(walls);
-    if (put.why || gone()) return put.why;
-    renderZoneOverview();
-    const bare = Object.entries(faces).flatMap(([wall, face]) => face.zones.filter(zone => ["rest", "outside"].includes(zone.role)).map(zone => view.byId.get(`${wall}/${zone.id}`)));
-    if (bare.length && !await applyMethod(bare, {mode: "keep_original"})) return zoneNoteText || "剩餘沒辦法改成不貼。";
-    if (bare.some(item => zoneSetting(item.wall, item.key).mode === "search")) return "剩餘那幾塊看不出原本的牆，沒辦法改成不貼，所以沒有切。請先在上面「原方案」選切之前那一份。";
-    markUnsaved();
-    await window.flushAutosave();
-    const stuck = broken ? "" : window.autosaveStuck();
-    return stuck ? `沒有切成，存不進去：${stuck}` : "";
-  })().catch(error => `沒有切成：${errorText(error)}`);
+  let before = null;
+  let why = await holdInput(async () => {
+    try {
+      const ready = await draftSides(plan.reply);
+      if (ready.why || gone()) return ready.why ?? "";
+      before = window.zoneCutting.snapshot();
+      window.zoneCutting.put(ready.draft, ready.cuts, ready.settle);
+      markUnsaved();
+      return "";
+    } catch (error) { return `沒有切成：${errorText(error)}`; }
+  }) ?? "沒有切成，再按一次。";
   if (gone()) return;
+  if (before && !why) {
+    await refreshPlan().catch(() => {});
+    await window.flushAutosave();
+    // 整份已經存進去過（unsaved 收掉了）就是切成了，之後再存不成也不放回去：不然畫面跟檔案就不是同一份。
+    const stuck = broken || !unsaved ? "" : window.autosaveStuck();
+    if (stuck) why = `沒有切成，存不進去：${stuck}`;
+    if (gone()) return;
+  }
   if (why) {
-    try { await window.zoneCutting.restore(before); } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
-    if (gone()) return;
-    markUnsaved();
-    await window.flushAutosave();  // 做到一半時自動存檔可能存過一次：檔案也馬上放回去
-    if (gone()) return;
+    if (before) {
+      const restoring = window.zoneCutting.restore(before);
+      markUnsaved();
+      try { await restoring; } catch { /* 圖面檢查連不上：分區已經放回去了 */ }
+      if (gone()) return;
+      await window.flushAutosave();  // 回覆丟了、檔案其實寫了的那一種：檔案也馬上放回去
+      if (gone()) return;
+    }
     Object.assign(plan, {busy: false, why, mark: sidesMark()});
     zoneNote("", "");
     renderZoneOverview();
@@ -3533,7 +3566,7 @@ function sidesPanel({reply: found, busy, why}) {
 }
 function sidesParts(head) {
   const bar = el("div", "zv-facebar"), name = el("strong", null, "切成左右一樣"), top = el("div"), keys = el("div"), canvas = el("div", "zv-mapwrap"); name.id = "zone-head-title";
-  bar.append(name, el("span", "zf-sub", "還沒切，按「確定」才會改。")); top.append(bar);
+  bar.append(name, el("span", "zf-sub", "還沒切，按「確定」才會改。"), ...(!sidesCut.busy && unsaved && window.autosaveStuck?.() ? [unsavedLine()] : [])); top.append(bar);
   for (const [kind, word] of [["search", "成對（同號一對）"], ["fixed", "剩餘，不貼"], ["opening", "門窗"]]) {
     const key = el("span", "zf-key"); key.append(window.zoneFrame.swatch(kind), el("span", "zf-word", word)); keys.append(key);
   }
