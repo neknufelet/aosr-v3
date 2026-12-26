@@ -1,11 +1,12 @@
 """結果頁低頻聲壓場：在**同一次**有限元素求解裡，順手把每個頻點的解在幾片取樣面上取值。
 
 為什麼不另外算一遍：一份方案的有限元素是這一跑最貴的一段，另算一遍等於整跑變慢一倍（#461 不准悄悄膨脹）。
-為什麼不改 ``fem_helmholtz``／``fem_batch``：那兩支在物理身分與有限元素身分的閉包裡，動一個字所有已存結果、
+沒有貼材的房間為什麼不改 ``fem_helmholtz``／``fem_batch``：那兩支在物理身分與有限元素身分的閉包裡，動一個字所有已存結果、
 分片與代理模型都要重算。所以這裡照 :func:`aosr.physics.fem_sweep_systems.solve_frequency_responses_many` 的
 同一套順序（錨定第零頻、每頻固定位置組矩陣並分解一次、各聲源各解一次，經 :func:`aosr.physics.fem_sweep.open_sweep`）自己走一遍，座位能量用
 :func:`aosr.physics.fem_batch.solve_fem_energies_many` 同一條純量公式，交回主管線走「注入有限元素能量」那條
-既有的路；考卷逐位核兩邊的能量相同。
+既有的路；考卷逐位核兩邊的能量相同。牆上貼了佔體積的材料時（#2168）網格與矩陣都不一樣，直接用主管線同一支
+:func:`aosr.physics.fem_batch.solve_lined_box_energies_many`，由它在同一次求解裡把取樣點的聲壓交出來。
 
 取樣面四種：耳朵高度（主位高度）的水平片、沿聆聽軸（兩支喇叭中點到主位那條線）穿過主位的直立片、六面牆。
 點離牆往房內縮 :data:`INSET_M`，網格邊界上的點才找得到所在元素。
@@ -26,11 +27,12 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_
 from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Point, Room
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
-from aosr.physics.fem_batch import FemEnergyValues
+from aosr.physics.fem_batch import FemEnergyValues, FieldTap, solve_lined_box_energies_many
 from aosr.physics.fem_helmholtz import (
     P2Operators, _point_operator, assemble_p2_operators, checked_impedance_rows, checked_zone_impedance_rows,
     point_source_load,
 )
+from aosr.physics.fem_shell import PROBE_BATCH_POINTS
 from aosr.physics.fem_sweep import open_sweep
 from aosr.physics.fem_sweep_systems import FrequencySystems
 from aosr.physics.report_io import ReportInput, solver_inputs
@@ -43,7 +45,6 @@ SURFACE_SPACING_M = 0.25
 MAX_SIDE_POINTS = 64
 # 網格邊界上的點往房內縮 0.1 毫米：差這一點聲壓看不出來，但點一定落在某個四面體裡。
 INSET_M = 1e-4
-PROBE_BATCH_POINTS = 128
 FloatArray = NDArray[np.float64]
 
 
@@ -129,7 +130,8 @@ def display_indices(frequencies_hz: Sequence[float]) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class FieldSolve:
-    """注入主管線用的座位能量，加上每支喇叭在取樣點的 |p|²（形狀：頻點 × 點）。"""
+    """注入主管線用的座位能量，加上每支喇叭在取樣點的 |p|²（形狀：頻點 × 點）。被貼材封死、那裡沒有空氣的取樣點剛好是 0
+    （:class:`~aosr.physics.fem_batch.FieldTap`），存檔時落在最暗那一級。"""
 
     energies: dict[tuple[str, str], tuple[float, ...]]
     planes: tuple[FieldPlane, ...]
@@ -154,6 +156,8 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
     sources, receivers = inputs.sources, inputs.receivers
     if not sources or not receivers:
         raise ValueError("聲源與座位都不能是空的")
+    if inputs.linings:
+        return _solve_lined_with_field(inputs, planes)
     with keep_signal_handlers():
         mesh = generate_shoebox_mesh(
             inputs.room, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
@@ -193,6 +197,26 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
             for pair, values in pressures.items()},
         planes=planes, frequencies_hz=tuple(frequencies[index] for index in sorted(keep)),
         energy_by_speaker={name: np.asarray(rows_, dtype=np.float64) for name, rows_ in fields.items()})
+
+
+def _solve_lined_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> FieldSolve:
+    """貼了材料的長方形房間（#2168）：座位能量就是分片與報表那一支的回傳值。棉與空腔裡的取樣點照實取那裡的聲壓；
+    落在挖掉的貼材裡的（牆面那幾片常常整片都是）取它前表面外 :data:`INSET_M` 的聲壓；前面沒有空氣的是 0。"""
+    frequencies = inputs.frequencies_hz
+    keep = display_indices(frequencies)
+    fields: dict[str, list[FloatArray]] = {name: [] for name in inputs.sources}
+
+    def record(_index: int, source: str, pressures: NDArray[np.complex128]) -> None:
+        fields[source].append(np.abs(pressures) ** 2)
+
+    with keep_signal_handlers():
+        energies = solve_lined_box_energies_many(
+            room=inputs.room, candidates={"case": (inputs.sources, inputs.receivers)}, wall_impedances=inputs.wall_impedances,
+            frequencies_hz=frequencies, density_kg_m3=inputs.density_kg_m3, sound_speed_m_s=inputs.sound_speed_m_s,
+            partitions=inputs.partitions or None, zone_impedances=inputs.zone_impedances or None, linings=inputs.linings,
+            field=FieldTap(np.concatenate([plane.points(inputs.room) for plane in planes]), frozenset(keep), record, INSET_M))
+    return FieldSolve(energies=energies["case"], planes=planes, frequencies_hz=tuple(frequencies[index] for index in keep),
+                      energy_by_speaker={name: np.asarray(rows, dtype=np.float64) for name, rows in fields.items()})
 
 
 def solve_scheme_fem_with_field(scheme: Scheme, documents: Mapping[tuple[str, str], tuple[object, ReportInput]]) -> FieldSolve:

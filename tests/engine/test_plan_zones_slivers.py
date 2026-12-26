@@ -5,8 +5,11 @@
 """
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -19,6 +22,7 @@ from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.scheme import RoomPlan
+from tests.engine import _box_lining_probe
 
 ROOM = Room(6.0, 4.0, 3.0)
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -273,3 +277,85 @@ def test_zone_cells_thinner_than_a_weld_still_mesh(corners: dict[str, object], w
     assert {zone_of(layer) for layer in wall_layers} == wide
     assert math.isclose(mesh.volume_m3(), whole["floor"] * room.height_m, rel_tol=1e-12)
     assert math.isclose(sum(mesh.layer_area_m2(layer) for layer in wall_layers), whole[wall], rel_tol=1e-12)
+
+
+def test_exact_one_centimetre_gaps_in_a_box_are_judged_alike_on_both_sides(tmp_path: Path) -> None:
+    """左右各留剛好 1 公分的分區棉：鏡像的兩側同一個判定，長方形房跟零切角平面房也同一個。縫裡放行，棉邊與棉裡都擋。"""
+    found = _box_lining_probe.measure(tmp_path, "box_edges_on_both_sides")["box_edges_on_both_sides"]
+    assert "error" not in found, found
+    for name, row in found.items():
+        answers = cast(list[str], row)
+        if name.startswith("strip"):
+            assert [float(value) for value in answers] == pytest.approx([1.48 * 0.10 * 1.2] * 4, rel=1e-6), (name, found)
+        else:
+            who = "喇叭 main" if name.endswith("speaker") else "座位 main"
+            assert all(who in text and "貼材裡" in text for text in answers), (name, found)
+
+
+@pytest.fixture(scope="module")
+def sealed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
+    """挖掉的板相碰、重疊或頂到對牆，與 0.2 毫米臨界寬的貼材（#2168 第一輪審查），同一支子行程量一次。"""
+    return _box_lining_probe.measure(
+        tmp_path_factory.mktemp("sealed"), "box_scheme_field_with_sealed_panels", "box_narrow_room_field_with_sealed_panels",
+        "box_critical_width_mirrors", "box_narrow_end_strip_is_mirrored", "box_field_points_outside_or_all_sealed")
+
+
+@pytest.mark.parametrize(("probe", "name", "pairs"), [
+    *(("box_scheme_field_with_sealed_panels", name, 14) for name in ("touching", "overlapping", "to_the_wall", "past_the_wall", "gap")),
+    *(("box_narrow_room_field_with_sealed_panels", name, 1) for name in ("24", "22", "12", "11", "25"))])
+def test_field_survives_panels_that_leave_no_air(sealed: dict[str, dict[str, object]], probe: str, name: str, pairs: int) -> None:
+    """抓：相對的圓孔板相碰、重疊或單獨一塊頂到、超過對牆時，被封死的取樣點推到網格外，整張聲壓場跟著不見。
+
+    封死的點能量剛好是 0、存檔落在最暗那一級，其餘每一點都有限且大於零；塞滿的那一段就是把房間切短、切口換成硬牆，座位與
+    其餘取樣點都跟那間沒有貼材的房間同一個答案。``gap`` 與 25 公分那間還留 1 公分縫，一點都不准標成封死。"""
+    found = cast(dict[str, object], sealed[probe][name])
+    assert "error" not in found, found
+    assert found["pairs"] == pairs and found["all_finite"] and found["silent_exactly_where_sealed"] and found["sealed_is_darkest"], found
+    if name in ("gap", "25"):
+        assert found["sealed"] == 0, found
+    else:
+        assert 0 < cast(int, found["sealed"]) < cast(int, found["points"]) and cast(int, found["compared"]) > 50, found
+        assert cast(float, found["field"]) < 0.02 and cast(float, found["seats"]) < 0.02, found
+
+
+@pytest.mark.parametrize("name", ["floor, 1 cm past y0", "floor, 1 cm past x0", "floor, 3 cm past y0", "past, above the ceiling",
+                                  "touching, air sealed and outside"])
+def test_field_points_outside_the_room_still_stop(sealed: dict[str, dict[str, object]], name: str) -> None:
+    """抓：牆角的貼材往牆外多長 2 公分供裁切，本來就在房間外的取樣點落進那一截，被當成封死、無聲記成 0。同一次給的還有
+    有空氣的點與真的封死的點，也不准把它蓋過去。"""
+    assert sealed["box_field_points_outside_or_all_sealed"][name] == "Point is outside of the mesh."
+
+
+@pytest.mark.parametrize(("name", "silent"), [
+    ("floor, inside", [False, False, False]), ("past, inside", [False, True]), ("touching, air and sealed", [False, True, True]),
+    ("touching, all sealed", [True, True])])
+def test_field_points_inside_the_room_are_silent_only_where_sealed(sealed: dict[str, dict[str, object]], name: str, silent: list[bool]) -> None:
+    """房裡的點（含剛好在牆面上的）：封死的每一頻都剛好是 0，其餘都不是；全部封死也照回，座位能量跟沒取樣時同一個。"""
+    assert sealed["box_field_points_outside_or_all_sealed"][name] == [silent, silent]
+
+
+def test_a_plane_with_no_air_at_all_is_stored_as_the_darkest_level(sealed: dict[str, dict[str, object]]) -> None:
+    """抓：整片取樣面都封死時求解拋錯，或全零的場存成最亮那一級。"""
+    assert sealed["box_field_points_outside_or_all_sealed"]["plane"] == {"energy": [[0.0] * 4] * 2, "stored": [255] * 8, "seat": True}
+
+
+@pytest.mark.parametrize("name", ["middle", "middle far", "beside a narrower one", "end perforated", "end cotton", "ceiling", "v"])
+def test_lining_at_the_welding_limit_is_judged_alike_on_both_sides(sealed: dict[str, dict[str, object]], name: str) -> None:
+    """抓：剛好 0.2 毫米寬的貼材，一側被併掉、喇叭在 12 公分板裡照樣放行，鏡像那一側卻擋下。宣告了貼材卻撐不起體積就明講是哪一區
+    太窄，兩側（與零切角平面房）同一句話，不准無聲當成裸牆。"""
+    answers = cast(list[str], sealed["box_critical_width_mirrors"][name])
+    assert len(set(answers)) == 1, answers
+    assert ("ceiling.b" if name == "ceiling" else "x0.b") in answers[0] and "太窄" in answers[0], answers
+
+
+def test_strips_beside_the_welding_limit_keep_their_old_answer(sealed: dict[str, dict[str, object]]) -> None:
+    """對照：寬一點的 0.3 毫米貼材照貼，裡面的喇叭兩側都擋，外面的聲壓左右同一組；窄帶自己沒有貼材時照舊併進旁邊，不拒收。"""
+    found = sealed["box_critical_width_mirrors"]
+    assert "error" not in found, found
+    assert all("喇叭 main" in text and "貼材裡" in text for text in cast(list[str], found["wider"])), found["wider"]
+    volumes = [cast(dict[str, float], json.loads(text)) for text in cast(list[str], found["bare strip"])]
+    assert len(volumes) == 2 and all(set(row) == {"front.a 0", "front.c 0"} for row in volumes), volumes
+    for row in volumes:
+        assert sum(row.values()) == pytest.approx(0.06 * 2.0 * 1.5, rel=1e-6), volumes  # 窄帶併掉之後兩塊棉接滿整面牆
+    for name in ("perforated", "cotton"):
+        assert cast(dict[str, float], sealed["box_narrow_end_strip_is_mirrored"][name])["relative"] < 0.02, sealed

@@ -18,7 +18,7 @@ from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr.physics import three_lane_report
 from aosr.physics.fem_batch import solve_fem_energies_many
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances, assemble_p2_operators
-from aosr.reporting import run_views_field, scheme_cli
+from aosr.reporting import run_views, run_views_field, scheme_cli
 from aosr.reporting.fem_slices import FemInputs
 from aosr.reporting.run_views import REFLECTION_MAX_ORDER, REFLECTION_WINDOW_MS, RunViews
 from aosr.reporting.run_views_field import FieldSolve, field_planes, listening_direction, solve_fem_with_field
@@ -94,6 +94,27 @@ def _fake_field(scheme: object, documents: Mapping[tuple[str, str], object]) -> 
     field = np.tile(np.linspace(1.0, 1e-4, points), (len(cases.FREQUENCIES), 1))
     return FieldSolve(energies=dict(energies), planes=planes, frequencies_hz=cases.FREQUENCIES,
                       energy_by_speaker={name: field for name in FEM_SOURCES})
+
+
+def test_a_frequency_without_any_sound_is_stored_as_the_darkest_level() -> None:
+    """抓：某一頻整張場都是 0 時，參考值也是 0，兩邊墊同一個極小值就存成最亮那一級。有聲音的那一頻照原本的公式，一格不變；
+    離喇叭夠遠的點全是 0、只有喇叭旁邊有聲音時，也只有是 0 的點記最暗。"""
+    planes = _planes()
+    points = np.concatenate([plane.points(FEM_ROOM) for plane in planes])
+    name, source = next(iter(FEM_SOURCES.items()))
+    far = np.linalg.norm(points - np.asarray(source.as_tuple()), axis=1) > run_views.NEAR_SOURCE_M
+    loud = np.linspace(1.0, 1e-9, len(points))
+    loud[::7] = 0.0
+    near = np.where(far, 0.0, 1e-3)
+    assert 0 < int(far.sum()) < len(points)
+    stored = run_views._field(FieldSolve(energies={}, planes=planes, frequencies_hz=(40.0, 50.0, 63.0),
+                                         energy_by_speaker={name: np.array([loud, np.zeros(len(points)), near])}), FEM_ROOM, FEM_SOURCES)
+    levels = np.concatenate([np.frombuffer(base64.b64decode(stored.speakers[name].planes[plane.name]), dtype=np.uint8).reshape(3, -1)
+                             for plane in planes], axis=1)
+    relative = 10.0 * np.log10(np.maximum(loud, 1e-30) / loud[far].max())
+    assert levels[0].tolist() == np.clip(np.rint(-relative / run_views.FIELD_STEP_DB), 0, run_views.FIELD_LEVELS).tolist()
+    assert levels[1].tolist() == [run_views.FIELD_LEVELS] * len(points)
+    assert levels[2].tolist() == np.where(far, run_views.FIELD_LEVELS, 0).tolist()
 
 
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:

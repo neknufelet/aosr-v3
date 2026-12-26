@@ -29,6 +29,7 @@ from aosr.physics.furniture_scene import (
 )
 from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
 from aosr.physics.late_energy import LateEnergyOrderResult
+from aosr.physics.plan_linings import PlanLining, room_linings
 from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_preparation import BoxSolved, RoomPreparation, checked_solved, furniture_records, room_key
 from aosr.physics.shared_normal_rows import SharedNormalRows
@@ -36,7 +37,7 @@ from aosr.physics.wall_reflections import lane_reflection_sources
 from aosr.physics.report_surfaces import (
     WallScattering, ZonesByWall, mesh_partitions, validate_surface_partition, wall_scattering_by_wall)
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances
-from aosr.physics.fem_batch import solve_fem_energies_many
+from aosr.physics.fem_batch import lining_arguments, solve_fem_energies_many
 
 
 @dataclass(frozen=True)
@@ -361,13 +362,13 @@ def _check_direct_paths(shared: _Shared, sources: Mapping[str, Point], receivers
 
 
 def _one_by_one_energies(shared: _Shared, sources: Mapping[str, Point], receivers: Mapping[str, Point],
-                         ) -> dict[tuple[str, str], tuple[float, ...]]:
+                         linings: Mapping[str, PlanLining]) -> dict[tuple[str, str], tuple[float, ...]]:
     """單份入口：每一對各解一次有限元素。"""
     return {
         (source_name, receiver_name): report._solve_fem_energy(
             room=shared.room, source=source, receiver=receiver, wall_impedances=shared.fem_wall_impedances,
             frequencies_hz=shared.fem_frequencies_hz, density_kg_m3=shared.density_kg_m3,
-            sound_speed_m_s=shared.sound_speed_m_s)
+            sound_speed_m_s=shared.sound_speed_m_s, **lining_arguments(linings))
         for source_name, source in sources.items() for receiver_name, receiver in receivers.items()}
 
 
@@ -404,6 +405,10 @@ def solve_reports(
         furniture=furniture, contact_rel=contact_rel, surface_zones_by_wall=surface_zones_by_wall, preparation=preparation,
     )
     _check_direct_paths(shared, sources, receivers)
+    # 貼在原牆上的材料佔真的體積（#2168），三個有限元素入口讀同一份；能量由外面給時只用表面阻抗，不算這一格。
+    linings = {} if injected is not None else room_linings(
+        materials_by_wall, surface_zones_by_wall, frequencies_hz=shared.fem_frequencies_hz,
+        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
     if injected is not None:
         energies = injected
     elif surface_zones_by_wall:
@@ -412,16 +417,16 @@ def solve_reports(
         energies = solve_fem_energies_many(room=room, candidates={"case": (sources, receivers)},
             wall_impedances=walls, zone_impedances=zones, partitions=mesh_partitions(room, surface_zones_by_wall),
             frequencies_hz=shared.fem_frequencies_hz, density_kg_m3=density_kg_m3,
-            sound_speed_m_s=sound_speed_m_s)["case"]
+            sound_speed_m_s=sound_speed_m_s, **lining_arguments(linings))["case"]
     elif batch_fem:
         energies = report._solve_fem_energies(
             room=room, sources=sources, receivers=receivers,
             wall_impedances=shared.fem_wall_impedances,
             frequencies_hz=shared.fem_frequencies_hz,
-            density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
+            density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, **lining_arguments(linings),
         )
     else:
-        energies = _one_by_one_energies(shared, sources, receivers)
+        energies = _one_by_one_energies(shared, sources, receivers, linings)
     dense, dense_notes = _dense_early(shared, sources, receivers)
     shared = _with_normal_rows(shared)
     return {

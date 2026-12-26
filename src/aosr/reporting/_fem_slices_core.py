@@ -32,9 +32,9 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, corner_weld_problem, zone_layer
 from aosr.physics.plan_corner_impedances import own_normal_impedance
-from aosr.physics.plan_linings import LiningLayer, LiningSheet, MediumKind, PlanLining, plan_linings
+from aosr.physics.plan_linings import LiningLayer, LiningSheet, MediumKind, PlanLining, room_linings
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
-from aosr.physics.report_surfaces import RectangleZone, mesh_partitions
+from aosr.physics.report_surfaces import mesh_partitions
 from aosr.physics.report_plan import ordered_corner_zones, shell_snap_m
 from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
@@ -88,19 +88,22 @@ class FemInputs:
     corner_impedances: Mapping[str, CornerRow] = field(default_factory=dict)
     # 斜牆分區的位置（#2026）：角名 → (區代號, u, v)，斜牆座標見 aosr.geometry.plan_zones；沒有就是空的。
     corner_partitions: Mapping[str, tuple[MeshRectangle, ...]] = field(default_factory=dict)
-    # 非長方形房間貼在原牆上的材料佔的體積（#2167）：材料寫在哪裡 → 各層深度、係數與背後的阻抗；沒有就是空的。
-    # 長方形房間照舊把貼材當牆面阻抗，不填這一格。
+    # 貼在原牆上的材料佔的體積（非長方形房間 #2167、長方形房間 #2168）：材料寫在哪裡 → 各層深度、係數與背後的阻抗；
+    # 沒有就是空的。
     linings: Mapping[str, PlanLining] = field(default_factory=dict)
 
 
 def fem_inputs(
     scheme: Scheme, solved: report_input.SolverInputs,
-    *, materials_by_wall: Mapping[Wall, SurfaceMaterial | None],
+    *, materials_by_wall: Mapping[Wall, SurfaceMaterial | None], with_linings: bool = True,
 ) -> FemInputs:
     """從驗過的逐對輸入（``report_input.solver_inputs``）取值，跟主流程求解吃的是同一份。
 
     主對話判斷：不直接讀原始方案的 scene——主流程一向吃驗過的輸入，兩邊各取各的就可能悄悄分岔。
     聲源模型、散射與反射階數不決定有限元素的任何輸入。
+
+    ``with_linings=False`` 不算貼材的體積：只拿喇叭、座位與房間、不求解的呼叫端用（#2168），材料的體積模型不能用時
+    （負耗散）才不會擋到只看表面阻抗的那幾路。
     """
     frequencies = low_frequency_axis_frequencies(solved.low_frequency_axis)[0]
     zones = solved.surface_zones_by_wall
@@ -123,29 +126,20 @@ def fem_inputs(
         corner_partitions={} if effective is None else {
             corner: tuple((cell.id, cell.u_m, cell.v_m) for cell in cells)
             for corner, cells in ordered_corner_zones(effective.corner_zones)},
-        linings=_plan_linings(solved, effective, materials_by_wall, frequencies))
+        linings=_linings(solved, effective, materials_by_wall, frequencies) if with_linings else {})
 
 
-def _plan_linings(solved: report_input.SolverInputs, plan: RoomPlan | None,
-                  materials_by_wall: Mapping[Wall, SurfaceMaterial | None],
-                  frequencies: tuple[float, ...]) -> dict[str, PlanLining]:
-    """非長方形房間的貼材（#2167），跟單一方案那一路（``three_lane_report_plan``）同一支；長方形房間沒有這一格。"""
-    if plan is None:
-        return {}
-    walls = {wall.wall_name(): material for wall, material in materials_by_wall.items()}
-    zones: dict[str, tuple[RectangleZone, ...]] = {}
-    for name, cells in (solved.surface_zones_by_wall or {}).items():
-        rectangles = tuple(cell for cell in cells if isinstance(cell, RectangleZone))
-        if rectangles:
-            zones[name] = rectangles
-        else:
-            walls[name] = cells[0].material
-    cut = {edge.wall for edge in plan.plan_walls(solved.room).edges(plan_limits())}
-    return plan_linings(
-        walls=walls, zones=zones,
-        corner_materials={str(name): item for name, item in (plan.corner_materials or {}).items() if name in cut},
-        corner_zones=dict(ordered_corner_zones(plan.corner_zones)), frequencies_hz=frequencies,
-        density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s)
+def _linings(solved: report_input.SolverInputs, plan: RoomPlan | None,
+             materials_by_wall: Mapping[Wall, SurfaceMaterial | None],
+             frequencies: tuple[float, ...]) -> dict[str, PlanLining]:
+    """整間房的貼材，跟單一方案那一路（``three_lane_report_plan`` #2167、``three_lane_report_batch`` #2168）同一支；
+    長方形房間沒有斜牆那兩格。"""
+    cut = {edge.wall for edge in plan.plan_walls(solved.room).edges(plan_limits())} if plan is not None else set()
+    return room_linings(
+        materials_by_wall, solved.surface_zones_by_wall, frequencies_hz=frequencies,
+        density_kg_m3=solved.density_kg_m3, sound_speed_m_s=solved.sound_speed_m_s,
+        corner_materials={str(name): item for name, item in ((plan and plan.corner_materials) or {}).items() if name in cut},
+        corner_zones=dict(ordered_corner_zones(plan.corner_zones)) if plan is not None else None)
 
 
 def _corner_impedances(room: Room, plan: RoomPlan | None, frequencies: tuple[float, ...], *, density_kg_m3: float,
@@ -217,7 +211,7 @@ class FemLiningSheet(BaseModel):
 
 
 class FemLining(BaseModel):
-    """鑰匙裡的一塊貼材（#2167）：材料寫在哪裡（外框牆名、「牆名.區代號」、角名或「角名.區代號」）、由牆往房間的各層、
+    """鑰匙裡的一塊貼材（#2167、#2168）：材料寫在哪裡（外框牆名、「牆名.區代號」、角名或「角名.區代號」）、由牆往房間的各層、
     裡面或表面的布，以及原牆與這塊貼材那一片要套的阻抗列。只差貼材厚度、分層、布或原牆的兩間房，網格或矩陣不同，
     鑰匙一定不同。"""
 
@@ -289,7 +283,7 @@ class FemKey(BaseModel):
         default=(), exclude_if=lambda v: not v)
     # 斜牆分區的位置（#2026）：角名照 CORNERS、區照方案，接 u、v 起迄的 hex（斜牆座標）。沒有就不寫，舊鑰匙逐字不變。
     corner_partition_hex: tuple[tuple[str, str, str, str, str, str], ...] = Field(default=(), exclude_if=lambda v: not v)
-    # 貼材佔的體積（#2167）：照材料寫在哪裡的字母序。沒貼材就不寫，舊鑰匙逐字不變；只跟著平面（長方形房間照舊只套阻抗）。
+    # 貼材佔的體積（#2167；長方形房間 #2168）：照材料寫在哪裡的字母序。沒貼材就不寫，舊鑰匙逐字不變。
     lining_hex: tuple[FemLining, ...] = Field(default=(), exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
@@ -311,11 +305,9 @@ class FemKey(BaseModel):
         if self.plan_hex:
             plan = plan_from_hex(self.plan_hex, Room(*(_hex_value(v) for v in self.room_hex)))
             self._valid_corners(plan, frequencies)
-            self._valid_linings(frequencies)
         elif self.corner_impedance_hex or self.corner_partition_hex:
             raise ValueError("斜牆阻抗與斜牆分區只跟著平面")
-        elif self.lining_hex:
-            raise ValueError("貼材體積只跟著平面")
+        self._valid_linings(frequencies)
         return self
 
     def corner_partitions(self) -> dict[str, tuple[MeshRectangle, ...]]:
@@ -637,7 +629,7 @@ def solve_slice(
             room=first.room, candidates=candidates,
             wall_impedances=first.wall_impedances, frequencies_hz=first.frequencies_hz,
             density_kg_m3=first.density_kg_m3, sound_speed_m_s=first.sound_speed_m_s,
-            frequency_indices=indices, **zone_args)
+            frequency_indices=indices, **zone_args, **lining_arguments(first.linings))
     compute = runtime.fem_compute()
     limit = gpu_residual_limit() if compute.device == "gpu" else None
     target = gpu_refinement_target() if compute.device == "gpu" else None

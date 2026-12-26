@@ -327,9 +327,10 @@ def _stage() -> None:
 
     original_fem = fem_inputs
 
-    def fem(scheme: object, solved: report_io.SolverInputs, *, materials_by_wall: object) -> object:
+    def fem(scheme: object, solved: report_io.SolverInputs, *, materials_by_wall: object, with_linings: bool) -> object:
         assert materials_by_wall is solved.materials_by_wall
-        result = cast(Callable[..., object], original_fem)(scheme, solved, materials_by_wall=materials_by_wall)
+        assert not with_linings, "長方形房的注入能量這一段只拿喇叭、座位與房間，不算貼材體積（#2168）"
+        result = cast(Callable[..., object], original_fem)(scheme, solved, materials_by_wall=materials_by_wall, with_linings=False)
         assert getattr(result, "wall_impedances")[Wall.X0] == _normal(solved, getattr(result, "frequencies_hz"))
         return result
 

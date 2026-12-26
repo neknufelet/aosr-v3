@@ -4,6 +4,7 @@
 
 每一題都走新舊程式都有的入口（報表那一路 :func:`solve_plan_reports`、分片那一路 :func:`fem_slices.solve_slice`），
 在求解器交回聲壓的那一刻攔下來；所以改動前的主線跑這一支會得到不一樣的數，不是匯入失敗。房間、材料都是考卷自己編的。
+長方形房那一路（#2168）的題在 ``_box_lining_probe``，題目與參考答案用這一支的。
 """
 from __future__ import annotations
 
@@ -866,27 +867,27 @@ def assert_pointwise(found: Mapping[str, object]) -> None:
     assert cast(float, found["level_db"]) < LEVEL_LIMIT_DB, found
 
 
-def measure(directory: Path, *names: str) -> dict[str, dict[str, object]]:
-    """父行程用：開一支子行程量這幾題（子行程帶三格處理器釘選、只用處理器、雙精度）。"""
+def measure(directory: Path, *names: str, probe: str = "_plan_lining_probe") -> dict[str, dict[str, object]]:
+    """父行程用：開一支子行程量 ``probe`` 那一支的這幾題（子行程帶三格處理器釘選、只用處理器、雙精度）。"""
     env = dict(forward_cpu_pins(child_process_env(threads=1)))
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["TMPDIR"] = str(directory)
     env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
     output = directory / "lining.json"
-    process = subprocess.run([sys.executable, "-m", "tests.engine._plan_lining_probe", str(output), *names], cwd=directory, env=env,
+    process = subprocess.run([sys.executable, "-m", f"tests.engine.{probe}", str(output), *names], cwd=directory, env=env,
                              capture_output=True, text=True, timeout=300)
     assert process.returncode == 0, process.stdout + process.stderr
     return cast(dict[str, dict[str, object]], json.loads(output.read_text(encoding="utf-8")))
 
 
-def main(output: Path, names: Sequence[str]) -> None:
+def main(output: Path, names: Sequence[str], cases: Mapping[str, Callable[[], object]] = CASES) -> None:
     configure_calculation_jax()
     found: dict[str, object] = {}
-    for name in names or tuple(CASES):
+    for name in names or tuple(cases):
         try:
-            found[name] = CASES[name]()
-        except (ValueError, RuntimeError, TypeError) as exc:
+            found[name] = cases[name]()
+        except (ValueError, RuntimeError, TypeError, AssertionError) as exc:
             found[name] = {"error": f"{type(exc).__name__}: {exc}"}
     output.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
 
