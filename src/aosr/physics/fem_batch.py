@@ -261,18 +261,19 @@ def solve_plan_fem_energies_many(
 
 def _observer(field: FieldTap, operators: ShellOperators, room: RoomShell, mesh: ShellMesh,
               lined: Mapping[str, PlanLining], weld_m: float) -> Callable[[int, tuple[str, str], NDArray[np.complex128]], None]:
-    """把 :class:`FieldTap` 換成求解器每頻要叫的那一支；取值矩陣只組一次，封死的點不進矩陣。"""
+    """把 :class:`FieldTap` 換成求解器每頻要叫的那一支；取值矩陣只組一次，封死的點不進矩陣（全部封死就沒有矩陣）。"""
     points, carved = field.points, {layer for layer, lining in lined.items() if lining.carved()}
     sealed = np.zeros(len(points), dtype=np.bool_)
     if carved:
         space = lining_space(room, {layer: lining.ends_m() for layer, lining in lined.items()}, weld_m=weld_m)
         points, sealed = points_out_of_carved(space, carved, points, mesh, inset_m=field.inset_m)
-    probe = field_probe(operators, points[~sealed])
+    probe = None if sealed.all() else field_probe(operators, points[~sealed])
 
     def observe(index: int, source: tuple[str, str], solution: NDArray[np.complex128]) -> None:
         if index in field.indices:
             pressures = np.zeros(len(sealed), dtype=np.complex128)
-            pressures[~sealed] = probe @ solution
+            if probe is not None:
+                pressures[~sealed] = probe @ solution
             field.record(index, source[1], pressures)
 
     return observe

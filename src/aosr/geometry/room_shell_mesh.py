@@ -361,7 +361,8 @@ def points_out_of_carved(space: LiningSpace, carved: Collection[str], points: ND
 
     前面沒有空氣的推不出來：相對的兩塊相碰或重疊，每次都推進對面那塊；一塊頂到對牆，推到房間外。這種點在第二個回傳值標成真
     （封死，那裡沒有聲壓），位置沒有意義。例外是剛好落在貼材側邊上的點：它貼著旁邊的空氣，取那裡的。
-    推出來了、照幾何該在網格裡的點不在這裡核，真的不在就由取值那一步停下，不當成封死。"""
+    推出來了、照幾何該在網格裡的點不在這裡核，真的不在就由取值那一步停下，不當成封死。本來就在房間外的點也一樣原樣交回：
+    牆角的貼材為了裁切往牆外多長了一截（:func:`_closed_corners`），落在那一截裡不算封死。剛好在牆面上的算房間裡。"""
     moved, sealed = np.array(points, dtype=np.float64), np.zeros(len(points), dtype=np.bool_)
     order = lining_priority(space.depths_m)
 
@@ -369,9 +370,12 @@ def points_out_of_carved(space: LiningSpace, carved: Collection[str], points: ND
         owner = next((layer for layer in order if _in_slab(space.slabs[layer], space.depths_m[layer][-1], point, 0.0)), None)
         return owner if owner in carved else None
 
+    def outside(point: NDArray[np.float64]) -> bool:
+        return any(float((point - face.points[0]) @ face.normal) < -_GAP_ROUNDING_M for face in space.faces.values())
+
     for row, point in enumerate(moved - space.origin):
         owner = carver(point)
-        if owner is None:
+        if owner is None or outside(point):
             continue
         for _ in space.depths_m:
             face = space.slabs[owner]
@@ -380,8 +384,7 @@ def points_out_of_carved(space: LiningSpace, carved: Collection[str], points: ND
             if owner is None:
                 break
         moved[row] = point + space.origin
-        sealed[row] = owner is not None or any(
-            float((point - face.points[0]) @ face.normal) < _GAP_ROUNDING_M for face in space.faces.values())
+        sealed[row] = owner is not None or outside(point)
     if sealed.any():
         inside_by = _barycentric_margin(mesh)
         for row in np.flatnonzero(sealed).tolist():

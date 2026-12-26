@@ -282,7 +282,8 @@ def _encode(levels: np.ndarray) -> str:
 
 
 def _field(solve: FieldSolve, room: Room, speakers: Mapping[str, Point]) -> LowFrequencyField:
-    """每支喇叭每個頻點以最大值為 0 dB（喇叭附近不算），量成 :data:`FIELD_STEP_DB` 一格的整數。"""
+    """每支喇叭每個頻點以最大值為 0 dB（喇叭附近不算），量成 :data:`FIELD_STEP_DB` 一格的整數。最大值是 0 的頻點沒有基準可比，
+    聲壓是 0 的點（被貼材封死）直接記最暗那一級。"""
     planes = solve.planes
     points = np.concatenate([plane.points(room) for plane in planes])
     ranges = plane_slices(planes)
@@ -293,6 +294,7 @@ def _field(solve: FieldSolve, room: Room, speakers: Mapping[str, Point]) -> LowF
         reference = energy[:, far].max(axis=1) if bool(far.any()) else energy.max(axis=1)
         relative = 10.0 * np.log10(np.maximum(energy, 1e-30) / np.maximum(reference, 1e-30)[:, None])
         levels = np.clip(np.rint(-relative / FIELD_STEP_DB), 0, FIELD_LEVELS)
+        levels[(reference == 0.0)[:, None] & (energy == 0.0)] = FIELD_LEVELS
         out[name] = SpeakerField(max_db=tuple(_db(float(value)) for value in reference),
                                  planes={plane.name: _encode(levels[:, ranges[plane.name]]) for plane in planes})
     return LowFrequencyField(
