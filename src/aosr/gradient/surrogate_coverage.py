@@ -37,16 +37,15 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
     DEPTH_FIELD, NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, centimeters, exceeds_depth_cap,
-    is_fixed_target, load_material_gradient_settings, room_under_fixed,
+    is_fixed_target, load_material_gradient_settings,
 )
 from aosr.config.paths import config_path
-from aosr.gradient.extra_depth import reachable_thickness
+from aosr.gradient.depth_fit import fitting_thicknesses
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
@@ -212,14 +211,12 @@ def family_coverage(settings: MaterialGradientSettings, presets: Sequence[Preset
         # 厚度範圍只記放得進總深度上限的部分（建模抽得到、搜尋走得到的；#1113 r1-7）。每一個構造都有空氣層才加空腔下界：
         # 沒有空氣層的成員可以更厚，開跑那一邊要記寬一點、核得嚴一點。
         low = family.cavity_range_m[0] if all(has_air_layer(shape) for shape in shapes) else 0.0
-        # #1564：加最薄的板與不調的層；判法跟搜尋取規格、替身抽樣的盒界同一支（fits_with_extras：不調的層加回去對原上限判），
-        # 不先把板厚下限從頂扣掉再判（#1468 審查 M2）。
-        top = np.float64(room_under_fixed(family.max_total_depth_m, family.fixed_depth_m))
-        plates = [np.float64(item.range_m[0]) for item in family.extra if item.counts_depth]
-        # 上端是搜尋求得到值的最厚（連續下降走到的、取規格落到的取大；跟替身抽樣的盒界同一支，逐塊審主線第三步高 3b-01）。
+        # 上端是放得下的最厚合法規格：搜尋的厚度上界、替身抽樣的盒界都是這一格（fitting_thicknesses，#2162；加最薄的板與不調的層，
+        # #1564；不調的層加回去對原上限判，#1468 審查 M2）。最薄也放不下時只留最薄那一格（同 depth_fitted_design）。
         thinnest = min(family.thicknesses_m)
-        thickest = reachable_thickness(top, thinnest, max(family.thicknesses_m), np.float64(low), plates, family.thicknesses_m,
-                                       family.fixed_depth_m, family.max_total_depth_m)
+        plates = [item.range_m[0] for item in family.extra if item.counts_depth]
+        fitting = fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, low, plates, family.fixed_depth_m)
+        thickest = max(fitting, default=thinnest)
         rows.append(FamilyCoverage(id=family.id, template_preset=family.template_preset,
                                    template_sha256=template_sha256(template.material),
                                    thickness_m=(thinnest, thickest),

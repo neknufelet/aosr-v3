@@ -77,8 +77,8 @@ collected_floor = 2743
 
 [[junit.bucket]]
 prefix = "tests.engine."
-# 量法：`JAX_PLATFORMS=cpu uv run pytest --collect-only -q -n 0 -p no:randomly tests/engine`，把每一行「檔名: 題數」加起來。
-collected_floor = 16359
+# 地板 20462：主線 852e20b06 雲端 12 片實收數（run 51895894733，Florian 2026-12-26 於 item 136 事件 e5190 核准）。
+collected_floor = 20462
 
 [mountpoint]
 trigger = "pull_request，以及 push 到 main"

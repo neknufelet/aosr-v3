@@ -1,7 +1,7 @@
 """每一區自己的可調範圍（#1199 範圍第 1 支）——格式、對材料庫核、收窄後的深度判法。
 
 數字全是考卷自己編的：房間是 ``_zone_symmetry_room`` 的假房間（5.0 × 4.0 × 2.7 m），材料是內建家族
-（設定檔 ``material_gradient.toml``：48K 產品厚度 0.05／0.1／0.2、空腔 0～0.25、總深 0.3；24K 不調空腔）、
+（設定檔 ``material_gradient.toml``：48K 產品厚度 0.05／0.1／0.15／0.2、空腔 0～0.25、總深 0.3；24K 不調空腔）、
 ``_sample_material_library`` 那一筆可最佳化材料（棉厚不調 0.075、空腔 0～0.12、總深 0.18），加一筆這裡編的
 （棉厚產品 0.03／0.05／0.08／0.12、空腔 0～0.1、總深 0.2）。「跟主線逐位相同」比的是改動前主線（46b1ea3d）
 對同一份輸入算出來的雜湊（``_zone_range_control``），釘在這個檔裡。"""
@@ -34,13 +34,16 @@ SAMPLE = "demo109_rockwool60k_capped"
 STEPS = "demo_wool_steps"
 # 改動前主線（46b1ea3d）對 ``_zone_range_control`` 那一份沒寫範圍的輸入算出來的（計畫存檔＋開跑參數＋建替身那一份參數、
 # 起跑設計、兩份帳本標頭＋資料夾名＋project.json、網頁預覽回覆、分區頁限制檢查回覆），各自位元組的 SHA-256。
-MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490aa",
+# #2162（Florian 2026-12-25）：三族多一格 150 mm 合法厚度，預覽、計畫與分區頁每一組放得下的材料多 ``thickest_m`` 一格，五個都重錄。
+# 對照：拿掉 150 mm 那一格，designs、ledger 就等於舊值 9316a541…、ef794a25…；再拿掉 ``thickest_m``，plan、preview、limits 也
+# 等於舊值 5ad63e32…、4e5ed6dc…、634c0333…——其餘逐位元組不變。
+MAIN = {"plan": "5688155155310b1a063d2cd03a315518ce9d99aecd05ce93e7d80bf67747c418",
         # #1121 r2-N4：起跑設計（SurfaceDesign）多了 scattering 一格（固定材料自己帶的散射），repr 每面多「, scattering=None」；
         # 拿掉這一段重算等於 5e1e5973…，其餘逐位元組不變
         # #1564：再多其他可調參數與不調層深度兩格，repr 每面多「, extras=(), fixed_depth_m=0.0」；拿掉這一段重算等於 9befbeb6…
         # #1841：起跑設計多了換材散射旗標一格，repr 每面多「, replaced_scattering=False」；拿掉這一段重算等於 848a7e84…，
         # 其餘逐位元組不變
-        "designs": "9316a541d6a3f5654b1c5409947a01eec260dc42b9210e29f9ea1fb677e736bc",
+        "designs": "2b575913542c8c0dc4d9055d9ac78ac2ae73947c9ce71d1147e20c7a61e654aa",
         # #1050：搜尋設定多 descent.warm_start（產品檔開著）進設定指紋、帳本標頭跟著變；關著重算等於 baaf346e…，其餘逐位元組不變
         # 第六步 6-24：六類評分常數多了殘響三條排名資格（關鍵帶遮罩、不可估帶上限、可估帶下限），兩份標頭的
         # objective_fingerprint 跟著變；換回舊指紋重算等於 a93f4881…，其餘逐位元組不變
@@ -50,7 +53,10 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # 換回舊指紋重算等於 eabdd51d…，其餘逐位元組不變（Florian 2026-12-16）
         # #2142：低頻那一類換成跟正式評分同一把的三項低頻尺，兩份標頭的版本號、分數常數（舊分項與代理換成三軸權重）與
         # objective_fingerprint 跟著變；跟 30a1a33b7 逐欄比過，其餘逐位元組不變（Florian 2026-12-24「改成一樣」）
-        "ledger": "ef794a25a836c786252f0aee3e5a329f9b550c13cc7382232b2a77137b2d5583",
+        # #2176：搜尋設定多單步改善早停的門檻，兩份標頭各多 retune_improvement_stop 與重調步數上限 retune_max_steps 兩格、設定指紋
+        # 跟著變；只拿掉 retune_max_steps 等於 b709a80e…，拿掉早停設定重算等於
+        # 4ff0c4de…，其餘逐位元組不變（Florian 2026-12-25）
+        "ledger": "15a222540bb30992e922e210dff29a2d3977b76ff401340675f9336a4a216ce1",
         # #1323：labels 多了 12 筆文獻硬面的名字；#1330：再多擬合 VPR 一筆名字（拿掉它重算等於 727dec6c…，其餘逐位元組不變）
         # #1348：控制組方案的低頻軸由空的變成正式擺位搜尋軸（網頁搜尋讀到空的會補上），替身格子代號跟著換；
         # 逐欄比對改動前主線（caee5adb…）只差 surrogate.slot 那一格的格子代號，其餘逐位元組不變
@@ -58,8 +64,10 @@ MAIN = {"plan": "5ad63e325f1be6ebe6e2667ff0aae32fcdd0f5e566363606787b82d79a6490a
         # #1108 r1-2（#1468 第十一批）：預覽多了 input_version（開跑時帶回來核的輸入版本）一格；拿掉這格重算等於 fafcbcaf…，其餘逐位元組不變
         # #2088：zone_map 多了 tally（每一區的分類與號碼）與 faces（每一面的字母，含斜牆）兩格；拿掉這兩格重算等於 69799afa…，其餘逐位元組不變
         # #2110：預覽多了 face_labels（每一面的字母、名字與在平面上的那一段，小俯視圖與可轉的 3D 用）一格；拿掉這格重算等於 199ceeb6…，其餘逐位元組不變
-        "preview": "4e5ed6dc157feaa898580063d70bfc8c55cf1a3976031344bdd7269ffe4ccddb",
-        "limits": "634c0333b9cdda95b933e4c21ffc2ecbd07e6f047b8265a2f5fa48ee0d008aa8"}
+        "preview": "00b6dda02efb0eb50578d428ea0feb9ec8ca33f300230713c7d6ef2e818e5881",
+        # #2162 退修：分區頁每一組放得下的可調材料再多 ``reach_m``、``own_reach_m`` 兩格（厚度尺畫的可達總深）；拿掉這兩格重算
+        # 等於 9f348392…，其餘逐位元組不變
+        "limits": "44ff86322ca4fc1501cbd55376710371af0ea97916a9a063a814b00f8e71ec42"}
 
 
 def _steps_entry() -> library.LibraryEntry:
@@ -189,7 +197,7 @@ def test_zone_range_wider_than_the_material_page_is_refused_and_says_where_to_wi
     """抓「只准收窄」那條拿掉：棉厚或空腔超出材料頁的範圍都拒收，句子寫材料頁的範圍、叫人去材料頁改。"""
     family = SETTINGS.family_by_id(WOOL)
     porous = range_problem(family, ZoneRange(porous_m=(0.05, 0.4)), EXPORT)
-    assert porous is not None and "要放寬請到材料頁改那份材料" in porous and "材料頁的產品厚度是 5、10、20 cm" in porous
+    assert porous is not None and "要放寬請到材料頁改那份材料" in porous and "材料頁的產品厚度是 5、10、15、20 cm" in porous
     assert range_problem(family, ZoneRange(porous_m=(0.03, 0.1)), EXPORT) == porous.replace("棉厚 5～40 cm", "棉厚 3～10 cm")
     cavity = range_problem(family, ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.3)), EXPORT)
     assert cavity == "空腔 0～30 cm 超出材料頁的範圍（0～25 cm）；這裡只准收窄，要放寬請到材料頁改那份材料"
@@ -203,7 +211,7 @@ def test_zone_range_wider_than_the_material_page_is_refused_and_says_where_to_wi
     assert any("「b」" in text and "48K 玻璃棉" in text and "材料頁" in text for text in cast(list[str], reply["refusals"]))
 
 
-@pytest.mark.parametrize("porous", [(0.05, 0.15), (0.06, 0.1), (0.1, 0.12)])
+@pytest.mark.parametrize("porous", [(0.05, 0.12), (0.06, 0.1), (0.1, 0.12)])
 def test_zone_range_porous_ends_must_be_product_thicknesses(porous: tuple[float, float]) -> None:
     problem = range_problem(SETTINGS.family_by_id(WOOL), ZoneRange(porous_m=porous), EXPORT)
     assert problem is not None and "要是產品厚度之一" in problem and "材料頁" not in problem.split("（")[0]
@@ -215,7 +223,7 @@ def test_zone_range_legal_thicknesses_are_the_product_thicknesses_inside_the_ran
     assert narrowed.thicknesses_m == (0.05, 0.08) and narrowed.cavity_range_m == (0.01, 0.04)
     assert narrowed.id == STEPS and narrowed.max_total_depth_m == 0.2
     keep_cavity = narrowed_family(SETTINGS.family_by_id(WOOL), ZoneRange(porous_m=(0.1, 0.2)))
-    assert keep_cavity.thicknesses_m == (0.1, 0.2) and keep_cavity.cavity_range_m == (0.0, 0.25)
+    assert keep_cavity.thicknesses_m == (0.1, 0.15, 0.2) and keep_cavity.cavity_range_m == (0.0, 0.25)
 
 
 def test_zone_range_cavity_is_refused_for_a_material_that_does_not_tune_its_cavity() -> None:

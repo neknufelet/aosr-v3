@@ -838,14 +838,19 @@ async function cutFaces(walls, cut) {
     document.querySelector("main").inert = false;
     inputBusy = false;
   }
+  acceptCuts(draft, changes);
+  return {};
+}
+// 切好的幾面一次寫進方案；settle：跟這幾面同一口氣要改的（剩餘那幾塊的做法），寫完才重畫。這裡面沒有等待點，自動存檔看不到寫一半的。
+function acceptCuts(draft, changes, settle = () => {}) {
   staleZoneLimits();
-  if (!scheme.scene.surface_zones_by_wall && walls.some(wall => !isCornerFace(wall))) {
+  if (!scheme.scene.surface_zones_by_wall && Object.keys(changes).some(wall => !isCornerFace(wall))) {
     scheme.scene.surface_zones_by_wall = draft.scene.surface_zones_by_wall;
     delete scheme.scene.impedance_pa_s_per_m_by_wall;
   }
   acceptCornerCut(changes);
+  settle();
   redrawAfterZones();
-  return {};
 }
 const drawnHere = wall => drawnBoxes(wall).map(box => box.id);
 // 「兩邊一起畫」那一塊在哪一面、哪裡（牆面座標）；沒開、自己對稱、或這一面沒有另一邊回 null。斜牆照對面那一角同一個座標。
@@ -960,7 +965,7 @@ async function wholeWall(wall, openings) {
   if (!result.why) await refreshPlan().catch(() => {});
   return result;
 }
-window.zoneCutting = {snapshot: zoneSnapshot, restore: restoreZones, land: landBox, twinCheck, twinOf, whole: wholeWall, typed: typedBox, draw: drawHeldNow, clearThin: () => { elevationThin = []; }};
+window.zoneCutting = {snapshot: zoneSnapshot, restore: restoreZones, land: landBox, twinCheck, twinOf, whole: wholeWall, put: acceptCuts, typed: typedBox, draw: drawHeldNow, clearThin: () => { elevationThin = []; }};
 function startDrawing(svg, event, geometry, view, wall) {
   const start = pointerMetres(svg, event, geometry);
   const preview = node("rect", {class: "zone-preview", x: 0, y: 0, width: 0, height: 0});

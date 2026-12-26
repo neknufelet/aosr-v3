@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -32,7 +33,7 @@ from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
-from tests.engine._material_gradient_legacy import legacy_family_settings, legacy_stopping_settings
+from tests.engine._material_gradient_legacy import legacy_family_settings, legacy_stopping_settings, with_retune_rule
 from tests.engine.test_material_gradient import _gradient_settings, _receivers
 from tests.engine.test_material_gradient_cli import _schemes
 from tests.engine.test_material_gradient_mount import _project, _rigid_result
@@ -71,8 +72,8 @@ def test_swapped_family_final_designs_and_export_use_minimum_depth(cap: float, e
     material = materials_from_surfaces(rebuilt, theta, settings)[Wall.X0]
     assert isinstance(material, Assembly)
     assert isinstance(material.layers[0], PorousLayer) and material.layers[0].thickness_m == 0.05
-    theta[4] = 0.20
-    with pytest.raises(ValueError, match="深度|可行"):
+    theta[4] = 0.20  # 24K 沒有空腔：#2162 起放不下的厚度一定在盒外，盒界那一道先擋
+    with pytest.raises(ValueError, match="x0.layer1.thickness_m"):
         materials_from_surfaces(rebuilt, theta, settings)
 
 
@@ -89,7 +90,7 @@ def _recorded_retune(theta: search.FloatVector, value: float) -> search.DescentR
     """手給帳本輸入，不求值、不跑搜尋；兩分項等權相加，代理為零。"""
     step = search.DescentStep(0, tuple(float(x) for x in theta), value, value,
                               expand_components(value,value,(value / 2,value / 2,0.0)), 0.0, 0.0, 0.0)
-    return search.DescentResult(theta, (step,), search.STOP_GRADIENT, 0.0, 1)
+    return search.DescentResult(theta, (step,), search.STOP_STEP, 0.0, 1)
 
 
 def _write_swapped_template_ledger(folder: Path, header: ledger.MaterialGradientHeader,
@@ -134,11 +135,11 @@ def test_swapped_family_result_roundtrip_and_endpoint_check(tmp_path: Path) -> N
     designs = run.designs_for((PRESET,) * 6, settings, kept=kept, max_depths=caps)
     context = rounds.TemplateContext(settings, run.presets_table(), {w.wall_name(): m for w, m in kept.items()},
                                      lambda designs: pytest.fail("不應求值"), max_depths=caps)
-    header = ledger.MaterialGradientHeader(
+    header = with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
         surfaces=rounds.surfaces_of(designs), variable_names=search.design_names(designs),
         settings_fingerprint=settings.fingerprint, objective_fingerprint="a" * 64, kept_digests={}, max_depths=caps,
-        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights()))
+        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights())), settings)
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                      accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
     row = ledger.decision_row(0, 0, tuple(float(x) for x in search.baseline_theta(designs)), 2.0, 2.0, expand_components(2.0,2.0,(1.0,1.0,0.0)),
@@ -166,7 +167,7 @@ def test_new_family_continuous_box_and_legal_export(family: str) -> None:
     designs = run.designs_for((preset,) * 6, settings, kept=_kept())
     design = designs[0]
     assert design.lower[0] == 0.05 and design.upper[0] == 0.20
-    assert design.legal_thicknesses_m == (0.05, 0.10, 0.20)
+    assert design.legal_thicknesses_m == (0.05, 0.10, 0.15, 0.20)
     assert all(limit.max_total_m == 0.30 for limit in search.depth_limits(designs))
     theta = search.baseline_theta(designs)
     theta[0] = 0.18
@@ -526,3 +527,99 @@ def test_overflow_uphill_trial_is_backtracked_before_evaluation(tmp_path: Path, 
     done = subprocess.run([sys.executable, '-c', source], cwd=tmp_path, env=_env(tmp_path),
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+# ---- 搜尋厚度上界對齊深度放得下的最厚合法規格、150 mm 規格（#2162，Florian 2026-12-25） ----
+
+POROUS_FAMILIES = ("glass_wool_48k", "glass_wool_24k", "glass_wool_96k")
+
+
+def _capped_design(family: str, cap: float | None, settings: MaterialGradientSettings | None = None,
+                   ) -> tuple[search.SurfaceDesign, ...]:
+    settings = _settings() if settings is None else settings
+    preset = settings.family_by_id(family).template_preset
+    return run.designs_for((preset,) * 6, settings, kept=_kept(), max_depths={} if cap is None else {"x0": cap})
+
+
+def _reach(design: search.SurfaceDesign) -> float:
+    """連續下降實際走得到的最厚：把厚度推到盒外很遠、其他格放在下界，用產品的投影投回來。"""
+    lower, upper = search.design_bounds((design,))
+    far = np.asarray([1.0, *lower[1:]], dtype=np.float64)
+    return float(search.project_to_limits(far, lower, upper, search.depth_limits((design,)))[0])
+
+
+@pytest.mark.parametrize("family", POROUS_FAMILIES)
+@pytest.mark.parametrize(("cap", "thickest"), [(0.05, 0.05), (0.09, 0.05), (0.12, 0.10), (0.149, 0.10), (0.15, 0.15),
+                                                (0.19, 0.15), (0.20, 0.20), (0.50, 0.20)])
+def test_search_thickness_stops_at_the_thickest_spec_that_fits(family: str, cap: float, thickest: float) -> None:
+    """抓搜尋走到買不到的厚度：上限 120 mm 時連續厚度停在 100 mm（不是 120），150 mm 時走得到 150 mm；三族一致。
+    最厚那一格取規格後就是它自己、可行；總深上限照舊是個案那一個（空腔還用得到剩下的深度）。"""
+    designs = _capped_design(family, cap)
+    design = designs[2]
+    assert design.upper[0] == thickest and _reach(design) == thickest
+    assert design.legal_thicknesses_m == tuple(value for value in (0.05, 0.10, 0.15, 0.20) if value <= thickest)
+    assert design.max_depth_m == cap and design.max_total_depth_m == min(cap, 0.30)
+    snapped = search.snap_to_specs(np.asarray([thickest, *design.lower[1:]], dtype=np.float64), (design,))
+    assert snapped.theta[0] == thickest and search.is_feasible(snapped.theta, (design,))
+    assert designs[0].upper[0] == 0.20  # 沒有上限的面照舊走到最厚規格
+
+
+@pytest.mark.parametrize("family", POROUS_FAMILIES)
+def test_a_cap_below_every_spec_is_still_refused(family: str) -> None:
+    """控制組：一個規格都放不下照舊點名拒收，不是把上界縮成空的。"""
+    with pytest.raises(ValueError, match="x0 的深度上限 0.049 m 放不下家族"):
+        _capped_design(family, 0.049)
+
+
+def test_a_family_whose_own_cap_falls_between_specs_stops_at_a_spec_too() -> None:
+    """抓只有個案上限對齊、材料自己的總深上限落在兩格規格之間時照樣走到買不到的厚度（上限 0.17 m 停在 0.15 m）。"""
+    document = _settings().model_dump()
+    document["family"][1]["max_total_depth_m"] = 0.17
+    design = _capped_design("glass_wool_24k", None, MaterialGradientSettings.model_validate(document))[2]
+    assert design.upper[0] == 0.15 and _reach(design) == 0.15
+
+
+def test_a_start_thicker_than_the_thickest_fitting_spec_is_moved_to_that_spec() -> None:
+    """抓上界縮了、起跑樣板（100 mm）落在盒外就開不了跑：上限 80 mm 以前收得下、現在也要收，起點投影到放得下的 50 mm。"""
+    designs = run.designs_for(("glass_wool_48k_100mm",) * 6, _settings(), kept=_kept(), max_depths={"x0": 0.08})
+    theta = search.baseline_theta(designs)
+    start = np.asarray(search.descent_start(theta, search.design_bounds(designs), search.depth_limits(designs)))
+    named = dict(zip(search.design_names(designs), start.tolist(), strict=True))
+    assert named["x0.layer1.thickness_m"] == pytest.approx(0.05) and named["floor.layer1.thickness_m"] == pytest.approx(0.10)
+
+
+@pytest.mark.parametrize("cap", [None, 0.12, 0.08])
+@pytest.mark.parametrize(("changes", "words"), [({"thicknesses_m": (0.05,)}, "layer1.thickness_m"),
+                                               ({"cavity_range_m": (0.0, 0.05)}, "layer2.thickness_m")])
+def test_a_start_the_family_never_allowed_is_refused_at_every_depth(cap: float | None, changes: dict[str, object], words: str) -> None:
+    """抓深度變嚴反而放行：起跑樣板本來就超出這一族的規格（棉 100 mm、家族只賣 50；或空腔 100 mm、家族只到 50），
+    沒有上限、上限 120、上限 80 都要拒收，不准上限一變嚴就悄悄投影成合法的。只有深度造成的才投影（上一題）。"""
+    base = _settings()
+    settings = base.model_copy(update={"family": (base.family[0].model_copy(update=changes), *base.family[1:])})
+    preset = "glass_wool_48k_100mm" if "thicknesses_m" in changes else "glass_wool_48k_50mm_gap100"
+    designs = run.designs_for((preset,) * 6, settings, kept=_kept(), max_depths={} if cap is None else {wall.wall_name(): cap for wall in Wall.all()})
+    with pytest.raises(ValueError, match=words):
+        search.baseline_theta(designs)
+
+
+def test_a_depth_cut_does_not_hide_a_cavity_the_family_never_allowed() -> None:
+    """抓棉厚因深度投影時，把本來就超出家族的空腔也一起悄悄改掉：棉 100 mm 放不進 80 是深度的事，空腔 100 超出家族的 50 不是。"""
+    base = _settings()
+    settings = base.model_copy(update={"family": (base.family[0].model_copy(update={"cavity_range_m": (0.0, 0.05)}), *base.family[1:])})
+    design = run.designs_for(("glass_wool_48k_50mm_gap100",) * 6, settings, kept=_kept(), max_depths={"x0": 0.08})[2]
+    assert design.material is not None
+    wool, air = design.material.layers
+    thick = design.material.model_copy(update={"layers": (wool.model_copy(update={"thickness_m": 0.1}), air)})
+    with pytest.raises(ValueError, match="layer2.thickness_m|layer1.thickness_m"):
+        search.baseline_theta((replace(design, material=thick),))
+
+
+@pytest.mark.parametrize("target", ["glass_wool_24k", "glass_wool_96k"])
+def test_a_swapped_in_family_stops_at_the_same_spec(target: str) -> None:
+    """抓換樣板換進來的那一面沒對齊：上限 120 mm 時換成別的家族，上界一樣停在 100 mm。"""
+    settings = _settings()
+    designs = run.designs_for((PRESET,) * 6, settings, kept=_kept(), max_depths={"x0": 0.12})
+    context = rounds.TemplateContext(settings, run.presets_table(), {w.wall_name(): m for w, m in _kept().items()},
+                                     lambda designs: pytest.fail("不應求值"), max_depths={"x0": 0.12})
+    swapped, _ = rounds.swap(designs, search.baseline_theta(designs), "x0", target, context)
+    assert swapped[2].family_id == target and swapped[2].upper[0] == 0.10 and _reach(swapped[2]) == 0.10

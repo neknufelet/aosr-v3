@@ -8,9 +8,10 @@
 """
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Literal, Self
 
@@ -20,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from aosr.config.material_gradient import (
     NONE_TARGET, ExportSettings, FamilySettings, MaterialGradientSettings, centimeters, exceeds_depth_cap, is_fixed_target, stack_total,
 )
+from aosr.gradient.extra_depth import fits_with_extras
 from aosr.materials.construction_models import Assembly, BoardLayer, MeasuredImpedance, layer_depth_m
 from aosr.materials.library import MeasuredTable
 
@@ -124,6 +126,11 @@ class TargetFit:
 
     ``blocker``：``case`` 是個案上限（使用者給的那一面的上限）定的或擋的，``material`` 是材料組自己的上限定的；
     ``material_m`` 家族是它自己的總深上限、固定材料是它的總深（量不出來是 None）；``shallowest_m`` 是家族排得出的最淺總深。
+    ``thickest_m`` 是家族在生效上限下放得下的最厚合法規格（棉厚，#2162），也就是搜尋連續厚度走得到的最厚；
+    固定材料、不貼與放不下的家族是 None。
+    ``reach_m`` 是照規格組得出來、又不超過生效上限的最深總深（棉＋空腔＋板＋不調的層，:func:`family_reach_m`），
+    ``own_reach_m`` 是沒有個案上限時的那一個：沒有空腔的棉做不出上限那麼深時會比 ``effective_m`` 小。只給厚度尺畫，不拿來判
+    收不收；只有 :func:`target_fit` 判得下的家族有，其餘是 None。
     """
 
     target: str
@@ -133,6 +140,9 @@ class TargetFit:
     blocker: Literal["case", "material"] | None
     material_m: float | None = None
     shallowest_m: float | None = None
+    thickest_m: float | None = None
+    reach_m: float | None = None
+    own_reach_m: float | None = None
 
 
 def _has_cavity(family: FamilySettings, cavity: bool | None) -> bool:
@@ -163,17 +173,49 @@ def family_fit(family: FamilySettings, cap: float, *, cavity: bool | None = None
     effective = cap if blocker == "case" else family.max_total_depth_m
     if not _snap_fits(family, effective, cavity=cavity):
         return TargetFit(family.id, False, "shallower_than_family", None, "case", family.max_total_depth_m, shallowest)
-    return TargetFit(family.id, True, "fits", effective, blocker, family.max_total_depth_m, shallowest)
+    return TargetFit(family.id, True, "fits", effective, blocker, family.max_total_depth_m, shallowest,
+                     fitting_family(family, effective, cavity=cavity).thicknesses_m[-1])
 
 
-def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: float) -> tuple[float, ...]:
-    """合法厚度裡放得進總深度上限的那幾格：厚度＋空腔下界不超過上限（同 :func:`_snap_fits`、``material_gradient.thickness_fits``
-    那一條加法判準，float64）。替身抽樣盒界與涵蓋說明都只取這幾格（Astra 補審第十一批 #1113 r1-7：上限卡在最薄與最厚之間時，
-    最厚那一格根本走不到）。放在這裡是因為網頁行程（涵蓋檢查）不能載入 JAX。替身盒界與涵蓋檢查自 #1468 審查 M2 起改叫
-    ``extra_depth.fits_with_extras``（跟搜尋取規格同一支，多層家族不先扣板厚下限）；產品程式不再呼叫這一支，留給考卷核舊家族。
-    「不超過」照材料庫同一條比法（``config.material_gradient.exceeds_depth_cap``，#1202-1）。"""
-    total, low = np.float64(max_total), np.float64(cavity_low)
-    return tuple(value for value in legal if not exceeds_depth_cap(float(np.float64(value) + low), float(total)))
+def fitting_thicknesses(legal: Sequence[float], max_total: float, cavity_low: float, plates: Sequence[float] = (),
+                        fixed: float = 0.0) -> tuple[float, ...]:
+    """合法厚度裡放得進總深度上限的那幾格：「厚度＋空腔下界＋最薄的板 ``plates``＋不調的層 ``fixed``」不超過上限。
+
+    判法就是搜尋取規格那一支 :func:`~aosr.gradient.extra_depth.fits_with_extras`（float64；不調的層加回去對原上限比，
+    不先把板厚下限從上限扣掉再判，#1468 審查 M2）。#2162 起「搜尋最厚走到哪」只有這一份：搜尋的厚度上界
+    （``fixed_surfaces.depth_fitted_design``）、替身抽樣盒界與涵蓋說明、網頁預覽都取這幾格的最後一格——連續厚度停在
+    放得下的最厚規格，不走到買不到的厚度。放在這裡是因為網頁行程不能載入 JAX。"""
+    low, front = np.float64(cavity_low), [np.float64(value) for value in plates]
+    return tuple(value for value in legal
+                 if fits_with_extras(np.float64(max_total), np.float64(value), low, front, fixed, float(max_total)))
+
+
+def fitting_family(family: FamilySettings, cap: float, *, cavity: bool | None = None) -> FamilySettings:
+    """這一族在總深度上限 ``cap`` 下搜尋走得到的樣子：產品厚度切到放得下的那幾格（:func:`fitting_thicknesses`），其餘不動。
+    最薄也放不下就是空的，呼叫端先用 :func:`family_fit` 判過。``cavity`` 同 :func:`family_fit`。"""
+    low = family.cavity_range_m[0] if _has_cavity(family, cavity) else 0.0
+    plates = [item.range_m[0] for item in family.extra if item.counts_depth]
+    legal = fitting_thicknesses(family.thicknesses_m, min(cap, family.max_total_depth_m), low, plates, family.fixed_depth_m)
+    return family.model_copy(update={"thicknesses_m": legal})
+
+
+def family_reach_m(family: FamilySettings, cap: float, min_cavity_m: float) -> float | None:
+    """這一族照規格組得出來、又不超過 ``cap`` 跟自己總深上限的最深總深（公尺）；一種都放不下是 None。
+
+    每一個產品厚度配空腔（連續；薄於 ``min_cavity_m`` 的匯出時整層拿掉，照 0 算）、算進深度的板（有規格的逐一配，連續的取一段）
+    與不調的層，各是一段「最淺～最深」：最淺那一頭放得下就取這一段在上限以內的最深處。收不收照共用比法
+    （:func:`exceeds_depth_cap`），十進位剛好等於上限的照收。"""
+    top = min(cap, family.max_total_depth_m)
+    low, high = family.cavity_range_m if _has_cavity(family, None) else (0.0, 0.0)
+    gaps = [(max(low, min_cavity_m), high)] if high >= min_cavity_m else []
+    if low < min_cavity_m:
+        gaps.append((0.0, 0.0))
+    plates = [[(value, value) for value in item.choices_m] if item.choices_m is not None else [item.range_m]
+              for item in family.extra if item.counts_depth]
+    spans = ((stack_total(wool, gap[0], [plate[0] for plate in chosen], family.fixed_depth_m),
+              stack_total(wool, gap[1], [plate[1] for plate in chosen], family.fixed_depth_m))
+             for wool in family.thicknesses_m for gap in gaps for chosen in itertools.product(*plates))
+    return max((min(deepest, top) for shallowest, deepest in spans if not exceeds_depth_cap(shallowest, top)), default=None)
 
 
 def _snap_fits(family: FamilySettings, max_total: float, *, cavity: bool | None = None) -> bool:
@@ -273,7 +315,10 @@ def target_fit(target: str, cap: float, settings: MaterialGradientSettings,
         return fixed_fit(target, material, cap)
     family = settings.family_by_id(target)
     given = None if ranges is None else ranges.get(target)
-    return family_fit(family if given is None else narrowed_family(family, given), cap)
+    chosen = family if given is None else narrowed_family(family, given)
+    fit, floor = family_fit(chosen, cap), settings.export.min_cavity_m
+    return fit if not fit.usable else replace(fit, reach_m=family_reach_m(chosen, cap, floor),
+                                              own_reach_m=family_reach_m(chosen, chosen.max_total_depth_m, floor))
 
 
 def fit_words(fit: TargetFit, cap: float) -> str:

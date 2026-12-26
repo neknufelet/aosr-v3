@@ -36,6 +36,10 @@ v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟�
 舊帳本照舊規則讀得回，報告明講沒記，不當成沒超線。
 
 #2146（版本不升、寫的內容不變）：同一點記了兩列的（例如取規格列與重調首列），讀回時分數與旗標要一樣（:func:`check_same_point`）。
+
+#2176（版本不升）：標頭多兩格，單步改善早停的門檻 ``retune_improvement_stop`` 與重調步數上限 ``retune_max_steps``，成對、只收真正的
+數值；重調段的停止原因多「單步改善早停」。讀回時照帳本自己記的值與步數逐步重算（:func:`check_retune_stops`），「單步改善早停」與
+「步數到上限」互換、該停沒停都拒收。沒有這條規則的兩格都不寫、缺了讀成沒有：舊帳本照讀，接續由設定指紋擋。
 """
 from __future__ import annotations
 
@@ -61,11 +65,12 @@ from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
+from aosr.gradient.descent_stop import RETUNE_PHASES, STOP_REASONS, STOP_SMALL_GAIN, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule, retune_rule
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
+    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
 )
 from aosr.gradient.endpoint import design_digest, material_digest
 from aosr.materials.scattering import MaterialScattering
@@ -293,6 +298,9 @@ class MaterialGradientHeader(BaseModel):
     # 評分常數指紋取方案原牆的散射，材料自己的散射是評分時才套上（#1606、替-01）：不記它，換了散射、或這一版起才算進評分的
     # 舊帳本接續與交終點照收。沒有帶散射的材料不寫（逐位等於加這一格之前）；舊帳本缺這一格、這一場有，就對不上要重跑。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # #2176（版本不升）：這一場單步改善早停的門檻與重調步數上限，成對，讀回時照它們重算；沒有這條規則兩格都不寫（逐位等於加這一格之前）。
+    retune_improvement_stop: RuleStop | None = Field(default=None, exclude_if=lambda value: value is None)
+    retune_max_steps: RuleSteps | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _score_constants_by_version(self) -> Self:
@@ -309,6 +317,7 @@ class MaterialGradientHeader(BaseModel):
             raise ValueError("六類 v7／v6 標頭缺 category_weights")
         if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version == LEDGER_VERSION):
             raise ValueError("v7 標頭記三項低頻尺的三軸權重；v6 與更舊的是舊低頻尺")
+        check_rule_pair(self)
         return self
 
     @field_validator("variable_names")
@@ -481,6 +490,8 @@ class MaterialGradientRow(BaseModel):
         if segment:
             if self.stop_reason is not None and self.stop_reason not in STOP_REASONS:
                 raise ValueError(f"下降段的停止原因只認 {list(STOP_REASONS)}")
+            if self.stop_reason == STOP_SMALL_GAIN and self.phase not in RETUNE_PHASES:
+                raise ValueError(f"連續下降沒有單步改善早停，不可記「{STOP_SMALL_GAIN}」")
             if len({self.stop_reason is None, self.final_trial_step is None, self.evaluations is None}) != 1:
                 raise ValueError("停止原因、最後一次試的步長與這段求值次數要同在一列")
         else:
@@ -578,7 +589,7 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
         fixed_surfaces=dict(sorted((d.surface_id, d.fixed_material_id) for d in designs if d.fixed_material_id is not None)),
         max_depths=dict(sorted((d.surface_id, d.max_depth_m) for d in designs if d.max_depth_m is not None)),
         ties=tuple(ties), ranges={face: dict(families) for face, families in (ranges or {}).items()},
-        scattering_digests=scattering_digests(designs, table))
+        scattering_digests=scattering_digests(designs, table), retune_improvement_stop=retune_rule(settings)[0], retune_max_steps=retune_rule(settings)[1])
 
 
 def _kept_digests(designs: Sequence[SurfaceDesign]) -> dict[str, str]:
@@ -849,6 +860,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
         check_scores(header.score_constants, rows)
     twice = neighbours_at_one_point(rows, lambda row: row.theta_hex)
     check_same_point(twice, "帳本")
+    check_retune_stops(rows, header, "帳本")
 
 
 # ---- 寫與讀 ----
@@ -957,6 +969,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
         raise ValueError(f"帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {LEDGER_VERSION}")
     if version not in (LEDGER_VERSION, *LEGACY_LEDGER_VERSIONS):
         raise ValueError(f"帳本版本是 {version!r}，這一版只收 {LEDGER_VERSION}；舊版帳本不做相容，要重跑")
+    refuse_null_rule(document, "帳本")
     header = MaterialGradientHeader.model_validate_json(lines[0])
     if expected_header is not None and header != expected_header:
         differing = sorted(name for name in MaterialGradientHeader.model_fields

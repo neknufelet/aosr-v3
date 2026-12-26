@@ -6,7 +6,8 @@
 - 窄峰：沒平滑的原始線高於「原始線自己那條直線」多少，取均方根。
 - 低頻多寡：低頻那一段的平均 dB 減對照那一段；兩支先平均，缺的才計（不足量），多的不倒扣。
 - 座位差：六個周圍點各自減主位、逐頻均方根，再六點等權平均。
-左右兩支各量一次取平均；左右差是兩支主位逐頻 dB 差的均方根，不扣平均。頻率權重一律是範圍內每八度等權、格子切到範圍
+左右兩支各量一次取平均；左右差是兩支主位的原始 dB 線各自先做同一個截尾平滑、再逐頻相減的均方根，不扣平均、沒有容許值
+（#2161，Florian 2026-12-25；之前沒平滑直接相減，同一條曲線的窄洞差一個頻點就被當成左右不同）。頻率權重一律是範圍內每八度等權、格子切到範圍
 上下界，直線在登記的擬合範圍裡照同一套權重做最小平方（沿用 :mod:`aosr.scoring.timbre` 的純函式）。
 
 平滑的點權重在整條宣告的有限元素軸上算、窗讀得到擬合範圍外面一點點的點（下界 30 Hz 的窗讀到 28.3 Hz），所以缺點也照
@@ -31,8 +32,8 @@ from aosr.scoring.low_frequency_three_axis_contract import (
     AXIS_COMPONENTS,
     COHERENT_SUM_ID,
     LR_DIFFERENCE,
+    SCORE_VERSIONS,
     THREE_AXIS_EVALUATOR_VERSION,
-    THREE_AXIS_SCORE_VERSION,
     AxisName,
     Basis,
     ComponentName,
@@ -221,7 +222,8 @@ def _payload(found: Sequence[_Measured], ruler: _Ruler, basis: Basis) -> ThreeAx
 
     return ThreeAxisPayload(
         curves=tuple(item.measures for item in found),
-        lr_diff_rms_mid_db=(ruler.rms(found[0].primary_db - found[1].primary_db, measure.mid_band_hz)
+        # 平滑吃原始 dB，不吃扣過各自第一點的形狀線：那樣會多出兩支之間的常數差。
+        lr_diff_rms_mid_db=(ruler.rms(ruler.smooth(found[0].primary_db) - ruler.smooth(found[1].primary_db), measure.mid_band_hz)
                             if basis == "speaker_pair" else None),
         worst_wide_dip_low=_worst(found, dip, ruler, measure.low_band_hz), worst_wide_dip_mid=_worst(found, dip, ruler, measure.mid_band_hz),
         worst_raw_peak_low=_worst(found, peak, ruler, measure.low_band_hz), worst_raw_peak_mid=_worst(found, peak, ruler, measure.mid_band_hz),
@@ -307,11 +309,21 @@ def _component_values(payload: ThreeAxisPayload) -> dict[ComponentName, float]:
 
 
 def score_three_axis(evaluation: ThreeAxisEvaluation, settings: ThreeAxisSettings) -> ThreeAxisScore:
-    """照登記簿的權重把細項合成三軸，再照登記的三軸權重相加；評估用的量法設定必須等於登記簿那一份。"""
+    """照登記簿的權重把細項合成三軸，再照登記的三軸權重相加；評估要是現在這一版量的，量法設定必須等於登記簿那一份。"""
+    # 舊版的頻段、平滑、截尾跟現在一字不差，只比設定會放過：左右差的算法不同，要先認版本。
+    if evaluation.evaluator_version != THREE_AXIS_EVALUATOR_VERSION:
+        raise ValueError(f"這份三項低頻尺是舊版量的（{evaluation.evaluator_version}，左右差沒有先平滑），要用現在的量法重新量過才能合分")
+    return recompute_stored_score(evaluation, settings)
+
+
+def recompute_stored_score(evaluation: ThreeAxisEvaluation, settings: ThreeAxisSettings) -> ThreeAxisScore:
+    """讀回存檔時核分數用：照那份評估自己的版本重算，舊版也收。合分的算式兩版相同，差別只在左右差怎麼量。
+
+    要新算分數一律走 :func:`score_three_axis`；這一支不擋舊版，拿它的結果去排名就會混進兩把尺。"""
     if evaluation.measure != settings.measure:
         raise ValueError("評估用的量法設定（頻段、平滑、截尾）跟登記簿不同，要重量指標，不能直接重算分數")
     common = {
-        "score_version": THREE_AXIS_SCORE_VERSION, "candidate_id": evaluation.candidate_id, "basis": evaluation.basis,
+        "score_version": SCORE_VERSIONS[evaluation.evaluator_version], "candidate_id": evaluation.candidate_id, "basis": evaluation.basis,
         "reason_codes": evaluation.reason_codes, "settings_status": settings.status, "settings_fingerprint": settings.fingerprint,
         "assumption": evaluation.assumption, "assumption_text": evaluation.assumption_text,
         "axis_weights": settings.axis_weights,

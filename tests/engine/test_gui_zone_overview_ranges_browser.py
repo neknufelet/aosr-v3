@@ -2,7 +2,7 @@
 代號撞到 JavaScript 物件內建名字。
 
 資料全是考卷自己編的：區名考卷那間假房間（``_zone_naming_room`` 的 zone-naming-sample，前牆 yL 五區、後牆 y0、左牆 x0 整面一區）、
-合成材料庫（``_sample_material_library``）；可調的玻璃棉是產品內建那幾筆（48K 棉厚 5、10、20 cm，空腔 0～25 cm）。"""
+合成材料庫（``_sample_material_library``）；可調的玻璃棉是產品內建那幾筆（48K 棉厚 5、10、15、20 cm，空腔 0～25 cm）。"""
 from __future__ import annotations
 
 from pathlib import Path

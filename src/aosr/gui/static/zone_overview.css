@@ -865,6 +865,17 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 2px;row-gap:0}
 #zone-page #zone-panel .zv-find{padding-block:1px}
 }
+/* ───── 切成左右一樣（#2174）：成對同一種灰、剩餘斜線、門窗雙框、指定只有外框；不另配顏色 ───── */
+#zone-page .zv-side:has(> #zone-panel) :is(#zone-symmetry-cut,#zone-symmetry-cut-why){display:none}
+#zone-page .zv-side .zv-sym-head #zone-symmetry-cut{margin-left:auto;white-space:nowrap}
+#zone-page .zv-side-piece rect{fill:none;stroke:var(--ink);stroke-width:1.2}
+#zone-page .zv-side-piece text{font-size:14px;fill:var(--ink)}
+#zone-page .zv-side-piece[data-role=pair]>rect{fill:var(--soft);stroke:var(--bg)}
+#zone-page .zv-side-piece[data-role=pair] text{fill:var(--sunk);font-weight:600}
+#zone-page .zv-side-piece[data-role=rest]>rect{fill:url(#zv-hatch);stroke:var(--soft)}
+#zone-page .zv-side-piece[data-role=outside]>rect{stroke:var(--faint);stroke-dasharray:4 3}
+#zone-page .zv-side-piece[data-role=rest] text{paint-order:stroke;stroke:var(--bg);stroke-width:6px;stroke-linejoin:round}
+#zone-page .zf-keys>span.zf-key{display:flex;align-items:center;gap:8px;padding:3px 8px;color:var(--soft)}
 /* ───── 原地切區（#2112）：右欄引導（zone_cut_flow.js）與圖上還沒切下來的那個框（elevation.js） ───── */
 #zone-page .zf-side>.zv-side.zc-side{display:block;padding:0}
 #zone-page .zc-panel [hidden]{display:none}

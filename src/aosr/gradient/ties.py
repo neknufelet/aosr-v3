@@ -18,7 +18,7 @@ from pydantic import AfterValidator
 
 from aosr.config.material_gradient import NONE_TARGET, is_fixed_target, target_order
 from aosr.gradient.boundary import patch_key
-from aosr.gradient.depth_fit import ZoneRange, family_fits, narrowed_family
+from aosr.gradient.depth_fit import ZoneRange, family_fits, fitting_family, narrowed_family
 
 if TYPE_CHECKING:
     from aosr.config.material_gradient import MaterialGradientSettings
@@ -84,7 +84,8 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
     兩片都要在這一場的面片清單裡、都要是交給搜尋的片（固定面不是）；成對兩片的家族、起跑樣板、θ 上下界、
     深度上限（家族與個案取嚴之後的總深度，以及個案上限本身）、裝法、准用清單要完全相同。
     ``ranges`` 是展開到每一片的可調範圍（#1199，片 → 家族 → 範圍）：每一族的有效產品厚度與空腔範圍都要相同。
-    有 ``settings`` 材料設定時，整族或空腔範圍沒寫就沿用材料頁（#1224）。θ 上下界只看得到起跑那一族收窄後的界。
+    有 ``settings`` 材料設定時，整族或空腔範圍沒寫就沿用材料頁（#1224），產品厚度再照那一片的深度上限切到放得下的規格才比
+    （#2162：兩片都限 120 mm 時，填到 100 與填到 150 走得到的一樣；起跑與換進來的每一族同一把，``depth_fit.fitting_family``）。θ 上下界只看得到起跑那一族收窄後的界。
     ``settings`` 給了時比的是兩片換樣板實際走得到的候選（#1213 審查）：沒寫准用清單的片照 ``target_order``，
     兩邊都拿掉個案上限放不下的家族（同 ``template_rounds.alternatives`` 的判法）。一片明列、另一片省略但兩邊實際一樣時算相同
     ——不然存檔替省略的那片補上清單（網頁存檔照上限篩過），綁定就憑空多一條。沒給 ``settings`` 只比原文。
@@ -108,9 +109,11 @@ def check_ties_against_start(ties: Iterable[Sequence[str]], designs: Sequence[Su
             return listed
         given = listed or {}
         effective: dict[str, object] = dict(given)
+        cap = by_id[name].max_depth_m
         for family in settings.family:
             override = given.get(family.id)
             actual = family if override is None else narrowed_family(family, override)
+            actual = fitting_family(actual, actual.max_total_depth_m if cap is None else cap)
             effective[family.id] = (actual.thicknesses_m, actual.cavity_range_m)
         return effective
 

@@ -205,7 +205,7 @@ def test_range_fields_and_saved_cards_show_millimetres(picker: Page) -> None:
     picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
     fields = picker.locator(f"#zone-panel-range-{WOOL}")
     expect(fields.locator(".zv-unit")).to_have_text(["mm", "mm"])
-    expect(fields.locator("select").first.locator("option")).to_have_text(["50", "100", "200"])
+    expect(fields.locator("select").first.locator("option")).to_have_text(["50", "100", "150", "200"])
     fields.locator("#zone-panel-range-glass_wool_48k-porous-high").select_option(label="100")
     fields.locator("#zone-panel-range-glass_wool_48k-cavity-high").fill("150")
     _apply(picker)

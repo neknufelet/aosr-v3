@@ -454,7 +454,9 @@ while error_for(high_s) <= ruler:
     high_s *= 2.0
 for _ in range(40):
     mid = 0.5 * (low_s + high_s)
-    if error_for(mid) < 0.9996 * ruler:
+    # 起點只離線百萬分之二點五：左右差改成先平滑再相減之後（#2161），下面那個換材標記只把誤差推動百萬分之七
+    # （之前是百萬分之十五），原本的 0.9996 推不過線。線（ruler）本身沒動。
+    if error_for(mid) < 0.9999 * ruler:
         low_s = mid
     else:
         high_s = mid
