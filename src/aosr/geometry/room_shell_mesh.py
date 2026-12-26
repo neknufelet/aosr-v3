@@ -350,6 +350,23 @@ def points_in_linings(space: LiningSpace, points: Mapping[str, Vec3], *, tol_m: 
             if _in_slab(space.slabs[layer], ends[-1], np.asarray(point, dtype=np.float64) - space.origin, tol_m)]
 
 
+def points_out_of_carved(space: LiningSpace, carved: Collection[str], points: NDArray[np.float64], *,
+                         inset_m: float) -> NDArray[np.float64]:
+    """(N, 3) 的取樣點裡，落在挖掉的貼材裡的沿那塊貼材的法線推到前表面外 ``inset_m``（那裡才有聲壓，看起來就是換了新牆面）；
+    其餘一格不動。角落重疊的地方屬於誰照 :func:`lining_priority`；推出來又落進另一塊挖掉的貼材就再推一次。"""
+    moved = np.array(points, dtype=np.float64)
+    for row, point in enumerate(moved - space.origin):
+        for _ in space.depths_m:
+            owner = next((layer for layer in lining_priority(space.depths_m)
+                          if _in_slab(space.slabs[layer], space.depths_m[layer][-1], point, 0.0)), None)
+            if owner is None or owner not in carved:
+                break
+            face = space.slabs[owner]
+            point = point + face.normal * (space.depths_m[owner][-1] + inset_m - float((point - face.points[0]) @ face.normal))
+            moved[row] = point + space.origin
+    return moved
+
+
 def points_off_air(mesh: LinedRoomMesh, points: Mapping[str, Vec3]) -> dict[str, str | None]:
     """用切好的網格覆核：不在房間空氣裡的點，值是它落在哪塊貼材的圖層，不在任何四面體裡（挖掉的貼材或房間外）是 None。"""
     corners = mesh.mesh.nodes[mesh.mesh.tetrahedra]

@@ -6,30 +6,35 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import NotRequired, TypedDict, cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
-from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_layer, zone_of, zoned_room_shell
+from aosr.geometry.plan_zones import ZoneBox, ZoneCell, plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import (
     HARD_SIDE_LAYER, LinedRoomMesh, covered_layer, generate_lined_room_mesh, generate_room_shell_mesh, lining_interfaces,
-    lining_space, points_in_linings, points_off_air,
+    lining_space, points_in_linings, points_off_air, points_out_of_carved,
 )
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.geometry.shoebox_mesh import MeshRectangle, generate_shoebox_mesh
-from aosr.physics.fem_shell import MediumRegion, assemble_shell_operators, solve_shell_responses_many
+from aosr.geometry.shoebox_mesh import MeshRectangle, checked_partitions, generate_shoebox_mesh
+from aosr.physics.fem_shell import (
+    MediumRegion, ShellOperators, assemble_shell_operators, field_probe, solve_shell_responses_many,
+)
 from aosr.physics.fem_sheets import with_sheets
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances, FrequencyZoneImpedances, Impedance, assemble_p2_operators, point_source_load,
 )
 from aosr.physics.fem_sweep_systems import solve_frequency_responses_many
 from aosr.physics.plan_linings import PlanLining, Row, lining_address
+from aosr.physics.report_plan import plan_limits
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
 
@@ -52,18 +57,38 @@ class FemEnergyValues(tuple[float, ...]):
         return result
 
 
+@dataclass(frozen=True)
+class FieldTap:
+    """求解時順手在取樣點上取聲壓（結果頁的聲壓場，#2168）：``points`` 是 (N, 3) 的房間座標，``record`` 每頻每個聲源叫一次
+    （第幾個頻點, 聲源, 每一點的複數聲壓），只叫 ``indices`` 那幾頻。落在挖掉的貼材裡的點取前表面外 ``inset_m`` 那裡的聲壓。"""
+
+    points: NDArray[np.float64]
+    indices: frozenset[int]
+    record: Callable[[int, str, NDArray[np.complex128]], None]
+    inset_m: float
+
+
 def solve_fem_energies_many(
     *, room: Room, candidates: Candidates, wall_impedances: FrequencyWallImpedances,
     frequencies_hz: Sequence[float], density_kg_m3: float, sound_speed_m_s: float,
     frequency_indices: Sequence[int] | None = None,
     partitions: Mapping[Wall, tuple[MeshRectangle, ...]] | None = None,
     zone_impedances: FrequencyZoneImpedances | None = None,
+    linings: Mapping[str, PlanLining] | None = None,
 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
     """建一次正式 300 Hz 網格與 P2，各候選只讀自己的座位，不組二維右側。
 
     複數聲壓先由求解器存為 complex128，再逐元素 float(abs(value) ** 2)；
     numpy 整批 abs 與平方的最後一位不同，不能代換這條純量公式。
+
+    ``linings`` 是牆上佔體積的貼材（#2168），給了就交給 :func:`solve_lined_box_energies_many`；沒有貼材的房間完全走
+    原本這條路，網格、矩陣與結果逐位不變。
     """
+    if linings:
+        return solve_lined_box_energies_many(
+            room=room, candidates=candidates, wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
+            density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, frequency_indices=frequency_indices,
+            partitions=partitions, zone_impedances=zone_impedances, linings=linings)
     if not candidates or any(not sources or not receivers
                              for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
@@ -95,6 +120,27 @@ def solve_fem_energies_many(
         for candidate, (sources, receivers) in candidates.items()})
 
 
+def solve_lined_box_energies_many(
+    *, room: Room, candidates: Candidates, wall_impedances: FrequencyWallImpedances, frequencies_hz: Sequence[float],
+    density_kg_m3: float, sound_speed_m_s: float, linings: Mapping[str, PlanLining],
+    frequency_indices: Sequence[int] | None = None,
+    partitions: Mapping[Wall, tuple[MeshRectangle, ...]] | None = None,
+    zone_impedances: FrequencyZoneImpedances | None = None, field: FieldTap | None = None,
+) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
+    """牆上貼了材料的長方形房間（#2168）：當成零切角、零內推的平面，貼材的體積整套交給 :func:`solve_plan_fem_energies_many`
+    （#2167），不另寫一份。前牆固定取 ``x0``，圖層照外框牆名對回來。最短牆長是平面描法的產品界線，長方形房間沒有這條
+    限制，只要牆比焊接距離長。"""
+    checked_partitions(room, partitions or {})
+    frame = PlanFrame("x0", room)
+    weld_m = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    return solve_plan_fem_energies_many(
+        plan=PlanWalls.rectangle(*frame.depth_width()), frame=frame, limits=replace(plan_limits(), min_wall_m=weld_m),
+        candidates=candidates, wall_impedances=wall_impedances, frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3,
+        sound_speed_m_s=sound_speed_m_s, frequency_indices=frequency_indices,
+        zones={wall.wall_name(): tuple(ZoneCell(*cell) for cell in cells) for wall, cells in (partitions or {}).items()} or None,
+        zone_impedances=zone_impedances or None, linings=linings, field=field, box_names=True)
+
+
 class CornerZoneArguments(TypedDict):
     """:func:`solve_plan_fem_energies_many` 的斜牆分區那一格（#2026）：沒分區就不出現。"""
     corner_zones: NotRequired[Mapping[str, Sequence[ZoneBox]]]
@@ -107,7 +153,7 @@ def corner_zone_arguments(corner_zones: Mapping[str, Sequence[ZoneBox]] | None) 
 
 
 class LiningArguments(TypedDict):
-    """:func:`solve_plan_fem_energies_many` 的貼材那一格（#2167）：沒貼材就不出現。"""
+    """:func:`solve_plan_fem_energies_many` 與 :func:`solve_fem_energies_many` 的貼材那一格（#2167、#2168）：沒貼材就不出現。"""
     linings: NotRequired[Mapping[str, PlanLining]]
 
 
@@ -118,6 +164,7 @@ def lining_arguments(linings: Mapping[str, PlanLining]) -> LiningArguments:
 
 class _MediumArguments(TypedDict):
     regions: NotRequired[Sequence[MediumRegion]]
+    observe: NotRequired[Callable[[int, tuple[str, str], NDArray[np.complex128]], None]]
 
 
 LayerRow = Impedance | None | Sequence[Impedance | None]
@@ -131,7 +178,7 @@ def solve_plan_fem_energies_many(
     zones: Mapping[str, Sequence[ZoneBox]] | None = None,
     zone_impedances: FrequencyZoneImpedances | None = None,
     corner_zones: Mapping[str, Sequence[ZoneBox]] | None = None,
-    linings: Mapping[str, PlanLining] | None = None,
+    linings: Mapping[str, PlanLining] | None = None, field: FieldTap | None = None, box_names: bool = False,
 ) -> dict[str, dict[tuple[str, str], tuple[float, ...]]]:
     """非長方形房間（票 #1403）：平面描出的直立牆房間殼切一次網格，各候選只讀自己的座位。
 
@@ -147,6 +194,9 @@ def solve_plan_fem_energies_many(
     真的厚度從那面牆往房間裡長出來。照體積算的是網格裡另外的介質，那面牆改套貼材背後的阻抗；沒有體積模型的從房間裡
     挖掉，前表面套整塊的阻抗、側邊是硬的；布是介面上的壓力跳躍。喇叭或座位落在貼材裡就停：切網格前照同一份幾何先看，
     切完再用網格核一次。沒有貼材落在房間殼上時，網格、矩陣與結果跟沒有這一格逐位相同。
+
+    ``field`` 給了就在同一次求解裡順手取取樣點的聲壓（:class:`FieldTap`，#2168），能量不受影響。
+    ``box_names`` 讓喇叭座位落在貼材裡的訊息寫外框牆名（長方形房間的方案沒有「前牆、左牆」這種寫法）。
     """
     if not candidates or any(not sources or not receivers for sources, receivers in candidates.values()):
         raise ValueError("候選、聲源與座位都不能是空的")
@@ -164,7 +214,8 @@ def solve_plan_fem_energies_many(
     lined = _lined_layers(linings or {}, shell_layers, frame, own, zones=zones or {}, corner_zones=corner_zones or {})
     sheet_rows: dict[str, LayerRow] = {}
     if lined:
-        volume = _lined_mesh(room, lined, candidates, weld_m=weld_m, sound_speed_m_s=sound_speed_m_s)
+        volume = _lined_mesh(room, lined, candidates, weld_m=weld_m, sound_speed_m_s=sound_speed_m_s,
+                             names={layer: lining_address(layer, frame, own) for layer in lined} if box_names else {})
         media = _MediumArguments(regions=_medium_regions(volume, lined))
         faces = {f"{layer} 的布 {index}": (interface, lined[layer].sheets[index].impedance)
                  for (layer, index), interface in lining_interfaces(
@@ -190,6 +241,8 @@ def solve_plan_fem_energies_many(
         return own[name] if name in own else _layer_impedance(name, frame, wall_impedances, zone_impedances)
 
     layers = {name: _backing_impedance(name, lined, bare) if lined else bare(name) for name in mesh.layer_names} | sheet_rows
+    if field is not None:
+        media["observe"] = _observer(field, operators, room, lined, weld_m)
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
     pressures = solve_shell_responses_many(
         operators, layer_impedances=layers,
@@ -203,6 +256,22 @@ def solve_plan_fem_energies_many(
                             pressures[(candidate, source), (candidate, receiver)])
                         for source in sources for receiver in receivers}
             for candidate, (sources, receivers) in candidates.items()})
+
+
+def _observer(field: FieldTap, operators: ShellOperators, room: RoomShell, lined: Mapping[str, PlanLining],
+              weld_m: float) -> Callable[[int, tuple[str, str], NDArray[np.complex128]], None]:
+    """把 :class:`FieldTap` 換成求解器每頻要叫的那一支；取值矩陣只組一次。"""
+    points, carved = field.points, {layer for layer, lining in lined.items() if lining.carved()}
+    if carved:
+        space = lining_space(room, {layer: lining.ends_m() for layer, lining in lined.items()}, weld_m=weld_m)
+        points = points_out_of_carved(space, carved, points, inset_m=field.inset_m)
+    probe = field_probe(operators, points)
+
+    def observe(index: int, source: tuple[str, str], solution: NDArray[np.complex128]) -> None:
+        if index in field.indices:
+            field.record(index, source[1], np.asarray(probe @ solution, dtype=np.complex128))
+
+    return observe
 
 
 def _lined_layers(linings: Mapping[str, PlanLining], shell_layers: Sequence[str], frame: PlanFrame,
@@ -226,10 +295,11 @@ def _lined_layers(linings: Mapping[str, PlanLining], shell_layers: Sequence[str]
 
 
 def _lined_mesh(room: RoomShell, lined: Mapping[str, PlanLining], candidates: Candidates, *, weld_m: float,
-                sound_speed_m_s: float) -> LinedRoomMesh:
+                sound_speed_m_s: float, names: Mapping[str, str]) -> LinedRoomMesh:
     """切貼了材料的房間，喇叭與座位都要在房間空氣裡；落在貼材的深度範圍（含剛好碰到表面）就停，點名是哪一支、哪一塊。
 
     切之前照切網格用的同一份幾何先看一次（不必等網格），切完再看每一點落在哪個四面體：兩邊講的不一樣時，以網格為準。
+    ``names`` 是訊息裡圖層改用的名字，沒給就寫圖層名。
     """
     depths = {layer: lining.ends_m() for layer, lining in lined.items()}
     points = {f"{kind} {name}" if len(candidates) == 1 else f"方案 {candidate} 的{kind} {name}": point.as_tuple()
@@ -237,7 +307,7 @@ def _lined_mesh(room: RoomShell, lined: Mapping[str, PlanLining], candidates: Ca
               for kind, items in (("喇叭", sources), ("座位", receivers)) for name, point in items.items()}
 
     def refuse(hits: Iterable[tuple[str, str]]) -> None:
-        text = "；".join(f"{name} 在 {layer} 的貼材裡（厚 {depths[layer][-1]:g} m）" for name, layer in hits)
+        text = "；".join(f"{name} 在 {names.get(layer, layer)} 的貼材裡（厚 {depths[layer][-1]:g} m）" for name, layer in hits)
         if text:
             raise ValueError(f"喇叭與座位不能落在牆面貼材的厚度裡：{text}。請往房間裡移，或換薄一點的貼材")
 

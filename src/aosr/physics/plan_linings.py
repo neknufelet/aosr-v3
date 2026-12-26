@@ -1,4 +1,4 @@
-"""非長方形房間低頻有限元素的貼材（#2167）：貼在原牆上的材料佔掉真的厚度，不再只是牆面上的一個阻抗。
+"""低頻有限元素的貼材（非長方形房間 #2167、長方形房間 #2168）：貼在原牆上的材料佔掉真的厚度，不再只是牆面上的一個阻抗。
 
 只看 :class:`~aosr.materials.construction_models.MountedOnWall` 新貼的那幾層；原牆自己的多層構造、固定阻抗與實測表
 照舊是牆面阻抗，不佔房間體積。每塊貼材兩種算法擇一：
@@ -9,7 +9,8 @@
 - **挖掉**（``piston``）：有一層是板、微孔板、圓孔板、長縫板或黏住薄板的背襯（這些沒有體積模型）。整塊從房間裡拿掉，
   前表面直接套「整塊的垂直入射表面阻抗」，露出來的側邊是硬的，等於把房間縮到貼材表面。
 
-單一方案（``three_lane_report_plan``）與分片（``_fem_slices_core``）兩路都從這一支取，資料才會同源。這一支不匯入
+單一方案（``three_lane_report_plan``、長方形房間 ``three_lane_report_batch``）與分片（``_fem_slices_core``）都從這一支取，
+資料才會同源。這一支不匯入
 圖層材料那一支（它帶晚期吸音）：只改晚期一族不准換有限元素身分（#1453 回頭審）。
 """
 from __future__ import annotations
@@ -21,8 +22,10 @@ from typing import Literal, Protocol
 
 from aosr.geometry.plan_walls import CORNERS, PlanFrame
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of
+from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.physics.plan_corner_impedances import LayerImpedance, own_normal_impedance
+from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.wall_surfaces import SheetRow, lining_volume_rows
 
 Row = tuple[complex, ...]
@@ -154,6 +157,24 @@ def plan_linings(*, walls: Mapping[str, SurfaceMaterial | None], zones: Mapping[
         if lining is not None:
             linings[address] = lining
     return linings
+
+
+def room_linings(materials_by_wall: Mapping[Wall, SurfaceMaterial | None], surface_zones_by_wall: ZonesByWall | None, *,
+                 frequencies_hz: tuple[float, ...], density_kg_m3: float, sound_speed_m_s: float,
+                 corner_materials: Mapping[str, _HasMaterial] | None = None,
+                 corner_zones: Mapping[str, Sequence[_ZoneMaterial]] | None = None) -> dict[str, PlanLining]:
+    """:func:`plan_linings`，材料照驗過的方案那種寫法給：六面各一種材料，加上「牆名 → 分區」（整面一區的當整面）。
+    長方形房間的報表與兩種房型的分片都走這一支（#2168）；斜牆那兩格長方形房間沒有。"""
+    walls = {wall.wall_name(): material for wall, material in materials_by_wall.items()}
+    zones: dict[str, tuple[RectangleZone, ...]] = {}
+    for name, cells in (surface_zones_by_wall or {}).items():
+        rectangles = tuple(cell for cell in cells if isinstance(cell, RectangleZone))
+        if rectangles:
+            zones[name] = rectangles
+        else:
+            walls[name] = cells[0].material
+    return plan_linings(walls=walls, zones=zones, corner_materials=corner_materials or {}, corner_zones=corner_zones or {},
+                        frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
 
 
 def lining_address(layer: str, frame: PlanFrame, own_layers: Mapping[str, object]) -> str:
