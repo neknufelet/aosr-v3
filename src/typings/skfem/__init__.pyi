@@ -10,10 +10,12 @@ type _FloatArray = NDArray[np.float64]
 type _IntArray = NDArray[np.int64]
 type _ComplexArray = NDArray[np.complex128]
 type _Quadrature = tuple[_FloatArray, _FloatArray]
-type _FormFunction = Callable[..., complex | float]
+type _FormFunction = Callable[..., complex | float | NDArray[np.float64]]
 
 class MeshTet:
     facets: _IntArray
+    f2t: _IntArray
+    t: _IntArray
     def __init__(
         self,
         doflocs: _FloatArray = ...,
@@ -46,6 +48,7 @@ class DofsView:
     def all(self, key: str | None = ...) -> _IntArray: ...
 
 class Basis:
+    element_dofs: _IntArray
     N: int
     mesh: MeshTet
     elem: ElementTetP2
