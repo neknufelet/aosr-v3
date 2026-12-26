@@ -18,7 +18,7 @@
 判的是子套件這一級，不是檔這一級（模組內部兩支檔互相引，這一條看不到，理由寫在卡面）。
 
 相對 import 的點數爬出套件根（套件根底下第二層的一支檔裡寫 ``from ...physics import y``）
-一律紅，判在 :func:`_escapes_root`：那是**靜態看得一清二楚**的一條往上邊，只是解析器
+一律紅，判在 :func:`escapes_root`：那是**靜態看得一清二楚**的一條往上邊，只是解析器
 上一版把它跟「引到套件外面」混為一談、靜默丟掉（找碴席實測 B1，同一條邊寫成三個點就回 0）。
 
 **③ 不准成環**
@@ -98,6 +98,21 @@ from pathlib import Path
 
 from governance import git_range, names
 from governance.exit_codes import ToolBroken, note, run
+from governance.layer_graph import (
+    ARROW,
+    DOT,
+    INIT_NAME,
+    PYTHON_SUFFIX,
+    WHOLE_MODULE,
+    FileNode,
+    Graph,
+    absolute_module,
+    escapes_root,
+    file_node,
+    module_name,
+    reach,
+    route,
+)
 from governance.loader import (
     BY_DESIGN_FIELD,
     RULES_DIR,
@@ -114,9 +129,7 @@ from governance.loader import (
 # 當引用去解析。（跟 style-guard 同一個做法。）
 CARD_ID = "layers-import-downward-only"
 
-PYTHON_SUFFIX = ".py"
 CARD_SUFFIX = ".toml"
-INIT_NAME = "__init__.py"
 
 # 卡上 [settings] 的形狀。打錯字的層次表等於沒有層次表，所以多一個鍵、少一個鍵、
 # 型別不對，一律回 2。
@@ -157,11 +170,7 @@ ALLOW_FIELDS = ("sources", "target", "reason", "ticket", "expires")
 BY_DESIGN_KEYS = {"source": "text", "target": "text", "readers": "texts"}
 TICKET_SHAPE = re.compile(r"^#[1-9]\d*$")
 
-DOT = "."
-ARROW = " -> "
 EQUALS = "="
-# 整支模組被拿走（``import a.b``、``from a import b``）時記的符號：看不出它後來用了裡面哪一個名字。
-WHOLE_MODULE = "<整支>"
 
 
 # ── 卡上的層次表 ────────────────────────────────────────────────────────────
@@ -541,46 +550,6 @@ def _module_of(rel: str, settings: dict[str, object]) -> str:
 # ── ①②③ import 的方向 ─────────────────────────────────────────────────────
 
 
-def _here(rel: str, settings: dict[str, object]) -> list[str]:
-    """這支檔所在的那個套件，拆成一段一段（``config`` 目錄裡的檔是 ``["aosr", "config"]``）。"""
-    package = setting_text(settings, "package_name")
-    prefix = setting_text(settings, "package_root").strip("/") + "/"
-    return [package, *rel[len(prefix):].split("/")[:-1]]
-
-
-def _absolute_module(node: ast.ImportFrom, rel: str, settings: dict[str, object]) -> str:
-    """把 ``from . import x``／``from ..physics import y`` 的模組名解析成絕對名。
-
-    相對層級從這支檔所在的套件往上數：``physics`` 那個目錄裡的一支檔，一個點是
-    ``aosr.physics``，兩個點是 ``aosr``。往上數超過套件根就回空字串，那一種由
-    :func:`_escapes_root` 單獨判成違規——**不是「看不到」，是「不准」**（見那支函式）。
-    """
-    here = _here(rel, settings)
-    up = (node.level or 1) - 1
-    base = here[: len(here) - up] if up <= len(here) else []
-    if not base:
-        return ""
-    return DOT.join([*base, node.module]) if node.module else DOT.join(base)
-
-
-def _escapes_root(node: ast.stmt, rel: str, settings: dict[str, object]) -> bool:
-    """這一行相對 import 的點數有沒有爬出套件根。
-
-    套件根底下 ``config`` 那個目錄裡的一支檔寫 ``from ...physics import solver`` 就是這一種：
-    兩個點已經是套件根，第三個點爬到套件外面去了。Python 會把它解析回這棵樹裡的
-    ``aosr.physics``（套件根再上一層就是模組搜尋路徑），所以它跟寫
-    ``from aosr.physics import solver`` 是同一件事——**一條靜態、AST 看得一清二楚的往上邊**。
-
-    上一版把它跟「引到套件外面的第三方套件」混為一談、兩種都靜默丟掉，於是這一條路
-    整條繞過分層（找碴席實測 B1：同一條往上邊寫成三個點就回 0）。這一版判紅：
-    這種寫法沒有任何正當用途，而它算出來的目標取決於套件被裝在哪裡——
-    那正是「同一份程式在兩台機器上行為不同」的來源。
-    """
-    if not isinstance(node, ast.ImportFrom) or not node.level:
-        return False
-    return node.level - 1 >= len(_here(rel, settings))
-
-
 def _imported_modules(
     node: ast.stmt, rel: str, settings: dict[str, object], index: dict[str, int]
 ) -> Iterator[str]:
@@ -599,7 +568,7 @@ def _imported_modules(
         return
     if not isinstance(node, ast.ImportFrom):
         return
-    full = _absolute_module(node, rel, settings) if node.level else (node.module or "")
+    full = absolute_module(node, rel, settings) if node.level else (node.module or "")
     parts = full.split(DOT)
     if not full or parts[0] != package:
         return
@@ -630,7 +599,7 @@ def _import_hits(
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
-        if _escapes_root(node, rel, settings):
+        if escapes_root(node, rel, settings):
             bad.append(
                 f"{rel}:{node.lineno} 這是往上數幾層的寫法"
                 f"（`{ast.unparse(node)}`）——點的數目比這支檔上面的層數還多，"
@@ -786,128 +755,6 @@ def _privilege_hits(
             seen.add((node.lineno, prefix))
             bad.append(f"{rel}:{node.lineno} 碰到 {prefix}（`{ast.unparse(node)}`）——{why}")
     return bad
-
-
-# ── ⑥⑦⑧ 檔對檔的圖 ────────────────────────────────────────────────────────
-
-
-@dataclass
-class FileNode:
-    """一支檔往外拿的每一條線。模組一律寫完整名字（``aosr.gui.app``）。"""
-
-    name: str
-    rel: str
-    is_package: bool
-    # 直接拿的模組 → (第一次出現的行號, 拿了哪些符號)。分類用：一條線算「來源檔、目的檔」一次。
-    imports: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
-    # 字串裡寫著的模組名（子行程、``-m`` 啟動）→ 行號。
-    launches: dict[str, int] = field(default_factory=dict)
-    # 這支檔自己定義的名字，加上它拿進來的名字（改了別名也記原名）→ 行號。
-    symbols: dict[str, int] = field(default_factory=dict)
-    # 說明文字以外的字串字面值。
-    strings: list[tuple[int, str]] = field(default_factory=list)
-
-    def take(self, target: str, line: int, symbol: str) -> None:
-        self.imports.setdefault(target, (line, set()))[1].add(symbol)
-
-
-type Graph = dict[str, FileNode]
-
-
-def _module_name(rel: str, settings: dict[str, object]) -> tuple[str, bool]:
-    """檔案路徑 → 完整模組名，以及它是不是套件的 ``__init__.py``。"""
-    parts = [*_here(rel, settings), rel.rsplit("/", 1)[-1].removesuffix(PYTHON_SUFFIX)]
-    return (DOT.join(parts[:-1]), True) if rel.endswith("/" + INIT_NAME) else (DOT.join(parts), False)
-
-
-def _parents(module: str) -> list[str]:
-    parts = module.split(DOT)
-    return [DOT.join(parts[:end]) for end in range(1, len(parts))]
-
-
-def _docstrings(tree: ast.Module) -> set[int]:
-    """說明文字那幾個字串節點：提到舊檔名不算在用它。"""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
-            first = node.body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-                found.add(id(first.value))
-    return found
-
-
-def _record_import(out: FileNode, node: ast.stmt, settings: dict[str, object], known: set[str]) -> None:
-    """一行 import 引到的每一支檔。``from 包 import 名字`` 的名字是模組時，記那支模組而不是包。"""
-    package = setting_text(settings, "package_name")
-    if isinstance(node, ast.Import):
-        for alias in node.names:
-            if alias.name.split(DOT)[0] == package:
-                out.take(alias.name, node.lineno, WHOLE_MODULE)
-        return
-    if not isinstance(node, ast.ImportFrom) or _escapes_root(node, out.rel, settings):
-        return
-    base = _absolute_module(node, out.rel, settings) if node.level else (node.module or "")
-    if base.split(DOT)[0] != package:
-        return
-    for alias in node.names:
-        inner = f"{base}{DOT}{alias.name}"
-        if inner in known:
-            out.take(inner, node.lineno, WHOLE_MODULE)
-        else:
-            out.take(base, node.lineno, alias.name)
-            out.symbols.setdefault(alias.name, node.lineno)
-
-
-def _file_node(tree: ast.Module, rel: str, settings: dict[str, object], known: set[str]) -> FileNode:
-    """走一遍語法樹，收這支檔的線、符號與字串。只讀不載入。"""
-    name, is_package = _module_name(rel, settings)
-    out = FileNode(name, rel, is_package)
-    docs = _docstrings(tree)
-    dotted = re.compile(rf"\b{re.escape(setting_text(settings, 'package_name'))}(?:\.[A-Za-z_]\w*)+")
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            _record_import(out, node, settings, known)
-        elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            out.symbols.setdefault(node.name, node.lineno)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-            out.symbols.setdefault(node.id, node.lineno)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
-            out.strings.append((node.lineno, node.value))
-            for found in dotted.findall(node.value):
-                if found in known and found != name:
-                    out.launches.setdefault(found, node.lineno)
-    return out
-
-
-def _next(node: FileNode, graph: Graph, launches: bool) -> set[str]:
-    """這支檔一步走得到的模組，連同每一支的父套件。"""
-    direct = {*node.imports, *(node.launches if launches else ())}
-    return {step for target in (node.name, *direct) for step in (target, *_parents(target))} - {node.name}
-
-
-def _reach(start: str, graph: Graph, launches: Callable[[str], bool] = lambda _name: False) -> dict[str, str]:
-    """從 ``start`` 追到底：走得到的模組 → 上一站（``start`` 自己的上一站是空字串）。
-
-    ``launches`` 決定哪些檔的啟動字串也當成一條線。樹上沒有的模組停在那裡，不往下走，但一樣算走到。
-    """
-    came: dict[str, str] = {start: ""}
-    queue = [start]
-    for name in queue:
-        node = graph.get(name)
-        if node is None:
-            continue
-        for other in sorted(_next(node, graph, launches(name)) - came.keys()):
-            came[other] = name
-            queue.append(other)
-    return came
-
-
-def _route(came: Mapping[str, str], target: str) -> str:
-    """走到 ``target`` 的那一條路，給人看。"""
-    steps = [target]
-    while came[steps[-1]]:
-        steps.append(came[steps[-1]])
-    return ARROW.join(reversed(steps))
 
 
 # ── ⑥ 跨界線的三類 ─────────────────────────────────────────────────────────
@@ -1081,7 +928,7 @@ def _wiring_hits(graph: Graph, gates: Gates) -> tuple[list[str], set[str]]:
                 )
     bad += [f"direct_reachable_old 的 {old} 沒有任何新檔直接接它——不准先開好門" for old in sorted(reachable - used)]
     for entry in sorted(gates.lists["direct_entries"] & graph.keys()):
-        if private & _reach(entry, graph, lambda _name: True).keys():
+        if private & reach(entry, graph, lambda _name: True).keys():
             seeds.add(entry)
     return bad, seeds
 
@@ -1097,15 +944,15 @@ def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[l
     chain: set[str] = set()
     bad: list[str] = []
     for seed in sorted(seeds):
-        came = _reach(seed, graph, lambda _name: True)
+        came = reach(seed, graph, lambda _name: True)
         chain |= came.keys()
         for old in sorted(came.keys() & gates.lists["surrogate_modules"]):
-            bad.append(f"{graph[seed].rel} 通得到舊替身 {old}（{_route(came, old)}）——直解這條路追到底不准有它")
+            bad.append(f"{graph[seed].rel} 通得到舊替身 {old}（{route(came, old)}）——直解這條路追到底不准有它")
         for old in sorted(came.keys() & gates.mixed.keys()):
             left = _still_mixed(old, graph, gates)
             if left:
                 bad.append(
-                    f"{graph[seed].rel} 通得到還沒抽乾淨的混合檔 {old}（{_route(came, old)}；還留著 {sorted(left)}）"
+                    f"{graph[seed].rel} 通得到還沒抽乾淨的混合檔 {old}（{route(came, old)}；還留著 {sorted(left)}）"
                     "——先把要用的抽到乾淨的新檔，整檔不准進新鏈"
                 )
     for name in sorted(chain & graph.keys() - gates.mixed.keys() - gates.lists["surrogate_modules"]):
@@ -1156,18 +1003,18 @@ def _role_hits(graph: Graph, gates: Gates, chain: set[str]) -> list[str]:
                 bad.append(f"{node.rel} 在直解這條鏈上，卡上卻沒有替它分組——先歸到評分、找法、工作或純型別")
         if role in bans:
             banned, why = bans[role]
-            came = _reach(name, graph, gates.is_new)
+            came = reach(name, graph, gates.is_new)
             bad += [
-                f"{node.rel}（{ROLE_WORDS[role]}）通得到 {other}（{_route(came, other)}）——{why}"
+                f"{node.rel}（{ROLE_WORDS[role]}）通得到 {other}（{route(came, other)}）——{why}"
                 for other in sorted(came) if other != name and banned(other)
             ]
         if role != CORE:
             bad += _direct_line_hits(node, role, gates)
     for start, end in gates.forbidden_paths:
         if start in chain & graph.keys():
-            came = _reach(start, graph, gates.is_new)
+            came = reach(start, graph, gates.is_new)
             if end in came:
-                bad.append(f"{graph[start].rel} 又回頭拿到 {end}（{_route(came, end)}）——設定與摘要改由參數傳進來")
+                bad.append(f"{graph[start].rel} 又回頭拿到 {end}（{route(came, end)}）——設定與摘要改由參數傳進來")
     return bad
 
 
@@ -1215,12 +1062,12 @@ def _identity_hits(graph: Graph, gates: Gates) -> list[str]:
     for entry in sorted(gates.lists["identity_entries"]):
         if entry not in graph:
             raise ToolBroken(f"卡上 identity_entries 的 {entry} 不在樹上——04 的閉包從哪裡開始都不知道，這一跑不算數")
-        came = _reach(entry, graph)
+        came = reach(entry, graph)
         inside = came.keys() & graph.keys()
         packages = sum(graph[name].is_package for name in inside)
         note(f"04 閉包 {entry}：含父套件 {len(inside)} 支、不含 {len(inside) - packages} 支")
         bad += [
-            f"04 的物理閉包碰到直解新檔 {name}（{_route(came, name)}）——會換掉 04 的物理身分，存下的結果全部要重算"
+            f"04 的物理閉包碰到直解新檔 {name}（{route(came, name)}）——會換掉 04 的物理身分，存下的結果全部要重算"
             for name in sorted(came) if gates.is_new(name)
         ]
         bad += [
@@ -1243,10 +1090,10 @@ def _parse(path: Path, rel: str) -> ast.Module:
 def _gate_hits(scan_root: Path, trees: Mapping[str, ast.Module], settings: dict[str, object],
                gates: Gates, rel: str) -> list[str]:
     """⑥⑦⑧：先把整棵樹讀成檔對檔的圖，再逐條判。"""
-    known = {_module_name(path, settings)[0] for path in trees} | gates.named()
+    known = {module_name(path, settings)[0] for path in trees} | gates.named()
     graph: Graph = {}
     for path, tree in trees.items():
-        node = _file_node(tree, path, settings, known)
+        node = file_node(tree, path, settings, known)
         graph[node.name] = node
     return [
         *_boundary_hits(graph, gates),
