@@ -269,7 +269,8 @@ def test_2163_the_first_sentence_says_the_total_before_the_categories() -> None:
 def test_2166_the_first_sentence_is_the_servers_words_then_the_categories() -> None:
     """跟原牆比的結論自己一句、照伺服器的字印在最前面，總分與淘汰都不再講第二次；各類改善接在後面。"""
     mixed, total, out = (("低頻", "better"), ("殘響", "worse")), "總分比原牆差 0.63", "被淘汰（聲道音量差超線）"
-    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=LowFrequencyDetail(figures=()),
+    low = LowFrequencyDetail(figures=(), curves=(), places=(), scored_range_text="")
+    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=low,
                                        eliminated_text=text) for text in ("", out))
     assert _headline(clean, mixed, total, f"{total}，推薦維持原牆") == f"{total}，推薦維持原牆。低頻改善，殘響變差。"
     assert _headline(eliminated, mixed, "", f"{out}，推薦維持原牆") == f"{out}，推薦維持原牆。低頻改善，殘響變差。"
