@@ -903,8 +903,7 @@ function faceTools(places, W, H) {
    「切好了」才送伺服器；送出、存檔有一步沒成就放回原樣、框還在、原因寫在右欄同一處。框還沒落定時換看法、換面、頂列都不動。
    cutting：wall 正在切哪一面、box 收著的框（牆面座標）、ghost 拖到一半或示範的那一個、landed 這次切好的（{wall, id, partner}）、
    history 每切一次之前的樣子（復原、全部取消用）、busy 正在送、why 擋下的原因、said 切成了但有話要講、twin 另一邊切不切得成。
-   mirror 這一次切區另一邊跟不跟：進來時照整間房的左右對稱，取消勾選只管這一次，不關整間房的（#2165）。 */
-const cutMirrors = () => cutting.mirror && symmetryIsOn();
+   mirror 這一次切區另一邊跟不跟：進來時照整間房的左右對稱，勾或取消都只管這一次，不動整間房的開關（#2165）。 */
 const CUT_HOLD = "先選這一塊貼什麼，或清掉框。";
 let cutNumbersOpen = true;
 const cutEdges = (box, wall = cutting.wall) => window.elevationGeometry.screenBox(zoneView(wall), ...window.elevationGeometry.wallSize(wall), box);
@@ -915,7 +914,7 @@ function cutFace(wall, returnId = `zone-cut-${wall}`) {
   const done = $("zone-tab-cut"), bar = page.querySelector(".zv-facebar"), title = el("strong", null, ""); title.id = "zone-head-title";
   const panel = window.zoneCutFlow.panel({as: kind => action(() => cutAs(kind)), land: () => action(landCut), clear: () => setCutBox(null), demo: demoCut,
     quit: () => action(finishCut), finish: () => action(finishCut), "undo-all": () => action(() => undoCut(true)), number: cutNumber,
-    mirror: on => { cutting.mirror = on; if (on) setSymmetry(true); renderElevation(); askCutTwin(); }, repair: () => { if (cutting.twin.repair) setCutBox(cutting.twin.repair); },
+    mirror: on => { cutting.mirror = on; renderElevation(); askCutTwin(); }, repair: () => { if (cutting.twin.repair) setCutBox(cutting.twin.repair); },
     fold: open => { cutNumbersOpen = open; updateCutPanel(); }}, $("elevation-symmetry"));
   cutGeneration++;
   cutting = {returnId, map, home, done, title, panel, wall, mirror: symmetryIsOn(), revision: editRevision, box: null, ghost: null, landed: [], history: [], busy: false,
@@ -985,7 +984,7 @@ function setCutBox(box) {
 async function askCutTwin() {
   const editor = cutting, asked = ++editor.asked;
   editor.twin = {why: "", repair: null};
-  if (editor.box && cutMirrors() && !cutHits().doors.length) {  // 這一邊就擋下了，不必問另一邊
+  if (editor.box && editor.mirror && !cutHits().doors.length) {  // 這一邊就擋下了，不必問另一邊
     let twin;
     try { twin = await window.zoneCutting.twinCheck(editor.wall, editor.box); } catch (error) { twin = {why: `另一邊切不切得成沒問到：${errorText(error)}`, repair: null}; }
     if (cutting !== editor || asked !== editor.asked) return;
@@ -1059,7 +1058,7 @@ async function landCut() {
   if (cutHits().doors.length) return false;
   return cutStep(async editor => {
     const before = {snapshot: window.zoneCutting.snapshot(), landed: [...editor.landed]};
-    if (cutMirrors() && !zoneLimitsFresh()) {  // 另一邊在哪照最新的判決
+    if (editor.mirror && !zoneLimitsFresh()) {  // 另一邊在哪照最新的判決
       const verdict = await settledZoneLimits();
       if (cutting !== editor) return false;
       if (verdict?.late) { editor.why = "左右對稱還沒確認好，這次沒有切；等一下再按一次。"; return false; }
@@ -1149,7 +1148,7 @@ function updateCutPanel(full = false) {
   const pair = corner ? CORNER_TWIN[wall] : wall === left ? right : wall === right ? left : null;
   cutting.panel.update({box: Boolean(box), hits: cutHits(), landed: cutLanded(), changed: history.length > 0, busy, why, said,
     four: shown ? window.zoneCutFlow.numbers(cutEdges(shown)) : null, flat: ["floor", "ceiling"].includes(wall), open: cutNumbersOpen,
-    mirror: {words: `${pair ? zoneFaceName(pair) : "另一邊"}也照樣切`, on: cutMirrors(), why: twin.why, repair: Boolean(twin.repair)}, rows: full ? cutRows(wall) : null});
+    mirror: {words: `${pair ? zoneFaceName(pair) : "另一邊"}也照樣切`, on: cutting.mirror, why: twin.why, repair: Boolean(twin.repair)}, rows: full ? cutRows(wall) : null});
 }
 // 右欄底下：這一面現在每一區貼什麼、多大。
 function cutRows(wall) {
@@ -3408,7 +3407,7 @@ function setSymmetry(on) {
   renderZoneOverview();
 }
 // 立面圖問的是「現在這一刀另一邊跟不跟」：切區中照這一次的勾選，其餘時候照整間房的開關。
-window.zoneSymmetry = {isOn: () => cutting && !cutting.closing ? cutMirrors() : symmetryIsOn(), set: setSymmetry};
+window.zoneSymmetry = {isOn: () => cutting && !cutting.closing ? cutting.mirror : symmetryIsOn(), set: setSymmetry};
 // 句子裡的 {first}／{second}／{other} 換成那一區的牆名與號碼。
 function withZones(text, entry) {
   const line = el("span");

@@ -405,7 +405,7 @@ def test_switched_off_nothing_changes(tmp_path: Path, chain: Chain) -> None:
     _searched(data_dir, job_id)
     chain.ends(job_id)
     argv = chain.launched[0][1]
-    assert "--then" not in argv and argv[5] == "--" and not (data_dir / "gradient" / job_id / "carry.json").exists()
+    assert "--then" not in argv and argv[5] == "--permit" and argv[7] == "--" and not (data_dir / "gradient" / job_id / "carry.json").exists()
     now = jobs.get(job_id)
     assert now["state"] == "searched"
     assert not {"carry", "better"} & now.keys() and len(chain.launched) == 1
