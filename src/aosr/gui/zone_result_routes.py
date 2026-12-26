@@ -126,7 +126,7 @@ class ZoneResultView(BaseModel):
     baseline_preview: BaselinePreview | None = None
     # 結果頁第一層的施工清單（#1342 04）：改過的區照做法併行；沒有改過的區時是 None。
     build: BuildList | None = None
-    # 跟原牆比的結論（#2166）：04 第一句與最佳化材料頁照印；牆面跟原牆一樣、或搜尋那幾組自己有推薦時沒有，不寫出來。
+    # 跟原牆比的結論（#2166）：04 第一句與最佳化材料頁照印；牆面跟原牆一樣、原牆沒在算也還沒算好、或搜尋那幾組自己有推薦時沒有，不寫出來。
     verdict: WallVerdict | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -356,14 +356,16 @@ def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, base
 
 
 def with_verdict(view: ZoneResultView, origin: str) -> ZoneResultView:
-    """補上還沒比、或比不出來那幾種的結論（#2166）：都不推薦；原牆會自己算的講還在算，其餘原因看原牆那一行。
+    """補上還沒比、或比不出來那幾種的結論（#2166）：都不推薦。原牆真的在算才講還在算；還沒開始、沒算成、
+    等 04 自動重開的都不是在算，不給結論，原因看原牆那一行（查附表不會開算，只開最佳化材料頁時會一直等下去）。
 
     ``origin`` 是設計那一份的出處：擺位搜尋挑出來的那幾組（不是 ``run``）另有自己的推薦與「只供查閱」的提示（#2161），
     只有輸給原牆才改推薦原牆，贏了或還沒比都不替它多推薦一組。"""
     verdict = view.verdict
-    if verdict is None and view.state not in (None, "same"):
-        waiting = view.state in ("none", "running") or view.auto_start
-        verdict = WallVerdict(text=f"{'原牆還在算' if waiting else '原牆比不出來'}，{NO_ADVICE}", waiting=waiting)
+    if verdict is None and view.running:
+        verdict = WallVerdict(text=f"原牆還在算，{NO_ADVICE}", waiting=True)
+    elif verdict is None and not view.auto_start and view.state not in (None, "same", "none", "running", "failed"):
+        verdict = WallVerdict(text=f"原牆比不出來，{NO_ADVICE}")
     if origin != "run" and verdict is not None and verdict.recommend != "original":
         verdict = None
     return view.model_copy(update={"verdict": verdict})

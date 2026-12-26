@@ -992,8 +992,10 @@ window.drawFirstLayer = (view) => {
   syncTabVisibility();
   showView(first.view3);
 };
+// 原牆開不了、或附表重讀不到時叫：之前那句「還在算」不算數了，第一句跟著重寫，不跟下面的原因打架（#2166）。
 window.drawFirstLayerBaseline = () => {
-  if (first.view) { drawBaseline(); drawPieces(); }
+  if (first.zones?.verdict?.waiting) first.zones = {...first.zones, verdict: null};
+  if (first.view) { byId("result-headline").textContent = headline(); drawBaseline(); drawPieces(); }
 };
 window.drawFirstLayerZones = (zones) => {
   const baselineId = zones.state === "done" ? zones.baseline_run_id : null;

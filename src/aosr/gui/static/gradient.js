@@ -1029,6 +1029,7 @@ function detailDue(job) {
 }
 // 跟原牆比的那一句（#2166）：放進 04 而且算好之後，拿結果頁同一支入口給的字照印，這裡不比、不改寫。
 // 重讀結果要好幾秒，所以一份只讀一次；原牆還在算時跟結果頁一樣只輪詢原牆那一筆，算完才再讀。沒讀到隔 30 秒再試，結果檔不在或讀不出來就不再問。
+// 每一次重讀都換掉上一句：沒有結論（原牆沒在算）或沒讀到就不印，不留著「還在算」。
 const wallSaid = new Map();  // 哪一筆結果 → {text, waiting, baseline, asking, at}
 function wallRun(id) {
   const put = jobFacts.get(id)?.detail?.adopted;
@@ -1045,10 +1046,10 @@ async function askWall(id) {
   wallSaid.set(run, {...kept, asking: true});
   if (kept?.baseline) {
     const state = await api(`/api/runs/${kept.baseline}`);
-    if (!state.ok || state.body.status === "running") { wallSaid.set(run, kept); return; }
+    if (state.ok ? state.body.status === "running" : ![400, 404].includes(state.status)) { wallSaid.set(run, kept); return; }
   }
   const reply = await api(`/api/results/${run}/zones`), said = reply.ok ? reply.body.verdict : null;
-  wallSaid.set(run, {text: said?.text ?? kept?.text ?? "", waiting: reply.ok ? Boolean(said?.waiting) : ![400, 404].includes(reply.status), at: Date.now(),
+  wallSaid.set(run, {text: said?.text ?? "", waiting: reply.ok ? Boolean(said?.waiting) : ![400, 404].includes(reply.status), at: Date.now(),
     baseline: said?.waiting && reply.body.running ? reply.body.baseline_run_id : null, asking: false});
   showWall();
   paintFoot();
@@ -1601,13 +1602,16 @@ function shownIsSelected(id) {
   return false;
 }
 
+// 又送了一個動作、或換看別的紀錄，之前那一個就作廢：不再重讀，也不再寫右欄那一句（#2182）。
+let sendSeq = 0;
 async function sendJob(id, path, waiting, done, stopFor = "") {
   if (!id || sendingJob || !shownIsSelected(id)) return;
+  const turn = ++sendSeq, looking = selectedJob, here = () => [looking, id].includes(selectedJob);  // 右欄還是送出時那一筆，或已經點進這一次
   sendingJob = id;
   jobFacts.set(id, {...jobFacts.get(id), problem: ""});
   say("job-message", waiting);
   paintFoot();
-  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message");
+  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message", here);
   sendingJob = null;
   if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
     say("job-message", "");
@@ -1628,15 +1632,17 @@ async function sendJob(id, path, waiting, done, stopFor = "") {
   }
   if (!reply.ok) {
     // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉。這一趟被輪詢搶先、還沒換上去就再讀一次（#2182）。
-    while (stopFor && id === selectedJob && !(await refreshJob())) { /* 再讀 */ }
-    say("job-message", errorText(reply), true);
+    const picked = selectionSeq, outdated = () => turn !== sendSeq || picked !== selectionSeq;
+    while (stopFor && id === selectedJob && !outdated() && !(await refreshJob())) { /* 再讀 */ }
+    if (outdated()) return;
+    if (here()) say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
     paintFoot();
     return;
   }
   ++stateEpoch;
   ++busyEpoch;
-  say("job-message", typeof done === "function" ? done(reply.body) : done);
+  if (here()) say("job-message", typeof done === "function" ? done(reply.body) : done);
   if (id === selectedJob) await refreshJob();
   else jobFacts.delete(id);
   refreshJobs();
