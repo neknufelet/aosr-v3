@@ -331,6 +331,8 @@ def test_three_lane_report_runs_with_a_mounted_wall(tmp_path: Path) -> None:
     assert fixed["capability"] == "real_frequency_independent_impedance"
     assert mounted["capability"] == "assembly_by_wall"
     assert mounted["x0_is_mounted"] is True
+    assert fixed["lined_walls"] == [], "沒有貼材的房不該多帶貼材"
+    assert mounted["lined_walls"] == ["front"], "只有 x0 貼了材料，有限元素要收到它的體積（#2168）"
     for key in ("geometric", "late"):
         values = np.asarray(cast(list[float], mounted[key]))
         assert np.all(np.isfinite(values)) and np.all(values >= 0), key

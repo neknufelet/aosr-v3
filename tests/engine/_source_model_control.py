@@ -41,9 +41,10 @@ PATH_FREQ_INDEXES = (0, 40, 80, 120, 160, 219)
 def fake_fem_energy(
     *, room: Room, source: Point, receiver: Point, wall_impedances: Mapping[Wall, float],
     frequencies_hz: tuple[float, ...], density_kg_m3: float, sound_speed_m_s: float,
+    linings: Mapping[str, object] | None = None,
 ) -> tuple[float, ...]:
-    """有限元素的快速替身：不平直、逐頻率不同的正值。"""
-    del room, source, receiver, wall_impedances, density_kg_m3, sound_speed_m_s
+    """有限元素的快速替身：不平直、逐頻率不同的正值。有貼在原牆上的材料時真的入口會多收 ``linings``（#2168），替身照收。"""
+    del room, source, receiver, wall_impedances, density_kg_m3, sound_speed_m_s, linings
     return tuple(1e-4 * (2.0 + math.sin(f / 17.0)) for f in frequencies_hz)
 
 

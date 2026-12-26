@@ -886,6 +886,9 @@ def solve_box(room: plan_report.PlanRoom, materials: Mapping[Wall, SurfaceMateri
             raise _Solved(np.array([solved[s, r] for s in sources for r in receivers]))
         return found
 
+    def wrong_entrance(**_kwargs: object) -> object:
+        raise AssertionError("一次一對的考題走進了整批的入口：這間房有分區")
+
     def no_late_family(**_kwargs: object) -> object:
         return WallSurfaceResponse((), {}, {}), {}, 100.0, None, None
 
@@ -894,7 +897,7 @@ def solve_box(room: plan_report.PlanRoom, materials: Mapping[Wall, SurfaceMateri
                   surface_zones_by_wall=_box_zones(room, materials))
     with (patch.object(three_lane_report_batch, "low_frequency_axis_frequencies", lambda name: (axis, real_axis(name)[1])),
           patch.object(three_lane_report_batch, "_prepare_late_family", no_late_family),
-          patch.object(three_lane_report_batch, "solve_fem_energies_many", batch)):
+          patch.object(three_lane_report_batch, "solve_fem_energies_many", wrong_entrance if one_by_one else batch)):
         try:
             if one_by_one:
                 with patch.object(box_report, "_solve_fem_energy", pair):
@@ -930,12 +933,15 @@ def _mixed_box(front_wall: str = "x0") -> tuple[plan_report.PlanRoom, dict[Wall,
 
 
 def box_equals_zero_cut_plan() -> dict[str, object]:
-    """同一間貼滿各種材料的房：長方形房那一路對零切角平面房那一路（前牆 x0、yL 各一次），整批與一次一對兩個入口。"""
+    """同一間貼滿各種材料的房：長方形房那一路對零切角平面房那一路（前牆 x0、yL 各一次），整批與一次一對兩個入口。
+    有分區的房一律走整批，一次一對那一題把天花的分區拿掉。"""
     room, materials = _mixed_box()
+    whole = dataclasses.replace(room, zones=())
     points = BOX_SOURCES, {"a": Point(0.5, 0.9, 0.6), "b": Point(0.8, 0.35, 0.65)}
-    box, single = (solve_box(room, materials, MIXED_AXIS, *points, one_by_one=flag) for flag in (False, True))
+    box = solve_box(room, materials, MIXED_AXIS, *points)
+    many, single = (solve_box(whole, materials, MIXED_AXIS, *points, one_by_one=flag) for flag in (False, True))
     turned = _mixed_box("yL")
-    return {"batch": _compared(box, solve(room, materials, MIXED_AXIS, *points)), "one_by_one": _compared(single, box),
+    return {"batch": _compared(box, solve(room, materials, MIXED_AXIS, *points)), "one_by_one": _compared(single, many),
             "other_front_wall": _compared(box, solve(*turned, MIXED_AXIS, *points))}
 
 

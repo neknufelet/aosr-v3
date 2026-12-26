@@ -400,14 +400,16 @@ def three_lane(air: PhysicsConstants) -> dict[str, object]:
     rows: dict[str, object] = {}
     for label, solved in (("fixed", fixed), ("mounted", fixed._replace(materials_by_wall=materials))):
         seen: list[dict[Wall, tuple[complex, ...] | None]] = []
+        lined: list[list[str]] = []
 
         def fem(**kwargs: object) -> tuple[float, ...]:
             seen.append(cast(dict[Wall, tuple[complex, ...] | None], kwargs["wall_impedances"]))
+            lined.append(sorted(cast(dict[str, object], kwargs.get("linings", {}))))
             return fake(**kwargs)
         with patch.object(report, "_solve_fem_energy", fem):
             raw = report.solve_three_lane_report(**solved._asdict())
         expected = construction.surface_impedance(mounted, jnp.asarray(raw.fem_frequencies_hz), air=scene_air, ranges=ranges)[0]
-        rows[label] = {"capability": raw.capability.materials,
+        rows[label] = {"capability": raw.capability.materials, "lined_walls": lined[0],
                        "x0_is_mounted": seen[0][Wall.X0] == tuple(complex(z) for z in np.asarray(expected)),
                        "geometric": [point.geometric_energy for point in raw.points],
                        "late": [point.late_energy for point in raw.points]}
