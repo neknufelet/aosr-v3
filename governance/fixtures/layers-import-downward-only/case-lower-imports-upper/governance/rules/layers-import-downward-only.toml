@@ -28,3 +28,70 @@ dynamic_import_origins = [
   "builtins.__import__",
   "sys.modules",
 ]
+
+# 四塊模組的界線（#2207）：這棵樹不演那一段，名單全空並逐格明講，紅的只會是上面那幾條。
+declared_empty = [
+  "boundary_directions",
+  "calculation_targets",
+  "scheme_borrowers",
+  "scheme_borrow_symbols",
+  "direct_new_modules",
+  "direct_shared_modules",
+  "direct_core_prefixes",
+  "direct_name_prefixes",
+  "direct_required_modules",
+  "direct_entries",
+  "direct_reachable_old",
+  "direct_solver_public",
+  "direct_solver_internal",
+  "direct_core_modules",
+  "direct_score_modules",
+  "direct_strategy_modules",
+  "direct_work_modules",
+  "direct_type_modules",
+  "direct_outer_modules",
+  "core_forbidden",
+  "strategy_forbidden",
+  "forbidden_paths",
+  "surrogate_modules",
+  "surrogate_mixed",
+  "surrogate_symbols",
+  "surrogate_resources",
+  "surrogate_strings",
+  "identity_entries",
+  "allow",
+]
+direct_stage = "M0"
+direct_stages = ["M0"]
+direct_empty_stages = ["M0"]
+scheme_module = "aosr.reporting.scheme"
+direct_role_package = "gradient"
+boundary_directions = []
+calculation_targets = []
+scheme_borrowers = []
+scheme_borrow_symbols = []
+direct_new_modules = []
+direct_shared_modules = []
+direct_core_prefixes = []
+direct_name_prefixes = []
+direct_required_modules = []
+direct_entries = []
+direct_reachable_old = []
+direct_solver_public = []
+direct_solver_internal = []
+direct_core_modules = []
+direct_score_modules = []
+direct_strategy_modules = []
+direct_work_modules = []
+direct_type_modules = []
+direct_outer_modules = []
+core_forbidden = []
+strategy_forbidden = []
+forbidden_paths = []
+surrogate_modules = []
+surrogate_mixed = []
+surrogate_symbols = []
+surrogate_resources = []
+surrogate_strings = []
+identity_entries = []
+allow = []

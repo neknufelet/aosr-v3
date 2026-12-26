@@ -8,9 +8,8 @@ id = "layers-import-downward-only"
 [settings]
 package_root = "src/aosr"
 package_name = "aosr"
-# 由下往上。最上面那一組刻意放兩個模組：同一組之間互相引不算逆向，
-# 「成環」那一條才有一份只有它會紅的樣本。
-layers = [["runtime"], ["config"], ["physics"], ["records", "reporting"]]
+# 由下往上。records 與 reporting 刻意放同一組：同一組之間互相引不算逆向。
+layers = [["runtime"], ["config"], ["physics"], ["records", "reporting"], ["gradient"], ["gui"]]
 machine_module = "runtime"
 machine_origins = [
   "jax.config",
@@ -28,3 +27,71 @@ dynamic_import_origins = [
   "builtins.__import__",
   "sys.modules",
 ]
+
+# 四塊模組的界線（#2207）：全部是合法的寫法，一條都不准紅。
+declared_empty = [
+  "direct_core_prefixes",
+  "direct_required_modules",
+  "direct_solver_internal",
+  "direct_strategy_modules",
+  "direct_type_modules",
+  "direct_outer_modules",
+  "strategy_forbidden",
+  "forbidden_paths",
+  "surrogate_mixed",
+  "surrogate_resources",
+]
+direct_stage = "M0"
+direct_stages = ["M0"]
+direct_empty_stages = ["M0"]
+scheme_module = "aosr.reporting.scheme"
+direct_role_package = "gradient"
+boundary_directions = ["gui -> physics", "gradient -> reporting"]
+calculation_targets = ["gradient -> aosr.reporting.result"]
+scheme_borrowers = ["aosr.gradient.direct_start"]
+scheme_borrow_symbols = ["Scheme"]
+direct_new_modules = ["aosr.physics.direct_api", "aosr.physics.shared_matrix", "aosr.gradient.direct_objective", "aosr.gradient.direct_start"]
+direct_shared_modules = ["aosr.physics.shared_matrix"]
+direct_core_prefixes = []
+direct_name_prefixes = ["direct_"]
+direct_required_modules = []
+direct_entries = ["aosr.gradient.cli"]
+direct_reachable_old = ["aosr.physics.solver", "aosr.reporting.result"]
+direct_solver_public = ["aosr.physics.direct_api"]
+direct_solver_internal = []
+direct_core_modules = ["aosr.physics.direct_api", "aosr.physics.shared_matrix"]
+direct_score_modules = ["aosr.gradient.direct_objective"]
+direct_strategy_modules = []
+direct_work_modules = ["aosr.gradient.direct_start", "aosr.gradient.cli"]
+direct_type_modules = []
+direct_outer_modules = []
+core_forbidden = ["aosr.reporting", "aosr.gradient", "aosr.gui"]
+strategy_forbidden = []
+forbidden_paths = []
+surrogate_modules = ["aosr.physics.old_rom"]
+surrogate_mixed = []
+surrogate_symbols = ["OldRom"]
+surrogate_resources = []
+surrogate_strings = ["/api/old-rom"]
+identity_entries = ["aosr.reporting.stage"]
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.sheet"
+reason = "假的共用資料：網頁與物理都要讀同一張表"
+ticket = "#2206"
+expires = "2099-12-31"
+
+[[settings.allow]]
+sources = ["gradient"]
+target = "aosr.reporting.scheme"
+reason = "假的共用資料：搜尋的輸入就是方案，新檔只准具名借型別"
+ticket = "#2206"
+expires = "2099-12-31"
+
+# 一支舊讀者拆成兩支，兩支都登記成它的承接檔。
+[[by_design]]
+source = "gui"
+target = "aosr.physics.wall"
+readers = ["aosr.gui.panel=aosr.gui.panel", "aosr.gui.panel=aosr.gui.panel_text"]
+reason = "假的凍結線：面板與它拆出來的文字檔"
