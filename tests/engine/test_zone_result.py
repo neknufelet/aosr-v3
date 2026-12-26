@@ -346,22 +346,24 @@ def test_2166_an_eliminated_treatment_keeps_its_reason_next_to_the_recommendatio
 
 
 @pytest.mark.parametrize(("state", "text", "waiting"), [
-    ("running", "原牆還在算，先不推薦", True), ("none", "原牆還在算，先不推薦", True),
-    ("failed", "原牆比不出來，先不推薦", False), ("refused", "原牆比不出來，先不推薦", False),
-    ("cannot_compare", "原牆比不出來，先不推薦", False), ("same", None, False)])
+    ("running", "原牆還在算，先不推薦", True), ("none", None, False), ("failed", None, False),
+    ("refused", "原牆比不出來，先不推薦", False), ("cannot_compare", "原牆比不出來，先不推薦", False), ("same", None, False)])
 def test_2166_no_recommendation_while_there_is_no_original_wall_to_compare(state: str, text: str | None, waiting: bool) -> None:
-    """原牆還沒有結果：講還在算、不推薦；真的比不出來的不說成還在算；牆面跟原牆一樣就沒有這一句。"""
+    """原牆真的在算才講還在算、不推薦；還沒開始、沒算成的沒有這一句（原牆那一行自己講原因）；比不出來的不說成還在算；
+    牆面跟原牆一樣就沒有這一句。"""
     from aosr.gui.zone_result_routes import with_verdict
 
     said = with_verdict(ZoneResultView.model_validate({"zoned": True, "state": state, "running": state == "running"}), "run").verdict
     assert (None if said is None else (said.text, said.recommend, said.waiting)) == (None if text is None else (text, None, waiting))
 
 
-def test_2166_a_wall_that_will_be_recomputed_by_itself_is_still_being_computed() -> None:
+@pytest.mark.parametrize("state", ["none", "failed", "baseline_stale", "baseline_rejected"])
+def test_2166_a_wall_that_could_be_started_again_is_not_said_to_be_computing(state: str) -> None:
+    """可以由 04 自動開算，不等於已經在算：查附表本身不會開算，只開最佳化材料頁時那一句會一直掛著（審查）。"""
     from aosr.gui.zone_result_routes import with_verdict
 
-    said = with_verdict(ZoneResultView(zoned=True, state="failed", auto_start=True), "run").verdict
-    assert said is not None and (said.text, said.waiting) == ("原牆還在算，先不推薦", True)
+    view = ZoneResultView.model_validate({"zoned": True, "state": state, "auto_start": True, "attempts": 1})
+    assert with_verdict(view, "run").verdict is None
 
 
 def test_2166_a_search_group_only_gives_way_to_the_original_wall() -> None:
@@ -370,7 +372,7 @@ def test_2166_a_search_group_only_gives_way_to_the_original_wall() -> None:
     from aosr.gui.zone_result_routes import with_verdict
 
     def shown(verdict: WallVerdict | None, state: str) -> WallVerdict | None:
-        view = ZoneResultView.model_validate({"zoned": True, "state": state, "verdict": verdict})
+        view = ZoneResultView.model_validate({"zoned": True, "state": state, "running": state == "running", "verdict": verdict})
         return with_verdict(view, "search_candidate").verdict
 
     loses = WallVerdict(text="總分比原牆差 0.63，推薦維持原牆", recommend="original")

@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
 from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gradient.cli import EXIT_STOPPED
@@ -76,6 +77,52 @@ def test_switching_to_a_readable_job_shows_its_own_buttons(browser: Browser, tmp
             page.locator("#job-resume").click()
         assert urlsplit(posted.value.url).path == f"/api/gradient/jobs/{second}/resume"
         expect(page.locator("#job-message")).to_have_text("接著跑了。")
+
+
+@pytest.mark.parametrize("answer", ["開成了", "沒開成"])
+def test_an_answer_that_comes_while_looking_at_another_job_is_not_written_on_that_one(browser: Browser, tmp_path: Path, answer: str) -> None:
+    """對甲送出接著跑、回覆還沒到就換看乙：等太久的那一句、開成了或沒開成，都是甲的事，不准寫在乙的右欄（#2182 審查）；
+    沒開成的原因回到甲還看得到。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    first, second = _failed_job(data_dir, launcher), _failed_job(data_dir, launcher)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?job={first}", fake_clock=True) as watched:
+        page, message = watched.page, watched.page.locator("#job-message")
+        page.route(f"**/api/gradient/jobs/{first}/resume", lambda route: held.append(route))
+        page.locator("#job-resume").click()
+        expect(message).to_have_text("送出中…")
+        pick_record(page, second)
+        expect(page.locator("#job-title")).to_contain_text(second[:8])
+        page.clock.run_for(16_000)
+        expect(message).to_have_text("")
+        with page.expect_response(f"**/api/gradient/jobs/{first}/resume"):
+            if answer == "開成了":
+                held[0].continue_()
+            else:
+                held[0].fulfill(status=500, json={"error": "考卷說的原因"})
+        page.wait_for_function("() => sendingJob === null")
+        for _ in range(6):
+            expect(message).to_have_text("")
+            page.wait_for_timeout(50)
+        pick_record(page, first)
+        foot = page.locator("#plan-foot small")
+        expect(foot).to_contain_text("考卷說的原因") if answer == "沒開成" else expect(foot).not_to_contain_text("再按一次")
+
+
+def test_a_refusal_sent_from_the_footer_is_shown_when_that_job_was_opened_meanwhile(browser: Browser, tmp_path: Path) -> None:
+    """從圖那邊的頁底送出（還沒選著哪一次），回覆到之前點進那一次：沒開成的原因要寫在右欄，不能兩邊都沒有。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    job = _failed_job(data_dir, launcher)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.route(f"**/api/gradient/jobs/{job}/resume", lambda route: held.append(route))
+        expect(page.locator("#plan-foot .finish-go")).to_have_text("接著跑")
+        assert page.evaluate("selectedJob") is None
+        with page.expect_request(f"**/api/gradient/jobs/{job}/resume"):
+            page.locator("#plan-foot .finish-go").click()
+        pick_record(page, job)
+        expect(page.locator("#job-title")).to_contain_text(job[:8])
+        held[0].fulfill(status=500, json={"error": "考卷說的原因"})
+        expect(page.locator("#job-message")).to_contain_text("考卷說的原因")
 
 
 _ACTIONS = "button:is([data-action=stop], [data-action=resume], [data-action=endpoint])"
