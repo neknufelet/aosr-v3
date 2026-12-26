@@ -36,9 +36,14 @@ warm_start = true
 [retune]
 # 取規格之後，厚度固定、只有空腔是變數，同一個投影下降最多走幾步（不因梯度小提早停；線搜尋退到步長下限就停、原因進帳本）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 steps = 5
+# 單步改善早停（#2176，Florian 2026-12-25 拍板）：某一步走完，目標 J 只降了這麼多分或更少（≤），這一段重調就停在那一步、不再往下走，
+# 停止原因記「單步改善早停」；降得比這多就照走，走到上面的步數上限為止。取規格後的重調、候選確認與換樣板的基準和候選都用同一條；
+# 前半的連續下降不用。這個值進設定指紋：改了，舊的搜尋資料夾不能接續。整行不寫＝沒有這條規則（加這一格之前的找法）。
+# 0.005 是 Florian 拍板的值，要改先問；依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md「找法」第 3 條。
+improvement_stop = 0.005
 
 [candidates]
-# 候選確認迴圈（在可行解用「梯度 × 實際規格跳距」挑候選、各自重調空腔後跟同步數重調的基準比）。
+# 候選確認迴圈（在可行解用「梯度 × 實際規格跳距」挑候選、各自重調空腔後跟同上限、同早停重調的基準比）。
 # 每一輪最多確認幾個候選（決策紙第 3 條「第一版預設 3 個，沒有理論保證」）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 max_per_round = 3
 # 改善門檻：基準重調後的目標 J 減候選重調後的目標 J 要「超過」這個值才換（帳本 value，六類目標 objective_total 的絕對差）。

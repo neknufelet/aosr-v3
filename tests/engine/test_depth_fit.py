@@ -422,6 +422,7 @@ def test_template_ledger_replays_the_filtered_candidates(tmp_path: Path) -> None
     """寫帳本那一側（換樣板候選濾掉放不下的家族）跟讀帳本核對那一側（讀表頭 ``max_depths``）是同一組候選：合法帳本讀得回來。"""
     from aosr.gradient import material_gradient_ledger as ledger
     from aosr.gradient import template_ledger as templates
+    from tests.engine._material_gradient_legacy import with_retune_rule
     from tests.engine._six_search_helpers import expand_components, weights
     from tests.engine.test_material_gradient_max_depth import _recorded_retune
 
@@ -438,11 +439,11 @@ def test_template_ledger_replays_the_filtered_candidates(tmp_path: Path) -> None
     start = rounds.surfaces_of(designs)
     found = rounds.alternatives(start, settings, max_depths=caps)
     assert ("x0", USER) in rounds.alternatives(start, settings) and ("x0", USER) not in found
-    header = ledger.MaterialGradientHeader(
+    header = with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
         surfaces=start, variable_names=search.design_names(designs), settings_fingerprint=settings.fingerprint,
         objective_fingerprint="a" * 64, kept_digests={}, max_depths=caps,
-        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights()))
+        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights())), settings)
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                      accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
     ledger.write_ledger(tmp_path / run.LEDGER_FILE, header, (ledger.decision_row(

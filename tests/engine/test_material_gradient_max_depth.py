@@ -33,7 +33,7 @@ from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
-from tests.engine._material_gradient_legacy import legacy_family_settings, legacy_stopping_settings
+from tests.engine._material_gradient_legacy import legacy_family_settings, legacy_stopping_settings, with_retune_rule
 from tests.engine.test_material_gradient import _gradient_settings, _receivers
 from tests.engine.test_material_gradient_cli import _schemes
 from tests.engine.test_material_gradient_mount import _project, _rigid_result
@@ -90,7 +90,7 @@ def _recorded_retune(theta: search.FloatVector, value: float) -> search.DescentR
     """手給帳本輸入，不求值、不跑搜尋；兩分項等權相加，代理為零。"""
     step = search.DescentStep(0, tuple(float(x) for x in theta), value, value,
                               expand_components(value,value,(value / 2,value / 2,0.0)), 0.0, 0.0, 0.0)
-    return search.DescentResult(theta, (step,), search.STOP_GRADIENT, 0.0, 1)
+    return search.DescentResult(theta, (step,), search.STOP_STEP, 0.0, 1)
 
 
 def _write_swapped_template_ledger(folder: Path, header: ledger.MaterialGradientHeader,
@@ -135,11 +135,11 @@ def test_swapped_family_result_roundtrip_and_endpoint_check(tmp_path: Path) -> N
     designs = run.designs_for((PRESET,) * 6, settings, kept=kept, max_depths=caps)
     context = rounds.TemplateContext(settings, run.presets_table(), {w.wall_name(): m for w, m in kept.items()},
                                      lambda designs: pytest.fail("不應求值"), max_depths=caps)
-    header = ledger.MaterialGradientHeader(
+    header = with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
         surfaces=rounds.surfaces_of(designs), variable_names=search.design_names(designs),
         settings_fingerprint=settings.fingerprint, objective_fingerprint="a" * 64, kept_digests={}, max_depths=caps,
-        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights()))
+        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights())), settings)
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                      accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
     row = ledger.decision_row(0, 0, tuple(float(x) for x in search.baseline_theta(designs)), 2.0, 2.0, expand_components(2.0,2.0,(1.0,1.0,0.0)),

@@ -12,6 +12,7 @@ from aosr.gradient import endpoint_run, report, run
 from aosr.gradient import material_gradient as search, material_gradient_ledger as ledger, template_ledger as templates, template_rounds as rounds
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._six_category_endpoint_probe import _small_scheme
+from tests.engine._material_gradient_legacy import before_early_stop_settings
 from tests.engine._material_gradient_loop_probe import synthetic_header
 from tests.engine._six_search_helpers import expand_components
 from tests.engine.test_material_gradient_max_depth import (
@@ -118,6 +119,87 @@ def test_template_ledger_of_another_search_is_named_and_not_used(tmp_path: Path,
     assert '最後的可行點（帳本第' in section and '最後的可行點（換樣板帳本' not in section
     assert '快速評分 ' not in section and '換樣板停止原因' not in section
     assert ('低頻三軸代價' in section) is (folder == new)
+
+
+def _rebind(folder: Path) -> None:
+    """帳本改過之後，把換樣板標頭、結果檔與終點紀錄綁的摘要照現在的檔補好：剩下的不一致只有標頭那兩格。"""
+    _rewrite_header(folder / run.TEMPLATES_FILE, base_ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE))
+    sums = {'ledger_sha256': run.file_sha256(folder / run.LEDGER_FILE),
+            'template_ledger_sha256': run.file_sha256(folder / run.TEMPLATES_FILE)}
+    for name, prefix in ((run.RESULT_FILE, ''), (endpoint_run.ENDPOINT_FILE, 'result_')):
+        path = folder / name
+        found = json.loads(path.read_bytes()) | {prefix + key: value for key, value in sums.items()}
+        if prefix:
+            found['result_sha256'] = run.file_sha256(folder / run.RESULT_FILE)
+        path.write_text(json.dumps(found, ensure_ascii=False), encoding='utf-8')
+
+
+def _without_rule(path: Path) -> None:
+    first, *rows = path.read_text(encoding='utf-8').splitlines()
+    head = {key: value for key, value in json.loads(first).items() if not key.startswith('retune_')}
+    path.write_text('\n'.join([json.dumps(head, ensure_ascii=False), *rows]) + '\n', encoding='utf-8')
+
+
+@pytest.mark.parametrize('name', (run.LEDGER_FILE, run.TEMPLATES_FILE))
+@pytest.mark.parametrize('change', ('相鄰的浮點門檻', '一本沒有這條規則', '步數上限不同'))
+def test_books_of_one_search_must_record_the_same_retune_rule(tmp_path: Path, name: str, change: str) -> None:
+    """#2176 第一輪審查抓：主帳本與換樣板帳本各記各的早停門檻或步數上限（摘要全部對得上），結果重建、完成判斷、終點過期、報告照樣
+    當成同一場。改之前的同一份資料夾四處都收。"""
+    completed_folder(tmp_path)
+    _rebind(tmp_path)
+    settings, kept = _unequal_family_settings(), _kept()
+    project, record = run.read_project(tmp_path), endpoint_run.read_endpoint(tmp_path, legacy=True)
+    run.result_from_ledger(tmp_path, settings, kept)
+    assert endpoint_run.completed_files(tmp_path, endpoint=False) and endpoint_run.completed_files(tmp_path, endpoint=True)
+    assert report.stale_reasons(tmp_path, project, record) == []
+    if change == '一本沒有這條規則':
+        _without_rule(tmp_path / name)
+    elif change == '步數上限不同':
+        assert ledger.read_ledger(tmp_path / run.LEDGER_FILE)[0].model_dump()['retune_max_steps'] == settings.retune.steps
+        _rewrite_header(tmp_path / name, retune_max_steps=settings.retune.steps + 1)
+    else:
+        _rewrite_header(tmp_path / name, retune_improvement_stop=0.005000000000000001)
+    _rebind(tmp_path)
+    ledger.read_ledger(tmp_path / run.LEDGER_FILE)
+    templates.read_template_ledger(tmp_path / run.TEMPLATES_FILE)
+    with pytest.raises(ValueError, match='重調停止規則'):
+        run.result_from_ledger(tmp_path, settings, kept)
+    assert not endpoint_run.completed_files(tmp_path, endpoint=False)
+    record = endpoint_run.read_endpoint(tmp_path, legacy=True)
+    (stale,) = report.stale_reasons(tmp_path, project, record)
+    assert '兩本帳記的重調停止規則不同' in stale
+    text = report.render_report(tmp_path)
+    assert '兩本帳記的重調停止規則不同' in text[text.index(report.TEMPLATE_HEADING):] and '換樣板停止原因' not in text
+
+
+def test_books_from_before_the_rule_are_still_one_search(tmp_path: Path) -> None:
+    """抓一致性核對把真舊檔也擋掉：兩本都沒有那兩格的照常當完成、報告照印、照當時的設定重建得出結果；拿現在的設定重建就拒收。"""
+    completed_folder(tmp_path)
+    for name in (run.LEDGER_FILE, run.TEMPLATES_FILE):
+        _without_rule(tmp_path / name)
+    _rebind(tmp_path)
+    settings, kept = _unequal_family_settings(), _kept()
+    assert endpoint_run.completed_files(tmp_path, endpoint=True)
+    text = report.render_report(tmp_path)
+    assert '換樣板停止原因' in text and '重調停止規則' not in text
+    run.result_from_ledger(tmp_path, before_early_stop_settings(settings), kept)
+    with pytest.raises(ValueError, match='重調停止規則.*設定是'):
+        run.result_from_ledger(tmp_path, settings, kept)
+
+
+@pytest.mark.parametrize('changes', ({'retune_improvement_stop': 0.004}, {'retune_max_steps': 4}), ids=('門檻', '步數上限'))
+def test_template_ledger_rule_must_match_the_settings_it_is_read_with(tmp_path: Path, changes: dict[str, object]) -> None:
+    """抓給了實際設定還照標頭自己寫的規則核：門檻或步數上限跟設定不同都拒收；主帳本同一件事由標頭逐格比對擋。"""
+    completed_folder(tmp_path)
+    settings = _unequal_family_settings()
+    header, _ = ledger.read_ledger(tmp_path / run.LEDGER_FILE)
+    templates.read_template_ledger(tmp_path / run.TEMPLATES_FILE, settings=settings)
+    for name in (run.LEDGER_FILE, run.TEMPLATES_FILE):
+        _rewrite_header(tmp_path / name, **changes)
+    with pytest.raises(ValueError, match='重調停止規則.*設定是'):
+        templates.read_template_ledger(tmp_path / run.TEMPLATES_FILE, settings=settings)
+    with pytest.raises(ValueError, match=next(iter(changes))):
+        ledger.read_ledger(tmp_path / run.LEDGER_FILE, expected_header=header)
 
 
 def _point(names: tuple[str, ...], values: tuple[float, ...], preset: str) -> str:

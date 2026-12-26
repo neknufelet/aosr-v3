@@ -19,6 +19,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tests.engine._material_gradient_legacy import with_retune_rule
 from tests.engine._six_search_helpers import six_header_for, six_objective, weights
 
 from aosr.config.construction_presets import load_construction_presets
@@ -61,12 +62,12 @@ def synthetic_header(designs: tuple[gradient_search.SurfaceDesign, ...],
     """合成目標沒有替身也沒有評分常數：標頭的替身三格填固定字樣，評分指紋填固定字樣的 SHA-256（格式跟正式一樣）；
     合成面都是可調面、沒有原牆，原牆摘要是空表；其他照正式算。分數常數配合成目標（分項兩格都是值、代理 0、
     舊合分＝值）：兩分項各半、較差參考 1，兩個恆等式恰好成立（:data:`SYNTHETIC_SCORES`）。"""
-    return ledger.MaterialGradientHeader(
+    return with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic",
         physics_identity="synthetic", surfaces=tuple((design.surface_id, design.preset_id) for design in designs),
         variable_names=gradient_search.design_names(designs), settings_fingerprint=settings.fingerprint,
         objective_fingerprint=hashlib.sha256(b"synthetic").hexdigest(), kept_digests={},
-        score_constants=SYNTHETIC_SCORES)
+        score_constants=SYNTHETIC_SCORES), settings)
 
 
 def synthetic_objective(designs: tuple[gradient_search.SurfaceDesign, ...], counter: list[int],

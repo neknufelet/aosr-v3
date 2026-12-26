@@ -276,7 +276,7 @@ def _segments(rows: Sequence[ledger.MaterialGradientRow]) -> list[list[ledger.Ma
 @pytest.mark.parametrize("source", ("surrogate", "multi"))
 def test_round_retunes_each_branch_at_most_k_steps_with_thickness_fixed(runs: tuple[Path, Record], source: str) -> None:
     """抓基準或候選重調超過 K 步、重調動到厚度、基準不是從這一輪的輸入 θ 起、候選不是從自己的跳點起、
-    跳點動到別面、停止原因跟步數對不上。"""
+    跳點動到別面、停止原因跟步數對不上（單步改善早停要真的是最後一步改善太小，#2176）。"""
     record = _surrogate(runs) if source == "surrogate" else _synthetic(runs, "multi")
     header, rows = ledger.read_ledger(runs[0] / str(record["ledger"]))
     settings = _settings()
@@ -289,9 +289,12 @@ def test_round_retunes_each_branch_at_most_k_steps_with_thickness_fixed(runs: tu
         first = np.asarray(segment[0].theta())
         assert all(np.asarray(row.theta())[thickness].tobytes() == first[thickness].tobytes() for row in segment)
         reason = segment[-1].stop_reason
-        assert reason in (gradient_search.STOP_MAX_STEPS, gradient_search.STOP_STEP)
+        assert reason in (gradient_search.STOP_MAX_STEPS, gradient_search.STOP_STEP, gradient_search.STOP_SMALL_GAIN)
         if reason == gradient_search.STOP_MAX_STEPS:
             assert taken == settings.retune.steps
+        elif reason == gradient_search.STOP_SMALL_GAIN:
+            assert 1 <= taken < settings.retune.steps
+            assert segment[-2].value - segment[-1].value <= cast(float, settings.retune.improvement_stop)
         else:
             assert cast(float, segment[-1].final_trial_step) < settings.descent.min_step
         if segment[0].phase == "baseline_retune":

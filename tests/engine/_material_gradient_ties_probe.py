@@ -33,6 +33,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tests.engine._material_gradient_legacy import with_retune_rule
 from tests.engine._material_gradient_templates_probe import SYNTHETIC_SCORES
 from tests.engine._six_search_helpers import six_objective
 
@@ -160,7 +161,7 @@ def project(ties: Ties = ()) -> run.GradientProject:
 def header(ties: Ties = ()) -> ledger.MaterialGradientHeader:
     """合成目標沒有替身：身分三格與評分指紋填固定字樣，其他照設計清單；分數常數配合成目標的分項。"""
     made = designs()
-    return ledger.MaterialGradientHeader(
+    return with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic",
         physics_identity="synthetic", surfaces=tuple((design.surface_id, design.preset_id) for design in made),
         variable_names=gradient_search.design_names(made), settings_fingerprint=settings().fingerprint,
@@ -168,7 +169,7 @@ def header(ties: Ties = ()) -> ledger.MaterialGradientHeader:
         kept_digests=ledger._kept_digests(made), score_constants=SYNTHETIC_SCORES,
         fixed_surfaces={design.surface_id: design.fixed_material_id for design in made
                         if design.fixed_material_id is not None},
-        boundary_patches=partition_identity(tuple(patch_key(name) for name in NAMES)), ties=ties)
+        boundary_patches=partition_identity(tuple(patch_key(name) for name in NAMES)), ties=ties), settings())
 
 
 def problem(kind: str, ties: Ties = ()) -> run.GradientProblem:

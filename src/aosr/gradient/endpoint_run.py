@@ -248,6 +248,7 @@ def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
 
 def completed_files(folder: Path | None, *, endpoint: bool) -> bool:
     """異常離開時走正式讀檔與核帳入口；讀得過且摘要一致才把落地成果當完成，不求值。"""
+    from aosr.gradient.descent_stop import rule_conflict
     from aosr.gradient.material_gradient_ledger import read_ledger
     from aosr.gradient.report import stale_reasons
     from aosr.gradient.run import TEMPLATES_FILE, ledger_closed
@@ -263,7 +264,8 @@ def completed_files(folder: Path | None, *, endpoint: bool) -> bool:
             return False
         if (result.ledger_sha256 != file_sha256(folder / LEDGER_FILE)
                 or result.template_ledger_sha256 != file_sha256(folder / TEMPLATES_FILE)
-                or template.base_ledger_sha256 != result.ledger_sha256 or template.ties != header.ties):
+                or template.base_ledger_sha256 != result.ledger_sha256 or template.ties != header.ties
+                or rule_conflict(header, template) is not None):
             return False
         if not endpoint:
             return True
