@@ -40,7 +40,7 @@ from aosr.physics.plan_linings import LiningLayer, PlanLining
 from aosr.physics.report_plan import CornerName, PlanCornerMaterial
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.report_source import SourceModelKind, SourceModelSpec
-from aosr.physics.wall_surfaces import wall_normal_impedances
+from aosr.physics.wall_surfaces import lining_volume_rows, wall_normal_impedances
 from aosr.runtime import child_process_env, configure_calculation_jax, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 
@@ -797,6 +797,53 @@ def slice_key_carries_every_lining_number() -> dict[str, object]:
     return found
 
 
+# ---- ⑦ 多孔模型算出負耗散 ------------------------------------------------------------------------------------------
+
+
+def _model_layer(model: str, sigma: float) -> PorousLayer:
+    extra = {"wilson_2015": {"porosity": 0.95, "tortuosity": 1.0}, "mechel_1976": {"porosity": 0.95}}.get(model, {})
+    return PorousLayer.model_validate({"thickness_m": 0.10, "flow_resistivity_pa_s_m2": sigma, "material_class": "fibrous",
+                                       "model": model, **extra})
+
+
+def porous_models_that_create_energy_are_refused() -> dict[str, str]:
+    """體積係數的虛部是耗散：走正式的係數入口與整間平面房，回每一次的錯誤訊息，放行是空字串。
+
+    ``miki 72900`` 是審查的原例（三木模型、流阻 72,900，20–31 Hz 會憑空生出能量），疊在一層正常的棉後面，看點名的層對不對；
+    ``above`` 是同一種棉只問 40 Hz 以上，那裡是正常的。``normal``、``tangential``、``mass`` 各把一個係數的虛部換成錯的那一邊
+    （現有模型只會在壓縮那一項出錯，另外兩項要靠這個才考得到）。``surface`` 是同一種棉只算整塊的表面阻抗，照舊算得出來。"""
+    from aosr.materials.volume_coefficients import VolumeCoefficients, fluid_coefficients
+
+    def refusal(run: Callable[[], object]) -> str:
+        try:
+            run()
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    def rows(*layers: Layer, axis: tuple[float, ...] = (20.0, 25.0, 31.0, 40.0, 100.0, 300.0)) -> Callable[[], object]:
+        return lambda: lining_volume_rows(MountedOnWall(layers=layers, wall=HARD), axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+
+    miki = _model_layer("miki", 72900.0)
+    lined = MountedOnWall(layers=(miki,), wall=HARD)
+    found = {
+        "miki 72900": refusal(rows(_porous(0.05), miki)), "above": refusal(rows(miki, axis=(40.0, 100.0, 300.0))),
+        "miki 12000": refusal(rows(_model_layer("miki", 12000.0))), "air": refusal(rows(AirLayer(thickness_m=0.10))),
+        "room": refusal(lambda: solve(_box(*BOX), _materials(HARD, x0=lined), (20.0, 45.0), {"main": Point(1.3, 0.4, 0.3)},
+                                      {"seat": Point(0.8, 0.9, 0.7)})),
+        "surface": refusal(lambda: wall_normal_impedances(_materials(HARD, x0=lined), (20.0, 25.0, 31.0), density_kg_m3=RHO,
+                                                          sound_speed_m_s=SPEED)),
+        **{f"{model} 72900": refusal(rows(_model_layer(model, 72900.0))) for model in ("komatsu", "wilson_2015", "mechel_1976")}}
+    for name in ("normal", "tangential", "mass"):
+        def flipped(*args: object, field: str = name, **kwargs: object) -> VolumeCoefficients:
+            row = cast(Callable[..., VolumeCoefficients], fluid_coefficients)(*args, **kwargs)
+            return row._replace(**{field: getattr(row, field).conj()})
+
+        with patch("aosr.materials.construction.fluid_coefficients", flipped):
+            found[name] = refusal(rows(_porous(0.05)))
+    return found
+
+
 CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     air_equals_bare_wall, layered_wall_takes_no_room, full_wall_absorber_matches_exact, absorber_over_cavity_matches_exact,
     cavity_equals_longer_room, piston_equals_smaller_room, slanted_piston_equals_carved_room,
@@ -806,7 +853,8 @@ CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     cavity_step_moves_the_energy_the_same_way, piston_beside_absorber_equals_smaller_room, slanted_patch_equals_carved_room,
     meeting_pistons_equal_carved_room, floor_and_ceiling_zones_stay_inside_their_own_edges, scheme_points_near_linings,
     slice_key_carries_every_lining_number, fabrics_from_nothing_to_solid_match_exact,
-    faint_fabric_among_other_fabrics_changes_nothing, fabric_patches_under_a_thicker_lining)}
+    faint_fabric_among_other_fabrics_changes_nothing, fabric_patches_under_a_thicker_lining,
+    porous_models_that_create_energy_are_refused)}
 
 
 # 逐點的上限（只看不低於整組最大值一成的點）：複壓相對差與音量差 dB。

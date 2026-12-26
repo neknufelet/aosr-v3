@@ -431,7 +431,8 @@ def test_a_sliver_thin_enough_to_flatten_tetrahedra_is_refused() -> None:
 def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     """物理對照全部在同一支子行程量一次。"""
     return _plan_lining_probe.measure(tmp_path_factory.mktemp("lining"), *PHYSICS_LIMITS, "points_inside_lining_are_refused",
-                                      "cavity_step_moves_the_energy_the_same_way", "fabric_patches_under_a_thicker_lining")
+                                      "cavity_step_moves_the_energy_the_same_way", "fabric_patches_under_a_thicker_lining",
+                                      "porous_models_that_create_energy_are_refused")
 
 
 # 題名 → 整組最大差 ÷ 整組最大聲壓的上限。
@@ -487,6 +488,17 @@ def test_fabric_buried_under_a_thicker_lining_disappears_with_it(lining: dict[st
             assert measured["fabric_m2"] == pytest.approx(0.08 * 1.2, rel=1e-9) and measured["change"] > 1e-4, (name, found)
         else:
             assert (measured["fabric_m2"], measured["change"]) == (0.0, 0.0), (name, found)
+
+
+def test_porous_models_that_create_energy_are_refused(lining: dict[str, dict[str, object]]) -> None:
+    """三木模型在高流阻的低頻算出負耗散就停，點名第幾層、哪個模型、哪個頻率、該怎麼改；另外三種模型同流阻、三木中流阻、
+    空腔與只問正常頻段的都放行，表面阻抗那一路不受影響。係數三個方向各自都要守。"""
+    found = {name: str(text) for name, text in lining["porous_models_that_create_energy_are_refused"].items()}
+    refused = {name for name, text in found.items() if text}
+    assert refused == {"miki 72900", "room", "normal", "tangential", "mass"}, found
+    for words in ("第 2 層", "Miki", "負耗散", "20–31 Hz", "72900", "Komatsu", "調整材料"):
+        assert words in found["miki 72900"], (words, found)
+    assert found["room"].startswith("front：") and "Miki" in found["room"] and "20 Hz" in found["room"], found
 
 
 def test_pistons_meeting_at_a_slanted_wall_expose_exactly_the_uncovered_faces(lining: dict[str, dict[str, object]]) -> None:
