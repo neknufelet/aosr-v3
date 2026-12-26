@@ -318,7 +318,7 @@ def test_field_survives_panels_that_leave_no_air(sealed: dict[str, dict[str, obj
         assert cast(float, found["field"]) < 0.02 and cast(float, found["seats"]) < 0.02, found
 
 
-@pytest.mark.parametrize("name", ["middle", "middle far", "end perforated", "end cotton", "ceiling", "v"])
+@pytest.mark.parametrize("name", ["middle", "middle far", "beside a narrower one", "end perforated", "end cotton", "ceiling", "v"])
 def test_lining_at_the_welding_limit_is_judged_alike_on_both_sides(sealed: dict[str, dict[str, object]], name: str) -> None:
     """抓：剛好 0.2 毫米寬的貼材，一側被併掉、喇叭在 12 公分板裡照樣放行，鏡像那一側卻擋下。宣告了貼材卻撐不起體積就明講是哪一區
     太窄，兩側（與零切角平面房）同一句話，不准無聲當成裸牆。"""

@@ -535,12 +535,15 @@ def box_critical_width_mirrors() -> dict[str, object]:
     """x0 牆上一條窄帶貼 12 公分圓孔板或 6 公分棉，窄帶與喇叭一起左右鏡像；寬剛好 0.2 毫米（兩倍焊接距離）的，差值相減只差捨入，
     落在界線哪一邊看它在牆上的位置。``middle`` 在 2 公尺寬的牆中間、``end`` 在 5 公尺寬的牆端；``wider`` 是 0.3 毫米的對照。
     ``ceiling`` 是天花上的同一種窄帶（另一支併線）、``v`` 是高度方向的窄帶。喇叭在窄帶裡，每格依序是原本與鏡像，``middle``
-    再加零切角平面房那兩個；放行就寫下網格裡貼材的體積。``far`` 的喇叭在房間中間；``bare strip`` 反過來，窄帶是原牆、兩旁貼棉。"""
+    再加零切角平面房那兩個；放行就寫下網格裡貼材的體積。``far`` 的喇叭在房間中間；``bare strip`` 反過來，窄帶是原牆、兩旁貼棉。
+    ``beside a narrower one`` 的貼材 0.15 毫米寬、緊鄰一條 0.1 毫米的原牆窄帶：界線由小到大併，原本那一側剩下貼材、鏡像那一側剩下原牆。"""
     panel, cotton = (MountedOnWall(layers=layers, wall=HARD) for layers in (PERFORATED, (_porous(0.06),)))
 
     def cells(low: float, high: float, end: float, other: float, material: SurfaceMaterial, along: str) -> tuple[RectangleZone, ...]:
         beside = cotton if material == HARD else HARD
-        cuts = [cut for cut in (("a", 0.0, low, beside), ("b", low, high, material), ("c", high, end, beside)) if cut[1] < cut[2]]
+        below, above = (0.0 if high - low > 0.00018 or side != (low > end / 2.0) else 0.0001 for side in (False, True))
+        cuts = [cut for cut in (("a", 0.0, low - below, beside), ("n", low - below, low, HARD), ("b", low, high, material),
+                                ("m", high, high + above, HARD), ("c", high + above, end, beside)) if cut[1] < cut[2]]
         return tuple(RectangleZone.model_validate({"area": "rectangle", "id": name, along: (start, stop), "v_m" if along == "u_m" else "u_m": (0.0, other),
                                                    "material": item.model_dump(mode="json")}) for name, start, stop, item in cuts)
 
@@ -567,6 +570,7 @@ def box_critical_width_mirrors() -> dict[str, object]:
         "middle": answers(small, "x0", middle, 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6), routes=(solve_box, solve)),
         "middle far": answers(small, "x0", middle, 2.0, 1.5, panel, lambda _y: Point(1.5, 1.0, 0.6)),
         "bare strip": answers(small, "x0", middle, 2.0, 1.5, HARD, lambda _y: Point(1.5, 1.0, 0.6)),
+        "beside a narrower one": answers(small, "x0", ((0.2005, 0.20065), (1.79935, 1.7995)), 2.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),
         "end perforated": answers(wide, "x0", end, 5.0, 1.5, panel, lambda y: Point(0.08, y, 0.6)),
         "end cotton": answers(wide, "x0", end, 5.0, 1.5, cotton, lambda y: Point(0.03, y, 0.6)),
         "ceiling": answers(small, "ceiling", ((0.2005, 0.2007), (2.7993, 2.7995)), 3.0, 2.0, panel, lambda x: Point(x, 1.0, 1.42)),
