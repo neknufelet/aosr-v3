@@ -453,9 +453,9 @@ def _point(row: TemplateRow | TemplateStart) -> tuple[object, ...]:
     return (row.surfaces, row.theta_hex, row.value, row.screening_total, row.components, row.matching_floor_breached)
 
 
-def _check_segments(rows: Sequence[TemplateRow], improvement_stop: float | None) -> None:
+def _check_segments(rows: Sequence[TemplateRow]) -> None:
     """重調段（同階段、同輪、同候選連在一起的列）的停止原因恰在最後一列（整本帳最後一列可以缺：寫到一半斷掉）；
-    同一段的配置與變數名不變；單步改善早停照標頭的門檻逐步重算。"""
+    同一段的配置與變數名不變。"""
     for index, row in enumerate(rows):
         if row.phase not in _SEGMENTS:
             continue
@@ -469,7 +469,6 @@ def _check_segments(rows: Sequence[TemplateRow], improvement_stop: float | None)
             continue
         if (row.stop_reason is not None) == same:
             raise ValueError(f"第 {index} 列：停止原因只能、而且一定要在每段重調的最後一列")
-    check_small_gains(rows, improvement_stop, "換樣板帳本")
 
 
 def _round_blocks(rows: Sequence[TemplateRow]) -> list[list[TemplateRow]]:
@@ -739,7 +738,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                 else:
                     raise ValueError(f"第 {index} 列的 swapped_retunable 要是 {expected_retunable}，記的是 {row.swapped_retunable}")
     check_flags_recorded([row.matching_floor_breached for row in rows], "換樣板帳本")
-    _check_segments(rows, header.retune_improvement_stop)
+    _check_segments(rows)
     previous: TemplateRow | TemplateStart | None = start
     surfaces, total, seconds = header.initial_surfaces, 0, 0.0
     twice = neighbours_at_one_point(rows, lambda row: (row.surfaces, row.variable_names, row.theta_hex))
@@ -757,12 +756,12 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
             _check_settings(label, parts.decision, decision, total, seconds, settings, header.fixed_surfaces,
                             header.allowed_targets, header.max_depths, header.ties)
         previous, surfaces, total = parts.decision, parts.decision.surfaces, decision.total_evaluations
-    if header.ties:
-        for row in rows:
-            check_row_ties(header.ties, row.variable_names, row.theta_hex, f"換樣板帳本第 {row.step} 列")
+    for row in rows if header.ties else ():
+        check_row_ties(header.ties, row.variable_names, row.theta_hex, f"換樣板帳本第 {row.step} 列")
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
     check_same_point(twice, "換樣板帳本")
+    check_small_gains(rows, header.retune_improvement_stop, "換樣板帳本")
 
 
 def decisions_seconds(rows: Sequence[TemplateRow]) -> float:

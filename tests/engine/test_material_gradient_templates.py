@@ -494,6 +494,21 @@ def test_ledger_reads_back_value_for_value_and_matches_result(runs: tuple[Path, 
         result["stop_reason"], result["rounds"], result["evaluations"])
 
 
+def test_template_ledger_refuses_early_stop_its_header_does_not_have(runs: tuple[Path, Record], tmp_path: Path) -> None:
+    """抓換樣板帳本不核單步改善早停（#2176）：標頭抄著門檻、有早停的段；標頭拿掉門檻、或早停那一列改記別的原因，讀回都拒收。"""
+    path = runs[0] / str(_case(runs, "main")["ledger"])
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert documents[0]["retune_improvement_stop"] == _settings().retune.improvement_stop
+    early = next(index for index, row in enumerate(documents) if row.get("stop_reason") == gradient_search.STOP_SMALL_GAIN)
+    without = {key: value for key, value in documents[0].items() if key != "retune_improvement_stop"}
+    for index, line in ((0, without), (early, {**documents[early], "stop_reason": gradient_search.STOP_STEP})):
+        target = tmp_path / "changed.jsonl"
+        changed = [line if at == index else row for at, row in enumerate(documents)]
+        target.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in changed), encoding="utf-8")
+        with pytest.raises(ValueError, match="早停"):
+            templates.read_template_ledger(target)
+
+
 def _tampered(runs: tuple[Path, Record], tmp_path: Path, edit: str) -> Path:
     path = runs[0] / str(_case(runs, "main")["ledger"])
     lines = path.read_bytes().splitlines(keepends=True)

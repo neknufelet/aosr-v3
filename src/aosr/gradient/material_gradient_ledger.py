@@ -877,7 +877,6 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             check_row_ties(header.ties, header.variable_names, row.theta_hex, where)
     check_flags_recorded([row.matching_floor_breached for row in rows], "帳本")
     _check_segments(rows)
-    check_small_gains(rows, header.retune_improvement_stop, "帳本")
     pre_loop = _check_pre_loop(rows, surface_ids)
     start = rows[pre_loop - 1] if pre_loop else None
     total = 0
@@ -895,6 +894,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
         check_scores(header.score_constants, rows)
     twice = neighbours_at_one_point(rows, lambda row: row.theta_hex)
     check_same_point(twice, "帳本")
+    check_small_gains(rows, header.retune_improvement_stop, "帳本")
 
 
 # ---- 寫與讀 ----

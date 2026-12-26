@@ -184,8 +184,10 @@ def _d_thick(theta: jax.Array) -> jax.Array:
 
 
 def _wide_cavity_or_d_thick(theta: jax.Array) -> jax.Array:
-    """起點空腔 5 公分本來就超線、重調之後走出來；d 加厚那一個重調完仍超線。"""
-    return (theta[1] > 0.045) | (theta[6] > 0.075)
+    """起點空腔 5 公分本來就超線、重調第一步（到 4.6 公分）就走出來；d 加厚那一個重調完仍超線。
+
+    線從 4.5 改放 4.8 公分：#2176 起那一步的改善不到 0.005 分，重調就停在 4.6，走不到 4.5。"""
+    return (theta[1] > 0.048) | (theta[6] > 0.075)
 
 
 def _thickness_run(path: Path, breach: _Breach, **limits: float) -> tuple[ledger.MaterialGradientHeader, tuple[ledger.MaterialGradientRow, ...]]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import signal
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from itertools import pairwise
 from pathlib import Path
 from types import FrameType
@@ -308,8 +308,14 @@ def test_limit_lives_in_the_settings_file_and_moves_both_fingerprints(tmp_path: 
     assert len({item.full_fingerprint for item in (product, before, other)}) == 3
 
 
-# 兩面：a 換規格賺得多、空腔也要調；兩本帳在父行程用單精度跑（θ 寫進帳本不丟位數）。
+# 兩面：a 換規格賺得多、空腔也要調。帳本要核分數恆等式，所以這幾題用雙精度（跟產品一樣）。
 TWO_SURFACES = (("a", "glass_wool_48k_50mm_gap50"), ("b", "glass_wool_48k_50mm_gap50"))
+
+
+@pytest.fixture
+def double_precision() -> Iterator[None]:
+    with jax.enable_x64(True):
+        yield
 
 
 def _searched(folder: Path, settings: MaterialGradientSettings, name: str) -> tuple[
@@ -318,7 +324,7 @@ def _searched(folder: Path, settings: MaterialGradientSettings, name: str) -> tu
     designs, _ = _surface(settings, TWO_SURFACES)
     header, objective = synthetic_header(designs, settings), synthetic_objective(designs, [0])
     path = folder / name
-    theta = start_ledger(path, header, designs, objective, gradient_search.baseline_theta(designs).astype(np.float32))
+    theta = start_ledger(path, header, designs, objective, gradient_search.baseline_theta(designs))
     loop.run_rounds(objective, theta, designs, settings, path, header)
     return path, header, designs, objective
 
@@ -331,6 +337,7 @@ def _segments(rows: Sequence[ledger.MaterialGradientRow]) -> list[list[ledger.Ma
     return list(found.values())
 
 
+@pytest.mark.usefixtures("double_precision")
 def test_early_stop_is_written_read_back_resumed_and_reported(tmp_path: Path) -> None:
     """抓早停只活在記憶體：整場跑完的帳本，每一段重調記的停止原因都跟讀回的數字對得上，基準與候選都有早停的；從每一輪的
     決定列之後截斷再接續，逐列相同（秒數除外）；報告在基準與候選那兩行寫出走幾步、停在哪一個原因。"""
@@ -359,13 +366,15 @@ def test_early_stop_is_written_read_back_resumed_and_reported(tmp_path: Path) ->
         assert any(word in line and f"停止原因「{EARLY_STOP}」" in line for line in said)
 
 
+@pytest.mark.usefixtures("double_precision")
 def test_ledger_refuses_a_stop_reason_its_own_numbers_deny(tmp_path: Path) -> None:
     """抓帳本亂記照收：早停那一段改記別的原因、標頭沒記門檻卻有早停、門檻改小讓那一步不算太小、門檻改大讓該停的沒停、
-    前半連續下降記早停，讀回都拒收。"""
-    path, header, _, _ = _searched(tmp_path, _product(), "ledger.jsonl")
+    前半連續下降記早停，讀回都拒收。門檻用 0.001，讓一段走好幾步才停。"""
+    path, _, _, _ = _searched(tmp_path, _with_retune(_product(), improvement_stop=0.001), "ledger.jsonl")
+    assert max(len(segment) for segment in _segments(ledger.read_ledger(path)[1])) >= 3
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     early = next(index for index, item in enumerate(documents) if item.get("stop_reason") == EARLY_STOP)
-    assert documents[0]["retune_improvement_stop"] == 0.005
+    assert documents[0]["retune_improvement_stop"] == 0.001
 
     def refuse(match: str, index: int, **changes: object) -> None:
         changed = [{**item, **changes} if at == index else item for at, item in enumerate(documents)]
@@ -385,6 +394,7 @@ def test_ledger_refuses_a_stop_reason_its_own_numbers_deny(tmp_path: Path) -> No
         ledger.MaterialGradientRow.model_validate(row)
 
 
+@pytest.mark.usefixtures("double_precision")
 def test_ledger_from_before_the_rule_reads_back_but_cannot_be_continued(tmp_path: Path) -> None:
     """抓舊資料夾打不開、或悄悄用新規則接下去：沒有這條規則時寫的帳本（標頭沒有那一格、改善很小照樣走滿步數）讀得回、
     報告照印；拿新設定接續就拒收、講明是設定指紋不同，帳本一個位元組都沒動。用舊設定接續照舊。"""
