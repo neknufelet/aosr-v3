@@ -166,6 +166,54 @@ def test_identical_speakers_have_exactly_no_left_right_difference(settings: Thre
     assert _numbers(_score(ref.energies(seats, seats), settings))["lr_diff_rms_mid_db"] == 0.0
 
 
+def _only_left_right(left: ref.Curve, right: ref.Curve, settings: ThreeAxisSettings) -> float:
+    """兩條主位曲線（周圍點跟自己的主位相同）的中低頻左右差。"""
+    left_seats, right_seats = ({name: level for name in ("main", *DIRECTIONS)} for level in (left, right))
+    return _numbers(_score(ref.energies(left_seats, right_seats), settings))["lr_diff_rms_mid_db"]
+
+
+@pytest.mark.parametrize(("base", "change", "unsmoothed", "expected"), [
+    # 真的不對稱要留住：整段差 3 dB 一分不少，1/3 八度寬、6 dB 的凹洞留九成以上。
+    ("flat", "three_db_everywhere", 3.000, 3.000), ("comb", "three_db_everywhere", 3.000, 3.000),
+    ("flat", "third_octave_dip", 3.106, 2.965), ("comb", "third_octave_dip", 3.106, 2.911),
+    # 只有一個頻點的針洞：平的底完全看不到，起伏的底會牽動窗內名次、留一點點。
+    ("flat", "one_point_needle", 1.883, 0.000), ("comb", "one_point_needle", 1.883, 0.675),
+    # 同一條曲線只差一個頻點沒對準（1/48 八度）：舊量法把沒對準的窄洞當成左右不同。
+    ("comb", "shifted_one_point", 2.679, 0.923),
+])
+def test_left_right_difference_keeps_wide_differences_and_lets_go_of_narrow_ones(
+        base: str, change: str, unsmoothed: float, expected: float, settings: ThreeAxisSettings) -> None:
+    """#2161（Florian 2026-12-25）：左右各自先 1/6 八度去頭去尾平滑再相減。數字是這兩條編的底曲線自己的。
+
+    ``unsmoothed`` 是改之前的量法（直接逐頻相減），當場另算一次，證明這一題真的分得出新舊。"""
+    frequencies = ref.axis_hz()
+    octaves, at = np.log2(frequencies), int(np.argmin(np.abs(frequencies - 160.0)))
+    left = ref.comb_curve(frequencies) if base == "comb" else np.full(len(frequencies), 70.0)
+    right = left.copy()
+    if change == "three_db_everywhere":
+        right += 3.0
+    elif change == "third_octave_dip":
+        right[np.abs(octaves - octaves[at]) <= 1.0 / 6.0 + 1e-9] -= 6.0
+    elif change == "one_point_needle":
+        right[at] -= 15.0
+    else:
+        right = ref.comb_curve(frequencies, 1.0 / 48.0)
+    assert ref.band_rms(frequencies, left - right, ref.MID) == pytest.approx(unsmoothed, abs=5e-4)
+    got = _only_left_right(left, right, settings)
+    assert got == pytest.approx(expected, abs=5e-4)
+    by_hand = ref.band_rms(frequencies, ref.slow_trimmed(frequencies, left) - ref.slow_trimmed(frequencies, right), ref.MID)
+    assert abs(got - by_hand) < TOLERANCE_DB
+    assert _only_left_right(right, left, settings) == got  # 左右對調不變
+
+
+def test_each_side_is_smoothed_before_the_subtraction_not_after(settings: ThreeAxisSettings) -> None:
+    """先平滑再相減，不是相減完再平滑：兩邊各自排名次，答案不同；接反了這一題紅。"""
+    frequencies = ref.axis_hz()
+    left, right = ref.comb_curve(frequencies), ref.comb_curve(frequencies, 1.0 / 48.0)
+    after = ref.band_rms(frequencies, ref.slow_trimmed(frequencies, left - right), ref.MID)
+    assert abs(_only_left_right(left, right, settings) - after) > 0.05
+
+
 @pytest.mark.parametrize("level_db", [0.0, 83.7, -41.3])
 def test_flat_curves_score_exactly_zero_at_any_loudness(level_db: float, settings: ThreeAxisSettings) -> None:
     seats = ref.flat_seats(ref.axis_hz(), level_db)
@@ -434,6 +482,23 @@ def test_scoring_refuses_an_evaluation_made_with_other_ranges(settings: ThreeAxi
         score_three_axis(other, settings)
 
 
+def test_smoothing_the_difference_is_a_new_version_and_the_old_measurement_is_not_rescored(settings: ThreeAxisSettings) -> None:
+    """量法與分數各升一版（#2161）。舊版量的左右差沒平滑，頻段設定卻一字不差：只比設定會放過，要認版本。"""
+    seats = ref.rough_seats(ref.axis_hz(), 16)
+    evaluation = evaluate_three_axis(ref.energies(seats, ref.rough_seats(ref.axis_hz(), 116)), settings.measure)
+    score = score_three_axis(evaluation, settings)
+    assert evaluation.evaluator_version == "aosr.scoring.low_frequency_three_axis.v2"
+    assert score.score_version == "aosr.scoring.low_frequency_three_axis_score.v2"
+    old = ThreeAxisEvaluation.model_validate({**evaluation.model_dump(), "evaluator_version": "aosr.scoring.low_frequency_three_axis.v1"})
+    assert old.measure == settings.measure
+    with pytest.raises(ValueError, match="舊版"):
+        score_three_axis(old, settings)
+    for document, model in ((evaluation, ThreeAxisEvaluation), (score, ThreeAxisScore)):
+        name = "evaluator_version" if model is ThreeAxisEvaluation else "score_version"
+        with pytest.raises(ValueError, match=name):
+            model.model_validate({**document.model_dump(), name: "aosr.scoring.low_frequency_three_axis.v3"})
+
+
 def test_results_survive_a_json_round_trip(settings: ThreeAxisSettings) -> None:
     seats = _with_phase(ref.rough_seats(ref.axis_hz(), 17), 0.002)
     data = _pressures(seats, seats)
@@ -656,7 +721,7 @@ def test_changing_this_ruler_changes_the_stage_three_objective_fingerprint() -> 
 
 # ---- 第三階段搜尋用的 JAX 版（#2142）：跟正式那把尺逐項一致、求得了梯度 ----
 
-JAX_CASES = ("rough", "reordered", "one_sided_dip", "far_apart", "symmetric", "missing_bass", "flat")
+JAX_CASES = ("rough", "reordered", "one_sided_dip", "far_apart", "symmetric", "missing_bass", "flat", "shifted_one_point", "one_sided_needle")
 
 
 class JaxCase(TypedDict):
@@ -765,6 +830,9 @@ def test_jax_cases_really_cover_what_they_are_named_for(jax_measured: JaxMeasure
     assert found["missing_bass"]["bass_deficit_db"] > 5.0
     assert found["rough"]["bass_deficit_db"] == 0.0 == found["symmetric"]["lr_diff_rms_mid_db"]
     assert found["far_apart"]["lr_diff_rms_mid_db"] > 15.0
+    # 左右差要先平滑才對得上這兩題（#2161）：沒平滑的話是 2.68 與 1.88。
+    assert found["shifted_one_point"]["lr_diff_rms_mid_db"] == pytest.approx(0.923, abs=5e-4)
+    assert found["one_sided_needle"]["lr_diff_rms_mid_db"] == pytest.approx(0.675, abs=5e-4)
     assert found["one_sided_dip"]["wide_dip_rms_mid_db"] > 2.0 * found["rough"]["wide_dip_rms_mid_db"]
     assert all(value == 0.0 for value in found["flat"].values())
 
@@ -782,7 +850,7 @@ def test_jax_ruler_gradient_matches_central_difference(jax_measured: JaxMeasured
 def test_jax_ruler_gradient_stays_finite_at_and_beside_its_kinks(jax_measured: JaxMeasured) -> None:
     """抓：排序平手、缺低頻剛好在零、左右或座位完全相同時梯度爆掉；點上與兩側各推一點，大小都不超過同一量級。"""
     kinks = jax_measured["kinks"]
-    for name in ("sorted_ties", "bass_exactly_even", "all_equal", "same_sides"):
+    for name in ("sorted_ties", "sorted_ties_on_one_side", "bass_exactly_even", "all_equal", "same_sides"):
         rows = kinks[name]
         assert {row["dtype"] for row in rows} == {"float64", "float32"}
         assert all(row["finite"] and math.isfinite(float(row["value"])) and float(row["largest"]) < 1.0 for row in rows), (name, rows)

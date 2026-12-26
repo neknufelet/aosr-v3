@@ -19,6 +19,7 @@ from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint
+from aosr.search.run import IdentityChanged
 
 
 SEARCH_RESULT_LABELS = {"search_candidate": "擺位搜尋", "search_baseline": "原擺位計算"}
@@ -90,15 +91,16 @@ def _stage_one_changed(candidate: object, current: str | None) -> bool:
                and item.get("settings_fingerprint") != current for item in evaluations)
 
 
-def _description(path: Path, result: dict[str, object]) -> tuple[str, str]:
+def _description(path: Path, result: dict[str, object], stage_one_fingerprints: Mapping[str, str]) -> tuple[str, str]:
     try:
         origin = ResultOrigin.model_validate(result.get("origin"))
     except ValueError:
         return "計算結果", ""
     if origin.kind in SEARCH_RESULT_LABELS:
         try:
-            group = result_group(path.parent.parent, SchemeResult.model_validate(result))
-        except ValueError:
+            opened = SchemeResult.model_validate(result)
+            group = result_group(path.parent.parent, opened, stage_one_fingerprints.get(opened.scheme.purpose))
+        except (ValueError, IdentityChanged):  # 組名認不出就留空，不讓整張清單打不開（#2161 審查第二輪）
             group = ""
         return SEARCH_RESULT_LABELS[origin.kind], group
     if origin.kind == "search_placement_shift":
@@ -153,7 +155,7 @@ def summarize_result(path: Path, current_physics_identity: str,
     # 欄名已經是「評分設定」，格子裡不再重說一次。
     registry = ("跟現在相同" if settings == settings_fingerprints.get(purpose) and not stage_one_changed
                 else "改過：打開時自動重新排名或重量，不用再計算完整數據")
-    calculation_label, selected_label = _description(path, result)
+    calculation_label, selected_label = _description(path, result, stage_one_fingerprints or {})
     return ResultSummary(**base, scheme_id=scheme_id, finished_text=finished,
                          calculation_label=calculation_label, selected_label=selected_label,
                          duration_text=f"{duration:.3f} 秒", calculation_text=version,
@@ -213,7 +215,7 @@ class ResultList:
         self.quality_targets_path = quality_targets_path
         self.settings_fingerprints: dict[str, str] = {}
         self.stage_one_fingerprints: dict[str, str] = {}
-        self._cache: dict[Path, tuple[tuple[int, int], ResultSummary, dict[str, object] | None]] = {}
+        self._cache: dict[Path, tuple[tuple[int, int, int, int], ResultSummary, dict[str, object] | None]] = {}
 
     def list(self, paths: list[Path], result_status: Callable[[str], ResultStatus],
              saved_scheme: SchemeLookup = _no_saved_scheme) -> list[ResultSummary]:
@@ -234,7 +236,8 @@ class ResultList:
                 stat = path.stat()
             except OSError:
                 continue
-            key = (stat.st_mtime_ns, stat.st_size)
+            # 修改時間與大小可以照原樣搬回來，檔案編號與狀態變更時間不行（同 search_best.BestCache；#2161 審查）。
+            key = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
             cached = self._cache.get(path)
             # 搜尋帳和檢查結果可能在這一跑之後才補齊，組名跟著結果頁現讀。
             if cached is None or cached[0] != key or cached[1].calculation_label in SEARCH_RESULT_LABELS.values():

@@ -97,12 +97,23 @@ def expected(frequencies: Curve, speakers: Sequence[Seats]) -> dict[str, float]:
     out["bass_deficit_db"] = max(0.0, -out.pop("bass_balance_db"))  # 先左右平均、再截零
     difference = 0.0
     if len(speakers) == 2:
-        difference = out["lr_diff_rms_mid_db"] = band_rms(frequencies, speakers[0]["main"] - speakers[1]["main"], MID)
+        # 左右各自先去頭去尾平滑、再相減（#2161，Florian 2026-12-25）；不是先相減再平滑，兩種排序不同、答案不同。
+        smoothed = [slow_trimmed(frequencies, seats["main"]) for seats in speakers]
+        difference = out["lr_diff_rms_mid_db"] = band_rms(frequencies, smoothed[0] - smoothed[1], MID)
     out["axis_low"] = WIDE_DIP_WEIGHT * out["wide_dip_rms_low_db"] + out["raw_peak_rms_low_db"] + out["bass_deficit_db"]
     out["axis_mid"] = WIDE_DIP_WEIGHT * out["wide_dip_rms_mid_db"] + out["raw_peak_rms_mid_db"] + difference
     out["axis_seat"] = out["seat_rms_db"]
     out["sum3"] = out["axis_low"] + out["axis_mid"] + out["axis_seat"]
     return out
+
+
+def comb_curve(frequencies: Curve, higher_octaves: float = 0.0) -> Curve:
+    """直達聲加五條反射的干涉曲線（dB）：每隔幾十赫茲一個窄洞，像房間裡的頻響，但延遲與大小都是編的。
+
+    ``higher_octaves`` 是整條往高頻挪幾個八度：洞的形狀一樣，只是位置沒對準。"""
+    hz = np.asarray(frequencies, dtype=np.float64) / 2.0**higher_octaves
+    paths = ((0.007, 0.8), (0.012, -0.7), (0.019, 0.6), (0.027, 0.55), (0.036, -0.5))  # （晚幾秒、相對直達的大小）
+    return np.asarray(70.0 + 20.0 * np.log10(np.abs(1.0 + sum(size * np.exp(-2j * math.pi * hz * late) for late, size in paths))))
 
 
 def flat_seats(frequencies: Curve, level_db: float = 0.0) -> dict[str, Curve]:

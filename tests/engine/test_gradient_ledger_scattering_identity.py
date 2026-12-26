@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -19,16 +20,19 @@ from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
 from aosr.gradient.material_gradient_ledger import MaterialGradientHeader
+from aosr.gui.gradient_follow import search_rulers
 from aosr.materials.search_library import PresetMaterial, with_user_materials
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from tests.engine._six_search_helpers import ledger_constants
 from tests.engine.test_material_gradient import _gradient_settings, _receivers
-from tests.engine.test_material_gradient_library import USER, _base, _kept, _optimizable
+from tests.engine.test_material_gradient_library import USER, _base, _kept, _optimizable, _start
 
 BUILTIN = "glass_wool_48k_50mm_gap50"
 SCATTERING = {"value": 0.9, "source": "考卷自填"}
+_MODEL = cast(ReducedModel, SimpleNamespace(input_hash="input-x", mesh_hash="mesh-x", physics_identity="physics-x",
+                                            patch_keys=boundary_patches(), matrices=SimpleNamespace(boundary=(None,) * 6)))
 
 
 def _header(start: str, *, scattering: bool | dict[str, object], table: bool) -> MaterialGradientHeader:
@@ -36,11 +40,9 @@ def _header(start: str, *, scattering: bool | dict[str, object], table: bool) ->
     entry = _optimizable(scattering=SCATTERING if scattering is True else scattering) if scattering else _optimizable()
     materials = with_user_materials(_base(), run.presets_table(), (entry,))
     designs = run.designs_for((start,) * 6, materials.settings, kept=_kept(), table=materials.presets)
-    model = cast(ReducedModel, SimpleNamespace(input_hash="input-x", mesh_hash="mesh-x", physics_identity="physics-x",
-                                              patch_keys=boundary_patches(), matrices=SimpleNamespace(boundary=(None,) * 6)))
     constants = gradient_objective_constants(np.asarray(FEM_LANE_FREQUENCIES_HZ), _gradient_settings(), _receivers(), 2)
     presets: tuple[PresetMaterial, ...] = materials.presets if table else ()
-    return ledger.header_for(model, designs, materials.settings, objective_constants=ledger_constants(constants), table=presets)
+    return ledger.header_for(_MODEL, designs, materials.settings, objective_constants=ledger_constants(constants), table=presets)
 
 
 def test_a_start_material_with_its_own_scattering_refuses_the_old_ledger(tmp_path: Path) -> None:
@@ -101,3 +103,68 @@ def test_program_mismatch_rejects_both_ledgers_and_old_headers_are_readable(tmp_
     assert templates.read_template_ledger(template_path, legacy=True) == (old_template, ())
     with pytest.raises(ValueError, match="評分程式.*從頭重跑"):
         templates.read_template_ledger(template_path, expected_header=new_template)
+
+
+OTHER_PROGRAM = "calc-v1:" + "1" * 64
+
+
+@pytest.fixture
+def search_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """真的走命令列開跑寫出 ``project.json``，兩本帳的完整標頭也照產品寫：網頁認「哪把尺」要看的三份檔成套。"""
+    code, _ = _start(tmp_path, monkeypatch, presets=",".join([BUILTIN] * 6))
+    assert code == 0
+    folder, = (tmp_path / "out").iterdir()
+    _write_books(folder, run.read_project(folder).program_fingerprint)
+    return folder
+
+
+def _write_books(folder: Path, program: str | None, *, main: bool = True, template: bool = True) -> None:
+    designs = run.designs_for((BUILTIN,) * 6, _base(), kept=_kept(), table=run.presets_table())
+    constants = gradient_objective_constants(np.asarray(FEM_LANE_FREQUENCIES_HZ), _gradient_settings(), _receivers(), 2)
+    header = ledger.header_for(_MODEL, designs, _base(), objective_constants=ledger_constants(constants), program_fingerprint=program)
+    if main:
+        (folder / run.LEDGER_FILE).unlink(missing_ok=True)
+        ledger.write_ledger(folder / run.LEDGER_FILE, header, ())
+    if template:
+        (folder / run.TEMPLATES_FILE).unlink(missing_ok=True)
+        templates.create_template_ledger(folder / run.TEMPLATES_FILE, run.template_header_for(
+            header, _base(), _kept(), base_ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE)))
+
+
+def _change(path: Path, **changes: object) -> None:
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | changes) + "\n", encoding="utf-8")
+
+
+def test_a_whole_search_is_the_present_ruler_even_when_this_program_is_newer(search_folder: Path) -> None:
+    """控制組：命令列寫的專案配自己的兩本帳認得是現在的尺；整場都是別版程式算的（評分設定沒變、三份檔一致）也是，
+    不因為網頁現在的程式不同就說是舊尺。換樣板帳還沒開也照認。"""
+    assert search_rulers(search_folder) == ("current", "current")
+    _change(search_folder / run.PROJECT_FILE, program_fingerprint=OTHER_PROGRAM)
+    _write_books(search_folder, OTHER_PROGRAM)
+    assert search_rulers(search_folder) == ("current", "current")
+    (search_folder / run.TEMPLATES_FILE).unlink()
+    assert search_rulers(search_folder) == ("current", None)
+    _change(search_folder / run.PROJECT_FILE, objective_settings_fingerprint="0" * 64)
+    assert search_rulers(search_folder) == (None, None)
+
+
+@pytest.mark.parametrize("case", ["both-books", "main", "template", "template-objective", "template-constants",
+                                  "template-recipe", "main-recipe", "no-program"])
+def test_a_project_never_vouches_for_books_of_another_search(search_folder: Path, case: str) -> None:
+    """#2161 審查第二輪：``project.json`` 是現在的，兩本帳（或其中一本）是別場的、或自己兜不起來，都不准說算法跟結果頁一樣。"""
+    main, template = search_folder / run.LEDGER_FILE, search_folder / run.TEMPLATES_FILE
+    if case in ("both-books", "main", "template"):
+        _write_books(search_folder, OTHER_PROGRAM, main=case != "template", template=case != "main")
+    elif case == "template-objective":
+        _change(template, objective_fingerprint="0" * 64)
+    elif case == "template-constants":
+        constants = json.loads(template.read_text(encoding="utf-8"))["score_constants"]
+        _change(template, score_constants=constants | {"category_weights": [1.0] * 6})
+    elif case == "template-recipe":
+        _change(template, settings_fingerprint="0" * 64)
+    elif case == "main-recipe":
+        _change(main, settings_fingerprint="0" * 64)
+    else:  # 三份都沒記程式指紋：無從判定是不是同一場
+        for path in (main, template, search_folder / run.PROJECT_FILE):
+            _change(path, program_fingerprint=None)
+    assert search_rulers(search_folder) == (None, "old")
