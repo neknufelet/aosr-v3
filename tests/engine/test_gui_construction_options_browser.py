@@ -5,8 +5,9 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._input_page_steps import (back_to_wall, open_example_scheme, page_origin, picked_wall, press_save_as, scheme_open_button)
+from tests.engine._input_page_steps import (back_to_wall, open_example_scheme, page_origin, picked_wall, press_save_as, save_copy, scheme_open_button)
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine.test_construction_presets import preset_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_construction_options import P1, first_layer
 from tests.engine.test_gui_input_setup_browser import _filled
@@ -140,4 +141,23 @@ def test_s2_without_source_reloads_as_the_unchanged_preset(tmp_path: Path, brows
         assert "flow_resistivity_source" not in layers[1]
         expect(page.locator("#preset-state-floor")).to_contain_text("使用預設")
         expect(page.locator("#preset-state-floor")).not_to_contain_text("自訂構造")
+        assert watched.page_errors == [] and watched.console_errors == []
+
+
+def test_2188_old_scheme_with_miki_opens_shows_its_name_and_resaves_it(tmp_path: Path, browser: Browser) -> None:
+    """#2188 的對照題（改前改後都要綠）：存有 Miki 的舊方案照樣打開、顯示原本的模型名；不改值另存，那一層逐格相同。
+    方案頁的多孔模型只是一行字，沒有選單。"""
+    layer = {"kind": "porous", "model": "miki", "material_class": "fibrous", "thickness_m": .05, "flow_resistivity_pa_s_m2": 12000.0}
+    document = preset_document({"kind": "assembly", "backing": "rigid", "layers": [layer]}) | {"scheme_id": "old-miki"}
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        reply = page.request.put(f"{base}/api/schemes/old-miki", data=document)
+        assert reply.ok, reply.text()
+        page.goto(f"{base}/?scheme=old-miki")
+        page.wait_for_function("openedId === 'old-miki' && document.body.dataset.inputReady === 'true'")
+        expect(page.locator("#construction-floor")).to_contain_text("多孔模型：三木纖維經驗式")
+        expect(page.locator('#walls option[value="miki"]')).to_have_count(0)
+        save_copy(page, "old-miki-copy")
+        saved = page.request.get(f"{base}/api/schemes/old-miki-copy").json()["scheme"]
+        assert first_layer(saved) == layer
         assert watched.page_errors == [] and watched.console_errors == []

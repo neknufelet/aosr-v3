@@ -68,6 +68,24 @@ def test_listing_puts_every_builtin_first_read_only_with_the_form_spec(tmp_path:
     assert not user_library_path(tmp_path).exists()
 
 
+def test_2188_only_miki_is_marked_unlisted_and_its_name_stays_readable(tmp_path: Path) -> None:
+    """#2188：表單規格只把多孔模型的 Miki 標成選單不列；名字照舊查得到（舊材料要顯示），後端照收、原樣存。"""
+    porous = {"kind": "porous", "thickness_m": .05, "flow_resistivity_pa_s_m2": 12000.0, "model": "miki", "material_class": "fibrous"}
+    document = _fixed({"kind": "assembly", "backing": "rigid", "layers": [porous]})
+    with _client(tmp_path) as client:
+        for form in (client.get("/api/materials").json()["material_form"], client.get("/api/input-defaults").json()["material_form"]):
+            marked = {(kind, name): field["unlisted"] for kind, spec in form.items()
+                      for name, field in spec["fields"].items() if "unlisted" in field}
+            assert marked == {("porous", "model"): ["miki"]}
+            model = form["porous"]["fields"]["model"]
+            assert model["default"] == "komatsu"
+            assert list(model["options"]) == ["komatsu", "miki", "wilson_2015", "mechel_1976"]
+            assert model["options"]["miki"] == "三木纖維經驗式"
+        assert client.put("/api/materials/my_panel", json=document, headers=CREATE).is_success
+        saved, = (row["entry"] for row in client.get("/api/materials").json()["materials"] if not row["builtin"])
+    assert saved["material"]["layers"] == [porous]
+
+
 def test_new_material_is_saved_then_listed_as_editable_and_reloads_unchanged(tmp_path: Path) -> None:
     document = _family()
     with _client(tmp_path) as client:

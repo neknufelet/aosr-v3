@@ -143,21 +143,28 @@ function figureCard(figure, before) {
 function headline() {
   if (pickedChoice) return "搜尋時存下的數字，這一組沒有可對照的原牆結果。";
   const summary = first.view.summary;
+  const say = (...texts) => texts.some(Boolean) ? `${texts.filter(Boolean).join("，")}。` : "";
+  // 淘汰是最重要的一句，放最前面；伺服器那一句開頭就是它，後面接的要拿掉那一段才不會講兩次（#1843）。
+  const out = summary.eliminated_text || "", rest = out ? summary.issues_text.slice(out.length + 1) : summary.issues_text;
+  // 跟原牆比的結論自己一句、照印伺服器的字（#2166，最佳化材料頁印同一句）；原牆還沒比時伺服器還沒重評，淘汰由這裡接上。
+  const verdict = first.zones?.verdict?.text;
+  if (verdict) return say(verdict.startsWith(out) ? "" : out, verdict) + (treatmentWords(say, rest, "", "") || say(rest));
   if (!first.zones?.build) return summary.issues_text;
+  return treatmentWords(say, rest, out, first.zones.improvement?.total_text) || summary.issues_text;
+}
+// 第一句後半：哪幾項改善、變差；還沒有原牆可比就寫貼後的前兩個數字。out、total 是還沒講過的淘汰與總分；沒有可講的回空字串。
+function treatmentWords(say, rest, out, total) {
+  const summary = first.view.summary;
   const changes = first.zones.improvement?.rows || [];
   const direction = [["better", "改善"], ["worse", "變差"]];
   const parts = direction.flatMap(([verdict, text]) => {
     const categories = changes.filter((row) => row.verdict === verdict).map((row) => row.category);
     return categories.length ? [`${categories.join("、")}${text}`] : [];
   });
-  // 淘汰是最重要的一句，放最前面；伺服器那一句開頭就是它，後面接的要拿掉那一段才不會講兩次（#1843）。
-  const out = summary.eliminated_text || "", rest = out ? summary.issues_text.slice(out.length + 1) : summary.issues_text;
-  const say = (...texts) => `${texts.filter(Boolean).join("，")}。`;
-  const total = first.zones.improvement?.total_text;  // 各類有好有壞時，這一句才看得出整體贏還是輸（#2163）
   if (parts.length && first.baseline) return say(out, total, ...parts, summary.unjudged_text);
   if (first.baseline && changes.some((row) => row.verdict === "same")) return say(out, total, "可比的項目沒有變化", rest);
   const known = summary.figures.filter((figure) => figure.value_text !== "量不到").slice(0, 2);
-  if (!known.length) return summary.issues_text;
+  if (!known.length) return "";
   return say(out, total, `這次貼後${known.map((figure) => `${figure.label} ${figure.value_text}`).join("、")}`, rest);
 }
 const allFigures = (summary) => summary ? [...summary.figures, ...summary.low_frequency.figures] : [];
@@ -194,28 +201,43 @@ function pickChoice(choice) {
   byId("result-opened").hidden = !pickedChoice;
   drawFigures(); drawBaseline(); drawPieces(); drawPane();
 }
+// 跟原牆比的那兩列（#2166）：推薦哪一邊由伺服器給，另一邊列備選；先不推薦時不出。搜尋挑出來的那幾組自己有清單，只多維持原牆那一列。
+function wallChoices(groups) {
+  const recommend = first.zones?.verdict?.recommend;
+  if (!recommend) return [];
+  const names = {original: "維持原牆", design: "這次貼法"}, other = recommend === "original" ? "design" : "original";
+  return [recommend, ...(groups ? [] : [other])].map((side) => {
+    const row = element("div", "rs-choice rs-choice-wall"), words = element("span", "rs-choice-text");
+    row.dataset.recommended = String(side === recommend);
+    words.append(element("b", "", names[side]), element("span", "rs-choice-badge", side === recommend ? "推薦" : "備選"));
+    row.append(words);
+    return row;
+  });
+}
 function drawChoices() {
   const choices = first.view.result_choices;
-  const cards = choices?.cards || [];
+  const cards = choices?.cards || [], walls = wallChoices(cards.length);
   const box = byId("result-choice-box"), group = byId("result-choices");
   const notice = byId("result-choice-notice");
   notice.textContent = choices?.notice || "";
   notice.hidden = !notice.textContent;
   byId("result-stability-note").textContent = choices?.stability_note || "這一跑沒有可顯示的 2 公分擺位檢查。";
-  byId("result-opened").hidden = true;
-  group.replaceChildren();
-  group.hidden = !cards.length;
+  byId("result-opened").hidden = !pickedChoice;
+  group.setAttribute("role", cards.length ? "radiogroup" : "group");
+  group.replaceChildren(...walls);
+  group.hidden = !cards.length && !walls.length;
   box.hidden = group.hidden && notice.hidden;
   for (const choice of cards) {
     const label = element("label", "rs-choice");
-    label.dataset.recommended = String(choice.recommended);
+    const recommended = choice.recommended && !walls.length;  // 推薦維持原牆時，貼了材料的那幾組都不再是推薦
+    label.dataset.recommended = String(recommended);
     label.choice = choice;
     const radio = element("input");
-    radio.type = "radio"; radio.name = "rs-choice"; radio.checked = choice.current;
+    radio.type = "radio"; radio.name = "rs-choice"; radio.checked = pickedChoice ? choice === pickedChoice : choice.current;
     radio.setAttribute("aria-label", choice.label);
     radio.addEventListener("change", () => pickChoice(choice));
     const words = element("span", "rs-choice-text");
-    const badge = choice.recommended ? "推薦" : choice.top_score ? "分數最好" : "備選";
+    const badge = recommended ? "推薦" : choice.top_score ? "分數最好" : "備選";
     words.append(element("b", "", choice.label), element("span", "rs-choice-badge", badge));
     if (choice.current && cards.length > 1) words.append(element("span", "rs-cap", "這一跑"));
     words.append(element("small", "", choice.note));
@@ -970,8 +992,10 @@ window.drawFirstLayer = (view) => {
   syncTabVisibility();
   showView(first.view3);
 };
+// 原牆開不了、或附表重讀不到時叫：之前那句「還在算」不算數了，第一句跟著重寫，不跟下面的原因打架（#2166）。
 window.drawFirstLayerBaseline = () => {
-  if (first.view) { drawBaseline(); drawPieces(); }
+  if (first.zones?.verdict?.waiting) first.zones = {...first.zones, verdict: null};
+  if (first.view) { byId("result-headline").textContent = headline(); drawBaseline(); drawPieces(); }
 };
 window.drawFirstLayerZones = (zones) => {
   const baselineId = zones.state === "done" ? zones.baseline_run_id : null;
@@ -984,10 +1008,12 @@ window.drawFirstLayerZones = (zones) => {
     first.baselineFor = baselineId;
     first.baselineError = "";
   }
+  const advised = first.zones?.verdict?.recommend ?? null;
   first.zones = zones;
   if (!first.view) return;
   const shown = first.tab;
   fallBackWithoutBuild();
+  if ((zones.verdict?.recommend ?? null) !== advised) drawChoices();
   drawOverview(); drawFigures(); drawPieces(); drawBuild(); drawRoom(); drawBaseline(); loadBaseline();
   if (first.tab !== shown || zones.baseline_preview) drawPane();  // 有新的原牆曲線才重畫，避免洗掉正在看的圖
   syncTabVisibility();

@@ -289,7 +289,7 @@ def test_porous_fields_follow_model(tmp_path: Path, browser: Browser) -> None:
         model.select_option("mechel_1976")
         expect(porosity).to_have_value("0.91")
         expect(tortuosity).to_be_hidden()
-        model.select_option("miki")
+        model.select_option("komatsu")
         expect(porosity).to_be_hidden()
         _save(page, "最佳化材料")
         entry, = _stored(page, base).values()
@@ -660,7 +660,7 @@ def test_inactive_geometry_and_model_values_return(tmp_path: Path, browser: Brow
         model.select_option("wilson_2015")
         page.locator('[name="porosity"]').fill("0.89")
         page.locator('[name="tortuosity"]').fill("1.32")
-        model.select_option("miki")
+        model.select_option("komatsu")
         _save(page, "最佳化材料")
         saved, = _stored(page, base).values()
         porous, plate = saved["layers"]

@@ -393,6 +393,39 @@ def test_blank_default_model_keeps_literature_and_notes(tmp_path: Path, browser:
         assert (shown, saved["provenance"], saved["notes"]) == ("文獻", "literature", ["自編試片"])
 
 
+MODEL_MENU = ["", "komatsu", "wilson_2015", "mechel_1976"]
+
+
+def test_2188_model_menu_hides_miki_but_an_old_miki_layer_keeps_it(tmp_path: Path, browser: Browser) -> None:
+    """#2188：設計器新加的多孔層選不到 Miki；打開存有 Miki 的舊構造照樣顯示它、原樣存回，換成別的就不再列出。"""
+    old = construction(id="old_miki", label="舊三木棉", provenance="model", layers=[
+        {"kind": "porous", "thickness_m": .043, "flow_resistivity_pa_s_m2": 15230, "material_class": "fibrous", "model": "miki"}])
+    with _designer(tmp_path, browser) as (page, base):
+        model = page.locator('[name="model"]')
+        codes = "node => [...node.options].map(option => option.value)"
+        _add(page, "porous")
+        _fields(page, 0)
+        _advanced(page)
+        expect(model).to_have_value("komatsu")
+        assert model.evaluate(codes) == MODEL_MENU
+        assert page.request.put(f"{base}/api/materials/old_miki", data=old).ok
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.goto(f"{base}/materials/designer?id=old_miki")
+        expect(page.locator("#name")).to_have_value("舊三木棉")
+        _fields(page, 0)
+        _advanced(page)
+        expect(model).to_have_value("miki")
+        expect(model.locator("option:checked")).to_have_text("三木纖維經驗式")
+        _save(page, "最佳化材料")
+        assert _stored(page, base)["old_miki"]["layers"] == old["layers"]
+        model.select_option("wilson_2015")
+        assert model.evaluate(codes) == MODEL_MENU
+        model.select_option("komatsu")
+        assert model.evaluate(codes) == MODEL_MENU
+        _save(page, "最佳化材料")
+        assert _stored(page, base)["old_miki"]["layers"][0]["model"] == "komatsu"
+
+
 def test_zero_fixed_air_requires_positive_thickness_before_save(tmp_path: Path, browser: Browser) -> None:
     with _designer(tmp_path, browser) as (page, base):
         _add(page, "porous", "air")

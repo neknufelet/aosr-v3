@@ -126,7 +126,7 @@ function parameterField(layer, key, required = listing.required_fields[layer.kin
   const scale = length ? 1000 : key === "open_area" ? 100 : 1;
   const unit = length ? "mm" : key === "open_area" ? "%" : spec.unit;
   const value = layer[key] ?? spec.default;
-  const options = Object.entries(spec.options);
+  const options = menuOptions(spec, value);
   let input;
   if (options.length) {
     input = el("select", {name: key, disabled: readOnly});

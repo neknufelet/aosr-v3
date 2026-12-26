@@ -1,5 +1,6 @@
 """04 先看當次貼法、原牆對照及可用的搜尋候選。"""
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -18,14 +19,38 @@ from tests.engine.test_gui_baseline_auto_browser import _routes, _zones
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
 
 
+# 伺服器給的跟原牆比的結論（#2166），頁面照印；怎麼得出來在 test_zone_result 考。
+LOSES = {"text": "總分比原牆差 0.63，推薦維持原牆", "recommend": "original", "waiting": False}
+WINS = {"text": "總分比原牆好 0.22，推薦這次貼法", "recommend": "design", "waiting": False}
+WAITS = {"text": "原牆還在算，先不推薦", "recommend": None, "waiting": True}
+
+
+def _wall_choices(page: Page) -> list[list[str]]:
+    return [[item.locator("b").inner_text(), item.locator(".rs-choice-badge").inner_text()]
+            for item in page.locator("#result-choices .rs-choice").all()]
+
+
 def _screenshot(page: Page, filename: str) -> None:
     if evidence := os.environ.get("AOSR_SHOTS"):
         page.screenshot(path=str(Path(evidence) / filename))
 
 
+def _open_holding_zones(page: Page, base: str) -> Route:
+    """打開結果頁、扣住它自己那一趟跟原牆比的回覆，由考卷決定回什麼；不扣的話那一趟晚到會蓋掉考卷給的。"""
+    held: list[Route] = []
+    page.route(f"**/api/results/{RUN_ID}/zones", lambda route: held.append(route))
+    page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+    deadline = time.monotonic() + 60
+    while not held:
+        assert time.monotonic() < deadline, "頁面沒有去問跟原牆比的結果"
+        page.wait_for_timeout(20)
+    return held[0]
+
+
 @pytest.mark.parametrize("ready", [True, False], ids=["原牆對貼後", "原牆還在算"])
 def test_treatment_is_visible_before_opening_details(
         tmp_path: Path, browser: Browser, result: SchemeResult, ready: bool) -> None:
+    """貼材輸給原牆照樣看得到全部數字：第一句講差多少，挑方案那一塊推薦維持原牆、這次貼法列備選；原牆還在算就不推薦（#2166）。"""
     _save(tmp_path, result)
     baseline = "b" * 32
     (tmp_path / "results" / f"{baseline}.json").write_text(result.model_dump_json(), encoding="utf-8")
@@ -37,8 +62,8 @@ def test_treatment_is_visible_before_opening_details(
         {"category": "低頻頻響", "baseline": "1.2", "design": "0.8", "change": "改善", "verdict": "better"},
         {"category": "殘響", "baseline": "0.2", "design": "0.3", "change": "變差", "verdict": "worse"}],
         "total": None, "total_note": "", "note": ""}
-    zones = (_zones("done", baseline_run_id=baseline, build=build, improvement=changes) if ready
-             else _zones("running", baseline_run_id=baseline, running=True, build=build))
+    zones = (_zones("done", baseline_run_id=baseline, build=build, improvement=changes, verdict=LOSES) if ready
+             else _zones("running", baseline_run_id=baseline, running=True, build=build, verdict=WAITS))
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         page.set_viewport_size({"width": 1440, "height": 900})
@@ -56,7 +81,13 @@ def test_treatment_is_visible_before_opening_details(
         expect(page.get_by_role("heading", name="原牆 → 貼後", exact=True)).to_be_visible()
         expect(page.locator("#result-headline")).not_to_be_empty()
         if ready:
-            expect(page.locator("#result-headline")).to_contain_text("低頻頻響改善，殘響變差")
+            expect(page.locator("#result-headline")).to_have_text("總分比原牆差 0.63，推薦維持原牆。低頻頻響改善，殘響變差。")
+            assert _wall_choices(page) == [["維持原牆", "推薦"], ["這次貼法", "備選"]]
+            expect(page.get_by_role("heading", name="挑方案")).to_be_visible()
+        else:
+            expect(page.locator("#result-headline")).to_contain_text("原牆還在算，先不推薦。")
+            expect(page.locator("#result-choice-box")).to_be_hidden()
+        expect(page.locator("#result-choices")).not_to_contain_text("這一跑")
         expect(page.locator("#result-figures .rs-number")).to_have_count(5)
         expect(page.get_by_role("heading", name="貼了 1 塊")).to_be_visible()
         expect(page.locator("#result-pieces li")).to_have_text(["前牆 · 玻璃棉"])
@@ -85,6 +116,11 @@ def test_treatment_says_it_is_loading_until_the_zone_table_arrives(
             "lead_text": "貼 1.0 m² 以後", "rows": [{"where_text": "前牆", "method_text": "玻璃棉", "patches": [patch]}]}))
         expect(page.locator("#result-pieces li")).to_have_text(["前牆 · 玻璃棉"])
         expect(page.locator("#baseline-say")).to_have_text("原牆還在算")
+        # 原牆算好、貼材贏了：照常推薦這次貼法（#2166）。
+        page.evaluate("(zones) => window.drawFirstLayerZones(zones)", _zones("done", verdict=WINS, build={
+            "lead_text": "貼 1.0 m² 以後", "rows": [{"where_text": "前牆", "method_text": "玻璃棉", "patches": [patch]}]}))
+        expect(page.locator("#result-headline")).to_contain_text("總分比原牆好 0.22，推薦這次貼法。")
+        assert _wall_choices(page) == [["這次貼法", "推薦"], ["維持原牆", "備選"]]
         assert watched.page_errors == []
 
 
@@ -117,7 +153,7 @@ def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
                 expect(row.locator(".res-selected")).to_have_text(name, timeout=10_000)
             expect(page.locator("#results-list")).not_to_contain_text("試算 ")
             return
-        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        zones = _open_holding_zones(page, base)
         expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
         choices = page.locator("#result-choices")
         expect(choices.get_by_role("radio")).to_have_count(3)
@@ -131,6 +167,12 @@ def test_recommendation_uses_saved_worst_case_and_keeps_the_score_winner(
             expect(line).to_contain_text("優點")
             expect(line).to_contain_text("代價")
         expect(choices.get_by_role("radio", name="B 組")).to_be_checked()
+        # 打開的這一組輸給原牆：只推薦維持原牆一個，A 組改列備選；沒有這個結論時照擺位搜尋的推薦（#2166）。
+        zones.fulfill(json=_zones("done", build={"lead_text": "", "rows": []}, verdict=LOSES))
+        expect(choices.locator("[data-recommended=true] b")).to_have_text("維持原牆")
+        assert _wall_choices(page) == [["維持原牆", "推薦"], ["A 組", "備選"], ["B 組", "分數最好"], ["C 組", "備選"]]
+        page.evaluate("(zones) => window.drawFirstLayerZones(zones)", _zones("same"))
+        expect(choices.locator("[data-recommended=true] b")).to_have_text("A 組")
         choices.get_by_role("radio", name="A 組").check()
         expect(choices.get_by_role("radio", name="A 組")).to_be_checked()
         expect(page.get_by_text("擺位挪 2 公分的檢查", exact=True)).to_be_visible()
@@ -206,7 +248,7 @@ def test_cards_ranked_by_an_old_ruler_are_shown_for_reading_only(
     monkeypatch.setattr(result_choices, "_on_present_ruler", lambda _saved, _registry: False)
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
-        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        zones = _open_holding_zones(page, base)
         expect(page.locator("#result-first")).to_be_visible(timeout=60_000)
         expect(page.locator("#result-choice-notice")).to_be_visible()
         expect(page.locator("#result-choice-notice")).to_have_text("這幾組的低頻評分條件和現在不同，原搜尋名次只供查閱。")
@@ -214,6 +256,13 @@ def test_cards_ranked_by_an_old_ruler_are_shown_for_reading_only(
         choices = page.locator("#result-choices")
         expect(choices.locator(".rs-choice-badge")).to_have_text(["備選"] * 3)
         expect(choices.get_by_role("radio", name="B 組")).to_be_checked()
+        # 舊尺的名次照舊只供查閱：打開的這一組輸給原牆時，推薦的只有原牆，三組都還是備選，提示那一句也在（#2166）。
+        zones.fulfill(json=_zones("done", build={"lead_text": "貼 1.0 m² 以後", "rows": []}, verdict=LOSES))
+        expect(choices.locator("[data-recommended=true] b")).to_have_text("維持原牆")
+        assert _wall_choices(page) == [["維持原牆", "推薦"], *([name, "備選"] for name in ("A 組", "B 組", "C 組"))]
+        expect(page.locator("#result-choice-notice")).to_be_visible()
+        expect(choices.get_by_role("radio")).to_have_count(3)
+        page.evaluate("(zones) => window.drawFirstLayerZones(zones)", _zones("same"))
         for word in ("推薦", "分數最好", "最穩", "扣分"):
             expect(page.locator("#result-choice-box")).not_to_contain_text(word)
             expect(page.locator("#result-stability-note")).not_to_contain_text(word)

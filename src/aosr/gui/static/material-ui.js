@@ -31,6 +31,12 @@ function el(tag, attributes = {}, ...children) {
   return node;
 }
 
+// 選單要列哪些選項：伺服器標「不列」的（spec.unlisted，現在只有多孔模型 Miki，#2188）不給選；
+// 只有這一格現在存的就是它時才留著，讓舊材料照原本的模型顯示、原樣存回。
+function menuOptions(spec, current) {
+  return Object.entries(spec.options ?? {}).filter(([code]) => !spec.unlisted?.includes(code) || code === current);
+}
+
 const byId = (id) => document.getElementById(id);
 // 畫圖用的顏色從外框色票讀（#1351）；讀 body 不讀根元素，嵌進分區頁時 body 上換成淺色那一組也跟著換。
 const tokenColor = (name, fallback) => getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;

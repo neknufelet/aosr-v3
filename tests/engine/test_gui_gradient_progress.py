@@ -25,6 +25,7 @@ from aosr.gui.gradient_completion import folder_snapshot
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_progress import live_progress, search_now, search_score
+from aosr.gui.gradient_records import write_text_atomic
 from tests.engine.test_gui_gradient_carry import Chain, _started, chain as chain
 from tests.engine.test_gui_gradient_jobs import NAME, STATUS, FakeLauncher, Record, _data, _finish, _folder as _job_folder, _jobs
 
@@ -138,21 +139,22 @@ def _iso(moment: float) -> str:
 
 def _computing(folder: Path, **changes: object) -> None:
     """最後一步改成 74 分鐘前開的、工作行程 73 分鐘前起來寫的狀態檔，加上一份進度：往下走算了 23 次、從 72 分鐘前算起、
-    上一次 40 秒前算完花了 77 秒。``changes`` 裡時刻那幾格給數字就是幾秒前（負的是未來）。"""
+    上一次 40 秒前算完花了 77 秒。``changes`` 裡時刻那幾格給數字就是幾秒前（負的是未來）。
+    跟產品一樣寫好才換上去：考卷的網頁同時在讀，直接改寫會被讀到寫了一半的檔，清單就回 400。"""
     now = time.time()
     started = _iso(now - 73 * 60)
     record = folder.parents[1] / "job.json"
     job = json.loads(record.read_text(encoding="utf-8"))
     job["steps"][-1]["launched_at"] = now - 74 * 60
-    record.write_text(json.dumps(job), encoding="utf-8")
-    (folder / STATUS_FILE).write_text(json.dumps({**STATUS, "started_at": started}), encoding="utf-8")
+    write_text_atomic(record, json.dumps(job))
+    write_text_atomic(folder / STATUS_FILE, json.dumps({**STATUS, "started_at": started}))
     progress = {"started_at": started, "phase": "descent", "round_number": None, "phase_started_at": 72.5 * 60,
                 "redo_from": 72.5 * 60, "evaluations": 23, "last_finished_at": 40, "last_seconds": 77.0,
                 "usual_seconds": 78.0, **changes}
     for key in ("phase_started_at", "redo_from", "last_finished_at"):
         if isinstance(ago := progress[key], (int, float)):
             progress[key] = _iso(now - ago)
-    (folder / PROGRESS_NAME).write_text(json.dumps(progress), encoding="utf-8")
+    write_text_atomic(folder / PROGRESS_NAME, json.dumps(progress))
 
 
 def _searching(tmp_path: Path) -> tuple[GradientJobs, FakeLauncher, str, Path]:

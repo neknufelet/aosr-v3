@@ -32,7 +32,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.quality_targets import QualityTargets
 from aosr.gui import reference_only
 from aosr.gui.labels import LABELS, WALLS
-from aosr.gui.result_summary import SummaryFigure, low_frequency_worst
+from aosr.gui.result_summary import SummaryFigure, eliminated_text, low_frequency_worst
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
 from aosr.gui.problem_text import material_brief, measured_rows, plain_plan_message, rounded_number
@@ -751,6 +751,39 @@ def total_words(baseline: float, design: float) -> str:
         return "總分跟原牆一樣"
     word, gap = "好" if design < baseline else "差", f"{abs(design - baseline):.2f}"
     return f"總分比原牆{word}" + ("（不到 0.01）" if gap == "0.00" else f" {gap}")
+
+
+class WallVerdict(BaseModel):
+    """跟原牆比的結論（#2166）：04 第一句與最佳化材料頁都照印 ``text``，推薦標在哪一邊照 ``recommend``，兩頁不各自比。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    text: str
+    recommend: Literal["original", "design"] | None = None  # 維持原牆／這次貼法；None 是先不推薦
+    waiting: bool = False  # 原牆還沒有結果，之後會換一句
+
+
+NO_ADVICE, KEEP_ORIGINAL, USE_DESIGN = "先不推薦", "推薦維持原牆", "推薦這次貼法"
+
+
+def wall_verdict(design: SchemeResult, baseline: SchemeResult, changes: Improvement, registry: QualityTargets) -> WallVerdict:
+    """貼材輸給原牆就推薦維持原牆，贏了照常推薦這次貼法；輸贏照改善表的總分（:func:`total_words` 那一句），不另算。
+
+    被淘汰的沒有正式總分，不編差多少：貼材被淘汰而原牆可排名，講淘汰原因、推薦維持原牆；其餘比不出總分的都不推薦。"""
+    if changes.total is not None:
+        if changes.total.verdict == "worse":
+            return WallVerdict(text=f"{changes.total_text}，{KEEP_ORIGINAL}", recommend="original")
+        if changes.total.verdict == "better":
+            return WallVerdict(text=f"{changes.total_text}，{USE_DESIGN}", recommend="design")
+        return WallVerdict(text=f"{changes.total_text}，{NO_ADVICE}")
+    out = eliminated_text(compare_results((design,), quality_targets=registry, run_date=design.run_date))
+    original = _side(baseline, registry)[2]
+    if out and original is CandidateStatus.RANKABLE:
+        return WallVerdict(text=f"{out}，{KEEP_ORIGINAL}", recommend="original")
+    if original is CandidateStatus.ELIMINATED:
+        why = "原牆也被淘汰" if out else "原牆被淘汰，總分不能比"
+    else:
+        why = "總分不能比"
+    return WallVerdict(text="，".join(filter(None, (out, why, NO_ADVICE))))
 
 
 def _cost_text(value: float | None) -> str:

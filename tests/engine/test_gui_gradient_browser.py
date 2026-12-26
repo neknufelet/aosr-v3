@@ -37,7 +37,10 @@ from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import read_design, write_design
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
-from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
+from tests.engine._gradient_page_steps import (
+    back_to_map, first_refusal_held_in_its_reread, open_another, pick_record, says_what_the_result_page_says,
+    yes_answered_while_another_read_is_on_its_way,
+)
 from tests.engine.test_gui_browser import NEVER_MATCHES, RAW_VALUES, Watched, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
@@ -359,8 +362,9 @@ def _late_yes_leaves_the_full_calculation_alone(page: Page, data_dir: Path, laun
     _asked(page, job_id, page.locator("#job-stop"), "第一段已經算了 1 小時 12 分")
     _finish(data_dir, launcher, _view(jobs, job_id), 0)
     jobs.endpoint(job_id)
-    page.locator("#stop-yes").click()
+    yes_answered_while_another_read_is_on_its_way(page, job_id)
     expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
+    expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
     _tick(page)
     expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
     assert launcher.stopped == [] and _view(jobs, job_id)["state"] == "endpoint_running"
@@ -414,6 +418,8 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     expect(page.locator("#job-adopted")).to_contain_text(f"{NAME}-search-{job_id[:8]}")
     expect(page.locator("#job-adopt")).to_be_hidden()
     _shot(page, "1-6b-5-done-linked-to-result")
+    says_what_the_result_page_says(page, job_id, str(record["run_id"]))
+    _shot(page, "2166-done-loses-to-the-original-wall")
 
 
 def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(browser: Browser, tmp_path: Path) -> None:
@@ -429,6 +435,54 @@ def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(brow
         _stop_resume_fail(page, data_dir, launcher, jobs, job_id)
         _finish_endpoint_and_adopt(page, data_dir, launcher, jobs, job_id, folder)
         _drop_asks(watched, job_id, 6)  # 問一次、換了兩輪各再問一次、真的停之前又問一次；換了一步那次問一次、回沒有停一次
+        _clean(page, watched.page_errors + watched.console_errors)
+
+
+@pytest.mark.parametrize("then", ["第二次停止成功", "換看別的紀錄再回來"])
+def test_a_refused_stop_never_speaks_again_after_the_next_action(browser: Browser, tmp_path: Path, then: str) -> None:
+    """第一次停止沒停成、還在重讀時，已經又停了一次（成功）或換看別的紀錄：第一次那一句「沒有停」晚到也不准寫回來（#2182 審查）。"""
+    from tests.engine.test_gui_gradient_progress import _computing
+
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    jobs = _jobs(data_dir, launcher)
+    older = jobs.start(NAME, GradientRequest())
+    _finish(data_dir, launcher, older, EXIT_STOPPED)
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
+    folder.mkdir(parents=True)
+    (folder / folder_files.PROJECT_FILE).write_text("{}", encoding="utf-8")
+    _computing(folder)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}&job={job_id}", fake_clock=True) as watched:
+        page = watched.page
+        message = page.locator("#job-message")
+        _asked(page, job_id, page.locator("#job-stop"), "第一段已經算了 1 小時 12 分")
+        _finish(data_dir, launcher, _view(jobs, job_id), 0)
+        jobs.endpoint(job_id)
+
+        def stop_again() -> None:
+            page.locator("#job-stop").click()
+            expect(page.locator("#job-state")).to_contain_text("正在停止計算完整數據")
+            _finish(data_dir, launcher, _view(jobs, job_id), EXIT_STOPPED)
+            _tick(page)
+            expect(page.locator("#job-state")).to_have_text("完整數據算到一半停了，可以再算一次")
+
+        def look_elsewhere() -> None:
+            pick_record(page, str(older["job_id"]))
+            expect(page.locator("#job-state")).to_contain_text("停")
+
+        first_refusal_held_in_its_reread(page, job_id, stop_again if then == "第二次停止成功" else look_elsewhere)
+        for _ in range(10):  # 放回來之後頁面可能再讀幾趟才寫那一句：看一小段時間，每一刻都不准有
+            expect(message).to_have_text("")
+            page.wait_for_timeout(50)
+        _tick(page)
+        expect(message).to_have_text("")
+        if then != "第二次停止成功":
+            pick_record(page, job_id)
+            expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
+            expect(message).to_have_text("")
+        expect(page.locator("#plan-foot small")).not_to_contain_text("沒有停")
+        assert bool(launcher.stopped) == (then == "第二次停止成功")
+        _drop_asks(watched, job_id, 2)
         _clean(page, watched.page_errors + watched.console_errors)
 
 

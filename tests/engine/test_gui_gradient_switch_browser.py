@@ -773,11 +773,14 @@ def _install_and_poll(page: Page, data_dir: Path, launcher: FakeLauncher) -> Non
     unit = launcher.launched[-1][0]
     _place_surrogate(data_dir, _axis_scheme())
     _installed(data_dir, launcher, unit)
-    with page.expect_response(lambda reply: urlsplit(reply.url).path == "/api/gradient/surrogates") as event:
-        _tick(page)
     build_id = unit.removeprefix(BUILD_UNIT_PREFIX)
-    builds = event.value.json()["builds"]
-    assert any(item["build_id"] == build_id and item["state"] == "installed" for item in builds)
+    for _ in range(3):  # 放檔之前就送出去的那一趟輪詢可能這時才回來，寫的是放檔前的狀態；再輪詢一次才是放檔後的
+        with page.expect_response(lambda reply: urlsplit(reply.url).path == "/api/gradient/surrogates") as event:
+            _tick(page)
+        states = [item["state"] for item in event.value.json()["builds"] if item["build_id"] == build_id]
+        if states == ["installed"]:
+            break
+    assert states == ["installed"]
     _flush(page)
 
 
