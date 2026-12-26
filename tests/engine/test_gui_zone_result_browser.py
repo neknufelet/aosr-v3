@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
@@ -127,8 +128,8 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
         _first_layer(page, baseline_done=False)
         with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
             running = client.get(f"/api/results/{DESIGN_RUN}/zones").json()
-            assert (running["state"], running["running"], running["can_start"], running["auto_start"]) == (
-                "running", True, False, False)
+            assert (running["state"], running["running"], running["can_start"], running["auto_start"], running["verdict"]) == (
+                "running", True, False, False, {"text": "原牆還在算，先不推薦", "recommend": None, "waiting": True})
             assert len(_runs(tmp_path)) == 1  # 頁面只開一次
             assert client.post(f"/api/results/{DESIGN_RUN}/zones/baseline", json={}).status_code == 409
         expect(page.locator("#zone-improvement tr.zone-total")).to_be_visible(timeout=600_000)
@@ -150,12 +151,22 @@ def test_zone_page_lists_zones_then_computes_the_baseline_and_shows_the_improvem
             page.locator("#zone-result").screenshot(path=str(Path(os.environ["AOSR_SHOTS"]) / "vpr-stage3-plain-improvement.png"))
         expect(page.locator("#zone-baseline-link a")).to_have_attribute("href", f"/results/{run.stem}")
         with httpx.Client(base_url=base, trust_env=False, timeout=120) as client:
-            assert client.get(f"/api/results/{DESIGN_RUN}/zones").json()["improvement"] == expected.model_dump(mode="json")
+            assert _checked_verdict(page, client.get(f"/api/results/{DESIGN_RUN}/zones").json()) == expected.model_dump(mode="json")
             assert client.post(f"/api/results/{DESIGN_RUN}/zones/baseline", json={}).status_code == 409
             assert len(_runs(tmp_path)) == 1
             assert watched.page_errors == [] and watched.console_errors == []
             _shared_with_another_name(tmp_path, client, run, expected.model_dump(mode="json"))
             _later_states(tmp_path, client, run, expected.model_dump(mode="json"))
+
+
+def _checked_verdict(page: Page, document: dict[str, object]) -> object:
+    """第一句開頭就是伺服器那一句結論，挑方案那一塊的推薦跟它同一邊（#2166）；回這一份附表的改善表。"""
+    verdict, changes = cast(dict[str, object], document["verdict"]), cast(dict[str, object], document["improvement"])
+    words = {"original": "推薦維持原牆", "design": "推薦這次貼法"}[str(verdict["recommend"])]
+    assert verdict["text"] == f"{changes['total_text']}，{words}" and verdict["waiting"] is False
+    expect(page.locator("#result-headline")).to_contain_text(f"{verdict['text']}。")
+    expect(page.locator("#result-choices [data-recommended=true] b")).to_have_text(words.removeprefix("推薦"))
+    return changes
 
 
 def _open_and_wait_for_start(page: Page, base: str, run_id: str = DESIGN_RUN) -> None:

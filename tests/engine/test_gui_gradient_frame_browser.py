@@ -172,6 +172,8 @@ def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator
         _put_records(site)
         with _serve(site.folder, site.launcher, 2) as site.base, _open(browser, "about:blank") as site.watched:
             site.page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
+            # 放進 04 的那一筆只有狀態、沒有結果檔：這一頁會去問它跟原牆比得怎樣（#2166），回沒有分區、沒有那一句。
+            site.page.route(f"**/api/results/{'ad' * 16}/zones", lambda route: route.fulfill(json={"zoned": False}))
             yield site
 
 

@@ -15,9 +15,10 @@ import time
 from datetime import datetime, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import groupby
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -35,9 +36,10 @@ from aosr.gui.gradient_jobs import GradientJobs, LaunchFailed
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import read_design, write_design
+from aosr.gui.zone_result_routes import ZoneResultView
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
-from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record
+from tests.engine._gradient_page_steps import back_to_map, open_another, pick_record, yes_answered_while_another_read_is_on_its_way
 from tests.engine.test_gui_browser import NEVER_MATCHES, RAW_VALUES, Watched, _open, browser as browser
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_gradient_jobs import (
@@ -359,8 +361,9 @@ def _late_yes_leaves_the_full_calculation_alone(page: Page, data_dir: Path, laun
     _asked(page, job_id, page.locator("#job-stop"), "第一段已經算了 1 小時 12 分")
     _finish(data_dir, launcher, _view(jobs, job_id), 0)
     jobs.endpoint(job_id)
-    page.locator("#stop-yes").click()
+    yes_answered_while_another_read_is_on_its_way(page, job_id)
     expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
+    expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
     _tick(page)
     expect(page.locator("#job-message")).to_have_text("這一步已算完，沒有停")
     assert launcher.stopped == [] and _view(jobs, job_id)["state"] == "endpoint_running"
@@ -414,6 +417,46 @@ def _finish_endpoint_and_adopt(page: Page, data_dir: Path, launcher: FakeLaunche
     expect(page.locator("#job-adopted")).to_contain_text(f"{NAME}-search-{job_id[:8]}")
     expect(page.locator("#job-adopt")).to_be_hidden()
     _shot(page, "1-6b-5-done-linked-to-result")
+    _says_what_the_result_page_says(page, job_id, str(record["run_id"]))
+
+
+def _says_what_the_result_page_says(page: Page, job_id: str, run_id: str) -> None:
+    """放進 04 而且算好之後，這一頁印的就是結果頁第一句那一句、同一支入口給的，這裡不另外比（#2166）：
+    原牆還在算先講在算、不推薦，只輪詢原牆那一筆的狀態；算好才重讀一次換成差多少，頁底跟著講。"""
+    baseline, asked = "b" * 32, list[str]()
+    waits: dict[str, object] = {"text": "原牆還在算，先不推薦", "recommend": None, "waiting": True}
+    loses: dict[str, object] = {"text": "總分比原牆差 0.63，推薦維持原牆", "recommend": "original", "waiting": False}
+    views = [ZoneResultView(zoned=True, state="running", running=True, baseline_run_id=baseline).model_dump(mode="json") | {"verdict": waits},
+             ZoneResultView(zoned=True, state="done", baseline_run_id=baseline).model_dump(mode="json") | {"verdict": loses}]
+    ready = list[bool]()
+    detail = f"/api/gradient/runs/{job_id}/detail"
+    body = page.request.get(urljoin(page.url, detail)).json()
+    body["adopted"] |= {"run_status": "done", "run_error": None}
+
+    def zones(route: Route) -> None:
+        asked.append("zones")
+        route.fulfill(json=views.pop(0))
+
+    def original(route: Route) -> None:
+        asked.append("original")
+        route.fulfill(json={"status": "done" if ready else "running"})
+
+    page.route(f"**{detail}", lambda route: route.fulfill(json=body))
+    page.route(f"**/api/results/{run_id}/zones", zones)
+    page.route(f"**/api/runs/{baseline}", original)
+    _tick(page)
+    verdict, foot = page.locator("#job-verdict"), page.locator("#plan-foot small")
+    expect(verdict).to_have_text("原牆還在算，先不推薦。")
+    expect(foot).to_have_text("原牆還在算，先不推薦。結果在 04。")
+    ready.append(True)
+    _tick(page)
+    expect(verdict).to_have_text("總分比原牆差 0.63，推薦維持原牆。")
+    expect(foot).to_have_text("總分比原牆差 0.63，推薦維持原牆。結果在 04。")
+    expect(page.locator("#result-link")).to_be_visible()  # 輸了照樣進得了 04
+    _shot(page, "2166-done-loses-to-the-original-wall")
+    _tick(page)
+    expect(verdict).to_have_text("總分比原牆差 0.63，推薦維持原牆。")
+    assert [name for name, _ in groupby(asked)] == ["zones", "original", "zones"]  # 算好的那一句只讀一次，不跟著輪詢重評
 
 
 def test_search_start_progress_stop_resume_failure_endpoint_and_result_page(browser: Browser, tmp_path: Path) -> None:

@@ -36,6 +36,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import validate_scheme
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._gui_best_cases import reevaluated
 from tests.engine._zone_result_cases import design_scheme, lab_entry as _lab_entry, mounted, original_x0
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_measured_impedance import measured
@@ -307,6 +308,75 @@ def test_total_sentence_never_prints_a_zero_gap(baseline: float, design: float, 
     from aosr.gui.zone_result import total_words
 
     assert total_words(baseline, design) == text
+
+
+def _verdict(design: SchemeResult, baseline: SchemeResult) -> tuple[str, str | None] | None:
+    """04 第一句與最佳化材料頁照印的那一句，跟推薦哪一邊（#2166）。"""
+    from aosr.gui.zone_result import wall_verdict
+
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    said = wall_verdict(design, baseline, improvement(design, baseline, registry), registry)
+    return None if said is None else (said.text, said.recommend)
+
+
+def test_2166_a_treatment_that_loses_to_the_original_wall_recommends_the_wall(
+        control_pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """總分輸給原牆就推薦維持原牆、贏了照常推薦這次貼法；差多少沿用 #2163 那一句。兩份一樣就不推薦哪一邊。"""
+    first, second = control_pair
+    worse, better = (first, second) if _costs(first)[1] > _costs(second)[1] else (second, first)
+    gap = f"{_costs(worse)[1] - _costs(better)[1]:.2f}"
+    assert _verdict(worse, better) == (f"總分比原牆差 {gap}，推薦維持原牆", "original")
+    assert _verdict(better, worse) == (f"總分比原牆好 {gap}，推薦這次貼法", "design")
+    twin = better.model_copy(update={"scheme": better.scheme.model_copy(update={"scheme_id": "twin"}),
+                                     "candidate": better.candidate.model_copy(update={"candidate_id": "twin"})})
+    assert _verdict(better, twin) == ("總分跟原牆一樣，先不推薦", None)
+
+
+def test_2166_an_eliminated_treatment_keeps_its_reason_next_to_the_recommendation(
+        control_pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """超線被淘汰的沒有正式總分：不編差多少，淘汰原因排最前面、推薦維持原牆接在後面；原牆也被淘汰、或原牆缺類別就不推薦。"""
+    first, second = control_pair
+    out, clean = reevaluated(first, mismatch_db=8.0), reevaluated(second)
+    assert _verdict(out, clean) == ("被淘汰（聲道音量差超線），推薦維持原牆", "original")
+    assert _verdict(clean, out) == ("原牆被淘汰，總分不能比，先不推薦", None)
+    assert _verdict(out, reevaluated(second, mismatch_db=8.0)) == ("被淘汰（聲道音量差超線），原牆也被淘汰，先不推薦", None)
+    unjudged = reevaluated(second, missing_reverberation=(125.0,))
+    assert _verdict(out, unjudged) == ("被淘汰（聲道音量差超線），總分不能比，先不推薦", None)
+    assert _verdict(reevaluated(first), unjudged) == ("總分不能比，先不推薦", None)
+
+
+@pytest.mark.parametrize(("state", "text", "waiting"), [
+    ("running", "原牆還在算，先不推薦", True), ("none", "原牆還在算，先不推薦", True),
+    ("failed", "原牆比不出來，先不推薦", False), ("refused", "原牆比不出來，先不推薦", False),
+    ("cannot_compare", "原牆比不出來，先不推薦", False), ("same", None, False)])
+def test_2166_no_recommendation_while_there_is_no_original_wall_to_compare(state: str, text: str | None, waiting: bool) -> None:
+    """原牆還沒有結果：講還在算、不推薦；真的比不出來的不說成還在算；牆面跟原牆一樣就沒有這一句。"""
+    from aosr.gui.zone_result_routes import with_verdict
+
+    said = with_verdict(ZoneResultView.model_validate({"zoned": True, "state": state, "running": state == "running"}), "run").verdict
+    assert (None if said is None else (said.text, said.recommend, said.waiting)) == (None if text is None else (text, None, waiting))
+
+
+def test_2166_a_wall_that_will_be_recomputed_by_itself_is_still_being_computed() -> None:
+    from aosr.gui.zone_result_routes import with_verdict
+
+    said = with_verdict(ZoneResultView(zoned=True, state="failed", auto_start=True), "run").verdict
+    assert said is not None and (said.text, said.waiting) == ("原牆還在算，先不推薦", True)
+
+
+def test_2166_a_search_group_only_gives_way_to_the_original_wall() -> None:
+    """擺位搜尋挑出來的那幾組另有自己的推薦（舊尺排的只供查閱，#2161）：輸給原牆才改推薦原牆，贏了或還在算不多推薦哪一組。"""
+    from aosr.gui.zone_result import WallVerdict
+    from aosr.gui.zone_result_routes import with_verdict
+
+    def shown(verdict: WallVerdict | None, state: str) -> WallVerdict | None:
+        view = ZoneResultView.model_validate({"zoned": True, "state": state, "verdict": verdict})
+        return with_verdict(view, "search_candidate").verdict
+
+    loses = WallVerdict(text="總分比原牆差 0.63，推薦維持原牆", recommend="original")
+    assert shown(loses, "done") == loses
+    assert shown(WallVerdict(text="總分比原牆好 0.22，推薦這次貼法", recommend="design"), "done") is None
+    assert shown(None, "running") is None
 
 
 def test_improvement_without_a_category_cost_shows_no_total_and_no_percent(

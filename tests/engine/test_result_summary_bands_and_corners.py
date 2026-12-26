@@ -232,12 +232,14 @@ def test_1843_an_unevaluated_scheme_still_shows_the_flutter_bands_not_judged(res
     assert summary.issues_text == "有項目還沒評估"  # 有別的話要講就不重複，量不到幾帶看那一格
 
 
-def _headline(summary: ResultSummary, verdicts: tuple[tuple[str, str], ...], total: str = "") -> object:
-    """有原牆可比時頁面那一句（每一項是類別與改善判定）。"""
+def _headline(summary: ResultSummary, verdicts: tuple[tuple[str, str], ...], total: str = "", wall: str = "",
+              ready: bool = True) -> object:
+    """有原牆可比時頁面那一句（每一項是類別與改善判定）；``wall`` 是伺服器給的跟原牆比的結論（#2166），``ready`` 給 False 是原牆還沒算完。"""
     rows = [{"category": name, "verdict": verdict} for name, verdict in verdicts]
     return run_in_page(("result_summary.js",), "Object.assign(first, given); return headline();", {
-        "view": {"summary": summary.model_dump(mode="json")}, "baseline": {},
-        "zones": {"build": {}, "improvement": {"rows": rows, "total_text": total}}})
+        "view": {"summary": summary.model_dump(mode="json")}, "baseline": {} if ready else None,
+        "zones": {"build": {}, "improvement": {"rows": rows, "total_text": total} if ready else None}
+        | ({"verdict": {"text": wall}} if wall else {})})
 
 
 @pytest.mark.parametrize(("verdicts", "clean", "bad"), [
@@ -261,6 +263,19 @@ def test_2163_the_first_sentence_says_the_total_before_the_categories() -> None:
                                        eliminated_text=text) for text in ("", out))
     assert _headline(clean, mixed, total) == "總分比原牆差 0.63，低頻改善，殘響變差。"
     assert _headline(eliminated, mixed, total) == f"{out}，總分比原牆差 0.63，低頻改善，殘響變差。"
+
+
+def test_2166_the_first_sentence_is_the_servers_words_then_the_categories() -> None:
+    """跟原牆比的結論自己一句、照伺服器的字印在最前面，總分與淘汰都不再講第二次；各類改善接在後面。"""
+    mixed, total, out = (("低頻", "better"), ("殘響", "worse")), "總分比原牆差 0.63", "被淘汰（聲道音量差超線）"
+    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=LowFrequencyDetail(figures=()),
+                                       eliminated_text=text) for text in ("", out))
+    assert _headline(clean, mixed, total, f"{total}，推薦維持原牆") == f"{total}，推薦維持原牆。低頻改善，殘響變差。"
+    assert _headline(eliminated, mixed, "", f"{out}，推薦維持原牆") == f"{out}，推薦維持原牆。低頻改善，殘響變差。"
+    waiting = "原牆還在算，先不推薦"
+    assert _headline(clean, (), "", waiting, ready=False) == f"{waiting}。{NOTHING_OVER}。"
+    # 原牆還沒算完時伺服器還沒重評，淘汰那一段由這一頁自己的摘要接在前面，不能不見。
+    assert _headline(eliminated, (), "", waiting, ready=False) == f"{out}，{waiting}。"
 
 
 @pytest.mark.parametrize(("missing_flutter", "mismatch_db", "missing", "room_t20_s", "sentence"), [
