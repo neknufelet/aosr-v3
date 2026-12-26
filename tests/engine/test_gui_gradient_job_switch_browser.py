@@ -3,6 +3,8 @@
 畫面上的那一跑不是要送的那一跑就不送。開服務那一層是假的（同 test_gui_gradient_browser）。"""
 from __future__ import annotations
 
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,11 +13,14 @@ from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.gradient_plan import GradientRequest
-from tests.engine._gradient_page_steps import back_to_map, pick_record
+from tests.engine._gradient_page_steps import back_to_map, first_refusal_held_in_its_reread, pick_record
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _data, _serve, _tick
+from tests.engine.test_gui_gradient_browser import _asked, _data, _serve, _tick
+from tests.engine.test_gui_gradient_card_reminders_browser import _jobs as _card_jobs
 from tests.engine.test_gui_gradient_gpu_cards_browser import _serve as _serve_cards
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _finish, _folder, _jobs
+from tests.engine.test_gui_gradient_progress import _computing
+from tests.engine.test_gui_gradient_switch_browser import ONE_ZONE, SECOND, _add_scheme, _switch
 
 
 def _failed_job(data_dir: Path, launcher: FakeLauncher) -> str:
@@ -370,3 +375,271 @@ def test_an_older_answer_that_comes_late_does_not_bring_the_buttons_back(browser
         page.evaluate("id => jobAction('resume', id)", first)
         expect(page.locator("#job-message")).to_contain_text("還沒讀到")
         assert posts == [] and len(launcher.launched) == 2
+
+
+ENDED = "這一步已算完，沒有停"  # 伺服器回 409 的那一句
+ASKS = "第一段已經算了 1 小時 12 分"  # 停之前先問的那一句
+
+
+def _stays(page: Page, message: str, text: str = "") -> None:
+    """那一行一直是 ``text``：晚到的話可能隔幾趟重讀才寫，看一小段時間，再過一輪更新。"""
+    for _ in range(8):
+        expect(page.locator(message)).to_have_text(text)
+        page.wait_for_timeout(50)
+    _tick(page)
+    expect(page.locator(message)).to_have_text(text)
+
+
+def _computing_job(data_dir: Path, launcher: FakeLauncher) -> str:
+    """開一跑、算到一半：按停止會先問。"""
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    _computing(_folder(data_dir, view))
+    return str(view["job_id"])
+
+
+def _computing_pair(page: Page, data_dir: Path, launcher: FakeLauncher) -> list[str]:
+    """自動開兩份、都算到一半，選著卡 1：頁底那一顆是「停止卡 1」。"""
+    page.locator("#start").click()
+    cards = page.locator("#pair-cards .pair-card")
+    expect(cards).to_have_count(2)
+    jobs = [str(card.get_attribute("data-job")) for card in cards.all()]
+    for job in jobs:
+        _computing(_folder(data_dir, _jobs(data_dir, launcher).get(job)))
+    cards.nth(0).locator("[data-action=open]").click()
+    _tick(page)
+    expect(page.locator("#foot-stop")).to_have_text("停止卡 1")
+    expect(page.locator("#job-title")).to_contain_text("卡 1")
+    expect(page.locator("#job-state")).to_have_text("最佳化中")  # 等狀態換好：狀態一變右欄那一句會被清掉，混進下面要看的
+    return jobs
+
+
+def _into_the_full_data(data_dir: Path, launcher: FakeLauncher, job: str, other: str | None = None) -> None:
+    """搜尋那一步剛好算完、已經在計算完整數據：再停剛才問的那一步就會被回「這一步已算完，沒有停」。
+    完整數據整台一次只算一件，另一份（``other``）先停在半路。"""
+    jobs = _card_jobs(data_dir, launcher)
+    if other is not None:
+        _finish(data_dir, launcher, jobs.get(other), EXIT_STOPPED)
+    _finish(data_dir, launcher, jobs.get(job), 0)
+    jobs.endpoint(job)
+
+
+@pytest.mark.parametrize("card", ["同一份", "另一份"])
+def test_a_refused_footer_stop_gives_way_only_to_the_same_card(browser: Browser, tmp_path: Path, card: str) -> None:
+    """頁底停卡 1 沒停成、還在重讀，改按並排卡片：同一份停成了，第一次那句「沒有停」晚到也不准寫回來；
+    按的是另一份就不關卡 1 的事，卡 1 為什麼沒停照樣要講（#2182 複審）。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        first, second = _computing_pair(page, data_dir, launcher)
+        _asked(page, first, page.locator("#foot-stop"), ASKS)
+        _into_the_full_data(data_dir, launcher, first, second)
+
+        def press_the_card() -> None:
+            _tick(page)
+            if card == "同一份":
+                page.locator(f'#pair-cards [data-job="{first}"] [data-action=stop]').click()
+                expect(page.locator("#pair-message")).to_have_text("已送出停止。")
+                _finish(data_dir, launcher, _jobs(data_dir, launcher).get(first), EXIT_STOPPED)
+                _tick(page)
+                expect(page.locator("#job-state")).to_have_text("完整數據算到一半停了，可以再算一次")
+            else:
+                page.locator(f'#pair-cards [data-job="{second}"] [data-action=resume]').click()
+                expect(page.locator("#pair-message")).to_contain_text("正在算")  # 機器在忙，接不起來；這一句是卡 2 的
+
+        first_refusal_held_in_its_reread(page, first, press_the_card)
+        if card == "同一份":
+            _stays(page, "#job-message")
+        else:
+            expect(page.locator("#job-message")).to_have_text(ENDED)
+
+
+@pytest.mark.parametrize("late", ["沒有停", "要先問"])
+@pytest.mark.parametrize(("place", "then"), [("頁底", "並排卡片"), ("並排卡片", "頁底"), ("並排卡片", "並排卡片")])
+def test_a_refusal_still_on_its_way_gives_way_to_a_later_stop(browser: Browser, tmp_path: Path, place: str, then: str, late: str) -> None:
+    """同一份先後按了兩次停止（頁底、並排卡片），先按的還沒回、後按的停成了：先按的才回「沒有停」或要先問，不准寫上來、
+    不准再問，也不留著「送出中…」；後按的那一句還在就不准被清掉（#2182 複審）。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        first, second = _computing_pair(page, data_dir, launcher)
+        _into_the_full_data(data_dir, launcher, first, second)
+        _tick(page)
+        expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
+        places = {"頁底": ("#foot-stop", "#job-message"), "並排卡片": (f'#pair-cards [data-job="{first}"] [data-action=stop]', "#pair-message")}
+        button, message = places[place]
+        kept = "已送出停止。" if place == then else ""
+        page.route(f"**/api/gradient/jobs/{first}/stop", lambda route: held.append(route), times=1)
+        with page.expect_request(f"**/api/gradient/jobs/{first}/stop"):
+            page.locator(button).click()
+        expect(page.locator(message)).to_have_text("送出中…")
+        _tick(page)  # 更新一輪，鈕都放回來了
+        page.locator(places[then][0]).click()
+        expect(page.locator("#job-state")).to_contain_text("正在停止計算完整數據")  # 停成了，畫面也換好了，先按的那一次才回
+        with page.expect_response(f"**/api/gradient/jobs/{first}/stop"):
+            held[0].fulfill(status=409, json={"error": ENDED} | ({"stop_asks": ASKS, "stop_for": "0"} if late == "要先問" else {}))
+        page.wait_for_function("() => sendingJob === null")
+        _stays(page, message, kept)
+        expect(page.locator("#stop-ask")).to_have_count(0)
+        expect(page.locator("#plan-foot small")).not_to_contain_text("送出中")
+        expect(page.locator("#plan-foot small")).not_to_contain_text("沒有停")
+
+
+def test_two_refused_stops_leave_only_the_later_reason(browser: Browser, tmp_path: Path) -> None:
+    """頁底先按、並排卡片後按，兩次都沒停成、頁底那一次最後才回：原因只寫在卡片那一行，頁底與右欄都不留著「送出中…」（#2182 複審）。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        first, _ = _computing_pair(page, data_dir, launcher)
+        page.route(f"**/api/gradient/jobs/{first}/stop", lambda route: held.append(route))
+        with page.expect_request(f"**/api/gradient/jobs/{first}/stop"):
+            page.locator("#foot-stop").click()
+        with page.expect_request(f"**/api/gradient/jobs/{first}/stop"):
+            page.locator(f'#pair-cards [data-job="{first}"] [data-action=stop]').click()
+        page.clock.pause_at(datetime.fromtimestamp(float(page.evaluate("Date.now()")) / 1000 + 1, timezone.utc))  # 不讓輪詢順手重畫
+        page.wait_for_function("() => !polling")
+        with page.expect_response(f"**/api/gradient/runs/{first}/detail"):  # 後按的那一次收尾時自己會重讀、重畫一次，讀完才放先按的
+            held[1].fulfill(status=409, json={"error": "後按的原因"})
+        page.wait_for_timeout(200)
+        expect(page.locator("#pair-message")).to_have_text("後按的原因")
+        expect(page.locator("#job-message")).to_have_text("送出中…")
+        expect(page.locator(f'#pair-cards [data-job="{first}"] [data-action=stop]')).to_be_enabled()
+        held[0].fulfill(status=409, json={"error": "先按的原因"})
+        page.wait_for_function("() => sendingJob === null")
+        expect(page.locator("#job-message")).to_have_text("")
+        expect(page.locator("#plan-foot small")).not_to_contain_text("送出中")
+        expect(page.locator("#plan-foot small")).not_to_contain_text("先按的原因")
+        expect(page.locator("#pair-message")).to_have_text("後按的原因")
+
+
+def test_an_old_refusal_in_the_footer_goes_away_once_the_card_is_stopped(browser: Browser, tmp_path: Path) -> None:
+    """卡 1 沒停成時正在看卡 2，原因記在卡 1 的頁底；回來改從並排卡片停成了，頁底不准還說「沒有停」（#2182 複審）。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page, foot = watched.page, watched.page.locator("#plan-foot small")
+        first, second = _computing_pair(page, data_dir, launcher)
+        _into_the_full_data(data_dir, launcher, first, second)
+        _tick(page)
+        page.route(f"**/api/gradient/jobs/{first}/stop", lambda route: held.append(route), times=1)
+        with page.expect_request(f"**/api/gradient/jobs/{first}/stop"):
+            page.locator("#foot-stop").click()
+        page.locator(f'#pair-cards [data-job="{second}"] [data-action=open]').click()
+        held[0].fulfill(status=409, json={"error": ENDED})
+        page.wait_for_function("() => sendingJob === null")
+        page.locator(f'#pair-cards [data-job="{first}"] [data-action=open]').click()
+        expect(foot).to_contain_text(ENDED)
+        page.locator(f'#pair-cards [data-job="{first}"] [data-action=stop]').click()
+        expect(page.locator("#pair-message")).to_have_text("已送出停止。")
+        expect(page.locator("#job-state")).to_contain_text("正在停止計算完整數據")
+        expect(foot).not_to_contain_text("沒有停")
+
+
+@pytest.mark.parametrize("place", ["頁底", "並排卡片"])
+def test_a_stop_question_that_comes_late_is_not_asked_over_another_job(browser: Browser, tmp_path: Path, place: str) -> None:
+    """對甲按停止、要先問的那個回覆還沒到就換看乙：不准在乙跳出甲的確認，乙的右欄也不寫東西；甲沒有停，回去可以再按（#2182 複審）。"""
+    data_dir, launcher, held, sent = _data(tmp_path), FakeLauncher(), list[Route](), list[str]()
+    other = _failed_job(data_dir, launcher)
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        if place == "頁底":
+            job, button = _computing_job(data_dir, launcher), "#job-stop"
+            pick_record(page, job)
+        else:
+            page.locator("#again").click()
+            page.locator("#again-yes").click()
+            job = _computing_pair(page, data_dir, launcher)[0]
+            button = f'#pair-cards [data-job="{job}"] [data-action=stop]'
+        page.on("request", lambda request: sent.append(request.url) if "/stop" in request.url else None)
+        page.route(f"**/api/gradient/jobs/{job}/stop", lambda route: held.append(route), times=1)
+        with page.expect_request(f"**/api/gradient/jobs/{job}/stop"):
+            page.locator(button).click()
+        pick_record(page, other)
+        expect(page.locator("#job-title")).to_contain_text(other[:8])
+        with page.expect_response(f"**/api/gradient/jobs/{job}/stop") as asked:
+            held[0].continue_()
+        assert asked.value.status == 409 and ASKS in asked.value.json()["stop_asks"]
+        for message in ("#job-message", "#pair-message"):
+            _stays(page, message)
+        expect(page.locator("#stop-ask")).to_have_count(0)
+        assert len(sent) == 1 and page.evaluate("selectedJob") == other
+        pick_record(page, job)
+        expect(page.locator("#plan-foot small")).not_to_contain_text("送出中")
+        _asked(page, job, page.locator(button), ASKS)  # 回到甲，照樣問得到、停得了
+        page.locator("#stop-yes").click()
+        expect(page.locator("#job-state")).to_contain_text("停止中")
+
+
+@pytest.mark.parametrize("answer", ["停了", "沒有停"])
+@pytest.mark.parametrize("when", ["視窗還開著", "按了停止之後"])
+def test_a_confirmed_stop_never_speaks_on_another_job(browser: Browser, tmp_path: Path, when: str, answer: str) -> None:
+    """甲的確認視窗開著、或剛按了「停止」，畫面換到乙（準備好自動開跑時頁面自己會換）：停的還是甲，等待、停了、沒有停
+    都不准寫在乙的右欄；沒停成的原因回到甲看得到（#2182 複審）。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    other, job = _failed_job(data_dir, launcher), _computing_job(data_dir, launcher)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?job={job}", fake_clock=True) as watched:
+        page = watched.page
+        _asked(page, job, page.locator("#job-stop"), ASKS)
+        if answer == "沒有停":
+            _into_the_full_data(data_dir, launcher, job)
+        confirmed = re.compile(rf"/api/gradient/jobs/{job}/stop\?confirmed=")
+        page.route(confirmed, lambda route: held.append(route))
+        if when == "視窗還開著":
+            page.evaluate("id => selectJob(id)", other)  # 視窗擋著點不到別的：這裡走頁面自己換的那條路
+        with page.expect_request(confirmed):
+            page.locator("#stop-yes").click()
+        if when == "按了停止之後":
+            pick_record(page, other)
+        expect(page.locator("#job-title")).to_contain_text(other[:8])
+        page.clock.run_for(16_000)  # 等太久的那一句也不准寫過來
+        _stays(page, "#job-message")
+        with page.expect_response(confirmed) as got:
+            held[0].continue_()
+        assert got.value.status == (200 if answer == "停了" else 409)
+        page.wait_for_function("() => sendingJob === null")
+        _stays(page, "#job-message")
+        assert page.evaluate("selectedJob") == other
+        pick_record(page, job)
+        if answer == "停了":
+            expect(page.locator("#job-state")).to_contain_text("停止中")
+        else:
+            expect(page.locator("#plan-foot small")).to_contain_text(ENDED)
+
+
+def test_a_confirmed_stop_from_a_card_never_speaks_on_another_job(browser: Browser, tmp_path: Path) -> None:
+    """同一件事從並排卡片按：確認視窗開著時畫面換到別筆，停的還是那一份，等待與結果都不寫過去（#2182 複審）。"""
+    data_dir, launcher = _data(tmp_path), FakeLauncher()
+    other = _failed_job(data_dir, launcher)
+    with _serve_cards(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.locator("#again").click()
+        page.locator("#again-yes").click()
+        job = _computing_pair(page, data_dir, launcher)[0]
+        _asked(page, job, page.locator(f'#pair-cards [data-job="{job}"] [data-action=stop]'), ASKS)
+        page.evaluate("id => selectJob(id)", other)
+        with page.expect_response(re.compile(rf"/api/gradient/jobs/{job}/stop\?confirmed=")) as got:
+            page.locator("#stop-yes").click()
+        assert got.value.ok
+        for message in ("#pair-message", "#job-message"):
+            _stays(page, message)
+        assert page.evaluate("selectedJob") == other
+
+
+def test_a_stop_question_that_comes_late_is_not_asked_over_another_room(browser: Browser, tmp_path: Path) -> None:
+    """從圖那邊的頁底停這一間正在跑的那一次（沒有點進紀錄），要先問的回覆到之前換到別間：不准在別間跳出來問（#2182 複審）。"""
+    data_dir, launcher, held = _data(tmp_path), FakeLauncher(), list[Route]()
+    _add_scheme(data_dir, SECOND, ONE_ZONE)
+    job = _computing_job(data_dir, launcher)
+    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
+        page = watched.page
+        page.route(f"**/api/gradient/jobs/{job}/stop", lambda route: held.append(route), times=1)
+        with page.expect_request(f"**/api/gradient/jobs/{job}/stop"):
+            page.locator("#job-stop").click()
+        assert page.evaluate("selectedJob") is None
+        _switch(page, SECOND)
+        with page.expect_response(f"**/api/gradient/jobs/{job}/stop") as asked:
+            held[0].continue_()
+        assert ASKS in asked.value.json()["stop_asks"]
+        page.wait_for_function("() => sendingJob === null")
+        for _ in range(8):
+            expect(page.locator("#stop-ask")).to_have_count(0)
+            page.wait_for_timeout(50)
+        expect(page.locator("#job-message")).to_be_hidden()
