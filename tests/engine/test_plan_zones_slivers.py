@@ -297,7 +297,7 @@ def sealed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, obje
     """挖掉的板相碰、重疊或頂到對牆，與 0.2 毫米臨界寬的貼材（#2168 第一輪審查），同一支子行程量一次。"""
     return _box_lining_probe.measure(
         tmp_path_factory.mktemp("sealed"), "box_scheme_field_with_sealed_panels", "box_narrow_room_field_with_sealed_panels",
-        "box_critical_width_mirrors", "box_narrow_end_strip_is_mirrored")
+        "box_critical_width_mirrors", "box_narrow_end_strip_is_mirrored", "box_field_points_outside_or_all_sealed")
 
 
 @pytest.mark.parametrize(("probe", "name", "pairs"), [
@@ -316,6 +316,27 @@ def test_field_survives_panels_that_leave_no_air(sealed: dict[str, dict[str, obj
     else:
         assert 0 < cast(int, found["sealed"]) < cast(int, found["points"]) and cast(int, found["compared"]) > 50, found
         assert cast(float, found["field"]) < 0.02 and cast(float, found["seats"]) < 0.02, found
+
+
+@pytest.mark.parametrize("name", ["floor, 1 cm past y0", "floor, 1 cm past x0", "floor, 3 cm past y0", "past, above the ceiling",
+                                  "touching, air sealed and outside"])
+def test_field_points_outside_the_room_still_stop(sealed: dict[str, dict[str, object]], name: str) -> None:
+    """抓：牆角的貼材往牆外多長 2 公分供裁切，本來就在房間外的取樣點落進那一截，被當成封死、無聲記成 0。同一次給的還有
+    有空氣的點與真的封死的點，也不准把它蓋過去。"""
+    assert sealed["box_field_points_outside_or_all_sealed"][name] == "Point is outside of the mesh."
+
+
+@pytest.mark.parametrize(("name", "silent"), [
+    ("floor, inside", [False, False, False]), ("past, inside", [False, True]), ("touching, air and sealed", [False, True, True]),
+    ("touching, all sealed", [True, True])])
+def test_field_points_inside_the_room_are_silent_only_where_sealed(sealed: dict[str, dict[str, object]], name: str, silent: list[bool]) -> None:
+    """房裡的點（含剛好在牆面上的）：封死的每一頻都剛好是 0，其餘都不是；全部封死也照回，座位能量跟沒取樣時同一個。"""
+    assert sealed["box_field_points_outside_or_all_sealed"][name] == [silent, silent]
+
+
+def test_a_plane_with_no_air_at_all_is_stored_as_the_darkest_level(sealed: dict[str, dict[str, object]]) -> None:
+    """抓：整片取樣面都封死時求解拋錯，或全零的場存成最亮那一級。"""
+    assert sealed["box_field_points_outside_or_all_sealed"]["plane"] == {"energy": [[0.0] * 4] * 2, "stored": [255] * 8, "seat": True}
 
 
 @pytest.mark.parametrize("name", ["middle", "middle far", "beside a narrower one", "end perforated", "end cotton", "ceiling", "v"])

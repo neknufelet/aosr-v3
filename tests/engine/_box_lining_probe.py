@@ -504,6 +504,23 @@ def box_scheme_field_with_sealed_panels() -> dict[str, object]:
                                              ("past_the_wall", 1.6, both[:1]), ("gap", 0.745, both))}
 
 
+def _bare_and_lined(outline: Room, materials: Mapping[Wall, SurfaceMaterial], strips: Mapping[str, tuple[RectangleZone, ...]],
+                    axis: tuple[float, ...], source: Point, receiver: Point) -> tuple[FemInputs, FemInputs]:
+    """同一間房的有限元素輸入兩份：六面原牆，與照 ``materials``（整面）、``strips``（分區）貼了材料的。"""
+    bare = FemInputs(room=outline, wall_impedances=wall_normal_impedances(_materials(HARD), axis, density_kg_m3=RHO, sound_speed_m_s=SPEED),
+                     density_kg_m3=RHO, sound_speed_m_s=SPEED, frequencies_hz=axis, sources={"s": source}, receivers={"a": receiver})
+    room = dataclasses.replace(_box(outline.Lx, outline.Ly, outline.Lz), zones=tuple(strips.items()))
+    linings = plan_linings(walls={wall.wall_name(): material for wall, material in materials.items() if wall.wall_name() not in strips},
+                           zones=room.zone_map(), corner_materials={}, corner_zones={}, frequencies_hz=axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+    if not strips:
+        rows = wall_normal_impedances(materials, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+        return bare, dataclasses.replace(bare, wall_impedances=rows, linings=linings)
+    zones = cast(dict[str, tuple[SurfaceZone, ...]], _box_zones(room, materials))
+    impedances, zone_impedances = zoned_wall_normal_impedances(outline, zones, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
+    return bare, dataclasses.replace(bare, wall_impedances=impedances, zone_impedances=zone_impedances,
+                                     partitions=mesh_partitions(outline, zones), linings=linings)
+
+
 def box_narrow_room_field_with_sealed_panels() -> dict[str, object]:
     """方案收的房間每一軸至少 1 公尺，更窄的直接走結果頁聲壓場那一支：寬 1.3、高 1.0 公尺，x0、xL（或只有 x0）在 y 0～0.65 公尺貼
     12 公分圓孔板構造。名字是房間長度，單位公分；25 公分那間留 1 公分縫。"""
@@ -513,21 +530,64 @@ def box_narrow_room_field_with_sealed_panels() -> dict[str, object]:
     panel = MountedOnWall(layers=PERFORATED, wall=HARD)
     found: dict[str, object] = {}
     for length, walls in ((0.24, ("x0", "xL")), (0.22, ("x0", "xL")), (0.12, ("x0",)), (0.11, ("x0",)), (0.25, ("x0", "xL"))):
-        outline, materials = Room(length, width, height), _materials(HARD)
-        room = dataclasses.replace(_box(length, width, height), zones=tuple((wall, _strips(cut_m, width, height, panel, HARD)) for wall in walls))
-        zones = cast(dict[str, tuple[SurfaceZone, ...]], _box_zones(room, materials))
-        impedances, zone_impedances = zoned_wall_normal_impedances(outline, zones, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
-        linings = plan_linings(walls={wall.wall_name(): HARD for wall in Wall.all() if wall.wall_name() not in walls}, zones=room.zone_map(),
-                               corner_materials={}, corner_zones={}, frequencies_hz=axis, density_kg_m3=RHO, sound_speed_m_s=SPEED)
-        bare = FemInputs(room=outline, wall_impedances=wall_normal_impedances(materials, axis, density_kg_m3=RHO, sound_speed_m_s=SPEED),
-                         density_kg_m3=RHO, sound_speed_m_s=SPEED, frequencies_hz=axis, sources={"s": Point(length / 2.0, 1.1, 0.3)},
-                         receivers={"a": Point(length / 2.0, 0.85, 0.7)})
-        lined = dataclasses.replace(bare, wall_impedances=impedances, zone_impedances=zone_impedances, partitions=mesh_partitions(outline, zones),
-                                    linings=linings)
+        outline = Room(length, width, height)
+        bare, lined = _bare_and_lined(outline, _materials(HARD), {wall: _strips(cut_m, width, height, panel, HARD) for wall in walls}, axis,
+                                      Point(length / 2.0, 1.1, 0.3), Point(length / 2.0, 0.85, 0.7))
         planes = field_planes(outline, tuple(bare.sources.values()), bare.receivers["a"])
         with patch("aosr.reporting.run_views_field.display_indices", lambda frequencies: tuple(range(len(frequencies)))):
             answer = None if length == 0.25 else _cut_room_field(bare, 1, cut_m, np.concatenate([plane.points(outline) for plane in planes]))
             found[f"{100.0 * length:.0f}"] = _field_report(functools.partial(solve_fem_with_field, lined, planes), bare, 1, cut_m, answer)
+    return found
+
+
+def box_field_points_outside_or_all_sealed() -> dict[str, object]:
+    """3×2×1.5 m 的房，取樣點直接交給 ``solve_lined_box_energies_many``，回每一點每頻的聲壓是不是剛好 0，報錯就回訊息。``floor`` 整面地板
+    貼 12 公分圓孔板；``past`` 只在 x 0～0.3 公尺貼一塊 1.6 公尺的，超過對面；``touching`` 地板與天花在那一段各 0.75 公尺相碰。
+    ``plane`` 是整片落在相碰那一段的 2×2 取樣面，走結果頁那一支再存檔。"""
+    from aosr.reporting.run_views import _field
+    from aosr.reporting.run_views_field import INSET_M, FieldPlane, solve_fem_with_field
+
+    outline, axis = Room(3.0, 2.0, 1.5), (60.0, 180.0)
+
+    def lined(depth_m: float, *walls: str) -> FemInputs:
+        panel = MountedOnWall(layers=(PERFORATED[0], PERFORATED[1], AirLayer(thickness_m=depth_m - 0.062)), wall=HARD)
+        return _bare_and_lined(outline, _materials(HARD) if walls else _materials(HARD, floor=panel),
+                               {wall: _strips(0.3, outline.Lx, outline.Ly, panel, HARD) for wall in walls}, axis,
+                               Point(1.5, 1.2, 0.6), Point(1.9, 0.8, 0.9))[1]
+
+    def tapped(inputs: FemInputs, *points: tuple[float, float, float]) -> object:
+        rows: list[NDArray[np.complex128]] = []
+
+        def solved(field: fem_batch.FieldTap | None) -> object:
+            return fem_batch.solve_lined_box_energies_many(
+                room=inputs.room, candidates={"case": (inputs.sources, inputs.receivers)}, wall_impedances=inputs.wall_impedances,
+                frequencies_hz=axis, density_kg_m3=RHO, sound_speed_m_s=SPEED, partitions=inputs.partitions or None,
+                zone_impedances=inputs.zone_impedances or None, linings=inputs.linings, field=field)
+
+        try:
+            energies = solved(fem_batch.FieldTap(np.array(points), frozenset((0, 1)), lambda _i, _s, row: rows.append(row), INSET_M))
+        except ValueError as exc:
+            return str(exc)
+        assert bool(np.isfinite(rows).all()) and energies == solved(None)
+        return (np.array(rows) == 0j).tolist()
+
+    floor, past, touching = lined(0.12), lined(1.6, "floor"), lined(0.75, "floor", "ceiling")
+    air, buried = (1.0, 1.0, 0.7), (0.1, 1.0, 0.4)
+    found: dict[str, object] = {
+        "floor, 1 cm past y0": tapped(floor, air, (1.0, -0.01, 0.04)), "floor, 1 cm past x0": tapped(floor, air, (-0.01, 1.0, 0.04)),
+        "floor, 3 cm past y0": tapped(floor, air, (1.0, -0.03, 0.04)), "floor, inside": tapped(floor, air, (1.0, 0.01, 0.04), (1.0, 0.0, 0.04)),
+        "past, above the ceiling": tapped(past, air, (0.1, 1.0, 1.55)), "past, inside": tapped(past, air, (0.1, 1.0, 1.45)),
+        "touching, air sealed and outside": tapped(touching, air, buried, (0.1, -0.01, 0.4)),
+        "touching, air and sealed": tapped(touching, air, buried, (0.1, 0.0, 0.4)), "touching, all sealed": tapped(touching, buried, (0.2, 1.0, 1.1))}
+    plane = FieldPlane("inside", (0.05, 0.1, 0.1), (0.15, 0.0, 0.0), (0.0, 1.0, 0.0), 2, 2)
+    try:
+        with patch("aosr.reporting.run_views_field.display_indices", lambda frequencies: tuple(range(len(frequencies)))):
+            solved = solve_fem_with_field(touching, (plane,))
+        stored = _field(solved, outline, touching.sources).speakers["s"]
+        found["plane"] = {"energy": solved.energy_by_speaker["s"].tolist(), "stored": list(base64.b64decode(stored.planes["inside"])),
+                          "seat": min(solved.energies["s", "a"]) > 0.0}
+    except ValueError as exc:
+        found["plane"] = str(exc)
     return found
 
 
@@ -598,7 +658,7 @@ CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (
     box_equals_zero_cut_plan, box_is_reciprocal, box_mesh_volumes,
     box_without_volume_is_untouched, box_scheme_refusals, box_edges_on_both_sides, box_slice_key_and_entries,
     box_field_planes_see_the_lining, box_scheme_field_with_sealed_panels, box_narrow_room_field_with_sealed_panels,
-    box_critical_width_mirrors, box_narrow_end_strip_is_mirrored)} | {f"box_{item.__name__}": _on_box(item) for item in (
+    box_field_points_outside_or_all_sealed, box_critical_width_mirrors, box_narrow_end_strip_is_mirrored)} | {f"box_{item.__name__}": _on_box(item) for item in (
     air_equals_bare_wall, layered_wall_takes_no_room, full_wall_absorber_matches_exact, absorber_over_cavity_matches_exact,
     cavity_equals_longer_room, cavity_step_moves_the_energy_the_same_way, piston_equals_smaller_room,
     piston_beside_absorber_equals_smaller_room, fabric_over_absorber_and_cavity_matches_exact,
