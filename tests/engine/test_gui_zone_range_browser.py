@@ -68,6 +68,16 @@ def _shot(page: Page, tmp_path: Path, name: str) -> None:
     page.screenshot(path=str(tmp_path / f"{name}.png"), full_page=True)
 
 
+def _resize_with_panel(page: Page, width: int, height: int) -> None:
+    """小框開著時改視窗大小，等分區頁照新大小重畫完。頁面在 resize 之後的下一格畫面整頁重畫（zone_overview.js 的 resize 監聽），
+    小框的外框沿用、裡面整個換新：不等的話，接著捲到裡面那一行會抓到正要被換掉的舊的（#2156、#2197）。
+    候選清單的判決晚到也會這樣重畫，先等它畫好。"""
+    _settled(page)
+    old = page.locator("#zone-panel-problem").element_handle()
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function("line => !line.isConnected", arg=old)
+
+
 def _cell(page: Page, choice: str, part: str, end: str) -> str:
     row_options(page, choice)
     toggle = page.locator(f"#zone-panel-range-toggle-{choice}")
@@ -257,7 +267,7 @@ def test_a_range_that_no_longer_fits_the_deepest_is_refused_with_the_server_sent
         expect(problem).to_contain_text("深度上限 120 mm")
         expect(problem).to_contain_text("最淺排法 130 mm")
         expect(problem).not_to_contain_text(" cm")
-        page.set_viewport_size({"width": 1440, "height": 900})
+        _resize_with_panel(page, 1440, 900)
         problem.scroll_into_view_if_needed()
         page.screenshot(path=str(tmp_path / "03-depth-refusal.png"))
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
