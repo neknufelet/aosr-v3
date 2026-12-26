@@ -1066,6 +1066,20 @@ def box_scheme_refusals() -> dict[str, str]:
         found["injected"] = ""
     except ValueError as exc:
         found["injected"] = str(exc)
+    # 報表那一層收到現成能量時同一個規矩；走過貼材那一段、到算幾何路之前就停。
+    axis, _ = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH)
+    room, sources, receivers = Room(*BOX), {"s": BOX_SOURCES["s"]}, {"a": BOX_RECEIVERS["a"]}
+    try:
+        with (patch.object(three_lane_report_batch, "_prepare_late_family", lambda **_: (WallSurfaceResponse((), {}, {}), {}, 100.0, None, None)),
+              patch.object(three_lane_report_batch, "_dense_early", reached)):
+            box_report.solve_three_lane_reports(
+                room=room, sources=sources, receivers=receivers, source_model=OMNI, sound_speed_m_s=SPEED, density_kg_m3=RHO,
+                impedance_by_wall=None, materials_by_wall=_materials(HARD, z0=miki), low_frequency_axis=LowFrequencyAxis.SEARCH,
+                reflection_order_k=1, fem_energies={("s", "a"): (1.0,) * len(axis)})
+    except _Solved:
+        found["injected report"] = ""
+    except ValueError as exc:
+        found["injected report"] = str(exc)
     return found
 
 
@@ -1107,6 +1121,13 @@ def box_slice_key_and_entries() -> dict[str, object]:
     thin, thick = (MountedOnWall(layers=(PET_A, _porous(depth), AirLayer(thickness_m=0.05)), wall=HARD) for depth in (0.05, 0.06))
     items = {name: checked_scheme_inputs(cast(Scheme, _box_scheme("floor", material)), capabilities=capabilities, directivity=DIRECTIVITY)
              for name, material in (("bare", HARD), ("thin", thin), ("thick", thick))}
+    # 只要有一面分區，方案的「六面各一種」就是空的，整面那幾面的材料只寫在分區那一格（:func:`solver_inputs`）。
+    mixed = cast(Scheme, _box_scheme("floor", thin)).model_dump(mode="json")
+    depth, width = mixed["scene"]["room_m"]["Lx"], mixed["scene"]["room_m"]["Ly"]
+    mixed["scene"]["surface_zones_by_wall"]["ceiling"] = [
+        {"area": "rectangle", "id": name, "u_m": u, "v_m": [0.0, width], "material": material.model_dump(mode="json")}
+        for name, u, material in (("l", [0.0, 1.0], HARD), ("r", [1.0, depth], thick))]
+    items["mixed"] = checked_scheme_inputs(Scheme.model_validate(mixed), capabilities=capabilities, directivity=DIRECTIVITY)
     keys = {name: core.FemKey.from_inputs(fem_slices._checked_fem_inputs(item, capabilities=capabilities, directivity=DIRECTIVITY)[1])
             for name, (item, _) in items.items()}
     sent: list[bool] = []
@@ -1149,7 +1170,8 @@ def box_slice_key_and_entries() -> dict[str, object]:
 def box_field_planes_see_the_lining() -> dict[str, object]:
     """結果頁聲壓場在貼了材料的長方形房：``seat`` 是取樣面第一點剛好放在座位上，要等於座位的能量；``cavity`` 是前牆貼 10 公分
     空腔、前面蓋近乎不存在的布，空腔裡的取樣點要跟沒貼的房間同一點一樣（布兩側各一份聲壓，取錯邊就不是）；``carved`` 是圓孔板
-    挖掉之後，牆面那一片取的是前表面的聲壓。"""
+    挖掉之後，牆面那一片取的是前表面的聲壓。``solid`` 換成近乎實牆的布：布前 1.5 公分的取樣點等於放在那裡的座位，布後
+    5 公釐的幾乎沒有聲音（回布後最大對布前最大）。"""
     from aosr.reporting.fem_slices import FemInputs
     from aosr.reporting.run_views_field import INSET_M, FieldPlane, solve_fem_with_field
 
@@ -1168,22 +1190,27 @@ def box_field_planes_see_the_lining() -> dict[str, object]:
         """平行前牆、離前牆 ``x`` 的一小片，第一點跟座位同高同寬。"""
         return FieldPlane(name, (x, seat.y, seat.z), (0.0, -0.6, 0.0), (0.0, 0.0, -0.5), 4, 3)
 
-    places = [point for y in np.linspace(seat.y, seat.y - 0.6, 4) for z in np.linspace(seat.z, seat.z - 0.5, 3) for point in ((y, z),)]
     behind = {f"{y:.3f} {z:.3f}": Point(0.04, float(y), float(z)) for z in np.linspace(seat.z, seat.z - 0.5, 3)
               for y in np.linspace(seat.y, seat.y - 0.6, 4)}
-    assert len(places) == len(behind)
+    front = {name: Point(0.115, point.y, point.z) for name, point in behind.items()}
+    blocking = FabricLayer(surface_mass_kg_m2=1e12, flow_resistance_pa_s_m=1e12)
     with patch("aosr.reporting.run_views_field.display_indices", lambda frequencies: tuple(range(len(frequencies)))):
         cavity = solve_fem_with_field(inputs(MountedOnWall(layers=(SHEER, AirLayer(thickness_m=0.10)), wall=HARD), {"a": seat}),
                                       (flat("seat", seat.x), flat("cavity", 0.04)))
         bare = solve_fem_with_field(inputs(HARD, behind), (flat("seat", seat.x),))
         carved = solve_fem_with_field(inputs(MountedOnWall(layers=PERFORATED, wall=HARD), {"a": seat}),
                                       (flat("wall", 0.0), flat("face", 0.12 + INSET_M)))
-    count = 12
+        solid = solve_fem_with_field(inputs(MountedOnWall(layers=(blocking, AirLayer(thickness_m=0.10)), wall=HARD), front),
+                                     (flat("front", 0.115), flat("behind", 0.095)))
+    count = len(behind)
     inside, expected = cavity.energy_by_speaker["s"][:, count:], np.array([bare.energies["s", name] for name in behind]).T
     wall = carved.energy_by_speaker["s"]
+    sheet, seats = solid.energy_by_speaker["s"], np.array([solid.energies["s", name] for name in front]).T
     return {"seat": float(np.abs(cavity.energy_by_speaker["s"][:, 0] / np.array(cavity.energies["s", "a"]) - 1.0).max()),
             "cavity": float(np.abs(np.sqrt(inside) - np.sqrt(expected)).max() / np.sqrt(expected).max()),
-            "carved": float(np.abs(wall[:, :count] / wall[:, count:] - 1.0).max())}
+            "carved": float(np.abs(wall[:, :count] / wall[:, count:] - 1.0).max()),
+            "solid_front": float(np.abs(sheet[:, :count] / seats - 1.0).max()),
+            "solid_behind": float(np.sqrt(sheet[:, count:].max() / sheet[:, :count].max()))}
 
 
 CASES: dict[str, Callable[[], object]] = {item.__name__: item for item in (

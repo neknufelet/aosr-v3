@@ -186,13 +186,15 @@ def test_box_slice_key_and_every_entry_carry_the_lining(box_lining: dict[str, di
     """分片鑰匙帶貼材、讀得回來、厚度不同就不同把；沒貼材的方案鑰匙與送出的引數都沒有這一格。分片與結果頁聲壓場逐位相同。"""
     found = dict(box_lining["box_slice_key_and_entries"])
     assert cast(float, found.pop("report_against_slice")) < 1e-9, found
-    assert found == {"addresses": {"bare": [], "thin": ["floor"], "thick": ["floor"]}, "bare_key_has_no_lining": True,
+    assert found == {"addresses": {"bare": [], "thin": ["floor"], "thick": ["floor"], "mixed": ["ceiling.r", "floor"]}, "bare_key_has_no_lining": True,
                      "round_trip": True, "thickness_differs": True, "solver_gets_linings": [True, False],
                      "field_equals_slice": True}
 
 
 def test_box_field_planes_show_the_pressure_inside_and_in_front_of_linings(box_lining: dict[str, dict[str, object]]) -> None:
-    """結果頁的聲壓場：座位那一點等於座位能量；近乎不存在的布後面的空腔跟空房同一點一樣；挖掉的那面牆取前表面的聲壓。"""
+    """結果頁的聲壓場：座位那一點等於座位能量；近乎不存在的布後面的空腔跟空房同一點一樣；挖掉的那面牆取前表面的聲壓；
+    近乎實牆的布兩側各取自己那一側。"""
     found = box_lining["box_field_planes_see_the_lining"]
     assert "error" not in found, found
     assert cast(float, found["seat"]) < 1e-9 and cast(float, found["cavity"]) < 0.02 and cast(float, found["carved"]) < 1e-9, found
+    assert cast(float, found["solid_front"]) < 1e-9 and cast(float, found["solid_behind"]) < 1e-6, found
