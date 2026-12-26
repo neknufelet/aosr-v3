@@ -73,10 +73,10 @@ class HeldOriginal:
     def _take(self, run_id: str) -> Route:
         """等頁面要這一份的請求被扣下（最多約 30 秒），核恰好一筆、是 GET、網址一字不差，才交出來。"""
         for _ in range(600):
-            sent = [route for route in self.held if f"/{run_id}" in route.request.url]
-            if sent:
+            if any(f"/{run_id}" in route.request.url for route in self.held):
                 break
             self.page.wait_for_timeout(50)
+        sent = [route for route in self.held if f"/{run_id}" in route.request.url]  # 等完才點名：最後一次等待裡才到的也算
         assert [(route.request.method, route.request.url) for route in sent] == [("GET", self._url(run_id))]
         self.held.remove(sent[0])
         return sent[0]
@@ -363,6 +363,12 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
     left.click()
     _assert_bands_and_values(treated_page, l_values, r_values)
     switch_channels()
+    original_wall.reload(tab, _extra_surrounding_point)  # 原牆一頁只到一次：再來一遍，這次左右都開著等它到
+    if tab == "低頻":
+        treated_page.get_by_role("checkbox", name="座位範圍", exact=True).check()
+    _assert_bands_and_values(treated_page, l_values, r_values)
+    original_wall.release()  # 放行到核對之間什麼都不按：再按一次就會重畫，蓋掉原牆到的那一趟畫錯的
+    _assert_bands_and_values(treated_page, l_values, r_values)
 
 
 def _assert_bands_and_values(page: Page, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
