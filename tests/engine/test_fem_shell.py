@@ -498,7 +498,7 @@ def test_porous_models_that_create_energy_are_refused(lining: dict[str, dict[str
     assert refused == {"miki 72900", "room", "normal", "tangential", "mass"}, found
     for words in ("第 2 層", "Miki", "負耗散", "20–31 Hz", "72900", "Komatsu", "調整材料"):
         assert words in found["miki 72900"], (words, found)
-    assert found["room"].startswith("front：") and "Miki" in found["room"] and "20 Hz" in found["room"], found
+    assert found["room"].startswith("x0：") and "Miki" in found["room"] and "在 20 Hz 的 1 個頻點" in found["room"], found
 
 
 def test_pistons_meeting_at_a_slanted_wall_expose_exactly_the_uncovered_faces(lining: dict[str, dict[str, object]]) -> None:
