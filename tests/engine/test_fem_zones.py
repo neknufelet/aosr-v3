@@ -528,8 +528,10 @@ def test_moving_the_cavity_in_a_box_moves_the_energy_like_the_exact_solution(box
 
 def test_box_linings_take_exactly_their_own_volume(box_lining: dict[str, dict[str, object]]) -> None:
     """沒有體積模型的（圓孔板、黏住薄板的背襯）從房間裡挖掉、側邊是硬的；棉只佔沒被較厚那塊佔走的地方；
-    原牆自己的多層構造與實測表不佔體積。"""
-    found = box_lining["box_mesh_volumes"]
+    原牆自己的多層構造與實測表不佔體積；比平面描法最短牆長還窄的房間照樣貼。"""
+    found = dict(box_lining["box_mesh_volumes"])
+    actual, expected = cast(dict[str, list[float]], found.pop("narrow"))["cotton"]
+    assert actual == pytest.approx(expected, rel=1e-6)
     assert set(found) == {"carved", "bonded", "layered", "measured"}, found
     for name, row in found.items():
         measured = cast(dict[str, object], row)

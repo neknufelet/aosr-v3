@@ -971,6 +971,10 @@ def box_mesh_volumes() -> dict[str, object]:
                        "front": [mesh.mesh.layer_area_m2("front.a"), (0.7 if depth else 0.7 - 0.06) * height],
                        "hard": [mesh.mesh.layer_area_m2("@") if sides else 0.0, depth * height],
                        "hard_impedance": rows["@"] if sides else None}
+    # 平面描法的產品界線不收短於 0.5 m 的牆，長方形房沒有這條限制，貼了材料也不該多出來。
+    mesh, _ = lined_mesh(functools.partial(solve_box, _box(1.7, 0.45, 1.0), _materials(HARD, x0=cotton), (100.0,),
+                                           {"s": Point(1.3, 0.2, 0.3)}, {"a": Point(0.5, 0.3, 0.7)}))
+    found["narrow"] = {"cotton": [domain_volumes(mesh)["front 0"], 0.06 * 0.45 * 1.0]}
     return found
 
 
