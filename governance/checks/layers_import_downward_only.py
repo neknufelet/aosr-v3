@@ -800,8 +800,6 @@ class FileNode:
     is_package: bool
     # 直接拿的模組 → (第一次出現的行號, 拿了哪些符號)。分類用：一條線算「來源檔、目的檔」一次。
     imports: dict[str, tuple[int, set[str]]] = field(default_factory=dict)
-    # 載入時真的會跑到的模組：上面那些，加上 from 的那個包本身。父套件由走訪時補。
-    loads: set[str] = field(default_factory=set)
     # 字串裡寫著的模組名（子行程、``-m`` 啟動）→ 行號。
     launches: dict[str, int] = field(default_factory=dict)
     # 這支檔自己定義的名字，加上它拿進來的名字（改了別名也記原名）→ 行號。
@@ -811,7 +809,6 @@ class FileNode:
 
     def take(self, target: str, line: int, symbol: str) -> None:
         self.imports.setdefault(target, (line, set()))[1].add(symbol)
-        self.loads.add(target)
 
 
 type Graph = dict[str, FileNode]
@@ -852,7 +849,6 @@ def _record_import(out: FileNode, node: ast.stmt, settings: dict[str, object], k
     base = _absolute_module(node, out.rel, settings) if node.level else (node.module or "")
     if base.split(DOT)[0] != package:
         return
-    out.loads.add(base)
     for alias in node.names:
         inner = f"{base}{DOT}{alias.name}"
         if inner in known:
@@ -885,7 +881,7 @@ def _file_node(tree: ast.Module, rel: str, settings: dict[str, object], known: s
 
 def _next(node: FileNode, graph: Graph, launches: bool) -> set[str]:
     """這支檔一步走得到的模組，連同每一支的父套件。"""
-    direct = node.loads | (set(node.launches) if launches else set())
+    direct = {*node.imports, *(node.launches if launches else ())}
     return {step for target in (node.name, *direct) for step in (target, *_parents(target))} - {node.name}
 
 
@@ -1093,7 +1089,7 @@ def _wiring_hits(graph: Graph, gates: Gates) -> tuple[list[str], set[str]]:
 def _still_mixed(module: str, graph: Graph, gates: Gates) -> set[str]:
     """混合檔裡還留著哪些替身段的符號。空集合＝已經抽乾淨（或檔不在了）。"""
     node = graph.get(module)
-    return gates.mixed[module] & node.symbols.keys() if node else set()
+    return set(gates.mixed[module] & node.symbols.keys()) if node else set()
 
 
 def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[list[str], set[str]]:
