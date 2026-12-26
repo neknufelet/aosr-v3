@@ -231,18 +231,19 @@ def _assignments(nodes: Iterable[ast.AST]) -> dict[str, list[ast.expr]]:
 def _setting_reads(nodes: list[ast.AST], sections: Collection[str],
                    assigned: Mapping[str, list[ast.expr]]) -> Iterator[tuple[int, str, str]]:
     """從設定的某一節拿了哪一格。先存成變數再拿也認得；整節拿去別的地方用，鍵記成空字串。"""
-    keyed = {id(node): (node, *found) for node in nodes if (found := _keyed(node)) is not None}
+    keyed = {id(node): (node, *found) for node in nodes
+             if isinstance(node, ast.expr) and (found := _keyed(node)) is not None}
     section = {where: key for where, (_node, _base, key) in keyed.items() if key in sections}
     if not section:
         return
     alias = {name: section[id(value)] for name, values in assigned.items() for value in values if id(value) in section}
     settled = {id(value) for values in assigned.values() for value in values if id(value) in section}
-    for node, base, key in keyed.values():
+    for place, base, key in keyed.values():
         name = section.get(id(base)) or (alias.get(base.id) if isinstance(base, ast.Name) else None)
-        if name is None or (isinstance(node, ast.Attribute) and key in _WHOLE_WAYS):
+        if name is None or (isinstance(place, ast.Attribute) and key in _WHOLE_WAYS):
             continue
         settled.add(id(base))
-        yield node.lineno, name, key
+        yield place.lineno, name, key
     for node in nodes:
         name = section.get(id(node)) or (
             alias.get(node.id) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) else None)
@@ -330,7 +331,7 @@ def _hidden_launches(tree: ast.Module, nodes: list[ast.AST],
         given = [word.value for word in node.keywords if word.arg in ("args", "command", "cmd", "mod_name", "path_name")]
         packed = [arg for arg in node.args if isinstance(arg, (ast.List, ast.Tuple))]
         if origin.startswith("runpy."):
-            clear = argv.text((node.args or given or [None])[0]) is not None
+            clear = any(argv.text(word) is not None for word in (node.args or given)[:1])
         elif origin.startswith(("os.exec", "os.spawn", "os.posix_spawn", "asyncio.create_subprocess_exec")):
             loose = ast.List(elts=list(node.args[1:] if origin.startswith("os.spawn") else node.args))
             clear = argv.visible(argv.flat(packed[0] if packed else loose))

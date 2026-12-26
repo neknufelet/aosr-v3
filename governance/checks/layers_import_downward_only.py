@@ -1047,13 +1047,19 @@ def _surrogate_hits(graph: Graph, gates: Gates, seeds: Iterable[str]) -> tuple[l
                     f"{graph[seed].rel} 通得到還沒抽乾淨的混合檔 {old}（{route(came, old)}；還留著 {sorted(left)}）"
                     "——先把要用的抽到乾淨的新檔，整檔不准進新鏈"
                 )
+    openers = {resource: {name for name in chain & graph.keys() if any(resource in text for _line, text in graph[name].strings)}
+               for resource in gates.setting_keys}
     for name in sorted(chain & graph.keys() - gates.lists["surrogate_modules"]):
-        bad += _surrogate_words(graph[name], gates)
+        near = {name, *graph[name].imports}
+        bad += _surrogate_words(graph[name], gates, {resource for resource, found in openers.items() if near & found})
     return bad, chain
 
 
-def _surrogate_words(node: FileNode, gates: Gates) -> list[str]:
-    """新鏈上的一支檔有沒有替身符號、資源檔名、舊路由或舊參數。"""
+def _surrogate_words(node: FileNode, gates: Gates, opened: Collection[str]) -> list[str]:
+    """新鏈上的一支檔有沒有替身符號、資源檔名、舊路由或舊參數。
+
+    ``opened`` 是這支檔自己打開、或它引用的檔打開的混合設定檔：別份設定也可以有同名的節與鍵，沒碰到那一份就不管。
+    """
     resources = {path.rsplit("/", 1)[-1] for path in gates.lists["surrogate_resources"]}
     seen = {**node.words, **node.symbols}
     bad = [
@@ -1061,8 +1067,9 @@ def _surrogate_words(node: FileNode, gates: Gates) -> list[str]:
         for symbol in sorted(gates.lists["surrogate_symbols"] & seen.keys())
     ]
     for resource, keys in sorted(gates.setting_keys.items()):
-        opens = any(resource in text for _line, text in node.strings)
-        whole = {section for section, _key in keys} if opens else set()
+        if resource not in opened:
+            continue
+        whole = {section for section, _key in keys}
         for line, section, key in node.reads:
             if (section, key) in keys:
                 bad.append(f"{node.rel}:{line} 新鏈上讀 {resource} 的 {section}.{key}——那一格是降階建模的設定，跟著舊替身退")

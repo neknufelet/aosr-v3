@@ -682,6 +682,18 @@ def test_shared_residual_limit_may_still_be_read(tmp_path: Path) -> None:
     assert _hits(tmp_path, {**CLEAN, "physics.direct_api": body}, _with_scheme) == []
 
 
+def test_batch_of_another_settings_file_is_not_the_retired_one(tmp_path: Path) -> None:
+    """完整解自己的設定也可以有一節 build、一格 batch；資料從降階那份設定轉手過來的才紅。"""
+    module = "aosr.config.full_solve"
+    reads = f"from {module} import DATA\nsolve = DATA['build']['batch']\n"
+    own = READ.replace("fem_reduced.toml", "full_solve.toml")
+    files = {**CLEAN, "physics.direct_api": reads, "config.full_solve": own + "COUNT = DATA['build']['batch']\n"}
+    assert _hits(tmp_path / "own", files, _with_scheme) == []
+    files["config.full_solve"] = READ
+    hits = _hits(tmp_path / "lent", files, _with_scheme)
+    assert any(_src("physics.direct_api", 2) in hit and "build.batch" in hit for hit in hits), hits
+
+
 @pytest.mark.parametrize("module,name", [
     ("gradient.frequency_batch", "frequency_batch_for"),
     ("gradient.fixed_candidates", "_recheck"),
