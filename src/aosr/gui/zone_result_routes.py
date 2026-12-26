@@ -28,7 +28,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -48,8 +48,8 @@ from aosr.gui.result_view import FrequencyResponse, _frequency_plot_data, build_
 from aosr.gui.zone_construction import OriginalProblem, read_original_document, resolve_original_walls
 from aosr.gui.zone_design import DesignSettings, read_design
 from aosr.gui.zone_result import (
-    PLACE_NOTE, SAFE, SUFFIX, Baseline, BaselineRefused, Improvement, OriginalWalls, ZoneRow, derive_baseline, improvement,
-    is_zoned, original_walls, replaced_unseen, replaced_unseen_note, zone_rows)
+    NO_ADVICE, PLACE_NOTE, SAFE, SUFFIX, Baseline, BaselineRefused, Improvement, OriginalWalls, WallVerdict, ZoneRow,
+    derive_baseline, improvement, is_zoned, original_walls, replaced_unseen, replaced_unseen_note, wall_verdict, zone_rows)
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.evaluation import LoadedResult
@@ -126,6 +126,8 @@ class ZoneResultView(BaseModel):
     baseline_preview: BaselinePreview | None = None
     # 結果頁第一層的施工清單（#1342 04）：改過的區照做法併行；沒有改過的區時是 None。
     build: BuildList | None = None
+    # 跟原牆比的結論（#2166）：04 第一句與最佳化材料頁照印；牆面跟原牆一樣、或搜尋那幾組自己有推薦時沒有，不寫出來。
+    verdict: WallVerdict | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @dataclass(frozen=True)
@@ -349,7 +351,22 @@ def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, base
     except (OSError, ValueError):
         # 改善表已驗過，仍照出。原牆的個別明細由原入口講讀不出的原因。
         preview = None
-    return view.model_copy(update={"improvement": changes, "baseline_preview": preview})
+    return view.model_copy(update={"improvement": changes, "baseline_preview": preview,
+                                   "verdict": wall_verdict(design, baseline, changes, registry)})
+
+
+def with_verdict(view: ZoneResultView, origin: str) -> ZoneResultView:
+    """補上還沒比、或比不出來那幾種的結論（#2166）：都不推薦；原牆會自己算的講還在算，其餘原因看原牆那一行。
+
+    ``origin`` 是設計那一份的出處：擺位搜尋挑出來的那幾組（不是 ``run``）另有自己的推薦與「只供查閱」的提示（#2161），
+    只有輸給原牆才改推薦原牆，贏了或還沒比都不替它多推薦一組。"""
+    verdict = view.verdict
+    if verdict is None and view.state not in (None, "same"):
+        waiting = view.state in ("none", "running") or view.auto_start
+        verdict = WallVerdict(text=f"{'原牆還在算' if waiting else '原牆比不出來'}，{NO_ADVICE}", waiting=waiting)
+    if origin != "run" and verdict is not None and verdict.recommend != "original":
+        verdict = None
+    return view.model_copy(update={"verdict": verdict})
 
 
 def attempts_so_far(deps: BaselineDeps | ZoneResultDeps, baseline_id: str) -> int:
@@ -614,7 +631,9 @@ class ZoneResultHandlers:
         path, scheme = self._design(run_id)
         if not is_zoned(scheme):
             return ZoneResultView(zoned=False), None
-        return _build(self.deps, path, SchemeResult.model_validate_json(path.read_bytes()))
+        design = SchemeResult.model_validate_json(path.read_bytes())
+        view, baseline = _build(self.deps, path, design)
+        return with_verdict(view, design.origin.kind), baseline
 
     async def item(self, request: Request) -> Response:
         if self.deps.server_stale():
