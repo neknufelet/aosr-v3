@@ -32,6 +32,7 @@ from aosr.reporting.display import level_db
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
+from aosr.scoring.ranking_models import RankingResult
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_three_axis import score_three_axis
 from aosr.scoring.low_frequency_three_axis_contract import ComponentName, ThreeAxisScore
@@ -284,6 +285,11 @@ def _primary_peaks(result: SchemeResult, registry: QualityTargets) -> list[str]:
     return [f"{alert.center_frequency_hz:.0f} Hz 一帶{word} {abs(alert.depth_db):.0f} dB" for word, alert in worst if alert]
 
 
+def eliminated_text(ranking: RankingResult) -> str:
+    """這一份被淘汰的那一句；沒被淘汰是空字串。04 第一句與跟原牆比的結論（#2166）同一個字源。"""
+    return _eliminated_text(tuple(reason for row in ranking.eliminated for reason in row.reasons))
+
+
 def _eliminated_text(reasons: tuple[EliminationReason, ...]) -> str:
     """第一句要短：只寫第一個原因，其餘寫「等 N 項」；全部原因在明細的排名那一行。"""
     if not reasons:
@@ -297,7 +303,7 @@ def build_summary(result: SchemeResult, view: ResultView, registry: QualityTarge
     reverberation, flutter = _reverberation(view, result, registry), _flutter(result, view)
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)
     # 淘汰優先：同時踩底線又缺必要項目的，缺的那幾項留在淘汰那一列，不在「還沒評估」那一組（#1843）。
-    eliminated = _eliminated_text(tuple(reason for row in ranking.eliminated for reason in row.reasons))
+    eliminated = eliminated_text(ranking)
     pending = "有項目還沒評估" if ranking.not_evaluated or any(row.missing for row in ranking.eliminated) else ""
     reverberation_text = {"below": "殘響太短", "above": "殘響太長", "mixed": reverberation.bands_text}.get(
         reverberation.verdict, "")

@@ -733,3 +733,54 @@ def test_a35_the_measured_table_button_opens_a_measured_table(tmp_path: Path, br
         expect(page.locator("#panel-measured_impedance")).to_be_visible()
         expect(page.locator("#panel-assembly")).to_be_hidden()
         assert watched.page_errors == []
+
+
+def test_2188_model_menus_hide_miki_but_old_miki_layers_keep_it(tmp_path: Path, browser: Browser) -> None:
+    """#2188：材料編輯頁三處多孔模型選單（多層構造、實測表的底構造、可調的那一層棉）都選不到 Miki；打開存有 Miki 的舊材料照樣顯示它、
+    原樣存回，換成別的就不再列出。"""
+    menu = ["", "komatsu", "wilson_2015", "mechel_1976"]
+    porous = {"kind": "porous", "thickness_m": .05, "flow_resistivity_pa_s_m2": 14321.0, "material_class": "fibrous", "model": "miki"}
+    assembly = {"kind": "assembly", "backing": "rigid", "layers": [porous]}
+    common = {"kind": "fixed", "provenance": "model", "source": "考卷自編"}
+    olds: dict[str, tuple[str, dict[str, object]]] = {
+        "old_panel": ("#assembly-layers", common | {"id": "old_panel", "label": "舊三木板", "material": assembly}),
+        "old_table": ("#base-layers", common | {"id": "old_table", "label": "舊三木底", "material": {
+            "kind": "measured_impedance", "source_and_conditions": "自編", "base_assembly": assembly,
+            "points": [{"frequency_hz": 100.0, "real_pa_s_m": 900.0}, {"frequency_hz": 400.0, "real_pa_s_m": 600.0}]}}),
+        "old_wool": ("#porous-fields", {"kind": "optimizable", "id": "old_wool", "label": "舊三木棉", "provenance": "model",
+            "source": "考卷自編", "porous": porous, "porous_thickness": {
+                "adjustable": True, "range_m": [.05, .1], "choices_m": [.05, .1], "initial_m": .05}}),
+    }
+    codes = "node => [...node.options].map(option => option.value)"
+    with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
+        page = watched.page
+        page.locator("#new-fixed").click()
+        page.locator("#fixed-kind").select_option("assembly")
+        fresh = page.locator("#assembly-layers").locator('select[name="model"]')
+        expect(fresh).to_have_value("komatsu")
+        assert fresh.evaluate(codes) == menu
+        page.locator("#panel-assembly button.add-layer").click()
+        assert fresh.last.evaluate(codes) == menu
+        base_model = page.locator("#base-layers").locator('select[name="model"]')
+        page.locator("#fixed-kind").select_option("measured_impedance")
+        page.locator("#panel-measured_impedance button.add-layer").click()
+        assert base_model.evaluate(codes) == menu
+        for key, (_, document) in olds.items():
+            reply = page.request.put(f"{base}/api/materials/{key}", data=document)
+            assert reply.ok, reply.text()
+        before = _materials(tmp_path)
+        page.reload()
+        expect(page.locator("#list-state")).to_contain_text("我的材料 3 筆")
+        for key, (box, _) in olds.items():
+            # 自己的可調材料平常開設計器；這一頁的表單直接叫出來，三處選單走同一支。
+            page.evaluate("id => openEntry(listing.materials.find(row => row.entry.id === id), false)", key)
+            model = page.locator(box).locator('select[name="model"]')
+            expect(model).to_have_value("miki")
+            expect(model.locator("option:checked")).to_have_text("三木纖維經驗式")
+            _saved(page)
+            assert _materials(tmp_path)[key] == before[key]
+            model.select_option("komatsu")
+            assert model.evaluate(codes) == menu
+            _saved(page)
+            assert '"miki"' not in json.dumps(_materials(tmp_path)[key])
+        assert watched.page_errors == []

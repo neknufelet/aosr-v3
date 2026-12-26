@@ -229,6 +229,9 @@ def artifacts(data_dir: Path, *, with_vpr: bool) -> dict[str, bytes]:
     # Astra 補審 #1174 r1-1 起薄板層多一格選填的板厚（thickness_m，只算總深），表單規格跟著多一格；拿掉那一格，剩下的要跟主線那一份逐位相同。
     board = cast(dict[str, Doc], body["material_form"])["board"]
     assert cast(Doc, board["fields"]).pop("thickness_m") == {"label": "板厚", "unit": "m", "options": {}, "default": None}
+    # #2188 起多孔模型那一格多一個「選單不列」的標記（只有 Miki）；同樣先核內容再拿掉，選項與其餘照舊逐位比。
+    porous = cast(dict[str, Doc], body["material_form"])["porous"]
+    assert cast(Doc, cast(Doc, porous["fields"])["model"]).pop("unlisted") == ["miki"]
     found["api_materials_rest.json"] = _canonical(body)
     design = _limits_design(room_max_depth_m=0.2, zones={
         "x0": {"auto1": {"mode": "search", "max_depth_m": 0.06}, "auto2": {"mode": "search", "allowed": [WOOL, PANEL, "none"]}}})

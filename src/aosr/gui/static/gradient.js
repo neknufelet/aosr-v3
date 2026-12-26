@@ -968,7 +968,8 @@ function jobSeen(id) {
   // 兩份一起開的：下一步接的是哪一份要講明。
   const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
   const back = seen.button?.act === "zones" && sendingJob !== id && !problem ? "　核對完回來就能重新開始。" : "";
-  return {...seen, note: `${which}${note}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(problem) && sendingJob !== id};
+  const wall = seen.kind === "done" ? wallWords(id) : "";
+  return {...seen, note: `${which}${wall}${note}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(problem) && sendingJob !== id};
 }
 const OLD_IDS = {start: "start", resume: "job-resume", endpoint: "job-endpoint", adopt: "job-adopt"};
 function paintFoot() {
@@ -1026,8 +1027,41 @@ function detailDue(job) {
   if (facts?.asked) return false;
   return !facts?.state || (facts.state === "failed" && age > 4000) || (facts.state === "ok" && (status === undefined ? age > (job.carry?.state === "adopted" ? 1500 : 30000) : ["running", "unknown"].includes(status) && age > 1500));
 }
+// 跟原牆比的那一句（#2166）：放進 04 而且算好之後，拿結果頁同一支入口給的字照印，這裡不比、不改寫。
+// 重讀結果要好幾秒，所以一份只讀一次；原牆還在算時跟結果頁一樣只輪詢原牆那一筆，算完才再讀。沒讀到隔 30 秒再試，結果檔不在或讀不出來就不再問。
+// 每一次重讀都換掉上一句：沒有結論（原牆沒在算）或沒讀到就不印，不留著「還在算」。
+const wallSaid = new Map();  // 哪一筆結果 → {text, waiting, baseline, asking, at}
+function wallRun(id) {
+  const put = jobFacts.get(id)?.detail?.adopted;
+  return put?.run_status === "done" ? put.run_id : null;
+}
+function wallWords(id) {
+  const text = wallSaid.get(wallRun(id))?.text;
+  return text ? `${text}。` : "";
+}
+async function askWall(id) {
+  const run = wallRun(id), kept = wallSaid.get(run);
+  if (!run || kept?.asking || (kept && !kept.waiting)) return;
+  if (kept && !kept.baseline && Date.now() - kept.at < 30000) return;
+  wallSaid.set(run, {...kept, asking: true});
+  if (kept?.baseline) {
+    const state = await api(`/api/runs/${kept.baseline}`);
+    if (state.ok ? state.body.status === "running" : ![400, 404].includes(state.status)) { wallSaid.set(run, kept); return; }
+  }
+  const reply = await api(`/api/results/${run}/zones`), said = reply.ok ? reply.body.verdict : null;
+  wallSaid.set(run, {text: said?.text ?? "", waiting: reply.ok ? Boolean(said?.waiting) : ![400, 404].includes(reply.status), at: Date.now(),
+    baseline: said?.waiting && reply.body.running ? reply.body.baseline_run_id : null, asking: false});
+  showWall();
+  paintFoot();
+}
+function showWall() {
+  const text = selectedJob ? wallWords(selectedJob) : "";
+  say("job-verdict", text);
+  byId("job-verdict").hidden = !text;
+}
 function askFacts() {
   const [newest] = hereJobs(), near = newest ? [newest, ...pairOf(newest.job_id)] : [];
+  for (const job of near) askWall(job.job_id);
   for (const job of look.runs ? [...near, ...recordJobs()] : near) {
     if (asking >= 2) return;
     const id = job.job_id, facts = jobFacts.get(id);
@@ -1298,7 +1332,7 @@ function rememberJobOwner(owner) {
   history.replaceState(null, "", url);
 }
 
-const JOB_PANELS = ["job-failures", "job-notes", "job-depths", "job-template-tries", "job-adopted", "job-endpoint-note"];
+const JOB_PANELS = ["job-failures", "job-notes", "job-depths", "job-template-tries", "job-verdict", "job-adopted", "job-endpoint-note"];
 function clearJobView() {
   const block = byId("job-block");
   block.dataset.state = "";
@@ -1354,8 +1388,9 @@ function rereadLost() {
   for (const job of knownJobs) if (job.job_id !== selectedJob && jobLost(job.job_id)) reread(job.job_id);
 }
 
+// 回有沒有真的換上畫面：被比較晚的那一趟搶先（或換看別份了）是 false。
 async function refreshJob() {
-  if (!selectedJob) return;
+  if (!selectedJob) return false;
   const job = selectedJob, at = ++readSeq;
   const viewRequest = api(`/api/gradient/jobs/${job}`);
   const detailRequest = api(`/api/gradient/runs/${job}/detail`);
@@ -1363,10 +1398,10 @@ async function refreshJob() {
   const late = () => job !== selectedJob || lastReads.get(job).at > at;
   const view = await viewRequest;
   noteRead(job, at, view.ok);
-  if (late()) return;
+  if (late()) return false;
   if (view.ok) rememberJobOwner(view.body.scheme_id);
   const detail = await detailRequest;
-  if (late()) return;
+  if (late()) return false;
   byId("job-block").hidden = false;
   if (!view.ok) {
     clearJobView();
@@ -1375,10 +1410,12 @@ async function refreshJob() {
     say("job-state", `讀不到這一次：${errorText(view)}`, true);
     if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
     paintPage();
-    return;
+    return true;
   }
   jobFacts.set(job, {...jobFacts.get(job), state: detail.ok ? "ok" : "failed", detail: detail.ok ? detail.body : null, at: Date.now(), edited: view.body.edited_since ?? null});
   showJob(view.body, detail.ok ? detail.body : null, detail.ok ? null : errorText(detail));
+  askWall(job);
+  return true;
 }
 
 const FAILED_STATES = ["failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"];
@@ -1541,6 +1578,7 @@ function showJob(job, detail, detailError) {
   byId("job-endpoint-note").hidden = !job.endpoint;
   byId("job-endpoint-note").textContent = job.endpoint ? plainWords(job.endpoint.baseline_note) : "";
   showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null, detail ? detail.template_ruler : null);
+  showWall();
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;
   if (adopted) {
@@ -1564,18 +1602,28 @@ function shownIsSelected(id) {
   return false;
 }
 
-async function sendJob(id, path, waiting, done, stopFor = "") {
-  if (!id || sendingJob || !shownIsSelected(id)) return;
-  sendingJob = id;
+// 同一筆又送了一個動作（頁底與並排卡片算同一筆）、或換看別的紀錄，之前那一個就作廢：不再重讀，也不再寫那一句（#2182）。
+const sendTurns = new Map();
+function newTurn(id) {
+  const turn = (sendTurns.get(id) ?? 0) + 1;
+  sendTurns.set(id, turn);
   jobFacts.set(id, {...jobFacts.get(id), problem: ""});
-  say("job-message", waiting);
+  return () => sendTurns.get(id) !== turn;  // 作廢了沒
+}
+// here：右欄還是送出時那一筆，或已經點進這一次；問過才停的那一趟沿用第一次按的那一份，不照問完時選著的那一筆重認。
+async function sendJob(id, path, waiting, done, stopFor = "", from = null) {
+  if (!id || sendingJob || !shownIsSelected(id)) return;
+  const stale = newTurn(id), looking = selectedJob, since = selectionSeq;
+  const here = from ?? (() => selectedJob === id || (selectedJob === looking && selectionSeq === since));
+  sendingJob = id;
+  if (here()) say("job-message", waiting);
   paintFoot();
-  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message");
+  const reply = await api(path + window.finishSteps.agreed(stopFor), {}, "job-message", here);
   sendingJob = null;
   if (reply.body.stop_asks) {  // 會丟掉算到一半的那一段：先問，還沒停（#2137）
     say("job-message", "");
     paintFoot();
-    if (await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for);
+    if (here() && !stale() && await window.finishSteps.askStop(reply.body.stop_asks)) await sendJob(id, path, waiting, done, reply.body.stop_for, here);
     return;
   }
   if (!reply.ok && reply.body.cannot_resume) {  // 清單是更新之前的：先照這個回覆換成現在的樣子，再重讀一次
@@ -1590,15 +1638,19 @@ async function sendJob(id, path, waiting, done, stopFor = "") {
     return;
   }
   if (!reply.ok) {
-    if (stopFor && id === selectedJob) await refreshJob();  // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉
-    say("job-message", errorText(reply), true);
+    // 問的那一步已經結束：先換成現在的樣子再講，不然下一次輪詢看到狀態變了就把話清掉。這一趟被輪詢搶先、還沒換上去就再讀一次（#2182）。
+    if (stale() && here()) say("job-message", "");  // 等回覆時同一筆又從並排卡片送了一個：「送出中…」收掉，原因不寫
+    const picked = selectionSeq, outdated = () => stale() || picked !== selectionSeq;
+    while (stopFor && id === selectedJob && !outdated() && !(await refreshJob())) { /* 再讀 */ }
+    if (outdated()) { paintFoot(); return; }
+    if (here()) say("job-message", errorText(reply), true);
     if (id !== selectedJob) jobFacts.set(id, {...jobFacts.get(id), problem: errorText(reply)});  // 沒選著那一次時右欄沒有那一句的位置，寫在頁底
     paintFoot();
     return;
   }
   ++stateEpoch;
   ++busyEpoch;
-  say("job-message", typeof done === "function" ? done(reply.body) : done);
+  if (here()) say("job-message", typeof done === "function" ? done(reply.body) : done);
   if (id === selectedJob) await refreshJob();
   else jobFacts.delete(id);
   refreshJobs();

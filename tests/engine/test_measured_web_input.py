@@ -95,6 +95,9 @@ def test_mainline_existing_forms_and_preview_values_are_unchanged() -> None:
     # Astra 補審 #1174 r1-1 起薄板層多一格選填的板厚（只算總深）；拿掉那一格，其餘表單要跟施工前那一份逐值相同。
     board_fields = cast(dict[str, object], forms['board']['fields'])
     assert board_fields.pop('thickness_m') == {'label': '板厚', 'unit': 'm', 'options': {}, 'default': None}
+    # #2188 起多孔模型那一格多一個「選單不列」的標記（只有 Miki）；同樣先核內容再拿掉，選項照舊逐值比。
+    porous_fields = cast(dict[str, dict[str, object]], forms['porous']['fields'])
+    assert porous_fields['model'].pop('unlisted') == ['miki']
     assert {kind: forms[kind] for kind in control['forms']} == control['forms']
     presets = input_defaults()['construction_presets']
     assert isinstance(presets, list)

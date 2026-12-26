@@ -11,9 +11,12 @@ import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
+from aosr.gui.zone_result_routes import ZoneResultView, with_verdict
 from aosr.reporting.result import SchemeResult
+from tests.engine._gui_best_cases import reevaluated
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
 
 FIRST, SECOND, THIRD = "1" * 32, "2" * 32, "3" * 32
@@ -127,3 +130,76 @@ def test_someone_else_started_it_but_the_table_then_cannot_be_read_says_why(
         expect(page.locator("#zone-state")).to_have_text(broken)
         assert sent == [None]
         assert watched.page_errors == []
+
+
+COMPUTING = "原牆還在算，先不推薦"
+OUT = "被淘汰（聲道音量差超線）"
+
+
+def _said(state: str, **extra: object) -> dict[str, object]:
+    """伺服器真的會給的那一份：結論由正式的 ``with_verdict`` 補，不是考卷自己寫的。"""
+    return with_verdict(ZoneResultView.model_validate(_zones(state, **extra)), "run").model_dump(mode="json")
+
+
+@pytest.mark.parametrize("trouble", ["開算被拒", "開了以後附表讀不到", "算到一半附表讀不到"])
+def test_the_first_sentence_never_says_computing_next_to_the_reason_it_did_not(
+        tmp_path: Path, browser: Browser, result: SchemeResult, trouble: str) -> None:
+    """原牆開不了、或附表重讀不到：原牆那一行講原因，第一句不准同時說「還在算」；淘汰原因照樣留在第一句（#2166 審查）。"""
+    _save(tmp_path, reevaluated(result, mismatch_db=8.0))
+    sent: list[object] = []
+    reason = "原牆基準沒有開始：考卷故意的" if trouble == "開算被拒" else "分區附表讀不出來：考卷故意的"
+    waiting = _said("none", can_start=True, auto_start=True)
+    unread: tuple[int, dict[str, object]] = (500, {"error": reason})
+    running = _said("running", running=True, baseline_run_id=FIRST)
+    views: list[dict[str, object] | tuple[int, dict[str, object]]] = [running if trouble == "算到一半附表讀不到" else waiting]
+    if trouble != "開算被拒":
+        views.append(unread)
+    starts: list[tuple[int, dict[str, object]]] = [(400, {"error": reason}) if trouble == "開算被拒" else (200, {"run_id": FIRST})]
+
+    def runs(page: Page) -> None:
+        page.route(f"**/api/runs/{FIRST}", lambda route: route.fulfill(json={"status": "done"}))
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/", fake_clock=True) as watched:
+        page = watched.page
+        _routes(page, views, starts, sent, runs)
+        page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        first = page.locator("#result-headline")
+        if trouble == "算到一半附表讀不到":
+            expect(first).to_contain_text(f"{OUT}，{COMPUTING}。", timeout=60_000)  # 這時真的在算
+            page.clock.run_for(6_000)
+        expect(page.locator("#baseline-say")).to_have_text(reason, timeout=60_000)
+        expect(first).to_contain_text(OUT)
+        expect(first).not_to_contain_text("原牆還在算")
+        expect(page.locator("#result-choices [data-recommended=true]")).to_have_count(0)
+        assert sent == ([] if trouble == "算到一半附表讀不到" else [None])
+        assert watched.page_errors == []
+
+
+def test_the_first_sentence_says_computing_only_once_it_really_is_then_the_comparison(
+        tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
+    """自己送的開算還沒回來：第一句先不說在算；真的在算了才說，算完換成跟原牆比的那一句（定案卡 3，#2166）。"""
+    _save(tmp_path, result)
+    sent: list[object] = []
+    held: list[Route] = []
+    loses = _zones("done", baseline_run_id=FIRST) | {"verdict": {
+        "text": "總分比原牆差 0.63，推薦維持原牆", "recommend": "original", "waiting": False}}
+    views = [_said("none", can_start=True, auto_start=True), _said("running", running=True, baseline_run_id=FIRST), loses]
+
+    def more(page: Page) -> None:
+        page.route(f"**/api/results/{RUN_ID}/zones/baseline", lambda route: held.append(route))
+        page.route(f"**/api/runs/{FIRST}", lambda route: route.fulfill(json={"status": "done"}))
+
+    with _serve(tmp_path) as base, _open(browser, f"{base}/", fake_clock=True) as watched:
+        page = watched.page
+        _routes(page, views, [], sent, more)
+        with page.expect_request(f"**/api/results/{RUN_ID}/zones/baseline"):
+            page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
+        first = page.locator("#result-headline")
+        expect(first).not_to_be_empty(timeout=60_000)
+        expect(first).not_to_contain_text("原牆還在算")
+        held[0].fulfill(json={"run_id": FIRST})
+        expect(first).to_contain_text(f"{COMPUTING}。")
+        page.clock.run_for(6_000)
+        expect(first).to_contain_text("總分比原牆差 0.63，推薦維持原牆。")
+        expect(first).not_to_contain_text("原牆還在算")
+        assert len(held) == 1 and watched.page_errors == []

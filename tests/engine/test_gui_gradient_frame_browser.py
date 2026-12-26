@@ -27,6 +27,7 @@ from aosr.gui.gradient_follow import ADOPTED_FILE, Adoption
 from aosr.gui.gradient_jobs import GradientJob, GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.surrogate_slots import surrogate_path
+from aosr.gui.zone_result_routes import ZoneResultView, with_verdict
 from aosr.materials import library
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
@@ -172,6 +173,8 @@ def site(tmp_path_factory: pytest.TempPathFactory, browser: Browser) -> Iterator
         _put_records(site)
         with _serve(site.folder, site.launcher, 2) as site.base, _open(browser, "about:blank") as site.watched:
             site.page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
+            # 放進 04 的那一筆只有狀態、沒有結果檔：這一頁會去問它跟原牆比得怎樣（#2166），回沒有分區、沒有那一句。
+            site.page.route(f"**/api/results/{'ad' * 16}/zones", lambda route: route.fulfill(json={"zoned": False}))
             yield site
 
 
@@ -346,6 +349,66 @@ def test_the_footer_has_one_main_button_in_every_state(site: Site) -> None:
             page.locator("#plan-foot .finish-log").click()
             expect(page.locator("#job-block details[open]").first).to_be_visible()
     _quiet(site)
+
+
+def _wall(state: str, **extra: object) -> dict[str, object]:
+    """放進 04 那一筆的附表，結論由正式的 ``with_verdict`` 補。"""
+    view = ZoneResultView.model_validate({"zoned": True, "state": state, "baseline_run_id": "be" * 16} | extra)
+    return with_verdict(view, "run").model_dump(mode="json")
+
+
+@pytest.mark.parametrize("case", ["一開始就沒算成", "在算、後來沒算成", "在算、後來那一筆不見了", "在算、後來讀不到"])
+def test_a_wall_that_is_not_being_computed_is_never_said_to_be(site: Site, browser: Browser, case: str) -> None:
+    """只開這一頁不會替原牆開算：原牆沒算成（04 還能自動重開）時不掛「還在算」，也不一直重問；真的在算時照講，
+    之後沒算成、或附表讀不到，那一句就收掉；讀得到了再照講比較的結論（#2166 審查）。"""
+    failed = _wall("failed", auto_start=True, can_start=True, attempts=1)
+    loses = _wall("done", verdict={"text": "總分比原牆差 0.63，推薦維持原牆", "recommend": "original"})
+    running = _wall("running", running=True)
+    unread: dict[str, object] = {"error": "考卷故意的"}
+    plans: dict[str, list[tuple[int, dict[str, object]]]] = {
+        "一開始就沒算成": [(200, failed)], "在算、後來沒算成": [(200, running), (200, failed)],
+        "在算、後來那一筆不見了": [(200, running), (200, failed)], "在算、後來讀不到": [(200, running), (503, unread), (200, loses)]}
+    replies = plans[case]
+    asked, ended = list[int](), [False]
+
+    def zones(route: Route) -> None:
+        status, body = replies[min(len(asked), len(replies) - 1)]
+        asked.append(status)
+        route.fulfill(status=status, json=body)
+
+    with _open(browser, "about:blank", fake_clock=True) as watched:
+        page = watched.page
+        page.route(f"**/api/results/{'ad' * 16}/zones", zones)
+        gone = 404 if case == "在算、後來那一筆不見了" else 200
+        page.route(f"**/api/runs/{'be' * 16}", lambda route: route.fulfill(
+            status=gone if ended[0] else 200, json={"status": "failed" if ended[0] else "running"} if gone == 200 or not ended[0] else unread))
+        verdict, foot = page.locator("#job-verdict"), page.locator("#plan-foot small")
+
+        def later(seconds: int) -> None:
+            page.clock.run_for(seconds * 1000)
+            page.wait_for_function("() => !polling && ![...wallSaid.values()].some(item => item.asking)")
+
+        with page.expect_response(f"**/api/results/{'ad' * 16}/zones"):
+            page.goto(f"{site.base}/gradient?scheme={IN04}&job={site.jobs[IN04]}")
+        if len(replies) > 1:
+            expect(verdict).to_have_text("原牆還在算，先不推薦。")
+            expect(foot).to_contain_text("原牆還在算，先不推薦。")
+            later(32)
+            assert asked == [200]  # 在算時只輪詢原牆那一筆，不重讀附表
+            ended[0] = True
+            with page.expect_response(f"**/api/results/{'ad' * 16}/zones"):
+                page.clock.run_for(5000)
+        expect(verdict).to_be_hidden()
+        expect(foot).not_to_contain_text("原牆還在算")
+        for _ in range(2):
+            later(32)
+        if case == "在算、後來讀不到":
+            expect(verdict).to_have_text("總分比原牆差 0.63，推薦維持原牆。")
+        else:
+            expect(verdict).to_be_hidden()
+            expect(foot).not_to_contain_text("原牆還在算")
+        assert asked == [status for status, _ in replies]  # 沒有別的可等就不再問
+        assert watched.page_errors == []
 
 
 def test_auto_lists_both_runs_before_start_sends_exactly_those_and_the_old_one_survives_another(site: Site) -> None:
