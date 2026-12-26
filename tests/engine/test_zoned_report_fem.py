@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from aosr.physics import fem_batch, fem_helmholtz as fem, fem_sweep_systems, rep
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemKey
+from tests.engine import _box_lining_probe, _plan_lining_probe
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._precision_contracts import contract_value
@@ -120,3 +122,70 @@ def test_zoned_fem_slice_cli_roundtrip_and_material_mismatch(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="鑰匙"):
         fem_slices.energies_from_shards([shard], scheme=small_scheme(zoned=True, changed=True), capabilities=CAPABILITIES,
             directivity=DIRECTIVITY, physics_identity=shard.physics_identity)
+
+
+# ---- 長方形房間的貼材佔真的體積（#2168）：每個入口同一個答案 ----
+# 題目、參考答案與門檻都是非長方形房那一套（#2167），做法寫在 ``_box_lining_probe`` 同名函式；這裡全部走長方形房
+# 自己的入口，所以改動前的主線也跑得起來、只是數字不對。
+
+@pytest.fixture(scope="module")
+def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
+    """全部在同一支子行程量一次。"""
+    return _box_lining_probe.measure(
+        tmp_path_factory.mktemp("lining"), "box_equals_zero_cut_plan", "box_is_reciprocal",
+        "box_without_volume_is_untouched", "box_scheme_refusals", "box_slice_key_and_entries",
+        "box_field_planes_see_the_lining")
+
+
+def test_box_equals_a_zero_cut_plan_with_the_same_linings(box_lining: dict[str, dict[str, object]]) -> None:
+    """同一間房、同一組貼材（包布棉加空腔、挖掉的圓孔板、天花半面棉）：長方形房與零切角平面房同一個答案。前牆同一面時是
+    同一張網格，只准差捨入；換一面當前牆是另一張網格，用離散誤差的尺。一次一對的入口跟整批的只准差捨入。
+
+    「換前牆只差離散誤差」只對厚度不同的相鄰貼材成立（這間房就是）。相鄰兩塊一樣厚、材料不同時，牆角重疊處照決策紙
+    ``wall-constructions-three-lanes-komatsu-measured-table.md``「較厚的佔走，一樣厚照牆名順序」給誰；平面房換了前牆，同一面
+    牆的名字跟著變、重疊處就換一塊佔，兩邊差的是佔位規則，不是網格誤差，不能拿這裡的 2% 去量。"""
+    found = box_lining["box_equals_zero_cut_plan"]
+    assert "error" not in found, found
+    batch, single, turned = (cast(dict[str, float], found[name]) for name in ("batch", "one_by_one", "other_front_wall"))
+    assert batch["pointwise"] < 1e-9 and single["pointwise"] < 1e-9, found
+    assert turned["relative"] < 0.02, found
+    _plan_lining_probe.assert_pointwise(turned)
+
+
+def test_swapping_speaker_and_seat_in_a_lined_box_changes_nothing(box_lining: dict[str, dict[str, object]]) -> None:
+    found = box_lining["box_is_reciprocal"]
+    assert "error" not in found, found
+    assert cast(float, found["pointwise"]) < 1e-9, found
+
+
+def test_a_box_without_lining_volume_is_bit_for_bit_the_old_answer(box_lining: dict[str, dict[str, object]]) -> None:
+    """固定阻抗、多層原牆、只有布的貼材與它們的分區：跟長方形房原本那張網格、原本那支組裝逐位相同。"""
+    assert box_lining["box_without_volume_is_untouched"] == dict.fromkeys(("plain", "layered", "fabric", "zones"), True)
+
+
+def test_whole_box_schemes_refuse_what_the_volume_cannot_solve(box_lining: dict[str, dict[str, object]]) -> None:
+    """整份方案走分片：棉裡的喇叭、座位與三木高流阻都停，三木點名層、模型、頻率與建議；棉外 1 公分與小松放行。
+    低頻能量由外面給的方案只用表面阻抗，三木不該擋它。"""
+    found = {name: str(text) for name, text in box_lining["box_scheme_refusals"].items()}
+    assert {name for name, text in found.items() if text} == {"speaker", "seat", "miki"}, found
+    assert "喇叭 left" in found["speaker"] and "座位 main" in found["seat"] and "floor" in found["seat"]
+    for words in ("floor", "第 1 層", "Miki", "負耗散", "72900", "Komatsu"):
+        assert words in found["miki"], (words, found)
+
+
+def test_box_slice_key_and_every_entry_carry_the_lining(box_lining: dict[str, dict[str, object]]) -> None:
+    """分片鑰匙帶貼材、讀得回來、厚度不同就不同把；沒貼材的方案鑰匙與送出的引數都沒有這一格。分片與結果頁聲壓場逐位相同。"""
+    found = dict(box_lining["box_slice_key_and_entries"])
+    assert cast(float, found.pop("report_against_slice")) < 1e-9, found
+    assert found == {"addresses": {"bare": [], "thin": ["floor"], "thick": ["floor"], "mixed": ["ceiling.r", "floor"]}, "bare_key_has_no_lining": True,
+                     "round_trip": True, "thickness_differs": True, "solver_gets_linings": [True, False],
+                     "field_equals_slice": True}
+
+
+def test_box_field_planes_show_the_pressure_inside_and_in_front_of_linings(box_lining: dict[str, dict[str, object]]) -> None:
+    """結果頁的聲壓場：座位那一點等於座位能量；近乎不存在的布後面的空腔跟空房同一點一樣；挖掉的那面牆取前表面的聲壓；
+    近乎實牆的布兩側各取自己那一側。"""
+    found = box_lining["box_field_planes_see_the_lining"]
+    assert "error" not in found, found
+    assert cast(float, found["seat"]) < 1e-9 and cast(float, found["cavity"]) < 0.02 and cast(float, found["carved"]) < 1e-9, found
+    assert cast(float, found["solid_front"]) < 1e-9 and cast(float, found["solid_behind"]) < 1e-6, found
