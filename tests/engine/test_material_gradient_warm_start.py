@@ -2,11 +2,17 @@
 
 合成目標（不走替身、父行程單精度）：二維二次式，一個方向曲率大到只收得下 initial_step 的十六分之一附近、另一個方向
 曲率小，走滿步數上限都不會碰到「梯度夠小」。目標裡記下每一次求值的 θ，按順序跟這裡獨立推出來的試探點逐一比對。
+
+後半（#2176）是空腔重調的單步改善早停：同樣是合成目標、不走替身，併在這一支共用底座（#2072）。
 """
 from __future__ import annotations
 
+import json
 import math
 import signal
+from collections.abc import Sequence
+from itertools import pairwise
+from pathlib import Path
 from types import FrameType
 
 import jax
@@ -14,11 +20,17 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient import material_gradient as gradient_search
+from aosr.gradient import material_gradient_ledger as ledger
+from aosr.gradient import material_gradient_loop as loop
+from aosr.gradient import report
 from aosr.gradient.material_gradient_loop import line_search_trials
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
+from tests.engine._material_gradient_loop_probe import _start_ledger as start_ledger
+from tests.engine._material_gradient_loop_probe import synthetic_header, synthetic_objective
 
 # 大曲率方向：Armijo 只收 α ≲ 2(1−c)/曲率 ≈ 1e-3，從 initial_step 0.01 起要回溯四次（收 0.01/16）。
 STEEP = 2000.0
@@ -168,3 +180,225 @@ def test_subnormal_steps_that_do_not_shrink_still_end_the_trial_count() -> None:
         signal.setitimer(signal.ITIMER_REAL, 0.0)
         signal.signal(signal.SIGALRM, previous)
     assert trials == 1, f"{_TRIAL_COUNT_SECONDS} 秒內沒數完（步長乘了不變小、迴圈出不來）" if trials is None else trials
+
+
+# ---- #2176（Florian 2026-12-25）：重調某一步改善不超過 [retune].improvement_stop 就提早停 ----
+
+# 一面、棉厚與空腔兩格；目標只看空腔：曲率越小每步改善越小。空腔從 0.05 起、最低點 0.2 在盒界內。
+ONE_SURFACE = (("a", "glass_wool_48k_50mm_gap50"),)
+CAVITY_BEST = 0.2
+EARLY_STOP = "單步改善早停"
+
+
+def _with_retune(base: MaterialGradientSettings, **changes: object) -> MaterialGradientSettings:
+    """照設定檔的檢查換 [retune] 的格子；值給 None 是拿掉那一格（沒有這條規則，加欄之前的樣子）。"""
+    document = base.model_dump()
+    document["retune"] = {key: value for key, value in {**document["retune"], **changes}.items() if value is not None}
+    return MaterialGradientSettings.model_validate(document)
+
+
+def _surface(settings: MaterialGradientSettings, surfaces: Sequence[tuple[str, str]] = ONE_SURFACE,
+             ) -> tuple[tuple[gradient_search.SurfaceDesign, ...], NDArray[np.float32]]:
+    presets = load_construction_presets(config_path("construction_presets.toml"))
+    designs = gradient_search.designs_from_presets(tuple(surfaces), settings, presets)
+    start = gradient_search.snap_to_specs(gradient_search.baseline_theta(designs), designs).theta
+    return designs, start.astype(np.float32)
+
+
+def _bowl(weight: float) -> gradient_search.ChainObjective:
+    def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
+        shift = theta[1] - CAVITY_BEST
+        value = weight * shift * shift
+        return value, _aux(value)
+    return objective
+
+
+def _retune(weight: float, settings: MaterialGradientSettings) -> gradient_search.DescentResult:
+    designs, start = _surface(settings)
+    return gradient_search.retune_cavities(_bowl(weight), start, designs, settings)
+
+
+def _gains(steps: Sequence[gradient_search.DescentStep]) -> list[float]:
+    return [before.value - after.value for before, after in pairwise(steps)]
+
+
+@pytest.mark.parametrize(("weight", "taken"), ((1.0, 1), (40.0, 3)), ids=("第一步就太小", "前兩步明顯、第三步太小"))
+def test_retune_stops_at_the_first_step_that_gains_too_little(weight: float, taken: int) -> None:
+    """抓改善太小還一路走滿：正式設定（0.005 分、最多 5 步），第一個改善不超過 0.005 的那一步照收、之後不再求值，
+    停止原因記「單步改善早停」；前面每一步的改善都超過 0.005。每一步都一次就過，所以求值次數恰是起點加步數。"""
+    settings = _product()
+    result = _retune(weight, settings)
+    gains = _gains(result.steps)
+    assert (len(gains), result.stop_reason) == (taken, EARLY_STOP)
+    assert gains[-1] <= 0.005 < min(gains[:-1], default=math.inf)
+    assert result.evaluations == 1 + taken
+    assert result.theta.tobytes() == np.asarray(result.steps[-1].theta, dtype=np.float32).tobytes()
+
+
+def test_retune_with_clear_gains_still_walks_every_step() -> None:
+    """抓改善明顯也被早停：每步都賺超過 0.005 就照舊走滿 5 步、記「步數到上限」，跟沒有這條規則時逐位相同。"""
+    settings = _product()
+    result = _retune(10.0, settings)
+    assert min(_gains(result.steps)) > 0.005
+    assert (len(result.steps) - 1, result.stop_reason) == (settings.retune.steps, gradient_search.STOP_MAX_STEPS)
+    assert _record_bytes(result) == _record_bytes(_retune(10.0, _with_retune(settings, improvement_stop=None)))
+
+
+def test_gain_equal_to_the_limit_stops_and_one_float_above_does_not() -> None:
+    """抓「≤」寫成「<」：先量第二步的改善 X，門檻設成 X 就停在第二步；門檻比 X 小一個浮點數，第二步不停、停在第三步
+    （曲率固定，每步改善逐步變小）。"""
+    settings = _product()
+    gains = _gains(_retune(10.0, _with_retune(settings, improvement_stop=None)).steps)
+    assert gains == sorted(gains, reverse=True) and gains[1] > gains[2]
+    for limit, taken in ((gains[1], 2), (math.nextafter(gains[1], 0.0), 3)):
+        result = _retune(10.0, _with_retune(settings, improvement_stop=limit))
+        assert (len(result.steps) - 1, result.stop_reason) == (taken, EARLY_STOP)
+
+
+def test_no_gain_or_a_loss_counts_as_too_little() -> None:
+    """抓只認正的小改善：剛好等於門檻、沒有改善、變差（浮點捨入才會出現，線搜尋不收變差的步）都算太小；
+    大一個浮點數不算；沒有這條規則時永遠不算。"""
+    small = gradient_search.gains_too_little
+    assert [small(before, after, 0.005) for before, after in (
+        (0.005, 0.0), (1.0, 1.0), (1.0, 1.25), (1.004, 1.0), (math.nextafter(0.005, 1.0), 0.0), (1.01, 1.0))] == [
+        True, True, True, True, False, False]
+    assert not small(1.0, 1.0, None)
+
+
+def test_other_stop_reasons_keep_their_own_words() -> None:
+    """抓停止原因混在一起：走到步數上限的那一步就算改善太小，記的仍是「步數到上限」（沒有提早）；一步都走不動
+    （起點就在最低點）記「步長到下限」，不冒充早停。"""
+    settings = _product()
+    last = _retune(1.0, _with_retune(settings, steps=1))
+    assert (len(last.steps) - 1, last.stop_reason) == (1, gradient_search.STOP_MAX_STEPS)
+    assert _gains(last.steps)[0] <= 0.005
+    designs, start = _surface(settings)
+    start[1] = np.float32(CAVITY_BEST)
+    stuck = gradient_search.retune_cavities(_bowl(1.0), start, designs, settings)
+    assert (len(stuck.steps) - 1, stuck.stop_reason) == (0, gradient_search.STOP_STEP)
+    # 前半的連續下降沒有這條規則：每步改善都不超過 0.005 照樣往下走。
+    assert EARLY_STOP in gradient_search.STOP_REASONS
+    descent = gradient_search.projected_descent(_bowl(1.0), _surface(settings)[1], gradient_search.design_bounds(designs),
+                                                settings.descent.model_copy(update={"max_steps": 4}), limits=())
+    assert max(_gains(descent.steps)) <= 0.005 and (len(descent.steps) - 1, descent.stop_reason) == (
+        4, gradient_search.STOP_MAX_STEPS)
+
+
+def test_limit_lives_in_the_settings_file_and_moves_both_fingerprints(tmp_path: Path) -> None:
+    """抓門檻寫死在程式、壞值照收、或沒進設定指紋：正式檔是 0.005；負的、零、非有限、整數、字串都拒收；拿掉那一格讀成
+    「沒有這條規則」，內容跟加欄之前一樣；換值或拿掉，兩個指紋都變。"""
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    line = "improvement_stop = 0.005"
+    assert text.count(f"\n{line}\n") == 1
+
+    def load(replacement: str) -> MaterialGradientSettings:
+        path = tmp_path / "settings.toml"
+        path.write_text(text.replace(f"\n{line}\n", f"\n{replacement}\n"), encoding="utf-8")
+        return load_material_gradient_settings(path)
+
+    product = _product()
+    assert product.retune.improvement_stop == 0.005
+    for bad in ("-0.005", "0.0", "nan", "inf", "-inf", "1", '"0.005"', "true"):
+        with pytest.raises(ValueError, match="improvement_stop"):
+            load(f"improvement_stop = {bad}")
+    before, other = load(""), load("improvement_stop = 0.006")
+    assert before.retune.improvement_stop is None
+    assert before.model_dump(mode="json")["retune"] == {"steps": 5}
+    assert len({item.fingerprint for item in (product, before, other)}) == 3
+    assert len({item.full_fingerprint for item in (product, before, other)}) == 3
+
+
+# 兩面：a 換規格賺得多、空腔也要調；兩本帳在父行程用單精度跑（θ 寫進帳本不丟位數）。
+TWO_SURFACES = (("a", "glass_wool_48k_50mm_gap50"), ("b", "glass_wool_48k_50mm_gap50"))
+
+
+def _searched(folder: Path, settings: MaterialGradientSettings, name: str) -> tuple[
+        Path, ledger.MaterialGradientHeader, tuple[gradient_search.SurfaceDesign, ...], gradient_search.ChainObjective]:
+    """候選確認整場（合成目標）寫一本帳。"""
+    designs, _ = _surface(settings, TWO_SURFACES)
+    header, objective = synthetic_header(designs, settings), synthetic_objective(designs, [0])
+    path = folder / name
+    theta = start_ledger(path, header, designs, objective, gradient_search.baseline_theta(designs).astype(np.float32))
+    loop.run_rounds(objective, theta, designs, settings, path, header)
+    return path, header, designs, objective
+
+
+def _segments(rows: Sequence[ledger.MaterialGradientRow]) -> list[list[ledger.MaterialGradientRow]]:
+    found: dict[tuple[str, int | None, str | None], list[ledger.MaterialGradientRow]] = {}
+    for row in rows:
+        if row.phase in ("baseline_retune", "candidate_retune"):
+            found.setdefault((row.phase, row.round, row.candidate), []).append(row)
+    return list(found.values())
+
+
+def test_early_stop_is_written_read_back_resumed_and_reported(tmp_path: Path) -> None:
+    """抓早停只活在記憶體：整場跑完的帳本，每一段重調記的停止原因都跟讀回的數字對得上，基準與候選都有早停的；從每一輪的
+    決定列之後截斷再接續，逐列相同（秒數除外）；報告在基準與候選那兩行寫出走幾步、停在哪一個原因。"""
+    settings = _product()
+    path, header, designs, objective = _searched(tmp_path, settings, "ledger.jsonl")
+    _, rows = ledger.read_ledger(path, expected_header=header)
+    early = set()
+    for segment in _segments(rows):
+        gains = [before.value - after.value for before, after in pairwise(segment)]
+        assert all(gain > 0.005 for gain in gains[:-1])
+        if segment[-1].stop_reason == EARLY_STOP:
+            assert gains[-1] <= 0.005 and len(gains) < settings.retune.steps
+            early.add(segment[0].phase)
+    assert early == {"baseline_retune", "candidate_retune"}
+    whole = [row.model_dump(mode="json", exclude={"seconds"}) for row in rows]
+    lines = path.read_bytes().splitlines(keepends=True)
+    decisions = [index for index, row in enumerate(rows) if row.phase == "round_decision"]
+    assert len(decisions) >= 2
+    for keep in (decisions[0] + 1, decisions[0] + 2):
+        cut = tmp_path / f"cut{keep}.jsonl"
+        cut.write_bytes(b"".join(lines[:keep + 1]))
+        loop.resume_rounds(objective, designs, settings, cut, header)
+        assert [row.model_dump(mode="json", exclude={"seconds"}) for row in ledger.read_ledger(cut)[1]] == whole
+    said = report._round_lines(rows, True)
+    for word in ("基準重調後", "候選 "):
+        assert any(word in line and f"停止原因「{EARLY_STOP}」" in line for line in said)
+
+
+def test_ledger_refuses_a_stop_reason_its_own_numbers_deny(tmp_path: Path) -> None:
+    """抓帳本亂記照收：早停那一段改記別的原因、標頭沒記門檻卻有早停、門檻改小讓那一步不算太小、門檻改大讓該停的沒停、
+    前半連續下降記早停，讀回都拒收。"""
+    path, header, _, _ = _searched(tmp_path, _product(), "ledger.jsonl")
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    early = next(index for index, item in enumerate(documents) if item.get("stop_reason") == EARLY_STOP)
+    assert documents[0]["retune_improvement_stop"] == 0.005
+
+    def refuse(match: str, index: int, **changes: object) -> None:
+        changed = [{**item, **changes} if at == index else item for at, item in enumerate(documents)]
+        if index == 0 and changes == {"retune_improvement_stop": None}:
+            del changed[0]["retune_improvement_stop"]
+        target = tmp_path / "changed.jsonl"
+        target.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in changed), encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            ledger.read_ledger(target)
+
+    refuse("改善", early, stop_reason=gradient_search.STOP_STEP)
+    refuse("早停", 0, retune_improvement_stop=None)
+    refuse("早停", 0, retune_improvement_stop=1.0e-12)
+    refuse("改善", 0, retune_improvement_stop=1.0e6)
+    row = {**documents[early], "phase": "descent", "round": None, "candidate": None}
+    with pytest.raises(ValueError, match="連續下降"):
+        ledger.MaterialGradientRow.model_validate(row)
+
+
+def test_ledger_from_before_the_rule_reads_back_but_cannot_be_continued(tmp_path: Path) -> None:
+    """抓舊資料夾打不開、或悄悄用新規則接下去：沒有這條規則時寫的帳本（標頭沒有那一格、改善很小照樣走滿步數）讀得回、
+    報告照印；拿新設定接續就拒收、講明是設定指紋不同，帳本一個位元組都沒動。用舊設定接續照舊。"""
+    old_settings = _with_retune(_product(), improvement_stop=None)
+    path, old_header, designs, objective = _searched(tmp_path, old_settings, "old.jsonl")
+    before = path.read_bytes()
+    assert b"improvement_stop" not in before
+    read, rows = ledger.read_ledger(path)
+    assert read == old_header
+    assert any(len(segment) - 1 == old_settings.retune.steps and min(
+        first.value - second.value for first, second in pairwise(segment)) <= 0.005 for segment in _segments(rows))
+    assert any(f"停止原因「{gradient_search.STOP_MAX_STEPS}」" in line for line in report._round_lines(rows, True))
+    header = synthetic_header(designs, _product())
+    with pytest.raises(ValueError, match="settings_fingerprint"):
+        loop.resume_rounds(objective, designs, _product(), path, header)
+    assert path.read_bytes() == before
+    assert loop.resume_rounds(objective, designs, old_settings, path, old_header).stop_reason == rows[-1].stop_reason

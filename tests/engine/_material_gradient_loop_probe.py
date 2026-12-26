@@ -66,7 +66,7 @@ def synthetic_header(designs: tuple[gradient_search.SurfaceDesign, ...],
         physics_identity="synthetic", surfaces=tuple((design.surface_id, design.preset_id) for design in designs),
         variable_names=gradient_search.design_names(designs), settings_fingerprint=settings.fingerprint,
         objective_fingerprint=hashlib.sha256(b"synthetic").hexdigest(), kept_digests={},
-        score_constants=SYNTHETIC_SCORES)
+        score_constants=SYNTHETIC_SCORES, retune_improvement_stop=settings.retune.improvement_stop)
 
 
 def synthetic_objective(designs: tuple[gradient_search.SurfaceDesign, ...], counter: list[int],

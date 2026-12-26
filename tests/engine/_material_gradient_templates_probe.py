@@ -115,7 +115,7 @@ def synthetic_header(settings: MaterialGradientSettings, surfaces: rounds.Surfac
         objective_fingerprint=hashlib.sha256(b"synthetic").hexdigest(),
         base_ledger_sha256=hashlib.sha256(b"synthetic-base").hexdigest(), initial_surfaces=surfaces,
         kept_digests={name: material_digest(material) for name, material in kept.items()},
-        score_constants=SYNTHETIC_SCORES)
+        score_constants=SYNTHETIC_SCORES, retune_improvement_stop=settings.retune.improvement_stop)
 
 
 def start_point(context: rounds.TemplateContext, surfaces: rounds.Surfaces) -> templates.TemplateStart:
