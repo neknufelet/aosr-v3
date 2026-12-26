@@ -500,8 +500,10 @@ def test_template_ledger_refuses_early_stop_its_header_does_not_have(runs: tuple
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert documents[0]["retune_improvement_stop"] == _settings().retune.improvement_stop
     early = next(index for index, row in enumerate(documents) if row.get("stop_reason") == gradient_search.STOP_SMALL_GAIN)
-    without = {key: value for key, value in documents[0].items() if key != "retune_improvement_stop"}
-    for index, line in ((0, without), (early, {**documents[early], "stop_reason": gradient_search.STOP_STEP})):
+    without = {key: value for key, value in documents[0].items() if not key.startswith("retune_")}
+    # 沒走滿 5 步的早停改記「步數到上限」也拒收（真替身那一場的帳本；走滿的反過來記在 test_material_gradient_warm_start）。
+    for index, line in ((0, without), *((early, {**documents[early], "stop_reason": reason}) for reason in (
+            gradient_search.STOP_STEP, gradient_search.STOP_MAX_STEPS))):
         target = tmp_path / "changed.jsonl"
         changed = [line if at == index else row for at, row in enumerate(documents)]
         target.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in changed), encoding="utf-8")

@@ -43,7 +43,7 @@ steps = 5
 improvement_stop = 0.005
 
 [candidates]
-# 候選確認迴圈（在可行解用「梯度 × 實際規格跳距」挑候選、各自重調空腔後跟同步數重調的基準比）。
+# 候選確認迴圈（在可行解用「梯度 × 實際規格跳距」挑候選、各自重調空腔後跟同上限、同早停重調的基準比）。
 # 每一輪最多確認幾個候選（決策紙第 3 條「第一版預設 3 個，沒有理論保證」）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 max_per_round = 3
 # 改善門檻：基準重調後的目標 J 減候選重調後的目標 J 要「超過」這個值才換（帳本 value，六類目標 objective_total 的絕對差）。

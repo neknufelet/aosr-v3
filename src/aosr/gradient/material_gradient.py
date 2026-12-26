@@ -66,7 +66,7 @@ from aosr.scoring.gradient_objective_jax import (
 
 
 # 候選確認迴圈（``material_gradient_loop``）整場的停止原因，封閉集合；字面只說做過的事：
-# 「已確認」只指重調過、跟同步數重調的基準比過的候選。
+# 「已確認」只指重調過、跟同上限、同早停重調的基準比過的候選。
 LOOP_STOP_NO_IMPROVEMENT: Final = "已確認候選內沒有超過門檻"
 LOOP_STOP_NO_CANDIDATES: Final = "沒有候選"
 LOOP_STOP_MAX_ROUNDS: Final = "輪數到上限"

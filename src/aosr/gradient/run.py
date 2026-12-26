@@ -60,6 +60,7 @@ from aosr.config.construction_environment import construction_environment
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Wall
+from aosr.gradient.descent_stop import rule_conflict
 from aosr.gradient.gpu import single_precision_constants
 from aosr.gradient.gpu_preflight import ensure_start_precision
 from aosr.gradient.frequency_batch import frequency_batch_for
@@ -605,7 +606,8 @@ def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings
         kept_digests=digests, mount=header.mount,
         fixed_surfaces=header.fixed_surfaces, max_depths=header.max_depths, boundary_patches=header.boundary_patches,
         allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges,
-        scattering_digests=header.scattering_digests, retune_improvement_stop=header.retune_improvement_stop)
+        scattering_digests=header.scattering_digests, retune_improvement_stop=header.retune_improvement_stop,
+        retune_max_steps=header.retune_max_steps)
 
 
 def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,
@@ -699,6 +701,8 @@ def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientS
         raise ValueError(f"{TEMPLATES_FILE} 標頭記的庚二帳本摘要跟現在的 {LEDGER_FILE} 不同，不寫結果")
     if template_header.ties != header.ties:
         raise ValueError(f"{TEMPLATES_FILE} 標頭的綁定表跟 {LEDGER_FILE} 不同，不寫結果")
+    if (conflict := rule_conflict(header, template_header)) is not None:
+        raise ValueError(f"{conflict}，不寫結果")
     final = finished_result(template_rows)
     if final is None or last.decision is None or last.stop_reason is None:
         raise ValueError(f"{TEMPLATES_FILE} 沒有以帶停止原因的決定列結尾，沒有結果可寫")

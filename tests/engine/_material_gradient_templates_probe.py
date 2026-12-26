@@ -20,6 +20,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tests.engine._material_gradient_legacy import with_retune_rule
 from tests.engine._six_search_helpers import six_header_for, six_objective, weights
 
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
@@ -109,13 +110,13 @@ def synthetic_header(settings: MaterialGradientSettings, surfaces: rounds.Surfac
                      kept: dict[str, SurfaceMaterial]) -> templates.TemplateHeader:
     """合成目標沒有替身、評分常數與庚二帳本：那幾格填固定字樣（摘要格填固定字樣的 SHA-256）；其他照正式算。
     分數常數配合成目標（三個分項 v、v／2、v／8，加權起來是 v）：見 :data:`SYNTHETIC_SCORES`。"""
-    return templates.TemplateHeader(
+    return with_retune_rule(templates.TemplateHeader(
         ledger_version=templates.TEMPLATE_LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic",
         physics_identity="synthetic", settings_fingerprint=settings.full_fingerprint,
         objective_fingerprint=hashlib.sha256(b"synthetic").hexdigest(),
         base_ledger_sha256=hashlib.sha256(b"synthetic-base").hexdigest(), initial_surfaces=surfaces,
         kept_digests={name: material_digest(material) for name, material in kept.items()},
-        score_constants=SYNTHETIC_SCORES, retune_improvement_stop=settings.retune.improvement_stop)
+        score_constants=SYNTHETIC_SCORES), settings)
 
 
 def start_point(context: rounds.TemplateContext, surfaces: rounds.Surfaces) -> templates.TemplateStart:

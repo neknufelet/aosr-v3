@@ -36,7 +36,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import named_materials
 from aosr.gradient.depth_fit import family_fit, family_shallowest_m, fixed_material_depth_m
 from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL, expanded_fixed_surfaces, expanded_max_depths
-from aosr.gradient.descent_stop import STOP_SMALL_GAIN
+from aosr.gradient.descent_stop import STOP_SMALL_GAIN, rule_conflict
 from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
@@ -51,7 +51,7 @@ from aosr.gradient.run import (
 )
 from aosr.gradient.template_ledger import (
     LEGACY_TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TEMPLATE_LEDGER_VERSION,
-    TemplateDecision, TemplateOutcome, TemplateRow, decisions_seconds, read_template_ledger, template_progress,
+    TemplateDecision, TemplateHeader, TemplateOutcome, TemplateRow, decisions_seconds, read_template_ledger, template_progress,
 )
 from aosr.materials.construction_models import Assembly, ConstantImpedance, Layer, MountedOnWall, SurfaceMaterial
 from aosr.reporting.scheme import Scheme, load_scheme
@@ -115,7 +115,7 @@ def _retune_end(rows: Sequence[MaterialGradientRow] | Sequence[TemplateRow], pha
 def _early_stop_lines(header: MaterialGradientHeader) -> list[str]:
     """這一場有單步改善早停就講清楚門檻，免得看成異常；沒有這條規則的舊帳本不印。"""
     stop = header.retune_improvement_stop
-    return [] if stop is None else [f"{STOP_SMALL_GAIN}：重調某一步的改善不超過 {stop:g} 分就停在那一步，不是異常"]
+    return [] if stop is None else [f"{STOP_SMALL_GAIN}：重調某一步的改善不超過 {stop} 分就停在那一步，不是異常"]
 
 
 def _scores_of(row: MaterialGradientRow | TemplateRow | None, value: float) -> str:
@@ -405,8 +405,9 @@ def _template_round_lines(rows: Sequence[TemplateRow], current: bool) -> list[st
     return lines
 
 
-def _template_lines(folder: Path, ledger_version: str) -> tuple[list[str], TemplateRow | None]:
-    """換樣板一節與它最後一列決定（沒有就 None）；帳本沒有、讀不開、或跟主帳本（版本 ``ledger_version``）對不上時印一行原因。"""
+def _template_lines(folder: Path, main: MaterialGradientHeader) -> tuple[list[str], TemplateRow | None]:
+    """換樣板一節與它最後一列決定（沒有就 None）；帳本沒有、讀不開、或跟主帳本（標頭 ``main``）對不上時印一行原因。"""
+    ledger_version = main.ledger_version
     path = folder / TEMPLATES_FILE
     if not path.exists():
         return [TEMPLATE_HEADING, "  換樣板帳本：還沒有"], None
@@ -416,6 +417,8 @@ def _template_lines(folder: Path, ledger_version: str) -> tuple[list[str], Templ
         return [TEMPLATE_HEADING, f"  換樣板帳本讀不開：{type(error).__name__}：{error}"], None
     if (_TEMPLATE_VERSION_OF[ledger_version], file_sha256(folder / LEDGER_FILE)) != (header.ledger_version, header.base_ledger_sha256):
         return [TEMPLATE_HEADING, f"  換樣板帳本跟主帳本對不上（{header.ledger_version} 對 {ledger_version}），不是同一次搜尋的，不能用"], None
+    if (conflict := rule_conflict(main, header)) is not None:
+        return [TEMPLATE_HEADING, f"  {conflict}，不能用"], None
     evaluations, rounds, reason = template_progress(rows)
     legacy = [f"  換樣板帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}"] if any(row.screening_total is None for row in rows) else (
         [f"  換樣板帳本 {header.ledger_version}：{OLD_RULER_NOTE}"] if header.ledger_version == OLD_RULER_TEMPLATE_LEDGER_VERSION else [])
@@ -588,7 +591,7 @@ def stale_reasons(folder: Path, project: GradientProject, record: EndpointRecord
     current = file_sha256(ledger) if ledger.exists() else None
     if current != record.result_ledger_sha256:
         reasons.append("帳本檔跟終點綁的不同")
-    rows = read_ledger(ledger, legacy=True)[1] if current is not None else ()
+    header, rows = read_ledger(ledger, legacy=True) if current is not None else (None, ())
     last = rows[-1] if rows else None
     if last is None or last.phase != "round_decision" or last.stop_reason is None or last.decision is None:
         reasons.append("帳本沒收尾")
@@ -596,8 +599,11 @@ def stale_reasons(folder: Path, project: GradientProject, record: EndpointRecord
     current_templates = file_sha256(templates) if templates.exists() else None
     if current_templates != record.result_template_ledger_sha256:
         reasons.append("換樣板帳本檔跟終點綁的不同")
-    if current_templates is None or not _templates_closed(templates):
+    template_header, closed = _templates_state(templates)
+    if not closed:
         reasons.append("換樣板帳本沒收尾")
+    if header is not None and template_header is not None and (conflict := rule_conflict(header, template_header)) is not None:
+        reasons.append(conflict)
     if not result.exists():
         return [*reasons, "result.json 跟終點讀的不同"]
     if file_sha256(result) != record.result_sha256:
@@ -612,12 +618,13 @@ def stale_reasons(folder: Path, project: GradientProject, record: EndpointRecord
     return reasons
 
 
-def _templates_closed(path: Path) -> bool:
+def _templates_state(path: Path) -> tuple[TemplateHeader | None, bool]:
+    """換樣板帳本的標頭與收尾了沒；沒有檔或讀不開是（None、沒收尾）。"""
     try:
-        rows = read_template_ledger(path, legacy=True)[1]
+        header, rows = read_template_ledger(path, legacy=True)
     except (OSError, ValueError):
-        return False
-    return template_progress(rows)[2] is not None
+        return None, False
+    return header, template_progress(rows)[2] is not None
 
 
 def _endpoint_lines(folder: Path, project: GradientProject) -> list[str]:
@@ -766,7 +773,7 @@ def render_report(folder: Path) -> str:
                 reason is None or "不可估" in status.stop_reason):
             reason, note = status.stop_reason, ""
     lines.append(f"停止原因：{reason}{note}" if reason is not None else "停止原因：還沒收尾")
-    template_lines, template_last = _template_lines(folder, header.ledger_version)
+    template_lines, template_last = _template_lines(folder, header)
     lines += template_lines
     layout: Layout = template_last if template_last is not None else header
     lines += _depth_lines(project, layout.surfaces)

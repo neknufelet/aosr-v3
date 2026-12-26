@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import signal
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from itertools import pairwise
 from pathlib import Path
 from types import FrameType
+from typing import cast
 
 import jax
 import numpy as np
@@ -26,9 +28,11 @@ from aosr.config.paths import config_path
 from aosr.gradient import material_gradient as gradient_search
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
-from aosr.gradient import report
+from aosr.gradient import cli, report, run, worker
+from aosr.gradient import template_ledger as templates
 from aosr.gradient.material_gradient_loop import line_search_trials
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
+from tests.engine import _material_gradient_ties_probe as house
 from tests.engine._material_gradient_loop_probe import _start_ledger as start_ledger
 from tests.engine._material_gradient_loop_probe import synthetic_header, synthetic_objective
 
@@ -378,17 +382,16 @@ def test_ledger_refuses_a_stop_reason_its_own_numbers_deny(tmp_path: Path) -> No
 
     def refuse(match: str, index: int, **changes: object) -> None:
         changed = [{**item, **changes} if at == index else item for at, item in enumerate(documents)]
-        if index == 0 and changes == {"retune_improvement_stop": None}:
-            del changed[0]["retune_improvement_stop"]
         target = tmp_path / "changed.jsonl"
         target.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in changed), encoding="utf-8")
         with pytest.raises(ValueError, match=match):
             ledger.read_ledger(target)
 
-    refuse("改善", early, stop_reason=gradient_search.STOP_STEP)
-    refuse("早停", 0, retune_improvement_stop=None)
-    refuse("早停", 0, retune_improvement_stop=1.0e-12)
-    refuse("改善", 0, retune_improvement_stop=1.0e6)
+    refuse("停止原因", early, stop_reason=gradient_search.STOP_STEP)
+    refuse("停止原因", 0, retune_improvement_stop=1.0e-12)
+    refuse("停止原因", 0, retune_improvement_stop=1.0e6)
+    documents[0] = {key: value for key, value in documents[0].items() if not key.startswith("retune_")}
+    refuse("早停", 0)
     row = {**documents[early], "phase": "descent", "round": None, "candidate": None}
     with pytest.raises(ValueError, match="連續下降"):
         ledger.MaterialGradientRow.model_validate(row)
@@ -401,7 +404,7 @@ def test_ledger_from_before_the_rule_reads_back_but_cannot_be_continued(tmp_path
     old_settings = _with_retune(_product(), improvement_stop=None)
     path, old_header, designs, objective = _searched(tmp_path, old_settings, "old.jsonl")
     before = path.read_bytes()
-    assert b"improvement_stop" not in before
+    assert b"improvement_stop" not in before and b"retune_max_steps" not in before
     read, rows = ledger.read_ledger(path)
     assert read == old_header
     assert any(len(segment) - 1 == old_settings.retune.steps and min(
@@ -413,3 +416,159 @@ def test_ledger_from_before_the_rule_reads_back_but_cannot_be_continued(tmp_path
         loop.resume_rounds(objective, designs, _product(), path, header)
     assert path.read_bytes() == before
     assert loop.resume_rounds(objective, designs, old_settings, path, old_header).stop_reason == rows[-1].stop_reason
+
+
+# ---- 「單步改善早停」與「步數到上限」不准互換，兩本新帳都是（#2176 第一輪審查） ----
+
+STEP_CAP = "步數到上限"
+Documents = list[dict[str, object]]
+
+
+def _documents(path: Path) -> Documents:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _write_documents(path: Path, documents: Documents) -> None:
+    path.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in documents), encoding="utf-8")
+
+
+def _swapped(documents: Documents, written: str) -> Documents:
+    """把一段空腔重調的停止原因換成 ``written``，其他一格不動：寫「步數到上限」是找沒走滿就早停的那一段；寫「單步改善早停」是找
+    走滿步數、而且最後一步的改善也不超過門檻的那一段（所以只看改善看不出來）。"""
+    limit = cast(float, documents[0]["retune_improvement_stop"])
+    for index, row in enumerate(documents[1:], start=1):
+        if "retune" not in str(row["phase"]) or row["stop_reason"] not in (EARLY_STOP, STEP_CAP):
+            continue
+        gain = cast(float, documents[index - 1]["value"]) - cast(float, row["value"])
+        if gain <= limit and row["stop_reason"] != written:
+            return [{**item, "stop_reason": written} if at == index else item for at, item in enumerate(documents)]
+    raise AssertionError(f"這本帳沒有能改記成「{written}」的那一段")
+
+
+@pytest.mark.parametrize(("limit", "written"), ((0.005, STEP_CAP), (0.0005, EARLY_STOP)), ids=("假上限", "假早停"))
+@pytest.mark.usefixtures("double_precision")
+def test_search_ledger_refuses_early_stop_and_step_cap_swapped(tmp_path: Path, limit: float, written: str) -> None:
+    """抓主帳本把沒走滿 5 步的早停改記「步數到上限」、或走滿 5 步的改記「單步改善早停」（最後一步也不超過門檻）照收：
+    讀回與接續都要拒收、講明那是第幾步、該記什麼，檔案一個位元組都不動。沒改過的那本照收。"""
+    settings = _with_retune(_product(), improvement_stop=limit)
+    path, header, designs, objective = _searched(tmp_path, settings, "ledger.jsonl")
+    ledger.read_ledger(path, expected_header=header)
+    _write_documents(path, _swapped(_documents(path), written))
+    before = path.read_bytes()
+    right = EARLY_STOP if written == STEP_CAP else STEP_CAP
+    with pytest.raises(ValueError, match=f"停止原因該是「{right}」，記的是「{written}」"):
+        ledger.read_ledger(path)
+    with pytest.raises(ValueError, match=f"停止原因該是「{right}」，記的是「{written}」"):
+        loop.resume_rounds(objective, designs, settings, path, header)
+    assert path.read_bytes() == before
+
+
+# 八片小場景（``_material_gradient_ties_probe`` 的 ``bowl``）整條產品路徑，重調最多 3 步。門檻 4e-5 讓主帳本、3e-6 讓換樣板帳本
+# 同時有「沒走滿就早停」與「走滿、最後一步也不超過門檻」兩種段。
+HOUSE_LIMITS = {run.LEDGER_FILE: 4.0e-5, run.TEMPLATES_FILE: 3.0e-6}
+
+
+def _house_settings(monkeypatch: pytest.MonkeyPatch, limit: float) -> None:
+    monkeypatch.setitem(house.SETTINGS, "retune", {"steps": 3, "improvement_stop": limit})
+
+
+@pytest.fixture(scope="module")
+def houses(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """兩個門檻各跑一場（鍵是要改的那本帳）；整份資料夾只讀，考卷各自複製一份再改。"""
+    found = {}
+    for name, limit in HOUSE_LIMITS.items():
+        folder = tmp_path_factory.mktemp("house") / "search"
+        with pytest.MonkeyPatch.context() as patch, jax.enable_x64(True):
+            _house_settings(patch, limit)
+            house._search(folder, house.problem("bowl"), ())
+        project = run.read_project(folder).model_copy(update={"template_settings_fingerprint": "e" * 64,
+                                                             "program_fingerprint": "f" * 64})
+        run.write_json_atomic(folder / run.PROJECT_FILE, project)
+        found[name] = folder
+    return found
+
+
+def _resume_command(folder: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    """產品命令列 ``resume`` 一路走到工作行程的入口與離開碼；只換掉方案與替身（合成目標）、身分核對與起行程那一步。"""
+    def spawned(target: Path, mode: str, descriptor: int, **options: object) -> int:
+        return worker.main([str(target), mode])
+
+    monkeypatch.setattr("aosr.runtime.configure_calculation_jax", lambda: None)
+    monkeypatch.setattr("aosr.runtime.jax_settings", lambda: ("cpu", True))
+    monkeypatch.setattr("aosr.config.capabilities.load_capabilities", lambda path: None)
+    monkeypatch.setattr("aosr.reporting.physics_identity.physics_identity", lambda **given: "synthetic")
+    monkeypatch.setattr(run, "check_inputs", lambda project: None)
+    monkeypatch.setattr(run, "load_problem", lambda *given, **options: house.problem("bowl"))
+    monkeypatch.setattr(cli, "_spawn_and_wait", spawned)
+    return cli.main(["resume", str(folder)])
+
+
+BOOKS = (run.LEDGER_FILE, run.TEMPLATES_FILE, run.RESULT_FILE)
+
+
+@pytest.mark.parametrize("written", (STEP_CAP, EARLY_STOP), ids=("假上限", "假早停"))
+@pytest.mark.parametrize("name", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+@pytest.mark.usefixtures("double_precision")
+def test_resume_command_refuses_a_swapped_stop_reason_and_keeps_the_result(
+        houses: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        name: str, written: str) -> None:
+    """抓竄改過的帳本接續後 ``result.json`` 改綁成新摘要：改一格停止原因（兩本之間的摘要也照改後的檔補好），產品 ``resume`` 要回
+    非零、講明該記什麼，兩本帳與結果檔一個位元組都不動。沒改過的同一份資料夾回 0、三個檔逐位不變。"""
+    folder = tmp_path / "search"
+    shutil.copytree(houses[name], folder)
+    _house_settings(monkeypatch, HOUSE_LIMITS[name])
+    untouched = {item: (folder / item).read_bytes() for item in BOOKS}
+    assert _resume_command(folder, monkeypatch) == cli.main(["report", "--folder", str(folder)]) == 0
+    assert {item: (folder / item).read_bytes() for item in BOOKS} == untouched
+    _write_documents(folder / name, _swapped(_documents(folder / name), written))
+    if name == run.LEDGER_FILE:
+        first, *rest = _documents(folder / run.TEMPLATES_FILE)
+        _write_documents(folder / run.TEMPLATES_FILE, [{**first, "base_ledger_sha256": run.file_sha256(folder / name)}, *rest])
+    before = {item: (folder / item).read_bytes() for item in BOOKS}
+    capsys.readouterr()
+    code = _resume_command(folder, monkeypatch)
+    said = capsys.readouterr().err
+    assert {item: (folder / item).read_bytes() for item in BOOKS} == before
+    right = EARLY_STOP if written == STEP_CAP else STEP_CAP
+    assert code != 0 and f"停止原因該是「{right}」，記的是「{written}」" in said
+    readers: dict[str, Callable[[Path], object]] = {run.LEDGER_FILE: ledger.read_ledger,
+                                                    run.TEMPLATES_FILE: templates.read_template_ledger}
+    with pytest.raises(ValueError, match="停止原因該是"):
+        readers[name](folder / name)
+
+
+# ---- 標頭那兩格只收真正的數值 ----
+
+def _read_header_only(houses: dict[str, Path], folder: Path, name: str, **changes: object) -> object:
+    """只留標頭那一行（沒有列）、換幾格（給 None 是拿掉），走正式讀檔；沒有列，所以擋的只可能是標頭自己。"""
+    head = {key: value for key, value in {**_documents(houses[name] / name)[0], **changes}.items()
+            if value is not None or key not in changes}
+    path = folder / name
+    _write_documents(path, [head])
+    if name == run.LEDGER_FILE:
+        return ledger.read_ledger(path)[0]
+    return templates.read_template_ledger(path)[0]
+
+
+@pytest.mark.parametrize("bad", ("0.005", True, 0.0, -0.005, math.nan, math.inf, -math.inf), ids=repr)
+@pytest.mark.parametrize("name", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+def test_header_limit_is_a_real_positive_finite_number(houses: dict[str, Path], tmp_path: Path, name: str, bad: object) -> None:
+    """抓早停門檻把字串 "0.005"、布林 true 轉型成數字照收，或收了零、負數、非有限值；真的數值（含整數寫法）照收。"""
+    for good in (0.005, 1):
+        header = _read_header_only(houses, tmp_path, name, retune_improvement_stop=good)
+        assert getattr(header, "retune_improvement_stop") == good
+    with pytest.raises(ValueError, match="retune_improvement_stop"):
+        _read_header_only(houses, tmp_path, name, retune_improvement_stop=bad)
+
+
+@pytest.mark.parametrize("bad", ("5", True, 0, -5, 5.0, 5.5, math.nan, math.inf), ids=repr)
+@pytest.mark.parametrize("name", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+def test_header_step_cap_is_a_real_positive_integer(houses: dict[str, Path], tmp_path: Path, name: str, bad: object) -> None:
+    """抓步數上限把字串、布林、浮點數轉型照收，或收了零、負數；也抓兩格只記一格照收（少了上限就分不出早停與步數到上限）。"""
+    header = _read_header_only(houses, tmp_path, name, retune_max_steps=5)
+    assert getattr(header, "retune_max_steps") == 5
+    with pytest.raises(ValueError, match="retune_max_steps"):
+        _read_header_only(houses, tmp_path, name, retune_max_steps=bad)
+    for missing in ("retune_max_steps", "retune_improvement_stop"):
+        with pytest.raises(ValueError, match="標頭只記了一格"):
+            _read_header_only(houses, tmp_path, name, **{missing: None})

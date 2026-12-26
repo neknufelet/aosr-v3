@@ -25,7 +25,7 @@ v4（#2142）：低頻那一類換成跟正式評分同一把的三項低頻尺�
 換樣板沿用這一次搜尋的安裝方式（不列舉安裝方式）。
 
 #1795（版本不升）：每一列、每個進重調的候選與重調後的基準多一格左右聲道差的超線旗標，同庚二帳本；沒有不寫、缺了讀成沒記。
-#2176（版本不升）：標頭抄庚二帳本的單步改善早停門檻，重調段照它逐步重算（``check_small_gains``）；沒有不寫、缺了讀成沒有這條規則。
+#2176（版本不升）：標頭抄庚二帳本的單步改善早停門檻與重調步數上限，重調段照它逐步重算（``check_retune_stops``）；沒有不寫、缺了讀成沒有這條規則。
 
 #2146（版本不升）：候選的快速評分列與它的重調首列是同一點，讀回時分數與旗標要一樣，同庚二帳本共用一支核對。
 """
@@ -42,7 +42,7 @@ from typing import BinaryIO, Final, Literal, NamedTuple, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
-from aosr.gradient.descent_stop import STOP_REASONS, check_small_gains
+from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair
 from aosr.gradient.material_gradient import Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
@@ -113,8 +113,9 @@ class TemplateHeader(BaseModel):
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 逐塊審主線第三步高 3b-02（版本不升）：帶自己散射的材料的散射摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
-    # #2176（版本不升）：單步改善早停的門檻抄庚二帳本標頭；沒有這條規則不寫（逐位等於加這一格之前）。
-    retune_improvement_stop: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
+    # #2176（版本不升）：單步改善早停的門檻與重調步數上限抄庚二帳本標頭；沒有這條規則不寫（逐位等於加這一格之前）。
+    retune_improvement_stop: RuleStop | None = Field(default=None, exclude_if=lambda value: value is None)
+    retune_max_steps: RuleSteps | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _surfaces(self) -> Self:
@@ -138,6 +139,7 @@ class TemplateHeader(BaseModel):
         check_ties_in_surfaces(self.ties, [name for name in ids if name not in self.fixed_surfaces], "起點配置可換")
         if any(face not in ids or face in self.fixed_surfaces for face in self.ranges):
             raise ValueError("可調範圍的面要在起點配置裡、而且不是固定面")
+        check_rule_pair(self)
         return self
 
 
@@ -702,7 +704,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
     最後一輪可以沒寫完（接續時丟掉那半輪）。
 
     給了 ``settings``：快速評分要恰是起點配置所有可換的目標（照順序）、換上去的 preset 是那個家族的樣板、進重調的數目、
-    門檻、停止原因與下一輪最壞值都要跟設定一致。給了 ``start``（庚二收尾那一點）：配置要等於標頭的起點配置，
+    門檻、停止原因、下一輪最壞值與標頭的重調停止規則都要跟設定一致。給了 ``start``（庚二收尾那一點）：配置要等於標頭的起點配置，
     第 0 輪的基準起點（或沒開時交出去的點）要等於它。
     """
     ids = [surface_id for surface_id, _ in header.initial_surfaces]
@@ -762,7 +764,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
     check_same_point(twice, "換樣板帳本")
-    check_small_gains(rows, header.retune_improvement_stop, "換樣板帳本")
+    check_retune_stops(rows, header, "換樣板帳本", settings=settings, legacy=legacy)
 
 
 def decisions_seconds(rows: Sequence[TemplateRow]) -> float:
