@@ -65,12 +65,12 @@ from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
+from aosr.gradient.descent_stop import RETUNE_PHASES, STOP_REASONS, STOP_SMALL_GAIN, check_small_gains
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, STOP_MAX_STEPS, STOP_REASONS, STOP_SMALL_GAIN, Components, DescentResult, SnapResult, SurfaceDesign,
-    design_names, designs_mount, gains_too_little,
+    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
 )
 from aosr.gradient.endpoint import design_digest, material_digest
 from aosr.materials.scattering import MaterialScattering
@@ -100,8 +100,6 @@ Phase = Literal["descent", "snap", "retune", "baseline_retune", "candidate_jump"
 SegmentPhase = Literal["descent", "retune", "baseline_retune", "candidate_retune"]
 _PRE_LOOP_ORDER: Final[dict[str, int]] = {"descent": 0, "snap": 1, "retune": 2}
 _SEGMENT_PHASES: Final = frozenset(("descent", "retune", "baseline_retune", "candidate_retune"))
-# 空腔重調的三種段（兩本帳共用這幾個名字）：單步改善早停只管它們，不管前半的連續下降。
-RETUNE_PHASES: Final = frozenset(("retune", "baseline_retune", "candidate_retune"))
 _ROUND_PHASES: Final = frozenset(("baseline_retune", "candidate_jump", "candidate_retune", "round_decision"))
 _CANDIDATE_ID: Final = re.compile(r"^(?P<surface>.+):(?P<direction>thinner|thicker)$")
 # 讀回帳本時重算兩個分數恆等式的容差：編譯後的新合分、舊合分跟 Python 浮點照同一組常數重算，差在幾個末位內
@@ -267,40 +265,6 @@ def check_same_point(pairs: Iterable[tuple[PointRow, PointRow]], where: str) -> 
         flags = (first.matching_floor_breached, second.matching_floor_breached)
         if None not in flags and flags[0] != flags[1]:
             raise ValueError(f"{same}，左右聲道差有沒有超過硬底線卻記得不同")
-
-
-class RetuneRow(Protocol):
-    """帳本列（兩本都是）：核單步改善早停要看的那幾格。"""
-
-    @property
-    def step(self) -> int: ...
-    @property
-    def phase(self) -> str: ...
-    @property
-    def round(self) -> int | None: ...
-    @property
-    def candidate(self) -> str | None: ...
-    @property
-    def value(self) -> float: ...
-    @property
-    def stop_reason(self) -> str | None: ...
-
-
-def check_small_gains(rows: Sequence[RetuneRow], improvement_stop: float | None, where: str) -> None:
-    """重調段逐步照標頭記的門檻重算單步改善早停（兩本帳本共用，#2176）：記了早停的那一步，改善真的不超過門檻；改善不超過
-    門檻的那一步就是那一段的最後一步，記早停或「步數到上限」（同一步也走滿了）。沒有這條規則（None）的帳本不准出現早停。"""
-    previous: RetuneRow | None = None
-    for row in rows:
-        same = previous is not None and (previous.phase, previous.round, previous.candidate) == (
-            row.phase, row.round, row.candidate)
-        small = (row.phase in RETUNE_PHASES and same and previous is not None
-                 and gains_too_little(previous.value, row.value, improvement_stop))
-        if row.stop_reason == STOP_SMALL_GAIN and not small:
-            raise ValueError(f"{where}第 {row.step} 列記「{STOP_SMALL_GAIN}」，但標頭沒記早停門檻，或那一步的改善超過門檻 {improvement_stop}")
-        if small and row.stop_reason not in (STOP_SMALL_GAIN, STOP_MAX_STEPS):
-            raise ValueError(f"{where}第 {row.step} 列那一步的改善不超過門檻 {improvement_stop}，這一段該停在這裡並記"
-                             f"「{STOP_SMALL_GAIN}」，記的是「{row.stop_reason}」")
-        previous = row
 
 
 class MaterialGradientHeader(BaseModel):

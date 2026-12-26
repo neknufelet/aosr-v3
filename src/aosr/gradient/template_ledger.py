@@ -42,10 +42,11 @@ from typing import BinaryIO, Final, Literal, NamedTuple, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
-from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
+from aosr.gradient.descent_stop import STOP_REASONS, check_small_gains
+from aosr.gradient.material_gradient import Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
-    check_small_gains, neighbours_at_one_point,
+    neighbours_at_one_point,
 )
 from aosr.gradient.folder_files import TEMPLATES_FILE
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded

@@ -509,6 +509,26 @@ def test_template_ledger_refuses_early_stop_its_header_does_not_have(runs: tuple
             templates.read_template_ledger(target)
 
 
+def test_template_report_says_how_each_retune_ended(runs: tuple[Path, Record]) -> None:
+    """抓換樣板報告沒寫重調停在哪（#2176）：每一輪基準那一行、每個重調過的候選那一行，行尾的步數與停止原因跟帳本那一段一致。"""
+    from aosr.gradient import report
+
+    rows = _rows(runs, _case(runs, "main")["ledger"])
+    said = report._template_round_lines(rows, True)
+    ends = []
+    for block in _blocks(rows):
+        for phase in ("baseline_retune", "candidate_retune"):
+            for name in dict.fromkeys(row.candidate for row in block if row.phase == phase):
+                segment_rows = [row for row in block if (row.phase, row.candidate) == (phase, name)]
+                ends.append((name, f"；重調 {len(segment_rows) - 1} 步，停止原因「{segment_rows[-1].stop_reason}」"))
+    assert any(gradient_search.STOP_SMALL_GAIN in end for _, end in ends)
+    baselines = [line for line in said if "基準（本輪起點配置）重調後" in line]
+    assert [line[line.index("；重調"):] for line in baselines] == [end for name, end in ends if name is None]
+    for name, end in ends:
+        if name is not None:
+            assert any(str(name) in line and line.endswith(end) for line in said), (name, end)
+
+
 def _tampered(runs: tuple[Path, Record], tmp_path: Path, edit: str) -> Path:
     path = runs[0] / str(_case(runs, "main")["ledger"])
     lines = path.read_bytes().splitlines(keepends=True)

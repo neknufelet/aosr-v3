@@ -36,11 +36,11 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import named_materials
 from aosr.gradient.depth_fit import family_fit, family_shallowest_m, fixed_material_depth_m
 from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL, expanded_fixed_surfaces, expanded_max_depths
+from aosr.gradient.descent_stop import STOP_SMALL_GAIN
 from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
 from aosr.gradient.matching_floor import enters_breach, refused_note
-from aosr.gradient.material_gradient import STOP_SMALL_GAIN
 from aosr.gradient.material_gradient_ledger import (
     LEDGER_VERSION, LEGACY_LEDGER_VERSION, LEGACY_LEDGER_VERSIONS, OLD_RULER_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION, CandidateOutcome,
     MaterialGradientHeader, MaterialGradientRow, RoundDecision, read_ledger,

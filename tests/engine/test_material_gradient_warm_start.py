@@ -407,6 +407,7 @@ def test_ledger_from_before_the_rule_reads_back_but_cannot_be_continued(tmp_path
     assert any(len(segment) - 1 == old_settings.retune.steps and min(
         first.value - second.value for first, second in pairwise(segment)) <= 0.005 for segment in _segments(rows))
     assert any(f"停止原因「{gradient_search.STOP_MAX_STEPS}」" in line for line in report._round_lines(rows, True))
+    assert report._early_stop_lines(read) == []
     header = synthetic_header(designs, _product())
     with pytest.raises(ValueError, match="settings_fingerprint"):
         loop.resume_rounds(objective, designs, _product(), path, header)

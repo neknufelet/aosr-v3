@@ -544,6 +544,8 @@ def test_1795_thickness_stop_says_the_same_thing_in_the_report_and_on_the_page(
     assert shown == search.LOOP_STOP_NO_IMPROVEMENT + note
     said_lines = [line for line in text.splitlines() if search.LOOP_STOP_NO_IMPROVEMENT in line]
     assert said_lines == [f"  決定：沒有接受；停止原因「{search.LOOP_STOP_NO_IMPROVEMENT}」{note}", f"停止原因：{shown}"]
+    # #2176：有單步改善早停的那一場，整份報告講明門檻與「不是異常」，只講一次。
+    assert text.splitlines().count("單步改善早停：重調某一步的改善不超過 0.005 分就停在那一步，不是異常") == 1
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     _strip_flags(documents)
     _dump(path, documents)

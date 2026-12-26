@@ -34,6 +34,10 @@ from aosr.gradient.matching_floor import crosses_matching_floor, floor_state
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings, exceeds_depth_cap, room_under_fixed
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
+from aosr.gradient.descent_stop import (
+    STOP_GRADIENT as STOP_GRADIENT, STOP_MAX_STEPS as STOP_MAX_STEPS, STOP_REASONS as STOP_REASONS, STOP_SMALL_GAIN as STOP_SMALL_GAIN,
+    STOP_STEP as STOP_STEP, STOP_UNESTIMABLE as STOP_UNESTIMABLE, StopReason, descent_ended, gains_too_little as gains_too_little,
+)
 from aosr.gradient.extra_depth import (
     cavity_with_extras, cone_projection_any, depth_extras, extra_start, extras_total, fits_with_extras, floor_choice, nearest_choice, project_sum,
     stack_exceeds_cap, start_is_moved,
@@ -61,14 +65,6 @@ from aosr.scoring.gradient_objective_jax import (
 )
 
 
-STOP_UNESTIMABLE: Final = "起點不可估"
-STOP_GRADIENT: Final = "梯度夠小"
-STOP_STEP: Final = "步長到下限"
-STOP_MAX_STEPS: Final = "步數到上限"
-# 只有空腔重調會記（#2176）：剛走完的那一步，目標改善不超過 ``[retune].improvement_stop``。
-STOP_SMALL_GAIN: Final = "單步改善早停"
-StopReason = Literal["梯度夠小", "步長到下限", "步數到上限", "起點不可估", "單步改善早停"]
-STOP_REASONS: Final[tuple[StopReason, ...]] = (STOP_GRADIENT, STOP_STEP, STOP_MAX_STEPS, STOP_UNESTIMABLE, STOP_SMALL_GAIN)
 # 候選確認迴圈（``material_gradient_loop``）整場的停止原因，封閉集合；字面只說做過的事：
 # 「已確認」只指重調過、跟同步數重調的基準比過的候選。
 LOOP_STOP_NO_IMPROVEMENT: Final = "已確認候選內沒有超過門檻"
@@ -680,25 +676,6 @@ def first_trial(settings: DescentSettings, accepted_step: float | None) -> float
     return min(settings.initial_step, accepted_step / settings.backtrack_ratio)
 
 
-def gains_too_little(before: float, after: float, improvement_stop: float | None) -> bool:
-    """一步重調的改善（走之前的值減走之後的值）是不是不超過早停門檻（#2176）；剛好等於、沒改善、變差都算。
-
-    None 是沒有這條規則。下降與兩本帳本讀回時的核對共用這一把，吃的都是帳本記的那個值，所以重播得出同一個答案。"""
-    return improvement_stop is not None and before - after <= improvement_stop
-
-
-def _ended(steps: Sequence[DescentStep], max_steps: int, gradient_norm_stop: float | None,
-           improvement_stop: float | None) -> StopReason | None:
-    """再走一步之前，這一段是不是該停了、停在哪一個原因；兩個門檻給 None 就是這一段不看那一條。只有起點那一列沒有改善可看。"""
-    if gradient_norm_stop is not None and steps[-1].gradient_norm < gradient_norm_stop:
-        return STOP_GRADIENT
-    if len(steps) - 1 >= max_steps:
-        return STOP_MAX_STEPS
-    if len(steps) > 1 and gains_too_little(steps[-2].value, steps[-1].value, improvement_stop):
-        return STOP_SMALL_GAIN
-    return None
-
-
 def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
              bounds: tuple[FloatVector, FloatVector], settings: DescentSettings, *,
              max_steps: int, stop_on_gradient: bool, limits: Sequence[DepthLimit] = (),
@@ -729,7 +706,7 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
     trial = 0.0
     reason: StopReason
     while True:
-        ended = _ended(steps, max_steps, settings.gradient_norm_stop if stop_on_gradient else None, improvement_stop)
+        ended = descent_ended(steps, max_steps, settings.gradient_norm_stop if stop_on_gradient else None, improvement_stop)
         if ended is not None:
             reason = ended
             break
