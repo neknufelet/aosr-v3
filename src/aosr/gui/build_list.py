@@ -2,7 +2,8 @@
 
 只讀原牆基準推出來的逐區（:class:`~aosr.gui.zone_result.Baseline`），跟逐區表同一份；設計跟原牆一樣的區不列。切角房改過的斜牆
 也列（4a-01），貼哪裡寫角名、3D 照斜牆兩端塗。
-名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
+名字照逐區表的叫法（材料庫對得到就用材料庫的名字，對不到就照層的參數組），沒有單片的棉厚另寫怎麼疊
+（150 mm 寫「100＋50 兩層」；用登記名字的補在名字後面）。厚度只加有厚度的層（棉、空腔、孔板、填了板厚的薄板），
 沒填板厚的薄板、布、固定阻抗、實測表沒有厚度，那一格空著。數字只是給人看的收位，不進任何計算。
 """
 from __future__ import annotations
@@ -13,20 +14,24 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CORNERS, PlanEdge
-from aosr.gui.material_names import material_name, scattered_material_name, scattering_numbers
+from aosr.gui.material_names import MaterialName, layers_name, material_name, scattered_material_name, scattering_numbers
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_result import Baseline
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, Layer, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer,
     SurfaceMaterial, layer_depth_m)
-from aosr.materials.library import LibraryEntry
+from aosr.materials.library import ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_plan import RoomPlan, plan_limits
 from aosr.reporting.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
 _WALL_ORDER = ("x0", "xL", "y0", "yL", "ceiling", "floor", *CORNER_WORDS)
+# 分不出現場這一塊是買來就這麼厚、還是兩片疊的時候寫的那一句（#2162）。
+_EITHER_WORDS = "單片或疊厚依選用的棉而定"
 
 
 class BuildPatch(BaseModel):
@@ -86,10 +91,69 @@ class _Piece:
     area_known: bool = True
 
 
-def _name(piece: _Piece, library: Sequence[LibraryEntry]) -> str:
-    if piece.scattering_known:
-        return scattered_material_name(piece.design, piece.scattering, library).text
-    return material_name(piece.design, library).text
+def _can_make(entry: OptimizableEntry, layers: Sequence[Layer], position: int, min_cavity_m: float) -> bool:
+    """這種棉照它自己的可調範圍排不排得出這一整份：前面的層一樣多一樣種類，棉後面的空腔在它的範圍裡（薄於
+    ``min_cavity_m`` 的匯出時整層拿掉，所以下限比它小的也做得出沒有空腔的），總深也在它自己的硬上限裡。"""
+    behind = layers[position + 1:]
+    if [layer.kind for layer in entry.front] != [layer.kind for layer in layers[:position]] or any(
+            not isinstance(layer, AirLayer) for layer in behind):
+        return False
+    gap = sum(layer_depth_m(layer) for layer in behind)
+    if not entry.within_own_cap(layer_depth_m(layers[position]), gap, layers[:position]):
+        return False
+    if entry.cavity is None:
+        return not behind
+    low, high = entry.cavity.range_m
+    return low <= gap <= high or (not behind and low < min_cavity_m)
+
+
+def _stack_words(layers: Sequence[Layer], position: int, library: Sequence[LibraryEntry], settings: MaterialGradientSettings) -> str:
+    """第 ``position`` 層棉沒有這麼厚的單片、現場要疊時怎麼疊（#2162）：「100＋50 兩層」；不用疊是空字串。
+    哪個厚度怎麼疊只讀搜尋設定的 ``[[stacked]]``，厚度要就是登記的那個數字。家族只能照多孔參數認：別的可最佳化材料參數一樣、
+    也賣這個厚度的單片時分不出是哪一種，不替它斷言，只說看選用的棉；先看誰排得出這一整份，內建那一族排得出、它排不出就不算。"""
+    layer = layers[position]
+    if not isinstance(layer, PorousLayer):
+        return ""
+    alike = [entry for entry in library if isinstance(entry, OptimizableEntry)
+             and entry.porous.model_copy(update={"thickness_m": layer.thickness_m}) == layer
+             and layer.thickness_m in (entry.porous_thickness.choices_m or (entry.porous.thickness_m,))]
+    boards = {entry.id: item.boards_m for item in settings.stacked if item.thickness_m == layer.thickness_m
+              for entry in alike if entry.id in item.families}
+    makers = [entry for entry in alike if _can_make(entry, layers, position, settings.export.min_cavity_m)]
+    pool = makers if any(entry.id in boards for entry in makers) else alike
+    found = {boards.get(entry.id) for entry in pool}
+    if not boards:
+        return ""
+    if len(found) > 1:
+        return _EITHER_WORDS
+    (stack,) = found
+    assert stack is not None
+    return f"{'＋'.join(f'{board * 1000:g}' for board in stack)} {'兩' if len(stack) == 2 else len(stack)}層"
+
+
+def _registered_as(layers: tuple[Layer, ...], library: Sequence[LibraryEntry]) -> set[bool]:
+    """材料庫裡層逐位相同的那幾筆是不是整塊成品（買來就是一塊）：牆上的設計只留層、沒留選的是哪一筆，所以每一筆都看，
+    跟材料庫的順序無關。"""
+    kinds = {entry.product for entry in library if isinstance(entry, ConstructionEntry) and entry.layers == layers}
+    return kinds | {False for entry in library if isinstance(entry, FixedEntry)
+                    and isinstance(entry.material, Assembly) and entry.material.layers == layers}
+
+
+def _name(piece: _Piece, library: Sequence[LibraryEntry], settings: MaterialGradientSettings) -> str:
+    found: MaterialName = (scattered_material_name(piece.design, piece.scattering, library) if piece.scattering_known
+                           else material_name(piece.design, library))
+    layers = _layers(piece.design)
+    notes = [_stack_words(layers, position, library, settings) for position in range(len(layers))]
+    registered = _registered_as(layers, library)
+    if True in registered:  # 有整塊成品長得一模一樣：分不出選的是哪一筆，不斷言要疊（#2162）。
+        notes = [_EITHER_WORDS if note else "" for note in notes]
+    if found.composed:
+        return "＋".join(layers_name([layer], library).text + (f"（{note}）" if note else "")
+                        for layer, note in zip(layers, notes, strict=True))
+    # 材料庫登記過的一筆照它自己的名字，要疊的棉另外補一句（不然換了名字就看不到要疊兩層）。
+    said = "、".join(f"{layer_depth_m(layer) * 1000:g} mm 棉：{note}" for layer, note in zip(layers, notes, strict=True) if note)
+    # 登記的全是整塊成品就只寫名字：買來就是一塊，不拆開講。
+    return found.text if not said or registered == {True} else f"{found.text}（{said}）"
 
 
 def _clip_2d(points: list[tuple[float, float]], axis: int, bound: float, keep_above: bool) -> list[tuple[float, float]]:
@@ -208,11 +272,12 @@ def build_list(baseline: Baseline, scheme: Scheme, library: Sequence[LibraryEntr
     # 名字一樣、做法不一樣（例如孔徑開孔率相同、厚度不同的圓孔板）不准併成一行：總深只照第一塊、面積全掛在它底下
     # （Astra 補審第十批 #1120 r2-N1）。一行＝同一個名字而且同一份做法。
     # 散射不同也不併：阻抗相同、散射不同的兩種材料是兩種東西，面積不准全算到第一種（Astra 審第二步第 3 組 2-16）。
+    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     groups: dict[tuple[str, str, str], list[_Piece]] = {}
     for piece in changed:
         # 散射只比數字、不比出處文字（跟 03 換材料同一套判法，丙丁 Fable L1）：只差出處的兩區照樣併成一行。
         scattering = repr(scattering_numbers(piece.scattering))
-        groups.setdefault((_name(piece, library), _method_key(piece.design), scattering), []).append(piece)
+        groups.setdefault((_name(piece, library, settings), _method_key(piece.design), scattering), []).append(piece)
     names = wall_words(scheme) | CORNER_WORDS
 
     def order(item: tuple[tuple[str, str, str], list[_Piece]]) -> tuple[float, str, str, str]:

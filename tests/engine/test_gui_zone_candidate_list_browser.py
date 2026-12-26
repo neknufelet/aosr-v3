@@ -81,7 +81,7 @@ def test_row_shows_depth_curve_and_selected_edge(panel: Page) -> None:
     other = panel.locator("#zone-panel-pick-glass_wool_24k")
     expect(checked).to_be_checked()
     expect(other).not_to_be_checked()
-    expect(checked.locator(".zv-description")).to_have_text("程式調：棉厚 50／100／200 mm、空腔 0–250 mm")
+    expect(checked.locator(".zv-description")).to_have_text("程式調：棉厚 50／100／150／200 mm、空腔 0–250 mm")
     _expect_row_curve(checked)
     _expect_row_curve(other)
     panel.locator(f"#zone-panel-options-{WOOL} summary").press("Enter")

@@ -67,7 +67,8 @@ def test_counts_order_and_every_set_is_a_full_patch_list() -> None:
     training, holdout = sets.training_sets(), sets.holdout_sets()
     corners = 5 + 2 + 2  # 48K 有空腔：最薄三點＋最厚兩點；24K、96K 沒有空腔：最薄、最厚
     assert len(training) == 1 + corners + 1 + SAMPLING.training.random_sets
-    assert len(holdout) == 1 + 1 + SAMPLING.holdout.random_sets
+    # #2162：三個家族各兩個中間規格（100、150 mm）指名放一次，六片放得進同一組（這間房七片）。
+    assert len(holdout) == 1 + 1 + 1 + SAMPLING.holdout.random_sets
     assert all(len(item.faces) == len(scheme_patch_keys(scheme())) == 7 for item in training + holdout)
     assert training[0].label == holdout[0].label == "全部原牆"
     assert all(face.kind == "original" for face in training[0].faces)
@@ -175,7 +176,9 @@ def test_settings_refusals(tmp_path: Path, old: str, new: str, message: str) -> 
 # SHA-256。原值 8492876d… 是改動前（116426a7）實跑存的那一份（#1107 工作區 evidence 底下 baseline 那一夾）；逐塊審主線第三步
 # 3a 替-08 起只有產品家族的建模也寫涵蓋（v2、記每個換樣板的內容摘要），協調方 12-04 同意重錄：新值由產品函式
 # （with_user_materials、TrainingSets.document、coverage_for）一次性算出；不帶涵蓋時仍是原值，訓練組與抽樣本身沒變。
-MAIN_DOCUMENT_SHA256 = "0572414e0b55736febcb99a63e5683b74d5e38f4a67ab05aa242c6ebe2f54110"
+# #2162 多一格合法厚度 150 mm（涵蓋與設定跟著記）、留出多一組各家族中間規格，照分支重錄；同一份程式拿掉這兩樣重算，
+# 逐位等於前一個釘值 0572414e…。
+MAIN_DOCUMENT_SHA256 = "2f2bd2fbe58d003982adac91337932e8df7fcb1dee170b0fc06ec2ed71408b21"
 USER = "rock_wool_60k"
 ONE_VARIABLE = "panel_one_variable"
 

@@ -1,6 +1,8 @@
-/* 03「改一區」的厚度尺（#2103）：一條白線「最深 120」切過每一種材料，線內實心，線外虛線畫到材料自己的上限。
-   數字一律取自 /api/zone-limits 回的那一份判決（zoneLimits.caps[牆][區]），這裡只換成毫米、不加減也不比出新的上限：
-   上限是 value_m、生效厚度是 effective_m；材料自己的上限與固定成品的總深伺服器只寫在同一條判決的那一句（text）裡，照那一句讀。
+/* 03「改一區」的厚度尺（#2103）：一條白線「最深 120」切過每一種材料，實心是這一塊做得出來多深，虛線畫到材料自己做得到多深。
+   數字一律取自 /api/zone-limits 回的那一份判決（zoneLimits.caps[牆][區]），這裡只換成毫米、不加減也不比出新的上限。
+   三個數不要混：上限是 value_m；照現成厚度組得出來的最深總深（棉＋空腔＋板）是 reach_m，材料自己的是 own_reach_m；
+   棉本身最厚的規格是 thickest_m，尺上不畫（有空腔或板的材料會被畫矮）。判決沒有 reach_m 時照生效上限 effective_m，
+   材料自己的上限與固定成品的總深伺服器只寫在同一條判決的那一句（text）裡，照那一句讀。
    沒設上限（none）跟不知道上限（waiting 還在檢查、failed 沒檢查成、unsure 設了卻算不出來、edited 改過沒套用）分開講。
    read、words 是純函式，考卷用 node 直接叫；只有 draw 碰畫面。 */
 (() => {
@@ -10,10 +12,11 @@ const millimetres = metres => Math.round(metres * 10000) / 10;
 const OWN_CAP = /材料組自己 ([\d.]+(?:e-?\d+)?) 公尺/, WHOLE_DEPTH = /總深 ([\d.]+(?:e-?\d+)?) 公尺/;
 function saidDepth(text, pattern) { const found = pattern.exec(text ?? ""); return found ? millimetres(Number(found[1])) : null; }
 // 一種材料一列：effective 在這一塊能做到多厚（放不下是 null）、own 材料自己可到多厚（看不出是 null）。
-function readRow({target, label, usable, effective_m: effective, blocker, text}) {
+function readRow({target, label, usable, effective_m: effective, reach_m: reach, own_reach_m: ownReach, blocker, text}) {
   const row = {target: target.replace(/^fixed:/, ""), name: label.split("（")[0], label};
   if (!usable) return {...row, effective: null, own: saidDepth(text, WHOLE_DEPTH), text};
   if (target.startsWith("fixed:")) { const depth = saidDepth(text, WHOLE_DEPTH); return {...row, effective: depth, own: depth, text}; }
+  if (reach !== undefined) return {...row, effective: millimetres(reach), own: millimetres(ownReach), text};
   const most = millimetres(effective);
   return {...row, effective: most, own: (blocker === "case" ? saidDepth(text, OWN_CAP) : null) ?? most, text};
 }
@@ -35,9 +38,12 @@ function words({state, cap, rows}) {
   const usable = rows.filter(row => row.effective !== null), over = usable.filter(row => row.own > row.effective), under = usable.filter(row => row.effective < cap);
   const misfits = rows.length - usable.length;
   if (!usable.length) return `只留 ${cap}，勾的材料都放不下。`;
+  // 用不到上限的分兩種講：材料自己就這麼多；或是材料還能更厚、但現成的厚度在這個上限下只排得出這麼多。
+  const kinds = [["自己最多", under.filter(row => !(row.own > row.effective))], ["照現成厚度最多", under.filter(row => row.own > row.effective)]].filter(([, found]) => found.length);
+  const named = () => kinds.flatMap(([most, found]) => [...new Set(found.map(row => row.effective))].map(value => `${list(found.filter(row => row.effective === value).map(row => row.name))}${most} ${value}`)).join("、");
   let say;
-  if (under.length === usable.length) say = `材料自己最多 ${list(under.map(row => row.effective))}，用不到 ${cap}。`;
-  else if (under.length) say = `${[...new Set(under.map(row => row.effective))].map(most => `${list(under.filter(row => row.effective === most).map(row => row.name))}自己最多 ${most}`).join("、")}，其他用到 ${cap}。`;
+  if (under.length === usable.length && kinds.length === 1) say = `${kinds[0][0] === "自己最多" ? "材料" : ""}${kinds[0][0]} ${list(under.map(row => row.effective))}，用不到 ${cap}。`;
+  else if (under.length) say = `${named()}，${under.length === usable.length ? "用不到" : "其他用到"} ${cap}。`;
   else if (over.length) say = `材料自己可到 ${list(over.map(row => row.own))}，這一塊只留 ${cap}。`;
   else say = `材料自己剛好到 ${cap}。`;
   return say + (misfits ? `有 ${misfits} 種放不下。` : "");
