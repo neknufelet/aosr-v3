@@ -36,6 +36,10 @@ v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟�
 舊帳本照舊規則讀得回，報告明講沒記，不當成沒超線。
 
 #2146（版本不升、寫的內容不變）：同一點記了兩列的（例如取規格列與重調首列），讀回時分數與旗標要一樣（:func:`check_same_point`）。
+
+#2176（版本不升）：標頭多一格單步改善早停的門檻 ``retune_improvement_stop``，重調段的停止原因多「單步改善早停」。讀回時照帳本自己
+記的值逐步重算（:func:`check_small_gains`）：該停的那一步沒停、或記了早停但改善超過門檻，都拒收。沒有這條規則的不寫這一格、
+缺這一格讀成沒有：舊帳本照讀，接續由設定指紋擋。
 """
 from __future__ import annotations
 
@@ -65,7 +69,8 @@ from aosr.gradient.matching_floor import accepted_index, check_decision_flags, c
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.material_gradient import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
+    LOOP_STOP_REASONS, STOP_MAX_STEPS, STOP_REASONS, STOP_SMALL_GAIN, Components, DescentResult, SnapResult, SurfaceDesign,
+    design_names, designs_mount, gains_too_little,
 )
 from aosr.gradient.endpoint import design_digest, material_digest
 from aosr.materials.scattering import MaterialScattering
@@ -95,6 +100,8 @@ Phase = Literal["descent", "snap", "retune", "baseline_retune", "candidate_jump"
 SegmentPhase = Literal["descent", "retune", "baseline_retune", "candidate_retune"]
 _PRE_LOOP_ORDER: Final[dict[str, int]] = {"descent": 0, "snap": 1, "retune": 2}
 _SEGMENT_PHASES: Final = frozenset(("descent", "retune", "baseline_retune", "candidate_retune"))
+# 空腔重調的三種段（兩本帳共用這幾個名字）：單步改善早停只管它們，不管前半的連續下降。
+RETUNE_PHASES: Final = frozenset(("retune", "baseline_retune", "candidate_retune"))
 _ROUND_PHASES: Final = frozenset(("baseline_retune", "candidate_jump", "candidate_retune", "round_decision"))
 _CANDIDATE_ID: Final = re.compile(r"^(?P<surface>.+):(?P<direction>thinner|thicker)$")
 # 讀回帳本時重算兩個分數恆等式的容差：編譯後的新合分、舊合分跟 Python 浮點照同一組常數重算，差在幾個末位內
@@ -262,6 +269,40 @@ def check_same_point(pairs: Iterable[tuple[PointRow, PointRow]], where: str) -> 
             raise ValueError(f"{same}，左右聲道差有沒有超過硬底線卻記得不同")
 
 
+class RetuneRow(Protocol):
+    """帳本列（兩本都是）：核單步改善早停要看的那幾格。"""
+
+    @property
+    def step(self) -> int: ...
+    @property
+    def phase(self) -> str: ...
+    @property
+    def round(self) -> int | None: ...
+    @property
+    def candidate(self) -> str | None: ...
+    @property
+    def value(self) -> float: ...
+    @property
+    def stop_reason(self) -> str | None: ...
+
+
+def check_small_gains(rows: Sequence[RetuneRow], improvement_stop: float | None, where: str) -> None:
+    """重調段逐步照標頭記的門檻重算單步改善早停（兩本帳本共用，#2176）：記了早停的那一步，改善真的不超過門檻；改善不超過
+    門檻的那一步就是那一段的最後一步，記早停或「步數到上限」（同一步也走滿了）。沒有這條規則（None）的帳本不准出現早停。"""
+    previous: RetuneRow | None = None
+    for row in rows:
+        same = previous is not None and (previous.phase, previous.round, previous.candidate) == (
+            row.phase, row.round, row.candidate)
+        small = (row.phase in RETUNE_PHASES and same and previous is not None
+                 and gains_too_little(previous.value, row.value, improvement_stop))
+        if row.stop_reason == STOP_SMALL_GAIN and not small:
+            raise ValueError(f"{where}第 {row.step} 列記「{STOP_SMALL_GAIN}」，但標頭沒記早停門檻，或那一步的改善超過門檻 {improvement_stop}")
+        if small and row.stop_reason not in (STOP_SMALL_GAIN, STOP_MAX_STEPS):
+            raise ValueError(f"{where}第 {row.step} 列那一步的改善不超過門檻 {improvement_stop}，這一段該停在這裡並記"
+                             f"「{STOP_SMALL_GAIN}」，記的是「{row.stop_reason}」")
+        previous = row
+
+
 class MaterialGradientHeader(BaseModel):
     """帳本第一列：替身身分、每面（面代號, preset id 或 None）、θ 變數名順序、設定指紋、評分常數指紋、
     不貼的面各自保留的原牆材料摘要；安裝方式（剛背不寫、缺這一格讀成剛背；貼在原牆上時 ``kept_digests`` 也收
@@ -293,6 +334,8 @@ class MaterialGradientHeader(BaseModel):
     # 評分常數指紋取方案原牆的散射，材料自己的散射是評分時才套上（#1606、替-01）：不記它，換了散射、或這一版起才算進評分的
     # 舊帳本接續與交終點照收。沒有帶散射的材料不寫（逐位等於加這一格之前）；舊帳本缺這一格、這一場有，就對不上要重跑。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # #2176（版本不升）：這一場單步改善早停的門檻，讀回時照它重算；沒有這條規則不寫（逐位等於加這一格之前）。
+    retune_improvement_stop: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _score_constants_by_version(self) -> Self:
@@ -481,6 +524,8 @@ class MaterialGradientRow(BaseModel):
         if segment:
             if self.stop_reason is not None and self.stop_reason not in STOP_REASONS:
                 raise ValueError(f"下降段的停止原因只認 {list(STOP_REASONS)}")
+            if self.stop_reason == STOP_SMALL_GAIN and self.phase not in RETUNE_PHASES:
+                raise ValueError(f"連續下降沒有單步改善早停，不可記「{STOP_SMALL_GAIN}」")
             if len({self.stop_reason is None, self.final_trial_step is None, self.evaluations is None}) != 1:
                 raise ValueError("停止原因、最後一次試的步長與這段求值次數要同在一列")
         else:
@@ -578,7 +623,7 @@ def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: 
         fixed_surfaces=dict(sorted((d.surface_id, d.fixed_material_id) for d in designs if d.fixed_material_id is not None)),
         max_depths=dict(sorted((d.surface_id, d.max_depth_m) for d in designs if d.max_depth_m is not None)),
         ties=tuple(ties), ranges={face: dict(families) for face, families in (ranges or {}).items()},
-        scattering_digests=scattering_digests(designs, table))
+        scattering_digests=scattering_digests(designs, table), retune_improvement_stop=settings.retune.improvement_stop)
 
 
 def _kept_digests(designs: Sequence[SurfaceDesign]) -> dict[str, str]:
@@ -832,6 +877,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             check_row_ties(header.ties, header.variable_names, row.theta_hex, where)
     check_flags_recorded([row.matching_floor_breached for row in rows], "帳本")
     _check_segments(rows)
+    check_small_gains(rows, header.retune_improvement_stop, "帳本")
     pre_loop = _check_pre_loop(rows, surface_ids)
     start = rows[pre_loop - 1] if pre_loop else None
     total = 0

@@ -132,11 +132,17 @@ class DescentSettings(BaseModel):
 
 
 class RetuneSettings(BaseModel):
-    """取規格後空腔聯合重調的步數上限（線搜尋退到步長下限就提早停）。"""
+    """空腔聯合重調的步數上限與單步改善早停的門檻（線搜尋退到步長下限也提早停）。
+
+    ``improvement_stop``（#2176）：某一步的目標改善（上一步的值減這一步的值）小於或等於它，這一段重調就停在那一步。
+    沒寫是 None＝沒有這條規則、不傾印，找法與兩個指紋都跟加欄之前逐位相同（舊設定檔照讀）；有寫就進兩個指紋，
+    用舊找法開始的資料夾接續不上。
+    """
 
     model_config = _FROZEN
 
     steps: StrictInt = Field(ge=1)
+    improvement_stop: ExactFloat | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
 
 
 class CandidateSettings(BaseModel):

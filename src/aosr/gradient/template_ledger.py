@@ -25,6 +25,7 @@ v4（#2142）：低頻那一類換成跟正式評分同一把的三項低頻尺�
 換樣板沿用這一次搜尋的安裝方式（不列舉安裝方式）。
 
 #1795（版本不升）：每一列、每個進重調的候選與重調後的基準多一格左右聲道差的超線旗標，同庚二帳本；沒有不寫、缺了讀成沒記。
+#2176（版本不升）：標頭抄庚二帳本的單步改善早停門檻，重調段照它逐步重算（``check_small_gains``）；沒有不寫、缺了讀成沒有這條規則。
 
 #2146（版本不升）：候選的快速評分列與它的重調首列是同一點，讀回時分數與旗標要一樣，同庚二帳本共用一支核對。
 """
@@ -44,7 +45,7 @@ from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGrad
 from aosr.gradient.material_gradient import STOP_REASONS, Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
-    neighbours_at_one_point,
+    check_small_gains, neighbours_at_one_point,
 )
 from aosr.gradient.folder_files import TEMPLATES_FILE
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
@@ -111,6 +112,8 @@ class TemplateHeader(BaseModel):
     ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
     # 逐塊審主線第三步高 3b-02（版本不升）：帶自己散射的材料的散射摘要抄庚二帳本標頭；沒有不寫（逐位等於加這一格之前）。
     scattering_digests: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # #2176（版本不升）：單步改善早停的門檻抄庚二帳本標頭；沒有這條規則不寫（逐位等於加這一格之前）。
+    retune_improvement_stop: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _surfaces(self) -> Self:
@@ -450,9 +453,9 @@ def _point(row: TemplateRow | TemplateStart) -> tuple[object, ...]:
     return (row.surfaces, row.theta_hex, row.value, row.screening_total, row.components, row.matching_floor_breached)
 
 
-def _check_segments(rows: Sequence[TemplateRow]) -> None:
+def _check_segments(rows: Sequence[TemplateRow], improvement_stop: float | None) -> None:
     """重調段（同階段、同輪、同候選連在一起的列）的停止原因恰在最後一列（整本帳最後一列可以缺：寫到一半斷掉）；
-    同一段的配置與變數名不變。"""
+    同一段的配置與變數名不變；單步改善早停照標頭的門檻逐步重算。"""
     for index, row in enumerate(rows):
         if row.phase not in _SEGMENTS:
             continue
@@ -466,6 +469,7 @@ def _check_segments(rows: Sequence[TemplateRow]) -> None:
             continue
         if (row.stop_reason is not None) == same:
             raise ValueError(f"第 {index} 列：停止原因只能、而且一定要在每段重調的最後一列")
+    check_small_gains(rows, improvement_stop, "換樣板帳本")
 
 
 def _round_blocks(rows: Sequence[TemplateRow]) -> list[list[TemplateRow]]:
@@ -735,7 +739,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                 else:
                     raise ValueError(f"第 {index} 列的 swapped_retunable 要是 {expected_retunable}，記的是 {row.swapped_retunable}")
     check_flags_recorded([row.matching_floor_breached for row in rows], "換樣板帳本")
-    _check_segments(rows)
+    _check_segments(rows, header.retune_improvement_stop)
     previous: TemplateRow | TemplateStart | None = start
     surfaces, total, seconds = header.initial_surfaces, 0, 0.0
     twice = neighbours_at_one_point(rows, lambda row: (row.surfaces, row.variable_names, row.theta_hex))

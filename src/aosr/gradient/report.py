@@ -40,6 +40,7 @@ from aosr.gradient.endpoint import EndpointReport
 from aosr.gradient.endpoint_run import ENDPOINT_FILE, EndpointBaseline, EndpointRecord, read_endpoint, read_result
 from aosr.gradient.endpoint_six_report import six_endpoint_lines
 from aosr.gradient.matching_floor import enters_breach, refused_note
+from aosr.gradient.material_gradient import STOP_SMALL_GAIN
 from aosr.gradient.material_gradient_ledger import (
     LEDGER_VERSION, LEGACY_LEDGER_VERSION, LEGACY_LEDGER_VERSIONS, OLD_RULER_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION, CandidateOutcome,
     MaterialGradientHeader, MaterialGradientRow, RoundDecision, read_ledger,
@@ -100,6 +101,21 @@ def _last_of(rows: Sequence[MaterialGradientRow] | Sequence[TemplateRow], phase:
              candidate: str | None) -> MaterialGradientRow | TemplateRow | None:
     found = [row for row in rows if (row.phase, row.round, row.candidate) == (phase, round_index, candidate)]
     return found[-1] if found else None
+
+
+def _retune_end(rows: Sequence[MaterialGradientRow] | Sequence[TemplateRow], phase: str, round_index: int | None,
+                candidate: str | None) -> str:
+    """基準或候選那一行最後接的：那一段重調走了幾步、停在哪一個原因（#2176 起印，單步改善早停跟走滿步數、走不動分得開）。"""
+    found = [row for row in rows if (row.phase, row.round, row.candidate) == (phase, round_index, candidate)]
+    if not found or found[-1].stop_reason is None:
+        return ""
+    return f"；重調 {len(found) - 1} 步，停止原因「{found[-1].stop_reason}」"
+
+
+def _early_stop_lines(header: MaterialGradientHeader) -> list[str]:
+    """這一場有單步改善早停就講清楚門檻，免得看成異常；沒有這條規則的舊帳本不印。"""
+    stop = header.retune_improvement_stop
+    return [] if stop is None else [f"{STOP_SMALL_GAIN}：重調某一步的改善不超過 {stop:g} 分就停在那一步，不是異常"]
 
 
 def _scores_of(row: MaterialGradientRow | TemplateRow | None, value: float) -> str:
@@ -174,14 +190,16 @@ def _round_lines(rows: Sequence[MaterialGradientRow], current: bool) -> list[str
                      f"累計 {decision.total_evaluations} 次")
         if decision.baseline_value is not None:
             baseline = _last_of(rows, "baseline_retune", row.round, None)
-            lines.append(f"  基準重調後 {_scores_of(baseline, decision.baseline_value)}（門檻 {decision.threshold}）")
+            lines.append(f"  基準重調後 {_scores_of(baseline, decision.baseline_value)}（門檻 {decision.threshold}）"
+                         f"{_retune_end(rows, 'baseline_retune', row.round, None)}")
         for outcome in decision.outcomes:
             if outcome.value is None or outcome.improvement is None:
                 lines.append(f"  候選 {outcome.candidate}：{outcome.rejection}")
                 continue
             retuned = _last_of(rows, "candidate_retune", row.round, outcome.candidate)
             lines.append(f"  候選 {outcome.candidate}：預測 {outcome.predicted_change:+.6f}、重調後 "
-                         f"{_scores_of(retuned, outcome.value)}、改善 {outcome.improvement:+.6f}{_refused(decision, outcome)}")
+                         f"{_scores_of(retuned, outcome.value)}、改善 {outcome.improvement:+.6f}{_refused(decision, outcome)}"
+                         f"{_retune_end(rows, 'candidate_retune', row.round, outcome.candidate)}")
         accepted = f"接受 {decision.accepted}" if decision.accepted is not None else "沒有接受"
         lines.append(f"  決定：{accepted}{_stop_words(row)}")
     pending = rows[-1] if rows and rows[-1].round is not None and rows[-1].decision is None else None
@@ -354,7 +372,8 @@ def _quick_label(row: TemplateRow, retuned: Mapping[str, tuple[float, float, str
     value, improvement, refused = retuned[row.candidate]
     note = "" if row.swapped_retunable else f"（換過去那面{NOT_RETUNABLE}，重調只調整其他面的可調參數，走不動就停）"
     last = _last_of(block, "candidate_retune", row.round, row.candidate)
-    return f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
+    return (f"{RETUNED}{note}：重調後 {_scores_of(last, value)}、改善 {improvement:+.6f}{refused}"
+            f"{_retune_end(block, 'candidate_retune', row.round, row.candidate)}")
 
 
 def _template_round_lines(rows: Sequence[TemplateRow], current: bool) -> list[str]:
@@ -378,7 +397,7 @@ def _template_round_lines(rows: Sequence[TemplateRow], current: bool) -> list[st
         if decision.baseline_value is not None:
             baseline = _last_of(block, "baseline_retune", round_index, None)
             lines.append(f"  基準（本輪起點配置）重調後 {_scores_of(baseline, decision.baseline_value)}"
-                         f"（門檻 {decision.threshold}）")
+                         f"（門檻 {decision.threshold}）{_retune_end(block, 'baseline_retune', round_index, None)}")
         accepted = f"接受 {decision.accepted}" if decision.accepted is not None else "沒有接受"
         if decision.quick_count == 0:
             accepted = "沒開（沒有快速評分）"
@@ -738,6 +757,7 @@ def render_report(folder: Path) -> str:
         lines.append("低頻舊版帳本：只讀，不與六類目標比較")
     if header.ledger_version == PRE_PROXY_LEDGER_VERSION:
         lines.append(f"帳本 {header.ledger_version}：{LEGACY_SCORE_NOTE}")
+    lines += _early_stop_lines(header)
     lines += _pre_loop_lines(rows)
     lines += _round_lines(rows, header.ledger_version == LEDGER_VERSION)
     lines.append(f"累計求值次數（帳本記的、不含前段）：{evaluations}；做完 {rounds} 輪")

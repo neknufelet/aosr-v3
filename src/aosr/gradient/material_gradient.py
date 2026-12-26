@@ -65,8 +65,10 @@ STOP_UNESTIMABLE: Final = "起點不可估"
 STOP_GRADIENT: Final = "梯度夠小"
 STOP_STEP: Final = "步長到下限"
 STOP_MAX_STEPS: Final = "步數到上限"
-StopReason = Literal["梯度夠小", "步長到下限", "步數到上限", "起點不可估"]
-STOP_REASONS: Final[tuple[StopReason, ...]] = (STOP_GRADIENT, STOP_STEP, STOP_MAX_STEPS, STOP_UNESTIMABLE)
+# 只有空腔重調會記（#2176）：剛走完的那一步，目標改善不超過 ``[retune].improvement_stop``。
+STOP_SMALL_GAIN: Final = "單步改善早停"
+StopReason = Literal["梯度夠小", "步長到下限", "步數到上限", "起點不可估", "單步改善早停"]
+STOP_REASONS: Final[tuple[StopReason, ...]] = (STOP_GRADIENT, STOP_STEP, STOP_MAX_STEPS, STOP_UNESTIMABLE, STOP_SMALL_GAIN)
 # 候選確認迴圈（``material_gradient_loop``）整場的停止原因，封閉集合；字面只說做過的事：
 # 「已確認」只指重調過、跟同步數重調的基準比過的候選。
 LOOP_STOP_NO_IMPROVEMENT: Final = "已確認候選內沒有超過門檻"
@@ -678,10 +680,30 @@ def first_trial(settings: DescentSettings, accepted_step: float | None) -> float
     return min(settings.initial_step, accepted_step / settings.backtrack_ratio)
 
 
+def gains_too_little(before: float, after: float, improvement_stop: float | None) -> bool:
+    """一步重調的改善（走之前的值減走之後的值）是不是不超過早停門檻（#2176）；剛好等於、沒改善、變差都算。
+
+    None 是沒有這條規則。下降與兩本帳本讀回時的核對共用這一把，吃的都是帳本記的那個值，所以重播得出同一個答案。"""
+    return improvement_stop is not None and before - after <= improvement_stop
+
+
+def _ended(steps: Sequence[DescentStep], max_steps: int, gradient_norm_stop: float | None,
+           improvement_stop: float | None) -> StopReason | None:
+    """再走一步之前，這一段是不是該停了、停在哪一個原因；兩個門檻給 None 就是這一段不看那一條。只有起點那一列沒有改善可看。"""
+    if gradient_norm_stop is not None and steps[-1].gradient_norm < gradient_norm_stop:
+        return STOP_GRADIENT
+    if len(steps) - 1 >= max_steps:
+        return STOP_MAX_STEPS
+    if len(steps) > 1 and gains_too_little(steps[-2].value, steps[-1].value, improvement_stop):
+        return STOP_SMALL_GAIN
+    return None
+
+
 def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
              bounds: tuple[FloatVector, FloatVector], settings: DescentSettings, *,
              max_steps: int, stop_on_gradient: bool, limits: Sequence[DepthLimit] = (),
-             should_stop: StopCheck | None = None, tied_cells: Cells = ()) -> DescentResult:
+             should_stop: StopCheck | None = None, tied_cells: Cells = (),
+             improvement_stop: float | None = None) -> DescentResult:
     start = descent_start(theta0, bounds, limits)
     check_tied_equal(np.asarray(start), tied_cells, "下降起點")
     lower = jnp.asarray(np.asarray(bounds[0]), dtype=start.dtype)
@@ -707,11 +729,9 @@ def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
     trial = 0.0
     reason: StopReason
     while True:
-        if stop_on_gradient and steps[-1].gradient_norm < settings.gradient_norm_stop:
-            reason = STOP_GRADIENT
-            break
-        if len(steps) - 1 >= max_steps:
-            reason = STOP_MAX_STEPS
+        ended = _ended(steps, max_steps, settings.gradient_norm_stop if stop_on_gradient else None, improvement_stop)
+        if ended is not None:
+            reason = ended
             break
         clock = time.perf_counter()
         # 上一步接受的步長就是帳本那一列記的步長；這一段還沒走過步（只有起點那一列）是 None。
@@ -989,6 +1009,8 @@ def retune_cavities(objective: ChainObjective, theta_feasible: jax.Array | Float
 
     不因梯度小提早停；線搜尋退到步長下限仍沒過就不走這一步、停在「步長到下限」（起點就不可下降時是 0 步、
     θ 原樣），停止原因與最後一次試的步長都交回、進帳本；走滿上限停在「步數到上限」。不硬湊步數：位置沒變的試探不求值、不算一步。
+    單步改善早停（#2176）：剛走完那一步的改善不超過 ``[retune].improvement_stop``（:func:`gains_too_little`）就停在那一步、記
+    「單步改善早停」；那一步照收。同時走滿上限的記「步數到上限」（沒有提早）。基準與候選都走這裡，所以是同一條規則。
     厚度的上下界相等，投影把它釘回原值、逐位不變；空腔上界收在總深度內，所以每一步都可行。
     ``should_stop`` 同 :func:`projected_descent`：每次求值之前查一次。``ties`` 是綁定表（#1206）：成對兩片的空腔用平均梯度
     一起走，進來時與每一步都檢查逐位相等。
@@ -996,4 +1018,5 @@ def retune_cavities(objective: ChainObjective, theta_feasible: jax.Array | Float
     bounds = retune_bounds(theta_feasible, designs)
     check_ties_hold(np.asarray(theta_feasible), designs, ties, "空腔重調起點")
     return _descend(objective, np.asarray(theta_feasible), bounds, settings.descent, max_steps=settings.retune.steps,
-                    stop_on_gradient=False, should_stop=should_stop, tied_cells=tied_cells(designs, ties))
+                    stop_on_gradient=False, should_stop=should_stop, tied_cells=tied_cells(designs, ties),
+                    improvement_stop=settings.retune.improvement_stop)

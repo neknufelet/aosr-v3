@@ -342,6 +342,12 @@ def test_quick_scores_cover_every_alternative_and_top_n_are_retuned(runs: tuple[
         baseline = [row for row in block if row.phase == "baseline_retune"]
         for name, rows_of in (("baseline", baseline), *segments.items()):
             assert 1 <= len(rows_of) <= settings.retune.steps + 1, name
+            if rows_of[-1].stop_reason == gradient_search.STOP_SMALL_GAIN:
+                assert rows_of[-2].value - rows_of[-1].value <= cast(float, settings.retune.improvement_stop), name
+            elif rows_of[-1].stop_reason == gradient_search.STOP_MAX_STEPS:
+                assert len(rows_of) == settings.retune.steps + 1, name
+            else:
+                assert rows_of[-1].stop_reason == gradient_search.STOP_STEP, name
         for name, rows_of in segments.items():
             first = next(row for row in quick if row.candidate == name)
             assert (rows_of[0].surfaces, rows_of[0].theta_hex) == (first.surfaces, first.theta_hex)
