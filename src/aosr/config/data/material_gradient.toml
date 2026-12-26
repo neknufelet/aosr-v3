@@ -71,13 +71,14 @@ max_evaluations = 1500
 max_seconds = 7200
 
 # 樣板家族：同一種材料（同流阻）不同厚度、有沒有空腔；第一版只有玻璃棉三個密度。
-# 棉板合法厚度照 construction_presets.toml 有的產品厚度；空腔是連續量。
+# 棉板合法厚度照 construction_presets.toml 有的產品厚度，加現場疊得出來的 150 mm（#2162）；空腔是連續量。
+# 搜尋的連續厚度最厚走到「那一面深度放得下的最厚合法厚度」，不走到兩格之間買不到的厚度（#2162）。
 
 [[family]]
 id = "glass_wool_48k"
 presets = ["glass_wool_48k_50mm", "glass_wool_48k_50mm_gap50", "glass_wool_48k_50mm_gap100", "glass_wool_48k_100mm"]
 # 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
-thicknesses_m = [0.050, 0.100, 0.200]
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
 # 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 cavity_range_m = [0.0, 0.250]
 # 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
@@ -91,7 +92,7 @@ initial_cavity_m = 0.050
 id = "glass_wool_24k"
 presets = ["glass_wool_24k_50mm"]
 # 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
-thicknesses_m = [0.050, 0.100, 0.200]
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
 # 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 cavity_range_m = [0.0, 0.250]
 # 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
@@ -104,7 +105,7 @@ initial_thickness_m = 0.050
 id = "glass_wool_96k"
 presets = ["glass_wool_96k_50mm"]
 # 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
-thicknesses_m = [0.050, 0.100, 0.200]
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
 # 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 cavity_range_m = [0.0, 0.250]
 # 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
@@ -112,3 +113,10 @@ max_total_depth_m = 0.300
 # 換樣板時這個家族用哪個樣板當構造（要在 presets 清單裡）與合法初值（厚度要是合法厚度、厚度＋空腔不超過總深度上限；樣板沒有空氣層的家族不給空腔初值）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
 template_preset = "glass_wool_96k_50mm"
 initial_thickness_m = 0.050
+
+# 沒有單片的厚度在現場怎麼疊（#2162，Florian 2026-12-25 核准）：150 mm ＝ 100＋50 兩層。只給施工清單寫字，計算照單一厚度、不進設定指紋。
+# 依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md「找法」第 3 條。
+[[stacked]]
+families = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
+thickness_m = 0.150
+boards_m = [0.100, 0.050]

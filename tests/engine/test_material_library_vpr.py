@@ -58,19 +58,25 @@ LATER_BUILTIN = (*FITTED_VPR_IDS, CURTAIN)
 
 # 主線 aff9e22e 的產品程式上 artifacts(…, with_vpr=False) 每一樣的（SHA-256, 位元組數）；樹外
 # baseline/ 存的是同一批位元組。
+#
+# #2162：玻璃棉三族多 150 mm 這一格合法厚度，材料清單、材料頁、搜尋設定與指紋、計畫、限制檢查（另多回一格 thickest_m）跟著變，
+# 這五份照分支重存；同一份程式拿掉 150 mm 與 thickest_m 重算，五份都逐位等於前一個釘值
+# （builtin cbb101fb…、search_materials 180c9070…、plan 2f43f439…、api_materials_rows d017aba3…、api_zone_limits c481a05b…），
+# 其餘五份一個位元都沒動。退修再讓限制檢查多 ``reach_m``、``own_reach_m`` 兩格（厚度尺畫的可達總深）：拿掉這兩格重算等於
+# 98e21533…（3535），其餘九份一個位元都沒動。
 PINNED: dict[str, tuple[str, int]] = {
-    "builtin.json": ("cbb101fb6bd246d43ae1b917e976baf091c88d932d9b9d8f6ecad0df9c26de81", 120491),
+    "builtin.json": ("8a6b6b918adac59da0d8317d35511902cc04084860736858aef9fbe8be9c67fa", 120533),
     "user_library.json": ("dfdbb6d69d52d79dd1a35fba1fe62c7644e5554c713c4ab27ed5f7f7cc99f9d5", 3181),
     "snapshot_v1.json": ("cbb87d20d9335d04fdb1ca08f78cc054b44109ad28faaa5210fcb955e8ed9477", 1014),
     "snapshot_v2.json": ("a8711bcf8dc5580f4eef70b9bcf86b776077d82d7a689bc8235359c6306595a2", 2461),
     # #1050：搜尋設定多 descent.warm_start 一格（產品檔開著），開著兩個指紋跟著變，這兩份照分支重存；
     # 改成關著、搜尋設定拿掉那一格重算等於 e779070c…（10428）與 6a743d09…，其餘八份一個位元都沒動
-    "search_materials.json": ("180c9070f12f2bea5ac9a3182ce549db5b5be1e73a1c17e300dece056ec17bcf", 10454),
-    "plan.json": ("2f43f439b8f46649668fb8abd7ec2621b2d51c64eb13c27b371f28f3a6045faa", 2442),
-    "api_materials_rows.json": ("d017aba3caed016cae97a5e1160d2753cd05de7386db79ccbe6aeb413b6730ad", 142849),
+    "search_materials.json": ("a3b34827b345807128fefd545ad8a7f55f575f93184920d0adf1fcfeae510a9f", 10502),
+    "plan.json": ("0880d832e401caa17d138cb887f8c72310c07ac146b4feb61ed47c5661efaf30", 2442),
+    "api_materials_rows.json": ("2d03cbf26903f5d14a4b6002f3fa325e38afdf592299f4692eba7db5bb32c448", 142897),
     "api_materials_old_kind_labels.json": ("3bcd2f32eaaaca4e02ca9633ab80d1fefabdabb428e044fb335d78b9c32bdf8c", 69),
     "api_materials_rest.json": ("f39da21a44d281354d0469e793177a77a8bbfab3f07550becfa307983d10391d", 14634),
-    "api_zone_limits.json": ("c481a05b047016e09044d100b8b184b0eade65002be412f7b7c596cefb0081ff", 3446),
+    "api_zone_limits.json": ("146f075feda8274405c961ca613d4d062adc9e327a5f73e1e5911d23de284c31", 3699),
 }
 
 

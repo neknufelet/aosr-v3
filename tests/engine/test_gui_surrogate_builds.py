@@ -174,7 +174,8 @@ def test_installed_build_records_progress_and_settings(installed: tuple[Path, Su
     sampling = load_surrogate_training_settings(config_path("surrogate_training.toml"))
     training = json.loads((_slot_npz(installed[0]).parent / TRAINING_FILE).read_text(encoding="utf-8"))
     removed_holdouts = {"全部原牆"} & {item["label"] for item in training["training"]}
-    assert progress.holdout_sets == 2 + sampling.holdout.random_sets - len(removed_holdouts)
+    # 固定三組：全部原牆、各家族中間值輪流、各家族中間規格輪流（#2162，夾在最薄與最厚之間的 100、150 mm）。
+    assert progress.holdout_sets == 3 + sampling.holdout.random_sets - len(removed_holdouts)
     assert progress.holdout_sets is not None and progress.axis_points is not None
     assert progress.validation_total == progress.validation_done == progress.holdout_sets * progress.axis_points
     assert len(training["holdout"]) == progress.holdout_sets and len(training["training"]) == progress.training_sets

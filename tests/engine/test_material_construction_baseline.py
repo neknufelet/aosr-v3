@@ -26,6 +26,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS, NEW_ROWS
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
+from tests.engine._material_gradient_legacy import before_150mm_settings
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_app import _app
 
@@ -71,7 +72,8 @@ def artifacts(directory: Path) -> dict[str, object]:
     entries = legacy_entries()
     user_library_path(directory).write_text(library.dump_user_library(entries), encoding="utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
-    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
+    # 這份答案錄在 #2162 多 150 mm 合法厚度之前，指紋與涵蓋照沒有那一格的設定比。
+    settings = before_150mm_settings(load_material_gradient_settings(config_path("material_gradient.toml")))
     # #1564 第 3 支起可調 VPR 也接成搜尋家族（它自己的考卷在 test_vpr_search_family）；這份答案錄在那之前、守的是舊三種條目，
     # 所以接家族、快照、涵蓋、指紋這幾樣拿掉它再比，其餘（清單、擺放、標語）照舊含它。
     joined = search_library.with_user_materials(
@@ -106,6 +108,12 @@ def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     catalog = {entry.id for entry in library.catalog_entries()}
     assert isinstance(listing, dict) and isinstance(listing["materials"], list)
     listing["materials"] = [row for row in listing["materials"] if row["entry"]["id"] not in catalog | set(FITTED_VPR_IDS)]
+    # #2162 三個內建玻璃棉家族多 150 mm 一格合法厚度：剛好這三族有，拿掉那一格，其餘逐鍵逐值照舊比。
+    thicknesses = {row["entry"]["id"]: row["entry"]["porous_thickness"]["choices_m"] for row in listing["materials"]
+                   if row["entry"]["id"] in {"glass_wool_48k", "glass_wool_24k", "glass_wool_96k"}}
+    assert list(thicknesses.values()) == [[0.05, 0.1, 0.15, 0.2]] * 3
+    for choices in thicknesses.values():
+        choices.remove(0.15)
     # 舊材料條目（每一列的 entry）逐鍵逐值比對，多一鍵少一鍵都紅（#1247-h）；清單回覆的其他部分（材料表單、
     # 種類標籤、列的版本與擺放分類、參考用途提示…）之後會一直長新格子（例：#1535 的板厚），只要求舊的每一格
     # 都在、值不變，新格子不擋（#1523 跟 #1535 交會才紅過一次）。

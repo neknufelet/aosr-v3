@@ -37,6 +37,9 @@ def _clash_settings_path(tmp_path: Path) -> Path:
     source = config_path("material_gradient.toml")
     text = source.read_text(encoding="utf-8")
     updated = text.replace('id = "glass_wool_48k"', f'id = "{CLASH_ID}"', 1)
+    # 疊層登記的家族代號跟著改（#2162：列了家族表沒有的代號會拒收）。
+    head, stacks = updated.split("[[stacked]]", 1)
+    updated = "[[stacked]]".join([head, stacks.replace('"glass_wool_48k"', f'"{CLASH_ID}"')])
     assert f'id = "{CLASH_ID}"' in updated, "第一個家族代號沒有照樣被改掉"
     target = tmp_path / "material_gradient.toml"
     target.write_text(updated, encoding="utf-8")

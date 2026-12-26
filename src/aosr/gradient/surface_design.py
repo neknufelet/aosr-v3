@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
@@ -87,6 +87,14 @@ class SurfaceDesign:
     extras: tuple[ExtraSpec, ...] = ()
     # 不是變數的層佔的深度（公尺，例如不調的開縫板）：總深度上限要扣掉它。舊家族只有棉與空腔，是 0。
     fixed_depth_m: float = 0.0
+    # 被這一區的可調範圍或深度上限收窄之前，這一族原本的盒界（下界、上界，照 ``variables`` 的格序；#2162，``fixed_surfaces``
+    # 的 ``narrowed_design``、``depth_fitted_design`` 記的；沒收窄過是 None）：起跑樣板本來合不合這一族照它判。只給起跑投影用，
+    # 不是設計身分：不進比較，也不印進 repr（既有收據逐字照舊）。
+    family_box: tuple[tuple[float, ...], tuple[float, ...]] | None = field(default=None, repr=False, compare=False)
+
+    def original_box(self) -> tuple[tuple[float, ...], tuple[float, ...]]:
+        """這一族原本的盒界（:attr:`family_box`）；沒收窄過就是現在這一份。"""
+        return self.family_box or (self.lower, self.upper)
 
     def __post_init__(self) -> None:
         if not self.surface_id.strip():

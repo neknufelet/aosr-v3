@@ -1,7 +1,7 @@
 """每一區自己的可調範圍走進第三階段搜尋（#1199 範圍第 1 支，第 2 單元）：計畫與開跑參數、命令列、起跑的界、
 換樣板換進去與換回來、終點的設計、綁定、替身閘門、身分與接續。
 
-數字全是考卷自己編的：材料是內建家族（設定檔 ``material_gradient.toml``：48K、24K、96K 產品厚度都是 0.05／0.1／0.2，
+數字全是考卷自己編的：材料是內建家族（設定檔 ``material_gradient.toml``：48K、24K、96K 產品厚度都是 0.05／0.1／0.15／0.2，
 空腔 0～0.25、總深 0.3；48K 樣板起跑值 0.05／0.05，24K、96K 不調空腔）；房間是 ``_zone_symmetry_room`` 與
 ``test_gui_gradient_jobs`` 的假房間、命令列那幾題用替身沿用考卷的自編小房間（``_six_search_cli_case``）。"""
 from __future__ import annotations
@@ -100,7 +100,7 @@ def test_zone_range_search_start_bounds_and_legal_thicknesses_are_the_range() ->
     designs = run.designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), ranges=ranges)
     plain = run.designs_for((PRESET,) * 6, SETTINGS, kept=_kept())
     assert _box(designs[2]) == ((0.05, 0.02), (0.1, 0.08), (0.05, 0.1))
-    assert _box(plain[2]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.2))
+    assert _box(plain[2]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.15, 0.2))
     assert designs[:2] + designs[3:] == plain[:2] + plain[3:]
     assert _x0(search.baseline_theta(designs), designs) == [0.05, 0.05]
     capped = run.designs_for((PRESET,) * 6, SETTINGS, kept=_kept(), ranges=ranges, max_depths={"x0": 0.12})
@@ -197,7 +197,7 @@ def test_zone_range_search_start_already_inside_the_range_stays_the_template_bit
 
 @pytest.mark.parametrize(("value", "extra", "message"), [
     ("x0=glass_wool_48k:0.05,0.4", (), "要放寬請到材料頁改那份材料"),
-    ("x0=glass_wool_48k:0.05,0.15", (), "要是產品厚度之一"),
+    ("x0=glass_wool_48k:0.05,0.12", (), "要是產品厚度之一"),
     ("x0=glass_wool_24k:0.05,0.1:0,0.03", (), "不調空腔"),
     ("x0=no_such_wool:0.05,0.1", (), "不認識的家族"),
     ("x0=glass_wool_24k:0.05,0.1", ("--allowed", "x0=glass_wool_48k,none"), "不在這一面的准用清單"),
@@ -237,21 +237,21 @@ def test_zone_range_search_swap_in_and_back_stay_inside_the_range() -> None:
     designs = run.designs_for((PRESET, PRESET, None, PRESET, PRESET, PRESET), SETTINGS, kept=_kept(), ranges=ranges)
     theta = search.baseline_theta(designs)
     wool, wool_theta = rounds.swap(designs, theta, "x0", WOOL, context)
-    assert _box(wool[2]) == ((0.1, 0.0), (0.2, 0.03), (0.1, 0.2)) and _x0(wool_theta, wool) == [0.1, 0.03]
+    assert _box(wool[2]) == ((0.1, 0.0), (0.2, 0.03), (0.1, 0.15, 0.2)) and _x0(wool_theta, wool) == [0.1, 0.03]
     light, light_theta = rounds.swap(wool, wool_theta, "x0", WOOL24, context)
-    assert _box(light[2]) == ((0.1,), (0.2,), (0.1, 0.2)) and _x0(light_theta, light) == [0.1]
+    assert _box(light[2]) == ((0.1,), (0.2,), (0.1, 0.15, 0.2)) and _x0(light_theta, light) == [0.1]
     back, back_theta = rounds.swap(light, light_theta, "x0", WOOL, context)
     assert back == wool and _x0(back_theta, back) == [0.1, 0.03]
     bare, bare_theta = rounds.swap(back, back_theta, "x0", "none", context)
     again, again_theta = rounds.swap(bare, bare_theta, "x0", WOOL, context)
     assert again == wool and np.array_equal(again_theta, wool_theta)
     heavy, heavy_theta = rounds.swap(wool, wool_theta, "x0", "glass_wool_96k", context)
-    assert _box(heavy[2]) == ((0.05,), (0.2,), (0.05, 0.1, 0.2)) and _x0(heavy_theta, heavy) == [0.05]
+    assert _box(heavy[2]) == ((0.05,), (0.2,), (0.05, 0.1, 0.15, 0.2)) and _x0(heavy_theta, heavy) == [0.05]
     assert run.final_designs(rounds.surfaces_of(back), SETTINGS, _kept(), ranges=ranges) == back
     untouched = [index for index in range(len(theta)) if index < 4] + [index + 2 for index in range(4, len(theta))]
     assert [float(wool_theta[index]) for index in untouched] == [float(value) for value in theta]
     plain, plain_theta = rounds.swap(designs, theta, "x0", WOOL, _context({}))
-    assert _box(plain[2]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.2)) and _x0(plain_theta, plain) == [0.05, 0.05]
+    assert _box(plain[2]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.15, 0.2)) and _x0(plain_theta, plain) == [0.05, 0.05]
 
 
 def test_zone_range_search_swap_projects_into_the_range_and_the_cap_together() -> None:
@@ -261,7 +261,7 @@ def test_zone_range_search_swap_projects_into_the_range_and_the_cap_together() -
     designs = run.designs_for((PRESET, PRESET, None, PRESET, PRESET, PRESET), SETTINGS, kept=_kept(), ranges=ranges,
                               max_depths={"x0": 0.12})
     swapped, theta = rounds.swap(designs, search.baseline_theta(designs), "x0", WOOL, context)
-    assert _box(swapped[2]) == ((0.1, 0.0), (0.2, 0.03), (0.1, 0.2)) and swapped[2].max_total_depth_m == 0.12
+    assert _box(swapped[2]) == ((0.1, 0.0), (0.1, 0.03), (0.1,)) and swapped[2].max_total_depth_m == 0.12
     assert _x0(theta, swapped) == [0.1, 0.12 - 0.1]  # 棉在範圍下界 0.1，空腔切到「上限減棉」
     assert search.is_feasible(theta, swapped)
     # 收窄後最淺 0.1 放不進 0.08（沒收窄的最淺 0.05 放得進）：換過去照收窄後的判拒收、句子是收窄後的最淺。
@@ -272,8 +272,8 @@ def test_zone_range_search_swap_projects_into_the_range_and_the_cap_together() -
 
 
 def test_zone_range_search_candidates_only_step_to_the_cut_thicknesses() -> None:
-    """取規格與跳點只到切過的合法厚度：x0 收窄到 48K 棉 0.1～0.2，在 0.1 時只剩往厚一格（0.2）的候選，
-    沒有往薄跳到 0.05 那一個；沒寫範圍時兩個都有。取規格把連續的 0.13 吸到 0.1、0.16 吸到 0.2。"""
+    """取規格與跳點只到切過的合法厚度：x0 收窄到 48K 棉 0.1～0.2，在 0.1 時只剩往厚一格（0.15）的候選，
+    沒有往薄跳到 0.05 那一個；沒寫範圍時兩個都有。取規格把連續的 0.12 吸到 0.1、0.14 吸到 0.15、0.18 吸到 0.2。"""
     ranges = {"x0": {WOOL: ZoneRange(porous_m=(0.1, 0.2), cavity_m=(0.0, 0.1))}}
     bare = run.designs_for((None,) * 6, SETTINGS, kept=_kept(), ranges=ranges)
     narrowed, start = rounds.swap(bare, search.baseline_theta(bare), "x0", WOOL, _context(ranges))
@@ -281,11 +281,11 @@ def test_zone_range_search_candidates_only_step_to_the_cut_thicknesses() -> None
     theta, slope = np.asarray([0.1, 0.03]), np.asarray([1.0, 1.0])
     assert start.tolist() == [0.1, 0.05]
     found = loop.candidates_from_gradient(theta, slope, narrowed, SETTINGS)
-    assert [(item.direction, item.thickness_m) for item in found] == [("thicker", 0.2)]
+    assert [(item.direction, item.thickness_m) for item in found] == [("thicker", 0.15)]
     every = loop.candidates_from_gradient(theta, slope, full, SETTINGS)
-    assert sorted((item.direction, item.thickness_m) for item in every) == [("thicker", 0.2), ("thinner", 0.05)]
-    assert search.snap_to_specs(np.asarray([0.13, 0.03]), narrowed).theta.tolist() == [0.1, 0.03]
-    assert search.snap_to_specs(np.asarray([0.16, 0.03]), narrowed).theta.tolist() == [0.2, 0.03]
+    assert sorted((item.direction, item.thickness_m) for item in every) == [("thicker", 0.15), ("thinner", 0.05)]
+    for wool, spec in ((0.12, 0.1), (0.14, 0.15), (0.18, 0.2)):
+        assert search.snap_to_specs(np.asarray([wool, 0.03]), narrowed).theta.tolist() == [spec, 0.03]
     with pytest.raises(ValueError, match="超出盒界"):
         search.snap_to_specs(np.asarray([0.05, 0.03]), narrowed)
 
@@ -330,15 +330,15 @@ def _endpoint_designs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: 
 
 
 def test_zone_range_search_endpoint_designs_only_reach_the_cut_thicknesses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓終點不看範圍：最後 x0 換成 24K（範圍棉 0.1～0.2），終點用的設計合法厚度只剩 0.1、0.2；帳本標頭照展開過的範圍重建；
+    """抓終點不看範圍：最後 x0 換成 24K（範圍棉 0.1～0.2），終點用的設計合法厚度只剩 0.1、0.15、0.2；帳本標頭照展開過的範圍重建；
     θ 在範圍外（0.05）就不是可行解（終點入口照 ``is_feasible`` 拒收）。"""
     ranges = {"x0": {WOOL: ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.02, 0.08)), WOOL24: ZoneRange(porous_m=(0.1, 0.2))}}
     presets: tuple[str | None, ...] = (PRESET, None, PRESET, None, None, None)
     project = _project().model_copy(update={"presets": presets, "ranges": ranges})
     final = (("floor", PRESET), ("ceiling", None), ("x0", "glass_wool_24k_50mm"), ("xL", None), ("y0", None), ("yL", None))
     reached, headers = _endpoint_designs(tmp_path, monkeypatch, project, final, [0.05, 0.05, 0.1])
-    assert _box(reached.designs[2]) == ((0.1,), (0.2,), (0.1, 0.2)) and reached.designs[2].family_id == WOOL24
-    assert _box(reached.designs[0]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.2))
+    assert _box(reached.designs[2]) == ((0.1,), (0.2,), (0.1, 0.15, 0.2)) and reached.designs[2].family_id == WOOL24
+    assert _box(reached.designs[0]) == ((0.05, 0.0), (0.2, 0.25), (0.05, 0.1, 0.15, 0.2))
     assert headers == [{"ranges": ranges, "x0": ((0.05, 0.02), (0.1, 0.08), (0.05, 0.1))}]
     assert search.is_feasible(reached.theta, reached.designs)
     with pytest.raises(ValueError, match="超出盒界"):
@@ -535,7 +535,7 @@ def test_zone_range_search_command_line_start_and_resume_bind_the_ranges(
     assert json.loads((tmp_path / "ranged" / run.PROJECT_FILE).read_bytes())["ranges"] == saved
     assert _probe(tmp_path / "ranged", "problem") == {"header": saved, "templates": saved,
                                                        "x0": [[0.05, 0.0], [0.1, 0.08], [0.05, 0.1]]}
-    assert _probe(tmp_path / "plain", "problem") == {"header": {}, "templates": {}, "x0": [[0.05, 0.0], [0.2, 0.25], [0.05, 0.1, 0.2]]}
+    assert _probe(tmp_path / "plain", "problem") == {"header": {}, "templates": {}, "x0": [[0.05, 0.0], [0.2, 0.25], [0.05, 0.1, 0.15, 0.2]]}
     _probe(tmp_path / "ranged", "ledger")
     assert _probe(tmp_path / "ranged", "same") == {"error": None}
     document = json.loads((tmp_path / "ranged" / run.PROJECT_FILE).read_bytes())
@@ -796,7 +796,7 @@ def test_zone_range_search_preview_ranges_leave_the_cavity_out_for_materials_wit
         WOOL: {"porous_m": [0.05, 0.1], "cavity_m": [0.0, 0.08]}, WOOL24: {"porous_m": [0.1, 0.2]}}}}))
     assert used_ranges(plan, SETTINGS) == {"ceiling@c": {
         WOOL: {"porous_m": [0.05, 0.1], "thicknesses_m": [0.05, 0.1], "cavity_m": [0.0, 0.08]},
-        WOOL24: {"porous_m": [0.1, 0.2], "thicknesses_m": [0.1, 0.2], "cavity_m": None}}}
+        WOOL24: {"porous_m": [0.1, 0.2], "thicknesses_m": [0.1, 0.15, 0.2], "cavity_m": None}}}
 
 
 def test_zone_range_search_cap_refusal_names_the_narrowed_thinnest_wool() -> None:
