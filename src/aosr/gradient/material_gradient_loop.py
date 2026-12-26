@@ -30,6 +30,7 @@ from aosr.gradient.material_gradient import (
     ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, check_stop, checked_theta,
     cavity_with, compiled_evaluator, design_top, fits_with, is_feasible, retune_cavities,
 )
+from aosr.gradient.descent_stop import check_rule_settings
 from aosr.gradient.extra_depth import depth_extras
 from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
@@ -485,14 +486,16 @@ def _check_should_continue(decision: RoundDecision, start: _LoopStart, designs: 
 def resume_rounds(objective: ChainObjective, designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
                   ledger_path: Path, header: MaterialGradientHeader, *,
                   should_stop: StopCheck | None = None) -> LoopResult:
-    """讀回帳本接著跑：標頭（替身、面、變數、設定指紋、評分常數指紋）跟這一次不一樣就拒收。
+    """讀回帳本接著跑：標頭（替身、面、變數、設定指紋、評分常數指紋）跟這一次不一樣就拒收；
+    標頭的重調停止規則另外直接跟 ``settings`` 核（呼叫端給的標頭可能是帳上抄來的），不同就在交回或截檔之前拒收。
 
     最後一列決定之前的輪算完成，之後沒寫完的半輪丟掉（帳本截到那一列）重跑；沒有任何決定列就從前段最後一列起跑。
     已經以停止原因收尾的帳本不再求值，直接交回。θ 從帳本讀回是雙精度；累計求值次數接帳本記的（丟掉的半輪不算）。
     最後一列決定沒有停止原因、但照設定該停（輪數或預算）的帳本拒收，不開輪。
     ``should_stop`` 同 :func:`run_rounds`。
     """
-    _, rows = read_ledger(ledger_path, expected_header=header)
+    recorded, rows = read_ledger(ledger_path, expected_header=header)
+    check_rule_settings(recorded, settings, "帳本")
     finished = _finished(rows)
     if finished is not None:
         return finished

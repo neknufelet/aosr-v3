@@ -82,6 +82,21 @@ def check_rule_pair(rule: RetuneRule) -> None:
         raise ValueError(f"單步改善早停的門檻（{rule.retune_improvement_stop}）與重調步數上限（{rule.retune_max_steps}）要一起記，標頭只記了一格")
 
 
+def refuse_null_rule(document: object, where: str) -> None:
+    """帳本標頭的 JSON 明寫 null 就拒收：這兩格沒有就整個鍵不寫，寫出來的 null 不是舊檔（解析後兩者都是 None，分不出來）。"""
+    if isinstance(document, dict):
+        for name in ("retune_improvement_stop", "retune_max_steps"):
+            if name in document and document[name] is None:
+                raise ValueError(f"{where}標頭的 {name} 明寫 null：沒有這條規則的舊帳本不會有這個鍵，拒收")
+
+
+def check_rule_settings(rule: RetuneRule, settings: MaterialGradientSettings, where: str) -> None:
+    """標頭記的重調停止規則要跟這一份設定相同；設定沒有早停時標頭也要兩格都沒有。"""
+    recorded = (rule.retune_improvement_stop, rule.retune_max_steps)
+    if recorded != retune_rule(settings):
+        raise ValueError(f"{where}標頭記的重調停止規則（早停門檻、步數上限）是 {recorded}，設定是 {retune_rule(settings)}")
+
+
 def rule_conflict(one: RetuneRule, other: RetuneRule) -> str | None:
     """同一場搜尋的兩本帳記的重調停止規則要逐格相同；不同就回講明差在哪的一句，相同（含兩邊都沒有的舊帳本）回 None。"""
     first, second = ((rule.retune_improvement_stop, rule.retune_max_steps) for rule in (one, other))
@@ -114,9 +129,8 @@ def check_retune_stops(rows: Sequence[RetuneRow], rule: RetuneRule, where: str, 
     步數從每一段的起點列之後數起。沒有這條規則的帳本不准出現早停，其餘照舊（當時的上限沒記，核不了）。
 
     給了 ``settings``，標頭記的規則要跟它相同；``legacy`` 唯讀時，沒有這條規則的舊帳本照收。"""
-    recorded = (rule.retune_improvement_stop, rule.retune_max_steps)
-    if settings is not None and recorded != retune_rule(settings) and not (legacy and recorded == (None, None)):
-        raise ValueError(f"{where}標頭記的重調停止規則（早停門檻、步數上限）是 {recorded}，設定是 {retune_rule(settings)}")
+    if settings is not None and not (legacy and rule.retune_improvement_stop is None and rule.retune_max_steps is None):
+        check_rule_settings(rule, settings, where)
     previous: RetuneRow | None = None
     taken = 0
     for row in rows:

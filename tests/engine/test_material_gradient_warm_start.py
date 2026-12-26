@@ -28,7 +28,7 @@ from aosr.config.paths import config_path
 from aosr.gradient import material_gradient as gradient_search
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
-from aosr.gradient import cli, report, run, worker
+from aosr.gradient import cli, endpoint_run, report, run, worker
 from aosr.gradient import template_ledger as templates
 from aosr.gradient.material_gradient_loop import line_search_trials
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
@@ -572,3 +572,91 @@ def test_header_step_cap_is_a_real_positive_integer(houses: dict[str, Path], tmp
     for missing in ("retune_max_steps", "retune_improvement_stop"):
         with pytest.raises(ValueError, match="標頭只記了一格"):
             _read_header_only(houses, tmp_path, name, **{missing: None})
+
+
+# ---- 明寫 null 不是舊檔（#2176 第二輪複審） ----
+
+NULL_RULES = ({"retune_improvement_stop": None, "retune_max_steps": None}, {"retune_improvement_stop": None},
+              {"retune_max_steps": None})
+
+
+def _ruled(documents: Documents, rule: dict[str, object]) -> Documents:
+    """標頭那兩格整組換成 ``rule`` 寫的（沒寫的就沒有那個鍵），列不動。"""
+    head = {key: value for key, value in documents[0].items() if not key.startswith("retune_")}
+    return [{**head, **rule}, *documents[1:]]
+
+
+@pytest.mark.parametrize("rule", NULL_RULES, ids=("兩格都是", "只寫門檻", "只寫步數上限"))
+@pytest.mark.parametrize("name", (run.LEDGER_FILE, run.TEMPLATES_FILE))
+def test_header_that_writes_null_is_not_an_old_ledger(houses: dict[str, Path], tmp_path: Path, name: str,
+                                                      rule: dict[str, object]) -> None:
+    """抓標頭明寫 null 被當成舊檔放行（只寫一格 null 也是）：讀回要拒收、點名是哪一格。兩個鍵都沒有的真舊檔照收、讀成沒有這條規則。"""
+    path = tmp_path / name
+    readers: dict[str, Callable[[Path], tuple[object, object]]] = {
+        run.LEDGER_FILE: ledger.read_ledger, run.TEMPLATES_FILE: templates.read_template_ledger}
+    head = _documents(houses[name] / name)[:1]
+    _write_documents(path, _ruled(head, {}))
+    old = readers[name](path)[0]
+    assert (getattr(old, "retune_improvement_stop"), getattr(old, "retune_max_steps")) == (None, None)
+    _write_documents(path, _ruled(head, rule))
+    with pytest.raises(ValueError, match=f"{next(iter(rule))}.*明寫 null"):
+        readers[name](path)
+
+
+@pytest.mark.parametrize("rule", NULL_RULES, ids=("兩格都是", "只寫門檻", "只寫步數上限"))
+@pytest.mark.usefixtures("double_precision")
+def test_null_rule_cannot_carry_false_step_caps_into_a_finished_search(houses: dict[str, Path], tmp_path: Path,
+                                                                       rule: dict[str, object]) -> None:
+    """抓整份資料夾的繞法：兩本帳的早停全改記「步數到上限」、標頭明寫 null、摘要全部補好，完成判斷與報告不准採信。
+    同一份資料夾拿掉那兩個鍵（舊檔的樣子）照常當完成、報告照印。"""
+    folder = tmp_path / "search"
+    shutil.copytree(houses[run.LEDGER_FILE], folder)
+
+    def rewrite(written: dict[str, object]) -> None:
+        for name in (run.LEDGER_FILE, run.TEMPLATES_FILE):
+            documents = _ruled(_documents(folder / name), written)
+            if name == run.TEMPLATES_FILE:
+                documents[0]["base_ledger_sha256"] = run.file_sha256(folder / run.LEDGER_FILE)
+            _write_documents(folder / name, [{**row, "stop_reason": STEP_CAP} if row.get("stop_reason") == EARLY_STOP else row
+                                             for row in documents])
+        result = json.loads((folder / run.RESULT_FILE).read_bytes())
+        result.update(ledger_sha256=run.file_sha256(folder / run.LEDGER_FILE),
+                      template_ledger_sha256=run.file_sha256(folder / run.TEMPLATES_FILE))
+        (folder / run.RESULT_FILE).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+    rewrite({})
+    assert endpoint_run.completed_files(folder, endpoint=False) and "換樣板停止原因" in report.render_report(folder)
+    rewrite(rule)
+    assert not endpoint_run.completed_files(folder, endpoint=False)
+    with pytest.raises(ValueError, match="明寫 null"):
+        report.render_report(folder)
+
+
+# ---- 接續先核設定，再決定收尾或截檔 ----
+
+@pytest.mark.parametrize("changes", ({"steps": 4}, {"improvement_stop": 0.004}, {"improvement_stop": None}),
+                         ids=("步數上限", "門檻", "設定沒有這條規則"))
+@pytest.mark.parametrize("cut", (False, True), ids=("已收尾", "半輪"))
+@pytest.mark.usefixtures("double_precision")
+def test_resume_checks_the_settings_before_it_returns_or_cuts_the_ledger(tmp_path: Path, cut: bool,
+                                                                         changes: dict[str, object]) -> None:
+    """抓直接呼叫接續時只核呼叫端給的標頭：帳本與標頭記 5 步、0.005 分，設定卻不同，已收尾的照樣交回、半輪的先截檔才停。
+    要在原地拒收，檔案一個位元組都不動；設定相同的照舊接得下去。"""
+    settings = _product()
+    path, header, designs, objective = _searched(tmp_path, settings, "ledger.jsonl")
+    finished = loop.resume_rounds(objective, designs, settings, path, header)
+    whole = path.read_bytes()
+    if cut:
+        # 第 0 輪做到一半（前段之後多留一列）：還沒有決定列，下一輪求值數那一道核對輪不到，截檔前只剩設定這一道。
+        first = next(index for index, row in enumerate(ledger.read_ledger(path)[1]) if row.round is not None)
+        path.write_bytes(b"".join(whole.splitlines(keepends=True)[:first + 2]))
+    before = path.read_bytes()
+    caught: Exception | None = None
+    try:
+        loop.resume_rounds(objective, designs, _with_retune(settings, **changes), path, header, should_stop=lambda: True)
+    except Exception as error:
+        caught = error
+    assert len(path.read_bytes().splitlines()) == len(before.splitlines())
+    assert path.read_bytes() == before
+    assert isinstance(caught, ValueError) and "重調停止規則" in str(caught) and "設定是" in str(caught)
+    assert loop.resume_rounds(objective, designs, settings, path, header).stop_reason == finished.stop_reason

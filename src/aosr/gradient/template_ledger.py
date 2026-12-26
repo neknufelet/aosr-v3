@@ -42,7 +42,7 @@ from typing import BinaryIO, Final, Literal, NamedTuple, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
-from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair
+from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule
 from aosr.gradient.material_gradient import Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
@@ -866,6 +866,7 @@ def read_template_ledger(path: Path, *, expected_header: TemplateHeader | None =
         raise ValueError(f"換樣板帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {TEMPLATE_LEDGER_VERSION}")
     if version not in (TEMPLATE_LEDGER_VERSION, *LEGACY_TEMPLATE_LEDGER_VERSIONS):
         raise ValueError(f"換樣板帳本版本是 {version!r}，這一版只收 {TEMPLATE_LEDGER_VERSION}")
+    refuse_null_rule(document, "換樣板帳本")
     header = TemplateHeader.model_validate_json(lines[0])
     if expected_header is not None and header != expected_header:
         differing = sorted(name for name in TemplateHeader.model_fields
