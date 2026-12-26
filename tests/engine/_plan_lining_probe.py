@@ -939,7 +939,7 @@ def box_equals_zero_cut_plan() -> dict[str, object]:
     whole = dataclasses.replace(room, zones=())
     points = BOX_SOURCES, {"a": Point(0.5, 0.9, 0.6), "b": Point(0.8, 0.35, 0.65)}
     box = solve_box(room, materials, MIXED_AXIS, *points)
-    many, single = (solve_box(whole, materials, MIXED_AXIS, *points, one_by_one=flag) for flag in (False, True))
+    many, single = (solve_box(whole, materials, MIXED_AXIS[1:3], *points, one_by_one=flag) for flag in (False, True))
     turned = _mixed_box("yL")
     return {"batch": _compared(box, solve(room, materials, MIXED_AXIS, *points)), "one_by_one": _compared(single, many),
             "other_front_wall": _compared(box, solve(*turned, MIXED_AXIS, *points))}

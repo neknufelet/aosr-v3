@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -19,6 +21,7 @@ from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.scheme import RoomPlan
+from tests.engine import _plan_lining_probe
 
 ROOM = Room(6.0, 4.0, 3.0)
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -273,3 +276,16 @@ def test_zone_cells_thinner_than_a_weld_still_mesh(corners: dict[str, object], w
     assert {zone_of(layer) for layer in wall_layers} == wide
     assert math.isclose(mesh.volume_m3(), whole["floor"] * room.height_m, rel_tol=1e-12)
     assert math.isclose(sum(mesh.layer_area_m2(layer) for layer in wall_layers), whole[wall], rel_tol=1e-12)
+
+
+def test_exact_one_centimetre_gaps_in_a_box_are_judged_alike_on_both_sides(tmp_path: Path) -> None:
+    """左右各留剛好 1 公分的分區棉：鏡像的兩側同一個判定，長方形房跟零切角平面房也同一個。縫裡放行，棉邊與棉裡都擋。"""
+    found = _plan_lining_probe.measure(tmp_path, "box_edges_on_both_sides")["box_edges_on_both_sides"]
+    assert "error" not in found, found
+    for name, row in found.items():
+        answers = cast(list[str], row)
+        if name.startswith("strip"):
+            assert [float(value) for value in answers] == pytest.approx([1.48 * 0.10 * 1.2] * 4, rel=1e-6), (name, found)
+        else:
+            who = "喇叭 main" if name.endswith("speaker") else "座位 main"
+            assert all(who in text and "貼材裡" in text for text in answers), (name, found)

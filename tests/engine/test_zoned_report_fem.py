@@ -133,7 +133,7 @@ def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, 
     """全部在同一支子行程量一次。"""
     return _plan_lining_probe.measure(
         tmp_path_factory.mktemp("lining"), "box_equals_zero_cut_plan", "box_is_reciprocal",
-        "box_without_volume_is_untouched", "box_scheme_refusals", "box_edges_on_both_sides", "box_slice_key_and_entries",
+        "box_without_volume_is_untouched", "box_scheme_refusals", "box_slice_key_and_entries",
         "box_field_planes_see_the_lining")
 
 
@@ -167,19 +167,6 @@ def test_whole_box_schemes_refuse_what_the_volume_cannot_solve(box_lining: dict[
     assert "喇叭 left" in found["speaker"] and "座位 main" in found["seat"] and "floor" in found["seat"]
     for words in ("floor", "第 1 層", "Miki", "負耗散", "72900", "Komatsu"):
         assert words in found["miki"], (words, found)
-
-
-def test_exact_one_centimetre_gaps_in_a_box_are_judged_alike_on_both_sides(box_lining: dict[str, dict[str, object]]) -> None:
-    """左右各留剛好 1 公分的分區棉：鏡像的兩側同一個判定，長方形房跟零切角平面房也同一個。縫裡放行，棉邊與棉裡都擋。"""
-    found = box_lining["box_edges_on_both_sides"]
-    assert "error" not in found, found
-    for name, row in found.items():
-        answers = cast(list[str], row)
-        if name.startswith("strip"):
-            assert [float(value) for value in answers] == pytest.approx([1.48 * 0.10 * 1.2] * 4, rel=1e-6), (name, found)
-        else:
-            who = "喇叭 main" if name.endswith("speaker") else "座位 main"
-            assert all(who in text and "貼材裡" in text for text in answers), (name, found)
 
 
 def test_box_slice_key_and_every_entry_carry_the_lining(box_lining: dict[str, dict[str, object]]) -> None:
