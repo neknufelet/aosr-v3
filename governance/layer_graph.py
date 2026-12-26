@@ -34,7 +34,7 @@ LAUNCHERS = frozenset((
     "runpy.run_module", "runpy.run_path", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell", "pty.spawn",
 ))
 _LAUNCH_HOMES = frozenset(name.split(DOT)[0] for name in LAUNCHERS)
-_LAUNCH_WAYS = frozenset(name.rsplit(DOT, 1)[-1] for name in LAUNCHERS)
+_LAUNCH_WAYS = frozenset(name.rpartition(DOT)[2] for name in LAUNCHERS)
 # 這幾支外部程式自己又會去跑別的東西：後面每一格都要看得出來。
 _WRAPPERS = frozenset(("env", "bash", "sh", "nohup", "nice", "timeout", "uv", "systemd-run", "taskset", "xargs"))
 # 對一節設定呼叫這幾支，等於把整節倒走。

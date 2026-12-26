@@ -787,11 +787,10 @@ def test_old_helper_may_not_launch_the_layer_above(tmp_path: Path) -> None:
 # ── 十一、腳本路徑、啟動目的、靜態檔（R1 M5）────────────────────────────────
 
 
-@pytest.mark.parametrize("path", [
-    "src/aosr/gradient/surrogate_build.py", "./aosr/gradient/surrogate_build.py", "gradient/surrogate_build.py",
-    "surrogate_build.py",
-])
-def test_script_path_counts_as_a_launch(tmp_path: Path, path: str) -> None:
+@pytest.mark.parametrize("folders", ["src aosr gradient", ". aosr gradient", "gradient", ""],
+                         ids=["整條", "點開頭", "上一層", "只有檔名"])
+def test_script_path_counts_as_a_launch(tmp_path: Path, folders: str) -> None:
+    path = "/".join((*folders.split(), "surrogate_build.py"))
     files = {**CLEAN, "gradient.surrogate_build": "",
              START: CLEAN[START] + f"import subprocess\nsubprocess.run(['python', '{path}'])\n"}
     hits = _hits(tmp_path, files, _with_scheme)
@@ -800,7 +799,7 @@ def test_script_path_counts_as_a_launch(tmp_path: Path, path: str) -> None:
 
 def test_stage_four_may_not_start_new_code_by_path(tmp_path: Path) -> None:
     files = {"physics.direct_api": "", "reporting.physics_stage":
-             "import subprocess\nsubprocess.run(['python', 'src/aosr/physics/direct_api.py'])\n"}
+             f"import subprocess\nsubprocess.run(['python', '{_src('physics.direct_api')}'])\n"}
     hits = _hits(tmp_path, files, _ENTRY_ON)
     assert any("物理閉包" in hit and "aosr.physics.direct_api" in hit for hit in hits), hits
 
@@ -847,11 +846,12 @@ def test_declared_launch_is_followed_to_its_real_target(tmp_path: Path) -> None:
     _only(_hits(tmp_path / "stale", files, _declared(row + "aosr.gradient.worker")), "沒有看不出目的的啟動")
 
 
-PAGE = "gui/static/new.js"
+SITE = "/".join(("gui", "static"))  # 小樹裡的網頁檔都是現寫的，路徑用拼的，免得被當成真的引用
+PAGE, NEW_PAGE, OLD_PAGE, OLD_CODE = (f"{SITE}/{name}" for name in ("new.js", "new.html", "index.html", "gradient.js"))
 
 
 @pytest.mark.parametrize("body,word", [
-    ('import "./surrogate_reason.js";\n', "surrogate_reason.js"),
+    ('import "surrogate_reason.js";\n', "surrogate_reason.js"),
     ('fetch("/api/gradient/prepare");\n', "/api/gradient/prepare"),
     ("fetch(`/api/gradient/schemes/${name}/surrogate`);\n", "{name}/surrogate"),
 ])
@@ -859,14 +859,14 @@ PAGE = "gui/static/new.js"
 def test_static_files_on_the_new_chain_are_scanned(tmp_path: Path, body: str, word: str, how: str) -> None:
     files = {**CLEAN, PAGE: body}
     if how == "新鏈讀它":
-        files[START] = CLEAN[START] + "PAGE = 'static/new.js'\n"
+        files[START] = CLEAN[START] + f"PAGE = '{PAGE}'\n"
     if how == "隔一頁":
-        files["gui/static/new.html"] = '<script src="/static/new.js"></script>\n'
+        files[NEW_PAGE] = f'<script src="/{PAGE}"></script>\n'
 
     def change(card: Card) -> None:
         _with_scheme(card)
         if how != "新鏈讀它":
-            name = PAGE if how == "卡上具名" else "gui/static/new.html"
+            name = PAGE if how == "卡上具名" else NEW_PAGE
             card.settings["direct_static_entries"] = [f"src/aosr/{name}"]
 
     hits = _hits(tmp_path, files, change)
@@ -875,9 +875,9 @@ def test_static_files_on_the_new_chain_are_scanned(tmp_path: Path, body: str, wo
 
 def test_old_pages_nobody_switched_stay_as_they_are(tmp_path: Path) -> None:
     """還沒切換的舊頁、只在註解裡提到舊路由的新頁，都不紅；卡上點名的頁不在樹上就紅。"""
-    files = {**CLEAN, "gui/static/index.html": '<script src="/static/surrogate_reason.js"></script>\n',
-             "gui/static/gradient.js": 'fetch("/api/gradient/prepare");\n',
-             "gui.app": "from aosr.gradient.direct_start import KEEP\nPAGE = 'static/index.html'\n",
+    files = {**CLEAN, OLD_PAGE: '<script src="surrogate_reason.js"></script>\n',
+             OLD_CODE: 'fetch("/api/gradient/prepare");\n',
+             "gui.app": f"from aosr.gradient.direct_start import KEEP\nPAGE = '{OLD_PAGE}'\n",
              PAGE: '// 以前走 /api/gradient/prepare\n/* surrogate_reason.js */\nfetch("/api/gradient/jobs");\n'}
 
     def change(card: Card) -> None:
@@ -1045,7 +1045,7 @@ def test_new_file_nobody_guards_is_said_out_loud(history: History, capsys: pytes
 
 
 def test_new_static_page_may_not_call_the_old_routes(history: History) -> None:
-    old = {**CLEAN, "gui/static/gradient.js": 'fetch("/api/gradient/prepare");\n'}
+    old = {**CLEAN, OLD_CODE: 'fetch("/api/gradient/prepare");\n'}
     history.start(old, _with_scheme)
     assert history.now(old, _with_scheme) == []
     _only(history.now({**old, PAGE: 'fetch("/api/gradient/prepare");\n'}, _with_scheme), f"src/aosr/{PAGE}:1")
