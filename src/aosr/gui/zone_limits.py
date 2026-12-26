@@ -72,6 +72,7 @@ from aosr.gui.zone_construction import (
     Bounds, ComparisonMaterial, ComparisonWalls, ConstructionPick, OriginalProblem, OriginalReader, construction_pick,
     different_from_original, mismatch_words,
 )
+from aosr.gui.zone_symmetric_cut import symmetric_cut_route
 from aosr.gui.zone_tally import draft_tally
 from aosr.gui.zone_targets import (
     CandidateSelection as CandidateSelection, DepthTargets as DepthTargets, EffectiveCandidates, catalog_candidates,
@@ -984,6 +985,7 @@ def zone_limit_routes(range_check: RangeCheck | None,
         except (ValueError, OSError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
-    return [Route("/api/zone-limits", limits, methods=["POST"]), Route("/api/zone-candidates", candidates, methods=["POST"])]
+    return [Route("/api/zone-limits", limits, methods=["POST"]), Route("/api/zone-candidates", candidates, methods=["POST"]),
+            symmetric_cut_route(lambda scheme, design: judged(scheme, design, False, True))]  # 切成左右一樣（#2174）
 
 

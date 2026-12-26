@@ -129,6 +129,15 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-big b{font-size:26px;font-weight:500;font-variant-numeric:tabular-nums;margin-left:4px}
 .rs-channel-values{display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
 .rs-channel-name{color:var(--rs-channel-color)}
+/* 低頻分頁：上面兩格講頻率（數字在右欄），圖上同一處墊淡底、名字在畫圖區上緣外 */
+.rs-places{display:flex;flex-wrap:wrap;gap:12px 48px;margin:0 0 12px}
+.rs-places p{margin:0}
+.rs-place-at{font-size:26px;line-height:1.35;color:var(--ink);font-variant-numeric:tabular-nums}
+.rs-place-shade{position:absolute;top:0;bottom:0;background:rgba(228,229,231,.08);border-inline:1px solid var(--line-strong)}
+.rs-place-name{position:absolute;top:-21px;white-space:nowrap;font-size:13px;line-height:18px;color:var(--ink);pointer-events:none}
+.rs-quiet{margin:10px 0 8px;font-size:13px;color:var(--soft)}
+.rs-quiet .rs-cap{margin:0}
+.rs-quiet b{font-size:13px;font-weight:400;color:var(--soft)}
 .rs-split{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:20px}
 .rs-stems{display:block;width:100%;height:auto}
 .rs-stems .rs-grid-line{stroke:var(--line);stroke-width:1}
@@ -186,6 +195,7 @@ td[data-verdict="within_range"]{color:var(--good)}
   .rs-cols:not([data-tab=overview]) .rs-left>.rs-roomcol{margin-top:0}
   .rs-left>#result-data,.rs-left>#build-block{grid-column:2}
   .rs-cols .rs-left .rs-tabbody{padding-top:0}
+  .rs-places{margin-top:12px}
   .rs-left .rs-split{grid-template-columns:minmax(0,1fr)}
   .rs-left .rs-stems{max-width:860px}}  /* 反射、衰減是整張等比放大的圖：再寬刻度字就太大 */
 .rs-cols>.rs-first{border-left:1px solid var(--line);padding:18px 20px;min-width:0;border-bottom:0}

@@ -28,6 +28,7 @@ from aosr.reporting.fem_slices import solve_slice
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.search.seat_lock import check_room_plan
+from tests.engine import _plan_lining_probe
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._search_run_cases import make_store
 from tests.engine._surface_zone_cases import NEW, rectangle_scene
@@ -178,3 +179,83 @@ def test_zone_edge_microns_from_a_wall_end_is_snapped_at_the_weld_distance() -> 
                                     elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=343.0,
                                     random_seed=FEM_MESH_RANDOM_SEED)
     assert "left.b" in mesh.layer_names  # 之前網格產生器在這裡報重疊的面停下
+
+
+# ---- 貼材（#2167）：分區、斜牆局部貼片、布，與分片鑰匙；量測全部在同一支子行程 -------------------------------------
+
+FABRIC_CASES = ("sheer_fabric_equals_bare_absorber", "fabric_over_absorber_and_cavity_matches_exact",
+                "fabric_over_absorber_matches_exact", "fabric_over_cavity_matches_exact", "fabric_inside_and_behind_matches_exact",
+                "sheer_fabric_on_a_slanted_patch_equals_bare_absorber", "slanted_patch_equals_carved_room")
+
+
+@pytest.fixture(scope="module")
+def lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
+    return _plan_lining_probe.measure(
+        tmp_path_factory.mktemp("lining"), *FABRIC_CASES, "floor_and_ceiling_zones_stay_inside_their_own_edges",
+        "scheme_points_near_linings", "slice_key_tells_linings_apart", "slice_key_carries_every_lining_number",
+        "fabrics_from_nothing_to_solid_match_exact", "faint_fabric_among_other_fabrics_changes_nothing")
+
+
+@pytest.mark.parametrize("name", FABRIC_CASES)
+def test_fabric_and_partial_linings_match_an_independent_answer(lining: dict[str, dict[str, object]], name: str) -> None:
+    """布是壓力跳躍面、後面的棉與空腔照舊是體積；斜牆局部圓孔板等於手工挖掉的房間。做法寫在 ``_plan_lining_probe`` 同名函式。"""
+    assert "error" not in lining[name], lining[name]
+    assert cast(float, lining[name]["relative"]) < 0.02, lining[name]
+    _plan_lining_probe.assert_pointwise(lining[name])
+
+
+def test_fabric_answers_hold_from_nothing_to_solid(lining: dict[str, dict[str, object]]) -> None:
+    """布從近乎不存在到近乎實牆，都對得上解析解。"""
+    found = lining["fabrics_from_nothing_to_solid_match_exact"]
+    assert set(found) == {"1e-13", "1e-12", "1e-08", "PET_A", "PET_B", "1e+12"}, found
+    for name, row in found.items():
+        measured = cast(dict[str, float], row)
+        assert measured["relative"] < 0.02, (name, found)
+        _plan_lining_probe.assert_pointwise(measured)
+
+
+def test_a_faint_fabric_among_other_fabrics_changes_nothing(lining: dict[str, dict[str, object]]) -> None:
+    """極透明的布在好幾塊介質相接的線上、或只蓋一段斜牆：跟沒有那片布是同一張網格，沒有離散誤差可推，只准差捨入。
+    相接線上的未知數取錯，只壞那幾格，差 3e-5 到 1%，用離散誤差的尺看不出來。"""
+    found = lining["faint_fabric_among_other_fabrics_changes_nothing"]
+    assert set(found) == {"corner", "slanted"}, found
+    assert all(cast(dict[str, float], row)["pointwise"] < 1e-9 for row in found.values()), found
+
+
+def test_floor_and_ceiling_zones_do_not_grow_into_the_next_zone(lining: dict[str, dict[str, object]]) -> None:
+    """斜牆房的地板、天花分區：靠側牆的邊補縫，兩區之間的邊一公釐都不外推。"""
+    found = lining["floor_and_ceiling_zones_stay_inside_their_own_edges"]
+    assert "error" not in found, found
+    assert len(found) == 6
+    for name, pair in found.items():
+        actual, expected = cast(list[float], pair)
+        assert actual == pytest.approx(expected, rel=1e-6), name
+
+
+def test_slice_key_carries_the_lining_volume(lining: dict[str, dict[str, object]]) -> None:
+    """分片鑰匙帶貼材佔的體積（#2167）：厚度不同鑰匙不同；「棉貼在原牆外」與「棉就是原牆的一部分」前表面阻抗
+    只差捨入、但只有前者佔房間體積，鑰匙也要不同。沒貼材的方案送給求解器的引數與鑰匙都沒有這一格。"""
+    found = lining["slice_key_tells_linings_apart"]
+    assert found == {"bare_has_no_lining": True, "solver_gets_linings": [False, True, True, True, False],
+                     "ends": [[0.05], [0.10]], "round_trip": True, "thickness_differs": True,
+                     "same_surface_impedance": True, "on_wall_differs_from_in_wall": True}
+
+
+def test_slice_key_reads_back_every_number_and_sees_every_change(lining: dict[str, dict[str, object]]) -> None:
+    """鑰匙讀回來的貼材跟原本要送給求解器的逐項逐位相同，含布的阻抗與位置；前表面阻抗不動、只改裡面任何一個數，鑰匙都要變。
+    只看鑰匙自己來回一致，抓不到「寫進去的時候就寫錯」。"""
+    found = lining["slice_key_carries_every_lining_number"]
+    assert found == {"kinds": ["air", "fluid"], "same_numbers": True, "unchanged_keys": []}
+
+
+def test_checked_schemes_agree_with_the_mesh_about_points_near_linings(lining: dict[str, dict[str, object]]) -> None:
+    """整份方案過了前置驗證再走分片：地板分區外 1 公分的喇叭、座位要放行；剛好 1 公分的牆角縫裡、網格落在棉裡的那一點
+    （驗證只量得到離牆 4 公釐，看不出貼材）要擋，點名是喇叭還是座位。"""
+    found = lining["scheme_points_near_linings"]
+    assert "error" not in found, found
+    assert (found["floor speaker"], found["floor seat"]) == ("", "")
+    assert "喇叭 left" in str(found["gap speaker"]) and "back" in str(found["gap speaker"])
+    assert "座位" in str(found["gap seat"]) and "back" in str(found["gap seat"])
+    for side in ("left", "right"):
+        assert "喇叭 left" in str(found[f"mirror_{side} speaker"]) and "back" in str(found[f"mirror_{side} speaker"]), side
+        assert "座位" in str(found[f"mirror_{side} seat"]) and "back" in str(found[f"mirror_{side} seat"]), side

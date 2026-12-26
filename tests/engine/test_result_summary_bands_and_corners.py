@@ -259,7 +259,8 @@ def test_2163_the_first_sentence_says_the_total_before_the_categories() -> None:
     """各類有好有壞時看不出整體輸贏：總分那一句放在各類前面，只有淘汰排在它前面。"""
     mixed, total = (("低頻", "better"), ("殘響", "worse")), "總分比原牆差 0.63"
     out = "被淘汰（聲道音量差超線）"  # 只考排列，摘要直接給字，不為這一題重評一次
-    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=LowFrequencyDetail(figures=()),
+    low = LowFrequencyDetail(figures=(), curves=(), places=(), scored_range_text="")
+    clean, eliminated = (ResultSummary(issues_text=text or NOTHING_OVER, figures=(), low_frequency=low,
                                        eliminated_text=text) for text in ("", out))
     assert _headline(clean, mixed, total) == "總分比原牆差 0.63，低頻改善，殘響變差。"
     assert _headline(eliminated, mixed, total) == f"{out}，總分比原牆差 0.63，低頻改善，殘響變差。"

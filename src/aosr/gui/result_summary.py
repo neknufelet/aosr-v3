@@ -6,7 +6,7 @@
 - 座位間差異：低頻頻響評估周圍點對主位的差（逐聲道平均）。沒有目標線，不判好壞。
 - 最強早期反射：主位、時間窗內、兩支喇叭裡最大的那一條（相對直達），寫打到哪一面、晚多少。
 - 顫動回音：結果頁那一份的牆間顫動警戒（一對牆一筆），有幾對、哪幾對。
-低頻分頁另有 ``low_frequency``：左右差、主位低頻起伏（逐聲道平均，只給人看、不計分）。
+低頻分頁另有 ``low_frequency``：左右差、主位低頻起伏（逐聲道平均，只給人看、不計分）、計分用的那幾條曲線，與要指出來的位置（:mod:`~aosr.gui.low_frequency_places`）。
 每一格帶它屬於哪一類（``category``，品質類別代號），頁面拿來對「幾處不確定」那幾條標的類別。
 結論先講被淘汰，再標出尚未評估的項目，並列殘響不在目標內、主位超過警戒線的峰或谷（照峰谷警戒，同警戒明細那一份）、
 顫動回音；都沒有才講顫動還有幾個頻帶沒判，連這個也沒有才說沒有超過警戒線（#1843）。
@@ -23,10 +23,12 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.gui.labels import LABELS
+from aosr.gui.low_frequency_places import LowFrequencyPlace, ScoredCurve, low_frequency_places, scored_range_text
 from aosr.gui.result_flutter import flutter_gap, flutter_gap_text
 from aosr.gui.result_view import ResultView, ReverberationBandView
 from aosr.gui.wall_words import reflection_words, wall_words
 from aosr.reporting.compare import compare_results
+from aosr.reporting.display import level_db
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
@@ -44,7 +46,7 @@ MID_BANDS_HZ = (500.0, 1000.0)
 Verdict = Literal["within", "below", "above", "mixed", "none"]
 NOTHING_OVER = "沒有超過警戒線的地方"
 _FLOAT_TAIL = 1e-9  # 同一條曲線整條平移後各項會差 1e-15 左右，那是浮點尾數，不是變差
-# 頻響那條線從這裡起加進幾何聲學（切換頻率的下限）。
+# 總能量那條線從這裡起加進幾何聲學（切換頻率的下限）；低於它跟計分曲線是同一條。
 FULL_RANGE_NOTE = f"{CROSSOVER_LOWER_FLOOR_HZ:g} Hz 以上含幾何聲學"
 
 
@@ -66,10 +68,13 @@ class SummaryFigure(BaseModel):
 
 
 class LowFrequencyDetail(BaseModel):
-    """低頻分頁自己的兩個數（#2163）；原牆那一份也帶，頁面才寫得出「原牆 → 貼後」。"""
+    """低頻分頁自己的兩個數、計分用的那幾條曲線與要指出來的位置（#2163）；原牆那一份也帶，頁面才寫得出「原牆 → 貼後」。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     figures: tuple[SummaryFigure, ...]
+    curves: tuple[ScoredCurve, ...]
+    places: tuple[LowFrequencyPlace, ...]  # 圖上方那兩格與圖上的淡底：哪裡不好、左右差在哪一段
+    scored_range_text: str  # 扣分看的頻率範圍；沒有低頻評估是空的
 
 
 class ResultSummary(BaseModel):
@@ -161,18 +166,36 @@ def _low_frequency_figure(result: SchemeResult, key: Literal["low_frequency", "s
     return _low_figure(key, "座位間差異", _mean_db(own), f"主位與周圍 {around} 點", _channel_texts(result, own))
 
 
-def _low_frequency_detail(result: SchemeResult) -> LowFrequencyDetail:
+def _scored_low_frequency_curves(result: SchemeResult) -> tuple[ScoredCurve, ...]:
+    """每支喇叭到每個位置一條，只轉換存下的逐點值、不重算（#2163）；頻響那一份是總能量，高頻含幾何聲學。"""
+    roles = {point.receiver_id: point.role.value for point in result.scheme.receiver_set.points}
+    curves = []
+    for pair in result.pairs:
+        rows = [(point.frequency_hz, level_db(point.fem_energy)) for point in pair.report.points or ()
+                if point.fem_energy is not None]
+        curves.append(ScoredCurve(role=pair.role, receiver_id=pair.receiver_id, receiver_role=roles[pair.receiver_id],
+                                  frequencies_hz=tuple(frequency for frequency, _ in rows),
+                                  level_db=tuple(level for _, level in rows)))
+    return tuple(curves)
+
+
+def _low_frequency_detail(result: SchemeResult, registry: QualityTargets) -> LowFrequencyDetail:
     """左右差（計分的那一段）與主位低頻起伏（三項低頻尺不含它，只列出）。"""
     payload = _payload(result, QualityCategory.LOW_FREQUENCY_RESPONSE)
-    side, band, own, span = None, "", dict[str, float](), ""
+    side, band, own, span, scored = None, "", dict[str, float](), "", ""
+    curves, places = _scored_low_frequency_curves(result), tuple[LowFrequencyPlace, ...]()
     if isinstance(payload, LowFrequencyResponsePayload):
         measured, (low, high) = payload.evaluation.payload, payload.evaluation.measure.mid_band_hz
         side, band = measured.lr_diff_rms_mid_db if measured is not None else None, f"{low:g}–{high:g} Hz"
         own, (low, high) = payload.ripples_db, payload.ripple_range_hz
         span = f"{low:g}–{high:g} Hz · 不計分"
+        roles = {channel.speaker_id: channel.role for channel in result.scheme.channel_group.channels}
+        places = low_frequency_places(payload.evaluation, low_frequency_score(result, registry), curves, roles)
+        scored = scored_range_text(payload.evaluation)
     return LowFrequencyDetail(
         figures=(_low_figure("left_right", "左右差", "量不到" if side is None else f"{side:.1f} dB", band),
-                 _low_figure("low_ripple", "主位低頻起伏", _mean_db(own), span, _channel_texts(result, own))))
+                 _low_figure("low_ripple", "主位低頻起伏", _mean_db(own), span, _channel_texts(result, own))),
+        curves=curves, places=places, scored_range_text=scored)
 
 
 def low_frequency_worst(baseline: SchemeResult, design: SchemeResult, registry: QualityTargets) -> SummaryFigure | None:
@@ -294,5 +317,5 @@ def build_summary(result: SchemeResult, view: ResultView, registry: QualityTarge
     return ResultSummary(issues_text="，".join(filter(None, issues)) or NOTHING_OVER,
                          figures=(reverberation, _low_frequency_figure(result, "low_frequency", registry),
                                   _low_frequency_figure(result, "seats"), _reflection(result), flutter),
-                         low_frequency=_low_frequency_detail(result),
+                         low_frequency=_low_frequency_detail(result, registry),
                          eliminated_text=eliminated, unjudged_text="，".join(filter(None, (pending, unmeasurable))))

@@ -50,6 +50,13 @@ function resultFrequencyCurves(view, keep, upTo = Infinity) {
     return {...curve, x: curve.x.slice(0, last), y: curve.y.slice(0, last)};
   });
 }
+// 低頻計分用的曲線（伺服器給的 summary.low_frequency.curves，不含幾何聲學）；形狀同 resultFrequencyCurves。
+function resultScoredCurves(view, keep, upTo) {
+  return view.summary.low_frequency.curves.filter(keep).map((item) => {
+    const last = item.frequencies_hz.findLastIndex((value) => value <= upTo) + 1;
+    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), y: item.level_db.slice(0, last)};
+  });
+}
 const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
 
 // 兩聲道頻率點不同時並列原有頻率點，不內插。undefined 是另一聲道的點，null 仍保留原曲線的缺口。
@@ -451,7 +458,8 @@ if (typeof ResizeObserver !== "undefined") {
   if (pane) new ResizeObserver(() => resizeCharts()).observe(pane);
 }
 window.addEventListener("resize", () => resizeCharts());
-function chart(target, lines, height = 320, spreads = []) {
+// range：縱軸固定範圍（沒給就照畫出來的線自動）；places：圖上標的淡底（伺服器給的位置；給了就在上緣留一行字的高，沒有東西要標也留，圖才不跳）。
+function chart(target, lines, height = 320, spreads = [], {range, places} = {}) {
   if (!lines.length || typeof uPlot === "undefined") return;
   const plotted = [...lines], bands = [], keys = [];
   for (const {role, curves} of spreads) {
@@ -470,14 +478,41 @@ function chart(target, lines, height = 320, spreads = []) {
   }
   const series = [{}, ...plotted.map(({label, stroke, width = 1.5, dash}) => ({label, stroke, width, dash}))];
   const made = new uPlot({width: chartWidth(target), height: chartHeight(height), legend: {show: false},
-    scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}}, bands, series,
+    scales: {x: {time: false, distr: 3, range: (u, min, max) => [min, max]}, ...(range ? {y: {range}} : {})}, bands, series,
+    ...(places ? {padding: [26, null, null, null], plugins: [chartPlaces(places)]} : {}),
     axes: [{...frequencyAxis(), space: 30, filter: (_plot, values) => values, splits: (u) => {
       const [low, high] = [u.scales.x.min, u.scales.x.max], inside = TICKS.filter((value) => value >= low && value <= high);
       return high / low > 30 ? inside.filter((value) => ![30, 40, 60, 80, 150, 300, 20000].includes(value)) : inside;
     }, values: (u, splits) => splits.map(tickText)}, {label: "dB", ...frequencyAxis()}]}, resultPlotData(plotted), target);
   made.baseHeight = height;
   first.charts.push(made);
-  target.append(chartKey([...lines, ...keys]));
+  // 圖例先寫實線再寫虛線；畫的時候原牆墊在下面，所以順序在這裡排。
+  target.append(chartKey([...lines.filter((line) => line.label && !line.dash), ...lines.filter((line) => line.label && line.dash), ...keys]));
+}
+// 圖上標的那幾段：淡底墊在曲線下面、字放在畫圖區上緣外面，不蓋線；兩個標註靠太近就各往外讓。
+function chartPlaces(places) {
+  const made = places.map((place) => {
+    const shade = element("div", "rs-place-shade"), name = element("span", "rs-place-name", place.mark_text);
+    shade.dataset.component = name.dataset.component = place.component;
+    return {place, shade, name};
+  }).sort((a, b) => a.place.low_hz - b.place.low_hz);
+  return {hooks: {
+    init: (u) => { for (const {shade, name} of made) { u.under.append(shade); u.over.append(name); } },
+    draw: (u) => {
+      const wide = u.over.clientWidth, spots = made.map(({place, shade, name}) => {
+        const left = Math.max(0, u.valToPos(place.low_hz, "x")), right = Math.min(wide, u.valToPos(place.high_hz, "x"));
+        shade.style.left = `${left}px`; shade.style.width = `${Math.max(0, right - left)}px`;
+        const width = name.offsetWidth;
+        return {name, width, at: Math.max(0, Math.min(wide - width, (left + right - width) / 2))};
+      });
+      const [low, high] = spots, gap = 8;
+      if (high && low.at + low.width + gap > high.at) {
+        low.at = Math.max(0, high.at - gap - low.width);
+        high.at = Math.max(high.at, low.at + low.width + gap);
+      }
+      for (const {name, at} of spots) name.style.left = `${at}px`;
+    },
+  }};
 }
 
 function chartKey(entries) {
@@ -503,7 +538,7 @@ function responseLine(curve, original) {
   return {...curve, label, stroke: frequencyStroke(curve.role), dash: original ? FREQUENCY_DASH : undefined};
 }
 
-function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} = {}) {
+function chartWithOriginal(pane, box, after, upTo, {height = 320} = {}) {
   const baseline = pickedChoice ? null : first.baseline;
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
@@ -511,7 +546,7 @@ function chartWithOriginal(pane, box, after, upTo, {height = 320, spreads = []} 
     ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
   chart(box, [...after.map((curve) => responseLine(curve, false)),
-    ...matching.map((curve) => responseLine(curve, true))], height, spreads);
+    ...matching.map((curve) => responseLine(curve, true))], height);
   if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (before.length !== matching.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
@@ -533,8 +568,8 @@ function panePrimaryResponse(pane) {
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
 
-function seatChannels() {
-  const lines = resultFrequencyCurves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
+function seatChannels(curves = resultFrequencyCurves) {
+  const lines = curves(first.view, (item) => isPrimary(item) || isSurrounding(item), 300);
   const mains = lines.filter((line) => isPrimary(line.item) && line.x.length > 1);
   const roles = showMainChannels(mains.map((curve) => curve.role));
   return mains.filter((main) => roles.has(main.role)).map((main) => ({
@@ -569,17 +604,62 @@ function channelNumbers(groups, figures) {
   return numbers;
 }
 
-// 低頻：每聲道的主位頻響及主位與周圍各點的範圍，仍用 20–300 Hz。
+// 低頻：上面兩格講哪裡不好（扣最多的那一項、左右差主要在哪一段），圖上只有貼後兩條實線當主角，那兩處墊淡底。
+// 原牆是墊底的灰細虛線，左右各一條、疊在一起就看成一條；勾「原牆分左右」才上左右的顏色。座位範圍預設不畫。
+const ORIGINAL_DASH = {left: [9, 9], right: [0, 9, 9, 0]};  // 右邊錯開半格：兩條疊在一起時藍、橘輪流出現，看得出有兩條
+function originalLines(before, split) {
+  if (split) return before.map((curve) => ({...responseLine(curve, true), width: 1.4, dash: ORIGINAL_DASH[curve.role] ?? ORIGINAL_DASH.left}));
+  return before.map((curve, at) => ({...responseLine(curve, true), width: 1, dash: [5, 5], stroke: css("--faint", "#a3a7ae"),
+    ...(before.length > 1 ? {label: at ? "" : "原牆（L、R 各一條）"} : {})}));
+}
+// 縱軸照這份結果所有畫得出來的線（含沒勾的座位範圍與原牆）取整到 5 dB：關開哪一個，刻度都不跳。
+// 每一條都平在同一個 5 dB 整數上時，上下各留 5 dB（不然高度是 0，畫不出來）。
+function lowRange(curves) {
+  const levels = curves.flatMap((curve) => curve.y).filter(Number.isFinite);
+  if (!levels.length) return undefined;
+  const low = Math.floor(Math.min(...levels) / 5) * 5, high = Math.ceil(Math.max(...levels) / 5) * 5;
+  return low < high ? [low, high] : [low - 5, high + 5];
+}
+function lowPlaces(places) {
+  const box = element("div", "rs-places");
+  for (const place of places) {
+    const card = element("div");
+    card.dataset.component = place.component;
+    card.append(element("p", "rs-label", place.title_text), element("p", "rs-place-at", place.place_text), element("p", "rs-note", place.note_text));
+    box.append(card);
+  }
+  return box;
+}
 function paneLow(pane) {
-  const figures = Object.fromEntries(allFigures(first.view.summary).map((figure) => [figure.key, figure]));
-  const groups = seatChannels();
+  const upTo = 300, summary = first.view.summary, low = summary.low_frequency;
+  const figures = Object.fromEntries(allFigures(summary).map((figure) => [figure.key, figure]));
+  const groups = seatChannels(resultScoredCurves), roles = new Set(groups.map(({role}) => role));
+  const baseline = first.baseline, original = byId("result-overlay").checked;
+  const spread = groups.some(({others}) => others.length), bands = spread && byId("result-bands").checked;  // 沒有周圍點可畫：開關收起來，圖說也不講
+  const every = baseline ? resultScoredCurves(baseline, isPrimary, upTo) : [];
+  const before = every.filter((curve) => groups.some(({role, main}) => role === curve.role && sameAxis(main.x, curve.x)));
+  byId("result-overlay-label").hidden = !baseline;
+  byId("result-split-label").hidden = !original || before.length < 2;
+  byId("result-bands-label").hidden = !spread;
   const box = element("div", "rs-chart");
   box.id = "low-chart";
-  pane.append(element("p", "rs-cap", `主位 ${figures.low_ripple?.detail_text || "20–300 Hz"} · ${surroundingPointCount(groups)} 個周圍點 · 淡帶＝主位與周圍點的範圍`),
-    channelNumbers(groups, [["起伏", figures.low_ripple], ["座位差異", figures.seats]]), box);
-  const spreads = groups.map(({role, main, others}) => ({role, curves: [main, ...others]}));
-  chartWithOriginal(pane, box, groups.map(({main}) => main), 300, {spreads});
-  pane.append(moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
+  const around = bands ? `淡帶＝主位與 ${surroundingPointCount(groups)} 個周圍點的範圍` : "";
+  if (low.places.length) pane.append(lowPlaces(low.places));
+  pane.append(element("p", "rs-cap", [`主位聽到的低頻${low.scored_range_text ? `，扣分看 ${low.scored_range_text}` : ""}`,
+    "線越平、L 和 R 越貼近越好", "不含幾何聲學", around].filter(Boolean).join(" · ")), box);
+  chart(box, [...(original ? originalLines(before, byId("result-split").checked) : []),
+    ...groups.map(({main}) => ({...responseLine(main, false), width: 2.2}))], 329,  // 多的 9 是上緣那一行字，畫圖區照舊高
+  bands ? groups.map(({role, main, others}) => ({role, curves: [main, ...others]})) : [], {
+    range: lowRange([...resultScoredCurves(first.view, () => true, upTo), ...every]),
+    places: low.places.filter((place) => place.marked && place.roles.every((role) => roles.has(role))),
+  });
+  if (!groups.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
+  if (original && every.filter((curve) => roles.has(curve.role)).length !== before.length)
+    pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
+  const own = channelNumbers(groups, [["起伏", figures.low_ripple], ["座位差異", figures.seats]]);
+  own.classList.add("rs-quiet");
+  own.prepend(element("span", "rs-cap", "每支喇叭各自（起伏不計分）"));
+  pane.append(own, moreLink("modal-diagnosis", "低頻模態診斷"), moreLink("alerts-fold", "峰谷與顫動明細"));
 }
 
 // 聽位：每聲道的周圍點減同一聲道的主位，0 dB 是主位。只有一個周圍點時畫一條差值線。
@@ -753,7 +833,7 @@ function drawPane() {
   pane.dataset.pane = first.tab;
   const controls = byId("result-response-controls");
   controls.hidden = first.tab === "decay" || first.tab === "build";
-  byId("result-overlay-label").hidden = true;
+  for (const id of ["result-overlay-label", "result-split-label", "result-bands-label"]) byId(id).hidden = true;
   for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
   byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
@@ -948,7 +1028,7 @@ window.addEventListener("DOMContentLoaded", () => {
     button.onclick = () => showView(button.dataset.view);
   byId("result-more-open").onclick = () => goMore("result-more");
   byId("result-opened").onclick = () => pickChoice(null);
-  byId("result-overlay").onchange = drawPane;
+  for (const id of ["result-overlay", "result-split", "result-bands"]) byId(id).onchange = drawPane;
   const controls = byId("result-response-controls");
   const ranges = controls.querySelectorAll("[data-range]");
   for (const button of ranges) {
