@@ -57,8 +57,8 @@ class HeldOriginal:
     """重新整理結果頁，把原牆扣在考卷手上：先停在「貼後畫好了、原牆還沒到」，:meth:`release` 才放行。
     原牆是頁面另外抓的第二份結果，慢機器上伺服器光算這一份就要好幾秒（#2194）：不靠原牆的先核，要原牆的放行之後才核。
 
-    兩份回應都在重新整理之前由考卷自己跟伺服器拿齊（拿不到就在這一題紅），攔截只交出備好的那一份：
-    攔截函式裡不等伺服器，這一題逾時也沒有半路上的回呼拖垮下一題。"""
+    兩份回應都在重新整理之前由考卷自己跟伺服器拿齊（拿不到就在這一題紅），攔截函式只把請求扣下、不等伺服器也不判對錯：
+    這一題紅了也沒有半路上的回呼拖垮下一題。交出備好的那一份之前，在考題這邊先核頁面真的送對了請求（:meth:`_take`）。"""
 
     def __init__(self, page: Page) -> None:
         self.page = page
@@ -67,8 +67,22 @@ class HeldOriginal:
         # 「原牆」欄名：讀到原牆才出現，跟圖在同一趟重畫（result_summary.js 的 loadBaseline）；每一頁都有這一格。
         self.arrived = page.locator("#result-figure-before:not([hidden])")
 
+    def _url(self, run_id: str) -> str:
+        return self.page.url.replace(f"/results/{RUN_ID}", f"/api/results/{run_id}")
+
+    def _take(self, run_id: str) -> Route:
+        """等頁面要這一份的請求被扣下（最多約 30 秒），核恰好一筆、是 GET、網址一字不差，才交出來。"""
+        for _ in range(600):
+            sent = [route for route in self.held if f"/{run_id}" in route.request.url]
+            if sent:
+                break
+            self.page.wait_for_timeout(50)
+        assert [(route.request.method, route.request.url) for route in sent] == [("GET", self._url(run_id))]
+        self.held.remove(sent[0])
+        return sent[0]
+
     def _answer(self, run_id: str, change: Change | None) -> Answer:
-        response = self.page.request.get(self.page.url.replace(f"/results/{RUN_ID}", f"/api/results/{run_id}"))
+        response = self.page.request.get(self._url(run_id))
         assert response.ok, response.status
         data: Answer = response.json()
         if change is not None:
@@ -79,22 +93,19 @@ class HeldOriginal:
         """重新整理、點到那一頁；原牆還沒到，左右兩顆按鈕也要在。"""
         page, view = self.page, self._answer(RUN_ID, change)
         self.original = self._answer(BASELINE_ID, change_original)
-        page.route(f"**/api/results/{RUN_ID}", lambda route: route.fulfill(json=view))
-        page.route(f"**/api/results/{BASELINE_ID}", lambda route: self.held.append(route))
+        # 網址後面多帶了 ?… 也扣下來，才核得到它送錯。
+        page.route(re.compile(rf"/api/results/({RUN_ID}|{BASELINE_ID})(\?|$)"), lambda route: self.held.append(route))
         page.reload(wait_until="domcontentloaded")
+        self._take(RUN_ID).fulfill(json=view)
         page.get_by_role("tab", name=tab, exact=True).click()
         expect(page.get_by_role("group", name="看哪一支喇叭").get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
         expect(self.arrived).to_have_count(0)
 
     def release(self) -> None:
         """放行原牆，等它整份讀完、畫上去。"""
-        for _ in range(600):  # 等攔截那一邊真的收到原牆的請求
-            if self.held:
-                break
-            self.page.wait_for_timeout(50)
-        assert len(self.held) == 1, self.held
-        with self.page.expect_request_finished(lambda request: request.url.endswith(f"/api/results/{BASELINE_ID}")):
-            self.held.pop().fulfill(json=self.original)
+        route = self._take(BASELINE_ID)
+        with self.page.expect_request_finished(lambda request: request.url == route.request.url):
+            route.fulfill(json=self.original)
         expect(self.arrived).to_have_count(1)
 
 
@@ -335,15 +346,23 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
         treated_page.get_by_role("checkbox", name="座位範圍", exact=True).check()
     _assert_bands_and_values(treated_page, l_values, r_values)
     expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text(f"{around} 個周圍點", timeout=2_000)
-    original_wall.release()  # 以上都不靠原牆；原牆到了整塊重畫，左右的淡帶與數字照舊
-    _assert_bands_and_values(treated_page, l_values, r_values)
-    right.click()
-    expect(left).to_be_disabled()
-    _assert_bands_and_values(treated_page, l_values, ())
-    right.click()
-    left.click()
+
+    def switch_channels() -> None:
+        right.click()
+        expect(left).to_be_disabled()
+        _assert_bands_and_values(treated_page, l_values, ())
+        right.click()
+        left.click()
+        expect(right).to_be_disabled()
+        _assert_bands_and_values(treated_page, (), r_values)
+
+    switch_channels()
+    original_wall.release()  # 以上都不靠原牆；左邊關著時原牆到了、整塊重畫：選擇、淡帶與數字照舊
     expect(right).to_be_disabled()
     _assert_bands_and_values(treated_page, (), r_values)
+    left.click()
+    _assert_bands_and_values(treated_page, l_values, r_values)
+    switch_channels()
 
 
 def _assert_bands_and_values(page: Page, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
@@ -513,14 +532,18 @@ def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page
         assert spots[0][1] <= spots[1][0]
         assert all(plot[0] - 1 <= left < right <= plot[1] + 1 for kind, left, right in boxes if kind != "u-over")
     page.set_viewport_size({"width": 1440, "height": 1000})
-    original_wall.release()  # 標註的位置不靠原牆；原牆到了整塊重畫，標註照舊跟著左右開關
     channels = page.get_by_role("group", name="看哪一支喇叭")
-    for hidden, left_over in (("R", ["寬凹洞最深"]), ("L", [])):
-        toggle = channels.get_by_role("button", name=hidden, exact=True)
-        toggle.click()
-        expect(names).to_have_text(left_over)
-        expect(shades).to_have_count(len(left_over))
-        toggle.click()
+    for original_arrives in (False, True):  # 第一輪原牆都還沒到；第二輪關著 R 時原牆到了、整塊重畫，標註照舊
+        for hidden, left_over in (("R", ["寬凹洞最深"]), ("L", [])):
+            toggle = channels.get_by_role("button", name=hidden, exact=True)
+            toggle.click()
+            expect(names).to_have_text(left_over)
+            expect(shades).to_have_count(len(left_over))
+            if original_arrives and hidden == "R":
+                original_wall.release()
+                expect(names).to_have_text(left_over)
+                expect(shades).to_have_count(len(left_over))
+            toggle.click()
 
 
 def test_r4_reflection_channels_filter_stems_in_the_shared_toolbar(treated_page: Page) -> None:
