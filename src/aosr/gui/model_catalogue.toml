@@ -158,7 +158,7 @@ params = ["BoardLayer.surface_mass_kg_m2", "BoardLayer.resistance_pa_s_m", "Poro
           "PorousLayer.frame_loss_factor", "PorousLayer.thickness_m"]
 blurb = "多孔層整面黏在薄板後、背後是牆：骨架當彈簧串在板後；板當活塞，不算板彎曲與邊緣進聲。"
 range = { note = "未列有效範圍" }
-origin = { text = "aosr 自己的式子（#1171）", at = "src/aosr/materials/construction.py:155", mark = "VPR" }
+origin = { text = "aosr 自己的式子（#1171）", at = "src/aosr/materials/construction.py:163", mark = "VPR" }
 
 # ---- 整面寫法 ----
 
@@ -223,7 +223,7 @@ id = "jca"
 name = "JCA（Johnson–Champoux–Allard 五參數多孔模型）"
 why = "aosr 目前不用，列出來只為了跟外部對照時知道出處；要兩個特徵長度，型錄不給，決策紙定不列。"
 references = ["johnson_koplik_dashen_1987", "champoux_allard_1991"]
-at = "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md:55"
+at = "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md:61"
 mark = "JCA"
 
 # ---- 核過的外部書目（主對話 2026-11-28 用 Crossref 逐筆核：作者、年、題名、期刊、卷期、頁、DOI）----
