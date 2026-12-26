@@ -31,19 +31,31 @@ BACKGROUNDS = """(canvas) => {
 }"""
 
 
+BASELINE_ID = "b" * 32
+
+
 @pytest.fixture
 def treated_page(tmp_path: Path, browser: Browser, result: SchemeResult) -> Iterator[Page]:
     _save(tmp_path, result)
-    baseline_id = "b" * 32
-    (tmp_path / "results" / f"{baseline_id}.json").write_text(result.model_dump_json(), encoding="utf-8")
+    (tmp_path / "results" / f"{BASELINE_ID}.json").write_text(result.model_dump_json(), encoding="utf-8")
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         page.add_init_script(f"({STROKES})()")
-        _routes(page, [_zones("done", baseline_run_id=baseline_id)], [], [])
+        _routes(page, [_zones("done", baseline_run_id=BASELINE_ID)], [], [])
         page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
         expect(page.locator("#result-overlay")).to_be_visible(timeout=60_000)
         yield page
         assert watched.page_errors == []
+
+
+def _reload_into(page: Page, tab: str) -> None:
+    """重新整理、點到那一頁，等原牆那一份也畫上去。原牆是頁面另外抓的第二份結果：先畫貼後，原牆到了自己補上、整塊重畫。
+    伺服器光算這一份，慢機器上就要 5 秒左右（#2194）：等的是它回了沒，不拿 expect 的 5 秒去賭；沒回就在這裡紅。"""
+    with page.expect_response(f"**/api/results/{BASELINE_ID}"):
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("tab", name=tab, exact=True).click()
+    # 「原牆」欄名只在原牆那一份讀到之後才出現，跟圖在同一趟裡重畫（result_summary.js 的 loadBaseline）；每一頁都有這一格。
+    expect(page.locator("#result-figure-before:not([hidden])")).to_have_count(1)
 
 
 def test_overview_names_the_treatment_consistently(treated_page: Page) -> None:
@@ -268,8 +280,7 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
         treated_page: Page, tab: str, around: int, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
     treated_page.route(f"**/api/results/{RUN_ID}", _extra_surrounding_point)
     treated_page.add_init_script(f"({BAND_PAINT})()")
-    treated_page.reload(wait_until="domcontentloaded")
-    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    _reload_into(treated_page, tab)
     group = treated_page.get_by_role("group", name="看哪一支喇叭")
     expect(group.get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
     left, right = group.get_by_role("button").all()
@@ -352,11 +363,10 @@ def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(t
     """低頻分頁一打開只有貼後兩條實線當主角：原牆是灰細虛線、座位範圍不畫；開關打得開原本每一條，縱軸不跟著跳。"""
     page = treated_page
     page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
-    page.route(f"**/api/results/{'b' * 32}", _lower_right_original)
+    page.route(f"**/api/results/{BASELINE_ID}", _lower_right_original)
     page.add_init_script(f"({BAND_PAINT})()")
     page.add_init_script(f"({SCALES})()")
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    _reload_into(page, "低頻")
     original, split, bands = (page.get_by_role("checkbox", name=name, exact=True) for name in ("原牆", "原牆分左右", "座位範圍"))
     legend, canvas = page.locator("#low-chart .rs-key span"), page.locator("#low-chart canvas")
     after = ["L 貼後", "R 貼後"]
@@ -400,11 +410,10 @@ def _flat_low(route: Route) -> None:
 def test_low_tab_keeps_a_height_when_every_curve_is_flat(treated_page: Page) -> None:
     """每一條都剛好 0 dB（整 5 dB 倍數）：縱軸還是有高度，0 dB 落在畫圖區裡。"""
     page = treated_page
-    for run_id in (RUN_ID, "b" * 32):
+    for run_id in (RUN_ID, BASELINE_ID):
         page.route(f"**/api/results/{run_id}", _flat_low)
     page.add_init_script(f"({SCALES})()")
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    _reload_into(page, "低頻")
     expect(page.locator("#low-chart .rs-key span")).to_have_text(["L 貼後", "R 貼後", "原牆（L、R 各一條）"])  # 原牆那一份也畫好了
     # NaN 直接傳回來不好比：先轉成字。
     low, high, zero_at, tall = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
@@ -425,8 +434,7 @@ def test_low_tab_only_explains_the_seat_range_while_it_is_drawn(treated_page: Pa
     """只有右邊那支有周圍點：勾了座位範圍再關掉右邊，開關收起來、淡帶沒了，圖說也不准再講淡帶；開回來照舊。"""
     page = treated_page
     page.route(f"**/api/results/{RUN_ID}", _left_without_surrounding)
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    _reload_into(page, "低頻")
     bands, caption = page.locator("#result-bands-label"), page.locator("#rs-pane > .rs-cap").first
     legend = page.locator("#low-chart .rs-key span")
     page.get_by_role("checkbox", name="座位範圍", exact=True).check()
@@ -447,8 +455,7 @@ def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page
     """上面每一格都寫；圖上只標該標的，兩個字不疊、不出圖；只看一支時，左右差與另一支的凹洞不標。"""
     page = treated_page
     page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    _reload_into(page, "低頻")
     names, shades = page.locator("#low-chart .rs-place-name"), page.locator("#low-chart .rs-place-shade")
     expect(page.locator(".rs-places > div")).to_have_count(3)
     expect(page.locator(".rs-place-at").first).to_have_text("約 95 Hz")
