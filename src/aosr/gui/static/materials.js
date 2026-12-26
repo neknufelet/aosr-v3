@@ -168,12 +168,16 @@ function fieldLabel(spec, required) {
 }
 
 function inputFor(name, spec, value, required, readonly) {
-  const options = Object.entries(spec.options || {});
+  const options = menuOptions(spec, value);
   if (options.length) {
     const select = el("select", {name, disabled: readonly});
     if (!required) select.append(el("option", {value: "", text: "（不填）"}));
     for (const [code, text] of options) select.append(el("option", {value: code, text}));
     select.value = shown(value ?? spec.default);
+    // 換成別的之後，不列的那一項（舊材料原本存的）跟著拿掉。
+    select.addEventListener("change", () => {
+      for (const option of [...select.options]) if (spec.unlisted?.includes(option.value) && !option.selected) option.remove();
+    });
     return select;
   }
   return el("input", {name, type: "number", step: "any", value: shown(value ?? spec.default), disabled: readonly});
