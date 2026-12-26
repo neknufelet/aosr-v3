@@ -749,7 +749,7 @@ def test_2188_model_menus_hide_miki_but_old_miki_layers_keep_it(tmp_path: Path, 
             "points": [{"frequency_hz": 100.0, "real_pa_s_m": 900.0}, {"frequency_hz": 400.0, "real_pa_s_m": 600.0}]}}),
         "old_wool": ("#porous-fields", {"kind": "optimizable", "id": "old_wool", "label": "舊三木棉", "provenance": "model",
             "source": "考卷自編", "porous": porous, "porous_thickness": {
-                "adjustable": False, "range_m": [.05, .05], "choices_m": None, "initial_m": .05}}),
+                "adjustable": True, "range_m": [.05, .1], "choices_m": [.05, .1], "initial_m": .05}}),
     }
     codes = "node => [...node.options].map(option => option.value)"
     with _serve(tmp_path) as base, _open(browser, f"{base}/materials") as watched:
