@@ -74,9 +74,10 @@ STAGE_ONE_FINGERPRINT = "2d9c47e3be7e3ffcb29f4c6f57fc17fb55da1c0fb77f7bb25a449cc
 # #1984（2026-12-16）早期反射時間權重、家用側牆 −6 dB、專業控制室（RFZ）用途：整份登記簿指紋重錄，第一階段設定指紋不變。
 REGISTRY_FINGERPRINT = "60ffff77d519024686576ad6500fc4c8f49a4d91737b6f560d4e855791d30760"
 # #1986 第二階段低頻頻響改用三項低頻尺：這一類的設定指紋換成那把尺自己的；第一階段與整份登記簿兩個值不因它而變。
-THREE_AXIS_FINGERPRINT = "56796291a716aea00025e7666f54382486aa154a1b7693836418bb9d45726b07"
+# #2161 左右差先平滑再相減、分數版本進到 v2：這個值與下面的代價指紋重錄，第一階段與整份登記簿兩個值不變。
+THREE_AXIS_FINGERPRINT = "5b8301e8e0aad3b44a2b7f1117229e8e665d668456b463f967596df0054f3fd6"
 # 代價指紋是 sha256(整份登記簿指紋:三項低頻尺指紋)：#1984 與 #1986 兩項都進來之後，照上面兩個值重算。
-LOW_FREQUENCY_COST_FINGERPRINT = "83a0153e1349bcbf2b255fd135664eb3f4828d5497bbe302e419c395a08cd40b"
+LOW_FREQUENCY_COST_FINGERPRINT = "c0bd9dbbf009026d2a8ec3717eda3dfe598c76af41aded5aebe3e6d8630f5367"
 # #1032：前三階段共用範圍已拆開；下列前七組改釘第三階段專用範圍，第一階段控制組指紋仍在上方。
 # 控制組（審查第 3 條）：原先以主線 a1be64b5 的第一階段原函式（``objective_constants`` ＋ ``objective_from_energies``）對
 # 這一支考卷每一組能量算的舊合分（直接、編譯後，``float.hex``），在主線那一份原始碼上先算好再釘（考卷不叫 git）。

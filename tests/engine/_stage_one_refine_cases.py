@@ -175,7 +175,8 @@ def legacy_refined(store: SearchStore, monkeypatch: pytest.MonkeyPatch, rows: Se
             "big_peak_db": big_peak(result),
             "seconds": .25, "refine_rank": order.index(number) + 1 if number in finalists else None})
     pinned = TypeAdapter(StageOneComparisonIdentity).dump_python(stage_one_comparison_identity(totals[min(totals)]), mode="json")
-    pinned.pop("three_axis_settings_fingerprint", None)
+    for name in [name for name in pinned if name.startswith("three_axis")]:
+        del pinned[name]
     selection = {"top_n": count, "actual_top_n": count, "far_control_min_front_distance_m": .8,
                  "big_peak_control_margin_db": 1., "big_peak_threshold_db": None, "candidates": seats,
                  "missing": {"big_peak_control": "前 N 名以外沒有大峰低過門檻的候選",

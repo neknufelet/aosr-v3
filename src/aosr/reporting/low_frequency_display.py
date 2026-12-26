@@ -7,7 +7,7 @@ from aosr.config.quality_targets import QualityTargets, WeightTable
 from aosr.reporting.display import LABELS, listening_point_label, speaker_label
 from aosr.scoring.contract import CategoryEvaluation
 from aosr.scoring.low_frequency_response_contract import LegacyLowFrequencyResponsePayload, LowFrequencyResponsePayload
-from aosr.scoring.low_frequency_three_axis_contract import LR_DIFFERENCE, CurveExtreme
+from aosr.scoring.low_frequency_three_axis_contract import LR_DIFFERENCE, THREE_AXIS_SCORE_VERSION, CurveExtreme
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 
 LOW_FREQUENCY_LABELS: Final[dict[str, str]] = {
@@ -38,8 +38,9 @@ def _worst(name: str, *points: CurveExtreme) -> str:
     return f"{name}最差 {point.value_db:.3f} dB，在 {point.frequency_hz:.1f} Hz（{speaker_label(point.speaker_id)}）"
 
 
-def _component(name: str, value_db: float) -> str:
-    how = "左右相減" if name == LR_DIFFERENCE else "逐聲道平均"
+def _component(name: str, value_db: float, *, smoothed: bool) -> str:
+    """``smoothed``：左右差是不是先各自平滑過；照存檔印舊版（#2161 之前）時不是。"""
+    how = "逐聲道平均" if name != LR_DIFFERENCE else "平滑後左右相減" if smoothed else "左右相減"
     return f"{_WORDS[name]} {value_db:.3f} dB（{how}）"
 
 
@@ -55,7 +56,8 @@ def low_frequency_response_lines(evaluation: CategoryEvaluation) -> tuple[str, .
     if not isinstance(payload, LowFrequencyResponsePayload) or payload.evaluation.payload is None:
         return ("不可估：" + "、".join(_WORDS[reason.value] for reason in evaluation.reason_codes),)
     measured, seat = payload.evaluation.payload, payload.evaluation.payload.worst_seat
-    return (*(_component(item.name, item.value) for item in evaluation.raw_quantities),
+    smoothed = payload.score_version == THREE_AXIS_SCORE_VERSION
+    return (*(_component(item.name, item.value, smoothed=smoothed) for item in evaluation.raw_quantities),
             _worst("寬凹洞", measured.worst_wide_dip_low, measured.worst_wide_dip_mid),
             _worst("窄峰", measured.worst_raw_peak_low, measured.worst_raw_peak_mid),
             f"座位差最大 {seat.difference_rms_db:.3f} dB，在{listening_point_label(seat.receiver_id)}"

@@ -147,7 +147,7 @@ def _off_own_line(c: ThreeAxisObjectiveConstants, level_db: jax.Array) -> jax.Ar
 
 
 def _components(c: ThreeAxisObjectiveConstants, levels: jax.Array) -> jax.Array:
-    """``(喇叭, 座位, R)`` 的 dB → 七個細項（跨喇叭平均；缺低頻先平均再截零；左右差是兩支主位逐頻相減）。"""
+    """``(喇叭, 座位, R)`` 的 dB → 七個細項（跨喇叭平均；缺低頻先平均再截零；左右差是兩支主位各自平滑後逐頻相減）。"""
     bands = jnp.asarray(c.band_weights, dtype=levels.dtype)
     primary = jnp.take(levels, jnp.asarray(c.primary_index), axis=1)
     surrounding = jnp.take(levels, jnp.asarray(c.surrounding_indices), axis=1)
@@ -155,6 +155,8 @@ def _components(c: ThreeAxisObjectiveConstants, levels: jax.Array) -> jax.Array:
     shape = primary - primary[:, :1]
     dip = jnp.maximum(-_off_own_line(c, _trimmed_smooth(c, shape)), 0.0)
     peak = jnp.maximum(_off_own_line(c, shape), 0.0)
+    # 左右差（#2161）：平滑吃原始 dB。不能拿上面那條平滑過的形狀線相減，它各扣自己的第一點，會少掉兩支之間的常數差。
+    smoothed = _trimmed_smooth(c, primary)
     deficit = -jnp.mean(jnp.sum((bands[_BASS] - bands[_REFERENCE]) * shape, axis=-1))
     seats = jnp.mean(_weighted_rms(surrounding - primary[:, None, :], bands[_SEAT], floor[:, None]), axis=-1)
     found: dict[ComponentName, jax.Array] = {
@@ -163,7 +165,7 @@ def _components(c: ThreeAxisObjectiveConstants, levels: jax.Array) -> jax.Array:
         "bass_deficit_db": jnp.where(deficit > jnp.max(floor), deficit, 0.0),
         "wide_dip_rms_mid_db": jnp.mean(_weighted_rms(dip, bands[_MID], floor)),
         "raw_peak_rms_mid_db": jnp.mean(_weighted_rms(peak, bands[_MID], floor)),
-        "lr_diff_rms_mid_db": _weighted_rms(primary[0] - primary[1], bands[_MID], jnp.max(floor)),
+        "lr_diff_rms_mid_db": _weighted_rms(smoothed[0] - smoothed[1], bands[_MID], jnp.max(floor)),
         "seat_rms_db": jnp.mean(seats),
     }
     return jnp.stack([found[name] for name in COMPONENTS])

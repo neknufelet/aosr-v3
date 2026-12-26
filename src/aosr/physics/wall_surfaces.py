@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,7 +18,7 @@ from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
-from aosr.materials.construction_models import Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, validate_surface_partition, whole_wall_materials
 
@@ -243,6 +243,43 @@ def assembly_endpoint_responses(
     diffuse, _ = random_incidence_absorption(material, axis, air=air, ranges=ranges)
     return (tuple(np.asarray(normal, dtype=np.complex128).tolist()),
             tuple(float(value) for value in np.asarray(diffuse, dtype=np.float64)), air.rho_c)
+
+
+class VolumeRow(NamedTuple):
+    """貼材裡一層有厚度的介質（棉、空腔）逐頻的 a（法向）、b（切向）、m（壓縮）。"""
+
+    normal: tuple[complex, ...]
+    tangential: tuple[complex, ...]
+    mass: tuple[complex, ...]
+
+
+class SheetRow(NamedTuple):
+    """貼材裡一片布逐頻的壓力跳躍阻抗 [Pa·s/m]。"""
+
+    impedance: tuple[complex, ...]
+
+
+def lining_volume_rows(material: MountedOnWall, frequencies_hz: tuple[float, ...], *, density_kg_m3: float,
+                       sound_speed_m_s: float) -> tuple[VolumeRow | SheetRow, ...] | None:
+    """貼材每一層的係數列（#2167，房間側 → 牆體側）；有一層沒有體積模型回 None（整塊從房間裡挖掉）。
+
+    構造核心仍只從本模組的延後匯入分支進來（TMM 進物理閉包只准這一個入口）。
+    """
+    import jax.numpy as jnp
+    from aosr.materials.construction import lining_volume_coefficients
+    from aosr.materials.volume_coefficients import SheetImpedance
+
+    air, ranges = construction_environment(density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
+    rows = lining_volume_coefficients(material, jnp.asarray(np.asarray(frequencies_hz, dtype=np.float64)),
+                                      air=air, ranges=ranges)
+    if rows is None:
+        return None
+
+    def cells(values: object) -> tuple[complex, ...]:
+        return tuple(np.asarray(values, dtype=np.complex128).tolist())
+
+    return tuple(SheetRow(cells(row.impedance)) if isinstance(row, SheetImpedance) else
+                 VolumeRow(cells(row.normal), cells(row.tangential), cells(row.mass)) for row in rows)
 
 
 @dataclass(frozen=True)
