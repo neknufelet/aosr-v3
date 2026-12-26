@@ -184,8 +184,10 @@ def _d_thick(theta: jax.Array) -> jax.Array:
 
 
 def _wide_cavity_or_d_thick(theta: jax.Array) -> jax.Array:
-    """起點空腔 5 公分本來就超線、重調之後走出來；d 加厚那一個重調完仍超線。"""
-    return (theta[1] > 0.045) | (theta[6] > 0.075)
+    """起點空腔 5 公分本來就超線、重調第一步（到 4.6 公分）就走出來；d 加厚那一個重調完仍超線。
+
+    線從 4.5 改放 4.8 公分：#2176 起那一步的改善不到 0.005 分，重調就停在 4.6，走不到 4.5。"""
+    return (theta[1] > 0.048) | (theta[6] > 0.075)
 
 
 def _thickness_run(path: Path, breach: _Breach, **limits: float) -> tuple[ledger.MaterialGradientHeader, tuple[ledger.MaterialGradientRow, ...]]:
@@ -542,6 +544,8 @@ def test_1795_thickness_stop_says_the_same_thing_in_the_report_and_on_the_page(
     assert shown == search.LOOP_STOP_NO_IMPROVEMENT + note
     said_lines = [line for line in text.splitlines() if search.LOOP_STOP_NO_IMPROVEMENT in line]
     assert said_lines == [f"  決定：沒有接受；停止原因「{search.LOOP_STOP_NO_IMPROVEMENT}」{note}", f"停止原因：{shown}"]
+    # #2176：有單步改善早停的那一場，整份報告講明門檻與「不是異常」，只講一次。
+    assert text.splitlines().count("單步改善早停：重調某一步的改善不超過 0.005 分就停在那一步，不是異常") == 1
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     _strip_flags(documents)
     _dump(path, documents)
@@ -560,9 +564,11 @@ def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
     """換樣板：報告的決定那一行與網頁「換樣板試過什麼」講同一句；原句照舊；沒有候選過門檻時不接（舊帳本沒有旗標也是）。
     帳本存的字不變；全被擋下的那種帳拿掉旗標就拒收，同換厚度。"""
     path = tmp_path / run.TEMPLATES_FILE
+    case = _template_case(breached, threshold)
     with jax.enable_x64():
-        _template_case(breached, threshold).run(path)
+        case.run(path)
     # 報告核兩本帳是不是同一次搜尋的（#2142）：這一場只跑換樣板，補一份主帳本的檔、標頭記它的摘要。
+    main = loop_probe.synthetic_header(rounds.designs_for_surfaces(case.surfaces, case.context), case.settings)
     (tmp_path / run.LEDGER_FILE).write_text("{}\n", encoding="utf-8")
     head, *body = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     _dump(path, [{**head, "base_ledger_sha256": run.file_sha256(tmp_path / run.LEDGER_FILE)}, *body])
@@ -571,7 +577,7 @@ def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
     note = _BLOCKED if blocked else ""
     assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT + note
     # 換樣板整節印出來的字：每輪決定與最後一行總結，凡是講停止原因的都要接同一句。
-    decided, closing = [line for line in report._template_lines(tmp_path, ledger.LEDGER_VERSION)[0] if rounds.TEMPLATE_STOP_NO_IMPROVEMENT in line]
+    decided, closing = [line for line in report._template_lines(tmp_path, main)[0] if rounds.TEMPLATE_STOP_NO_IMPROVEMENT in line]
     assert decided.endswith(f"；停止原因「{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}」{note}")
     assert closing == f"  換樣板停止原因：{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}{note}"
     documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -582,7 +588,7 @@ def test_1795_template_stop_says_the_same_thing_in_the_report_and_on_the_page(
             templates.read_template_ledger(path)
         return
     assert template_tries(tmp_path, {})[-1]["stop_reason"] == rounds.TEMPLATE_STOP_NO_IMPROVEMENT
-    text = "\n".join(report._template_lines(tmp_path, ledger.LEDGER_VERSION)[0])
+    text = "\n".join(report._template_lines(tmp_path, main)[0])
     assert f"換樣板停止原因：{rounds.TEMPLATE_STOP_NO_IMPROVEMENT}" in text and "改善夠" not in text
 
 

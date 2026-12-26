@@ -162,7 +162,9 @@ def solve_checked_physics(
     first = next(iter(documents.values()))[1]
     solved = report_io.solver_inputs(first)
     contact_rel = (None if solved.furniture is None else furniture_contact_rel(default_precision_contracts_path()))
-    fem = fem_inputs(scheme, solved, materials_by_wall=solved.materials_by_wall)
+    # 這裡只拿喇叭、座位與房間，不求解：長方形房間的貼材體積由求解那一段自己算（#2168）；低頻能量由外面給時
+    # （第三階段終點）只用表面阻抗，不該被體積的檢查擋。
+    fem = fem_inputs(scheme, solved, materials_by_wall=solved.materials_by_wall, with_linings=first.plan is not None)
     before_solve = time.perf_counter()
     if first.plan is not None:
         raw = _solve_plan(solved, first.plan, fem.sources, fem.receivers, capabilities, fem_energies, contact_rel,

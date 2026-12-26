@@ -14,12 +14,13 @@ a、m 是那一區逐頻的剛度與壓縮係數（空氣是 1，疊上去是零
 from __future__ import annotations
 
 import math
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import csr_matrix
+from scipy.sparse import coo_matrix, csr_matrix
+from scipy.sparse import vstack as sparse_vstack
 from scipy.sparse.linalg import eigsh
 from skfem import Basis, BilinearForm, ElementTetP2, FacetBasis, MeshTet, asm
 from skfem.models.poisson import laplace, mass
@@ -29,6 +30,8 @@ from aosr.physics.fem_helmholtz import P2_PRODUCT_INTEGRATION_ORDER, POINT_SOURC
 from aosr.physics.fem_sweep import FrequencySweep, open_sweep
 
 Vec3 = tuple[float, float, float]
+# 取樣點一批找幾個：一次全丟，找元素的暫存跟「點數 × 元素數」一起長，大房間會吃到 1.7 GiB。
+PROBE_BATCH_POINTS = 128
 Impedance = float | complex
 LayerImpedances = Mapping[str, Impedance | None | Sequence[Impedance | None]]
 
@@ -197,6 +200,24 @@ def _probe(operators: ShellOperators, point: Vec3) -> csr_matrix[np.float64]:
     return row
 
 
+def field_probe(operators: ShellOperators, points: NDArray[np.float64]) -> csr_matrix[np.float64]:
+    """(N, 3) 的取樣點對求解器未知數的取值矩陣（N 列）；點可以在任何一塊介質裡，在網格外就停。
+
+    貼材裡有布時布兩側各一份聲壓：每一點取它所在那個四面體那一側的，再換成未知數。"""
+    basis, split = operators.basis, operators.split
+    find, blocks = basis.mesh.element_finder(mapping=basis.mapping), []
+    for start in range(0, len(points), PROBE_BATCH_POINTS):
+        batch = np.ascontiguousarray(points[start:start + PROBE_BATCH_POINTS].T)
+        cells = coo_matrix(basis.probes(batch))
+        if split is not None:
+            owner = split.domain[find(*batch)]
+            cells = coo_matrix((cells.data, (cells.row, split.numbers[owner[cells.row], cells.col])),
+                               shape=(batch.shape[1], split.size))
+        blocks.append(csr_matrix(cells))
+    probe = csr_matrix(sparse_vstack(blocks, format="csr"))
+    return probe if split is None else csr_matrix(probe @ split.pressures)
+
+
 def _checked(impedances: LayerImpedances, operators: ShellOperators,
              frequencies_hz: Sequence[float]) -> dict[str, tuple[complex | None, ...]]:
     """每個圖層一列逐頻阻抗（給單值就整軸同值）；整列硬牆或整列有值，有值須有限、實部 ≥ 0 且非零。"""
@@ -258,9 +279,11 @@ def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
     operators: ShellOperators, *, layer_impedances: LayerImpedances, sources: Mapping[SourceKey, Vec3],
     receivers: Mapping[ReceiverKey, Vec3], frequencies_hz: Sequence[float], density_kg_m3: float,
     sound_speed_m_s: float, frequency_indices: Sequence[int] | None = None, regions: Sequence[MediumRegion] = (),
+    observe: Callable[[int, SourceKey, NDArray[np.complex128]], None] | None = None,
 ) -> dict[tuple[SourceKey, ReceiverKey], tuple[complex, ...]]:
     """好幾個聲源共用每頻一次分解：每一對（聲源, 接收點）一列複數聲壓，只算 ``frequency_indices`` 那幾頻。
-    ``regions`` 是房間裡不是空氣的介質（貼材，#2167）；沒有就是空的。
+    ``regions`` 是房間裡不是空氣的介質（貼材，#2167）；沒有就是空的。``observe`` 給了就每頻每個聲源各叫一次
+    （第幾個頻點, 聲源, 整張網格的解），結果頁的聲壓場從這裡取值、不必另解一遍（#2168）；不影響回傳的數。
 
     算式、聲源強度、分解與取值跟 :func:`solve_shell_responses` 一樣；差別只在一次分解解好幾個右側
     （第一階段兩支喇叭共用一張網格）。阻抗照整條頻率軸給，切段只挑要算的那幾頻。
@@ -289,6 +312,8 @@ def solve_shell_responses_many[SourceKey: Hashable, ReceiverKey: Hashable](
             for source, pressure in zip(loads, solutions, strict=True):
                 for receiver, probe in probes.items():
                     rows[source, receiver].append(complex((probe @ pressure)[0]))
+                if observe is not None:
+                    observe(index, source, pressure)
     finally:
         if sweep is not None:
             sweep.close()

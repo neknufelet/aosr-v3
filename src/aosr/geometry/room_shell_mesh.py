@@ -30,7 +30,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 import gmsh
@@ -56,6 +56,10 @@ HARD_SIDE_LAYER = COVERED_SEPARATOR
 CORNER_GAP_M = 0.01
 # 比縫寬時容許的座標捨入（m）：左右對稱的兩條縫算出來只差末位，要一起補或一起留。遠小於任何量得到的尺寸，不是放寬 1 公分。
 _GAP_ROUNDING_M = 1e-9
+# 一點剛好在四面體的面上時，重心座標會差一點點捨入，負到這麼多仍算在裡面。
+_ON_BOUNDARY = 1e-9
+# 取樣點剛好在網格邊界上時，往所在四面體的形心挪這個比例，找元素才不會因為捨入算成在外面。
+_INTO_CELL = 1e-6
 
 
 @dataclass(frozen=True)
@@ -350,14 +354,66 @@ def points_in_linings(space: LiningSpace, points: Mapping[str, Vec3], *, tol_m: 
             if _in_slab(space.slabs[layer], ends[-1], np.asarray(point, dtype=np.float64) - space.origin, tol_m)]
 
 
+def points_out_of_carved(space: LiningSpace, carved: Collection[str], points: NDArray[np.float64], mesh: ShellMesh, *,
+                         inset_m: float) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """(N, 3) 的取樣點裡，落在挖掉的貼材裡的沿那塊貼材的法線推到前表面外 ``inset_m``（那裡才有聲壓，看起來就是換了新牆面）；
+    其餘一格不動。角落重疊的地方屬於誰照 :func:`lining_priority`；推出來又落進另一塊挖掉的貼材就再推一次。
+
+    前面沒有空氣的推不出來：相對的兩塊相碰或重疊，每次都推進對面那塊；一塊頂到對牆，推到房間外。這種點在第二個回傳值標成真
+    （封死，那裡沒有聲壓），位置沒有意義。例外是剛好落在貼材側邊上的點：它貼著旁邊的空氣，取那裡的。
+    推出來了、照幾何該在網格裡的點不在這裡核，真的不在就由取值那一步停下，不當成封死。本來就在房間外的點也一樣原樣交回：
+    牆角的貼材為了裁切往牆外多長了一截（:func:`_closed_corners`），落在那一截裡不算封死。剛好在牆面上的算房間裡。"""
+    moved, sealed = np.array(points, dtype=np.float64), np.zeros(len(points), dtype=np.bool_)
+    order = lining_priority(space.depths_m)
+
+    def carver(point: NDArray[np.float64]) -> str | None:
+        owner = next((layer for layer in order if _in_slab(space.slabs[layer], space.depths_m[layer][-1], point, 0.0)), None)
+        return owner if owner in carved else None
+
+    def outside(point: NDArray[np.float64]) -> bool:
+        return any(float((point - face.points[0]) @ face.normal) < -_GAP_ROUNDING_M for face in space.faces.values())
+
+    for row, point in enumerate(moved - space.origin):
+        owner = carver(point)
+        if owner is None or outside(point):
+            continue
+        for _ in space.depths_m:
+            face = space.slabs[owner]
+            point = point + face.normal * (space.depths_m[owner][-1] + inset_m - float((point - face.points[0]) @ face.normal))
+            owner = carver(point)
+            if owner is None:
+                break
+        moved[row] = point + space.origin
+        sealed[row] = owner is not None or outside(point)
+    if sealed.any():
+        inside_by = _barycentric_margin(mesh)
+        for row in np.flatnonzero(sealed).tolist():
+            margin = inside_by(points[row])
+            cell = int(np.argmax(margin))
+            if margin[cell] >= -_ON_BOUNDARY:
+                centre = mesh.nodes[mesh.tetrahedra[cell]].mean(axis=0)
+                moved[row], sealed[row] = points[row] + _INTO_CELL * (centre - points[row]), False
+    return moved, sealed
+
+
+def _barycentric_margin(mesh: ShellMesh) -> Callable[[NDArray[np.float64]], NDArray[np.float64]]:
+    """一點對每個四面體最小的那個重心座標：不小於零就在裡面。"""
+    corners = mesh.nodes[mesh.tetrahedra]
+    inverse = np.linalg.inv(np.swapaxes(corners[:, 1:] - corners[:, :1], 1, 2))
+
+    def margin(point: NDArray[np.float64]) -> NDArray[np.float64]:
+        weights = np.einsum("tij,tj->ti", inverse, point - corners[:, 0])
+        return np.asarray(np.minimum(weights.min(axis=1), 1.0 - weights.sum(axis=1)), dtype=np.float64)
+
+    return margin
+
+
 def points_off_air(mesh: LinedRoomMesh, points: Mapping[str, Vec3]) -> dict[str, str | None]:
     """用切好的網格覆核：不在房間空氣裡的點，值是它落在哪塊貼材的圖層，不在任何四面體裡（挖掉的貼材或房間外）是 None。"""
-    corners = mesh.mesh.nodes[mesh.mesh.tetrahedra]
-    inverse = np.linalg.inv(np.swapaxes(corners[:, 1:] - corners[:, :1], 1, 2))
+    margin = _barycentric_margin(mesh.mesh)
     found: dict[str, str | None] = {}
     for name, point in points.items():
-        weights = np.einsum("tij,tj->ti", inverse, np.asarray(point, dtype=np.float64) - corners[:, 0])
-        holding = mesh.tetrahedron_domain[np.minimum(weights.min(axis=1), 1.0 - weights.sum(axis=1)) >= -1e-9]
+        holding = mesh.tetrahedron_domain[margin(np.asarray(point, dtype=np.float64)) >= -_ON_BOUNDARY]
         if not len(holding):
             found[name] = None
         elif holding.max() >= 0:

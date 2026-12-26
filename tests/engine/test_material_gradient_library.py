@@ -42,6 +42,7 @@ from aosr.materials import search_library as materials
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._material_gradient_legacy import with_retune_rule
 from tests.engine._six_search_helpers import expand_components, weights
 from tests.engine._surrogate_coverage import trained_on
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data
@@ -351,11 +352,11 @@ def test_start_refuses_a_fixed_material_as_start_before_any_export(tmp_path: Pat
 def _ledgers(folder: Path, settings: MaterialGradientSettings, designs: tuple[search.SurfaceDesign, ...],
              context: rounds.TemplateContext) -> ledger.MaterialGradientHeader:
     """合成庚二收尾一列、換樣板一輪接受 x0 換 24K（起點每面都是使用者家族）；讀寫與換家族都走產品函式。"""
-    header = ledger.MaterialGradientHeader(
+    header = with_retune_rule(ledger.MaterialGradientHeader(
         ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
         surfaces=rounds.surfaces_of(designs), variable_names=search.design_names(designs),
         settings_fingerprint=settings.fingerprint, objective_fingerprint="a" * 64, kept_digests={},
-        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights()))
+        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights())), settings)
     theta = search.baseline_theta(designs)
     decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
                                     accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
@@ -368,7 +369,7 @@ def _ledgers(folder: Path, settings: MaterialGradientSettings, designs: tuple[se
     def retune(values: search.FloatVector, value: float) -> search.DescentResult:
         step = search.DescentStep(0, tuple(float(x) for x in values), value, value,
                                   expand_components(value, value, (value / 2, value / 2, 0.0)), 0.0, 0.0, 0.0)
-        return search.DescentResult(values, (step,), search.STOP_GRADIENT, 0.0, 1)
+        return search.DescentResult(values, (step,), search.STOP_STEP, 0.0, 1)
 
     rows: list[templates.TemplateRow] = []
     for face, target in rounds.alternatives(start, settings):

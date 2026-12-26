@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from aosr.config.art_lane import (
     ART_N_PER_WALL_DEFAULT,
@@ -54,7 +54,7 @@ from aosr.physics.crossover import (
     eyring_t60_by_band,
     schroeder_frequency_hz,
 )
-from aosr.physics.fem_batch import FemEnergyValues as FemEnergyValues, solve_fem_energies_many
+from aosr.physics.fem_batch import FemEnergyValues as FemEnergyValues, lining_arguments, solve_fem_energies_many
 from aosr.physics.fem_helmholtz import (
     FrequencyWallImpedances,
     solve_fem_helmholtz,
@@ -73,6 +73,7 @@ from aosr.physics.late_decay import (
     solve_late_decay_t20,
 )
 from aosr.physics.late_energy import LateEnergyInputs, LateEnergyOrderResult
+from aosr.physics.plan_linings import PlanLining
 from aosr.physics.report_surfaces import WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import (
@@ -534,7 +535,15 @@ def _solve_fem_energy(
     frequencies_hz: tuple[float, ...],
     density_kg_m3: float,
     sound_speed_m_s: float,
+    linings: Mapping[str, PlanLining] | None = None,
 ) -> FemEnergyValues:
+    """一對聲源與收點。``linings`` 是牆上佔體積的貼材（#2168），給了就走批次那一支的貼材路；沒有就照舊、逐位不變。"""
+    if linings:
+        solved = solve_fem_energies_many(
+            room=room, candidates={"candidate": ({"source": source}, {"receiver": receiver})},
+            wall_impedances=wall_impedances, frequencies_hz=frequencies_hz, density_kg_m3=density_kg_m3,
+            sound_speed_m_s=sound_speed_m_s, linings=linings)["candidate"]["source", "receiver"]
+        return cast(FemEnergyValues, solved)
     mesh = generate_shoebox_mesh(
         room,
         max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
@@ -566,12 +575,13 @@ def _solve_fem_energies(
     frequencies_hz: tuple[float, ...],
     density_kg_m3: float,
     sound_speed_m_s: float,
+    linings: Mapping[str, PlanLining] | None = None,
 ) -> dict[tuple[str, str], tuple[float, ...]]:
-    """候選只建一次正式網格、組一次 P2，逐頻分解供所有聲源與收點共用。"""
+    """候選只建一次正式網格、組一次 P2，逐頻分解供所有聲源與收點共用；``linings`` 是牆上佔體積的貼材（#2168）。"""
     return solve_fem_energies_many(
         room=room, candidates={"candidate": (sources, receivers)},
         wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
-        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
+        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s, **lining_arguments(linings or {}),
     )["candidate"]
 
 

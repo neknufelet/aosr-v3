@@ -178,7 +178,8 @@ def test_settings_refusals(tmp_path: Path, old: str, new: str, message: str) -> 
 # （with_user_materials、TrainingSets.document、coverage_for）一次性算出；不帶涵蓋時仍是原值，訓練組與抽樣本身沒變。
 # #2162 多一格合法厚度 150 mm（涵蓋與設定跟著記）、留出多一組各家族中間規格，照分支重錄；同一份程式拿掉這兩樣重算，
 # 逐位等於前一個釘值 0572414e…。
-MAIN_DOCUMENT_SHA256 = "2f2bd2fbe58d003982adac91337932e8df7fcb1dee170b0fc06ec2ed71408b21"
+# #2176 搜尋設定多單步改善早停的門檻，涵蓋記的設定指紋跟著變，照分支重錄；拿掉那一格重算逐位等於前一個釘值 2f2bd2fb…。
+MAIN_DOCUMENT_SHA256 = "546a19530e3c326a2ff937b8bedc0e49c10151eeed8376726a78ef5e40d507d1"
 USER = "rock_wool_60k"
 ONE_VARIABLE = "panel_one_variable"
 

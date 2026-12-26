@@ -28,6 +28,7 @@ class MeshTet:
         validate: bool = ...,
     ) -> None: ...
     def boundary_facets(self) -> _IntArray: ...
+    def element_finder(self, mapping: object | None = ...) -> Callable[..., _IntArray]: ...
 
 class ElementTetP2: ...
 
@@ -49,6 +50,7 @@ class DofsView:
 
 class Basis:
     element_dofs: _IntArray
+    mapping: object
     N: int
     mesh: MeshTet
     elem: ElementTetP2

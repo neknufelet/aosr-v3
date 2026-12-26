@@ -342,6 +342,12 @@ def test_quick_scores_cover_every_alternative_and_top_n_are_retuned(runs: tuple[
         baseline = [row for row in block if row.phase == "baseline_retune"]
         for name, rows_of in (("baseline", baseline), *segments.items()):
             assert 1 <= len(rows_of) <= settings.retune.steps + 1, name
+            if rows_of[-1].stop_reason == gradient_search.STOP_SMALL_GAIN:
+                assert rows_of[-2].value - rows_of[-1].value <= cast(float, settings.retune.improvement_stop), name
+            elif rows_of[-1].stop_reason == gradient_search.STOP_MAX_STEPS:
+                assert len(rows_of) == settings.retune.steps + 1, name
+            else:
+                assert rows_of[-1].stop_reason == gradient_search.STOP_STEP, name
         for name, rows_of in segments.items():
             first = next(row for row in quick if row.candidate == name)
             assert (rows_of[0].surfaces, rows_of[0].theta_hex) == (first.surfaces, first.theta_hex)
@@ -486,6 +492,43 @@ def test_ledger_reads_back_value_for_value_and_matches_result(runs: tuple[Path, 
         result["surfaces"], result["theta"])
     assert (finished.stop_reason, finished.rounds, finished.evaluations) == (
         result["stop_reason"], result["rounds"], result["evaluations"])
+
+
+def test_template_ledger_refuses_early_stop_its_header_does_not_have(runs: tuple[Path, Record], tmp_path: Path) -> None:
+    """抓換樣板帳本不核單步改善早停（#2176）：標頭抄著門檻、有早停的段；標頭拿掉門檻、或早停那一列改記別的原因，讀回都拒收。"""
+    path = runs[0] / str(_case(runs, "main")["ledger"])
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert documents[0]["retune_improvement_stop"] == _settings().retune.improvement_stop
+    early = next(index for index, row in enumerate(documents) if row.get("stop_reason") == gradient_search.STOP_SMALL_GAIN)
+    without = {key: value for key, value in documents[0].items() if not key.startswith("retune_")}
+    # 沒走滿 5 步的早停改記「步數到上限」也拒收（真替身那一場的帳本；走滿的反過來記在 test_material_gradient_warm_start）。
+    for index, line in ((0, without), *((early, {**documents[early], "stop_reason": reason}) for reason in (
+            gradient_search.STOP_STEP, gradient_search.STOP_MAX_STEPS))):
+        target = tmp_path / "changed.jsonl"
+        changed = [line if at == index else row for at, row in enumerate(documents)]
+        target.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in changed), encoding="utf-8")
+        with pytest.raises(ValueError, match="早停"):
+            templates.read_template_ledger(target)
+
+
+def test_template_report_says_how_each_retune_ended(runs: tuple[Path, Record]) -> None:
+    """抓換樣板報告沒寫重調停在哪（#2176）：每一輪基準那一行、每個重調過的候選那一行，行尾的步數與停止原因跟帳本那一段一致。"""
+    from aosr.gradient import report
+
+    rows = _rows(runs, _case(runs, "main")["ledger"])
+    said = report._template_round_lines(rows, True)
+    ends = []
+    for block in _blocks(rows):
+        for phase in ("baseline_retune", "candidate_retune"):
+            for name in dict.fromkeys(row.candidate for row in block if row.phase == phase):
+                segment_rows = [row for row in block if (row.phase, row.candidate) == (phase, name)]
+                ends.append((name, f"；重調 {len(segment_rows) - 1} 步，停止原因「{segment_rows[-1].stop_reason}」"))
+    assert any(gradient_search.STOP_SMALL_GAIN in end for _, end in ends)
+    baselines = [line for line in said if "基準（本輪起點配置）重調後" in line]
+    assert [line[line.index("；重調"):] for line in baselines] == [end for name, end in ends if name is None]
+    for name, end in ends:
+        if name is not None:
+            assert any(str(name) in line and line.endswith(end) for line in said), (name, end)
 
 
 def _tampered(runs: tuple[Path, Record], tmp_path: Path, edit: str) -> Path:
