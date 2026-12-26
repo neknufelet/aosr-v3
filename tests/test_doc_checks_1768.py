@@ -1,4 +1,4 @@
-"""決策紙行數與設定標記的行為考卷；每題都在隔離目錄判讀真正檔案。"""
+"""決策紙行數、程式檔與函式大小、設定標記的行為考卷；每題都在隔離目錄拿真正的規矩卡判讀。"""
 from __future__ import annotations
 
 import shutil
@@ -8,11 +8,13 @@ import pytest
 
 from governance.checks import doc_frontmatter_and_dates as papers
 from governance.checks import doc_numbers_match_config as numbers
+from governance.checks import style_guard
 from governance.exit_codes import ToolBroken
 
 REPO = Path(__file__).resolve().parents[1]
 PAPER_CARD = Path("governance/rules/doc-frontmatter-and-dates.toml")
 NUMBER_CARD = Path("governance/rules/doc-numbers-match-config.toml")
+STYLE_CARD = Path("governance/rules/style-guard.toml")
 PAPER_PATH = Path("docs") / "decisions" / "paper.md"
 ARCHIVE_PATH = Path("docs") / "archive" / "numbers.md"
 CONFIG_PATH = Path("blueprint") / "config.toml"
@@ -36,34 +38,34 @@ def _card(root: Path, relative: Path) -> None:
     shutil.copy2(REPO / relative, target)
 
 
-@pytest.mark.parametrize("count,want", [(149, False), (150, False), (151, True)])
+@pytest.mark.parametrize("count,want", [(219, False), (220, False), (221, True)])
 def test_paper_boundary(tmp_path: Path, count: int, want: bool) -> None:
     _card(tmp_path, PAPER_CARD)
     _write(tmp_path, PAPER_PATH, "一行\n" * count)
     hits = papers.check(tmp_path, _files(tmp_path))
     assert bool(hits) is want
     if want:
-        assert any(PAPER_PATH.as_posix() in hit and "151" in hit for hit in hits)
+        assert any(PAPER_PATH.as_posix() in hit and "221" in hit for hit in hits)
 
 
 def test_paper_limit_is_read_from_card_and_archive_is_excluded(tmp_path: Path) -> None:
     _card(tmp_path, PAPER_CARD)
     card = tmp_path / PAPER_CARD
     card.write_text(card.read_text(encoding="utf-8").replace(
-        "max_lines_per_paper = 150", "max_lines_per_paper = 3"
+        "max_lines_per_paper = 220", "max_lines_per_paper = 3"
     ), encoding="utf-8")
     _write(tmp_path, PAPER_PATH, "行\n" * 4)
-    _write(tmp_path, Path("docs") / "archive" / "history.md", "行\n" * 151)
+    _write(tmp_path, Path("docs") / "archive" / "history.md", "行\n" * 221)
     hits = papers.check(tmp_path, _files(tmp_path))
     assert hits and all(PAPER_PATH.as_posix() in hit for hit in hits)
 
 
-@pytest.mark.parametrize("replacement", ["0", "true", '"150"'])
+@pytest.mark.parametrize("replacement", ["0", "true", '"220"'])
 def test_invalid_paper_limit_is_tool_broken(tmp_path: Path, replacement: str) -> None:
     _card(tmp_path, PAPER_CARD)
     card = tmp_path / PAPER_CARD
     card.write_text(card.read_text(encoding="utf-8").replace(
-        "max_lines_per_paper = 150", f"max_lines_per_paper = {replacement}"
+        "max_lines_per_paper = 220", f"max_lines_per_paper = {replacement}"
     ), encoding="utf-8")
     with pytest.raises(ToolBroken):
         papers.check(tmp_path, _files(tmp_path))
@@ -250,7 +252,7 @@ def test_bare_prefix_is_not_a_marker(tmp_path: Path) -> None:
     assert numbers.check(tmp_path, files) == []
 
 
-# ---- 老闆 12-10 回 1：三張大紙另訂上限 ----
+# ---- 老闆 12-10 回 1 三張大紙另訂上限；12-27（#2207）改成一律 220，覆寫表留空 ----
 
 def _with_override(root: Path, text: str) -> None:
     card = root / PAPER_CARD
@@ -260,32 +262,59 @@ def _with_override(root: Path, text: str) -> None:
     card.write_text(body[:start] + f"max_lines_per_paper_overrides = {text}" + body[end:], encoding="utf-8")
 
 
-def test_card_lists_the_three_big_papers_at_180() -> None:
+BIG_PAPERS = (
+    "stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md",
+    "optimization-stages-room-with-positions-then-layout-then-zoned-materials.md",
+    "wall-constructions-three-lanes-komatsu-measured-table.md",
+)
+
+
+def test_card_keeps_an_empty_override_table() -> None:
+    # 2026-12-27（#2207）：一律 220 行，三張大紙的 180 收掉；鍵要留著，檢查程式照樣讀它。
     import tomllib
     raw = tomllib.loads((REPO / PAPER_CARD).read_text(encoding="utf-8"))["settings"]
-    assert raw["max_lines_per_paper_overrides"] == {
-        "docs/decisions/stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md": 180,
-        "docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md": 180,
-        "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md": 180,
-    }
+    assert raw["max_lines_per_paper_overrides"] == {}
 
 
-@pytest.mark.parametrize("count,want", [(151, False), (180, False), (181, True)])
-def test_override_raises_limit_only_for_listed_paper(tmp_path: Path, count: int, want: bool) -> None:
+@pytest.mark.parametrize("name", BIG_PAPERS)
+@pytest.mark.parametrize("count,want", [(220, False), (221, True)])
+def test_big_papers_follow_the_general_limit(tmp_path: Path, name: str, count: int, want: bool) -> None:
     _card(tmp_path, PAPER_CARD)
-    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
+    paper = Path("docs") / "decisions" / name
+    _write(tmp_path, paper, "一行\n" * count)
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert bool(hits) is want
+    assert all(paper.as_posix() in hit and "221" in hit for hit in hits)
+
+
+@pytest.mark.parametrize("width,want", [(440, False), (441, True)])
+def test_line_width_boundary(tmp_path: Path, width: int, want: bool) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _write(tmp_path, PAPER_PATH, "字" * width + "\n")
+    hits = papers.check(tmp_path, _files(tmp_path))
+    assert bool(hits) is want
+    assert all(PAPER_PATH.as_posix() in hit and "441" in hit for hit in hits)
+
+
+@pytest.mark.parametrize("limit,count,want", [
+    (180, 151, False), (180, 180, False), (180, 181, True),  # 比一般值嚴的那一格也照它自己的
+    (240, 221, False), (240, 240, False), (240, 241, True),  # 比一般值寬的那一格
+])
+def test_override_sets_the_limit_only_for_listed_paper(tmp_path: Path, limit: int, count: int, want: bool) -> None:
+    _card(tmp_path, PAPER_CARD)
+    _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = {limit} }}')
     _write(tmp_path, PAPER_PATH, "一行\n" * count)
     hits = papers.check(tmp_path, _files(tmp_path))
     assert bool(hits) is want
     if want:
-        assert any(PAPER_PATH.as_posix() in hit and "180" in hit for hit in hits)
+        assert any(PAPER_PATH.as_posix() in hit and str(limit) in hit for hit in hits)
 
 
 def test_unlisted_paper_keeps_default_limit(tmp_path: Path) -> None:
     _card(tmp_path, PAPER_CARD)
     _with_override(tmp_path, f'{{ "{PAPER_PATH.as_posix()}" = 180 }}')
     other = Path("docs") / "decisions" / "other.md"
-    _write(tmp_path, other, "一行\n" * 151)
+    _write(tmp_path, other, "一行\n" * 221)
     hits = papers.check(tmp_path, _files(tmp_path))
     assert hits and all(other.as_posix() in hit for hit in hits)
 
@@ -297,3 +326,31 @@ def test_bad_override_is_tool_broken(tmp_path: Path, value: str | None) -> None:
     _with_override(tmp_path, text)
     with pytest.raises(ToolBroken):
         papers.check(tmp_path, _files(tmp_path))
+
+
+# ---- 程式檔與函式的大小（#2207，Florian 2026-12-27 核准 1000→1500、68→100，分支 42 不動）----
+
+SIZE_PROBE = "/".join(("src", "aosr", "probe.py"))
+
+
+def _size_hits(root: Path, text: str) -> list[str]:
+    """用真正的寫法警衛卡判一支假程式，只留講這支檔的那幾筆（卡上具名的輸出檔在這棵假樹裡都不在）。"""
+    _card(root, STYLE_CARD)
+    _write(root, SIZE_PROBE, text)
+    return [hit for hit in style_guard.check(root, _files(root)) if hit.startswith(SIZE_PROBE)]
+
+
+def _function(lines: int) -> str:
+    return "def probe() -> None:\n    \"\"\"說明不算行數。\"\"\"\n" + "    x = 1\n" * (lines - 1)
+
+
+@pytest.mark.parametrize("text,said", [
+    ("x = 1\n" * 1500, ""), ("x = 1\n" * 1501, "1501 行"),
+    (_function(100), ""), (_function(101), "101 行"),
+    ("def probe(x: int) -> None:\n" + "    if x: x = 1\n" * 42, ""),
+    ("def probe(x: int) -> None:\n" + "    if x: x = 1\n" * 43, "43 個分支"),
+], ids=["file-1500", "file-1501", "function-100", "function-101", "branches-42", "branches-43"])
+def test_size_limits_on_the_real_card(tmp_path: Path, text: str, said: str) -> None:
+    hits = _size_hits(tmp_path, text)
+    assert len(hits) == bool(said)
+    assert all(said in hit for hit in hits)
