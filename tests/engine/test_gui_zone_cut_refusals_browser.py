@@ -30,7 +30,7 @@ def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def shared(folder: Path, browser: Browser) -> Iterator[Shared]:
-    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides", "made", "once", "lost")) as found:
+    with served(folder, browser, ("refused", "slanted", "whole", "late"), ("pair", "sides", "made", "once", "lost", "never")) as found:
         yield found
 
 
@@ -270,13 +270,15 @@ def _sent_left(route: Route) -> dict[Spot, str]:
     return {_spot(zone): cast(str, modes[cast(str, zone.get("id", "whole_wall"))]["mode"]) for zone in zones}
 
 
-@pytest.mark.parametrize("name", ["once", "lost"])
+@pytest.mark.parametrize("name", ["once", "lost", "never"])
 def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared, folder: Path, name: str) -> None:
     """圖面檢查慢、每秒的自動存檔先跑、之後一直 503（合批審查抓到的那一種）：送去存的只准是切完、剩餘也改好的一整份。
-    第一次就存成了（once）：算切成，畫面跟檔案同一份。檔案其實寫了、回覆卻丟了（lost）：畫面放回去，明講還沒存進檔案。"""
+    第一次就存成了（once）：算切成，畫面跟檔案同一份。檔案其實寫了、回覆卻丟了（lost）：畫面放回去，明講還沒存進檔案。
+    第一次就被拒（never）：畫面放回去，兩份存檔一個字都沒動。"""
     page = shared[1].page
     window = _searched_sides(folder, name)
     opened(shared, name)
+    untouched = _state(page, folder, name)
     before, plans, sent = page.evaluate(ZONES), cast(list[Route], []), cast(list[dict[Spot, str]], [])
 
     def slow(route: Route) -> None:
@@ -290,7 +292,7 @@ def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared,
             route.fallback()
             return
         sent.append(_sent_left(route))
-        if len(sent) > 1:
+        if len(sent) > 1 or name == "never":
             route.fulfill(status=503, json={"error": "考卷故意存不進去"})
         elif name == "once":
             route.continue_()
@@ -312,7 +314,8 @@ def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared,
         _release(plans)
     page.wait_for_function("() => !document.getElementById('zone-mirror-apply')?.disabled")
     wait_settled(page)
-    assert {_spot(zone) for zone in saved(folder, name, "y0")} == set(sent[0])
+    if name != "never":
+        assert {_spot(zone) for zone in saved(folder, name, "y0")} == set(sent[0])
     if name == "once":
         expect(page.locator("#zone-page-note")).to_contain_text("切成 3 對，剩餘 1 塊先不貼")
         assert len(sent) == 1 and sorted(_left_modes(page).values()) == ["keep_original", "search", "search", "search"]
@@ -320,7 +323,7 @@ def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared,
     else:
         expect(page.locator("#zone-mirror-why")).to_contain_text("存不進去")
         expect(page.locator("#zone-page-unsaved")).to_have_text("改的還沒存進檔案")
-        assert page.evaluate(ZONES) == before
+        assert page.evaluate(ZONES) == before and (_state(page, folder, name) == untouched) == (name == "never")
     page.unroute("**/api/plan")
     page.unroute(f"**/api/schemes/{name}")
     assert shared[1].page_errors == []
