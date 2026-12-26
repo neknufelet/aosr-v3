@@ -36,8 +36,9 @@ def _measured_door_document() -> dict[str, object]:
 def _probe(case: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     env = forward_cpu_pins(child_process_env(threads=1))
     env["TMPDIR"] = str(tmp_path)
+    # 360 秒：pipeline 雲端平常 93～220 秒，抽到慢機器撞過 240（#2189，Florian 2026-12-26 同意調到 360）。
     return subprocess.run([sys.executable, "-B", "-m", "tests.engine._plan_measured_openings_probe", case],
-        cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, timeout=240)
+        cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, timeout=360)
 
 
 def test_plan_room_accepts_a_measured_door_zone() -> None:

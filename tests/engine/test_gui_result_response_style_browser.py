@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect
@@ -31,19 +32,89 @@ BACKGROUNDS = """(canvas) => {
 }"""
 
 
+BASELINE_ID = "b" * 32
+
+
 @pytest.fixture
 def treated_page(tmp_path: Path, browser: Browser, result: SchemeResult) -> Iterator[Page]:
     _save(tmp_path, result)
-    baseline_id = "b" * 32
-    (tmp_path / "results" / f"{baseline_id}.json").write_text(result.model_dump_json(), encoding="utf-8")
+    (tmp_path / "results" / f"{BASELINE_ID}.json").write_text(result.model_dump_json(), encoding="utf-8")
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         page.add_init_script(f"({STROKES})()")
-        _routes(page, [_zones("done", baseline_run_id=baseline_id)], [], [])
+        _routes(page, [_zones("done", baseline_run_id=BASELINE_ID)], [], [])
         page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
         expect(page.locator("#result-overlay")).to_be_visible(timeout=60_000)
         yield page
         assert watched.page_errors == []
+
+
+Answer = dict[str, Any]  # 伺服器回的整份結果（JSON），考卷只改其中幾格
+Change = Callable[[Answer], None]
+
+
+class HeldOriginal:
+    """重新整理結果頁，把原牆扣在考卷手上：先停在「貼後畫好了、原牆還沒到」，:meth:`release` 才放行。
+    原牆是頁面另外抓的第二份結果，慢機器上伺服器光算這一份就要好幾秒（#2194）：不靠原牆的先核，要原牆的放行之後才核。
+
+    兩份回應都在重新整理之前由考卷自己跟伺服器拿齊（拿不到就在這一題紅），攔截函式只把請求扣下、不等伺服器也不判對錯：
+    這一題紅了也沒有半路上的回呼拖垮下一題。交出備好的那一份之前，在考題這邊先核頁面真的送對了請求（:meth:`_take`）。"""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.held: list[Route] = []
+        self.original: Answer = {}
+        # 「原牆」欄名：讀到原牆才出現，跟圖在同一趟重畫（result_summary.js 的 loadBaseline）；每一頁都有這一格。
+        self.arrived = page.locator("#result-figure-before:not([hidden])")
+
+    def _url(self, run_id: str) -> str:
+        return self.page.url.replace(f"/results/{RUN_ID}", f"/api/results/{run_id}")
+
+    def _take(self, run_id: str) -> Route:
+        """等頁面要這一份的請求被扣下（最多約 30 秒），核恰好一筆、是 GET、網址一字不差，才交出來。"""
+        for _ in range(600):
+            if any(f"/{run_id}" in route.request.url for route in self.held):
+                break
+            self.page.wait_for_timeout(50)
+        sent = [route for route in self.held if f"/{run_id}" in route.request.url]  # 等完才點名：最後一次等待裡才到的也算
+        assert [(route.request.method, route.request.url) for route in sent] == [("GET", self._url(run_id))]
+        self.held.remove(sent[0])
+        return sent[0]
+
+    def _answer(self, run_id: str, change: Change | None) -> Answer:
+        response = self.page.request.get(self._url(run_id))
+        assert response.ok, response.status
+        data: Answer = response.json()
+        if change is not None:
+            change(data)
+        return data
+
+    def reload(self, tab: str, change: Change, change_original: Change | None = None) -> None:
+        """重新整理、點到那一頁；原牆還沒到，左右兩顆按鈕也要在。"""
+        page, view = self.page, self._answer(RUN_ID, change)
+        self.original = self._answer(BASELINE_ID, change_original)
+        # 網址後面多帶了 ?… 也扣下來，才核得到它送錯。
+        page.route(re.compile(rf"/api/results/({RUN_ID}|{BASELINE_ID})(\?|$)"), lambda route: self.held.append(route))
+        page.reload(wait_until="domcontentloaded")
+        self._take(RUN_ID).fulfill(json=view)
+        page.get_by_role("tab", name=tab, exact=True).click()
+        expect(page.get_by_role("group", name="看哪一支喇叭").get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
+        expect(self.arrived).to_have_count(0)
+
+    def release(self) -> None:
+        """放行原牆，等它整份讀完、畫上去。"""
+        route = self._take(BASELINE_ID)
+        with self.page.expect_request_finished(lambda request: request.url == route.request.url):
+            route.fulfill(json=self.original)
+        expect(self.arrived).to_have_count(1)
+
+
+@pytest.fixture
+def original_wall(treated_page: Page) -> Iterator[HeldOriginal]:
+    wall = HeldOriginal(treated_page)
+    yield wall
+    for route in wall.held:  # 考卷在放行之前就紅了：扣著的請求在這裡結束，不留到關頁
+        route.abort()
 
 
 def test_overview_names_the_treatment_consistently(treated_page: Page) -> None:
@@ -228,8 +299,7 @@ def test_r4_original_wall_checkbox_controls_each_overlay(treated_page: Page, tab
 
 
 # 用真的結果頁和兩組不同數值的曲線。原本一個周圍點會畫單線，這裡加一個周圍點才有兩條真正的淡帶。
-def _extra_surrounding_point(route: Route) -> None:
-    data = route.fetch().json()
+def _extra_surrounding_point(data: Answer) -> None:
     for role, values in (("left", (3.2, 1.1)), ("right", (5.7, 2.4))):
         extra = next(item for item in data["frequency_responses"]
                      if item["role"] == role and item["receiver_role"] == "surrounding")
@@ -244,7 +314,6 @@ def _extra_surrounding_point(route: Route) -> None:
         figures = (*data["summary"]["figures"], *data["summary"]["low_frequency"]["figures"])
         for key, value in zip(("low_ripple", "seats"), values, strict=True):
             next(entry for entry in figures if entry["key"] == key).setdefault("channels", {})[role] = f"{value} dB"
-    route.fulfill(json=data)
 
 
 BAND_PAINT = """() => {
@@ -265,11 +334,9 @@ BAND_PAINT = """() => {
     ("低頻", 3, ("3.2 dB", "1.1 dB"), ("5.7 dB", "2.4 dB")),
 ])
 def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
-        treated_page: Page, tab: str, around: int, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
-    treated_page.route(f"**/api/results/{RUN_ID}", _extra_surrounding_point)
+        treated_page: Page, original_wall: HeldOriginal, tab: str, around: int, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
     treated_page.add_init_script(f"({BAND_PAINT})()")
-    treated_page.reload(wait_until="domcontentloaded")
-    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    original_wall.reload(tab, _extra_surrounding_point)
     group = treated_page.get_by_role("group", name="看哪一支喇叭")
     expect(group.get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
     left, right = group.get_by_role("button").all()
@@ -279,13 +346,29 @@ def test_r4_each_enabled_channel_draws_its_own_band_values_and_legend(
         treated_page.get_by_role("checkbox", name="座位範圍", exact=True).check()
     _assert_bands_and_values(treated_page, l_values, r_values)
     expect(treated_page.locator("#rs-pane > .rs-cap").first).to_contain_text(f"{around} 個周圍點", timeout=2_000)
-    right.click()
-    expect(left).to_be_disabled()
-    _assert_bands_and_values(treated_page, l_values, ())
-    right.click()
-    left.click()
+
+    def switch_channels() -> None:
+        right.click()
+        expect(left).to_be_disabled()
+        _assert_bands_and_values(treated_page, l_values, ())
+        right.click()
+        left.click()
+        expect(right).to_be_disabled()
+        _assert_bands_and_values(treated_page, (), r_values)
+
+    switch_channels()
+    original_wall.release()  # 以上都不靠原牆；左邊關著時原牆到了、整塊重畫：選擇、淡帶與數字照舊
     expect(right).to_be_disabled()
     _assert_bands_and_values(treated_page, (), r_values)
+    left.click()
+    _assert_bands_and_values(treated_page, l_values, r_values)
+    switch_channels()
+    original_wall.reload(tab, _extra_surrounding_point)  # 原牆一頁只到一次：再來一遍，這次左右都開著等它到
+    if tab == "低頻":
+        treated_page.get_by_role("checkbox", name="座位範圍", exact=True).check()
+    _assert_bands_and_values(treated_page, l_values, r_values)
+    original_wall.release()  # 放行到核對之間什麼都不按：再按一次就會重畫，蓋掉原牆到的那一趟畫錯的
+    _assert_bands_and_values(treated_page, l_values, r_values)
 
 
 def _assert_bands_and_values(page: Page, l_values: tuple[str, ...], r_values: tuple[str, ...]) -> None:
@@ -329,34 +412,27 @@ SCALES = """() => {
 }"""
 
 
-def _low_with_two_places(route: Route) -> None:
+def _low_with_two_places(data: Answer) -> None:
     """兩個靠很近的標註（左邊那支的凹洞、左右差），右邊的原牆整條低 40 dB：兩條原牆分得開，縱軸也看得出有沒有跟著開關跳。"""
-    data = route.fetch().json()
     words = {"title_text": "第一行", "place_text": "約 95 Hz", "note_text": "小字", "marked": True}
     data["summary"]["low_frequency"]["places"] = [
         {**words, "component": "dip", "mark_text": "寬凹洞最深", "low_hz": 90.0, "high_hz": 100.0, "roles": ["left"]},
         {**words, "component": "side", "mark_text": "左右差主要在這段", "low_hz": 101.0, "high_hz": 115.0, "roles": ["left", "right"]},
         {**words, "component": "quiet", "mark_text": "不標的那一格", "low_hz": 40.0, "high_hz": 50.0, "roles": [], "marked": False}]
-    route.fulfill(json=data)
 
 
-def _lower_right_original(route: Route) -> None:
-    data = route.fetch().json()
+def _lower_right_original(data: Answer) -> None:
     for curve in data["summary"]["low_frequency"]["curves"]:
         if curve["role"] == "right":
             curve["level_db"] = [None if level is None else level - 40 for level in curve["level_db"]]
-    route.fulfill(json=data)
 
 
-def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(treated_page: Page) -> None:
+def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(treated_page: Page, original_wall: HeldOriginal) -> None:
     """低頻分頁一打開只有貼後兩條實線當主角：原牆是灰細虛線、座位範圍不畫；開關打得開原本每一條，縱軸不跟著跳。"""
     page = treated_page
-    page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
-    page.route(f"**/api/results/{'b' * 32}", _lower_right_original)
     page.add_init_script(f"({BAND_PAINT})()")
     page.add_init_script(f"({SCALES})()")
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    original_wall.reload("低頻", _low_with_two_places, _lower_right_original)
     original, split, bands = (page.get_by_role("checkbox", name=name, exact=True) for name in ("原牆", "原牆分左右", "座位範圍"))
     legend, canvas = page.locator("#low-chart .rs-key span"), page.locator("#low-chart canvas")
     after = ["L 貼後", "R 貼後"]
@@ -368,6 +444,9 @@ def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(t
         assert {line for line in paint["lines"] if line.split()[0] in (BLUE, ORANGE, GREY)} == lines
         assert (paint["fills"] > 0) == bands_drawn
 
+    expect(bands).not_to_be_checked()
+    assert_drawn(after, solid, bands_drawn=False)
+    original_wall.release()
     expect(original).to_be_checked()
     expect(split).not_to_be_checked()
     expect(bands).not_to_be_checked()
@@ -390,21 +469,18 @@ def test_low_tab_opens_with_two_solid_lines_and_keeps_the_rest_behind_switches(t
     assert high - low >= 40 and low % 5 == high % 5 == 0
 
 
-def _flat_low(route: Route) -> None:
-    data = route.fetch().json()
+def _flat_low(data: Answer) -> None:
     for curve in data["summary"]["low_frequency"]["curves"]:
         curve["level_db"] = [None if level is None else 0.0 for level in curve["level_db"]]
-    route.fulfill(json=data)
 
 
-def test_low_tab_keeps_a_height_when_every_curve_is_flat(treated_page: Page) -> None:
+def test_low_tab_keeps_a_height_when_every_curve_is_flat(treated_page: Page, original_wall: HeldOriginal) -> None:
     """每一條都剛好 0 dB（整 5 dB 倍數）：縱軸還是有高度，0 dB 落在畫圖區裡。"""
     page = treated_page
-    for run_id in (RUN_ID, "b" * 32):
-        page.route(f"**/api/results/{run_id}", _flat_low)
     page.add_init_script(f"({SCALES})()")
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    original_wall.reload("低頻", _flat_low, _flat_low)
+    expect(page.locator("#low-chart .rs-key span")).to_have_text(["L 貼後", "R 貼後"])
+    original_wall.release()
     expect(page.locator("#low-chart .rs-key span")).to_have_text(["L 貼後", "R 貼後", "原牆（L、R 各一條）"])  # 原牆那一份也畫好了
     # NaN 直接傳回來不好比：先轉成字。
     low, high, zero_at, tall = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
@@ -413,20 +489,16 @@ def test_low_tab_keeps_a_height_when_every_curve_is_flat(treated_page: Page) -> 
     assert float(zero_at) == pytest.approx(tall / 2, abs=1)
 
 
-def _left_without_surrounding(route: Route) -> None:
-    data = route.fetch().json()
+def _left_without_surrounding(data: Answer) -> None:
     low = data["summary"]["low_frequency"]
     low["curves"] = [curve for curve in low["curves"] if curve["role"] != "left" or curve["receiver_role"] == "primary"]
     assert any(curve["receiver_role"] == "surrounding" for curve in low["curves"])
-    route.fulfill(json=data)
 
 
-def test_low_tab_only_explains_the_seat_range_while_it_is_drawn(treated_page: Page) -> None:
+def test_low_tab_only_explains_the_seat_range_while_it_is_drawn(treated_page: Page, original_wall: HeldOriginal) -> None:
     """只有右邊那支有周圍點：勾了座位範圍再關掉右邊，開關收起來、淡帶沒了，圖說也不准再講淡帶；開回來照舊。"""
     page = treated_page
-    page.route(f"**/api/results/{RUN_ID}", _left_without_surrounding)
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    original_wall.reload("低頻", _left_without_surrounding)
     bands, caption = page.locator("#result-bands-label"), page.locator("#rs-pane > .rs-cap").first
     legend = page.locator("#low-chart .rs-key span")
     page.get_by_role("checkbox", name="座位範圍", exact=True).check()
@@ -438,17 +510,18 @@ def test_low_tab_only_explains_the_seat_range_while_it_is_drawn(treated_page: Pa
     expect(legend.filter(has_text="座位範圍")).to_have_count(0)
     expect(caption).to_contain_text("主位聽到的低頻")
     assert "淡帶" not in caption.inner_text()
+    original_wall.release()  # 以上都不靠原牆；原牆到了整塊重畫，關掉的右邊不准自己開回來
+    expect(bands).to_be_hidden()
+    assert "淡帶" not in caption.inner_text()
     right.click()
     expect(bands).to_be_visible()
     expect(caption).to_contain_text("個周圍點的範圍")
 
 
-def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page: Page) -> None:
+def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page: Page, original_wall: HeldOriginal) -> None:
     """上面每一格都寫；圖上只標該標的，兩個字不疊、不出圖；只看一支時，左右差與另一支的凹洞不標。"""
     page = treated_page
-    page.route(f"**/api/results/{RUN_ID}", _low_with_two_places)
-    page.reload(wait_until="domcontentloaded")
-    page.get_by_role("tab", name="低頻", exact=True).click()
+    original_wall.reload("低頻", _low_with_two_places)
     names, shades = page.locator("#low-chart .rs-place-name"), page.locator("#low-chart .rs-place-shade")
     expect(page.locator(".rs-places > div")).to_have_count(3)
     expect(page.locator(".rs-place-at").first).to_have_text("約 95 Hz")
@@ -466,12 +539,17 @@ def test_low_tab_marks_the_named_places_without_covering_each_other(treated_page
         assert all(plot[0] - 1 <= left < right <= plot[1] + 1 for kind, left, right in boxes if kind != "u-over")
     page.set_viewport_size({"width": 1440, "height": 1000})
     channels = page.get_by_role("group", name="看哪一支喇叭")
-    for hidden, left_over in (("R", ["寬凹洞最深"]), ("L", [])):
-        toggle = channels.get_by_role("button", name=hidden, exact=True)
-        toggle.click()
-        expect(names).to_have_text(left_over)
-        expect(shades).to_have_count(len(left_over))
-        toggle.click()
+    for original_arrives in (False, True):  # 第一輪原牆都還沒到；第二輪關著 R 時原牆到了、整塊重畫，標註照舊
+        for hidden, left_over in (("R", ["寬凹洞最深"]), ("L", [])):
+            toggle = channels.get_by_role("button", name=hidden, exact=True)
+            toggle.click()
+            expect(names).to_have_text(left_over)
+            expect(shades).to_have_count(len(left_over))
+            if original_arrives and hidden == "R":
+                original_wall.release()
+                expect(names).to_have_text(left_over)
+                expect(shades).to_have_count(len(left_over))
+            toggle.click()
 
 
 def test_r4_reflection_channels_filter_stems_in_the_shared_toolbar(treated_page: Page) -> None:
