@@ -17,10 +17,10 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.plan_walls import CORNERS, PlanFrame, PlanLimits, PlanWalls
-from aosr.geometry.plan_zones import ZoneBox, ZoneCell, plan_wall_of, zone_layer, zone_of, zoned_room_shell
+from aosr.geometry.plan_zones import ZoneBox, ZoneCell, plan_wall_of, zone_layer, zone_of, zoned_room_shell, zones_too_narrow
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import (
-    HARD_SIDE_LAYER, LinedRoomMesh, covered_layer, generate_lined_room_mesh, generate_room_shell_mesh, lining_interfaces,
+    HARD_SIDE_LAYER, LinedRoomMesh, ShellMesh, covered_layer, generate_lined_room_mesh, generate_room_shell_mesh, lining_interfaces,
     lining_space, points_in_linings, points_off_air, points_out_of_carved,
 )
 from aosr.geometry.shoebox import Point, Room, Wall
@@ -60,7 +60,8 @@ class FemEnergyValues(tuple[float, ...]):
 @dataclass(frozen=True)
 class FieldTap:
     """求解時順手在取樣點上取聲壓（結果頁的聲壓場，#2168）：``points`` 是 (N, 3) 的房間座標，``record`` 每頻每個聲源叫一次
-    （第幾個頻點, 聲源, 每一點的複數聲壓），只叫 ``indices`` 那幾頻。落在挖掉的貼材裡的點取前表面外 ``inset_m`` 那裡的聲壓。"""
+    （第幾個頻點, 聲源, 每一點的複數聲壓），只叫 ``indices`` 那幾頻。落在挖掉的貼材裡的點取前表面外 ``inset_m`` 那裡的聲壓；
+    前面被對面的貼材或牆封死、沒有空氣的點，聲壓剛好是 0（有空氣的點解出來不會剛好是 0）。"""
 
     points: NDArray[np.float64]
     indices: frozenset[int]
@@ -211,6 +212,7 @@ def solve_plan_fem_energies_many(
             if zones or corner_zones else plan.room_shell(frame.room.Lz, limits, frame=frame))
     own = layer_impedances or {}
     shell_layers = tuple(dict.fromkeys(triangle.layer for triangle in room.shell))
+    _refuse_lost_linings(linings or {}, plan, limits, frame, zones or {}, shell_layers, weld_m)
     lined = _lined_layers(linings or {}, shell_layers, frame, own, zones=zones or {}, corner_zones=corner_zones or {})
     sheet_rows: dict[str, LayerRow] = {}
     if lined:
@@ -242,7 +244,7 @@ def solve_plan_fem_energies_many(
 
     layers = {name: _backing_impedance(name, lined, bare) if lined else bare(name) for name in mesh.layer_names} | sheet_rows
     if field is not None:
-        media["observe"] = _observer(field, operators, room, lined, weld_m)
+        media["observe"] = _observer(field, operators, room, mesh, lined, weld_m)
     # 全部候選的聲源一起解：每頻只分解一次；不同候選的座位彼此不配對，取值時只挑自己的。
     pressures = solve_shell_responses_many(
         operators, layer_impedances=layers,
@@ -258,27 +260,42 @@ def solve_plan_fem_energies_many(
             for candidate, (sources, receivers) in candidates.items()})
 
 
-def _observer(field: FieldTap, operators: ShellOperators, room: RoomShell, lined: Mapping[str, PlanLining],
-              weld_m: float) -> Callable[[int, tuple[str, str], NDArray[np.complex128]], None]:
-    """把 :class:`FieldTap` 換成求解器每頻要叫的那一支；取值矩陣只組一次。"""
+def _observer(field: FieldTap, operators: ShellOperators, room: RoomShell, mesh: ShellMesh,
+              lined: Mapping[str, PlanLining], weld_m: float) -> Callable[[int, tuple[str, str], NDArray[np.complex128]], None]:
+    """把 :class:`FieldTap` 換成求解器每頻要叫的那一支；取值矩陣只組一次，封死的點不進矩陣。"""
     points, carved = field.points, {layer for layer, lining in lined.items() if lining.carved()}
+    sealed = np.zeros(len(points), dtype=np.bool_)
     if carved:
         space = lining_space(room, {layer: lining.ends_m() for layer, lining in lined.items()}, weld_m=weld_m)
-        points = points_out_of_carved(space, carved, points, inset_m=field.inset_m)
-    probe = field_probe(operators, points)
+        points, sealed = points_out_of_carved(space, carved, points, mesh, inset_m=field.inset_m)
+    probe = field_probe(operators, points[~sealed])
 
     def observe(index: int, source: tuple[str, str], solution: NDArray[np.complex128]) -> None:
         if index in field.indices:
-            field.record(index, source[1], np.asarray(probe @ solution, dtype=np.complex128))
+            pressures = np.zeros(len(sealed), dtype=np.complex128)
+            pressures[~sealed] = probe @ solution
+            field.record(index, source[1], pressures)
 
     return observe
+
+
+def _refuse_lost_linings(linings: Mapping[str, PlanLining], plan: PlanWalls, limits: PlanLimits, frame: PlanFrame,
+                         zones: Mapping[str, Sequence[ZoneBox]], shell_layers: Sequence[str], weld_m: float) -> None:
+    """貼了有厚度的材料、卻窄到會被併線吃掉的分區就停：悄悄當成裸牆，喇叭落在貼材裡也會放行（#2168 審查）。"""
+    if not linings or not zones:
+        return
+    narrow = zones_too_narrow(plan, frame.room.Lz, limits, frame, zones, shell_layers, snap_m=weld_m)
+    lost = [address for address in narrow if address in linings]
+    if lost:
+        raise ValueError(f"分區 {'、'.join(lost)} 貼了有厚度的材料，但在這間房裡太窄（或太矮），低頻網格撐不起它的體積：區界彼此或離牆邊"
+                         f"不到網格焊接距離的兩倍（{2.0 * weld_m:g} m）就併成同一條；請加寬，或併進隔壁區")
 
 
 def _lined_layers(linings: Mapping[str, PlanLining], shell_layers: Sequence[str], frame: PlanFrame,
                   own: Mapping[str, object], *, zones: Mapping[str, Sequence[ZoneBox]],
                   corner_zones: Mapping[str, Sequence[ZoneBox]]) -> dict[str, PlanLining]:
     """房間殼每個圖層貼了哪一塊貼材。鍵不是這間房宣告過的牆、區或斜牆就停：悄悄略過會讓貼材不見。
-    宣告過但整塊裁到平面外的區不算錯，它在房間殼裡沒有面。"""
+    宣告過但整塊裁到平面外的區不算錯，它在房間殼裡沒有面；看得到卻窄到被併掉的由 :func:`_refuse_lost_linings` 擋。"""
     if not linings:
         return {}
     declared = {wall.wall_name() for wall in Wall.all()} - set(zones) | (set(CORNERS) & set(shell_layers))

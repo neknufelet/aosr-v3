@@ -130,7 +130,8 @@ def display_indices(frequencies_hz: Sequence[float]) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class FieldSolve:
-    """注入主管線用的座位能量，加上每支喇叭在取樣點的 |p|²（形狀：頻點 × 點）。"""
+    """注入主管線用的座位能量，加上每支喇叭在取樣點的 |p|²（形狀：頻點 × 點）。被貼材封死、那裡沒有空氣的取樣點剛好是 0
+    （:class:`~aosr.physics.fem_batch.FieldTap`），存檔時落在最暗那一級。"""
 
     energies: dict[tuple[str, str], tuple[float, ...]]
     planes: tuple[FieldPlane, ...]
@@ -200,7 +201,7 @@ def solve_fem_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> F
 
 def _solve_lined_with_field(inputs: FemInputs, planes: tuple[FieldPlane, ...]) -> FieldSolve:
     """貼了材料的長方形房間（#2168）：座位能量就是分片與報表那一支的回傳值。棉與空腔裡的取樣點照實取那裡的聲壓；
-    落在挖掉的貼材裡的（牆面那幾片常常整片都是）取它前表面外 :data:`INSET_M` 的聲壓。"""
+    落在挖掉的貼材裡的（牆面那幾片常常整片都是）取它前表面外 :data:`INSET_M` 的聲壓；前面沒有空氣的是 0。"""
     frequencies = inputs.frequencies_hz
     keep = display_indices(frequencies)
     fields: dict[str, list[FloatArray]] = {name: [] for name in inputs.sources}

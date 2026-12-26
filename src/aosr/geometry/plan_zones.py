@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -37,6 +37,9 @@ ZONE_ID_PATTERN = f"^{ZONE_ID_CHARS}$"
 # 逆時針牆段從前（後）牆那一端出發的兩面斜牆：前左（前牆→左側牆）、後右（後牆→右側牆）；
 # 另外兩面（前右：右側牆→前牆、後左：左側牆→後牆）的牆段從側牆出發，u 要倒過來量。
 _U_ALONG_EDGE = frozenset({FRONT_LEFT, BACK_RIGHT})
+# 直立牆、地板與天花併線時讓出的浮點捨入（公尺）：同一個寬度在牆的這一端跟鏡像的那一端相減會差 1e-16 的量級，剛好等於併線
+# 距離的那一條（0.2 毫米）不讓這一點，左右就一邊併掉、一邊留著（#2168 審查）。讓了之後剛好等於的一律併。
+_MERGE_ROUNDING_M = 1e-9
 
 
 class ZoneBox(Protocol):
@@ -208,6 +211,38 @@ def zoned_room_shell(plan: PlanWalls, height_m: float, limits: PlanLimits, frame
     return RoomShell(base.units, triangles, base.solids, base.speakers, base.seats)
 
 
+def zones_too_narrow(plan: PlanWalls, height_m: float, limits: PlanLimits, frame: PlanFrame,
+                     zones: Mapping[str, Sequence[ZoneBox]], layers: Collection[str], *, snap_m: float) -> list[str]:
+    """在這間房裡看得到、卻窄到撐不起體積的分區，回「外框牆名.區代號」：宣告的寬或高不超過併線距離（兩個焊接距離），
+    或併線之後在房間殼（``layers`` 是它的圖層）裡沒有面。整塊在平面外、房裡本來就沒有它的不算。
+
+    宣告的寬高直接比，不看併線結果：併線由小到大一條條來，窄帶旁邊還有別條界線時，原本與鏡像可能一邊剩下、一邊併掉。
+    沒有貼材的窄區照舊無聲併進隔壁（#1470），貼了有厚度的材料才由呼叫端擋（#2168 審查）；斜牆分區另有 :func:`corner_weld_problem`。"""
+    reach = 2.0 * max(limits.tolerance_m, snap_m) + _MERGE_ROUNDING_M
+    edges = plan.edges(limits)
+    corners = [frame.to_room(edge.start) for edge in edges]
+    faces: list[tuple[str, str, tuple[Vec3, ...]]] = [(name, name, tuple((x, y, 0.0) for x, y in corners)) for name in (FLOOR, CEILING)]
+    for index, edge in enumerate(edges):
+        box = frame.box_wall(edge.wall)
+        if edge.wall not in CORNERS:  # 直立牆換成（沿牆，高）的長方形，跟地板天花同一種裁法
+            axis = 1 if box in ("x0", "xL") else 0
+            low, high = sorted((corners[index][axis], corners[(index + 1) % len(edges)][axis]))
+            faces.append((edge.wall, box, ((low, 0.0, 0.0), (high, 0.0, 0.0), (high, height_m, 0.0), (low, height_m, 0.0))))
+    found = []
+    for wall, box, polygon in faces:
+        for cell in zones.get(box, ()):
+            seen = list(polygon)
+            for direction, bound, keep_above in ((0, cell.u_m[0], True), (0, cell.u_m[1], False),
+                                                 (1, cell.v_m[0], True), (1, cell.v_m[1], False)):
+                seen = _clip(seen, direction, bound, keep_above)
+            if len(seen) < 3 or _area(seen) <= _rounding(polygon) * _perimeter(seen):
+                continue
+            narrow = min(cell.u_m[1] - cell.u_m[0], cell.v_m[1] - cell.v_m[0]) <= reach
+            if narrow or zone_layer(wall, cell.id) not in layers:
+                found.append(zone_layer(box, cell.id))
+    return found
+
+
 def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[ZoneBox], height_m: float,
                 tol_m: float) -> list[_Face]:
     """一面直立牆照外框那一面的分區切：u 是外框牆沿牆那一軸（x0／xL 是 y，y0／yL 是 x），v 是高。
@@ -220,8 +255,8 @@ def _wall_cells(wall: str, box: str, quad: tuple[Vec3, ...], cells: Sequence[Zon
         raise ValueError(f"{wall} 這面牆垂直於外框 {box} 的 u 軸，分區切不出來")
     low_u, high_u = sorted((start[axis], end[axis]))
     # 區界彼此或離牆端不到一個容差的併成同一條（牆端優先）：細條兩邊的區接在同一條線上，細條本身變成零寬不留，牆面不留洞。
-    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (low_u, high_u), tol_m)
-    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m)
+    u_line = _merged_bounds([value for cell in cells for value in cell.u_m], (low_u, high_u), tol_m, rounding_m=_MERGE_ROUNDING_M)
+    v_line = _merged_bounds([value for cell in cells for value in cell.v_m], (0.0, height_m), tol_m, rounding_m=_MERGE_ROUNDING_M)
     faces = []
     for cell in cells:
         u0, u1 = max(u_line[cell.u_m[0]], low_u), min(u_line[cell.u_m[1]], high_u)
@@ -322,7 +357,7 @@ def _check_covered(name: str, polygon: Sequence[Vec3], faces: Sequence[_Face]) -
 
 
 def _merged_bounds(values: Sequence[float], anchors: Sequence[float], tol_m: float,
-                   weak: Sequence[float] = ()) -> dict[float, float]:
+                   weak: Sequence[float] = (), *, rounding_m: float = 0.0) -> dict[float, float]:
     """一軸上的區界併線：每個區界值貼到離它不超過兩個 ``tol_m`` 的落點，落點彼此相距都超過兩個 ``tol_m``。回每個區界值
     併到哪裡；結果只看值，跟區的順序無關。
 
@@ -336,13 +371,15 @@ def _merged_bounds(values: Sequence[float], anchors: Sequence[float], tol_m: flo
     3.00018、3.00027 四條互不相接的天花界線被拉到 3，最遠的移了 0.27 mm（焊接距離 0.1 mm），反射點落在原本那一區、
     殼上卻換到隔壁區，能量差 4.77 倍（Astra 再審 #1470 r1-2）。
     落點相距超過兩個 ``tol_m``：只隔一個 ``tol_m`` 的話，兩軸都這樣切出來的小方格（0.12 mm 見方）扇形中心離四個角都
-    不到焊接距離，網格一焊就塌掉、整個方案在求解前被拒（修補審查第 1 條）。"""
+    不到焊接距離，網格一焊就塌掉、整個方案在求解前被拒（修補審查第 1 條）。
+
+    ``rounding_m`` 加在兩個 ``tol_m`` 上（:data:`_MERGE_ROUNDING_M`）；斜牆分區不讓，方案驗證與造殼逐位同一套（#2026 R2）。"""
     strong = sorted({float(value) for value in anchors})
     soft = sorted({float(value) for value in weak} - set(strong))
     merged: dict[float, float] = {value: value for value in strong}
     landed: list[float] = []  # 錨點以外、已經有人貼過去的落點
 
-    reach = 2.0 * tol_m
+    reach = 2.0 * tol_m + rounding_m
 
     def near(value: float, pool: Sequence[float]) -> list[float]:
         return [target for target in pool if abs(target - value) <= reach]
@@ -366,11 +403,11 @@ def _flat_lines(polygon: Sequence[Vec3], cells: Sequence[ZoneBox], tol_m: float)
     # 先 x 貼頂點，y 再貼頂點與「已定的 x 界線」跟平面邊的交點，最後 x 照「已定的 y 界線」的交點再貼一次；
     # 兩軸同時互貼會互相追（x 去貼 y 還沒貼過去的交點），所以固定先後。
     vertex_x, vertex_y = [point[0] for point in polygon], [point[1] for point in polygon]
-    xs = _merged_bounds(us, vertex_x, tol_m)
+    xs = _merged_bounds(us, vertex_x, tol_m, rounding_m=_MERGE_ROUNDING_M)
     ys = _merged_bounds(vs, vertex_y, tol_m,
-                        [v for value in sorted(set(xs.values())) for v in _crossings(polygon, 0, value)])
+                        [v for value in sorted(set(xs.values())) for v in _crossings(polygon, 0, value)], rounding_m=_MERGE_ROUNDING_M)
     xs = _merged_bounds(us, vertex_x, tol_m,
-                        [v for value in sorted(set(ys.values())) for v in _crossings(polygon, 1, value)])
+                        [v for value in sorted(set(ys.values())) for v in _crossings(polygon, 1, value)], rounding_m=_MERGE_ROUNDING_M)
     return xs, ys
 
 
