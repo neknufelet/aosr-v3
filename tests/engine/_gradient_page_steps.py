@@ -52,6 +52,13 @@ def open_zone(page: Page) -> None:
     page.locator(".zm-zone.search").first.click()
 
 
+def _latest_read_has_its_state(page: Page, job_id: str) -> None:
+    """等頁面最近送出的那一趟重讀收到狀態、記下來了，才准送下一趟。一趟重讀同時問狀態與進度明細，考卷只扣明細：
+    這一趟的狀態比下一趟晚回的話，頁面不等明細就把它作廢、馬上追加第三趟；第三趟的狀態一到，下一趟也跟著作廢，
+    而第三趟的明細正被考卷扣著，畫面就停在舊的樣子（雲端紅過一次）。"""
+    page.wait_for_function("id => lastReads.get(id)?.at === readSeq", arg=job_id)
+
+
 def yes_answered_while_another_read_is_on_its_way(page: Page, job_id: str) -> None:
     """按「停止」，等這一次停止的回覆回來才往下看（#2182：回覆慢的時候背景輪詢先把狀態換掉、順手清掉「送出中…」，那時還沒有
     那一句）。回覆到了頁面會重讀一次；這裡再讓一趟比較晚的重讀插進來、最後才送達，那一句不准因此不見。
@@ -83,6 +90,7 @@ def yes_answered_while_another_read_is_on_its_way(page: Page, job_id: str) -> No
         page.locator("#stop-yes").click()
     assert got.value.status == 409 and got.value.json()["error"] == "這一步已算完，沒有停"
     another_read_held(1)
+    _latest_read_has_its_state(page, job_id)
     with page.expect_response(lambda reply: urlsplit(reply.url).path == f"/api/gradient/jobs/{job_id}"):
         page.evaluate("() => { refreshJob(); }")
     another_read_held(2)
@@ -123,6 +131,7 @@ def first_refusal_held_in_its_reread(page: Page, job_id: str, act: Callable[[], 
         page.locator("#stop-yes").click()
     assert got.value.status == 409 and got.value.json()["error"] == "這一步已算完，沒有停"
     first = another(1)
+    _latest_read_has_its_state(page, job_id)
     page.evaluate("() => { refreshJob(); }")
     another(2).continue_()
     expect(page.locator("#job-state")).to_contain_text("計算完整數據中")
