@@ -70,6 +70,7 @@ def cost_evaluation(
     if not isinstance(payload, LowFrequencyResponsePayload):
         raise TypeError("低頻頻響代價必須收到 LowFrequencyResponsePayload")
     settings = three_axis_settings_from_section(purpose)
+    # 左右差還沒平滑的舊版（#2161 之前）在這裡被拒收：頻段設定相同，靠量法版本認。
     score = score_three_axis(payload.evaluation, settings)
     if score.sum3 is None:
         raise ValueError("可估的低頻頻響沒有三項和")

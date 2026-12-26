@@ -16,7 +16,7 @@ from types import ModuleType
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.quality_targets import QualityTargets
@@ -26,7 +26,7 @@ from aosr.physics.fem_batch import FemEnergyValues
 from aosr.reporting.evaluation import ResultStanding
 from aosr.reporting.scheme import Scheme, plan_room
 from aosr.reporting.stage_one_result import (
-    StageOneResult, check_stage_one_prerequisites, identity_differences, load_stage_one_result, reload_stage_one_result,
+    StageOneComparisonIdentity, StageOneResult, check_stage_one_prerequisites, identity_differences, load_stage_one_result, reload_stage_one_result,
     run_stage_one, save_stage_one_result, stage_one_comparison_identity, uniform_walls, wall_assumption_text,
 )
 from aosr.reporting.stage_one_walls import own_walls_key
@@ -35,6 +35,8 @@ from aosr.scoring.low_frequency_three_axis_contract import ThreeAxisScore
 from aosr.scoring.low_frequency_three_axis_settings import PREFIX
 from aosr.scoring.receiver_set import primary_cross
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSeatCurve
+from aosr.search.run import ComputeFailed
+from aosr.search.stage_one_real_walls import _same_ruler
 from tests.engine import _low_frequency_three_axis_reference as ref
 from tests.engine import _stage_one_cases as cases
 from tests.engine.test_scheme_pipeline import _many_fem
@@ -667,6 +669,83 @@ def test_old_file_without_the_new_fields_reads_back_unchanged(tmp_path: Path, mo
     assert loaded.standing is ResultStanding.CURRENT
     assert loaded.result == loaded.stored == stored
     assert getattr(loaded.result, "three_axis") is None and getattr(loaded.result, "three_axis_coherent_sum") is None
+
+
+THREE_AXIS_LABELS = ("三項低頻尺設定指紋", "三項低頻尺量測版本", "三項低頻尺分數版本")
+UNSMOOTHED = Path(__file__).parent / "data" / "low_frequency_three_axis_v1_unsmoothed_difference.json"
+
+
+def test_file_with_the_unsmoothed_difference_reads_back_and_is_remeasured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """左右差改成先平滑再相減之前存的檔（#2161）：分數照當時的版本核得過、讀得回；重新讀取改判重量，不能跟現在的同表。
+
+    那五格是改之前的程式對同一個合成控制組實跑存下的。"""
+    now = _run(monkeypatch, cases.scheme())
+    old_part = json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["stage_one"]
+    document = {**json.loads(now.model_dump_json()), **old_part}
+    path = tmp_path / "unsmoothed.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    stored = load_stage_one_result(path)
+    assert stored.three_axis is not None and stored.three_axis.score_version == "aosr.scoring.low_frequency_three_axis_score.v1"
+    assert json.loads(stored.model_dump_json()) == document
+    assert identity_differences(stage_one_comparison_identity(stored), stage_one_comparison_identity(now)) == THREE_AXIS_LABELS
+    loaded = reload_stage_one_result(path, registry=cases.run_kwargs()["registry"], physics_identity=now.physics_identity)
+    assert loaded.standing is ResultStanding.REMEASURED
+    assert loaded.stored == stored and loaded.result == now
+    # 舊檔的分數照樣守：改一個數字、或把分數改成新版號都拒收。
+    for change in ({"sum3": 0.125}, {"score_version": "aosr.scoring.low_frequency_three_axis_score.v2"}):
+        path.write_text(json.dumps({**document, "three_axis": {**old_part["three_axis"], **change}}), encoding="utf-8")
+        with pytest.raises(ValidationError):
+            load_stage_one_result(path)
+
+
+@pytest.mark.parametrize("parts", [("three_axis_evaluation", "three_axis"),
+                                   ("three_axis_coherent_sum_evaluation", "three_axis_coherent_sum")])
+def test_two_versions_spliced_into_one_file_are_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parts: tuple[str, str]) -> None:
+    """#2161 審查：同一條曲線的舊量測配現在的設定指紋，跟新的疊加版湊成一份，分數自己核得過；兩份量測版本不同就拒收。"""
+    now = _run(monkeypatch, cases.scheme())
+    assert now.three_axis is not None and identity_differences(*[stage_one_comparison_identity(now)] * 2) == ()
+    document, old = json.loads(now.model_dump_json()), json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["stage_one"]
+    for name in parts:
+        document[name] = old[name]
+    document[parts[1]]["settings_fingerprint"] = now.three_axis.settings_fingerprint
+    _both_readers_refuse(document, tmp_path / "spliced.json", "版本")
+
+
+def test_old_measurements_under_the_present_settings_never_share_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """兩份量測都換成舊的、設定指紋寫成現在的（自己一致，讀得回）：同表核對與真牆並列都照量測與分數版本擋。"""
+    now = _run(monkeypatch, cases.scheme())
+    assert now.three_axis is not None
+    document, old = json.loads(now.model_dump_json()), json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["stage_one"]
+    for name in ("three_axis_evaluation", "three_axis", "three_axis_coherent_sum_evaluation", "three_axis_coherent_sum"):
+        document[name] = old[name]
+    for name in ("three_axis", "three_axis_coherent_sum"):
+        document[name]["settings_fingerprint"] = now.three_axis.settings_fingerprint
+    spliced = StageOneResult.model_validate_json(json.dumps(document))
+    ours, other = stage_one_comparison_identity(now), stage_one_comparison_identity(spliced)
+    assert identity_differences(ours, other) == THREE_AXIS_LABELS[1:]
+    with pytest.raises(ComputeFailed, match="三項低頻尺"):
+        _same_ruler(spliced, now)
+    _same_ruler(now, now)
+
+
+def test_a_comparison_identity_saved_before_versions_were_recorded_still_matches_its_own_results(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """舊的 01 細算摘要記過設定指紋、沒記版本：那時只有第一版，跟自己那場的舊結果照樣同表，跟現在量的不同表。
+
+    連設定指紋都沒有的更舊摘要，版本也留空。"""
+    now = _run(monkeypatch, cases.scheme())
+    old = StageOneResult.model_validate_json(json.dumps(
+        {**json.loads(now.model_dump_json()), **json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["stage_one"]}))
+    adapter = TypeAdapter(StageOneComparisonIdentity)
+    recorded = adapter.dump_python(stage_one_comparison_identity(old), mode="json")
+    for name in [name for name in recorded if name.startswith("three_axis") and name.endswith("version")]:
+        del recorded[name]
+    read = adapter.validate_json(json.dumps(recorded))
+    assert identity_differences(stage_one_comparison_identity(old), read) == ()
+    assert identity_differences(stage_one_comparison_identity(now), read) == THREE_AXIS_LABELS
+    del recorded["three_axis_settings_fingerprint"]
+    assert identity_differences(stage_one_comparison_identity(old), adapter.validate_json(json.dumps(recorded))) == THREE_AXIS_LABELS
 
 
 def _changed_registry(change: str) -> QualityTargets:

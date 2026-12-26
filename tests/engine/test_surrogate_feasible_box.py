@@ -50,9 +50,9 @@ def test_a_cap_between_the_thinnest_and_thickest_still_builds(cavity: bool) -> N
 
 @pytest.mark.parametrize("cavity", (False, True))
 def test_training_and_coverage_reach_as_thick_as_the_search(cavity: bool) -> None:
-    """抓替身只訓練到放得進的最厚合法格（逐塊審主線第三步高 3b-01）：上限 8 cm 落在 7.5 與 10 cm 之間，連續下降走到 8 cm，
-    訓練盒界與涵蓋說明卻只到 7.5 cm，替身在沒訓練過的厚度被求值、涵蓋關卡照樣放行。兩邊的上端都要等於搜尋走得到的最厚
-    （有空腔那組：上限 9 cm 減空腔下界 1.5 cm），下端照舊是最薄那一格。"""
+    """抓替身訓練範圍跟搜尋走得到的範圍對不上（逐塊審主線第三步高 3b-01）：兩邊的上端都要等於搜尋走得到的最厚，
+    下端照舊是最薄那一格。#2162（Florian 2026-12-25）起搜尋停在放得下的最厚規格：上限 8 cm 落在 7.5 與 10 cm 之間，
+    連續下降停在 7.5 cm（以前走到買不到的 8 cm）；有空腔那組上限 9 cm、空腔下界 1.5 cm，停在 7 cm（以前 7.5 cm）。"""
     sets, materials = _user_sets(_capped(cavity=cavity))
     design = run.designs_for([sets.settings.family_by_id(PANEL).template_preset] * len(sets.keys), sets.settings,
                              kept=sets.originals, mount=MOUNT_ON_WALL, table=sets.presets)[0]
@@ -61,7 +61,7 @@ def test_training_and_coverage_reach_as_thick_as_the_search(cavity: bool) -> Non
     if cavity:
         farthest[1] = lower[1]
     reach = float(project_to_limits(farthest, lower, upper, depth_limits((design,)))[0])
-    assert reach == pytest.approx(0.075 if cavity else 0.08)
+    assert reach == (0.07 if cavity else 0.075)
     assert sets.boxes[PANEL].thickness == (0.05, reach)
     coverage = coverage_for(materials)
     assert coverage is not None
@@ -70,9 +70,8 @@ def test_training_and_coverage_reach_as_thick_as_the_search(cavity: bool) -> Non
 
 
 def test_built_in_24k_family_capped_at_15_cm_trains_and_covers_as_thick_as_the_search() -> None:
-    """3a 替-05 銷帳（Astra 原數字；36ef0737b 已修，這題在主線就該綠）：內建 24K 家族的總深度上限改 0.15 m、規格照舊
-    （5／10／20 cm），連續下降走得到 0.15 m；修前訓練盒界與涵蓋說明都停在放得進的最厚規格 0.1 m，替身在 0.1～0.15 m
-    沒訓練過卻照樣被求值、涵蓋關卡也放行。兩邊上端都要等於搜尋走得到的最厚，下端照舊是最薄那一格。"""
+    """3a 替-05 銷帳（Astra 原數字）：內建 24K 家族的總深度上限改 0.15 m，搜尋、訓練盒界與涵蓋說明三邊的上端要一樣，
+    下端照舊是最薄那一格。#2162 起 0.15 m 本身是合法規格（100＋50 兩層），三邊都到 0.15 m。"""
     raw = SEARCH.model_dump(mode="json")
     next(family for family in raw["family"] if family["id"] == "glass_wool_24k")["max_total_depth_m"] = 0.15
     settings = MaterialGradientSettings.model_validate(raw)

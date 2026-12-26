@@ -14,15 +14,17 @@ import pytest
 
 from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
 from aosr.gradient import material_gradient_ledger as ledger, template_ledger
-from aosr.gradient.folder_files import LEDGER_FILE, TEMPLATES_FILE
+from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
+from aosr.gui.gradient_follow import search_rulers
 from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_result import Improvement, improvement
 from aosr.reporting.display import LABELS
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
+from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
 from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
@@ -56,6 +58,54 @@ def _block(walls: str, ruler: str | None = "current") -> Doc:
             "why": walls + STAGE_THREE.replace(RANGES["current"], RANGES[ruler]) + WHY}
 
 
+# 左右差還沒平滑時（#2161 之前）這個用途的梯度目標設定指紋；帳本版本那時就是現在的 v7／v4。
+UNSMOOTHED_OBJECTIVE = "e00c351a0948340853fa43b3040fc0dbe722514508e9007869f6c93398368774"
+
+
+def scored_with(**changes: object) -> Doc:
+    """搜尋命令列在 ``project.json`` 記的評分身分：預設就是現在開跑會記的那一份；程式與配方指紋是編的，跟 :func:`books_of` 成套。"""
+    return {"purpose": PURPOSE, "objective_settings_fingerprint": gradient_objective_settings(
+        load_quality_targets(TARGETS), PURPOSE).fingerprint, "program_fingerprint": "calc-v1:" + "1" * 64,
+        "settings_fingerprint": "2" * 64, "template_settings_fingerprint": "3" * 64} | changes
+
+
+def books_of(version: str, template_version: str) -> tuple[Doc, Doc]:
+    """跟 :func:`scored_with` 同一場的兩本帳標頭，只寫網頁核對要用的欄位；產品寫的完整標頭在
+    test_gradient_ledger_scattering_identity 考。"""
+    shared = {"program_fingerprint": "calc-v1:" + "1" * 64, "objective_fingerprint": "4" * 64, "score_constants": {"soft": 1.0}}
+    return ({"ledger_version": version, "settings_fingerprint": "2" * 64, **shared},
+            {"ledger_version": template_version, "settings_fingerprint": "3" * 64, **shared})
+
+
+@pytest.mark.parametrize("project", [
+    pytest.param(scored_with(objective_settings_fingerprint=UNSMOOTHED_OBJECTIVE), id="unsmoothed"),
+    pytest.param(scored_with(objective_settings_fingerprint=None), id="not-recorded"),
+    pytest.param({}, id="no-identity"), pytest.param(scored_with(purpose="沒有這個用途"), id="unknown-purpose"),
+    pytest.param(scored_with(purpose=["x"]), id="broken-purpose"), pytest.param([1], id="not-an-object"),
+    pytest.param(None, id="no-file")])
+def test_the_same_ledger_format_scored_another_way_is_not_the_present_ruler(tmp_path: Path, project: object) -> None:
+    """#2161 審查：左右差改成先平滑，帳本版本沒變；只看版本就把舊分數印成「算法跟結果頁的總分一樣」。
+
+    記的評分身分跟現在不同、沒記或讀不出來，都不准說同一把尺：表下講不能跟總分比，低頻範圍也不照現在的寫。"""
+    data_dir = _data(tmp_path)
+    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
+    launcher = FakeLauncher()
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    folder = _folder(data_dir, view, None)
+    for name, header in zip((LEDGER_FILE, TEMPLATES_FILE), books_of(ledger.LEDGER_VERSION, template_ledger.TEMPLATE_LEDGER_VERSION)):
+        (folder / name).write_text(json.dumps(header) + "\n", encoding="utf-8")
+    (folder / PROJECT_FILE).write_text(json.dumps(scored_with()), encoding="utf-8")
+    assert search_rulers(folder) == ("current", "current")  # 控制組：身分對得上才是現在的尺
+    if project is None:
+        (folder / PROJECT_FILE).unlink()
+    else:
+        (folder / PROJECT_FILE).write_text(json.dumps(project), encoding="utf-8")
+    assert search_rulers(folder) == (None, "old")
+    if project is not None and isinstance(project, dict) and project:
+        detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
+        assert detail["template_ruler"] == "old" and detail["reference_only"] == _block("前牆", None)
+
+
 @pytest.mark.parametrize(("version", "ruler"), [
     (ledger.LEDGER_VERSION, "current"), (ledger.OLD_RULER_LEDGER_VERSION, "old"), (ledger.LEGACY_LEDGER_VERSION, None), ("別的", None)])
 def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, version: str, ruler: str | None) -> None:
@@ -66,12 +116,13 @@ def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, ver
     view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
     assert _follow(data_dir, launcher).detail(str(view["job_id"]))["reference_only"] == _block("前牆")  # 剛開跑，還沒有帳本
     folder = _folder(data_dir, view, None)
-    (folder / LEDGER_FILE).write_text(json.dumps({"ledger_version": version}) + "\n", encoding="utf-8")
+    (folder / PROJECT_FILE).write_text(json.dumps(scored_with()), encoding="utf-8")
+    (folder / LEDGER_FILE).write_text(json.dumps(books_of(version, "")[0]) + "\n", encoding="utf-8")
     detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
     assert detail["reference_only"] == _block("前牆", ruler) and detail["template_ruler"] is None
     templates_version = {"current": template_ledger.TEMPLATE_LEDGER_VERSION, "old": template_ledger.OLD_RULER_TEMPLATE_LEDGER_VERSION}
     for name, written in templates_version.items():  # 換樣板那張表照它自己那本帳認，跟主帳不成對就認不出
-        (folder / TEMPLATES_FILE).write_text(json.dumps({"ledger_version": written}) + "\n", encoding="utf-8")
+        (folder / TEMPLATES_FILE).write_text(json.dumps(books_of("", written)[1]) + "\n", encoding="utf-8")
         found = _follow(data_dir, launcher).detail(str(view["job_id"]))["template_ruler"]
         assert found == (name if name == ruler else None)
 

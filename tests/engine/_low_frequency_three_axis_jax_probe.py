@@ -54,10 +54,15 @@ def curves(name: str) -> Pair:
         return _raised(left, drop), _raised(right, drop)
     if name == "flat":
         return ref.flat_seats(AXIS, 71.3), ref.flat_seats(AXIS, 71.3)
+    if name in ("shifted_one_point", "one_sided_needle"):  # 左右差要先各自平滑才對得上的兩題（#2161）；周圍點跟自己的主位一樣
+        comb, needled = ref.comb_curve(AXIS), ref.comb_curve(AXIS)
+        needled[int(np.argmin(np.abs(AXIS - 160.0)))] -= 15.0
+        other = needled if name == "one_sided_needle" else ref.comb_curve(AXIS, 1.0 / 48.0)
+        return {seat: comb for seat in left}, {seat: other for seat in left}
     raise ValueError(name)
 
 
-CASES = ("rough", "reordered", "one_sided_dip", "far_apart", "symmetric", "missing_bass", "flat")
+CASES = ("rough", "reordered", "one_sided_dip", "far_apart", "symmetric", "missing_bass", "flat", "shifted_one_point", "one_sided_needle")
 
 
 def _receivers(name: str) -> ReceiverSet:
@@ -158,7 +163,7 @@ def kinks() -> dict[str, object]:
         need = ref.curve_numbers(AXIS, level)["bass_balance_db"]
         spread = ref.band_mean(AXIS, x, ref.BASS) - ref.band_mean(AXIS, x, ref.MID)
         level = _raised(level, -need / spread * x)
-    points: dict[str, Pair] = {"sorted_ties": (stairs, stairs), "bass_exactly_even": (level, level),
+    points: dict[str, Pair] = {"sorted_ties": (stairs, stairs), "sorted_ties_on_one_side": (stairs, left), "bass_exactly_even": (level, level),
                                "all_equal": (ref.flat_seats(AXIS, 71.3), ref.flat_seats(AXIS, 71.3)), "same_sides": (left, left)}
     out: dict[str, object] = {}
     for name, pair in points.items():

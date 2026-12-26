@@ -7,40 +7,60 @@ from __future__ import annotations
 
 import json
 import math
+import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 import numpy as np
 import pytest
+from pydantic import TypeAdapter
+from starlette.testclient import TestClient
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, WeightTable, load_quality_targets
+from aosr.gui.placement_figures import OTHER_MEASURE, three_axes
 from aosr.gui.placement_rows import _low_frequency
+from aosr.gui import result_choices
+from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.result_list import ResultList
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_summary import ResultSummary, build_summary
 from aosr.gui.result_view import build_result_view
 from aosr.gui.zone_result import improvement
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, _shown_as_stored, load_result
-from aosr.reporting.low_frequency_display import low_frequency_response_note
-from aosr.reporting.result import SchemeResult
+from aosr.reporting.low_frequency_display import low_frequency_response_lines, low_frequency_response_note
+from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.scoring.contract import CategoryEvaluation, EvaluationState, QualityCategory
 from aosr.scoring.contract_base import ReasonCode
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings, old_ruler_objective_fingerprint
 from aosr.scoring.low_frequency_response import evaluate_low_frequency_response, low_frequency_payload
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_response_cost import comparison_support, cost_evaluation
-from aosr.scoring.low_frequency_three_axis import evaluate_coherent_sum, evaluate_three_axis, score_three_axis
+from aosr.scoring.low_frequency_three_axis import (
+    evaluate_coherent_sum, evaluate_three_axis, recompute_stored_score, score_three_axis,
+)
 from aosr.scoring.low_frequency_three_axis_contract import AXIS_COMPONENTS, ThreeAxisReasonCode, ThreeAxisScore
 from aosr.scoring.low_frequency_three_axis_settings import SETTING_KEYS, three_axis_settings
 from aosr.scoring.ranking import category_identity, rank_candidates
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
+from aosr.search.placement_stability import SHIFT_NAMES, report_arithmetic
+from aosr.search.placement_stability_attach import _read_refined, fresh_summary
+from aosr.search.placement_stability_record import PointRecord, scheme_hash, summary_path, write_summary
+from aosr.search.refine import RefineLedger, RefineRow
+from aosr.search.refine_run import header_for
 from aosr.search.report import build_report, render_text
+from aosr.search.run import IdentityChanged, SearchStatus
+from aosr.search.settings import SearchSettings
+from aosr.search.store import SearchIdentity, SearchStore, refine_result_name, refine_scheme_id
 from tests.engine import _low_frequency_three_axis_reference as ref
+from tests.engine import _stage_one_cases as stage
+from tests.engine import test_scheme_pipeline as pipeline
+from tests.engine._gui_best_cases import search_origin
 from tests.engine._search_run_cases import RUN_DATE as REPORT_DATE
+from tests.engine._search_store_cases import settings_document
 from tests.engine._stage_one_low_frequency_curves import AXIS_HZ, DIRECTIONS, candidate, speaker
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._placement import POINT_PLACEMENT
@@ -56,8 +76,11 @@ PURPOSE = "dedicated_two_channel_listening_room"
 LF = QualityCategory.LOW_FREQUENCY_RESPONSE
 COMPONENTS = tuple(name for names in AXIS_COMPONENTS.values() for name in names)
 V1 = Path(__file__).parent / "data" / "low_frequency_response_v1_evaluation.json"
+# 左右差還沒平滑的那一版三項尺（#2161 之前）：改之前的程式對同一個合成控制組實跑存下的，不是改版號假裝的。
+UNSMOOTHED = Path(__file__).parent / "data" / "low_frequency_three_axis_v1_unsmoothed_difference.json"
 # 這個指紋收三項低頻尺與另外五類（早期反射在內）的設定：#2142 換尺後重錄。
-GRADIENT_FINGERPRINT = "e00c351a0948340853fa43b3040fc0dbe722514508e9007869f6c93398368774"
+# #2161 中低段左右差改成兩邊各自平滑後再相減、分數版本進到 v2：這個指紋跟著重錄。
+GRADIENT_FINGERPRINT = "4f8d2bfde0a60071892c5da8907b3ca702a7f3f87908770206399ec44f861359"
 # #2142 換尺之前的那一個：只拿來認出舊搜尋。
 OLD_RULER_FINGERPRINT = "77fcd946c791b53b508dacceb5f1831794db6f868c8de66b9a872122abe2919a"
 TOLERANCE = 1e-12
@@ -420,7 +443,7 @@ def test_first_layer_shows_the_scored_low_frequency_cost_and_the_ripple_moves_to
     assert not any("起伏" in item.label for item in summary.figures)
     side, ripple = summary.low_frequency.figures
     hz = ref.axis_hz(LowFrequencyAxis.SEARCH_48)
-    left, right = (ref.rough_seats(hz, seed)["main"] for seed in (1, 101))
+    left, right = (ref.slow_trimmed(hz, ref.rough_seats(hz, seed)["main"]) for seed in (1, 101))  # 計分的左右差先各自平滑再相減（#2161）
     assert (side.label, side.value_text, side.detail_text) == (
         "左右差", f"{ref.band_rms(hz, left - right, ref.MID):.1f} dB", "100–250 Hz")
     assert ripple.label == "主位低頻起伏" and "不計分" in ripple.detail_text
@@ -527,3 +550,312 @@ def test_an_old_result_shown_as_stored_still_opens(saved: SchemeResult) -> None:
     assert build_result_view(shown, quality_targets_path=TARGETS).ranking_status == "rankable"
     figures = _figures(shown)
     assert {figures[key][0] for key in ("low_frequency", "left_right", "low_ripple")} == {"量不到"}
+
+
+# ---- 左右差改成先平滑再相減之前存下的檔（#2161） ----
+
+def _unsmoothed(result: SchemeResult) -> SchemeResult:
+    old = CategoryEvaluation.model_validate(json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["category"])
+    assert isinstance(old.payload, LowFrequencyResponsePayload) and old.candidate_id == result.scheme.scheme_id
+    assert old.payload.evaluation.evaluator_version == "aosr.scoring.low_frequency_three_axis.v1"
+    assert old.payload.score_version == "aosr.scoring.low_frequency_three_axis_score.v1"
+    return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
+        old if item.category is LF else item for item in result.candidate.evaluations)})})
+
+
+def test_a_result_with_the_unsmoothed_difference_reads_back_and_is_remeasured(saved: SchemeResult, tmp_path: Path) -> None:
+    """整份嚴格讀得回（搜尋報告、分區頁都這樣讀）；打開結果頁時用現在的量法重新量，存檔那一份留著查證。"""
+    old = _unsmoothed(saved)
+    assert SchemeResult.model_validate_json(old.model_dump_json()) == old
+    loaded = _load(_write(tmp_path / "old.json", old), TARGETS, saved)
+    assert loaded.standing is ResultStanding.REMEASURED
+    assert loaded.stored_candidate == old.candidate and _low(loaded.result) == _low(saved)
+
+
+def test_the_unsmoothed_difference_is_never_ranked_with_the_new_ruler(saved: SchemeResult) -> None:
+    """頻段、平滑、權重一格都沒變，只有左右差的量法變了：照樣不准混排，02 的三項拆項也不拿它合成。"""
+    old = _unsmoothed(saved)
+    assert _low(old).settings_fingerprint != _low(saved).settings_fingerprint
+    with pytest.raises(ValueError, match="舊版"):
+        rank_candidates([old.candidate], _registry(), _context(saved))
+    assert three_axes(saved.candidate, PURPOSE)["state"] == "scored"
+    assert three_axes(old.candidate, PURPOSE) == {"state": "none", "reason": OTHER_MEASURE}
+
+
+def test_the_result_list_marks_the_unsmoothed_difference_as_changed(saved: SchemeResult, tmp_path: Path) -> None:
+    path = _write(tmp_path / ("0" * 32 + ".json"), _unsmoothed(saved))
+    row, = ResultList(saved.physics_identity, TARGETS).list([path], lambda _: ResultStatus("done"))
+    assert row.registry_text.startswith("改過")
+
+
+def test_each_version_says_how_its_left_right_difference_was_made(saved: SchemeResult) -> None:
+    """現在的印「平滑後左右相減」；照存檔印舊的，不准冒充平滑過。"""
+    now, before = low_frequency_response_lines(_low(saved)), low_frequency_response_lines(_low(_unsmoothed(saved)))
+    assert [line for line in now if line.startswith("中低頻左右差")][0].endswith("（平滑後左右相減）")
+    assert [line for line in before if line.startswith("中低頻左右差")][0].endswith("dB（左右相減）")
+
+
+def test_payload_versions_must_agree_with_each_other(saved: SchemeResult) -> None:
+    """量測寫一版、分數寫另一版：拒收，不猜是哪一把尺。"""
+    payload = _low(saved).payload
+    assert isinstance(payload, LowFrequencyResponsePayload)
+    document = payload.model_dump(mode="json") | {"score_version": "aosr.scoring.low_frequency_three_axis_score.v1"}
+    with pytest.raises(ValueError, match="版本"):
+        LowFrequencyResponsePayload.model_validate_json(json.dumps(document))
+
+
+# ---- 04 的推薦卡：原搜尋的名次不准配現在的分數（#2161 審查第一輪） ----
+
+HOLE, WIDE = 0, 1  # 試算 0 只有右邊 160 Hz 附近一個頻點的深洞；試算 1 右邊整段小 0.7 dB
+
+
+def _refined(number: int, search_id: str, monkeypatch: pytest.MonkeyPatch) -> SchemeResult:
+    """一組細算過的擺位：低頻能量是編的，其餘照控制組算。"""
+    scheme = stage.scheme().model_copy(update={"scheme_id": refine_scheme_id(search_id, number)})
+
+    def energies(*, frequencies_hz: tuple[float, ...], sources: dict[str, object], receivers: dict[str, object],
+                 **_rest: object) -> dict[tuple[str, str], tuple[float, ...]]:
+        hole = min(frequencies_hz, key=lambda hz: abs(hz - 160.0))
+        drop = {hz: (-15.0 if hz == hole else 0.0) if number == HOLE else -0.7 for hz in frequencies_hz}
+        return {(source, seat): tuple(1e-4 * 10.0 ** ((0.0 if source == "left" else drop[hz]) / 10.0) for hz in frequencies_hz)
+                for source in sources for seat in receivers}
+
+    monkeypatch.setattr(pipeline, "_many_fem", energies)
+    return pipeline._run_control(scheme).model_copy(update={"origin": search_origin(search_id, number)})
+
+
+def _as_unsmoothed(result: SchemeResult) -> SchemeResult:
+    """同一份聲壓照 #2161 之前的量法記：左右差沒平滑直接相減，其餘各項兩版逐位相同；設定指紋用那一版實跑存下的。"""
+    old = json.loads(UNSMOOTHED.read_text(encoding="utf-8"))["category"]
+    low = _low(result)
+    assert isinstance(low.payload, LowFrequencyResponsePayload) and low.payload.evaluation.payload is not None
+    evaluation, primary = low.payload.evaluation, {}
+    for pair in result.pairs:
+        if pair.receiver_id == result.scheme.receiver_set.primary.receiver_id:
+            assert pair.report.points is not None
+            points = [point for point in pair.report.points if point.fem_energy is not None and point.frequency_hz <= 300.0]
+            primary[pair.role] = np.array([10.0 * math.log10(point.fem_energy or 0.0) for point in points])
+            hz = np.array([point.frequency_hz for point in points])
+    raw = ref.band_rms(hz, primary["left"] - primary["right"], ref.MID)
+    smoothed = ref.band_rms(hz, ref.slow_trimmed(hz, primary["left"]) - ref.slow_trimmed(hz, primary["right"]), ref.MID)
+    assert evaluation.payload is not None and evaluation.payload.lr_diff_rms_mid_db is not None
+    assert abs(evaluation.payload.lr_diff_rms_mid_db - smoothed) < 1e-9  # 拿的就是產品量的那兩條線
+    before = evaluation.model_copy(update={"evaluator_version": "aosr.scoring.low_frequency_three_axis.v1",
+        "payload": evaluation.payload.model_copy(update={"lr_diff_rms_mid_db": raw})})
+    payload = low.payload.model_copy(update={"evaluation": before, "settings_fingerprint": old["settings_fingerprint"],
+                                             "score_version": "aosr.scoring.low_frequency_three_axis_score.v1"})
+    changed = CategoryEvaluation.model_validate(low.model_copy(update={"payload": payload,
+        "settings_fingerprint": old["settings_fingerprint"], "raw_quantities": tuple(
+            item.model_copy(update={"value": raw}) if item.name == "lr_diff_rms_mid_db" else item
+            for item in low.raw_quantities)}).model_dump())
+    return _with_category(result, changed)
+
+
+def _with_category(result: SchemeResult, low: CategoryEvaluation) -> SchemeResult:
+    return result.model_copy(update={"candidate": result.candidate.model_copy(update={"evaluations": tuple(
+        low if item.category is LF else item for item in result.candidate.evaluations)})})
+
+
+def _sum3(result: SchemeResult) -> float:
+    payload = _low(result).payload
+    assert isinstance(payload, LowFrequencyResponsePayload)
+    found = recompute_stored_score(payload.evaluation, three_axis_settings(_registry(), PURPOSE)).sum3
+    assert found is not None
+    return found
+
+
+@pytest.fixture(scope="module")
+def two_refined() -> tuple[str, tuple[SchemeResult, SchemeResult]]:
+    search_id = "5" * 32
+    with pytest.MonkeyPatch.context() as patch:
+        return search_id, (_refined(HOLE, search_id, patch), _refined(WIDE, search_id, patch))
+
+
+def _searched(data_dir: Path, search_id: str, results: tuple[SchemeResult, SchemeResult],
+              totals: tuple[float, float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """一場細算過兩組的擺位搜尋：表頭、方案、結果檔與細算帳都用產品自己的寫法。"""
+    first = results[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(uuid, "uuid4", lambda: uuid.UUID(hex=search_id))
+        store = SearchStore.create(data_dir / "searches", project=stage.scheme(),
+            settings=SearchSettings.model_validate(settings_document() | {"purpose": first.scheme.purpose}),
+            identity=SearchIdentity(first.physics_identity, first.program_fingerprint, first.purpose_settings),
+            versions={"python": "3.12", "optuna": "test", "numpy": "test"})
+    assert store.search_id == search_id
+    store.ensure_refine_dir()
+    ledger = RefineLedger.create(store.refine_ledger_path, header_for(store))
+    for number, (result, total) in enumerate(zip(results, totals, strict=True)):
+        path = _write(store.refine_result_path(number), result)
+        store.scheme_path_for(path).write_text(result.scheme.model_dump_json(), encoding="utf-8")
+        ledger.append(RefineRow(round=1, trial_number=number, result_file=refine_result_name(number), outcome="scored",
+                                total_cost=total, seconds=1.0))
+
+
+class _Card(TypedDict):
+    label: str
+    current: bool
+    recommended: bool
+    top_score: bool
+    note: str
+    preview: dict[str, object] | None
+
+
+class _Choices(TypedDict):
+    cards: list[_Card]
+    stability_note: str
+    notice: NotRequired[str]
+
+
+def _choice_fields(data_dir: Path, opened: SchemeResult) -> _Choices:
+    fields = result_choices.result_summary_fields(
+        data_dir, opened, build_result_view(opened, quality_targets_path=TARGETS), _registry())
+    return TypeAdapter(_Choices).validate_python(fields["result_choices"])
+
+
+@pytest.mark.parametrize("stale", [(HOLE,), (WIDE,), (HOLE, WIDE)], ids=["hole-old", "wide-old", "both-old"])
+def test_an_old_searchs_winner_is_not_recommended_beside_the_new_score(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        stale: tuple[int, ...]) -> None:
+    """同樣兩組、同樣聲壓，左右差先平滑之後名次倒過來：舊搜尋的第一名不准再標「推薦」「分數最好」，也不講誰扣分多。
+
+    只有一組是舊尺量的也一樣：兩個數字不是同一把尺，帳上的先後就不能用。"""
+    search_id, now = two_refined
+    old = (_as_unsmoothed(now[HOLE]), _as_unsmoothed(now[WIDE]))
+    new_total = {row.candidate_id: row.total_cost for row in rank_candidates(
+        [item.candidate for item in now], _registry(), _context(now[0])).rankable}
+    totals = [new_total[item.candidate.candidate_id] for item in now]
+    table = _registry().purpose(PURPOSE).entry("ranking.category_weights")
+    assert isinstance(table, WeightTable)
+    weight = next(item.value for item in table.item if item.name == LF.value)
+    before = [total + weight * (_sum3(old[n]) - _sum3(now[n])) for n, total in enumerate(totals)]
+    assert totals[HOLE] < totals[WIDE] and before[WIDE] < before[HOLE]  # 名次真的倒過來，這一題才有意義
+    stored = (old[0] if HOLE in stale else now[0], old[1] if WIDE in stale else now[1])
+    _searched(tmp_path, search_id, stored, (before[0], before[1]), monkeypatch)
+    for number in stale:  # 打開舊尺那一組；兩組都舊就兩組都打開
+        loaded = _load(_write(tmp_path / f"opened-{number}.json", stored[number]), TARGETS, stored[number])
+        assert loaded.standing is ResultStanding.REMEASURED
+        assert _low(loaded.result) == _low(now[number])  # 主結果照樣用現在的尺重量，看得到
+        fields = _choice_fields(tmp_path, loaded.result)
+        cards = fields["cards"]
+        assert [card["current"] for card in cards].count(True) == 1 and len(cards) == 2
+        assert not any(card["recommended"] or card["top_score"] for card in cards)
+        said = " ".join([fields["stability_note"], *(card["note"] for card in cards)])
+        assert not any(word in said for word in ("推薦", "最高", "最少", "最穩", "優點", "代價", "扣分"))
+        assert "低頻評分條件和現在不同" in fields["notice"] and "只供查閱" in fields["notice"]
+
+
+def _attached(data_dir: Path, search_id: str, points: tuple[SchemeResult, SchemeResult], totals: tuple[float, float]) -> None:
+    """做完的 2 公分擺位檢查：移位點檔與摘要用產品自己的格式寫，讀回走 04 真的那條路；每個移位都用同一份合成結果。"""
+    store = SearchStore.open(data_dir / "searches" / search_id)
+    status = SearchStatus(state="budget_exhausted")
+    store.status_path.write_text(status.model_dump_json(), encoding="utf-8")
+    fresh, records = fresh_summary(store, status), []
+    summary_path(store.path).parent.mkdir(exist_ok=True)
+    for number, (result, total) in enumerate(zip(points, totals, strict=True)):
+        for shift in SHIFT_NAMES:
+            origin = ResultOrigin.model_validate({"kind": "search_placement_shift", "search_id": search_id,
+                                                  "trial_number": number, "shift_name": shift})
+            path = _write(summary_path(store.path).parent / f"point-{number}-{shift}.json", result.model_copy(update={"origin": origin}))
+            records.append(PointRecord.model_validate({"trial_number": number, "shift_name": shift, "outcome": "scored",
+                "scheme_hash": scheme_hash(result.scheme), "total_cost": total, "result_file": str(path.relative_to(store.path))}))
+    arithmetic = report_arithmetic(fresh.selection.finalists, {number: {
+        item.shift_name: item.as_outcome() for item in records if item.trial_number == number} for number in (HOLE, WIDE)})
+    write_summary(store.path, fresh.model_copy(update={"state": "done", "completed": True, "points": tuple(records),
+        "computed_points": len(records), "total_points": len(records), "arithmetic": arithmetic}))
+
+
+def test_a_search_on_the_present_ruler_still_recommends(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """控制組：兩組都是現在的尺，推薦、分數最好、比較句照舊；同尺的 2 公分檢查照舊把最穩的排到最前面。"""
+    search_id, now = two_refined
+    _searched(tmp_path / "now", search_id, now, (4.0, 5.0), monkeypatch)
+    fields = _choice_fields(tmp_path / "now", now[WIDE])
+    assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(True, True), (False, False)]
+    assert "扣分較多" in fields["cards"][1]["note"] and "notice" not in fields
+    assert fields["stability_note"] == "沒有存下可用的 2 公分擺位檢查。"
+    blank = _with_category(now[HOLE], CategoryEvaluation.model_validate(_low(now[HOLE]).model_dump() | {
+        "state": EvaluationState.UNAVAILABLE, "payload": None, "raw_quantities": (), "reason_codes": (ReasonCode.MISSING_POINTS,)}))
+    _searched(tmp_path / "blank", search_id, (blank, now[WIDE]), (4.0, 5.0), monkeypatch)
+    assert "notice" not in _choice_fields(tmp_path / "blank", now[WIDE])  # 低頻不可估＝沒有數字，不是舊尺
+    _attached(tmp_path / "now", search_id, now, (7.0, 5.5))
+    steady = _choice_fields(tmp_path / "now", now[WIDE])
+    assert "A 組 最穩" in steady["stability_note"] and "notice" not in steady
+    assert [(card["current"], card["recommended"], card["top_score"]) for card in steady["cards"]] == [
+        (True, True, False), (False, False, True)]
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path / "now", startup_physics_identity=now[HOLE].physics_identity)
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
+        _write(tmp_path / "now" / "results" / f"{'b' * 32}.json", now[HOLE])
+        assert client.get("/api/results").json()["results"][0]["selected_label"] == "B 組"  # 清單的組名跟頁面照同一份檢查排
+
+
+@pytest.fixture(scope="module")
+def other_weights(two_refined: tuple[str, tuple[SchemeResult, SchemeResult]],
+                  tmp_path_factory: pytest.TempPathFactory) -> tuple[SchemeResult, SchemeResult]:
+    """同一版算法、同一份聲壓，照中低段權重改過的登記簿重評；用途快照與程式指紋都跟現在相同，只有低頻設定指紋不同。"""
+    folder = tmp_path_factory.mktemp("weights")
+    other = _rewrite(folder, 'name = "axis_mid"', "value", 3.0)
+    first, second = (_load(_write(folder / f"{number}.json", item), other, item).result for number, item in enumerate(two_refined[1]))
+    for item, now in zip((first, second), two_refined[1], strict=True):
+        assert item.purpose_settings == now.purpose_settings and item.program_fingerprint == now.program_fingerprint
+        assert _low(item).settings_fingerprint != _low(now).settings_fingerprint
+    return first, second
+
+
+@pytest.mark.parametrize("swapped", [(HOLE,), (WIDE,), (HOLE, WIDE)], ids=["hole", "wide", "both"])
+def test_an_outer_fingerprint_alone_does_not_make_a_card_current(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], other_weights: tuple[SchemeResult, SchemeResult],
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: tuple[int, ...]) -> None:
+    """#2161 審查第二輪：類別外層的設定指紋是現在的、低頻資料裡記的還是另一套權重，兩層矛盾就不准推薦。"""
+    search_id, now = two_refined
+    stored = [_with_category(other_weights[n], _low(other_weights[n]).model_copy(update={
+        "settings_fingerprint": _low(now[n]).settings_fingerprint})) if n in swapped else now[n] for n in (HOLE, WIDE)]
+    _searched(tmp_path, search_id, (stored[0], stored[1]), (4.0, 5.0), monkeypatch)
+    fields = _choice_fields(tmp_path, stored[HOLE])
+    assert [(card["recommended"], card["top_score"]) for card in fields["cards"]] == [(False, False)] * 2
+    assert "低頻評分條件和現在不同" in fields["notice"]
+
+
+@pytest.mark.parametrize("kind", ["other-weights", "unsmoothed", "one-point"])
+def test_an_attachment_on_another_ruler_never_reorders_present_cards(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], other_weights: tuple[SchemeResult, SchemeResult],
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """#2161 審查第二輪：兩張卡都是現在的尺，2 公分檢查卻是另一把尺算的（只混進一個點也算）：不准照它換推薦、不准講最穩。"""
+    search_id, now = two_refined
+    _searched(tmp_path, search_id, now, (4.0, 5.0), monkeypatch)
+    foreign = other_weights if kind == "other-weights" else (_as_unsmoothed(now[HOLE]), _as_unsmoothed(now[WIDE]))
+    _attached(tmp_path, search_id, now if kind == "one-point" else foreign, (7.0, 5.5))
+    if kind == "one-point":
+        path = summary_path(tmp_path / "searches" / search_id).parent / f"point-{WIDE}-{SHIFT_NAMES[-1]}.json"
+        origin = SchemeResult.model_validate_json(path.read_bytes()).origin
+        _write(path, foreign[WIDE].model_copy(update={"origin": origin}))
+    fields = _choice_fields(tmp_path, now[WIDE])
+    assert [(card["current"], card["recommended"], card["top_score"]) for card in fields["cards"]] == [
+        (False, True, True), (True, False, False)]
+    assert "最穩" not in fields["stability_note"] and "無法確認" in fields["stability_note"]
+    assert "2 公分時最差" not in " ".join(card["note"] for card in fields["cards"]) and "notice" not in fields
+
+
+@pytest.mark.parametrize("field", ["program_fingerprint", "physics_identity"])
+def test_a_card_from_another_program_leaves_the_page_and_the_list_readable(
+        two_refined: tuple[str, tuple[SchemeResult, SchemeResult]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        field: str) -> None:
+    """#2161 審查第二輪：搜尋資料夾裡一組換成別版程式（或別份物理）算的，搜尋端照樣拒收；網頁主結果與清單照樣打得開，
+    剩下的組只供查閱，不挑一組來推薦。"""
+    search_id, now = two_refined
+    _searched(tmp_path, search_id, now, (4.0, 5.0), monkeypatch)
+    store, run_id = SearchStore.open(tmp_path / "searches" / search_id), "b" * 32
+    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, startup_physics_identity=now[HOLE].physics_identity)
+    with TestClient(create_app(settings), base_url="http://localhost", raise_server_exceptions=False) as client:
+        _write(tmp_path / "results" / f"{run_id}.json", now[HOLE])
+        before = client.get(f"/api/results/{run_id}").json()["result_choices"]
+        assert [card["recommended"] for card in before["cards"]] == [True, False] and "notice" not in before
+        prefix = {"program_fingerprint": "calc-v1:", "physics_identity": "phys-v1:"}[field]
+        _write(store.refine_result_path(WIDE), now[WIDE].model_copy(update={field: prefix + "1" * 64}))
+        with pytest.raises(IdentityChanged):
+            _read_refined(store, WIDE)
+        detail, listed = client.get(f"/api/results/{run_id}"), client.get("/api/results")
+        assert (detail.status_code, listed.status_code) == (200, 200)
+        assert [row["run_id"] for row in listed.json()["results"]] == [run_id]
+        choices = detail.json()["result_choices"]
+        assert choices["cards"] and not any(card["recommended"] or card["top_score"] for card in choices["cards"])
+        assert "只供查閱" in choices["notice"]

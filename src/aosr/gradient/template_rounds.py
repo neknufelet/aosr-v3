@@ -281,10 +281,11 @@ def swap(designs: Sequence[SurfaceDesign], theta: FloatVector, surface_id: str, 
             pieces.extend(dtype(item.initial_m) for item in family.extra)  # 其他可調參數的初值（#1564），照家族列的順序
         offset += size
     raw = np.asarray(pieces, dtype=values.dtype)
-    ranged = new_designs[index].material is not None and any(target in (context.ranges or {}).get(name, {}) for name in unit)
-    # 有範圍時初值可能在收窄後的盒界外：先投影再核（沒有範圍照舊先核）。
-    new_theta = raw if ranged else checked_theta(raw, new_designs)
-    if (context.max_depths or ranged) and new_designs[index].material is not None:
+    ranged = any(target in (context.ranges or {}).get(name, {}) for name in unit)
+    # 有範圍或深度上限時初值可能在收窄後的盒界外（上限把厚度上界切到放得下的最厚規格，#2162）：先投影再核；都沒有照舊先核。
+    moved = bool(context.max_depths or ranged) and new_designs[index].material is not None
+    new_theta = raw if moved else checked_theta(raw, new_designs)
+    if moved:
         # 家族初值不改；只投影新換那一面（成對就兩片各投一次），其他面的 θ 逐位照搬。
         from aosr.gradient.material_gradient import project_initial
 
@@ -292,7 +293,6 @@ def swap(designs: Sequence[SurfaceDesign], theta: FloatVector, surface_id: str, 
             start = sum(len(design.variables) for design in new_designs[:member])
             stop = start + len(new_designs[member].variables)
             new_theta[start:stop] = project_initial(new_theta[start:stop], new_designs[member])
-    if ranged:
         new_theta = checked_theta(new_theta, new_designs)
     if not is_feasible(new_theta, new_designs):
         raise ValueError(f"面 {surface_id} 換成 {target} 的初值不可行（厚度不是合法值或厚度＋空腔超過總深度上限）")

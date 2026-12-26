@@ -223,6 +223,16 @@ class OptimizableEntry(_EntryBase):
         fixed = untuned_depth_m(self.front, {item.layer + 1 for item in self.front_variables if item.field == DEPTH_FIELD})
         return stack_total(wool, cavity, plates, fixed)
 
+    def within_own_cap(self, wool: float, cavity: float, front: Sequence[Layer]) -> bool:
+        """這一種排法（棉厚、空腔、前面各層照 ``front`` 的實際厚度，公尺）的總深在不在材料自己的硬上限裡：加法順序與比法同
+        :meth:`_depths`（``stack_total``、``exceeds_depth_cap``）；沒寫上限就是在。"""
+        if self.max_total_depth_m is None:
+            return True
+        tuned = [item.layer for item in self.front_variables if item.field == DEPTH_FIELD]
+        total = stack_total(wool, cavity, [layer_depth_m(front[index]) for index in tuned],
+                            untuned_depth_m(front, {index + 1 for index in tuned}))
+        return not exceeds_depth_cap(total, self.max_total_depth_m)
+
     def depth_bounds(self) -> tuple[float, float]:
         """層自己排得出的總深（公尺）：最小、最大；不含材料自己的上限。"""
         low, high = self.porous_thickness.range_m

@@ -567,7 +567,8 @@ def zone_range_problems(ranges: Mapping[str, ZoneRange] | None, targets: DepthTa
 
 
 def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_words: str | None = None) -> dict[str, object]:
-    """一組在一區的判決給畫面：代號、名字、可不可用、生效上限、哪一條擋住（``case`` 個案／``material`` 材料組自己）與一句白話。"""
+    """一組在一區的判決給畫面：代號、名字、可不可用、生效上限、哪一條擋住（``case`` 個案／``material`` 材料組自己）與一句白話；
+    放得下的可調材料多一格 ``thickest_m``：棉最厚走到哪個規格（#2162，跟搜尋的厚度上界同一個數字）。"""
     identifier = fit.target[len("fixed:"):] if is_fixed_target(fit.target) else fit.target
     name = targets.label(identifier)
     case = f"{cap.value_m:g} 公尺（{level_words or LEVEL_WORDS[cap.level]}的上限）"
@@ -586,8 +587,9 @@ def target_line(fit: TargetFit, cap: DepthCap, targets: DepthTargets, *, level_w
     else:
         own = "" if fit.material_m is None or fit.material_m <= cap.value_m else f"；材料組自己 {fit.material_m:g} 公尺比較寬"
         text = f"{name}：生效 {fit.effective_m:g} 公尺（{level_words or LEVEL_WORDS[cap.level]}的上限擋住{own}）"
-    return {"target": fit.target, "label": name, "usable": fit.usable, "effective_m": fit.effective_m,
-            "blocker": fit.blocker, "text": text}
+    line: dict[str, object] = {"target": fit.target, "label": name, "usable": fit.usable, "effective_m": fit.effective_m,
+                               "blocker": fit.blocker, "text": text}
+    return line if fit.thickest_m is None else line | {"thickest_m": fit.thickest_m}
 
 
 def no_group_words(lines: Sequence[Mapping[str, object]]) -> str:
@@ -610,7 +612,9 @@ def _target_problems(allowed: Sequence[str] | None, cap: DepthCap, targets: Dept
     fits = target_fits(allowed, cap.value_m, targets, ranges)
     if not fits:
         return [], []
-    lines = [target_line(fit, cap, targets) for fit in fits]
+    # 厚度尺另要兩格（#2162）：照規格組得出來、不超過上限的最深總深，與材料自己最深到多少。開跑預覽不畫尺，不帶。
+    lines = [target_line(fit, cap, targets) | ({} if fit.reach_m is None else {"reach_m": fit.reach_m, "own_reach_m": fit.own_reach_m})
+             for fit in fits]
     problems = [Problem(code="range_depth", level="red", text=ranged_misfit_words(fit, cap, targets, range_mm=range_mm))
                 for fit in ranged_misfits(fits, ranges)]
     if not any(fit.usable for fit in fits):

@@ -23,7 +23,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import is_corner_surface, patch_key
 from aosr.gradient.depth_fit import (
-    ZoneRange, family_fit, fit_words, fixed_fit, narrowed_family, range_problem, range_thicknesses, ranged_misfits, target_fit,
+    ZoneRange, family_fit, fit_words, fitting_thicknesses, fixed_fit, narrowed_family, range_problem, range_thicknesses, ranged_misfits, target_fit,
 )
 from aosr.gradient.surface_design import SurfaceDesign, designs_from_presets
 from aosr.materials.search_library import PresetMaterial
@@ -190,6 +190,23 @@ def expanded_max_depths(value: Mapping[str, float], names: Sequence[str]) -> dic
 
 # ---- 個案上限跟材料組自己的限制取較嚴（#1082 段 2-4；判法在 depth_fit，網頁行程也讀它、不載入 JAX） ----
 
+def depth_fitted_design(design: SurfaceDesign) -> SurfaceDesign:
+    """厚度上界對齊這一面深度放得下的最厚合法規格（#2162，Florian 2026-12-25 核准，找法第 3 條）：合法厚度跟上界一起切
+    （``SurfaceDesign`` 要厚度界等於合法厚度最薄到最厚），空腔界、其他可調參數與總深度上限不動。例：上限 120 mm 時連續厚度
+    停在 100 mm，不走到買不到的 120 mm。切掉之前的盒界另記在 ``family_box``，起跑樣板合不合這一族照它判。全部放得下（或沒有樣板）就原樣交回同一份；最薄也放不下時只留最薄那一格
+    （個案上限造成的，呼叫端已經拒收；材料自己的上限造成的，下降投影那一步照舊說「沒有交集」）。"""
+    if design.material is None or design.max_total_depth_m is None:
+        return design
+    first = len(design.variables) - len(design.extras)
+    plates = [low for low, extra in zip(design.lower[first:], design.extras, strict=True) if extra.depth]
+    legal = fitting_thicknesses(design.legal_thicknesses_m, design.max_total_depth_m,
+                                design.lower[1] if design.cavity_variable is not None else 0.0, plates,
+                                design.fixed_depth_m) or design.legal_thicknesses_m[:1]
+    if legal == design.legal_thicknesses_m:
+        return design
+    return replace(design, upper=(legal[-1], *design.upper[1:]), legal_thicknesses_m=legal, family_box=design.original_box())
+
+
 def designs_with_max_depths(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
                             value: Mapping[str, float],
                             ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> tuple[SurfaceDesign, ...]:
@@ -197,14 +214,15 @@ def designs_with_max_depths(designs: Sequence[SurfaceDesign], settings: Material
     不貼的面也保留選項，後續換家族繼續套用。這一面現在的家族比個案上限還深排不下（最淺排法放不進）就拒收：
     那一組在這一面不可用，起跑要換一組或不貼（換樣板的候選也不會換過去，:func:`~aosr.gradient.template_rounds.alternatives`）。
     不貼的面不跟任何家族比；換成固定材料的面比它整塊的總深（:func:`fixed_fit`）。
-    ``ranges``（#1199，同 :func:`designs_with_ranges` 那一份）給了時，那一面那一族照收窄後的判（設計要先收窄過）。"""
+    ``ranges``（#1199，同 :func:`designs_with_ranges` 那一份）給了時，那一面那一族照收窄後的判（設計要先收窄過）。
+    每一面有樣板的設計最後都把厚度上界對齊放得下的最厚規格（:func:`depth_fitted_design`）；沒有個案上限的面照材料自己的上限。"""
     caps = expanded_max_depths(value, tuple(d.surface_id for d in designs))
     narrowed = expanded_ranges(ranges, tuple(d.surface_id for d in designs)) if ranges else {}
     result = []
     for design in designs:
         cap = caps.get(design.surface_id)
         if cap is None:
-            result.append(design)
+            result.append(depth_fitted_design(design))
             continue
         if design.fixed_material_id is not None:
             raise ValueError(f"固定面 {design.surface_id} 不准再給深度上限")
@@ -227,7 +245,7 @@ def designs_with_max_depths(designs: Sequence[SurfaceDesign], settings: Material
                                  f"{fit.shallowest_m} m（最薄棉 {judged.thicknesses_m[0]} m 加空腔下界）："
                                  "這一組在這一面不可用，起跑換一組或不貼")
         effective = None if design.max_total_depth_m is None else min(design.max_total_depth_m, cap)
-        result.append(replace(design, max_depth_m=cap, max_total_depth_m=effective))
+        result.append(depth_fitted_design(replace(design, max_depth_m=cap, max_total_depth_m=effective)))
     return tuple(result)
 
 
@@ -329,7 +347,7 @@ def check_ranges(ranges: Mapping[str, Mapping[str, ZoneRange]], surfaces: Sequen
 
 def narrowed_design(design: SurfaceDesign, given: ZoneRange) -> SurfaceDesign:
     """一面設計照它這一族的範圍收窄：合法厚度切成範圍裡那幾個（``SurfaceDesign`` 要厚度界等於合法厚度最薄到最厚，兩邊一起切）、
-    空腔界換成範圍給的（沒給照原樣）；樣板、家族代號、總深度上限、其他可調參數的界不動。"""
+    空腔界換成範圍給的（沒給照原樣）；樣板、家族代號、總深度上限、其他可調參數的界不動。收窄之前的盒界另記在 ``family_box``。"""
     legal = range_thicknesses(design.legal_thicknesses_m, given)
     lower, upper = [legal[0]], [legal[-1]]
     if design.cavity_variable is not None:
@@ -337,7 +355,8 @@ def narrowed_design(design: SurfaceDesign, given: ZoneRange) -> SurfaceDesign:
         lower.append(cavity[0])
         upper.append(cavity[1])
     first = len(design.variables) - len(design.extras)  # 其他可調參數（#1564）的盒界照原樣
-    return replace(design, lower=(*lower, *design.lower[first:]), upper=(*upper, *design.upper[first:]), legal_thicknesses_m=legal)
+    return replace(design, lower=(*lower, *design.lower[first:]), upper=(*upper, *design.upper[first:]), legal_thicknesses_m=legal,
+                   family_box=design.original_box())
 
 
 def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
@@ -345,7 +364,8 @@ def designs_with_ranges(designs: Sequence[SurfaceDesign], settings: MaterialGrad
     """每面現在那一族有範圍就收窄（:func:`narrowed_design`）；沒有範圍的面、不貼與固定面原樣交回（沒給範圍整份原樣）。
     範圍不合（:func:`~aosr.gradient.depth_fit.range_problem`）點名拒收；起跑樣板沒有空氣層、空腔下限卻大於 0 的面，
     有沒有給範圍都點名拒收（:func:`_refuse_cavity_floor_without_air_gap`）。起跑值（樣板的棉厚與空腔）不在收窄後的範圍裡
-    不拒收：起點照換樣板那一把投影進範圍（:func:`ranged_starts` 點名那幾面，``material_gradient.baseline_theta``）。"""
+    不拒收：起點照換樣板那一把投影進範圍（:func:`ranged_starts` 點名那幾面，``material_gradient.baseline_theta``）；
+    樣板本來就不合這一族（收窄之前的盒界）的照舊拒收。"""
     ranges = expanded_ranges(value, tuple(design.surface_id for design in designs)) if value else {}
     result = []
     for design in designs:
