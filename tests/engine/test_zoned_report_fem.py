@@ -19,7 +19,7 @@ from aosr.physics import fem_batch, fem_helmholtz as fem, fem_sweep_systems, rep
 from aosr.physics.report_surfaces import mesh_partitions
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemKey
-from tests.engine import _plan_lining_probe
+from tests.engine import _box_lining_probe, _plan_lining_probe
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._precision_contracts import contract_value
@@ -125,13 +125,13 @@ def test_zoned_fem_slice_cli_roundtrip_and_material_mismatch(tmp_path: Path) -> 
 
 
 # ---- 長方形房間的貼材佔真的體積（#2168）：每個入口同一個答案 ----
-# 題目、參考答案與門檻都是非長方形房那一套（#2167），做法寫在 ``_plan_lining_probe`` 同名函式；這裡全部走長方形房
+# 題目、參考答案與門檻都是非長方形房那一套（#2167），做法寫在 ``_box_lining_probe`` 同名函式；這裡全部走長方形房
 # 自己的入口，所以改動前的主線也跑得起來、只是數字不對。
 
 @pytest.fixture(scope="module")
 def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     """全部在同一支子行程量一次。"""
-    return _plan_lining_probe.measure(
+    return _box_lining_probe.measure(
         tmp_path_factory.mktemp("lining"), "box_equals_zero_cut_plan", "box_is_reciprocal",
         "box_without_volume_is_untouched", "box_scheme_refusals", "box_slice_key_and_entries",
         "box_field_planes_see_the_lining")

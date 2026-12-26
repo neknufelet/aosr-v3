@@ -20,7 +20,7 @@ from aosr.physics import fem_helmholtz as fem
 from aosr.physics import report_surfaces
 from aosr.physics.fem_reduced import mesh_hash
 from aosr.materials.construction_models import ConstantImpedance
-from tests.engine import _plan_lining_probe
+from tests.engine import _box_lining_probe, _plan_lining_probe
 
 
 ROOM = Room(3.0, 2.0, 1.5)
@@ -493,7 +493,7 @@ BOX_ANSWERS = (
 @pytest.fixture(scope="module")
 def box_lining(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, object]]:
     """全部在同一支子行程量一次。"""
-    return _plan_lining_probe.measure(
+    return _box_lining_probe.measure(
         tmp_path_factory.mktemp("lining"), *BOX_ANSWERS, "box_fabrics_from_nothing_to_solid_match_exact",
         "box_cavity_step_moves_the_energy_the_same_way", "box_mesh_volumes", "box_points_inside_lining_are_refused")
 
