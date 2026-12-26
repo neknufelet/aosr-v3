@@ -228,9 +228,8 @@ def solve_plan_fem_energies_many(
                                 {name: row for name, (_, row) in faces.items()})
     else:
         mesh = generate_room_shell_mesh(
-            room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ,
-            elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH, sound_speed_m_s=sound_speed_m_s,
-            random_seed=FEM_MESH_RANDOM_SEED)
+            room, weld_m=weld_m, max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ, elements_per_wavelength=FEM_ELEMENTS_PER_WAVELENGTH,
+            sound_speed_m_s=sound_speed_m_s, random_seed=FEM_MESH_RANDOM_SEED)
         media = _MediumArguments()
         operators = assemble_shell_operators(mesh)
     # 房間殼裡有、網格焊接後整塊消失的圖層（比焊接距離還窄的分區角）不算錯：它在網格上沒有面積，阻抗用不到。
