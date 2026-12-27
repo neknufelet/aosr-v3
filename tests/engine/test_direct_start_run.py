@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from aosr.geometry.patch_keys import SlabMeshSettings
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, PorousLayer
 from tests.engine import _direct_case as case
 from tests.engine._old_job_case import Record, nothing_written
+from tests.engine._scheme_cache import shared_json
 
 START: Final = "glass_wool_48k_50mm_gap50"
 # 產品設定只把輪數改少：往下走一步、重調一步、各一輪、每輪一個候選；尺寸、門檻與步長都沒動。
@@ -79,21 +81,22 @@ class _Run(NamedTuple):
     codes: tuple[int, int]
 
 
-@pytest.fixture(scope="module")
-def run(tmp_path_factory: pytest.TempPathFactory) -> _Run:
-    """第三次求解之後放停止記號，計算行程在下一次求值之前停；接著從快取把模型拿回來跑完。接續那一段不准重切網格。"""
+def _real_run(base: Path) -> str:
+    """真的跑一場，檔案都留在 ``base``：回傳各次求解的參數與兩次的離開碼。
+
+    第三次求解之後放停止記號，計算行程在下一次求值之前停；接著從快取把模型拿回來跑完。接續那一段不准重切網格。
+    """
     from aosr.gradient import cli, direct_start, worker
     from aosr.gradient.direct_cache import ManagedRoot
 
-    base = tmp_path_factory.mktemp("run")
     root, cache = base / "root", base / "cache"
-    cache.mkdir()
+    cache.mkdir(parents=True)
     staging = _staged(root, case.scheme_document(bare=True), model_cache=str(cache), may_clean_cache=True)
-    points: list[tuple[bool, tuple[float, ...]]] = []
+    points: list[tuple[bool, list[float]]] = []
     solve = direct_start.DirectChainObjective._solve
 
     def counted(self: direct_start.DirectChainObjective, theta: NDArray[np.float64], *, need: bool) -> object:
-        points.append((need, tuple(theta.tolist())))
+        points.append((need, theta.tolist()))
         if len(points) == 3:
             (folder,) = (path for path in root.iterdir() if path.is_dir())
             cli._write_stop_marker(folder / "stop")
@@ -103,11 +106,25 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> _Run:
         patch.setattr(direct_start.DirectChainObjective, "_solve", counted)
         first = worker.run_worker(staging, "start")
         (folder,) = (path for path in root.iterdir() if path.is_dir())
-        stopped = {path.name: path.read_bytes() for path in folder.iterdir()}
+        shutil.copytree(folder, base / "stopped")
         (folder / "stop").unlink()
         patch.setattr(direct_start, "_build", lambda plan: pytest.fail("接續時快取裡明明有，卻重切了網格"))
         second = worker.run_worker(folder, "resume", cache=ManagedRoot(cache, may_clean=True))
-    return _Run(root, folder, stopped, points, (first, second))
+    return json.dumps({"base": str(base), "points": points, "codes": (first, second)})
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> _Run:
+    """同一次測試只跑一場，平行的工人各拿一份複本：有的題會改資料夾裡的檔，不能共用同一份。"""
+    def produce() -> str:
+        return _real_run(tmp_path_factory.mktemp("run") / "kept")
+
+    record = json.loads(shared_json(tmp_path_factory, worker_id, "direct-start-run", produce))
+    kept, mine = Path(record["base"]), tmp_path_factory.mktemp("mine") / "root"
+    shutil.copytree(kept / "root", mine)
+    (folder,) = (path for path in mine.iterdir() if path.is_dir())
+    return _Run(mine, folder, {path.name: path.read_bytes() for path in (kept / "stopped").iterdir()},
+                [(need, tuple(theta)) for need, theta in record["points"]], tuple(record["codes"]))
 
 
 def test_a_stopped_search_keeps_its_name_and_its_evidence(run: _Run) -> None:

@@ -904,32 +904,46 @@ def _saved(folder: Path, document: Doc, design: DesignSettings, entry: library.L
     return folder
 
 
-def _preview(folder: Path) -> dict[str, object]:
-    """要一份開跑預覽，收不下的那一份回話；沒有留預覽、沒有開工作。"""
+def _asked(folder: Path) -> httpx.Response:
+    """要一份開跑預覽；預覽不會開工作。"""
     from tests.engine.test_gui_gradient_jobs import FakeLauncher
 
     launcher = FakeLauncher()
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=folder, gradient_launcher=launcher))
     with TestClient(app, base_url="http://127.0.0.1") as client:
-        answer = client.post("/api/gradient/schemes/room109/plan", json={})
+        answer = cast(httpx.Response, client.post("/api/gradient/schemes/room109/plan", json={}))
+    assert launcher.launched == []
+    return answer
+
+
+def _preview(folder: Path) -> dict[str, object]:
+    """收不下的那一份回話；沒有留預覽。"""
+    answer = _asked(folder)
     assert answer.status_code == 400, answer.text
-    assert launcher.launched == [] and not (folder / "gradient-plans").exists()
+    assert not (folder / "gradient-plans").exists()
     return cast(dict[str, object], answer.json()["error"])
+
+
+def _only_auto1_is_searched(answer: httpx.Response, max_depths: dict[str, float]) -> None:
+    """收下的那一份：只搜 auto1，貼著材料的 z1 照方案那一塊固定，畫面上可以按開始。"""
+    assert answer.status_code == 200, answer.text
+    page = answer.json()
+    assert [row["surface"] for row in page["starts"]] == ["x0@auto1"] and [row["id"] for row in page["actions"]] == ["start"]
+    assert page["plan"]["fixed_surfaces"]["x0@z1"] == "scheme-material" and page["plan"]["max_depths"] == max_depths
 
 
 SEARCH_REST = {"x0": {"auto1": {"mode": "search"}}}
 
 
 def test_the_direct_preview_refuses_a_saved_design_with_red_zones(tmp_path: Path) -> None:
-    """固定區貼太深：要預覽那一步就擋、原文照講；上限放寬到裝得下，這一關就過（這間房另有直接求解不收的理由）。"""
+    """固定區貼太深：要預覽那一步就擋、原文照講；上限放寬到裝得下就收，那一塊照原樣固定。"""
     error = _preview(_saved(tmp_path, _cut(), _design(wall_max_depth_m={"x0": 0.1}, zones=SEARCH_REST)))
     assert error["code"] == "refused_input" and "有超過限制的區" in str(error["message"]) and "前牆「z1」" in str(error["message"])
-    after = _preview(_saved(tmp_path, _cut(), _design(wall_max_depth_m={"x0": 0.2}, zones=SEARCH_REST)))
-    assert after["code"] == "unsupported" and "有超過限制的區" not in str(after["message"])
+    _only_auto1_is_searched(_asked(_saved(tmp_path, _cut(), _design(wall_max_depth_m={"x0": 0.2}, zones=SEARCH_REST))), {"x0@auto1": 0.2})
 
 
 def test_the_direct_preview_refuses_an_uncomputable_fixed_material(tmp_path: Path) -> None:
-    """頁面上物理拒算是紅：真伺服器的預覽也擋，講哪一面哪一區；換回算得出的，這一關就過。"""
+    """頁面上物理拒算是紅：真伺服器的預覽也擋，講哪一面哪一區；換回算得出的就收。"""
     document = _cut(PRESET)
     z1 = next(zone for zone in _zones(document)["x0"] if zone["id"] == "z1")
     cast(list[dict[str, object]], cast(Doc, z1["material"])["layers"])[0]["flow_resistivity_pa_s_m2"] = 3000.0
@@ -939,8 +953,7 @@ def test_the_direct_preview_refuses_an_uncomputable_fixed_material(tmp_path: Pat
         assert answer.status_code == 400 and answer.json()["error"]["code"] == "refused_input", answer.text
         assert "前牆「z1」" in answer.json()["error"]["message"] and "算不出吸音曲線" in answer.json()["error"]["message"]
         _saved(tmp_path, _cut(PRESET), _design(zones=SEARCH_REST))
-        again = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
-        assert again.json()["error"]["code"] == "unsupported" and "算不出吸音曲線" not in again.text, again.text
+        _only_auto1_is_searched(client.post(f"{base}/api/gradient/schemes/room109/plan", json={}), {})
 
 
 def test_the_direct_preview_judges_picks_from_the_web_library(tmp_path: Path) -> None:
