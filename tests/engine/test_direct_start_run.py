@@ -5,66 +5,32 @@
 """
 from __future__ import annotations
 
-import functools
 import json
+import os
 import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Final, NamedTuple, cast
+from typing import NamedTuple, cast
 
-import jax
-import numpy as np
 import pytest
-from numpy.typing import NDArray
 
-from aosr.config.paths import config_path
-from aosr.geometry.patch_keys import SlabMeshSettings
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, PorousLayer
+from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _direct_case as case
+from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._direct_start_probe import HANDED, coarse_rooms, staged
 from tests.engine._old_job_case import Record, nothing_written
+from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
-
-START: Final = "glass_wool_48k_50mm_gap50"
-# 產品設定只把輪數改少：往下走一步、重調一步、各一輪、每輪一個候選；尺寸、門檻與步長都沒動。
-# 開跑請求帶來的那一把 04 物理身分：故意不是現在這一把，搜尋行程自己另外量就會露餡。
-HANDED: Final = "phys-v1:" + "a" * 64
-SHORTER: Final = (("steps = 5", "steps = 1"), ("max_rounds = 10", "max_rounds = 1"), ("max_rounds = 6", "max_rounds = 1"),
-                  ("max_per_round = 3", "max_per_round = 1"))
 
 
 @pytest.fixture(autouse=True, scope="module")
 def coarse() -> Iterator[None]:
-    from aosr.gradient import direct_start
-    from aosr.reporting.scheme_coordinates import scheme_slab_room
-
-    with pytest.MonkeyPatch.context() as patch, jax.enable_x64():
-        patch.setattr(direct_start, "scheme_slab_room", functools.partial(scheme_slab_room, mesh=SlabMeshSettings(300.0, 1, 343.0, 1, 1e-4)))
+    with coarse_rooms():
         yield
-
-
-def _staged(root: Path, document: Record, **changes: object) -> Path:
-    """命令列父行程交過來的樣子：點開頭的資料夾裡一份開跑請求。"""
-    from aosr.gradient.depth_fit import ZoneRange
-    from aosr.gradient.result_documents import StartRequest, write_json_atomic
-
-    root.mkdir(parents=True, exist_ok=True)
-    document["scene"] = cast(Record, document["scene"]) | {"low_frequency_axis": "search_octave_24", "reflection_order_k": 1}
-    (root / "scheme.json").write_text(json.dumps(document), encoding="utf-8")
-    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
-    for old, new in SHORTER:
-        assert old in text
-        text = text.replace(old, new)
-    (root / "settings.toml").write_text(text, encoding="utf-8")
-    staging = root / ".start-考卷"
-    staging.mkdir()
-    fields: Record = {
-        "input_version": "v-a", "scheme_path": str(root / "scheme.json"), "purpose": document["purpose"], "settings_path": str(root / "settings.toml"),
-        "capabilities_path": str(config_path("capabilities.toml")), "presets": tuple(START if name == "x0@a" else None for name in case.NAMES),
-        "mount": "on_wall", "fixed_surfaces": {name: "scheme-material" for name in case.NAMES if name != "x0@a"}, "max_steps": 1, "physics_identity": HANDED,
-        "allowed_targets": {"x0@a": ("glass_wool_48k", "none")}, "ranges": {"x0@a": {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.08))}}}
-    write_json_atomic(staging / "start-request.json", StartRequest.model_validate(fields | changes))
-    return staging
 
 
 def _folders(root: Path) -> list[str]:
@@ -81,43 +47,18 @@ class _Run(NamedTuple):
     codes: tuple[int, int]
 
 
-def _real_run(base: Path) -> str:
-    """真的跑一場，檔案都留在 ``base``：回傳各次求解的參數與兩次的離開碼。
-
-    第三次求解之後放停止記號，計算行程在下一次求值之前停；接著從快取把模型拿回來跑完。接續那一段不准重切網格。
-    """
-    from aosr.gradient import cli, direct_start, worker
-    from aosr.gradient.direct_cache import ManagedRoot
-
-    root, cache = base / "root", base / "cache"
-    cache.mkdir(parents=True)
-    staging = _staged(root, case.scheme_document(bare=True), model_cache=str(cache), may_clean_cache=True)
-    points: list[tuple[bool, list[float]]] = []
-    solve = direct_start.DirectChainObjective._solve
-
-    def counted(self: direct_start.DirectChainObjective, theta: NDArray[np.float64], *, need: bool) -> object:
-        points.append((need, theta.tolist()))
-        if len(points) == 3:
-            (folder,) = (path for path in root.iterdir() if path.is_dir())
-            cli._write_stop_marker(folder / "stop")
-        return solve(self, theta, need=need)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(direct_start.DirectChainObjective, "_solve", counted)
-        first = worker.run_worker(staging, "start")
-        (folder,) = (path for path in root.iterdir() if path.is_dir())
-        shutil.copytree(folder, base / "stopped")
-        (folder / "stop").unlink()
-        patch.setattr(direct_start, "_build", lambda plan: pytest.fail("接續時快取裡明明有，卻重切了網格"))
-        second = worker.run_worker(folder, "resume", cache=ManagedRoot(cache, may_clean=True))
-    return json.dumps({"base": str(base), "points": points, "codes": (first, second)})
-
-
 @pytest.fixture(scope="module")
 def run(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> _Run:
     """同一次測試只跑一場，平行的工人各拿一份複本：有的題會改資料夾裡的檔，不能共用同一份。"""
     def produce() -> str:
-        return _real_run(tmp_path_factory.mktemp("run") / "kept")
+        directory = tmp_path_factory.mktemp("run")
+        env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
+        configure_jax(platforms="cpu", enable_x64=True, env=env)
+        env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
+        done = subprocess.run([sys.executable, "-m", "tests.engine._direct_start_probe", str(directory / "kept"), str(directory / "run.json")],
+                              cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
+        assert done.returncode == 0, done.stdout + done.stderr
+        return (directory / "run.json").read_text(encoding="utf-8")
 
     record = json.loads(shared_json(tmp_path_factory, worker_id, "direct-start-run", produce))
     kept, mine = Path(record["base"]), tmp_path_factory.mktemp("mine") / "root"
@@ -155,7 +96,7 @@ def test_a_request_without_the_physics_identity_never_starts(tmp_path: Path, cap
     """沒帶那一把就不開跑：搜完接不到 04 要在開跑前講，不是等搜完。"""
     from aosr.gradient import worker
 
-    staging = _staged(tmp_path / "root", case.scheme_document(bare=True), physics_identity=None)
+    staging = staged(tmp_path / "root", case.scheme_document(bare=True), physics_identity=None)
     assert worker.run_worker(staging, "start") == worker.EXIT_FAILED
     assert "物理身分" in capsys.readouterr().err and _folders(tmp_path / "root") == [staging.name]
 
@@ -195,8 +136,8 @@ def test_one_point_never_gets_two_scores(run: _Run) -> None:
     assert len(bare) == 2 and bare[0].value == bare[1].value and bare[0].components == bare[1].components
 
 
-def test_changed_evidence_stops_the_resume(run: _Run) -> None:
-    """前檢證據被改過（裝置對不上）就不接續：狀態寫失敗、帳本一個位元都不動。"""
+def test_changed_evidence_stops_the_resume(run: _Run, capsys: pytest.CaptureFixture[str]) -> None:
+    """前檢證據被改過（固定模型對不上）就不接續：狀態寫失敗、帳本一個位元都不動。"""
     from aosr.gradient import worker
 
     kept = {path.name: path.read_bytes() for path in run.folder.iterdir()}
@@ -204,6 +145,7 @@ def test_changed_evidence_stops_the_resume(run: _Run) -> None:
         record = json.loads(kept["preflight.json"])
         (run.folder / "preflight.json").write_text(json.dumps(record | {"model_digest": "fixed-model:" + "0" * 64}), encoding="utf-8")
         assert worker.run_worker(run.folder, "resume") == worker.EXIT_FAILED
+        assert "開跑前檢是別的房間輸入或別的固定模型" in capsys.readouterr().err  # 理由要對：不是因為資料夾搬過才失敗
         assert json.loads((run.folder / "status.json").read_bytes())["state"] == "failed"
         assert all((run.folder / name).read_bytes() == kept[name] for name in ("ledger.jsonl", "templates.jsonl", "result.json"))
     finally:
@@ -240,7 +182,7 @@ def test_a_failed_check_names_the_zone_and_leaves_no_folder(
     from aosr.gradient.direct_checks import StartCheck
     from aosr.gui.gradient_progress import check_progress, trouble_of
 
-    staging = _staged(tmp_path / "root", document())  # type: ignore[operator]  # expires=2027-12-31 reason=參數化交進來的是上面兩支函式，pytest 的參數沒有型別
+    staging = staged(tmp_path / "root", document())  # type: ignore[operator]  # expires=2027-12-31 reason=參數化交進來的是上面兩支函式，pytest 的參數沒有型別
     assert worker.run_worker(staging, "start") == worker.EXIT_FAILED
     assert _folders(tmp_path / "root") == [staging.name] and {path.name for path in staging.iterdir()} == {"start-request.json"}
     seen = check_progress(tmp_path)
@@ -255,7 +197,7 @@ def test_an_interrupted_check_leaves_nothing_behind(tmp_path: Path, monkeypatch:
     """前檢途中按停：離開碼 3、不定名，也沒有「沒過」的紀錄；上一次開跑留下的進度不會被當成這一次的。"""
     from aosr.gradient import direct_start, worker
 
-    staging = _staged(tmp_path / "root", case.scheme_document(bare=True))
+    staging = staged(tmp_path / "root", case.scheme_document(bare=True))
     for name in ("start-check.json", "start-refused.json"):
         (tmp_path / "root" / name).write_text("上一次留下的", encoding="utf-8")
 
@@ -300,6 +242,6 @@ def test_the_worker_refuses_the_wrong_platform(tmp_path: Path, monkeypatch: pyte
     from aosr.gradient import worker
 
     monkeypatch.setattr(runtime, "jax_settings", lambda: ("cpu", True))
-    staging = _staged(tmp_path / "root", case.scheme_document(bare=True), device="gpu")
+    staging = staged(tmp_path / "root", case.scheme_document(bare=True), device="gpu")
     assert worker.run_worker(staging, "start") == worker.EXIT_FAILED
     assert "梯度子行程的 JAX" in capsys.readouterr().err and _folders(tmp_path / "root") == [staging.name]
