@@ -23,19 +23,27 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix
 
+from aosr.config.construction_environment import construction_environment
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
+from aosr.config.physics_constants import PhysicsConstants
+from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.geometry.patch_keys import SlabMeshSettings, SlabRoomInput, surface_id
+from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.gradient.surface_design import designs_from_presets
-from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.construction import surface_impedance
+from aosr.materials.construction_models import (
+    AirLayer, ConstantImpedance, FabricLayer, MicroPerforatedLayer, MountedOnWall, PorousLayer, SurfaceMaterial,
+)
 from aosr.materials.search_library import SearchMaterials
 from aosr.physics import fem_sweep
 from aosr.physics.direct_api import (
@@ -53,7 +61,7 @@ from tests.engine._precision_contracts import CONTRACTS, contract_value
 if TYPE_CHECKING:
     from aosr.gradient.direct_cache import CacheKey, ManagedRoot
     from aosr.gradient.direct_checks import ScoreReading, SharedScoreInput, StartCheck, StartJob, StartReport
-    from aosr.gradient.direct_reach import MaterialReach
+    from aosr.gradient.direct_reach import MaterialReach, ReachablePoint
 
 Real = NDArray[np.float64]
 SOURCE = Path(__file__).resolve().parents[2] / "src"
@@ -66,6 +74,7 @@ PROGRAM = "calc-v1:" + "a" * 64
 FAMILY = "glass_wool_48k"
 CAP = 0.3
 LINED = "x0@b"
+RULES = SlabMeshRules()
 CPU = BackendSettings(backend=SolverBackend.CPU_PYDISO, max_relative_residual=LIMIT, cpu_threads=1)
 
 
@@ -151,7 +160,7 @@ def _model(room: SlabRoomInput, scheme: Scheme, *, points: Real | None = None, c
     kinds = {"normal": CoefficientKind.STIFFNESS, "tangent": CoefficientKind.STIFFNESS, "mass": CoefficientKind.MASS,
              "b": CoefficientKind.ADMITTANCE, "rest": CoefficientKind.ADMITTANCE}
     return build_fixed_model(
-        input_digest=room.digest(), mesh_points=own_points if points is None else points,
+        input_digest=slab_build_digest(room, RULES), mesh_points=own_points if points is None else points,
         mesh_cells=own_cells if cells is None else cells, dof_points=own_points,
         stiffness=_sum(size, whole["K"]), mass=_sum(size, whole["M"]),
         bases=[BasisMatrix(f"{LINED}/{name}", kind, _sum(size, whole[name])) for name, kind in kinds.items()],
@@ -222,9 +231,9 @@ def world() -> World:
             tuple((str(name), "glass_wool_48k_50mm_gap50" if str(name) == LINED else None) for name in constants.patch_ids),
             materials.settings, materials.presets, kept=kept, mount="on_wall")
         job = StartJob(
-            device="gpu", room=room, reach=reach, density_kg_m3=scheme.scene.density_kg_m3, program_fingerprint=PROGRAM,
+            device="gpu", room=room, rules=RULES, reach=reach, density_kg_m3=scheme.scene.density_kg_m3, program_fingerprint=PROGRAM,
             settings=(("material_gradient", materials.settings.full_fingerprint),), constants=constants, designs=designs,
-            theta=(0.06, 0.04), coefficients=_coefficients(len(axis)), scattering=constants.scattering_by_patch,
+            theta=(0.06, 0.04), coefficients=lambda fixed: _coefficients(len(axis)), scattering=constants.scattering_by_patch,
             constant_material=np.array([design.material is None and str(design.surface_id) != "x0@b" for design in designs]),
             cpu=CPU, gpu=_gpu())
         return World(scheme, kept, room, _model(room, scheme), reach, job)
@@ -243,10 +252,10 @@ def _root(tmp_path: Path, *, may_clean: bool = True) -> ManagedRoot:
     return ManagedRoot(tmp_path, may_clean=may_clean)
 
 
-def _key(world: World, program: str = PROGRAM, room: SlabRoomInput | None = None) -> CacheKey:
+def _key(world: World, program: str = PROGRAM, room: SlabRoomInput | None = None, rules: SlabMeshRules | None = None) -> CacheKey:
     from aosr.gradient.direct_cache import cache_key
 
-    return cache_key(room or world.room, density_kg_m3=world.scheme.scene.density_kg_m3, program_fingerprint=program)
+    return cache_key(room or world.room, rules or RULES, density_kg_m3=world.scheme.scene.density_kg_m3, program_fingerprint=program)
 
 
 def _tree(root: Path) -> dict[str, tuple[int, int, bytes]]:
@@ -611,8 +620,12 @@ def test_key_covers_every_input_that_changes_the_model(world: World) -> None:
         "來源": dataclasses.replace(room, source_version="v2"),
     }
     digests = {what: _key(world, room=changed).digest for what, changed in rooms.items()}
+    zone = frozenset({lined.key})
+    digests |= {what: _key(world, rules=rules).digest for what, rules in (
+        ("有布的區", SlabMeshRules(cloth_zones=zone)), ("可能有空腔的區", SlabMeshRules(cavity_zones=zone)),
+        ("最小間距", SlabMeshRules(min_slab_thickness_m=0.03)))}
     digests["程式"] = _key(world, "calc-v1:" + "b" * 64).digest
-    digests["密度"] = direct_cache.cache_key(room, density_kg_m3=1.3, program_fingerprint=PROGRAM).digest
+    digests["密度"] = direct_cache.cache_key(room, RULES, density_kg_m3=1.3, program_fingerprint=PROGRAM).digest
     with patch.object(direct_cache, "FIXED_MODEL_VERSION", "FixedModel.v2"):
         digests["格式"] = _key(world).digest
     assert len({base.digest, *digests.values()}) == len(digests) + 1 and _key(world).digest == base.digest
@@ -741,13 +754,26 @@ def test_every_reachable_corner_is_passive(world: World) -> None:
     assert reading.frequency_count == len(world.room.frequencies_hz) and reading.point_count == len(world.reach.points)
 
 
-def test_corrected_impedance_only_moves_the_reactance() -> None:
-    from aosr.gradient.direct_reach import corrected_impedance
+def _wall_impedance(world: World, material: SurfaceMaterial, axis: tuple[float, ...]) -> NDArray[np.complex128]:
+    from aosr.gradient.direct_reach import ReachablePoint, wall_impedance
 
-    axis = np.array([50.0, 200.0])
-    moved = corrected_impedance(np.array([400 + 10j, 300 - 5j]), axis, depth_m=0.1, density_kg_m3=1.2)
-    assert moved.real.tolist() == [400.0, 300.0]
-    assert moved.imag == pytest.approx([10 - 2 * math.pi * 50 * 0.12, -5 - 2 * math.pi * 200 * 0.12], rel=1e-15)
+    air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
+    return wall_impedance(ReachablePoint("xL", "考卷", (), material, 0.0), axis, air, ranges)
+
+
+def test_wall_impedance_moves_only_the_reactance_of_a_board(world: World) -> None:
+    """板材套 ``Z − jωρd``（實部逐位不變、虛部少 2πf·1.2·d）；棉與空腔底下仍是原牆；直接貼著牆的布併進原牆。"""
+    axis, wall = (50.0, 200.0), ConstantImpedance(impedance_pa_s_m=30000.0)
+    air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
+    plate = MicroPerforatedLayer(thickness_m=0.001, hole_diameter_m=0.0003, hole_spacing_m=0.003, hole_pattern="square")
+    board = MountedOnWall(layers=(plate, AirLayer(thickness_m=0.099)), wall=wall)
+    target = np.asarray(surface_impedance(board, jnp.asarray(axis), air=air, ranges=ranges)[0])
+    moved = _wall_impedance(world, board, axis)
+    assert moved == pytest.approx(target - 2j * math.pi * np.array(axis) * 0.12, rel=1e-12)
+    wool = PorousLayer(thickness_m=0.05, flow_resistivity_pa_s_m2=16000.0, material_class="fibrous")
+    assert _wall_impedance(world, MountedOnWall(layers=(wool, AirLayer(thickness_m=0.05)), wall=wall), axis) == pytest.approx([30000.0, 30000.0], rel=1e-14)
+    cloth = MountedOnWall(layers=(wool, FabricLayer(flow_resistance_pa_s_m=100.0, surface_mass_kg_m2=0.2)), wall=wall)
+    assert (_wall_impedance(world, cloth, axis).real > 30000.0).all()
 
 
 def test_real_porous_model_with_negative_dissipation_is_named(world: World) -> None:
@@ -766,15 +792,15 @@ def test_bad_corrected_impedance_names_zone_material_and_frequency(
         world: World, monkeypatch: pytest.MonkeyPatch, value: float, match: str) -> None:
     from aosr.gradient import direct_reach
 
-    right = direct_reach.corrected_impedance
+    right = direct_reach.wall_impedance
 
-    def wrong(target: NDArray[np.complex128], axis: Real, *, depth_m: float, density_kg_m3: float) -> NDArray[np.complex128]:
-        found = right(target, axis, depth_m=depth_m, density_kg_m3=density_kg_m3)
-        if depth_m > 0.0:
+    def wrong(point: ReachablePoint, axis: tuple[float, ...], air: PhysicsConstants, ranges: PorousModelRanges) -> NDArray[np.complex128]:
+        found = right(point, axis, air, ranges)
+        if point.depth_m > 0.0:
             found[3] = complex(value, 0.0)
         return found
 
-    monkeypatch.setattr(direct_reach, "corrected_impedance", wrong)
+    monkeypatch.setattr(direct_reach, "wall_impedance", wrong)
     with pytest.raises(direct_reach.ReachRefused, match=match) as caught:
         _passive(world)
     text = str(caught.value)
@@ -805,7 +831,7 @@ def _shared(world: World) -> SharedScoreInput:
         sweep = solver.solve(SweepInput(
             model_id=solver.open_model(fixed), frequencies_hz=job.room.frequencies_hz, frequency_unit="Hz", sources=fixed.source_keys,
             receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys, coefficient_units=fixed.coefficient_units,
-            coefficients=job.coefficients, need_derivative=False, backend=CPU))
+            coefficients=job.coefficients(world.model), need_derivative=False, backend=CPU))
     return shared_score_input(job, sweep)
 
 
@@ -898,12 +924,12 @@ def test_six_checks_pass_and_leave_readable_evidence(world: World, scores: Score
     fourth, fifth = check.checks[3].values, check.checks[4].values
     assert len(cast(list[float], fourth["frequencies_hz"])) == 8 and 0.0 < cast(float, fourth["largest_pressure"]) <= TWO_POWER
     assert fifth["frequency_count"] == full and cast(float, fifth["absolute_difference"]) <= 0.001
-    assert (check.room_digest, check.model_digest, check.cache) == (world.room.digest(), world.model.digest, report.held.reason)
+    assert (check.room_digest, check.model_digest, check.cache) == (slab_build_digest(world.room, RULES), world.model.digest, report.held.reason)
     again = StartCheck.model_validate_json(check.model_dump_json())
     assert again == check
-    require_start_check(again, room_digest=world.room.digest(), model_digest=world.model.digest, device="gpu")
+    require_start_check(again, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu")
     for stale in ({"room_digest": "0"}, {"model_digest": "0"}, {"device": "cpu"}):
-        keys: dict[str, str] = {"room_digest": world.room.digest(), "model_digest": world.model.digest, "device": "gpu"}
+        keys: dict[str, str] = {"room_digest": slab_build_digest(world.room, RULES), "model_digest": world.model.digest, "device": "gpu"}
         gate: Callable[..., None] = require_start_check
         with pytest.raises(ValueError):
             gate(again, **{**keys, **stale})
@@ -961,9 +987,9 @@ def test_check_two_uses_the_deepest_reachable_material_not_the_declared_one(worl
 def test_check_three_stops_the_start(world: World, scores: Scores, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.gradient import direct_reach
 
-    right = direct_reach.corrected_impedance
-    monkeypatch.setattr(direct_reach, "corrected_impedance",
-                        lambda *args, depth_m, **more: right(*args, depth_m=depth_m, **more) - (1e9 if depth_m > 0.0 else 0.0))
+    right = direct_reach.wall_impedance
+    monkeypatch.setattr(direct_reach, "wall_impedance",
+                        lambda point, *rest: right(point, *rest) - (1e9 if point.depth_m > 0.0 else 0.0))
     text, check = _refused(3, lambda: _run(world, scores, build=lambda: pytest.fail("材料不合就不該建模型")))
     assert "Hz" in text and "@" in text and check.model_digest is None
 
@@ -1131,7 +1157,7 @@ def test_check_six_axis_must_cover_the_scored_range(world: World, scores: Scores
     changed = {"missing": axis[:7] + axis[8:], "extra": (axis[0] - 1.0, *axis),
                "shifted": (*axis[:7], float(np.nextafter(axis[7], 0.0)), *axis[8:])}[name]
     room = dataclasses.replace(world.room, frequencies_hz=changed)
-    text, check = _refused(6, lambda: _run(world, scores, room=room, coefficients=_coefficients(len(changed)),
+    text, check = _refused(6, lambda: _run(world, scores, room=room, coefficients=lambda fixed: _coefficients(len(changed)),
                                           build=lambda: pytest.fail("頻軸不對就不該建模型")))
     import re
 
@@ -1156,9 +1182,9 @@ def test_chosen_cpu_marks_device_checks_not_applicable(world: World, scores: Sco
     assert {check.checks[i].detail for i in (3, 4)} == {"裝置對照不適用（明選 CPU）"} and not check.gpu_verified
     assert {call[0] for call in solver.calls} == {SolverBackend.CPU_PYDISO} and check.cpu_verification is not None
     assert cast(float, check.cpu_verification["worst_residual"]) <= LIMIT
-    require_start_check(check, room_digest=world.room.digest(), model_digest=world.model.digest, device="cpu")
+    require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="cpu")
     with pytest.raises(ValueError, match="裝置"):
-        require_start_check(check, room_digest=world.room.digest(), model_digest=world.model.digest, device="gpu")
+        require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu")
     forged = check.model_dump(mode="json")
     forged["device"] = "gpu"
     with pytest.raises(ValueError):

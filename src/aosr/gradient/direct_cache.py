@@ -31,6 +31,7 @@ from typing import Final, Literal, NamedTuple, cast
 import numpy as np
 
 from aosr.geometry.patch_keys import SlabRoomInput
+from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.physics.direct_api import (
     ARRAYS_NAME, FIXED_MODEL_VERSION, MANIFEST_NAME, FixedModel, FixedModelError, load_fixed_model, save_fixed_model,
 )
@@ -57,10 +58,10 @@ class _NotStored(Exception):
 
 @dataclass(frozen=True)
 class CacheKey:
-    """決定固定模型內容的全部輸入。``room_digest`` 是整份房間輸入（殼、面片與分區序、切面、座標、頻軸、網格設定、來源版本）的
-    摘要；密度不在房間輸入裡，另外列。``frequencies_hex`` 重複寫出頻軸：模型本身不含頻率，命中時要拿它跟房間再核一次。"""
+    """決定固定模型內容的全部輸入。``build_digest`` 是整份房間輸入（殼、面片與分區序、切面、座標、頻軸、網格設定、來源版本）加切法設定
+    （最小間距、哪幾區要先分裂給布、哪幾區可能有空腔）的摘要；密度不在裡面，另外列。``frequencies_hex`` 重複寫出頻軸：模型本身不含頻率，命中時要拿它跟房間再核一次。"""
 
-    room_digest: str
+    build_digest: str
     frequencies_hex: str
     sources: str
     receivers: str
@@ -75,11 +76,11 @@ class CacheKey:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def cache_key(room: SlabRoomInput, *, density_kg_m3: float, program_fingerprint: str) -> CacheKey:
+def cache_key(room: SlabRoomInput, rules: SlabMeshRules, *, density_kg_m3: float, program_fingerprint: str) -> CacheKey:
     if not program_fingerprint.strip():
         raise ValueError("快取鍵要有計算程式的指紋")
     return CacheKey(
-        room_digest=room.digest(), frequencies_hex=" ".join(float(value).hex() for value in room.frequencies_hz),
+        build_digest=slab_build_digest(room, rules), frequencies_hex=" ".join(float(value).hex() for value in room.frequencies_hz),
         sources=json.dumps([name for name, _ in room.sources], ensure_ascii=False),
         receivers=json.dumps([name for name, _ in room.receivers], ensure_ascii=False),
         sound_speed_hex=float(room.mesh.sound_speed_m_s).hex(), density_hex=float(density_kg_m3).hex(),
@@ -88,7 +89,7 @@ def cache_key(room: SlabRoomInput, *, density_kg_m3: float, program_fingerprint:
 
 def _mismatch(model: FixedModel, key: CacheKey) -> str | None:
     """模型是不是這一把鍵要的那一題；不是就回哪一格不同。"""
-    own = {"房間輸入": (model.input_digest, key.room_digest),
+    own = {"房間輸入或切法": (model.input_digest, key.build_digest),
            "喇叭": (json.dumps(list(model.source_keys), ensure_ascii=False), key.sources),
            "座位": (json.dumps(list(model.receiver_keys), ensure_ascii=False), key.receivers),
            "聲速": (model.sound_speed_m_s.hex(), key.sound_speed_hex), "密度": (model.density_kg_m3.hex(), key.density_hex),

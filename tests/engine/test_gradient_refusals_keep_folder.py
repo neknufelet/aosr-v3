@@ -35,6 +35,11 @@ def _not_reached(*args: object, **kwargs: object) -> NoReturn:
     raise AssertionError("拒收之前不准起子行程或往下算")
 
 
+def _asked(folder: Path) -> argparse.Namespace:
+    """命令列只給資料夾、其餘照預設的接續。"""
+    return cli._parser().parse_args(["resume", str(folder)])
+
+
 def _entries(folder: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in folder.iterdir()}
 
@@ -56,7 +61,7 @@ def test_resume_refused_for_other_physics_identity_leaves_the_folder_as_it_was(
     """抓 #1749 的停止記號鎖：接續一開始為了讀停止記號就建 ``.stop-lock``，物理身分不同拒收後資料夾多一個檔。"""
     folder = _resume_folder(tmp_path, monkeypatch, "phys-v1:" + "1" * 64)
     before = _entries(folder)
-    assert cli._resume(argparse.Namespace(folder=folder, compute_check=False)) == cli.EXIT_FAILED
+    assert cli._resume(_asked(folder)) == cli.EXIT_FAILED
     assert "物理身分" in capsys.readouterr().err
     assert _entries(folder) == before
 
@@ -71,7 +76,7 @@ def test_resume_refused_by_the_input_check_leaves_the_folder_as_it_was(
     monkeypatch.setattr(cli, "_check_inputs", refuse)
     before = _entries(folder)
     with pytest.raises(ValueError, match="頻率軸"):
-        cli._resume(argparse.Namespace(folder=folder, compute_check=False))
+        cli._resume(_asked(folder))
     assert _entries(folder) == before
 
 
@@ -177,7 +182,7 @@ def test_an_old_folder_is_refused_before_anything_is_read_or_written(
 
 
 def test_the_old_start_no_longer_opens_anything(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """#2208：舊流程的開跑沒有了：命令列不認得替身與預設樣板那幾格，讀方案、建資料夾之前就講；不留半個資料夾。"""
+    """#2208：舊流程的開跑沒有了：命令列不認得替身那一格，讀方案、建資料夾之前就講；不留半個資料夾。"""
     scheme = tmp_path / "scheme.json"
     scheme.write_text("{}", encoding="utf-8")
     presets = ",".join(["none"] * 6)
@@ -185,5 +190,5 @@ def test_the_old_start_no_longer_opens_anything(tmp_path: Path, capsys: pytest.C
         cli.main(["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "gone.npz"), "--presets", presets,
                   "--purpose", "x", "--input-version", "v", "--root", str(tmp_path / "root")])
     said = capsys.readouterr().err
-    assert refused.value.code not in (0, None) and "--surrogate" in said and "--presets" in said
+    assert refused.value.code not in (0, None) and "--surrogate" in said
     assert [path.name for path in tmp_path.iterdir()] == ["scheme.json"]

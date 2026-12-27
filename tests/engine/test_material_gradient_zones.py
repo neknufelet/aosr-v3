@@ -197,7 +197,7 @@ def test_fixed_patches_validate_coverage_and_leave_one_searchable() -> None:
 
     kept = run.scene_wall_materials(_scheme(), capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     designs = run.designs_for((None,) * 21, _settings(), kept=kept)
-    assert cli._presets(",".join(["none"] * 21)) == (None,) * 21  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert cli._presets(",".join(["none"] * 21)) == (None,) * 21
     fixed = {d.surface_id: "carpet_on_concrete" for d in designs}
     with pytest.raises(ValueError, match="全部面片固定"):
         run.designs_for((None,) * 21, _settings(), kept=kept, fixed_surfaces=fixed)

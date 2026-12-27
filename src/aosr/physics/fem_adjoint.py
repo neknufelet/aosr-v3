@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,6 +41,29 @@ class BasisBlock:
         local = np.searchsorted(nodes, rows), np.searchsorted(nodes, columns)
         return cls(nodes, csr_matrix((values, local), shape=(len(nodes), len(nodes)), dtype=np.float64))
 
+    @functools.cached_property
+    def _wide(self) -> csr_matrix[np.longdouble]:
+        """同一個矩陣、同樣的值，只是用延長精度存；一個模型只換一次。"""
+        matrix = self.matrix
+        return csr_matrix((matrix.data.astype(np.longdouble), matrix.indices, matrix.indptr), shape=matrix.shape)
+
+    def product(self, forward: NDArray[np.complex128], adjoint: NDArray[np.complex128]) -> NDArray[np.complex128]:
+        """``uᵀ S w``，形狀 [聲源, 座位]，不取共軛；中間的加總用延長精度，最後才收回雙精度。
+
+        貼牆那一片沿法向幾乎沒有變化，每一項約 1、加總只剩千萬分之一；用雙精度加，光是捨入就讓處理器自己跑兩次差到 8e-8
+        （#2208 M2 實量），比兩種裝置的差還大。解本身夠準，準度是在這一步加總時丟的。
+        """
+        near, far = (_parts(vectors[self.nodes]) for vectors in (forward, adjoint))
+        sources, seats = forward.shape[1], adjoint.shape[1]
+        grid = np.asarray(self._wide @ near).T @ far
+        real, mixed = grid[:sources, :seats] - grid[sources:, seats:], grid[:sources, seats:] + grid[sources:, :seats]
+        return np.asarray(real, dtype=np.float64) + 1j * np.asarray(mixed, dtype=np.float64)
+
+
+def _parts(vectors: NDArray[np.complex128]) -> NDArray[np.longdouble]:
+    """複數欄拆成 [全部實部, 全部虛部] 兩組實數欄。"""
+    return np.concatenate([vectors.real, vectors.imag], axis=1).astype(np.longdouble)
+
 
 def coefficient_sensitivity(forward: NDArray[np.complex128], adjoint: NDArray[np.complex128],
                             blocks: Sequence[BasisBlock],
@@ -51,8 +75,7 @@ def coefficient_sensitivity(forward: NDArray[np.complex128], adjoint: NDArray[np
     """
     result = np.empty((forward.shape[1], adjoint.shape[1], len(blocks)), dtype=np.complex128)
     for index, block in enumerate(blocks):
-        pushed = np.asarray(block.matrix @ forward[block.nodes], dtype=np.complex128)
-        result[:, :, index] = -scales[index] * (pushed.T @ adjoint[block.nodes])
+        result[:, :, index] = -scales[index] * block.product(forward, adjoint)
     return result
 
 

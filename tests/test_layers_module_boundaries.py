@@ -1354,7 +1354,7 @@ def test_real_card_names_every_retiring_module_one_by_one() -> None:
 def test_real_card_borrowers_and_the_two_doors() -> None:
     assert set(setting_strings(SETTINGS, "scheme_borrowers")) == {
         f"aosr.gradient.{name}" for name in (
-            "material_reach", "direct_start", "legacy_documents", "job_actions", "direct_finish", "formal_04",
+            "direct_plan", "direct_start", "legacy_documents", "job_actions", "direct_finish", "formal_04",
             "direct_reach")}
     assert set(setting_strings(SETTINGS, "scheme_borrow_symbols")) == {
         "Scheme", "Scene", "load_scheme", "scheme_from_document"}
@@ -1364,7 +1364,7 @@ def test_real_card_borrowers_and_the_two_doors() -> None:
     assert setting_strings(SETTINGS, "direct_solver_public") == ["aosr.physics.direct_api"]
     assert setting_strings(SETTINGS, "direct_empty_stages") == ["M0", "K"]
     # 路由切到直解之後：階段不准退回「可以還沒有新檔」，兩個切換過的網頁也要一直掃（#2208）。
-    assert setting_text(SETTINGS, "direct_stage") == "M1"
+    assert setting_text(SETTINGS, "direct_stage") == "M2"
     assert set(setting_strings(SETTINGS, "direct_static_entries")) == {
         "src/aosr/gui/static/gradient.html", "src/aosr/gui/static/index.html"}
     assert set(setting_strings(SETTINGS, "boundary_directions")) == {

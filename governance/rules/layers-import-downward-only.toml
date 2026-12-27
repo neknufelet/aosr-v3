@@ -213,9 +213,9 @@ calculation_targets = [
 
 # ── 直解名冊 ──
 # 階段：M0（這張票）與 K（骨架前）准許樹上還沒有新檔，每一跑會印出「實樹新檔 0 支」。
-# 改成 M1 之後，direct_required_modules 少一支就紅。
-direct_stage = "M1"
-direct_stages = ["M0", "K", "M1"]
+# 改成 M1 之後，direct_required_modules 少一支就紅；M2 起開跑前檢、快取、切面與正式 04 那幾支也都要在。
+direct_stage = "M2"
+direct_stages = ["M0", "K", "M1", "M2"]
 direct_empty_stages = ["M0", "K"]
 # 唯一准具名借用的共用資料，以及「每一支都要先分組」的那個資料夾。
 scheme_module = "aosr.reporting.scheme"
@@ -243,7 +243,8 @@ direct_new_modules = [
   "aosr.gradient.formal_04",
   "aosr.gradient.formal_records",
   "aosr.gradient.formal_verdict",
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.legacy_documents",
   "aosr.gradient.job_actions",
   "aosr.reporting.gpu_lease",
@@ -278,6 +279,16 @@ direct_required_modules = [
   "aosr.physics.fem_slabs",
   "aosr.physics.fem_adjoint",
   "aosr.gradient.direct_objective",
+  "aosr.gradient.direct_plan",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_reach",
+  "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_checks",
+  "aosr.gradient.direct_start",
+  "aosr.gradient.direct_finish",
+  "aosr.gradient.formal_04",
+  "aosr.gradient.formal_records",
+  "aosr.gradient.formal_verdict",
 ]
 # 使用者或子行程進得來的入口：追到底碰得到新檔，就從這裡也追一次第一道門。
 direct_entries = [
@@ -294,6 +305,7 @@ direct_entries = [
 # M1（#2208）：骨架的材料係數取材料層的正本與物理常數；房間模型用正式 04 那一支有限元素組裝；
 # 方案翻面片與材料的取法搬進 scheme_coordinates，照舊走報表的驗證與輸入型別。
 # M1（#2208）：開跑、找法與終點要的設定檔、材料庫快照、程式指紋與物理身分照既有那幾支拿，都不帶替身。
+# M2（#2208）：係數與面片的接法沿用既有的片狀算子；切了角卻沒給材料的斜牆照網頁存方案那一支補。
 # M2（#2208）：可達材料那一支照搜尋用的變數命名規則拆構造。終點直接拿正式 04 的管線、報告型別與正式六類排名，勝負照那一份既有的評分與登記簿，不另寫一套。
 direct_reachable_old = [
   "aosr.config.capabilities",
@@ -325,6 +337,7 @@ direct_reachable_old = [
   "aosr.materials.variable_names",
   "aosr.materials.volume_coefficients",
   "aosr.physics.fem_helmholtz",
+  "aosr.physics.fem_sheets",
   "aosr.physics.fem_shell",
   "aosr.physics.fem_sweep",
   "aosr.physics.report_io",
@@ -336,6 +349,7 @@ direct_reachable_old = [
   "aosr.reporting.pipeline",
   "aosr.reporting.result",
   "aosr.reporting.scheme_cli",
+  "aosr.reporting.stage_three_plan",
   "aosr.reporting.validation",
   "aosr.runtime",
   "aosr.scoring.category_registry",
@@ -394,7 +408,8 @@ direct_work_modules = [
   "aosr.gradient.formal_04",
   "aosr.gradient.formal_records",
   "aosr.gradient.formal_verdict",
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.legacy_documents",
   "aosr.gradient.job_actions",
   "aosr.reporting.fem_devices",
@@ -434,6 +449,7 @@ direct_type_modules = [
 ]
 direct_outer_modules = [
   "aosr.gui.app",
+  "aosr.gui.gradient_carry",
   "aosr.gui.gradient_completion",
   "aosr.gui.gradient_direct",
   "aosr.gui.gradient_follow",
@@ -443,7 +459,7 @@ direct_solver_public = ["aosr.physics.direct_api"]
 direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"]
 # 直解那一側只有這七支准借方案的型別與讀檔（M2 加三支：終點的 formal_04、direct_finish 要把整份方案交給正式 04，direct_reach 要逐片讀方案寫的材料），而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
 scheme_borrowers = [
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.direct_start",
   "aosr.gradient.direct_reach",
   "aosr.gradient.direct_finish",

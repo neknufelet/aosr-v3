@@ -22,6 +22,7 @@ import math
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Final, Literal, Self, cast
 
@@ -35,6 +36,7 @@ from aosr import runtime
 from aosr.config.construction_environment import construction_environment
 from aosr.geometry.patch_keys import FREQUENCY_UNIT, SlabPatch, SlabRoomInput, surface_id
 from aosr.geometry.room_shell_mesh import LINED_MESH_MIN_QUALITY, tetrahedron_quality
+from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_objective import SWEEP_VERSION, DirectObjective, FourRoutes, MaterialState
 from aosr.gradient.gpu import (
@@ -42,7 +44,7 @@ from aosr.gradient.gpu import (
     require_precision, six_category_precision_comparison,
 )
 from aosr.gradient.impedance_angles import four_route_impedances, route_evaluator
-from aosr.gradient.direct_reach import MaterialReach, passive_reading
+from aosr.gradient.direct_reach import MaterialReach, ReachRefused, passive_reading
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.physics.direct_api import (
     BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, compare_sweeps,
@@ -64,10 +66,12 @@ type Vector = NDArray[np.float64]
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class StartJob:
-    """一場搜尋起點的全部輸入。``coefficients`` 是起點的複數係數 [頻, 係數]；``settings`` 是（設定名, 指紋），兩邊裝置要收到同一份。"""
+    """一場搜尋起點的全部輸入。``coefficients`` 拿開好的固定模型算起點的複數係數 [頻, 係數]，係數有哪幾格要切完網格才知道；
+    ``settings`` 是（設定名, 指紋），兩邊裝置要收到同一份。"""
 
     device: Device
     room: SlabRoomInput
+    rules: SlabMeshRules
     reach: MaterialReach
     density_kg_m3: float
     program_fingerprint: str
@@ -75,7 +79,7 @@ class StartJob:
     constants: SixCategoryConstants
     designs: tuple[SurfaceDesign, ...]
     theta: tuple[float, ...]
-    coefficients: NDArray[np.complex128]
+    coefficients: Callable[[FixedModel], NDArray[np.complex128]]
     scattering: NDArray[np.float64]
     constant_material: NDArray[np.bool_]
     cpu: BackendSettings
@@ -106,7 +110,7 @@ class CheckRecord(BaseModel):
 
 
 class StartCheck(BaseModel):
-    """六項前檢的完整證據。處理器工作的第 4、5 項只能是不適用，顯卡工作不准有不適用。"""
+    """六項前檢的完整證據。處理器工作的第 4、5 項只能是不適用，顯卡工作不准有不適用。``room_digest`` 是房間輸入加切法設定的摘要。"""
 
     model_config = _FROZEN
     version: Literal["StartCheck.v1"] = "StartCheck.v1"
@@ -147,11 +151,11 @@ class StartCheck(BaseModel):
 
 
 class StartRefused(ValueError):
-    """前檢不過，不開跑；``check`` 是到那一步為止的證據。"""
+    """有一項不過，拒絕開跑；``check`` 是到那一步為止的證據，``number`` 是哪一項，``surfaces`` 是落在哪幾片（跟區無關是空的）。"""
 
-    def __init__(self, message: str, check: StartCheck) -> None:
+    def __init__(self, message: str, check: StartCheck, number: int, surfaces: tuple[str, ...] = ()) -> None:
         super().__init__(message)
-        self.check = check
+        self.check, self.number, self.surfaces = check, number, surfaces
 
 
 def require_start_check(check: StartCheck, *, room_digest: str, model_digest: str, device: Device) -> None:
@@ -168,6 +172,14 @@ def require_start_check(check: StartCheck, *, room_digest: str, model_digest: st
 
 
 # ---- 幾何小工具 ----
+
+class CheckFailed(ValueError):
+    """一項前檢沒過，知道落在哪幾片。"""
+
+    def __init__(self, text: str, surfaces: tuple[str, ...]) -> None:
+        super().__init__(text)
+        self.surfaces = surfaces
+
 
 def _rows(corners: Sequence[tuple[float, float, float]]) -> Vector:
     return np.asarray(corners, dtype=np.float64)
@@ -273,6 +285,7 @@ def placement_reading(room: SlabRoomInput, reach: MaterialReach) -> Values:
     named = [*(("喇叭", name, point) for name, point in room.sources), *(("座位", name, point) for name, point in room.receivers)]
     places = _rows([point.as_tuple() for _, _, point in named])
     depths: dict[str, JsonValue] = {}
+    blocked: dict[str, str] = {}
     for face in faces:
         deepest = reach.max_depth_m.get(face.name, 0.0)
         limit = 0.0 if face.patch is None else face.patch.depth_limit_m
@@ -285,7 +298,9 @@ def placement_reading(room: SlabRoomInput, reach: MaterialReach) -> Values:
         inside = np.flatnonzero((heights <= limit + weld) & face.covers(places, weld))
         if inside.size:
             what, name, _ = named[int(inside[0])]
-            raise ValueError(f"{what} {name} 在 {face.name} 的最大占位裡：離牆 {heights[int(inside[0])]:.3f} m，這一片最深到 {limit:g} m")
+            blocked[face.name] = f"{what} {name} 在 {face.name} 的最大占位裡：離牆 {heights[int(inside[0])]:.3f} m，這一片最深到 {limit:g} m"
+    if blocked:
+        raise CheckFailed("；".join(blocked.values()), tuple(blocked))
     return {"point_count": len(named), "max_depth_m": depths}
 
 
@@ -322,24 +337,22 @@ def sample_frequencies(axis: Sequence[float]) -> tuple[int, ...]:
     return tuple(sorted({round(step * (len(axis) - 1) / max(1, count - 1)) for step in range(count)}))
 
 
-def _request(job: StartJob, model_id: str, fixed: FixedModel, rows: Sequence[int], backend: BackendSettings, *, need: bool) -> SweepInput:
-    return SweepInput(
-        model_id=model_id, frequencies_hz=tuple(job.room.frequencies_hz[row] for row in rows), frequency_unit=job.room.frequency_unit,
-        sources=fixed.source_keys, receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys,
-        coefficient_units=fixed.coefficient_units, coefficients=job.coefficients[list(rows)], need_derivative=need, backend=backend)
-
-
 @dataclass(frozen=True, eq=False)
 class _Opened:
-    """開好的模型，與這一場用的求解物件。"""
+    """開好的模型、起點的係數，與這一場用的求解物件。"""
 
     job: StartJob
     fixed: FixedModel
+    coefficients: NDArray[np.complex128]
     solver: DirectSolver
     model_id: str
 
     def solve(self, rows: Sequence[int], backend: BackendSettings, *, need: bool) -> SweepResult:
-        return self.solver.solve(_request(self.job, self.model_id, self.fixed, rows, backend, need=need))
+        room, fixed = self.job.room, self.fixed
+        return self.solver.solve(SweepInput(
+            model_id=self.model_id, frequencies_hz=tuple(room.frequencies_hz[row] for row in rows), frequency_unit=room.frequency_unit,
+            sources=fixed.source_keys, receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys,
+            coefficient_units=fixed.coefficient_units, coefficients=self.coefficients[list(rows)], need_derivative=need, backend=backend))
 
 
 def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> None:
@@ -352,7 +365,7 @@ def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> None
                                          pressure=found.pressure, gradient=found.gradient)
     values.update(comparison=comparison.model_dump(mode="json"), largest_pressure=max(comparison.pressure),
                   largest_gradient=max(comparison.gradient), cpu_worst_residual=reference.worst_residual,
-                  gpu_worst_residual=candidate.worst_residual)
+                  gpu_worst_residual=candidate.worst_residual, refinement_steps=max(candidate.refinement_steps))
     require_direct_rulers(comparison)
 
 
@@ -568,8 +581,8 @@ class StartReport:
 class _Recorder:
     """逐項記；一項出事就連同到那一步為止的證據丟出去。"""
 
-    def __init__(self, job: StartJob) -> None:
-        self.job = job
+    def __init__(self, job: StartJob, on_step: Callable[[int], None]) -> None:
+        self.job, self._on_step, self._begun = job, on_step, 0
         self.records = {number: CheckRecord(number=number, name=name, status="not_run", detail="前面有一項沒過，這一項沒有做", values={})
                         for number, name in CHECK_NAMES.items()}
         self.held: HeldModel | None = None
@@ -577,22 +590,29 @@ class _Recorder:
 
     def check(self) -> StartCheck:
         return StartCheck(
-            device=self.job.device, room_digest=self.job.room.digest(), program_fingerprint=self.job.program_fingerprint,
+            device=self.job.device, room_digest=slab_build_digest(self.job.room, self.job.rules), program_fingerprint=self.job.program_fingerprint,
             theta_hex=tuple(float(value).hex() for value in self.job.theta), model_digest=None if self.held is None else self.held.model.digest,
             cache=None if self.held is None else self.held.reason, checks=tuple(self.records.values()), cpu_verification=self.cpu_verification)
+
+    def begin(self) -> None:
+        """報「正在做第幾件」；照做的次序數，不是項目的編號。"""
+        self._begun += 1
+        self._on_step(self._begun)
 
     def note(self, number: int, status: Literal["passed", "failed", "not_applicable"], detail: str, values: Values) -> None:
         self.records[number] = CheckRecord(number=number, name=CHECK_NAMES[number], status=status, detail=detail, values=values)
 
     def step(self, number: int, action: Callable[[Values], object], passed: str) -> None:
         """``action`` 把讀數寫進交給它的那一格；丟出來的任何錯都是這一項不過，不重試、不換裝置。"""
+        self.begin()
         values: Values = {}
         try:
             action(values)
         except Exception as exc:
             detail = str(exc) or type(exc).__name__
             self.note(number, "failed", detail, values)
-            raise StartRefused(f"開跑前第 {number} 項「{CHECK_NAMES[number]}」不過：{detail}", self.check()) from exc
+            surfaces = exc.surfaces if isinstance(exc, CheckFailed | ReachRefused) else ()
+            raise StartRefused(f"開跑前第 {number} 項「{CHECK_NAMES[number]}」不過：{detail}", self.check(), number, surfaces) from exc
         self.note(number, "passed", passed, values)
 
 
@@ -600,7 +620,7 @@ def _cpu_values(opened: _Opened) -> Values:
     """明選處理器：真解同樣那 8 頻（含伴隨），收解殘差由求解器自己擋；這不是裝置對照。"""
     rows = sample_frequencies(opened.job.room.frequencies_hz)
     found = opened.solve(rows, opened.job.cpu, need=True)
-    return {"frequencies_hz": list(found.frequencies_hz), "worst_residual": found.worst_residual,
+    return {"frequencies_hz": list(found.frequencies_hz), "worst_residual": found.worst_residual, "refinement_steps": max(found.refinement_steps),
             "maximum_residual": opened.job.cpu.max_relative_residual}
 
 
@@ -608,26 +628,30 @@ def _device_steps(recorder: _Recorder, opened: _Opened, scorers: tuple[Scorer, S
     gpu = opened.job.gpu
     if gpu is None:
         for number in _DEVICE_CHECKS:
+            recorder.begin()
             recorder.note(number, "not_applicable", NOT_APPLICABLE, {})
         try:
             recorder.cpu_verification = _cpu_values(opened)
         except Exception as exc:
-            raise StartRefused(f"明選 CPU 的正確性驗證不過：{exc}", recorder.check()) from exc
+            raise StartRefused(f"明選 CPU 的正確性驗證不過：{exc}", recorder.check(), 4) from exc
         return
     recorder.step(4, lambda values: _solve_values(opened, gpu, values), "同 8 頻的聲壓與伴隨梯度都在登記尺內")
     recorder.step(5, lambda values: _score_values(opened, gpu, scorers, values), "同一份全頻聲壓的六類搜尋目標在登記尺內")
 
 
 def run_start_checks(job: StartJob, *, build: Callable[[], FixedModel], root: ManagedRoot | None, solver: DirectSolver,
-                     gpu_score: Scorer = score_on_gpu, cpu_score: Scorer = score_on_cpu) -> StartReport:
+                     gpu_score: Scorer = score_on_gpu, cpu_score: Scorer = score_on_cpu,
+                     lease: Callable[[], AbstractContextManager[None]] = nullcontext,
+                     on_step: Callable[[int], None] = lambda done: None) -> StartReport:
     """做完六項才回；``build`` 在快取沒有這一題時才叫。``solver`` 由呼叫端持有，通過後同一個開好的模型接著搜尋。
 
+    ``lease`` 只包住真的上裝置的那兩項（顯卡工作交整張卡的外鎖），切網格時不佔著卡。``on_step`` 在每一項開始時收到「第幾件」。
     沒過時丟 :class:`StartRefused`，這裡開的模型與快取的使用登記都已經放掉。"""
-    recorder = _Recorder(job)
+    recorder = _Recorder(job, on_step)
     recorder.step(6, lambda values: values.update(axis_reading(job.room, job.constants)), "頻點、次序與單位跟計分的逐點相同")
     recorder.step(2, lambda values: values.update(placement_reading(job.room, job.reach)), "喇叭與座位都在每一片最深貼材之外")
     recorder.step(3, lambda values: values.update(_material_values(job)), "全部可達端點的阻抗與修正後阻抗實部都不是負的")
-    key, opened = cache_key(job.room, density_kg_m3=job.density_kg_m3, program_fingerprint=job.program_fingerprint), None
+    key, opened = cache_key(job.room, job.rules, density_kg_m3=job.density_kg_m3, program_fingerprint=job.program_fingerprint), None
 
     def measure(values: Values) -> None:
         recorder.held = hold_fixed_model(key, build, root)
@@ -636,8 +660,9 @@ def run_start_checks(job: StartJob, *, build: Callable[[], FixedModel], root: Ma
     try:
         recorder.step(1, measure, "最扁的四面體、體積與每一片面積都合")
         held = cast(HeldModel, recorder.held)
-        opened = _Opened(job, held.model, solver, solver.open_model(held.model))
-        _device_steps(recorder, opened, (gpu_score, cpu_score))
+        opened = _Opened(job, held.model, job.coefficients(held.model), solver, solver.open_model(held.model))
+        with lease():
+            _device_steps(recorder, opened, (gpu_score, cpu_score))
         return StartReport(recorder.check(), held, opened.model_id)
     except BaseException:
         if opened is not None:

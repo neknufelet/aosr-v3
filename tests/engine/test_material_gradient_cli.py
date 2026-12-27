@@ -607,7 +607,7 @@ def test_interrupt_between_spawn_and_wait_terminates_child(monkeypatch: pytest.M
     code: int | None = None
     sys.settrace(tracer)
     try:
-        code = cli._spawn_and_wait(tmp_path, "start", 0)
+        code = cli._spawn_and_wait(tmp_path, "start", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     except KeyboardInterrupt:
         pass  # 中斷漏出 _spawn_and_wait＝沒收子行程；留給下面的斷言判紅，不讓 pytest 當成整場被中斷
     finally:

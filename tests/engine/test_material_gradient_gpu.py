@@ -268,7 +268,7 @@ def test_create_forwards_persisted_gpu_device(tmp_path: Path, monkeypatch: pytes
         def wait(self) -> int:
             return 0
     monkeypatch.setattr(subprocess, "Popen", Child)
-    assert cli._create_and_run(tmp_path, project) == 0  # type: ignore[arg-type]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert cli._create_and_run(tmp_path, project) == 0  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 
@@ -286,7 +286,7 @@ def test_worker_refuses_gpu_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(jax, "default_backend", lambda: backend)
     reached: list[str] = []
     monkeypatch.setattr(worker, "run_search", lambda *args, **kwargs: reached.append("search"))
-    code = worker.run_worker(tmp_path, "start", should_stop=lambda: False)
+    code = worker.run_worker(tmp_path, "start", should_stop=lambda: False)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     status = json.loads((tmp_path / run.STATUS_FILE).read_text())
     if backend == "cpu":
         assert code == 1 and reached == []
@@ -316,7 +316,7 @@ def test_interrupt_after_running_write_records_interrupted(tmp_path: Path, monke
     monkeypatch.setattr(worker, '_status', interrupt_after_running)
     monkeypatch.setattr(worker, 'run_search', unexpected_search)
     try:
-        code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)
+        code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     except KeyboardInterrupt:
         pytest.fail('running 已寫入後的 KeyboardInterrupt 漏出 run_worker')
     status = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())
@@ -349,7 +349,7 @@ def test_swallowed_signal_reappears_at_stop_check(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(worker, 'run_search', swallowing_search)
     try:
         try:
-            code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)
+            code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         except KeyboardInterrupt:
             pytest.fail('被吞掉的終止訊號在停止檢查重拋後漏出 run_worker')
         status = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())
@@ -388,7 +388,7 @@ def test_stop_during_gpu_preflight_skips_cpu_reference(tmp_path: Path, monkeypat
         references.append('CPU')
         return 1e6
     monkeypatch.setattr(gpu_preflight, 'cpu_reference', reference)
-    code = worker.run_worker(tmp_path, cast(worker.Mode, mode), should_stop=run.stop_requested(tmp_path))
+    code = worker.run_worker(tmp_path, cast(worker.Mode, mode), should_stop=run.stop_requested(tmp_path))  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     status = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())
     assert references == [], '按停止後仍然啟動 CPU 參考驗算'
     assert code == worker.EXIT_STOPPED and status.state == 'stopped'
@@ -413,7 +413,7 @@ def test_interrupt_while_writing_finished_is_caught(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(worker, 'run_search', searched)
     monkeypatch.setattr(worker, '_status', status)
     try:
-        code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)
+        code = worker.run_worker(tmp_path, 'start', should_stop=lambda: False)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     except KeyboardInterrupt:
         pytest.fail('寫 finished 時的終止訊號逃出 run_worker')
     saved = run.GradientStatus.model_validate_json((tmp_path / run.STATUS_FILE).read_bytes())

@@ -250,7 +250,7 @@ def test_endpoint_stops_before_spawn_when_reflection_table_changes(
     change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_room_run")
     monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
     with pytest.raises(ComputeSpecMismatch, match="ism_room_run.*不准單核"):
-        cli._spawn_and_wait(tmp_path, "endpoint", 0)
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_endpoint_checks_thread_count_in_child_environment(
@@ -264,7 +264,7 @@ def test_endpoint_checks_thread_count_in_child_environment(
     monkeypatch.setattr(runtime, "child_process_env", wrong_threads)
     monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
     with pytest.raises(ComputeSpecMismatch, match="實際是 1 行程 × 2 緒"):
-        cli._spawn_and_wait(tmp_path, "endpoint", 0)
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,7 +281,7 @@ def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pyte
 
     monkeypatch.setattr(subprocess, "Popen", intercept)
     with pytest.raises(SpawnReached):
-        cli._spawn_and_wait(tmp_path, "start", 0)
+        cli._spawn_and_wait(tmp_path, "start", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert captured[0].get(CACHE_SETTINGS[0]) == str(cache)
 
 
@@ -289,10 +289,10 @@ def test_web_endpoint_arguments_follow_the_table(tmp_path: Path) -> None:
     """網頁開的算終點一定帶比對；人選處理器時照規定表開多核。"""
     from aosr.gui.gradient_jobs import endpoint_arguments
 
-    assert endpoint_arguments(tmp_path, "gpu") == ["endpoint", str(tmp_path), "--device", "gpu", "--compute-check"]  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert endpoint_arguments(tmp_path, "cpu") == ["endpoint", str(tmp_path), "--device", "cpu", "--compute-check",  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert endpoint_arguments(tmp_path, "gpu") == ["endpoint", str(tmp_path), "--device", "gpu", "--compute-check"]  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert endpoint_arguments(tmp_path, "cpu") == ["endpoint", str(tmp_path), "--device", "cpu", "--compute-check",  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                                    "--workers", str(stage_cpu_cores("endpoint"))]
-    args = cli._parser().parse_args(endpoint_arguments(tmp_path, "cpu"))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    args = cli._parser().parse_args(endpoint_arguments(tmp_path, "cpu"))  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert cli.checked_endpoint_compute(args.device, args.workers).startswith("實際：處理器 6 核")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 

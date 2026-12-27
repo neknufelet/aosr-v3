@@ -656,9 +656,14 @@ def range_arguments(plan: SearchPlan) -> list[str]:
             for item in ("--range", range_argument(surface, code, given))]
 
 
-def endpoint_arguments(folder: Path) -> list[str]:
-    """算終點的命令列：兩份正式 04 各自照規定表開核；每一跑都比對規定表。"""
-    return ["endpoint", str(folder), "--compute-check"]
+def endpoint_arguments(folder: Path, request: GradientRequest, store: Path) -> list[str]:
+    """算終點的命令列：兩份正式 04 用跟搜尋同一種裝置、同一張卡，各自照規定表；``store`` 是幾份搜尋共用的那個夾。"""
+    return ["endpoint", str(folder), "--device", request.device, *gpu_arguments(request.gpu_index), "--formal-store", str(store), "--compute-check"]
+
+
+def cache_arguments(root: Path) -> list[str]:
+    """固定模型的快取放哪；網頁資料夾是這個程式自己的，放不下時准它清掉沒人在用的。開始與接續共用。"""
+    return ["--model-cache", str(root), "--clean-model-cache"]
 
 
 def gpu_arguments(gpu_index: int | None) -> list[str]:

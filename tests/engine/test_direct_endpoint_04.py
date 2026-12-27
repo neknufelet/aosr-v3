@@ -132,21 +132,12 @@ def test_injected_low_frequency_is_caught_wherever_it_comes_in(wall: SchemeResul
 
 # ---- 二、從搜尋資料夾到終點 ----
 
-def _searched(folder: Path, best: float) -> Path:
-    """跑完的一場搜尋：從 12000 起步，手寫的分數在 ``best`` 最低，選定的就是那個流阻率。"""
-    from aosr.gradient.search_steps import start_search
-    from tests.engine._direct_search_case import SIGMA, hand_problem, written_project
-    from tests.engine._hand_objective import HandObjective
-
-    scores = [[sigma, 13.0 + abs(sigma - best) / 8000.0] for sigma in (8000.0, 12000.0, 16000.0)]
-    start_search(folder, hand_problem(written_project(folder, input_version=f"v-{best:g}"), HandObjective({SIGMA: scores})), should_stop=None)
-    return folder
-
-
 @pytest.fixture(scope="module")
 def searches(tmp_path_factory: pytest.TempPathFactory) -> dict[float, Path]:
+    from tests.engine._direct_search_case import searched
+
     root = tmp_path_factory.mktemp("searches")
-    return {best: _searched(root / f"{best:g}", best) for best in (12000.0, 16000.0)}
+    return {best: searched(root / f"{best:g}", best) for best in (12000.0, 16000.0)}
 
 
 @pytest.fixture

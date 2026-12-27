@@ -16,6 +16,7 @@ from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from aosr.gradient.cli import EXIT_STOPPED
 from tests.engine import _direct_page_case as case
+from tests.engine._direct_case import mounted
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
 from tests.engine._old_job_case import nothing_written, write_job, write_search
@@ -71,7 +72,7 @@ def test_open_page_shows_the_plan_and_starts_exactly_that(browser: Browser, tmp_
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
     with _material_page(browser, data_dir, launcher) as seen:
         page = seen.page
-        expect(page.locator("#one-run-line")).to_contain_text("12000")
+        expect(page.locator("#one-run-line")).to_have_text("只開一份：從 48K 玻璃棉 開始")
         expect(page.locator(GO)).to_be_enabled()
         page.locator(GO).click()
         expect(page.locator("#zone-page")).to_contain_text("檢查中")
@@ -80,7 +81,9 @@ def test_open_page_shows_the_plan_and_starts_exactly_that(browser: Browser, tmp_
         assert body["parameters"] == {"carry_on": True}
     (_, command, _, _), = launcher.launched
     assert "aosr.gradient.cli" in command and "--input-version" in command
-    assert not {"--surrogate", "--presets", "--device", "--range"} & set(command)
+    given = dict(zip(command, command[1:], strict=False))
+    assert given["--presets"].split(",").count("none") == 6 and given["--device"] == "gpu"  # 只有要搜的那一區有起點
+    assert not {"--surrogate", "--max-full-solves", "--gpu-index"} & set(command)
 
 
 def test_double_press_sends_one_start(browser: Browser, tmp_path: Path) -> None:
@@ -140,18 +143,17 @@ def test_the_same_input_again_asks_first(browser: Browser, tmp_path: Path) -> No
         assert isinstance(body, dict) and body["confirmation_id"] and len(launcher.launched) == before + 1
 
 
-@pytest.mark.parametrize(("change", "said"), [("sigma", "流阻率"), ("none", "恰好一區")])
+@pytest.mark.parametrize(("change", "said"), [("mounted", "已經貼著材料"), ("thin", "前牆")])
 def test_a_room_it_cannot_solve_says_why_and_offers_no_start(browser: Browser, tmp_path: Path, change: str, said: str) -> None:
-    """收不下的方案：右欄講是哪一樣，頁底沒有可按的開始，一個服務都沒開。"""
+    """收不下的方案（那一區已經貼著材料、最多只准 3 公分厚）：右欄講是哪一樣，頁底沒有可按的開始，一個服務都沒開。"""
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    path = data_dir / "schemes" / f"{ROOM}.json"
+    path = data_dir / ("schemes" if change == "mounted" else "designs") / f"{ROOM}.json"
     document = json.loads(path.read_bytes())
-    zones = document["scene"]["surface_zones_by_wall"]["x0"]
-    mounted, control = next(item for item in zones if item["id"] == "a"), next(item for item in zones if item["id"] == "b")
-    if change == "sigma":
-        mounted["material"]["layers"][0]["flow_resistivity_pa_s_m2"] = 9000.0
+    if change == "mounted":
+        zones = document["scene"]["surface_zones_by_wall"]["x0"]
+        next(item for item in zones if item["id"] == "a")["material"] = mounted().model_dump(mode="json")
     else:
-        mounted["material"] = control["material"]
+        document["zones"]["x0"]["a"]["max_depth_m"] = 0.03
     path.write_text(json.dumps(document), encoding="utf-8")
     with _material_page(browser, data_dir, launcher, refused=1) as seen:
         expect(seen.page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料")
@@ -176,12 +178,11 @@ def test_running_job_can_be_stopped_from_the_page(browser: Browser, tmp_path: Pa
         assert [path for path, _ in seen.posts if path.endswith("/stop")]
 
 
-def test_the_settings_are_five_and_the_rest_is_gone(browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_settings_are_five_and_the_rest_is_gone(browser: Browser, tmp_path: Path) -> None:
     """進階設定由上而下就那五格；材料名不切字；舊替身那幾格、背後、重複的「哪一間」、命令列參數都沒有。
     選處理器：會開哪幾份底下當場寫要算好幾天，進階設定收起來也看得到；有兩張卡才給選哪一張。"""
-    case.with_gpu(monkeypatch)
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    with _material_page(browser, data_dir, launcher, settings=case.five_hours(tmp_path), cards=2) as seen:
+    with _material_page(browser, data_dir, launcher, cards=2) as seen:
         page = seen.page
         expect(page.locator("#check-hint")).to_have_text("開始後會先檢查，沒問題才開始算。")
         expect(page.locator("#card option")).to_have_text(["自動", "卡 1", "卡 2"])
@@ -193,7 +194,7 @@ def test_the_settings_are_five_and_the_rest_is_gone(browser: Browser, tmp_path: 
         expect(page.locator("#carry-on")).to_be_checked()
         assert [page.locator(name).input_value() for name in ("#max-steps", "#template-hours", "#device")] == ["60", "5", "gpu"]
         expect(page.locator("#device option")).to_have_text(["顯卡（預設）", "處理器"])
-        expect(page.locator("#family option")).to_have_text(["多孔棉"])
+        expect(page.locator("#family option")).to_have_text(["48K 玻璃棉", "24K 玻璃棉", "96K 玻璃棉"])
         for gone in ("#mount", "#frequency-batch", "#max-full-solves", "#stop-residual", "#scheme-pick", "#plan-arguments", "#prepare-hint",
                      "#prepare-progress", "#prepare-log", "#rebuild-note", "#prepare-failure-block", "#start-reason", "script[src*=surrogate_reason]"):
             assert not page.locator(gone).count(), gone
@@ -209,11 +210,10 @@ def test_the_settings_are_five_and_the_rest_is_gone(browser: Browser, tmp_path: 
             return document.querySelector('#slow-hint').getBoundingClientRect().top >= at; }""")
 
 
-def test_what_was_filled_in_is_what_runs(browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_what_was_filled_in_is_what_runs(browser: Browser, tmp_path: Path) -> None:
     """填 1.5 小時、選卡 2 再開始：開出來的那一個真的用卡 2，讀的設定是 1.5 小時；填 0 當場講、不能開始。"""
-    case.with_gpu(monkeypatch)
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    with _material_page(browser, data_dir, launcher, refused=1, settings=case.five_hours(tmp_path), cards=2) as seen:
+    with _material_page(browser, data_dir, launcher, refused=1, cards=2) as seen:
         page = seen.page
         page.locator("#run-options > summary").click()
         page.locator("#template-hours").fill("0")

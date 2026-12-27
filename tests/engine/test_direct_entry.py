@@ -1,30 +1,31 @@
-"""#2208：直接求解搜尋的入口——哪些方案收、哪些不收，網頁行程不載入 JAX，命令列只剩直解那幾格。
+"""#2208：直接求解搜尋的入口——網頁行程不載入 JAX、命令列沒有舊替身那幾格、被拒時一個檔都不留、交給計算行程的東西一格不差。
 
-網頁預覽與真的開跑走同一支判斷；這裡釘住「收」與「不收」各是哪些、不收時講的是哪一樣，以及被拒時一個檔都不留。
+計算行程在這裡換成假的（只記它拿到的命令、環境與開跑請求）；真的前檢、定名與搜尋在 ``test_direct_start_run.py``。
 """
 from __future__ import annotations
 
-import copy
+import hashlib
 import json
+import logging
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 import jax
 import pytest
 
 from aosr import runtime
-from aosr.config.paths import config_path
 from tests.engine import _direct_case as case
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._old_job_case import Record, nothing_written
 
-LIGHT = ("aosr.gradient.cli", "aosr.gradient.material_reach", "aosr.gradient.result_documents", "aosr.gradient.legacy_documents",
-         "aosr.gradient.folder_files", "aosr.gradient.job_actions", "aosr.gradient.direct_report", "aosr.gradient.surface_design",
-         "aosr.gradient.start_config", "aosr.gradient.fixed_surfaces", "aosr.materials.slab_support", "aosr.reporting.scheme_coordinates",
-         "aosr.gui.gradient_direct", "aosr.gui.gradient_completion", "aosr.gui.gradient_jobs")
+LIGHT = ("aosr.gradient.cli", "aosr.gradient.direct_plan", "aosr.gradient.direct_cuts", "aosr.gradient.result_documents",
+         "aosr.gradient.legacy_documents", "aosr.gradient.folder_files", "aosr.gradient.job_actions", "aosr.gradient.direct_report",
+         "aosr.gradient.formal_verdict", "aosr.gradient.formal_records", "aosr.gradient.surface_design", "aosr.gradient.start_config",
+         "aosr.gradient.fixed_surfaces", "aosr.reporting.scheme_coordinates", "aosr.gui.gradient_direct", "aosr.gui.gradient_plan",
+         "aosr.gui.gradient_completion", "aosr.gui.gradient_carry", "aosr.gui.gradient_jobs", "aosr.gui.own_files")
 CHILD = """
 import importlib, sys
 for name in sys.argv[1:]:
@@ -32,12 +33,9 @@ for name in sys.argv[1:]:
     heavy = sorted(item for item in ("jax", "cupy", "pydiso", "aosr.physics.direct_api") if item in sys.modules)
     print(name, heavy)
 """
-
-
-@pytest.fixture(autouse=True)
-def double_precision() -> Iterator[None]:
-    with jax.enable_x64():
-        yield
+START = "glass_wool_48k_50mm_gap50"
+PRESETS = ("--presets", f"none,none,none,{START},none,none,none", "--mount", "on_wall")
+FIXED = tuple(item for name in case.NAMES if name != "x0@a" for item in ("--fixed-surface", f"{name}=scheme-material"))
 
 
 def test_page_side_never_loads_the_solver() -> None:
@@ -48,141 +46,245 @@ def test_page_side_never_loads_the_solver() -> None:
     assert done.stdout.splitlines() == [f"{name} []" for name in LIGHT]
 
 
-# ---- 收哪些方案 ----
+# ---- 假的計算行程 ----
 
-def _checked(document: Record) -> object:
-    from aosr.config.capabilities import load_capabilities
-    from aosr.config.directivity_defaults import load_directivity_defaults
-    from aosr.gradient.material_reach import checked_room
-    from aosr.reporting.scheme import Scheme
+class _Spawned(NamedTuple):
+    """假的計算行程看到的：命令（模組之後的參數）、環境、那一刻資料夾裡的檔、鎖是不是真的被拿著。"""
 
-    scheme = Scheme.model_validate(document)
-    return checked_room(scheme, capabilities=load_capabilities(config_path("capabilities.toml")),
-                        directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose).room
+    arguments: list[str]
+    env: dict[str, str]
+    files: dict[str, bytes]
+    locked: bool
 
 
-def _zones(document: Record) -> dict[str, list[Record]]:
-    return cast("dict[str, list[Record]]", cast(Record, document["scene"])["surface_zones_by_wall"])
+class _Done:
+    pid = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
 
 
-def _with(change: str) -> Record:
-    """在收得下的那間房上只改一樣。"""
-    document = copy.deepcopy(case.scheme_document())
-    zones = _zones(document)
-    mounted, control = next(item for item in zones["x0"] if item["id"] == "a"), next(item for item in zones["x0"] if item["id"] == "b")
-    layers = cast(list[Record], cast(Record, mounted["material"])["layers"])
-    if change == "沒有貼牆材料":
-        mounted["material"] = copy.deepcopy(control["material"])
-    elif change == "兩區貼牆材料":
-        control["material"] = copy.deepcopy(mounted["material"])
-    elif change == "不在表上的流阻率":
-        layers[0]["flow_resistivity_pa_s_m2"] = 9000.0
-    elif change == "別的多孔模型":
-        layers[0]["model"] = "miki"
-    elif change == "只有棉":
-        cast(Record, mounted["material"])["layers"] = layers[:1]
-    elif change == "後牆前面多一片板":
-        board: Record = {"kind": "board", "surface_mass_kg_m2": 5.0, "resistance_pa_s_m": 0.0}
-        zones["xL"][0]["material"] = {"kind": "assembly", "layers": [board, {"kind": "air", "thickness_m": 0.05}], "backing": "rigid"}
-    elif change == "側反射板":
-        from tests.engine.test_side_panels import SEARCH_PAIR
+@pytest.fixture
+def spawned(monkeypatch: pytest.MonkeyPatch) -> list[_Spawned]:
+    from aosr.gradient import cli
 
-        document["side_panels"] = [SEARCH_PAIR]
-    return document
+    seen: list[_Spawned] = []
+
+    def popen(command: Sequence[str], *, env: dict[str, str], pass_fds: tuple[int, ...], **options: object) -> _Done:
+        assert list(command[:3]) == [sys.executable, "-m", "aosr.gradient.worker"] and options["start_new_session"] and len(pass_fds) == 1
+        folder = Path(command[3])
+        try:
+            with cli._locked(folder):
+                locked = False
+        except cli.FolderBusy:
+            locked = True
+        seen.append(_Spawned(list(command[3:]), dict(env), {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}, locked))
+        return _Done()
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    return seen
 
 
-@pytest.mark.parametrize("sigma", [8000.0, 12000.0, 16000.0])
-def test_the_small_room_is_accepted_at_every_grade(sigma: float) -> None:
-    """公開合成小房三個規格都收；翻出來的是同一片、同樣的切面深度，原牆留的是背後那一層。"""
-    from aosr.gradient.material_reach import SearchRoom, wool_and_gap
-    from aosr.geometry.patch_keys import named_materials
-
-    room = cast(SearchRoom, _checked(case.scheme_document(sigma)))
-    assert room.searched_name == "x0@a" and room.cuts_m == (0.05, 0.1)
-    assert wool_and_gap(room.slab)[0].flow_resistivity_pa_s_m2 == sigma
-    assert named_materials(room.kept)["x0@a"] == case.mounted().wall
-    assert room.scattering is None and set(room.names.values()) == set(case.NAMES)
-
-
-@pytest.mark.parametrize(("change", "said", "surface"), [
-    ("沒有貼牆材料", "恰好一區", None), ("兩區貼牆材料", "有 2 區", None), ("不在表上的流阻率", "8000、12000、16000", "x0@a"),
-    ("別的多孔模型", "Komatsu", "x0@a"), ("只有棉", "兩層", "x0@a"), ("後牆前面多一片板", "多孔棉", "xL"), ("側反射板", "側反射板", None)])
-def test_other_rooms_are_refused_by_name(change: str, said: str, surface: str | None) -> None:
-    """收不下就講是哪一樣、出在哪一片，不改走別的算法。"""
-    from aosr.gradient.material_reach import UnsupportedDirectScheme
-
-    with pytest.raises(UnsupportedDirectScheme, match=said) as caught:
-        _checked(_with(change))
-    assert caught.value.surface == surface
-
-
-# ---- 命令列 ----
-
-OLD_FLAGS = (("--surrogate", "x.npz"), ("--presets", "none"), ("--device", "gpu"), ("--gpu-index", "0"), ("--frequency-batch", "4"),
-             ("--max-depth", "floor=0.1"), ("--mount", "on_wall"), ("--fixed-surface", "floor=x"), ("--allowed", "floor=x"),
-             ("--workers", "2"), ("--tie", "y0=yL"), ("--range", "x"))
-
-
-def _start(tmp_path: Path, document: Record, *extra: str) -> list[str]:
+def _start(tmp_path: Path, *extra: str, presets: Sequence[str] = PRESETS) -> list[str]:
     path = tmp_path / "scheme.json"
-    path.write_text(json.dumps(document), encoding="utf-8")
+    path.write_text(json.dumps(case.scheme_document(bare=True)), encoding="utf-8")
     return ["start", "--scheme", str(path), "--purpose", "dedicated_two_channel_listening_room", "--root", str(tmp_path / "root"),
-            "--input-version", "v-a", *extra]
+            "--input-version", "v-a", *presets, *extra]
 
 
-@pytest.mark.parametrize("flag", OLD_FLAGS, ids=[name for name, _ in OLD_FLAGS])
+# ---- 開始 ----
+
+@pytest.mark.parametrize("flag", [("--surrogate", "x.npz"), ("--frequency-batch", "4"), ("--workers", "2")], ids=lambda flag: flag[0])
 def test_command_line_has_no_way_back_to_the_surrogate(tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: tuple[str, str]) -> None:
     """舊替身那幾格命令列一律不認得：參數錯、離開碼 2，資料夾連建都沒建。"""
     from aosr.gradient import cli
 
     with pytest.raises(SystemExit) as stopped:
-        cli.main(_start(tmp_path, case.scheme_document(), *flag))
+        cli.main(_start(tmp_path, *FIXED, *flag))
     assert stopped.value.code == 2 and "unrecognized arguments" in capsys.readouterr().err
     assert not (tmp_path / "root").exists()
 
 
-@pytest.mark.parametrize(("document", "extra", "said"), [
-    ("兩區貼牆材料", (), "有 2 區"), ("只有棉", (), "兩層"), (None, ("--settings-fingerprint", "0" * 64), "設定")],
-    ids=["收不下的方案", "收不下的材料", "設定不是按下去那一版"])
-def test_refused_start_leaves_nothing_behind(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, document: str | None, extra: tuple[str, ...], said: str) -> None:
-    """開跑被拒：離開碼 1、講原因、不起子行程，資料夾根連建都沒建。"""
+@pytest.mark.parametrize(("extra", "said"), [
+    (("--settings-fingerprint", "0" * 64), "設定"), (("--gpu-index", "0"), "--gpu-index 只有用顯卡算才給"),
+    (("--clean-model-cache",), "--model-cache"), (("--model-cache", "/沒有這個資料夾"), "不存在"),
+    (("--materials", "沒有這一份.json"), "不存在"),
+    (("--fixed-surface", "floor=scheme-material"), "floor"), (("--allowed", "x0@a="), "x0@a"), (("--tie", "y0"), "y0")],
+    ids=["設定不是按下去那一版", "處理器卻指定卡", "清快取沒給快取", "快取夾不在", "材料庫不在", "同一面給兩次", "准用清單是空的", "成對只給一片"])
+def test_refused_start_leaves_nothing_behind(tmp_path: Path, capsys: pytest.CaptureFixture[str], spawned: list[_Spawned],
+                                             extra: tuple[str, ...], said: str) -> None:
+    """參數不對：離開碼 1、講原因、不起計算行程，資料夾根連建都沒建。"""
     from aosr.gradient import cli
 
-    monkeypatch.setattr(cli, "_spawn_and_wait", lambda *given: pytest.fail("被拒的開跑起了子行程"))
-    given = case.scheme_document() if document is None else _with(document)
-    assert cli.main(_start(tmp_path, given, *extra)) == cli.EXIT_FAILED
-    assert said in capsys.readouterr().err and not (tmp_path / "root").exists()
+    assert cli.main(_start(tmp_path, *FIXED, *extra)) == cli.EXIT_FAILED
+    assert said in capsys.readouterr().err and not (tmp_path / "root").exists() and not spawned
 
 
-def test_second_start_of_the_same_input_touches_nothing(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    """同一組輸入已經開始過：講要接續用哪一支，原資料夾一格不動，也不起子行程。"""
+def test_the_start_request_carries_every_choice(tmp_path: Path, spawned: list[_Spawned]) -> None:
+    """命令列每一格都原樣寫進開跑請求；暫存資料夾點開頭、鎖交到計算行程手上，行程結束就收掉。"""
     from aosr.gradient import cli
-    from tests.engine._direct_search_case import written_project
+    from aosr.gradient.depth_fit import ZoneRange
+    from aosr.gradient.result_documents import StartRequest
 
-    root = tmp_path / "root"
-    project = written_project(root / "draft")
-    (root / "draft").rename(root / project.gradient_id)
-    monkeypatch.setattr(cli, "_spawn_and_wait", lambda *given: pytest.fail("重複開跑起了子行程"))
-    with nothing_written(root):
-        assert cli._create_and_run(root, project) == cli.EXIT_FAILED
-    assert "已經開始過" in capsys.readouterr().err
+    choices = ("--max-depth", "x0@a=0.18", "--allowed", "x0@a=glass_wool_48k,none", "--range", "x0@a=glass_wool_48k:0.05,0.1:0,0.08",
+               "--tie", "y0=yL", "--max-steps", "7", "--model-cache", str(tmp_path / "cache"), "--clean-model-cache", "--engine-commit", "c" * 40)
+    (tmp_path / "cache").mkdir()
+    fixed = tuple(item for name in case.NAMES if name not in ("x0@a", "y0", "yL") for item in ("--fixed-surface", f"{name}=scheme-material"))
+    presets = ("--presets", f"none,none,none,{START},none,{START},{START}", "--mount", "on_wall")
+    assert cli.main(_start(tmp_path, *fixed, *choices, presets=presets)) == 0
+    (seen,), root = spawned, tmp_path / "root"
+    folder = Path(seen.arguments[0])
+    assert folder.parent == root and folder.name.startswith(cli.STAGING_PREFIX) and seen.arguments[1:] == ["start"] and seen.locked
+    assert set(seen.files) == {"start-request.json"} and not list(root.iterdir())
+    request = StartRequest.model_validate_json(seen.files["start-request.json"])
+    assert request.presets == (None, None, None, START, None, START, START) and request.mount == "on_wall" and request.device == "cpu"
+    assert request.fixed_surfaces == {name: "scheme-material" for name in ("floor", "ceiling", "x0@b", "xL")}
+    assert request.max_depths == {"x0@a": 0.18} and request.allowed_targets == {"x0@a": ("glass_wool_48k", "none")}
+    assert request.ranges == {"x0@a": {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.08))}}
+    assert request.ties == (("y0", "yL"),) and request.max_steps == 7 and request.engine_commit == "c" * 40
+    assert request.model_cache == str(tmp_path / "cache") and request.may_clean_cache and request.materials_path is None
+    assert request.settings_fingerprint and request.input_version == "v-a"
 
 
-def test_resume_refuses_a_changed_scheme_without_writing(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    """接續前核輸入：方案檔改過一個位元組就不接，資料夾不多一個檔、停止記號原樣。"""
+def test_the_material_library_is_frozen_into_the_folder(tmp_path: Path, spawned: list[_Spawned]) -> None:
+    """使用者材料庫：只存這一場用得到的，內文與摘要一起交；材料庫之後改了，這一場不受影響。"""
     from aosr.gradient import cli
-    from tests.engine._direct_search_case import written_project
+    from aosr.gradient.result_documents import StartRequest
+    from aosr.materials.library import OptimizableEntry, ThicknessSpec, dump_user_library
 
-    folder = tmp_path / "search"
-    project = written_project(folder)
-    (folder / "stop").write_text("舊的停止記號\n", encoding="utf-8")
+    def entry(name: str) -> OptimizableEntry:
+        return OptimizableEntry(kind="optimizable", id=name, label=f"自編棉 {name}", provenance="model", source="考卷自編", porous=case.wool(),
+                                porous_thickness=ThicknessSpec(adjustable=True, range_m=(0.05, 0.10), choices_m=(0.05, 0.10), initial_m=0.05),
+                                cavity=ThicknessSpec(adjustable=True, range_m=(0.0, 0.08), initial_m=0.05))
+    path = tmp_path / "materials.json"
+    path.write_text(dump_user_library((entry("user_wool"), entry("other_wool"))), encoding="utf-8")
+    presets = ("--presets", "none,none,none,user_wool,none,none,none", "--mount", "on_wall")
+    assert cli.main(_start(tmp_path, *FIXED, "--allowed", "x0@a=user_wool", "--materials", str(path), presets=presets)) == 0
+    (seen,) = spawned
+    request = StartRequest.model_validate_json(seen.files["start-request.json"])
+    assert request.materials_path is not None and Path(request.materials_path).parent == Path(seen.arguments[0])
+    snapshot = seen.files[Path(request.materials_path).name]
+    assert hashlib.sha256(snapshot).hexdigest() == request.materials_sha256
+    assert b"user_wool" in snapshot and b"other_wool" not in snapshot
+
+
+@pytest.fixture
+def two_cards(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gradient import gpu_cards
+
+    monkeypatch.setattr(gpu_cards, "card_numbers", lambda: (0, 1))
+
+
+def _shown(env: dict[str, str]) -> tuple[str | None, ...]:
+    return tuple(env.get(name) for name in ("JAX_PLATFORMS", "JAX_ENABLE_X64", "CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES", "XLA_PYTHON_CLIENT_PREALLOCATE"))
+
+
+@pytest.mark.usefixtures("two_cards")
+def test_the_search_child_sees_only_the_chosen_card(tmp_path: Path, spawned: list[_Spawned], monkeypatch: pytest.MonkeyPatch) -> None:
+    """處理器與顯卡都是雙精度行程；顯卡那一條看得見指定的那一張、不預先佔滿記憶體，處理器那一條看不到平台上的卡。"""
+    from aosr.gradient import cli
+
+    for name in ("CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES", "XLA_PYTHON_CLIENT_PREALLOCATE"):
+        monkeypatch.delenv(name, raising=False)
+    for extra in ((), ("--device", "gpu"), ("--device", "gpu", "--gpu-index", "1")):
+        assert cli.main(_start(tmp_path, *FIXED, *extra)) == 0
+    assert [_shown(item.env) for item in spawned] == [
+        ("cpu", "true", None, None, None), ("cuda,cpu", "true", None, None, "false"), ("cuda,cpu", "true", "PCI_BUS_ID", "1", "false")]
+    assert [json.loads(item.files["start-request.json"])["device"] for item in spawned] == ["cpu", "gpu", "gpu"]
+
+
+@pytest.mark.usefixtures("two_cards")
+def test_a_missing_card_is_refused_not_replaced(tmp_path: Path, spawned: list[_Spawned], capsys: pytest.CaptureFixture[str]) -> None:
+    from aosr.gradient import cli
+
+    assert cli.main(_start(tmp_path, *FIXED, "--device", "gpu", "--gpu-index", "5")) == cli.EXIT_FAILED
+    assert "沒有 5 號" in capsys.readouterr().err and not spawned and not (tmp_path / "root").exists()
+
+
+# ---- 接續與終點 ----
+
+@pytest.fixture
+def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """一個寫好專案檔的搜尋資料夾；物理身分照檔裡那一個（算它要載入整個 04）。"""
+    from aosr.gradient import cli
+    from tests.engine._direct_search_case import one_plan, written_project
+
     monkeypatch.setattr(cli, "_physics_now", lambda given: given.physics_identity)
-    monkeypatch.setattr(cli, "_spawn_and_wait", lambda *given: pytest.fail("被拒的接續起了子行程"))
-    with Path(project.scheme_path).open("ab") as target:
-        target.write(b"\n")
-    with nothing_written(folder):
-        assert cli.main(["resume", str(folder)]) == cli.EXIT_FAILED
-    assert "方案檔" in capsys.readouterr().err
+    folder = tmp_path / "search"
+    with jax.enable_x64(), one_plan():
+        written_project(folder)
+    return folder
+
+
+def _main(arguments: Sequence[str]) -> int:
+    from aosr.gradient import cli
+    from tests.engine._direct_search_case import one_plan
+
+    with jax.enable_x64(), one_plan():
+        return cli.main(list(arguments))
+
+
+def test_resume_hands_over_the_cache_and_clears_the_old_stop(written: Path, spawned: list[_Spawned], tmp_path: Path) -> None:
+    (tmp_path / "cache").mkdir()
+    (written / "stop").write_text("舊的停止記號\n", encoding="utf-8")
+    assert _main(["resume", str(written), "--model-cache", str(tmp_path / "cache"), "--clean-model-cache"]) == 0
+    assert _main(["resume", str(written)]) == 0
+    assert [item.arguments for item in spawned] == [
+        [str(written), "resume", "--model-cache", str(tmp_path / "cache"), "--clean-model-cache"], [str(written), "resume"]]
+    assert all(item.locked and "stop" not in item.files and _shown(item.env)[:2] == ("cpu", "true") for item in spawned)
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ("方案", "方案檔"), ("做法", "資料夾名"), ("切面", "資料夾名"), ("設定", "資料夾名")])
+def test_resume_refuses_changed_inputs_without_writing(written: Path, capsys: pytest.CaptureFixture[str], spawned: list[_Spawned], change: str, said: str) -> None:
+    """接續前逐格核輸入：方案改一個位元組、專案檔的做法、切面或設定被改過（資料夾名是照它們算的）
+    都不接；資料夾不多一個檔、停止記號原樣。"""
+    from aosr.gradient.result_documents import read_direct_project
+
+    (written / "stop").write_text("舊的停止記號\n", encoding="utf-8")
+    path = written / "project.json"
+    record = cast(Record, json.loads(path.read_bytes()))
+    if change == "方案":
+        with Path(read_direct_project(written).scheme_path).open("ab") as target:
+            target.write(b"\n")
+    elif change == "做法":
+        record["max_depths"] = {"x0@a": 0.1}  # 跟原本的切面一樣，只有做法變了
+    elif change == "切面":
+        record["slab_cuts"] = {"x0@a": [0.05, 0.09]}
+    else:
+        record["settings_fingerprint"] = "0" * 64
+    if change != "方案":
+        path.write_text(json.dumps(record), encoding="utf-8")
+    with nothing_written(written):
+        assert _main(["resume", str(written)]) == 1
+    assert said in capsys.readouterr().err and not spawned
+
+
+@pytest.mark.usefixtures("two_cards")
+def test_the_endpoint_child_stays_off_the_card(written: Path, spawned: list[_Spawned], tmp_path: Path) -> None:
+    """終點行程自己是處理器雙精度；用什麼裝置、哪一張卡、共用哪個 04 夾用參數交過去。"""
+    assert _main(["endpoint", str(written)]) == 0
+    assert _main(["endpoint", str(written), "--device", "gpu", "--gpu-index", "1", "--formal-store", str(tmp_path / "formal")]) == 0
+    assert [item.arguments for item in spawned] == [
+        [str(written), "endpoint", "--device", "cpu"],
+        [str(written), "endpoint", "--device", "gpu", "--gpu-index", "1", "--formal-store", str(tmp_path / "formal")]]
+    assert all(_shown(item.env)[:2] == ("cpu", "true") and item.locked for item in spawned)
+
+
+def test_an_existing_folder_is_told_apart_from_a_running_one(written: Path) -> None:
+    """同一組輸入已經開始過：沒人在跑就講接續用哪一支，還在跑就講在跑；兩種都不碰那個資料夾。"""
+    from aosr.gradient import cli
+
+    with nothing_written(written):
+        assert "要接續用 resume" in cli.existing_folder(written)
+        with cli._locked(written):
+            assert "還有計算在跑" in cli.existing_folder(written)
+
+
+def test_the_step_log_is_not_flooded_by_the_graphics_solver() -> None:
+    """顯卡分解器每一頻的提醒不進這一步的紀錄；它的錯誤、別的程式的提醒照印。"""
+    from aosr.gradient.worker import worth_keeping
+
+    def said(level: int, path: str) -> bool:
+        return worth_keeping(logging.LogRecord("root", level, path, 1, "話", None, None))
+    solver, own = "/x/site-packages/nvmath/sparse/advanced/direct_solver.py", "/x/aosr/gradient/formal_04.py"
+    assert [said(logging.WARNING, solver), said(logging.ERROR, solver), said(logging.WARNING, own)] == [False, True, True]

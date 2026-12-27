@@ -127,7 +127,11 @@ def own_calculation() -> Iterator[None]:
         yield
 
 
-def unsolved(change: Change = lambda speaker, frequency: 1.0) -> SchemeResult:
+def flat(speaker: str, frequency_hz: float) -> float:
+    return 1.0
+
+
+def unsolved(change: Change = flat) -> SchemeResult:
     """切角小房原牆的一份 04，只有聲壓是自由場公式。"""
     with own_calculation(), pytest.MonkeyPatch.context() as patch:
         patch.setattr(fem_batch, "solve_shell_responses_many", _free_field(change))
@@ -135,9 +139,9 @@ def unsolved(change: Change = lambda speaker, frequency: 1.0) -> SchemeResult:
 
 
 @cache
-def wall_result() -> SchemeResult:
-    """原牆的那一份；同一支考卷檔裡只算一次。"""
-    return unsolved()
+def wall_result(change: Change = flat) -> SchemeResult:
+    """原牆的那一份；同一支考卷檔裡同一種聲壓只算一次。"""
+    return unsolved(change)
 
 
 def as_scheme(result: SchemeResult, scheme: Scheme) -> SchemeResult:
@@ -199,28 +203,30 @@ def changed_pressure(result: SchemeResult, change: Callable[[float, complex], tu
 # ---- 頂替「另開行程跑 04」的那一步 ----
 
 @cache
-def report_for(scheme: str) -> str:
-    """04 算完這份方案的整份報告：真的正式管線算出來的零件，低頻每一對照方案那條軸逐點帶複數聲壓與它的能量，更高的頻點三格都空。"""
-    return on_axis_of(wall_result(), scheme_from_document(json.loads(scheme))).model_dump_json()
+def report_for(scheme: str, change: Change = flat) -> str:
+    """04 算完這份方案的整份報告：真的正式管線算出來的零件，低頻每一對照方案那條軸逐點帶複數聲壓與它的能量，更高的頻點三格都空。
+    ``change`` 換掉聲壓的大小，六類評分照換過的聲壓算。"""
+    return on_axis_of(wall_result(change), scheme_from_document(json.loads(scheme))).model_dump_json()
 
 
 Tamper = Callable[[list[Record]], object]
 
 
 class StageFour:
-    """記下每一次的命令列，照方案檔寫一份報告；``changes`` 改報告裡的欄位，``tamper`` 就地改逐對的低頻，``code`` 是離開碼。"""
+    """記下每一次的命令列，照方案檔寫一份報告；``changes`` 改報告裡的欄位，``tamper`` 就地改逐對的低頻，``code`` 是離開碼；
+    ``sounds`` 換掉聲壓的大小（評分跟著變）。"""
 
     def __init__(self, *, code: int = 0, write: bool = True, then: Callable[[Path], None] | None = None, tamper: Tamper | None = None,
-                 **changes: object) -> None:
+                 sounds: Change = flat, **changes: object) -> None:
         self.asked: list[tuple[str, ...]] = []
-        self._code, self._write, self._then, self._tamper, self._changes = code, write, then, tamper, changes
+        self._code, self._write, self._then, self._tamper, self._changes, self._sounds = code, write, then, tamper, changes, sounds
 
     def __call__(self, arguments: Sequence[str]) -> tuple[int, str]:
         self.asked.append(tuple(arguments))
         scheme, report = Path(arguments[1]), Path(arguments[3])
         assert not report.exists()  # 上一次留下的報告先收掉
         if self._write:
-            text = report_for(scheme.read_text(encoding="utf-8"))
+            text = report_for(scheme.read_text(encoding="utf-8"), self._sounds)
             if self._tamper is not None or self._changes:
                 document = cast(Record, json.loads(text))
                 if self._tamper is not None:

@@ -26,22 +26,27 @@ import math
 import uuid
 import zipfile
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix, eye_array
+from skfem import Basis, BilinearForm, ElementTetP2, FacetBasis, asm
+from skfem.models.poisson import mass
 
-from aosr.geometry.patch_keys import NamedPoints, PatchKey, SlabRoomInput
-from aosr.geometry.slab_room_mesh import SlabRoomMesh
+from aosr.geometry.patch_keys import NamedPoints, SlabRoomInput
+from aosr.geometry.room_shell import Vec3
+from aosr.geometry.room_shell_mesh import covered_layer
+from aosr.geometry.slab_room_mesh import SlabRoomTopology
 from aosr.physics import gpu_factor
 from aosr.physics.fem_adjoint import DirectContractError as DirectContractError
 from aosr.physics.fem_adjoint import coefficient_sensitivity, gradient_differences, pressure_differences
-from aosr.physics.fem_helmholtz import POINT_SOURCE_STRENGTH
-from aosr.physics.fem_shell import MediumRegion, assemble_region, assemble_shell_operators, field_probe
+from aosr.physics.fem_helmholtz import P2_PRODUCT_INTEGRATION_ORDER, POINT_SOURCE_STRENGTH
+from aosr.physics.fem_sheets import with_sheets
+from aosr.physics.fem_shell import assemble_shell_operators, facets_of, field_probe
 from aosr.physics.fem_slabs import BackendSettings as BackendSettings
 from aosr.physics.fem_slabs import BackendUnavailable as BackendUnavailable
 from aosr.physics.fem_slabs import CoefficientKind as CoefficientKind
@@ -67,8 +72,13 @@ _ARRAYS: dict[str, tuple[str, int]] = {
 
 
 def formal_gpu_factor() -> FactorFactory:
-    """正式 04 登記給自己掃頻用的顯卡分解器；選用依賴要到真的分解才載入。"""
+    """真的顯卡分解器：正式 04 登記給自己的掃頻，搜尋寫進 :class:`BackendSettings`。選用依賴要到真的分解才載入。"""
     return gpu_factor.nvmath_factor
+
+
+def try_gpu_factor() -> None:
+    """顯卡搜尋開始前拿一小題真的分解一次；驅動或分解器用不了就在這裡丟錯，不等切完網格。"""
+    gpu_factor.trial_solve()
 
 
 def check_formal_workers(device: Literal["cpu", "gpu"], workers: int) -> None:
@@ -301,46 +311,110 @@ def build_fixed_model(*, input_digest: str, mesh_points: NDArray[np.float64], me
         loads=np.stack(list(loads.values())), samples=np.stack(list(samples.values())))
 
 
-def wall_coefficient(name: str) -> str:
-    """一片牆面的導納（1/Z）那個係數的鍵；``name`` 是面片的代號。"""
-    return f"{name}:wall"
+class _Field(Protocol):
+    """有限元素那一支交進積分式的場：這裡只看梯度 [軸, 四面體, 積分點]。"""
+
+    @property
+    def grad(self) -> NDArray[np.float64]: ...
 
 
-def slab_coefficient(name: str, index: int, kind: CoefficientKind) -> str:
-    """一塊薄層的剛度或質量係數的鍵；``index`` 由牆往房間數，0 起算。"""
-    return f"{name}:{index}:{kind.value}"
+def _directional(normal: Vec3) -> tuple[BilinearForm, BilinearForm]:
+    """沿法向與貼著面的兩份剛度；兩份相加就是一般的 ``∫∇p·∇q``。"""
+    def along(field: _Field) -> NDArray[np.float64]:
+        return np.asarray(sum(normal[axis] * field.grad[axis] for axis in range(3)))
+
+    def across(u: _Field, v: _Field, w: object) -> NDArray[np.float64]:
+        one, two = along(u), along(v)
+        return np.asarray(sum((u.grad[axis] - one * normal[axis]) * (v.grad[axis] - two * normal[axis]) for axis in range(3)))
+
+    return BilinearForm(lambda u, v, w: along(u) * along(v)), BilinearForm(across)
 
 
-def slab_room_model(room: SlabRoomInput, mesh: SlabRoomMesh, *, names: Mapping[PatchKey, str], density_kg_m3: float) -> FixedModel:
-    """切好的房間組成固定模型：等向薄層每塊一份剛度與一份質量，每片牆面一份導納（角落蓋著薄層的那幾片仍算原牆的）。
+class _RoomMatrices:
+    """一張分裂好的薄層網格：整間房的 K、M，與每個係數乘的那一份實矩陣。編號照分裂後的未知數。"""
 
-    骨架，限公開合成小房各向同性範例，待波 2 A1／A2 擴充與 3 級審查。跟正式 04 同一支組裝（:mod:`aosr.physics.fem_shell`）。
-    係數的次序：先照面片每片的導納，再照薄層由牆往房間的剛度、質量；鍵見 :func:`wall_coefficient`、:func:`slab_coefficient`。
+    def __init__(self, topology: SlabRoomTopology) -> None:
+        self.topology = topology
+        self.operators = with_sheets(assemble_shell_operators(topology.mesh), topology.lined_mesh(), topology.sheets(), topology.places())
+        self.mesh, self._element = self.operators.basis.mesh, ElementTetP2()
+
+    @property
+    def size(self) -> int:
+        return int(self.operators.stiffness.shape[0])
+
+    def _own(self, matrix: csr_matrix[np.float64], domain: int) -> csr_matrix[np.float64]:
+        """第 ``domain`` 片（-1 是房間空氣）自己那一側的矩陣換成分裂後的編號；沒有分裂時就是原樣。"""
+        split = self.operators.split
+        return csr_matrix(matrix) if split is None else split.total([split.widen(csr_matrix(matrix), domain + 1, domain + 1)])
+
+    def dof_points(self) -> NDArray[np.float64]:
+        """每個未知數在哪裡；分裂成兩份的同一點有兩列。"""
+        points, split = np.ascontiguousarray(self.operators.basis.doflocs.T), self.operators.split
+        if split is None:
+            return points
+        found = np.empty((split.size, 3), dtype=np.float64)
+        for numbers in split.numbers:
+            found[numbers[numbers >= 0]] = points[numbers >= 0]
+        return found
+
+    def walls(self) -> Iterator[BasisMatrix]:
+        """每一區自己露在（或貼著）那面牆的部分；整區都被別面的貼材蓋住時只留一格明存的零，係數照收、不起作用。"""
+        own = {layer: self.operators.layer_mass[layer] for layer in self.topology.mesh.layer_names if covered_layer(layer)[1] is None}
+        for layer, zone in self.topology.layer_keys:
+            matrix = own.get(layer)
+            if matrix is None or not matrix.nnz:
+                matrix = csr_matrix(([0.0], ([0], [0])), shape=(self.size, self.size))
+            yield BasisMatrix(f"wall:{zone}", CoefficientKind.ADMITTANCE, matrix)
+
+    def slabs(self) -> Iterator[BasisMatrix]:
+        """每一片的法向剛度、切向剛度與質量。"""
+        for index, slab in enumerate(self.topology.zone_slabs):
+            basis = Basis(self.mesh, self._element, intorder=P2_PRODUCT_INTEGRATION_ORDER,
+                          elements=np.flatnonzero(self.topology.tetrahedron_domain == index))
+            normal, tangent = _directional(slab.normal)
+            for part, kind, form in (("normal", CoefficientKind.STIFFNESS, normal), ("tangent", CoefficientKind.STIFFNESS, tangent),
+                                     ("mass", CoefficientKind.MASS, mass)):
+                yield BasisMatrix(f"slab:{slab.zone_key}:{slab.slab_idx}:{part}", kind, self._own(asm(form, basis), index))
+
+    def strips(self) -> Iterator[BasisMatrix]:
+        """薄層側邊蓋住別面牆的每一條；聲壓取那一片自己的那一側。"""
+        strips = self.topology.covered_strips
+        if not strips:
+            return
+        rows = np.concatenate([strip.boundary_rows for strip in strips])
+        facets = np.split(facets_of(self.mesh, self.topology.mesh.boundary_triangles[rows]),
+                          np.cumsum([len(strip.boundary_rows) for strip in strips])[:-1])
+        place = {(slab.zone_key, slab.slab_idx): index for index, slab in enumerate(self.topology.zone_slabs)}
+        for strip, own in zip(strips, facets, strict=True):
+            basis = FacetBasis(self.mesh, self._element, intorder=P2_PRODUCT_INTEGRATION_ORDER, facets=own)
+            yield BasisMatrix(strip.key, CoefficientKind.ADMITTANCE, self._own(asm(mass, basis), place[strip.zone_key, strip.slab_idx]))
+
+    def joints(self) -> Iterator[BasisMatrix]:
+        """先分裂的每一道面：兩側聲壓差的那一份；係數是 0 就是不接。"""
+        for face in self.topology.split_faces:
+            yield BasisMatrix(face.key, CoefficientKind.ADMITTANCE, self.operators.layer_mass[face.key])
+
+
+def slab_room_model(room: SlabRoomInput, topology: SlabRoomTopology, *, density_kg_m3: float) -> FixedModel:
+    """切好的房間組成固定模型：``A＝K−k²M＋Σ(jωρ·c)B＋Σ[(c法−1)S法＋(c切−1)S切−k²(c質−1)S質]`` 裡材料不改的每一份矩陣。
+
+    跟正式 04 同一支組裝（:mod:`aosr.physics.fem_shell`、薄布那一支的分裂），所以沒有貼材的部分逐位相同。鍵就是網格交出來的那幾種
+    （``wall:``、``slab:``、``cover:``、``side:``、``between:``、``corner:``、``cut:``），次序是牆面、薄層、蓋住的邊界條、分裂的面；
+    材料那一側照同一份鍵交係數（:class:`~aosr.materials.slab_coefficients.SlabLayout`）。哪些面分裂、未知數怎麼排只看網格，不看材料。
     這一段不能住在幾何離散那一支：矩陣組裝在物理層，幾何層不准往上匯入。"""
-    if mesh.input_digest != room.digest():
+    if topology.input_digest != room.digest():
         raise FixedModelError("網格不是這一份房間輸入切出來的")
-    if set(names) != set(room.patch_keys()):
-        raise FixedModelError("面片的代號要恰好覆蓋這間房的面片")
-    operators = assemble_shell_operators(mesh.mesh)
-    bases = []
-    for key in room.patch_keys():
-        faces = [operators.layer_mass[layer] for layer, owner in mesh.boundary if owner == key]
-        if not faces:
-            raise FixedModelError(f"面片 {names[key]} 在網格上沒有面")
-        bases.append(BasisMatrix(wall_coefficient(names[key]), CoefficientKind.ADMITTANCE, csr_matrix(sum(faces[1:], faces[0]))))
-    for region in mesh.regions:
-        neutral = (1.0 + 0.0j,)
-        parts = assemble_region(operators, MediumRegion(region.tetrahedra, neutral, neutral))
-        bases += [BasisMatrix(slab_coefficient(names[region.key], region.index, kind), kind, matrix)
-                  for kind, matrix in ((CoefficientKind.STIFFNESS, parts.stiffness), (CoefficientKind.MASS, parts.mass))]
+    found = _RoomMatrices(topology)
+    operators = found.operators
 
     def at(points: NamedPoints) -> dict[str, NDArray[np.float64]]:
         rows = field_probe(operators, np.array([point.as_tuple() for _, point in points], dtype=np.float64)).toarray()
         return {name: row for (name, _), row in zip(points, rows, strict=True)}
 
     return build_fixed_model(
-        input_digest=mesh.input_digest, mesh_points=mesh.mesh.nodes, mesh_cells=mesh.mesh.tetrahedra,
-        dof_points=np.ascontiguousarray(operators.basis.doflocs.T), stiffness=operators.stiffness, mass=operators.mass, bases=bases,
+        input_digest=topology.build_digest, mesh_points=topology.mesh.nodes, mesh_cells=topology.mesh.tetrahedra,
+        dof_points=found.dof_points(), stiffness=operators.stiffness, mass=operators.mass,
+        bases=[*found.walls(), *found.slabs(), *found.strips(), *found.joints()],
         loads={name: (POINT_SOURCE_STRENGTH * row).astype(np.complex128) for name, row in at(room.sources).items()},
         samples=at(room.receivers), sound_speed_m_s=room.mesh.sound_speed_m_s, density_kg_m3=density_kg_m3)
 

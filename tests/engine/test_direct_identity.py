@@ -26,7 +26,7 @@ DIRECT_MODULES = ("aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.phy
 # 04 的物理閉包：含父套件 116 支，扣掉七個父套件 109 支（#2208 開工時的主線）。
 WITH_PACKAGES, WITHOUT_PACKAGES = 116, 109
 SHARED_WITH_04 = {"aosr", "aosr.physics", "aosr.physics.fem_sweep", "aosr.runtime"}
-MESHING = {"aosr.config", "aosr.config.room_shell_import", "aosr.physics.fem_helmholtz", "aosr.physics.fem_shell", "aosr.physics.gpu_factor",
+MESHING = {"aosr.config", "aosr.config.room_shell_import", "aosr.physics.fem_helmholtz", "aosr.physics.fem_sheets", "aosr.physics.fem_shell", "aosr.physics.gpu_factor",
            "aosr.geometry", *(f"aosr.geometry.{name}" for name in (
                "patch_keys", "plan_walls", "plan_zones", "room_shell", "room_shell_mesh", "shoebox", "shoebox_mesh", "slab_room_mesh"))}
 

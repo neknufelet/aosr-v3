@@ -1232,3 +1232,32 @@ def _forget_rooms() -> Iterator[None]:
     yield
     _room.cache_clear()
     _room_answer.cache_clear()
+
+
+def test_the_inner_product_survives_a_nearly_flat_field() -> None:
+    """貼牆那一片沿法向幾乎沒有變化：每一項約 1、加總只剩千萬分之一。答案由分數精確算術給；普通雙精度加總在這一題差過 2^-30。"""
+    from fractions import Fraction
+
+    from aosr.physics.fem_adjoint import BasisBlock
+
+    size, generator = 160, np.random.default_rng(5)
+    edges = generator.uniform(0.1, 1.0, size - 1)
+    rows, below = np.arange(size - 1), np.arange(1, size)
+    block = BasisBlock.from_entries(np.concatenate([rows, below, rows, below]), np.concatenate([rows, below, below, rows]),
+                                    np.concatenate([edges, edges, -edges, -edges]))
+    flat = np.asarray(1.0 + 0.5j + 1e-4 * (generator.standard_normal((size, 5)) + 1j * generator.standard_normal((size, 5))), dtype=np.complex128)
+    forward, adjoint = flat[:, :2], flat[:, 2:]
+
+    def exact(row: int, column: int) -> complex:
+        matrix, parts = block.matrix.tocoo(), [Fraction(0), Fraction(0)]
+        for i, j, value in zip(matrix.row.tolist(), matrix.col.tolist(), matrix.data.tolist(), strict=True):
+            one, two = complex(forward[i, row]), complex(adjoint[j, column])
+            a, b, c, d = (Fraction(number) for number in (one.real, one.imag, two.real, two.imag))
+            parts[0] += Fraction(value) * (a * c - b * d)
+            parts[1] += Fraction(value) * (a * d + b * c)
+        return complex(float(parts[0]), float(parts[1]))
+
+    wanted = np.array([[exact(row, column) for column in range(3)] for row in range(2)])
+    np.testing.assert_allclose(block.product(forward, adjoint), wanted, rtol=2e-11)
+    plain = np.asarray(block.matrix @ forward).T @ adjoint
+    assert float(np.max(np.abs(plain - wanted) / np.abs(wanted))) > 9.4e-10

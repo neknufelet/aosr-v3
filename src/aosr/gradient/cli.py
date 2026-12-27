@@ -1,19 +1,21 @@
 """牆面材料梯度搜尋命令列（#2208 直接求解）：``python -m aosr.gradient.cli start|resume|stop|endpoint|report``。
 
-- ``start --scheme <方案檔> --purpose <用途> --root <資料夾根> --input-version <輸入版本> [--settings …] [--capabilities …]
-  [--engine-commit …] [--max-steps N]``：先切網格、組固定模型、試解頭中尾三個頻點，都過才建 ``<root>/<32 位十六進位>/``
-  （名字由輸入算，同一組輸入同一個資料夾），寫 ``project.json`` v2，在雙精度子行程把搜尋跑完。拒收不建資料夾。
+- ``start --scheme <方案檔> --purpose <用途> --root <資料夾根> --input-version <輸入版本> --presets <每一片怎麼開始> …``：
+  這裡只核參數與材料庫，把全部輸入寫成 ``start-request.json``，起**一個**計算行程；那個行程做完六項前檢才寫 ``project.json`` v2、
+  把資料夾換成正式名 ``<root>/<32 位十六進位>/``（名字由輸入算，同一組輸入同一個資料夾），拿同一個固定模型接著把搜尋跑完。
+  檢到第幾項、哪幾區沒過寫在 ``<root>/start-check.json``；沒過就不留資料夾，證據在 ``<root>/start-refused.json``。
 - ``resume <資料夾>``：拿鎖、重算現在的物理身分跟 ``project.json`` 比（不同就拒收），逐格核輸入，清掉留下的 ``stop`` 記號，
-  子行程照帳本接著跑（固定模型在那裡重建、核過摘要）。
-- ``stop <資料夾>``：建 ``stop`` 記號，不拿鎖，回 0；子行程在下一次求值之前停。
+  子行程照帳本接著跑（固定模型在那裡從快取拿或重建、核過摘要與前檢證據）；用什麼裝置照開跑時的那一個。
+- ``stop <資料夾>``：建 ``stop`` 記號，不拿鎖，回 0；子行程在下一次求值之前停。前檢那一段還沒有資料夾，停行程就是停。
 - ``endpoint <資料夾>``：搜尋跑完之後拿鎖、起子行程做終點（:mod:`aosr.gradient.direct_finish`）：選定規格與原牆各送一次正式 04。
+  ``--formal-store`` 給幾份工作共用同一個夾，同一份原牆只算一次。
 - ``report --folder <資料夾>``：只讀，印選了什麼、分數、兩份 04 報告在哪。
 
 舊替身流程留下的資料夾只准看：每一個入口都在動任何檔之前拒絕，拿到鎖之後再判一次（:mod:`aosr.gradient.folder_files`）。
 
 離開碼跟擺位搜尋命令列同一套：0 完成、1 失敗（錯誤原文寫標準錯誤）、2 參數錯、3 中斷或停止記號。
 資料夾鎖：資料夾本身的描述子 ``flock``，子行程經 ``pass_fds`` 繼承；父行程只關自己那一份、不解鎖。
-``start`` 在暫存名的資料夾裡先拿鎖、寫好 ``project.json`` 再換成正式名，所以看得到的資料夾一出現就有鎖：
+``start`` 在暫存名（點開頭）的資料夾裡先拿鎖，計算行程寫好 ``project.json`` 才換成正式名，所以看得到的資料夾一出現就有鎖：
 另一個 ``start`` 撞到同名資料夾時，鎖被拿著就報「還有計算在跑」，沒被拿著就報「已存在、用 resume」，兩種都回 1。
 父行程收到 SIGTERM、SIGHUP（只在 ``__main__`` 轉成中斷）就對子行程群送 SIGTERM，等它寫完 interrupted 再回 3。
 建子行程那一刻把 SIGINT、SIGTERM、SIGHUP 暫時擋住（``pthread_sigmask``），建好、``process`` 拿到手才放開：
@@ -22,33 +24,40 @@
 
 資料夾根由 ``--root`` 給，不放進網頁讀的 ``searches/``：網頁會把 32 位十六進位資料夾當擺位搜尋去讀，這裡沒有那邊的檔。
 
-這一版只在處理器上算（規定表准第三階段退回處理器，核數照規定表）；顯卡、使用者材料庫、逐區可調範圍與綁定還沒接，沒有那幾格參數。
+``--device gpu`` 才用顯卡：聲壓在顯卡上解、處理器雙精度修正，``--gpu-index`` 指定只用哪一張。顯卡壞了、忙著或看不到就停，不改用處理器；
+處理器要人明選。這個行程自己不載入 JAX 的運算，也不碰顯卡，卡只有計算行程看得到。
 """
 from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import uuid
-from collections.abc import Callable, Iterator, Set
+from collections.abc import Callable, Iterator, Sequence, Set
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
-from typing import Final
+from typing import Final, NamedTuple
 
 from aosr import runtime
-from aosr.config.compute_devices import ActualCompute, allowed_cpu_cores, checked_compute, stage_cpu_cores
+from aosr.config.compute_devices import ActualCompute, Device, allowed_cpu_cores, checked_compute, stage_cpu_cores
+from aosr.config.material_gradient import MOUNT_RIGID, MOUNTS, fixed_target_id
 from aosr.config.paths import config_path
-from aosr.gradient import folder_files, result_documents
-from aosr.gradient.result_documents import DirectProject
+from aosr.gradient import folder_files, gpu_cards, result_documents
+from aosr.gradient.result_documents import DirectProject, StartRequest
 
 EXIT_FAILED: Final = 1
 EXIT_STOPPED: Final = 3
 SEARCHES_DIR: Final = "searches"
+KEEP_WALL: Final = "none"
+# 前檢還沒過的資料夾：點開頭，網頁與別的讀者都不當成一場搜尋。
+STAGING_PREFIX: Final = ".start-"
 TERMINATE_GRACE_S: Final = 60.0
 _REPO_ROOT: Final = Path(__file__).resolve().parents[3]
 FORWARDED_SIGNALS: Final[Set[signal.Signals]] = frozenset((signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
@@ -69,6 +78,14 @@ def _max_steps(text: str) -> int:
     return value
 
 
+def _presets(text: str) -> tuple[str | None, ...]:
+    """``a,b,none,...``：每一片從哪個構造開始，``none`` 從原本的牆開始；片數讀了方案才核。"""
+    items = tuple(item.strip() for item in text.split(","))
+    if any(not item for item in items):
+        raise argparse.ArgumentTypeError(f"--presets 每一片都要寫一個構造代號（從原本的牆開始寫 {KEEP_WALL}），收到空的一格")
+    return tuple(None if item == KEEP_WALL else item for item in items)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="aosr.gradient.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -77,6 +94,23 @@ def _parser() -> argparse.ArgumentParser:
     start.add_argument("--purpose", required=True, help="用途（評分設定）")
     start.add_argument("--root", type=Path, required=True, help="資料夾根（不要放在網頁讀的 searches/ 底下）")
     start.add_argument("--input-version", required=True, help="這一次輸入是哪一版（網頁預覽時算的那一個；手動跑給自己認得的字）")
+    start.add_argument("--presets", type=_presets, required=True, metavar="構造,構造,…",
+                       help=f"每一片從哪個構造開始，照方案面片的順序；從原本的牆開始寫 {KEEP_WALL}")
+    start.add_argument("--mount", choices=MOUNTS, default=MOUNT_RIGID,
+                       help="安裝方式：rigid 樣板照原樣（剛背）；on_wall 貼在原牆上（新增層背後接方案原本那面牆）")
+    start.add_argument("--fixed-surface", action="append", default=[], metavar="面=材料id",
+                       help="不參與搜尋的面用什麼材料，可重複；寫 scheme-material 就是用方案檔那一面自己的材料")
+    start.add_argument("--max-depth", action="append", default=[], metavar="面=公尺",
+                       help="每面總深度上限（跟家族自己的上限取較嚴；放不下的家族不換過去），可重複；整面或面片，例如 x0=0.08、x0@a=0.08")
+    start.add_argument("--allowed", action="append", default=[], metavar="面=目標,目標",
+                       help="每面（或面片）准換過去的，可重複：家族代號、fixed:<材料代號>（整塊換成固定材料）、none；沒給的面全部家族與 none 都准")
+    start.add_argument("--range", action="append", default=[], metavar="面=家族:棉下,棉上[:空腔下,空腔上]",
+                       help="這一面這一族自己的可調範圍（公尺），可重複，例如 x0@a=glass_wool_48k:0.05,0.1:0,0.08：只准收窄、棉厚下上要是產品厚度")
+    start.add_argument("--tie", action="append", default=[], metavar="片=片",
+                       help="成對的兩片（面片代號），可重複，例如 y0@a=yL@a：這兩片的厚度與空腔每一步都相同、換材料種類一起換")
+    start.add_argument("--materials", type=Path, default=None, metavar="材料庫.json",
+                       help="使用者材料庫（網頁資料夾的 materials.json 的複本）；存一份快照進搜尋資料夾，不給就只用設定檔的家族")
+    start.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="用什麼算：cpu 處理器雙精度；gpu 顯卡解、處理器雙精度修正")
     start.add_argument("--settings", type=Path, default=config_path("material_gradient.toml"))
     start.add_argument("--settings-fingerprint", default=None, metavar="SHA256",
                        help="--settings 該是哪一版（網頁按下開始那一刻的指紋）；讀到的不同就不跑")
@@ -90,7 +124,15 @@ def _parser() -> argparse.ArgumentParser:
     stop.add_argument("folder", type=Path)
     endpoint = commands.add_parser("endpoint", help="終點：選定規格與原牆各算一次正式 04")
     endpoint.add_argument("folder", type=Path)
+    endpoint.add_argument("--device", choices=("cpu", "gpu"), default="cpu", help="正式 04 的低頻用什麼算")
+    endpoint.add_argument("--formal-store", type=Path, default=None, metavar="資料夾",
+                          help="算好的正式 04 放哪裡給別的工作共用（同一份原牆只算一次）；不給就放在搜尋資料夾裡")
+    for command in (start, resume):
+        command.add_argument("--model-cache", type=Path, default=None, metavar="資料夾",
+                             help="固定模型的快取根（底下自己開 cache/）；不給就每次重切網格")
+        command.add_argument("--clean-model-cache", action="store_true", help="那個快取根歸這個程式管，放不下時可以清掉沒人在用的舊模型")
     for command in (start, resume, endpoint):
+        command.add_argument("--gpu-index", type=gpu_cards.parse_index, default=None, metavar="N", help="限顯卡：" + gpu_cards.INDEX_HELP)
         command.add_argument("--compute-check", action="store_true",
                              help="開跑前照規定表 compute_devices.toml 比對實際用什麼跑，不合就停下報錯（網頁開的每一跑都帶）")
     report = commands.add_parser("report", help="只讀報告")
@@ -134,21 +176,49 @@ def search_threads() -> int:
     return min(allowed_cpu_cores(), stage_cpu_cores("gradient_search"))
 
 
-def _report_compute(stage: str, label: str, threads: int) -> None:
-    """``--compute-check``：讀任何檔之前先拿實際用的跟規定表比，不合就停下（老闆 12-04）。這一版一律人選了處理器。"""
-    actual = ActualCompute(device="cpu", processes=1, threads_per_process=threads, chosen_cpu=True)
+def _report_compute(stage: str, label: str, device: Device) -> None:
+    """``--compute-check``：開算之前先拿實際用的跟規定表比，不合就停下（老闆 12-04）。用處理器一律是人選的。"""
+    if device == "gpu":
+        actual = ActualCompute(device="gpu", processes=1, threads_per_process=1)
+    else:
+        threads = min(allowed_cpu_cores(), stage_cpu_cores(stage))
+        actual = ActualCompute(device="cpu", processes=1, threads_per_process=threads, chosen_cpu=True)
     sys.stderr.write(f"{label} {checked_compute(stage, actual)}\n")
 
 
-def _spawn_and_wait(folder: Path, mode: str, lock_fd: int) -> int:
-    """起雙精度子行程（新的行程群、繼承鎖），等它結束、把離開碼傳出來。"""
+class Card(NamedTuple):
+    """計算行程用什麼算、只准看見第幾張卡（None 是照機器原本的順序）。"""
+
+    device: Device
+    number: int | None
+
+
+def _checked_card(device: Device, index: int | None) -> Card:
+    """指定了卡就先核用不用得了；這個行程自己不碰顯卡。"""
+    if index is not None:
+        if device != "gpu":
+            raise ValueError(f"--gpu-index 只有用顯卡算才給，這一跑是 --device {device}")
+        if (problem := gpu_cards.card_problem(index, gpu_cards.card_numbers())) is not None:
+            raise ValueError(problem)
+    return Card(device, index)
+
+
+def _spawn_and_wait(folder: Path, mode: str, lock_fd: int, *, card: Card, extra: Sequence[str] = ()) -> int:
+    """起雙精度子行程（新的行程群、繼承鎖），等它結束、把離開碼傳出來。
+
+    搜尋用顯卡時子行程看得見那一張卡，而且不預先佔滿記憶體（顯卡上還有分解器跟處理器參考行程要並存）；終點行程自己不上顯卡，
+    正式 04 是它另起的行程（卡號用參數交過去）。"""
     env = runtime.child_process_env(threads=1, jax_cache_dir=runtime.inherited_jax_cache_dir())
-    runtime.configure_jax(platforms="cpu", enable_x64=True, env=env)
+    if card.device == "gpu" and mode != "endpoint":
+        runtime.select_gpu(card.number, env=env)
+        runtime.configure_gpu_probe(env)
+    else:
+        runtime.configure_jax(platforms="cpu", enable_x64=True, env=env)
     process: subprocess.Popen[bytes] | None = None
     try:
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, FORWARDED_SIGNALS)
         try:
-            process = subprocess.Popen([sys.executable, "-m", "aosr.gradient.worker", str(folder), mode], env=env,
+            process = subprocess.Popen([sys.executable, "-m", "aosr.gradient.worker", str(folder), mode, *extra], env=env,
                                        start_new_session=True, pass_fds=(lock_fd,), cwd=_REPO_ROOT,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         finally:
@@ -164,49 +234,94 @@ def _spawn_and_wait(folder: Path, mode: str, lock_fd: int) -> int:
     return code
 
 
+def _cache_arguments(args: argparse.Namespace) -> tuple[str | None, bool]:
+    if args.model_cache is None:
+        if args.clean_model_cache:
+            raise ValueError("--clean-model-cache 要跟 --model-cache 一起給")
+        return None, False
+    root = args.model_cache.resolve()
+    if not root.is_dir():
+        raise ValueError(f"--model-cache 指的資料夾 {root} 不存在")
+    return str(root), args.clean_model_cache
+
+
+def _materials(args: argparse.Namespace, scheme: Path, *, allowed: dict[str, tuple[str, ...]], fixed: dict[str, str]) -> bytes | None:
+    """``--materials`` 那份使用者材料庫裡這一場用得到的，寫成快照的內文；沒有使用者材料是 None。
+    檔不在、讀不進來、代號跟設定檔的家族撞名、拿固定材料當起跑構造都拒收。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.direct_plan import scheme_surfaces
+    from aosr.gradient.fixed_surfaces import fixed_targets_of, listed_material_ids
+    from aosr.gradient.start_config import presets_table
+    from aosr.materials.search_library import (
+        MaterialsRefused, approximate_notes, read_user_entries, refuse_family_clash, refuse_fixed_as_family, snapshot_bytes,
+        user_fixed_entries, with_user_materials,
+    )
+
+    if args.materials is None:
+        return None
+    path = args.materials.resolve()
+    if not path.is_file():
+        raise MaterialsRefused(f"--materials 指的使用者材料庫 {path} 不存在，搜尋不開（沒有使用者材料就不帶這個旗標）")
+    entries, base = read_user_entries(path), load_material_gradient_settings(args.settings)
+    refuse_family_clash(base, entries)
+    refuse_fixed_as_family(args.presets, entries)
+    required = listed_material_ids(scheme_surfaces(scheme), allowed, fixed, args.presets)
+    found = with_user_materials(base, presets_table(), entries, required=required)
+    user_fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(allowed)], entries)
+    for note in approximate_notes(user_fixed):
+        sys.stderr.write(f"注意：{note}\n")
+    return snapshot_bytes(found.entries, user_fixed) if found.entries or user_fixed else None
+
+
 def _start(args: argparse.Namespace) -> int:
     from aosr.config.material_gradient import load_material_gradient_settings
-    from aosr.gradient.direct_start import new_project
+    from aosr.gradient.fixed_surfaces import parse_allowed_targets, parse_fixed_surfaces, parse_max_depths, parse_ranges
     from aosr.gradient.start_config import refuse_changed_settings
+    from aosr.gradient.ties import parse_ties
+    from aosr.materials.search_library import SNAPSHOT_FILE
 
+    card = _checked_card(args.device, args.gpu_index)
     if args.compute_check:
-        _report_compute("gradient_search", "第三階段搜材料", search_threads())
-    root = args.root.resolve()
+        _report_compute("gradient_search", "第三階段搜材料", card.device)
+    root, scheme = args.root.resolve(), args.scheme.resolve()
     if root.name == SEARCHES_DIR:
         raise ValueError(f"--root 不要放在 {SEARCHES_DIR}/：網頁會把裡面的資料夾當擺位搜尋讀")
-    refuse_changed_settings(load_material_gradient_settings(args.settings), args.settings_fingerprint)
-    scheme = args.scheme.resolve()
-    project = new_project(scheme, scheme.read_bytes(), settings_path=args.settings.resolve(), capabilities_path=args.capabilities.resolve(),
-                          purpose=args.purpose, input_version=args.input_version, engine_commit=args.engine_commit,
-                          max_steps=args.max_steps, cpu_threads=search_threads())
+    settings = load_material_gradient_settings(args.settings)
+    refuse_changed_settings(settings, args.settings_fingerprint)
+    fixed, allowed = parse_fixed_surfaces(args.fixed_surface, surfaces=len(args.presets)), parse_allowed_targets(args.allowed)
+    snapshot, (cache, may_clean) = _materials(args, scheme, allowed=allowed, fixed=fixed), _cache_arguments(args)
+
+    def request(folder: Path) -> StartRequest:
+        return StartRequest(
+            input_version=args.input_version, scheme_path=str(scheme), purpose=args.purpose, settings_path=str(args.settings.resolve()),
+            settings_fingerprint=settings.full_fingerprint, capabilities_path=str(args.capabilities.resolve()),
+            engine_commit=args.engine_commit, presets=args.presets, mount=args.mount, fixed_surfaces=fixed,
+            max_depths=parse_max_depths(args.max_depth), device=card.device, max_steps=args.max_steps,
+            materials_path=None if snapshot is None else str(folder / SNAPSHOT_FILE),
+            materials_sha256=None if snapshot is None else hashlib.sha256(snapshot).hexdigest(),
+            allowed_targets=allowed, ties=parse_ties(args.tie), ranges=parse_ranges(args.range), model_cache=cache, may_clean_cache=may_clean)
+
+    request(root)  # 格式不對的在建任何資料夾之前就拒收
     root.mkdir(parents=True, exist_ok=True)
-    return _create_and_run(root, project)
+    staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=root))
+    try:
+        with _locked(staging) as descriptor:
+            if snapshot is not None:
+                (staging / SNAPSHOT_FILE).write_bytes(snapshot)
+            result_documents.write_json_atomic(staging / folder_files.REQUEST_FILE, request(staging))
+            return _spawn_and_wait(staging, "start", descriptor, card=card)
+    finally:
+        # 前檢過了的資料夾已經換成正式名、這裡是空的；還在就是沒開成，留著沒有用。
+        shutil.rmtree(staging, ignore_errors=True)
 
 
-def _create_and_run(root: Path, project: DirectProject) -> int:
-    """暫存名資料夾裡先拿鎖、寫 ``project.json``，再換成正式名、起子行程。同名資料夾已在就拒收（不碰它）。"""
-    folder = root / project.gradient_id
-    if folder.exists():
-        return _existing(folder)
-    staging = Path(tempfile.mkdtemp(prefix=f".{project.gradient_id}-", dir=root))
-    with _locked(staging) as descriptor:
-        try:
-            result_documents.write_json_atomic(staging / folder_files.PROJECT_FILE, project)
-            staging.rename(folder)
-        except BaseException:
-            (staging / folder_files.PROJECT_FILE).unlink(missing_ok=True)
-            staging.rmdir()
-            if folder.exists():
-                return _existing(folder)
-            raise
-        return _spawn_and_wait(folder, "start", descriptor)
-
-
-def _existing(folder: Path) -> int:
-    with _locked(folder):
-        pass
-    sys.stderr.write(f"資料夾 {folder} 已存在：同一組輸入已經開始過，要接續用 resume\n")
-    return EXIT_FAILED
+def existing_folder(folder: Path) -> str:
+    """同一組輸入的資料夾已經在了：還有計算在跑就講在跑，不然講可以接續。不碰那個資料夾。"""
+    try:
+        with _locked(folder):
+            return f"資料夾 {folder} 已存在：同一組輸入已經開始過，要接續用 resume"
+    except FolderBusy as error:
+        return str(error)
 
 
 def _stop_marker_state(marker: Path) -> tuple[int, int, bytes] | None:
@@ -240,8 +355,9 @@ def _write_stop_marker(marker: Path) -> None:
 def _resume(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
     project = result_documents.read_direct_project(folder)
+    card, (cache, may_clean) = _checked_card(project.device, args.gpu_index), _cache_arguments(args)
     if args.compute_check:
-        _report_compute("gradient_search", "第三階段搜材料", search_threads())
+        _report_compute("gradient_search", "第三階段搜材料", card.device)
     with _locked(folder) as descriptor:
         folder_files.require_direct(folder)
         marker = folder / folder_files.STOP_FILE
@@ -258,7 +374,8 @@ def _resume(args: argparse.Namespace) -> int:
                 sys.stderr.write("接續核對輸入期間收到停止記號，已停止\n")
                 return EXIT_STOPPED
             marker.unlink(missing_ok=True)
-        return _spawn_and_wait(folder, "resume", descriptor)
+        extra = () if cache is None else ("--model-cache", cache, *(("--clean-model-cache",) if may_clean else ()))
+        return _spawn_and_wait(folder, "resume", descriptor, card=card, extra=extra)
 
 
 def _physics_now(project: DirectProject) -> str:
@@ -290,11 +407,17 @@ def _endpoint(args: argparse.Namespace) -> int:
     """拿資料夾鎖、起終點子行程（同一條 ``_spawn_and_wait``）；結果檔核對在子行程裡做。"""
     folder = args.folder.resolve()
     result_documents.read_direct_project(folder)
+    card = _checked_card(args.device, args.gpu_index)
     if args.compute_check:
-        _report_compute("endpoint", "算終點", min(allowed_cpu_cores(), stage_cpu_cores("endpoint")))
+        _report_compute("endpoint", "算終點", card.device)
+    extra = ["--device", card.device]
+    if card.number is not None:
+        extra += ["--gpu-index", str(card.number)]
+    if args.formal_store is not None:
+        extra += ["--formal-store", str(args.formal_store.resolve())]
     with _locked(folder) as descriptor:
         folder_files.require_direct(folder)
-        return _spawn_and_wait(folder, "endpoint", descriptor)
+        return _spawn_and_wait(folder, "endpoint", descriptor, card=card, extra=extra)
 
 
 def _report(args: argparse.Namespace) -> int:

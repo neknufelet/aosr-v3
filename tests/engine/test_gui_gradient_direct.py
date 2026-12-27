@@ -1,4 +1,4 @@
-"""#2208 M1：最佳化材料頁的預覽與開跑，走正式網頁的真路由，只有「開服務」那一層是假的。
+"""#2208：最佳化材料頁的預覽與開跑，走正式網頁的真路由，只有「開服務」那一層是假的。
 
 2026-12 直接求解取代舊替身。舊請求帶一堆替身欄位（``gpu_index``、``frequency_batch``、``seen``…），新入口一格都不收；
 預覽過期、連按、回覆遺失重送都不准多開一份；讀的網址不准寫檔；收不下的方案當場講是哪一樣，不改走別的算法。
@@ -30,6 +30,7 @@ from tests.engine._old_job_case import Record, nothing_written, snapshot, write_
 VIEW = {"X-AOSR-View": "1"}
 PLAN, START, JOBS = f"/api/gradient/schemes/{ROOM}/plan", f"/api/gradient/schemes/{ROOM}/start", "/api/gradient/jobs"
 OLD = "1" * 32
+SURFACES = ("floor", "ceiling", "x0@b", "x0@a", "xL", "y0", "yL")
 
 
 class Page(NamedTuple):
@@ -113,7 +114,7 @@ def test_preview_stores_exactly_what_it_showed(page: Page) -> None:
     shown = page.shown()
     assert shown["version"] == 1 and shown["scheme_id"] == ROOM and shown["busy"] is False
     assert [action["id"] for action in cast(list[Record], shown["actions"])] == ["start"]
-    assert [(start["surface"], start["start"]) for start in cast(list[Record], shown["starts"])] == [("x0@a", "多孔棉，流阻率 12000")]
+    assert [(start["surface"], start["start"]) for start in cast(list[Record], shown["starts"])] == [("x0@a", "48K 玻璃棉（可調厚度與空腔）")]
     stored, = (page.data_dir / "gradient-plans").iterdir()
     text = json.dumps(json.loads(stored.read_bytes()), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     assert stored.name == f"{shown['plan_id']}.json" and hashlib.sha256(text.encode()).hexdigest() == shown["plan_id"]
@@ -122,8 +123,12 @@ def test_preview_stores_exactly_what_it_showed(page: Page) -> None:
 
 
 def test_preview_shows_no_internals(page: Page) -> None:
-    """不送資料夾、命令列、裝置與舊流程的字。"""
-    text = json.dumps(page.shown(), ensure_ascii=False)
+    """不送資料夾、命令列、裝置與舊流程的字。「用哪個算」那一格的代號是畫面要原樣送回來的，只准出現在那一格，旁邊都有給人看的名字。"""
+    shown = page.shown()
+    defaults = cast(Record, shown["defaults"])
+    picked, offered = defaults.pop("execution"), cast(list[Record], defaults.pop("executions"))
+    assert picked == offered[0]["id"] and [(item["id"], item["label"]) for item in offered] == [("gpu", "顯卡"), ("local", "處理器")]
+    text = json.dumps(shown, ensure_ascii=False)
     for secret in (str(page.data_dir), "aosr-gradient-", "surrogate", "gpu", "cuda", "scheme.json"):
         assert secret not in text, secret
 
@@ -157,7 +162,7 @@ def test_a_malformed_order_is_refused(page: Page, changes: Record) -> None:
 # ---- 開跑 ----
 
 def test_start_opens_one_service_with_the_shown_inputs(page: Page) -> None:
-    """一個工作、一個服務；快照逐位等於現在的方案；命令列帶預覽那一版的輸入與設定指紋，沒有舊參數。"""
+    """一個工作、一個服務；快照逐位等於現在的方案；命令列帶預覽那一版的輸入與設定指紋、每一片從哪裡開始、用哪個算與快取放哪，沒有舊參數。"""
     shown = page.shown(max_steps=3)
     body = page.start(shown).json()
     job_id = str(body["job_id"])
@@ -168,7 +173,11 @@ def test_start_opens_one_service_with_the_shown_inputs(page: Page) -> None:
     options = {name: command[index + 1] for index, name in enumerate(command[:-1]) if name.startswith("--")}
     assert command[0] == "start" and options["--scheme"] == str(directory / "scheme.json") and options["--input-version"] == shown["input_version"]
     assert options["--max-steps"] == "3" and len(options["--settings-fingerprint"]) == 64
-    assert not {"--surrogate", "--presets", "--device", "--gpu-index"} & set(command) and env and job_id in unit
+    assert options["--presets"].split(",") == ["glass_wool_48k_50mm_gap50" if name == "x0@a" else "none" for name in SURFACES]
+    assert (options["--mount"], options["--device"], options["--model-cache"]) == ("on_wall", "gpu", str(page.data_dir))
+    assert sorted(command[index + 1] for index, name in enumerate(command) if name == "--fixed-surface") == sorted(
+        f"{name}=scheme-material" for name in SURFACES if name != "x0@a")
+    assert "--clean-model-cache" in command and not {"--surrogate", "--gpu-index", "--materials"} & set(command) and env and job_id in unit
     assert (directory / "scheme.json").read_bytes() == (page.data_dir / "schemes" / f"{ROOM}.json").read_bytes()
     record = json.loads((directory / "job.json").read_bytes())
     assert record["schema_version"] == "aosr.gui.gradient_job.v2" and record["input_version"] == shown["input_version"]
@@ -199,12 +208,13 @@ def test_the_same_search_from_another_preview_joins_the_running_one(page: Page) 
 
 
 def _change_scheme(page: Page) -> None:
-    from tests.engine._direct_case import BASE_SIGMA, scheme_document
+    from tests.engine._direct_case import scheme_document
 
     from aosr.reporting.scheme import Scheme
 
-    changed = Scheme.model_validate(scheme_document(BASE_SIGMA, ROOM))
-    (page.data_dir / "schemes" / f"{ROOM}.json").write_text(changed.model_dump_json(), encoding="utf-8")
+    document = scheme_document(scheme_id=ROOM, bare=True)
+    cast(dict[str, dict[str, float]], document["scene"])["scattering_by_wall"]["floor"] = 0.4
+    (page.data_dir / "schemes" / f"{ROOM}.json").write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
 
 
 def _change_design(page: Page) -> None:
@@ -231,7 +241,7 @@ def test_a_wrong_version_or_a_damaged_preview_opens_nothing(page: Page) -> None:
     stored = page.data_dir / "gradient-plans" / f"{shown['plan_id']}.json"
     _error(page.start(shown | {"input_version": "0" * 64}), 409, "plan_changed")
     kept = stored.read_text(encoding="utf-8")
-    stored.write_text(kept.replace("12000", "16000", 1), encoding="utf-8")
+    stored.write_text(kept.replace("glass_wool_48k", "glass_wool_24k", 1), encoding="utf-8")
     _error(page.start(shown), 409, "plan_changed")
     stored.unlink()
     _error(page.start(shown), 409, "plan_changed")
@@ -284,17 +294,20 @@ def _command(page: Page) -> tuple[str, dict[str, str]]:
 
 
 def test_the_form_gets_its_defaults_from_the_settings_in_use(tmp_path: Path) -> None:
-    """小時數照網頁現在用的那一份設定檔；材料給短名稱；開跑命令列還不收顯卡，畫面就只列處理器並先講要很久。"""
-    from aosr.gui.gradient_direct import _short
-    from tests.engine._direct_page_case import five_hours, one_room
+    """小時數照網頁現在用的那一份設定檔（產品那一份是 5 小時）；材料給短名稱；顯卡是預設，選處理器先講要很久。"""
+    from tests.engine._direct_page_case import one_room, timed_settings
 
-    with _served(one_room(tmp_path), FakeLauncher(), five_hours(tmp_path)) as page:
+    with _served(one_room(tmp_path), FakeLauncher()) as page:
+        assert cast(Record, page.shown()["defaults"])["template_hours"] == 5
+    with _served(tmp_path / "data", FakeLauncher(), timed_settings(tmp_path, 7)) as page:
         defaults = cast(Record, page.shown()["defaults"])
-        assert defaults["template_hours"] == 5 and defaults["max_steps"] == 60 and defaults["mount"] == "on_wall"
-        assert defaults["family_names"] == {"skeleton_wool": "多孔棉"} and _short("48K 玻璃棉（可調厚度與空腔）") == "48K 玻璃棉"
-        assert defaults["executions"] == [{"id": "local", "label": "處理器", "warning": "用處理器算，可能要好幾天。", "cards": []}]
-        page.start(page.shown(template_hours=5))
-        assert _command(page)[1]["--settings"] == str(tmp_path / "five-hours.toml")  # 跟設定檔一樣就照原檔，不另抄
+        assert defaults["template_hours"] == 7 and defaults["max_steps"] == 60 and defaults["mount"] == "on_wall"
+        assert defaults["family_names"] == {"glass_wool_48k": "48K 玻璃棉", "glass_wool_24k": "24K 玻璃棉", "glass_wool_96k": "96K 玻璃棉"}
+        assert defaults["execution"] == "gpu" and defaults["executions"] == [
+            {"id": "gpu", "label": "顯卡", "warning": None, "cards": []},
+            {"id": "local", "label": "處理器", "warning": "用處理器算，可能要好幾天。", "cards": []}]
+        page.start(page.shown(template_hours=7))
+        assert _command(page)[1]["--settings"] == str(tmp_path / "timed.toml")  # 跟設定檔一樣就照原檔，不另抄
 
 
 def test_hours_someone_changed_go_to_this_run_only(page: Page) -> None:
@@ -322,13 +335,11 @@ def test_a_wrong_number_is_refused_in_words(page: Page, field: str, value: objec
         assert _error(page.plan(**{field: value}), 400, "bad_request")["message"] == said
 
 
-def test_the_card_can_be_picked_once_the_command_line_takes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """命令列收得下顯卡之後：顯卡排第一、是預設，有兩張卡才給選哪一張；選的那一張真的送進命令列與服務名。"""
-    from tests.engine._direct_page_case import one_room, with_gpu
+def test_the_card_can_be_picked_when_there_are_two(tmp_path: Path) -> None:
+    """顯卡排第一、是預設，有兩張卡才給選哪一張；選的那一張真的送進命令列與服務名；選處理器就真的用處理器。"""
+    from tests.engine._direct_page_case import one_room
 
     with _served(one_room(tmp_path), FakeLauncher(), cards=2) as page:
-        assert "不能用顯卡" in str(_error(page.plan(execution="gpu"), 400, "refused_input")["message"])
-        with_gpu(monkeypatch)
         defaults = cast(Record, page.shown()["defaults"])
         gpu, local = cast(list[Record], defaults["executions"])
         assert (defaults["execution"], gpu["id"], gpu["label"], gpu["warning"]) == ("gpu", "gpu", "顯卡", None)
@@ -341,6 +352,9 @@ def test_the_card_can_be_picked_once_the_command_line_takes_it(tmp_path: Path, m
         assert (options["--device"], options["--gpu-index"]) == ("gpu", "1") and unit.endswith("-gpu1")
         assert _error(page.start(page.shown(execution="gpu", card=1, max_steps=7)), 409, "busy")
         assert page.start(page.shown(execution="gpu", card=0)).status_code == 200  # 另一張卡空著
+    with _served(tmp_path / "data", FakeLauncher()) as page:
+        page.start(page.shown(execution="local", max_steps=9))
+        assert _command(page)[1]["--device"] == "cpu" and "--gpu-index" not in _command(page)[1]
 
 
 # ---- 檢查中、沒算成 ----
@@ -393,14 +407,23 @@ def test_a_failure_is_two_sentences_a_person_can_act_on(page: Page, failures: li
 
 # ---- 兩份比哪份好：只看 04 總分 ----
 
+def _broken_judge(contenders: Sequence[object]) -> dict[str, object]:
+    raise OSError("讀到一半檔案不見了")
+
+
 def test_two_runs_are_compared_only_by_the_formal_total(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """搜尋分數比較低的那一份、04 總分比較高：較好的是另一份。兩份的總分、原牆的總分都送給畫面，舊的 passed 與基準說明都沒有了。"""
+    """搜尋分數比較低的那一份、04 總分比較高：較好的是另一份。兩份的總分、原牆的總分都送給畫面，舊的 passed 與基準說明都沒有了。
+    真的判定那一支接上真的 04 報告在 ``test_gui_formal_judge``。"""
+    from aosr.gui import gradient_carry
     from tests.engine import _direct_page_case as case
 
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
     _, (first, second) = case.both_recalculated(data_dir, launcher, (2.0, 3.0))
     with _served(data_dir, launcher) as page:
-        assert [item["comparison"] for item in _items(page).values()] == [{"state": "unread", "winner": None}] * 2  # 比不了就不比，不拿搜尋分數頂
+        # 04 的報告讀不進來就是沒算成；判定那一支自己出錯就是讀不到。兩種都不比，不拿搜尋分數頂。
+        assert [item["comparison"] for item in _items(page).values()] == [{"state": "failed", "winner": None}] * 2
+        monkeypatch.setattr(gradient_carry, "formal_judge", _broken_judge)
+        assert [item["comparison"] for item in _items(page).values()] == [{"state": "unread", "winner": None}] * 2
         case.judge_by(monkeypatch, {first: 12.346, second: 11.504})
         items = _items(page)
         assert items[first]["scores"] == {"search": 2.0, "stage_four": 12.346, "original": 20.0}
@@ -601,50 +624,65 @@ def test_a_damaged_record_with_a_live_service_still_keeps_the_door_closed(page: 
     assert page.launcher.launched == [] and page.opened() == [OLD]
 
 
-# ---- 收不下的 ----
+# ---- 收得下的、收不下的 ----
 
-def _scheme(page: Page, change: Callable[[Record], None]) -> None:
+def _scheme(page: Page, change: Callable[[dict[str, list[Record]]], None], *searched: str) -> None:
+    """改這一間的分區材料，``searched`` 那幾區（前牆的區名）交給搜尋。"""
     from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
     from aosr.reporting.scheme import Scheme
     from tests.engine._direct_case import scheme_document
 
-    document = scheme_document(scheme_id=ROOM)
-    change(document)
+    document = scheme_document(scheme_id=ROOM, bare=True)
+    change(cast(dict[str, list[Record]], cast(Record, document["scene"])["surface_zones_by_wall"]))
     scheme = Scheme.model_validate(document)
     (page.data_dir / "schemes" / f"{ROOM}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
-    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones={"x0": {"a": ZoneDesign(mode="search")}}), scheme)
+    zones = {"x0": {name: ZoneDesign(mode="search") for name in searched or ("a",)}}
+    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones=zones), scheme)
 
 
-def _zones(document: Record) -> dict[str, list[Record]]:
-    return cast(dict[str, list[Record]], cast(Record, document["scene"])["surface_zones_by_wall"])
+def _on_wall(zones: dict[str, list[Record]]) -> None:
+    from tests.engine._direct_case import mounted
+
+    zones["x0"][1]["material"] = mounted().model_dump(mode="json")
 
 
-def _second_slab(document: Record) -> None:
-    zones = _zones(document)
-    zones["y0"][0]["material"] = zones["x0"][1]["material"]
-
-
-def _no_slab(document: Record) -> None:
-    zones = _zones(document)
-    zones["x0"][1]["material"] = zones["floor"][0]["material"]
-
-
-def _other_wool(document: Record) -> None:
-    layers = cast(list[Record], cast(Record, _zones(document)["x0"][1]["material"])["layers"])
-    layers[0]["flow_resistivity_pa_s_m2"] = 9999.0
-
-
-def _wool_only(document: Record) -> None:
-    del cast(list[Record], cast(Record, _zones(document)["x0"][1]["material"])["layers"])[1]
-
-
-@pytest.mark.parametrize(("change", "said"), ((_second_slab, "有 2 區"), (_no_slab, "有 0 區"), (_other_wool, "流阻率只收"), (_wool_only, "還不收")))
-def test_materials_it_cannot_solve_are_refused_in_words(page: Page, change: Callable[[Record], None], said: str) -> None:
-    """這一版不會算的材料：400、講哪一面哪一樣；沒有預覽存檔、沒有工作、不改走別的算法。"""
-    _scheme(page, change)
+def test_a_zone_that_already_has_something_on_it_is_refused_in_words(page: Page) -> None:
+    """要搜的那一區已經貼著材料：400、講哪一面哪一區；沒有預覽存檔、沒有工作、不改走別的算法。"""
+    _scheme(page, _on_wall)
     message = str(_error(page.plan(), 400, "unsupported")["message"])
-    assert said in message and "x0@a" not in message
+    assert "前牆" in message and "已經貼著材料" in message and "x0@a" not in message
     assert not (page.data_dir / "gradient-plans").exists() and page.launcher.launched == []
+
+
+def _fixed_slab(zones: dict[str, list[Record]]) -> None:
+    from tests.engine._direct_case import mounted
+
+    zones["y0"][0]["material"] = mounted().model_dump(mode="json")
+
+
+def _other_wool(zones: dict[str, list[Record]]) -> None:
+    from tests.engine._direct_case import control
+
+    kept = control().model_dump(mode="json")
+    kept["layers"][0]["flow_resistivity_pa_s_m2"] = 9999.0
+    zones["x0"][0]["material"] = kept
+
+
+def _wool_only(zones: dict[str, list[Record]]) -> None:
+    from tests.engine._direct_case import mounted
+
+    kept = mounted().model_dump(mode="json")
+    del kept["layers"][1]
+    zones["yL"][0]["material"] = kept
+
+
+@pytest.mark.parametrize("change", (_fixed_slab, _other_wool, _wool_only))
+def test_other_walls_may_hold_any_supported_material(page: Page, change: Callable[[dict[str, list[Record]]], None]) -> None:
+    """不搜的面放什麼棉、有沒有空腔、別的面也貼著東西都收得下：照方案帶進去，計畫裡那一面是不動的。"""
+    _scheme(page, change)
+    shown = page.shown()
+    assert [start["surface"] for start in cast(list[Record], shown["starts"])] == ["x0@a"]
+    assert page.start(shown).status_code == 200 and len(page.launcher.launched) == 1
 
 
 def _zone(page: Page, **settings: object) -> None:
@@ -656,18 +694,36 @@ def _zone(page: Page, **settings: object) -> None:
     write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones={"x0": {"a": zone}}), scheme)
 
 
-@pytest.mark.parametrize(("settings", "said"), (({"allowed": ("glass_wool_48k",)}, "可用材料清單"), ({"max_depth_m": 0.06}, "不會改厚度")))
-def test_zone_settings_it_cannot_honour_are_refused_not_dropped(page: Page, settings: Record, said: str) -> None:
-    """分區頁上設了、這一版做不到的：講明，不默默丟掉。"""
+@pytest.mark.parametrize(("settings", "sent"), (
+    ({"allowed": ("glass_wool_24k", "none")}, ("--allowed", "x0@a=glass_wool_24k,none")), ({"max_depth_m": 0.12}, ("--max-depth", "x0@a=0.12"))))
+def test_zone_settings_reach_the_command_line(page: Page, settings: Record, sent: tuple[str, str]) -> None:
+    """分區頁上設的准用清單與最多做多厚：照單進命令列，不默默丟掉；起跑的材料也照清單。"""
     _zone(page, **settings)
-    assert said in str(_error(page.plan(), 400, "unsupported")["message"]) and page.launcher.launched == []
+    shown = page.shown()
+    page.start(shown)
+    _, argv, _, _ = page.launcher.launched[0]
+    assert sent in list(zip(argv, argv[1:], strict=False))
+    start, = cast(list[Record], shown["starts"])
+    assert str(start["start"]).startswith("24K 玻璃棉" if "allowed" in settings else "48K 玻璃棉")
 
 
-def test_only_the_slab_zone_may_be_searched(page: Page) -> None:
-    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-    from aosr.reporting.scheme import Scheme
+def test_a_zone_too_thin_for_every_material_is_refused_not_dropped(page: Page) -> None:
+    """最多做 3 公分：清單裡沒有一種放得下，講明是哪一區，不默默放寬。"""
+    _zone(page, max_depth_m=0.03)
+    answer = page.plan()
+    assert answer.status_code == 400 and "x0@a" not in answer.text and "前牆" in answer.text, answer.text
+    assert page.launcher.launched == []
 
-    scheme = Scheme.model_validate_json((page.data_dir / "schemes" / f"{ROOM}.json").read_bytes())
-    zones = {"x0": {"a": ZoneDesign(mode="search"), "b": ZoneDesign(mode="search")}}
-    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones=zones), scheme)
-    assert "只搜尋貼著棉的那一區" in str(_error(page.plan(), 400, "unsupported")["message"])
+
+def test_every_zone_may_be_searched(page: Page) -> None:
+    """兩區都交給搜尋：兩區都有自己的起點，兩區都在命令列裡。"""
+    _scheme(page, _bare_front, "a", "b")
+    shown = page.shown()
+    assert sorted(str(start["surface"]) for start in cast(list[Record], shown["starts"])) == ["x0@a", "x0@b"]
+    page.start(shown)
+    presets = dict(zip(SURFACES, _command(page)[1]["--presets"].split(","), strict=True))
+    assert {name for name, preset in presets.items() if preset != "none"} == {"x0@a", "x0@b"}
+
+
+def _bare_front(zones: dict[str, list[Record]]) -> None:
+    zones["x0"][0]["material"] = zones["x0"][1]["material"]

@@ -68,9 +68,10 @@ from aosr.gui.gradient_launch import (
 from aosr.gui.gradient_exec import StepExit
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
-    GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments,
+    GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search,
 )
+from aosr.gui.own_files import formal_store_dir, managed_cache_root
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
@@ -808,17 +809,17 @@ class GradientJobs:
                 word = "接續" if action == "resume" else "跑終點"
                 raise ActionRefused(f"現在是「{self._plain_text(job, state)}」，不能{word}")
             card = job.plan.request.gpu_index if action == "resume" else None  # 接續沿用開跑那張卡；終點照舊整台一次一件
-            if action == "resume":
-                self.cards.check(job.plan.request)  # 那張卡現在不在就不接續：不記新的一步、不開服務（#2080）
+            self.cards.check(job.plan.request)  # 那張卡現在不在就不往下走：不記新的一步、不開服務（#2080）
             refuse_unsettled(self, card)
             refuse_busy(self, card)
             if action == "resume":
-                job = self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card)], card=card)
+                job = self._launch(job, "resume", ["resume", str(folder), "--compute-check", *gpu_arguments(card),
+                                                   *cache_arguments(managed_cache_root(self.data_dir))], card=card)
                 new_round(self, job, read_groups(self, self._jobs()))
                 return self.view(job)
             # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
             (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
-            job = self._launch(job, "endpoint", endpoint_arguments(folder))
+            job = self._launch(job, "endpoint", endpoint_arguments(folder, job.plan.request, formal_store_dir(self.data_dir)))
             new_round(self, job, read_groups(self, self._jobs()))
             return self.view(job)
 

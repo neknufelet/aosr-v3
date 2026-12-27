@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,12 +35,18 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._direct_case import scheme_document
 from tests.engine._finish_page_case import OTHER, ROOM, current_program
 from tests.engine._old_job_case import Record, compact, direct_job
-from tests.engine.test_gui_gradient_jobs import _finish, _jobs
+from tests.engine.test_gui_gradient_jobs import _finish
+
+
+def manager(data_dir: Path, launcher: FakeLauncher) -> GradientJobs:
+    """這個資料夾的工作管理員；這台有兩張顯卡（考卷給的）。"""
+    return GradientJobs(data_dir, launcher=launcher, engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
+                        scheme_lock=threading.RLock(), gpu_cards=lambda: 2)
 
 
 def write_room(data_dir: Path, name: str) -> Scheme:
-    """放一間直解收得下的自編小房（:mod:`_direct_case`），只有貼棉那一區交給搜尋。"""
-    scheme = Scheme.model_validate(scheme_document(scheme_id=name))
+    """放一間直解收得下的自編小房（:mod:`_direct_case`）：``a`` 區還是原本的牆，只有它交給搜尋去貼材料。"""
+    scheme = Scheme.model_validate(scheme_document(scheme_id=name, bare=True))
     for folder in ("schemes", "designs"):
         (data_dir / folder).mkdir(parents=True, exist_ok=True)
     (data_dir / "schemes" / f"{name}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
@@ -55,7 +62,7 @@ def one_room(tmp_path: Path) -> Path:
 def two_rooms(tmp_path: Path) -> Path:
     """有紀錄的那一間，與沒最佳化過的別間（別間只有方案，沒有分區做法）。"""
     data_dir = one_room(tmp_path)
-    document = scheme_document(scheme_id=OTHER)
+    document = scheme_document(scheme_id=OTHER, bare=True)
     (data_dir / "schemes" / f"{OTHER}.json").write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
     return data_dir
 
@@ -67,7 +74,7 @@ def with_design(data_dir: Path, name: str) -> None:
 
 def opened(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     """這一間開了一個直解搜尋，服務（假的）還在跑，搜尋資料夾還沒開出來。"""
-    jobs, job_id = _jobs(data_dir, launcher), uuid.uuid4().hex
+    jobs, job_id = manager(data_dir, launcher), uuid.uuid4().hex
     _open(jobs, job_id, direct_job(job_id, ROOM, steps=[], created_at=time.time()))
     return jobs, job_id
 
@@ -114,7 +121,7 @@ def _ended(data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: s
 
 def ended(data_dir: Path, launcher: FakeLauncher, job_id: str, code: int = 0) -> None:
     """網頁自己開的那一跑結束了（假服務收掉，寫下離開碼）。"""
-    _ended(data_dir, launcher, _jobs(data_dir, launcher), job_id, code)
+    _ended(data_dir, launcher, manager(data_dir, launcher), job_id, code)
 
 
 def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
@@ -169,7 +176,7 @@ STARTS: Final = ("48K 玻璃棉（可調厚度與空腔）", "32K 玻璃棉（�
 
 def pair(data_dir: Path, launcher: FakeLauncher, *, carry_on: bool = False) -> tuple[GradientJobs, list[str]]:
     """這一間一次開了兩份，兩個服務（假的）都還在跑；回工作代號，照卡的順序。"""
-    jobs, batch, ids = _jobs(data_dir, launcher), uuid.uuid4().hex, [uuid.uuid4().hex, uuid.uuid4().hex]
+    jobs, batch, ids = manager(data_dir, launcher), uuid.uuid4().hex, [uuid.uuid4().hex, uuid.uuid4().hex]
     for card, (job_id, label) in enumerate(zip(ids, STARTS, strict=True)):
         record = direct_job(job_id, ROOM, steps=[], created_at=time.time() + card / 1000)
         plan = DirectPlan.model_validate_json(compact(record["plan"]))
@@ -222,6 +229,7 @@ class Chain(FakeLauncher):
         from aosr.gui import gradient_carry_run
 
         monkeypatch.setattr(gradient_carry_run, "SystemdLauncher", lambda: self)
+        monkeypatch.setattr(gradient_carry_run, "card_numbers", lambda: (0, 1))
         monkeypatch.setattr(gradient_carry_run, "own_scope", lambda command: (sys.executable, "-c", "pass"))
 
     def ends(self, job_id: str, code: int = 0) -> None:
@@ -251,17 +259,10 @@ def write_log(data_dir: Path, job_id: str, text: str, index: int = 0) -> None:
     (data_dir / "gradient" / job_id / "steps" / f"{index}.log").write_text(text, encoding="utf-8")
 
 
-def five_hours(folder: Path) -> Path:
-    """換樣板那一段給 5 小時的搜尋設定檔：現在的設定檔只換那一個數字。"""
+def timed_settings(folder: Path, hours: float) -> Path:
+    """換樣板那一段給 ``hours`` 小時的搜尋設定檔：現在的設定檔只換那一個數字。"""
     text = config_path("material_gradient.toml").read_text(encoding="utf-8")
-    changed, count = re.subn(r"(?m)^max_seconds = \d+$", "max_seconds = 18000", text)
+    changed, count = re.subn(r"(?m)^max_seconds = \d+$", f"max_seconds = {round(hours * 3600)}", text)
     assert count == 1
-    (folder / "five-hours.toml").write_text(changed, encoding="utf-8")
-    return folder / "five-hours.toml"
-
-
-def with_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
-    """開跑命令列收得下顯卡之後的樣子（這一版還只收處理器）。"""
-    from aosr.gui import gradient_direct
-
-    monkeypatch.setattr(gradient_direct, "SOLVED_ON", ("gpu", "local"))
+    (folder / "timed.toml").write_text(changed, encoding="utf-8")
+    return folder / "timed.toml"

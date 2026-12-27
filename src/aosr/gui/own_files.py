@@ -3,7 +3,7 @@
 判法照搬 :func:`aosr.search.stage_one_nearby.own_path`（細算資料夾那一套）；這裡只把拒收換成給畫面的一句白話（不帶本機路徑、
 不帶 Errno），並列出存好的方案要讀的那幾個位置。檔不在不算拒收：照原本那一條回「不在了」。
 
-檔尾登記直解固定模型快取的位置（#2208 B3）：網頁只負責證明那個根是自己的，再把根交給計算那一側；讀寫與回收全住
+檔尾登記直解固定模型快取與共用正式 04 的位置（#2208）：網頁只負責證明那個根是自己的，再把根交給計算那一側；讀寫與回收全住
 ``src/aosr/gradient/direct_cache.py``，這裡不建、不清、不看內容。
 """
 from __future__ import annotations
@@ -42,6 +42,10 @@ def own_files(data_dir: Path, paths: Iterable[Path]) -> None:
 _DIRECT_CACHE_PARTS: Final = ("cache", "stage3-direct", "v1")
 
 
+# 算好的正式 04：同一份規格、同一種算法只算一次，幾份搜尋共用（兩份搜尋加一份原牆，只有三份要算）。
+_FORMAL_STORE_PARTS: Final = ("cache", "stage3-formal", "v1")
+
+
 def direct_cache_dir(data_dir: Path) -> Path:
     """直解固定模型快取的位置：在個別搜尋資料夾之外，一個網頁資料夾一處。"""
     return data_dir.joinpath(*_DIRECT_CACHE_PARTS)
@@ -63,3 +67,12 @@ def managed_cache_root(data_dir: Path) -> Path:
         if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
             raise LinkedFile(f"「{part or '網頁資料夾'}」不是這個使用者自己的資料夾，不拿來放計算快取")
     return data_dir
+
+
+def formal_store_dir(data_dir: Path) -> Path:
+    """幾份搜尋共用的正式 04 放哪：核過沿路沒有連結才交給計算那一側；不建、不看內容。"""
+    if data_dir.is_symlink():
+        raise LinkedFile("網頁資料夾本身是連結，不拿來放算好的 04")
+    place = data_dir.joinpath(*_FORMAL_STORE_PARTS)
+    own_files(data_dir, [place])
+    return place

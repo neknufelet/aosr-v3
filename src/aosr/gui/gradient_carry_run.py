@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
+from aosr.gradient.gpu_cards import card_numbers
 from aosr.gui.construction_input import web_scheme_problems
 from aosr.gui.fem_device import FemDeviceSetting
 from aosr.gui.gradient_carry import CarryProblem, carried_members, member_states, next_step, read_carry, write_carry
@@ -86,7 +87,8 @@ class Finished:
 def _beside(jobs: GradientJobs, units: frozenset[str]) -> GradientJobs:
     """同一個資料夾的另一個管理員，只差 :class:`Finished`。選卡規則綁著管理員自己，所以整個重建，不只換開服務那一層。"""
     return GradientJobs(jobs.data_dir, launcher=Finished(jobs.launcher, units), engine_commit=jobs.engine_commit,
-                        capabilities=jobs.capabilities, scheme_lock=jobs.scheme_lock, settings_path=jobs.settings_path, python=jobs.python)
+                        capabilities=jobs.capabilities, scheme_lock=jobs.scheme_lock, settings_path=jobs.settings_path, python=jobs.python,
+                        gpu_cards=jobs.cards.numbers)
 
 
 def _why(error: Exception) -> str:
@@ -149,7 +151,7 @@ def build_follow(data_dir: Path, *, engine_commit: str, capabilities: Path, sett
     lock = threading.RLock()
     runs._lock = lock
     jobs = GradientJobs(data_dir, launcher=SystemdLauncher(), engine_commit=engine_commit, capabilities=capabilities,
-                        scheme_lock=lock, settings_path=settings)
+                        scheme_lock=lock, settings_path=settings, gpu_cards=card_numbers)
     baseline = BaselineDeps(data_dir, runs, table, directivity, physics_identity(capabilities=table, directivity=directivity))
 
     def problems(document: object) -> list[str]:

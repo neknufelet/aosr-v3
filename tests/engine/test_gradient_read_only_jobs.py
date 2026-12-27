@@ -257,8 +257,8 @@ def _command(*arguments: str) -> Callable[[Path], int]:
 
 @pytest.mark.parametrize("call", (
     _command("resume", "@"), _command("stop", "@"), _command("endpoint", "@"),
-    lambda folder: worker.run_worker(folder, "start", should_stop=lambda: False),
-    lambda folder: worker.run_worker(folder, "resume", should_stop=lambda: False),
+    lambda folder: worker.run_worker(folder, "start"),
+    lambda folder: worker.run_worker(folder, "resume"),
     lambda folder: worker.run_endpoint_worker(folder)), ids=("resume", "stop", "endpoint", "worker-start", "worker-resume", "worker-endpoint"))
 @pytest.mark.parametrize("job_id", (FIRST, SECOND))
 def test_engine_entries_refuse_an_old_folder_before_any_write(

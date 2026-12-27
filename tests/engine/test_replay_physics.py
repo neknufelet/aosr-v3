@@ -21,7 +21,6 @@ from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
 from aosr import runtime
-from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import CornerCut, PlanFrame, PlanLimits, PlanWalls, SideWall
 from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
 from aosr.geometry.shoebox import Point, Room, Wall
@@ -87,23 +86,23 @@ def test_room_input_reads_as_written(case: str) -> None:
     assert list(room.fixed_layers) == wanted["fixed_layers"] and room.digest() == _room_input(given).digest()
 
 
-def test_room_input_is_cut_into_the_hand_measured_solids() -> None:
-    """收件那一側（切網格）：兩層薄層、空氣的體積與兩區原牆的面積等於手算；斜牆這一版明講不收。"""
-    from aosr.geometry.slab_room_mesh import UnsupportedSlabRoom, slab_room_mesh
+@pytest.mark.parametrize(("case", "wall"), (("rectangle", "x0"), ("slanted", "front_left")))
+def test_room_input_is_cut_into_the_hand_measured_solids(case: str, wall: str) -> None:
+    """收件那一側（切網格）：兩層薄層、空氣的體積與兩區原牆的面積等於手算；切掉一個角的房間走同一支。"""
+    from aosr.geometry.slab_room_mesh import build_slab_room_topology
 
     document = sample("room_input")
-    rooms, wanted = cast(dict[str, Record], document["input"]), cast(dict[str, Record], document["expected"])
-    room = _room_input(rooms["rectangle"])
-    cut = slab_room_mesh(room)
-    assert cut.input_digest == room.digest() and [region.index for region in cut.regions] == [0, 1]
-    nodes, cells = cut.mesh.nodes, cut.mesh.tetrahedra
-    corners = nodes[cells]
+    hand = cast(Record, cast(dict[str, Record], document["expected"])[case]["mesh"])
+    room = _room_input(cast(dict[str, Record], document["input"])[case])
+    cut = build_slab_room_topology(room)
+    assert cut.input_digest == room.digest()
+    assert [(slab.zone_key, slab.slab_idx) for slab in cut.zone_slabs] == [(f"{wall}.a", 0), (f"{wall}.a", 1)]
+    corners = cut.mesh.nodes[cut.mesh.tetrahedra]
     volumes = np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1])) / 6.0
-    hand = cast(Record, wanted["rectangle"]["mesh"])
-    cavity, wool = (float(volumes[region.tetrahedra].sum()) for region in cut.regions)
-    assert (cavity, wool, float(volumes.sum()) - cavity - wool) == pytest.approx([hand["cavity_m3"], hand["wool_m3"], hand["air_m3"]], rel=1e-9)
-    with pytest.raises(UnsupportedSlabRoom, match=str(wanted["slanted"]["refused_by_mesh"])):
-        slab_room_mesh(_room_input(rooms["slanted"]))
+    cavity, wool, air = (float(volumes[cut.tetrahedron_domain == index].sum()) for index in (0, 1, -1))
+    assert (cavity, wool, air) == pytest.approx([hand["cavity_m3"], hand["wool_m3"], hand["air_m3"]], rel=1e-9)
+    layers = {zone: layer for layer, zone in cut.layer_keys}
+    assert [cut.mesh.layer_area_m2(layers[f"{wall}.{zone}"]) for zone in ("a", "b")] == pytest.approx([hand["wall_a_m2"], hand["wall_b_m2"]], rel=1e-9)
 
 
 @pytest.mark.parametrize(("name", "item"), rejects("room_input"), ids=[name for name, _ in rejects("room_input")])
@@ -246,14 +245,14 @@ CATEGORIES = {"timbre_balance": 0, "listening_area_stability": 1, "reflections_a
 @pytest.fixture(scope="module")
 def plan() -> SearchPlan:
     """同一間公開小房的評分常數與材料那一側；不切網格、不求解。"""
-    from aosr.gradient.direct_start import search_plan
+    from aosr.gradient import direct_start
     from aosr.reporting.scheme import Scheme
     from tests.engine._direct_case import scheme_document
+    from tests.engine._direct_search_case import hand_request, one_plan
 
-    with jax.enable_x64():
-        scheme = Scheme.model_validate(scheme_document(SIGMA))
-        return search_plan(scheme, settings_path=config_path("material_gradient.toml"), capabilities_path=config_path("capabilities.toml"),
-                           purpose=scheme.purpose, max_steps=None)
+    with jax.enable_x64(), one_plan():
+        scheme = Scheme.model_validate(scheme_document(bare=True))
+        return direct_start.search_plan(scheme, hand_request(Path("scheme.json"), scheme.purpose), source_version="replay")
 
 
 def _material(plan: SearchPlan) -> MaterialState:
@@ -261,10 +260,11 @@ def _material(plan: SearchPlan) -> MaterialState:
     from aosr.gradient.impedance_angles import design_materials, design_scattering, four_route_impedances, route_evaluator
     from aosr.scoring.six_category_jax import constant_absorption_mask
 
+    room = plan.setup.room
     routes, _ = route_evaluator(four_route_impedances(plan.designs, plan.six, air=plan.air, ranges=plan.ranges), plan.six)(
         jax.numpy.asarray([0.05, 0.05, SIGMA]))
-    scattered = design_scattering(plan.designs, plan.six, scattering_by_wall=plan.room.scheme.scene.scattering_by_wall)
-    return MaterialState(tuple(plan.room.names.values()), FourRoutes(*routes), np.asarray(scattered.scattering_by_patch, dtype=np.float64),
+    scattered = design_scattering(plan.designs, plan.six, scattering_by_wall=room.scheme.scene.scattering_by_wall)
+    return MaterialState(tuple(room.names.values()), FourRoutes(*routes), np.asarray(scattered.scattering_by_patch, dtype=np.float64),
                          np.asarray(constant_absorption_mask(design_materials(plan.designs), plan.six.union_frequencies_hz)))
 
 

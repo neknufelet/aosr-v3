@@ -31,6 +31,12 @@ ENDPOINT_FILE: Final = "endpoint.json"
 EXPORTED_SCHEME_FILE: Final = "scheme-endpoint.json"
 ENDPOINT_PHASE_FILE: Final = "endpoint-phase.json"
 SEARCH_PROGRESS_FILE: Final = "search-progress.json"
+# 直接求解：開跑那一刻的輸入、六項前檢的完整證據（#2208）。
+REQUEST_FILE: Final = "start-request.json"
+PREFLIGHT_FILE: Final = "preflight.json"
+# 下面兩個放在搜尋資料夾的上一層（那時資料夾還沒定名）：六項前檢檢到第幾項、沒過時的證據。
+START_CHECK_FILE: Final = "start-check.json"
+START_REFUSED_FILE: Final = "start-refused.json"
 
 # 終點跑到哪一段（#1384：重算之後那段六類評分對照沒進度、沒計時，2026-11-29 看起來卡了 39 分鐘）。
 # 終點每進一段就整檔換寫一次；網頁在「終點計算中」時讀它、把這一段的字接在後面。
@@ -65,6 +71,24 @@ class GradientStatus(BaseModel):
     template_rounds_done: int = Field(default=0, ge=0, strict=True)
     pid: int = Field(ge=1, strict=True)
     message: str | None = None
+
+
+class StartCheckFailure(BaseModel):
+    """沒過的一種原因，跟它落在哪幾片（面片代號；跟區無關的是空的）。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    kind: Literal["too_deep", "material", "other"]
+    surfaces: tuple[str, ...] = ()
+
+
+class StartCheckProgress(BaseModel):
+    """``start-check.json``：正在檢第 ``done`` 項、共 ``total`` 項；沒過的列在 ``failures``。網頁「檢查中」那一格讀它。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    format_version: Literal["aosr.gui.start_check.v1"] = "aosr.gui.start_check.v1"
+    done: int = Field(ge=1, strict=True)
+    total: int = Field(ge=1, strict=True)
+    failures: tuple[StartCheckFailure, ...] = ()
 
 
 class EndpointPhase(BaseModel):

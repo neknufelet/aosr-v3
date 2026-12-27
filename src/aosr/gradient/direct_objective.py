@@ -260,17 +260,17 @@ class DirectObjective:
 
     def evaluate(self, sweeps: PressureSweep | Sequence[PressureSweep], material: MaterialState, *,
                  need_derivative: bool) -> DirectScore:
-        """一組材料的六類與總分；``sweeps`` 是整條頻軸或任意順序的幾段。``need_derivative=False`` 不讀導數、不編反傳。"""
+        """一組材料的六類與總分；``sweeps`` 是整條頻軸或任意順序的幾段。``need_derivative=False`` 不讀導數、不編反傳。
+
+        分數一律出自只求值的那一份程式：兩份各自編譯，同一點的末位會不同，搜尋先只算分數、再回來要斜率時帳本就對不上。"""
         parts = cast("tuple[PressureSweep, ...]", tuple(sweeps) if isinstance(sweeps, Sequence) and not hasattr(sweeps, "pressure") else (sweeps,))
         assembled = self._assemble(parts, need_derivative=need_derivative)
         routes, mask, arrays = self._material(material)
         numeric = tuple(jnp.asarray(x) for x in (*routes, assembled.pressure))
-        if not need_derivative:
-            _, aux = self._value(numeric, mask, arrays)
+        _, aux = self._value(numeric, mask, arrays)
+        if not need_derivative or not _estimable(aux):
             return self._score(aux, None)
-        (_, aux), partials = self._gradient(numeric, mask, arrays)
-        if not _estimable(aux):
-            return self._score(aux, None)
+        _, partials = self._gradient(numeric, mask, arrays)
         *d_routes, d_pressure = (np.asarray(x) for x in partials)
         return self._score(aux, ScorePartials(self._frequencies, assembled.coefficient_keys, _contract(d_pressure, assembled), FourRoutes(*d_routes)))
 

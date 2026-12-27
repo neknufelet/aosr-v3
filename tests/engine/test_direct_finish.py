@@ -59,10 +59,9 @@ def folder(finished_search: Path, tmp_path: Path) -> Path:
     return Path(shutil.copytree(finished_search, tmp_path / "search"))
 
 
-def _wool(path: Path) -> object:
+def _searched_zone(path: Path) -> Record:
     zones = cast(Record, cast(Record, json.loads(path.read_bytes())["scene"])["surface_zones_by_wall"])
-    zone = next(item for item in cast(list[Record], zones["x0"]) if item["id"] == "a")
-    return cast(list[Record], cast(Record, zone["material"])["layers"])[0]["flow_resistivity_pa_s_m2"]
+    return cast(Record, next(item for item in cast(list[Record], zones["x0"]) if item["id"] == "a")["material"])
 
 
 def test_endpoint_sends_both_schemes_to_the_formal_stage_four(folder: Path) -> None:
@@ -78,7 +77,9 @@ def test_endpoint_sends_both_schemes_to_the_formal_stage_four(folder: Path) -> N
     for asked, (scheme, report) in zip(run.asked, REPORTS.items(), strict=True):
         assert asked == ("run", str(folder / scheme), "--out", str(folder / report), "--capabilities", project.capabilities_path,
                          "--engine-commit", project.engine_commit)
-    assert (_wool(folder / CHOSEN), _wool(folder / ORIGINAL)) == (16000.0, 8000.0)
+    chosen, original = _searched_zone(folder / CHOSEN), _searched_zone(folder / ORIGINAL)
+    assert cast(list[Record], chosen["layers"])[0]["flow_resistivity_pa_s_m2"] == 16000.0
+    assert chosen["kind"] == "mounted_on_wall" and chosen["wall"] == original and original["kind"] == "constant_impedance"
     given = scheme_from_document(json.loads(Path(project.scheme_path).read_bytes()))
     assert json.loads((folder / ORIGINAL).read_bytes()) == given.model_dump(mode="json")
     assert record == read_direct_endpoint(folder) and direct_finished(folder, endpoint=True)
@@ -277,7 +278,8 @@ def test_inputs_check_names_what_changed(tmp_path: Path) -> None:
     from tests.engine._direct_search_case import written_project
 
     project = written_project(tmp_path / "search")
-    assert direct_start.check_inputs(project).presets == project.presets
+    setup = direct_start.check_inputs(project).setup
+    assert tuple(design.preset_id for design in setup.designs) == project.presets and setup.fixed == project.fixed_surfaces
     given: dict[str, Record] = {
         "評分程式": {"program_fingerprint": "0" * 64}, "目標設定": {"objective_settings_fingerprint": "0" * 64},
         "搜尋設定": {"settings_fingerprint": "0" * 64}, "換樣板設定": {"template_settings_fingerprint": "0" * 64},
@@ -303,7 +305,7 @@ def test_report_shows_a_direct_search_at_every_stage(folder: Path, tmp_path: Pat
         assert "還沒有選定結果" in report_text(waiting)
     with nothing_written(folder):
         text = report_text(folder)
-    assert "（直接求解）" in text and "搜尋總分 13，" in text and "x0@a：skeleton_wool_on_wall，厚 50 mm，空腔 50 mm" in text and "16000" in text
+    assert "（直接求解）" in text and "搜尋總分 13，" in text and "x0@a：hand_wool_on_wall，厚 50 mm，空腔 50 mm" in text and "16000" in text
     assert "終點還沒做" in text and "最大殘差" in text
     run_direct_endpoint(folder, run=StageFour())
     assert all(name in report_text(folder) for name in REPORTS.values())

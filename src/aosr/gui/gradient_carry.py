@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.gradient.formal_verdict import FormalCandidate, formal_candidate, formal_verdict
 from aosr.gui.gradient_records import GradientJob, job_admitted, refuse_read_only, write_text_atomic
 from aosr.gui.systemd_launcher import LaunchFailed
 
@@ -108,19 +109,26 @@ class Contender(NamedTuple):
 
 
 class FormalJudge(Protocol):
-    """正式 04 的比較：回 ``state``、``winner`` 與每一份的 ``rows``（形狀照 ``aosr.gradient.endpoint_six.FormalVerdict``）。"""
+    """正式 04 的比較：回 ``state``、``winner`` 與每一份的 ``rows``（形狀照 ``aosr.gradient.formal_verdict.FormalVerdict``）。"""
 
     def __call__(self, contenders: Sequence[Contender]) -> Mapping[str, object]: ...
 
 
-# 正式判定那一支接在這裡（#2208 波 2 C2 的 formal_candidate／formal_verdict）。沒接上就不比，不拿搜尋分數頂替。
-formal_judge: FormalJudge | None = None
+def _judge(contenders: Sequence[Contender]) -> Mapping[str, object]:
+    """正式判定：讀每一份的兩份 04 報告，只比 04 總分（:func:`aosr.gradient.formal_verdict.formal_verdict`）。"""
+    found = [FormalCandidate(one.name, error=one.error, stopped=one.stopped) if one.folder is None
+             else formal_candidate(one.folder, one.name) for one in contenders]
+    return formal_verdict(found, expected=len(found)).model_dump(mode="json")
+
+
+# 讀不出來就不比，不拿搜尋分數頂替。
+formal_judge: FormalJudge | None = _judge
 _JUDGED: dict[tuple[object, ...], Mapping[str, object]] = {}
 _MOST_JUDGED: Final = 64  # 記住最近幾次比過的（隨手定的，只省重讀報告檔）
 
 
 class Comparison(NamedTuple):
-    """現在比到哪：``state`` 照正式判定，讀不到或還沒接上是 ``unread``；分出高下才有 ``winner``（工作代號）。
+    """現在比到哪：``state`` 照正式判定，讀不到是 ``unread``；分出高下才有 ``winner``（工作代號）。
     ``totals``：每一份的（04 總分, 原牆的 04 總分）。"""
 
     state: str

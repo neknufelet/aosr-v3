@@ -71,9 +71,12 @@ def room_input(frequencies_hz: tuple[float, ...] = (40.0, 90.0), *, max_frequenc
         length_unit="m", frequency_unit="Hz")
 
 
-def scheme_document(sigma: float = ALT_SIGMA, scheme_id: str = "direct-small") -> dict[str, object]:
-    """同一間房寫成網頁存的那種方案檔：兩支喇叭、主位加前後左右上下各 0.1 m，散射逐面不同，低頻軸是搜尋那一種。"""
-    kept = {name: material.model_dump(mode="json") for name, material in materials(sigma).items()}
+def scheme_document(sigma: float = ALT_SIGMA, scheme_id: str = "direct-small", *, bare: bool = False) -> dict[str, object]:
+    """同一間房寫成網頁存的那種方案檔：兩支喇叭、主位加前後左右上下各 0.1 m，散射逐面不同，低頻軸是搜尋那一種。
+
+    ``bare`` 是 ``a`` 區還沒貼東西、就是那面原牆：搜尋把樣板貼上去的起點。"""
+    chosen = materials(sigma) | ({"x0@a": ConstantImpedance(impedance_pa_s_m=WALLS[Wall.X0])} if bare else {})
+    kept = {name: material.model_dump(mode="json") for name, material in chosen.items()}
     zones: dict[str, object] = {wall.wall_name(): [{"area": "whole_wall", "material": kept.get(wall.wall_name())}] for wall in WALLS}
     spans = {"b": [SPLIT, ROOM.Ly], "a": [0.0, SPLIT]}
     zones["x0"] = [{"area": "rectangle", "id": name, "u_m": span, "v_m": [0.0, ROOM.Lz], "material": kept[f"x0@{name}"]}

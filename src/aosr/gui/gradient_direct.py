@@ -1,10 +1,9 @@
 """最佳化材料頁的預覽與開跑，只走直接求解（#2208 M1）。
 
-骨架，限公開合成小房各向同性範例，待波 2 C1 擴充與 3 級審查。這一版收哪一種方案在 :mod:`aosr.gradient.material_reach`；
-分區頁上這一版還做不到的設定（准用清單、可調範圍、背後換材料、比固定總深更淺的上限）一律當場講明，不默默丟掉、
-也不改走別的算法。
+分區頁上的每一種設定（准用清單、可調範圍、深度上限、背後換材料、左右對稱、固定區）都照單交給計算；直接求解排不出來的
+（:class:`aosr.gradient.direct_plan.UnsupportedDirectScheme`）當場講明，不默默丟掉、也不改走別的算法。
 
-**預覽**　讀現在的方案、設計設定與材料庫，排出搜尋計畫，把整份內容（快照、參數、設定與程式指紋、起點、分派、
+**預覽**　讀現在的方案、設計設定與材料庫，排出搜尋計畫、連每一片切在哪都排一次，把整份內容（快照、參數、設定與程式指紋、起點、分派、
 已經跑完的同一份、確認碼）存成 ``gradient-plans/<plan_id>.json`` 才回覆；``plan_id`` 就是那份內容的雜湊，內容一樣就是同一份。
 
 **開跑**　只收預覽的代號、選哪個動作、要不要自動接到 04、確認碼。整段拿著整台共用的開跑鎖：
@@ -36,16 +35,17 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
-from aosr.config.material_gradient import MOUNT_ON_WALL, SCHEME_MATERIAL, MaterialGradientSettings, load_material_gradient_settings
+from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient.material_reach import (
-    SKELETON_FAMILY, SKELETON_PRESET, START_SPEC, WOOL_SPECS, SearchRoom, UnsupportedDirectScheme, checked_room,
-)
+from aosr.gradient.direct_cuts import wall_cuts
+from aosr.gradient.direct_plan import UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.fixed_surfaces import fixed_targets_of
+from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import ActionRefused, selectable
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_launch import SEARCHED_STATES, plan_view, refuse_busy, refuse_unsettled
 from aosr.gui.gradient_plan import (
-    DirectPlan, DirectRequest, GradientRequest, PlanRefused, SearchPlan, gpu_arguments, library_depth_targets, zone_of,
+    DEFAULT_MOUNT, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
 )
 from aosr.gui.gradient_progress import StopAsks
 from aosr.gui.gradient_records import (
@@ -54,12 +54,13 @@ from aosr.gui.gradient_records import (
 )
 from aosr.gui.gradient_resumable import CannotResume, program_now
 from aosr.gui.material_editor import USER_LIBRARY_NAME
+from aosr.gui.own_files import managed_cache_root
 from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_construction import OriginalReader
-from aosr.gui.zone_design import ZoneDesign
 from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.materials.library import LibraryEntry, dump_user_library
+from aosr.materials.search_library import SearchMaterials, user_fixed_entries
 from aosr.reporting.scheme import Scheme
 
 if TYPE_CHECKING:
@@ -72,15 +73,11 @@ PLAN_VERSION: Final = "aosr.gui.gradient_plan.v1"
 _SHA256: Final = r"^[0-9a-f]{64}$"
 ActionId = Literal["start", "rerun"]
 Execution = Literal["gpu", "local"]
-# 開跑命令列現在真的會用的計算裝置，第一個是預設（``local`` 是這台電腦的處理器）。顯卡那一套接進命令列（收得下 ``--device gpu``
-# 與 ``--gpu-index``）之後，把 ``"gpu"`` 加在最前面，畫面就多出「顯卡（預設）」與選卡；接上之前不在畫面上寫顯卡。
-SOLVED_ON: tuple[Execution, ...] = ("local",)
+# 計算裝置，第一個是預設（``local`` 是這台電腦的處理器）。顯卡用不了時照講，不會自己改用處理器。
+SOLVED_ON: tuple[Execution, ...] = ("gpu", "local")
 _FROZEN: Final = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
 
-MATERIAL_TEXT: Final = "多孔棉"
-SCOPE_TEXT: Final = "這一版只調這塊棉的流阻率，厚度、空腔和其他面都照方案不動"
 CPU_TEXT: Final = "用處理器算，可能要好幾天。"
-NO_GPU_TEXT: Final = "這一版還不能用顯卡算，改選處理器"
 SETTINGS_COPY: Final = "search-settings.toml"
 _SECONDS_PER_HOUR: Final = 3600
 _TEMPLATE_LIMIT: Final = re.compile(r"(?ms)(^\[templates\][^\n]*\n(?:(?!^\[).)*?^max_seconds[ \t]*=[ \t]*)\d[\d_]*")
@@ -96,7 +93,7 @@ class PlanParameters(BaseModel):
     ``card`` 沒給就是自動。``template_hours`` 沒給就照搜尋設定檔。"""
 
     model_config = _FROZEN
-    family: Literal["skeleton_wool"] | None = None
+    family: str | None = Field(default=None, min_length=1)
     mount: Literal["on_wall"] = "on_wall"
     max_steps: int | None = Field(default=None, ge=1)
     template_hours: float | None = Field(default=None, gt=0)
@@ -189,38 +186,26 @@ class Prepared(NamedTuple):
     entries: tuple[LibraryEntry, ...]
     targets: DepthTargets
     reader: OriginalReader
+    materials: SearchMaterials
+    notes: tuple[str, ...]
 
 
-def _refuse_settings(item: ZoneDesign, place: str) -> None:
-    """這一區在分區頁上設了、這一版還做不到的。"""
-    given = (("可用材料清單", item.allowed), ("自己的可調範圍", item.ranges), ("背後換的材料", item.backing_entry))
-    if named := [name for name, value in given if value is not None]:
-        raise UnsupportedDirectScheme(f"{place}設了{'、'.join(named)}，這一版還不收；先在分區頁拿掉")
-
-
-def _room(jobs: GradientJobs, scheme: Scheme, places: Mapping[str, str]) -> SearchRoom:
-    """方案裡直解要的房間；收不下的，把面片代號換成畫面上的牆名再丟。"""
+def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, materials: SearchMaterials, entries: tuple[LibraryEntry, ...],
+                  places: Mapping[str, str]) -> None:
+    """跟計算行程開跑時同一支排一次設定與切面：排不出來就當場講是哪一區，不等按下開始才失敗。不切網格、不求解。"""
+    inputs = StartRequest(
+        input_version="preview", scheme_path="", purpose=scheme.purpose, settings_path="", capabilities_path=str(jobs.capabilities),
+        presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
+        device=plan.request.device, max_steps=plan.request.max_steps, allowed_targets=plan.allowed, ties=plan.ties, ranges=plan.ranges)
     try:
-        return checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
-                            directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose).room
+        room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
+                            directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
+        fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
+        wall_cuts(search_setup(room, inputs, this_run(materials, inputs, fixed)))
     except UnsupportedDirectScheme as error:
         if error.surface is None:
             raise
         raise UnsupportedDirectScheme(f"{places.get(error.surface, error.surface)}：{error.text}") from error
-
-
-def _searched_zone(design: DesignSettings | None, base: SearchPlan, room: SearchRoom, places: Mapping[str, str]) -> None:
-    """交給搜尋的要恰好一區，就是方案裡貼著棉的那一片，而且它的設定這一版都做得到。"""
-    searched = [surface for surface, mode in zip(base.surfaces, base.modes, strict=True) if mode == "search"]
-    if searched != [room.searched_name]:
-        chosen = "、".join(places[surface] for surface in searched)
-        raise UnsupportedDirectScheme(f"這一版只搜尋貼著棉的那一區（{places[room.searched_name]}），現在交給搜尋的是{chosen}；先在分區頁改好")
-    wall, zone = zone_of(room.searched_name)
-    if design is not None and (item := design.zones.get(wall, {}).get(zone)) is not None:
-        _refuse_settings(item, places[room.searched_name])
-    depth, cap = room.cuts_m[-1], base.max_depths.get(room.searched_name)
-    if cap is not None and cap < depth:
-        raise UnsupportedDirectScheme(f"{places[room.searched_name]}最深只准 {cap:g} 公尺，貼的那一塊總深 {depth:g} 公尺；這一版不會改厚度")
 
 
 def _timed(settings: MaterialGradientSettings, hours: float | None) -> MaterialGradientSettings:
@@ -234,8 +219,6 @@ def _timed(settings: MaterialGradientSettings, hours: float | None) -> MaterialG
 
 def _runs_on(asked: PlanParameters) -> Execution:
     execution = asked.execution or SOLVED_ON[0]
-    if execution not in SOLVED_ON:
-        raise PlanRefused(NO_GPU_TEXT)
     if asked.card is not None and execution != "gpu":
         raise PlanRefused("用處理器算的時候不能選卡")
     return execution
@@ -259,37 +242,36 @@ def _short(label: str) -> str:
     return label.partition("（")[0].strip() or label
 
 
-def _direct_plan(base: SearchPlan, room: SearchRoom, asked: PlanParameters, execution: Execution) -> DirectPlan:
-    searched = room.searched_name
-    return DirectPlan(
-        surfaces=base.surfaces, modes=base.modes,
-        presets=tuple(SKELETON_PRESET if surface == searched else None for surface in base.surfaces),
-        fixed_surfaces={surface: SCHEME_MATERIAL for surface in base.surfaces if surface != searched},
-        max_depths=base.max_depths, depth_sources=base.depth_sources, family=SKELETON_FAMILY, max_steps=base.max_steps,
-        request=DirectRequest(family=SKELETON_FAMILY, mount=MOUNT_ON_WALL, device="gpu" if execution == "gpu" else "cpu",
-                              max_steps=asked.max_steps, max_depths=asked.max_depths, gpu_index=asked.card),
-        allowed={searched: (SKELETON_FAMILY,)})
+def _start_names(plan: SearchPlan, settings: MaterialGradientSettings, labels: Mapping[str, str]) -> dict[str, str]:
+    """每一片交給搜尋的從哪種材料開始（顯示名；從原本的牆開始寫不貼那個名字）。"""
+    found = {}
+    for surface, mode, preset in zip(plan.surfaces, plan.modes, plan.presets, strict=True):
+        if mode == "search":
+            family = None if preset is None else settings.family_of(preset)
+            code = NONE_TARGET if preset is None else preset if family is None else family.id
+            found[surface] = labels.get(code, code)
+    return found
 
 
 def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepared:
     """讀現在的輸入排一份計畫；收不下就丟原因。不寫檔、不切網格、不求解。"""
     text, scheme, design = jobs.inputs(scheme_id)
     settings, execution = _timed(jobs.search_settings(), asked.template_hours), _runs_on(asked)
-    request = GradientRequest(mount=asked.mount, device="cpu", max_steps=asked.max_steps, max_depths=asked.max_depths)
-    # 分區頁那一套限制（深度、位置、對不上的區）照舊先擋，再看這一版收不收。
-    reader = cache(jobs._read_original)  # 一次預覽只讀一份原方案
-    base, materials, entries = jobs.plan(scheme, design, request, pair=False, settings=settings, read_original=reader)
+    request = DirectRequest(family=asked.family, mount=DEFAULT_MOUNT, device="gpu" if execution == "gpu" else "cpu", max_steps=asked.max_steps,
+                            max_depths=asked.max_depths, gpu_index=asked.card)
+    reader, notes = cache(jobs._read_original), list[str]()  # 一次預覽只讀一份原方案
+    base, materials, entries = jobs.plan(scheme, design, request, settings=settings, read_original=reader, material_warnings=notes)
+    plan = DirectPlan.model_validate(dict(base))
     names = wall_words(scheme) | CORNER_WORDS
-    places = {surface: zone_words(*zone_of(surface), names) for surface in base.surfaces}
-    room = _room(jobs, scheme, places)
-    _searched_zone(design, base, room, places)
-    plan = _direct_plan(base, room, asked, execution)
+    _check_direct(jobs, scheme, plan, materials, entries, {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces})
+    managed_cache_root(jobs.data_dir)  # 快取要放的位置不是自己的就先講，不等開跑
     jobs.cards.check(plan.request)
     program = program_now(jobs.capabilities)
     if program is None:
         raise LaunchFailed("程式正在更新，等一下再試")
     version = input_version(text, design, entries, settings)
-    start_from = {room.searched_name: f"{MATERIAL_TEXT}，流阻率 {START_SPEC:g}"}
+    targets = library_depth_targets(materials.settings, entries, read_original=reader)
+    start_from = _start_names(plan, materials.settings, targets.labels)
     dispatch = dispatch_fingerprint(input_version=version, scheme_id=scheme_id, plan=plan, batch=None, start_from=start_from)
     started = StartedWith(surrogate=None, program=program.fingerprint, settings=settings.full_fingerprint)
     with jobs.lock:
@@ -300,7 +282,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
         started_with=started, finished=finished, confirmation_id=confirmation, scheme=text,
         design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
-    return Prepared(content, scheme, design, entries, library_depth_targets(materials.settings, entries, read_original=reader), reader)
+    return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
 
 
 def _alike(jobs: GradientJobs, dispatch: str, started: StartedWith) -> list[GradientJob]:
@@ -329,18 +311,18 @@ def preview(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> dict[s
             busy, problem = jobs.cards.conflicting(content.plan.request.gpu_index), None
     except LaunchFailed as error:
         busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
-    labels = {**found.targets.labels, SKELETON_FAMILY: MATERIAL_TEXT, SKELETON_PRESET: MATERIAL_TEXT}
-    steps = content.plan.max_steps
+    labels, plan, families = found.targets.labels, content.plan, [family.id for family in found.materials.settings.family]
     return {"version": 1, "scheme_id": scheme_id, "plan_id": plan_id, "input_version": content.input_version,
-            "starts": [{"surface": surface, "start": text, "choices": [f"流阻率 {value:g}" for value in WOOL_SPECS]}
+            "starts": [{"surface": surface, "start": text,
+                        "choices": [_short(labels.get(code, code)) for code in plan.allowed.get(surface, (*families, NONE_TARGET))]}
                        for surface, text in content.start_from.items()],
-            "actions": _actions(content), "warnings": [SCOPE_TEXT], "busy": busy is not None, "busy_problem": problem,
-            "defaults": {"family": SKELETON_FAMILY, "families": [SKELETON_FAMILY], "family_names": {SKELETON_FAMILY: _short(labels[SKELETON_FAMILY])},
-                         "mount": MOUNT_ON_WALL, "max_steps": steps,
+            "actions": _actions(content), "warnings": list(found.notes), "busy": busy is not None, "busy_problem": problem,
+            "defaults": {"family": plan.family, "families": families, "family_names": {code: _short(labels.get(code, code)) for code in families},
+                         "mount": DEFAULT_MOUNT, "max_steps": plan.max_steps,
                          "template_hours": jobs.search_settings().templates.max_seconds / _SECONDS_PER_HOUR,
                          "execution": SOLVED_ON[0], "executions": _executions(jobs)},
-            "plan": content.plan.model_dump(mode="json", exclude={"request"}),
-            **plan_view(found.scheme, found.design, content.plan, found.entries, found.targets, labels, found.reader)}
+            "plan": plan.model_dump(mode="json", exclude={"request"}),
+            **plan_view(found.scheme, found.design, plan, found.entries, found.targets, labels, found.reader)}
 
 
 def _actions(content: PlanContent) -> list[dict[str, object]]:
@@ -472,7 +454,7 @@ def _settings_file(jobs: GradientJobs, content: PlanContent, directory: Path) ->
 
 
 def _command(jobs: GradientJobs, content: PlanContent, directory: Path, settings_path: Path | None) -> list[str]:
-    """命令列：方案快照、設定（連指紋，讀到的不同就不跑）、能力表、提交與輸入版本。"""
+    """命令列：方案快照、設定（連指紋，讀到的不同就不跑）、材料庫快照、能力表、提交與輸入版本，加上計畫那幾格與快取。"""
     purpose = Scheme.model_validate_json(content.scheme).purpose
     arguments = ["start", "--scheme", str(directory / "scheme.json"), "--purpose", purpose, "--root", str(directory / "root"),
                  "--capabilities", str(jobs.capabilities), "--engine-commit", jobs.engine_commit, "--input-version", content.input_version,
@@ -481,11 +463,9 @@ def _command(jobs: GradientJobs, content: PlanContent, directory: Path, settings
         arguments.extend(("--settings-fingerprint", content.started_with.settings))
     if settings_path is not None:
         arguments.extend(("--settings", str(settings_path)))
-    if content.parameters.max_steps is not None:
-        arguments.extend(("--max-steps", str(content.parameters.max_steps)))
-    if content.plan.request.device == "gpu":  # 處理器是命令列現在唯一的算法，不另帶參數
-        arguments.extend(("--device", "gpu", *gpu_arguments(content.plan.request.gpu_index)))
-    return arguments
+    if content.library is not None:
+        arguments.extend(("--materials", str(directory / USER_LIBRARY_NAME)))
+    return [*arguments, *start_arguments(content.plan), *cache_arguments(managed_cache_root(jobs.data_dir))]
 
 
 # ---- 回覆 ----
