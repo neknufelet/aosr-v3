@@ -31,6 +31,7 @@ from aosr.reporting.fem_reduced_scheme import export_operators
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants, gradient_objective_constants
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
+from tests.engine._legacy_flow import legacy_flow
 from tests.engine._material_gradient_zones_case import scheme
 from tests.engine._zone_rom_case import SETTINGS
 from tests.engine.test_material_gradient_mount import _project
@@ -253,4 +254,5 @@ def main(directory: Path, part: str) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2])
+    with legacy_flow():
+        main(Path(sys.argv[1]), sys.argv[2])

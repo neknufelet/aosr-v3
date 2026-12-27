@@ -23,6 +23,7 @@ from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.reporting.scheme import Scheme
 from aosr.physics.fem_reduced_store import load_reduced
 from aosr.reporting import fem_reduced_scheme
+from tests.engine._legacy_flow import legacy_flow
 from tests.engine.test_fem_reduced import SOURCES, SEATS, DENSITY, SOUND_SPEED
 from tests.engine._six_search_cli_case import ROOM
 from tests.engine.test_material_gradient import PURPOSE
@@ -107,5 +108,6 @@ if __name__ == "__main__":
     mode, location, *more = sys.argv[1:]  # 第三個以後原樣接在 start 命令列後面（#1206 的 --tie 用）
     folder = Path(location)
     probes = {"problem": problem_ties, "projected": projected_start, "resume": resume_until_evaluation}
-    raise SystemExit(probes[mode](folder) if mode in probes
-                     else start(folder, mode == "carryover", tuple(more), swap=mode if mode.startswith("swap") else ""))
+    with legacy_flow():
+        raise SystemExit(probes[mode](folder) if mode in probes
+                         else start(folder, mode == "carryover", tuple(more), swap=mode if mode.startswith("swap") else ""))

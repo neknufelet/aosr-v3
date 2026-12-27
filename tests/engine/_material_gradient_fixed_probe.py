@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from aosr.gradient.fixed_surfaces import SCHEME_MATERIAL
+from tests.engine._legacy_flow import legacy_flow
 from tests.engine.test_material_gradient_fixed_surface import _check_fixed, _run, _snapshot
 
 
@@ -25,4 +26,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with legacy_flow():
+        main()
