@@ -139,6 +139,7 @@ class PlanContent(BaseModel):
     dispatch: str = Field(pattern=_SHA256)
     started_with: StartedWith
     finished: tuple[str, ...]
+    ended: tuple[str, ...]  # 同一個搜尋跑過、沒搜完就停了的那幾個：多一個就是新的一份預覽，按下去才會另開
     confirmation_id: str | None
     scheme: str
     design: str | None
@@ -285,12 +286,11 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
     dispatch = dispatch_fingerprint(input_version=version, scheme_id=scheme_id, plan=plan, batch=None, start_from=start_from)
     started = StartedWith(surrogate=None, program=program.fingerprint, settings=settings.full_fingerprint)
     with jobs.lock:
-        finished = tuple(sorted(job.job_id for job in _alike(jobs, dispatch, started)
-                                if jobs._state(job, jobs.folder(job), probe=False) in SEARCHED_STATES))
+        finished, ended = _before(jobs, dispatch, started)
     confirmation = None if not finished else _digest([dispatch, started.model_dump(mode="json"), finished])
     content = PlanContent(
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
-        started_with=started, finished=finished, confirmation_id=confirmation, scheme=text,
+        started_with=started, finished=finished, ended=ended, confirmation_id=confirmation, scheme=text,
         design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
     return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
 
@@ -298,6 +298,18 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
 def _alike(jobs: GradientJobs, dispatch: str, started: StartedWith) -> list[GradientJob]:
     """同樣的輸入、參數、起點、設定與程式開的那幾個工作（新的在前）。"""
     return [job for job in jobs._jobs() if job.steps and job.dispatch == dispatch and job.started_with == started]
+
+
+def _before(jobs: GradientJobs, dispatch: str, started: StartedWith) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """同一個搜尋以前開過的：（搜完了的, 跑過但沒搜完就停了的）。還在跑的、從來沒真的跑起來的都不算。"""
+    finished: list[str] = []
+    ended: list[str] = []
+    for job in _alike(jobs, dispatch, started):
+        if jobs._state(job, jobs.folder(job), probe=False) in SEARCHED_STATES:
+            finished.append(job.job_id)
+        elif jobs._step_state(job, len(job.steps) - 1)[0] != "running" and _ran(jobs, job):
+            ended.append(job.job_id)
+    return tuple(sorted(finished)), tuple(sorted(ended))
 
 
 def _plan_path(jobs: GradientJobs, plan_id: str) -> Path:

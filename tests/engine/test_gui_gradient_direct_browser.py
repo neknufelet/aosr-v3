@@ -143,6 +143,28 @@ def test_the_same_input_again_asks_first(browser: Browser, tmp_path: Path) -> No
         assert isinstance(body, dict) and body["confirmation_id"] and len(launcher.launched) == before + 1
 
 
+def test_starting_afresh_after_a_failed_run_opens_a_new_one(browser: Browser, tmp_path: Path) -> None:
+    """同一頁上剛開的那一次馬上就失敗：另開一次、按開始，真的再開一個，不是回到失敗的那一筆；不用重新整理。"""
+    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
+    with _material_page(browser, data_dir, launcher) as seen:
+        page = seen.page
+        expect(page.locator(GO)).to_be_enabled()
+        page.locator(GO).click()
+        expect(page.locator("#zone-page")).to_contain_text("檢查中")
+        job_id, = (path.name for path in (data_dir / "gradient").iterdir())
+        case.ended(data_dir, launcher, job_id, 1)
+        expect(page.locator("#plan-foot .finish-log")).to_be_visible(timeout=20_000)
+        page.locator("#again").click()
+        page.locator("#again-yes").click()
+        expect(page.locator(GO)).to_have_id("start")
+        expect(page.locator(GO)).to_be_enabled()
+        page.locator(GO).click()
+        expect(page.locator("#zone-page")).to_contain_text("檢查中")
+        first, second = _starts(seen)
+        assert isinstance(first, dict) and isinstance(second, dict) and first["plan_id"] != second["plan_id"]
+        assert len(launcher.launched) == 2 and page.locator("#start-message").inner_text() == ""
+
+
 @pytest.mark.parametrize(("change", "said"), [("mounted", "已經貼著材料"), ("thin", "前牆")])
 def test_a_room_it_cannot_solve_says_why_and_offers_no_start(browser: Browser, tmp_path: Path, change: str, said: str) -> None:
     """收不下的方案（那一區已經貼著材料、最多只准 3 公分厚）：右欄講是哪一樣，頁底沒有可按的開始，一個服務都沒開。"""
@@ -159,7 +181,7 @@ def test_a_room_it_cannot_solve_says_why_and_offers_no_start(browser: Browser, t
         expect(seen.page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料")
         expect(seen.page.locator("#scheme-message")).to_contain_text(said)
         expect(seen.page.locator("#start-block")).to_be_hidden()
-        assert not seen.page.locator("#start-btn:enabled").count() and launcher.launched == []
+        assert not seen.page.locator("#start:enabled").count() and launcher.launched == []
 
 
 def test_running_job_can_be_stopped_from_the_page(browser: Browser, tmp_path: Path) -> None:

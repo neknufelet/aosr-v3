@@ -265,6 +265,32 @@ def test_a_finished_search_needs_the_confirmation_it_showed(page: Page) -> None:
     assert len(page.launcher.launched) == 2
 
 
+@pytest.mark.parametrize("ended", ("開跑前就失敗", "搜到一半失敗", "按了停止", "服務不見了"))
+def test_a_search_that_ended_early_can_be_started_afresh(page: Page, ended: str) -> None:
+    """同樣的內容上次沒搜完就停了：舊的那份預覽重送還是舊的那一個；重新預覽是新的一份，按下去真的另開一個，不用確認。"""
+    shown = page.shown()
+    first = str(page.start(shown).json()["job_id"])
+    assert page.shown()["plan_id"] == shown["plan_id"]  # 還在跑：同一份
+    directory = page.data_dir / "gradient" / first
+    if ended == "搜到一半失敗":
+        from tests.engine._direct_page_case import write_project
+
+        write_project(page.data_dir, first)
+    (directory / "steps" / "0.log").write_text("命令列的輸出\n", encoding="utf-8")
+    if ended != "服務不見了":
+        code = 3 if ended == "按了停止" else 1
+        (directory / "steps" / "0.exit.json").write_text(json.dumps({"exit_code": code, "finished_at": 1790000100}), encoding="utf-8")
+    page.launcher.active.clear()
+    fresh = page.shown()
+    assert [action["id"] for action in cast(list[Record], fresh["actions"])] == ["start"] and fresh["plan_id"] != shown["plan_id"]
+    assert page.start(shown).json()["job_id"] == first and len(page.launcher.launched) == 1
+    answer = page.start(fresh)
+    assert answer.status_code == 200, answer.text
+    second = str(answer.json()["job_id"])
+    assert second != first and len(page.launcher.launched) == 2 and page.opened() == sorted([first, second])
+    assert page.start(fresh).json()["job_id"] == second and page.start(shown).json()["job_id"] == first and len(page.launcher.launched) == 2
+
+
 def test_another_calculation_keeps_the_door_closed(page: Page) -> None:
     shown = page.shown()
     page.launcher.active.add("aosr-gradient-" + "9" * 32 + "-0")

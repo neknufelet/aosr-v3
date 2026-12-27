@@ -950,6 +950,7 @@ async function start(agreed = false) {
 
 // ---- 清單與這一跑 ----
 
+const GOING = ["checking", "searching", "stopping"];
 async function refreshJobs() {
   const epoch = stateEpoch;
   const req = ++jobsReqSeq;
@@ -968,8 +969,10 @@ async function refreshJobs() {
   }
   say("connection", "");
   listingState = "ok"; listingMisses = 0;
-  const jobs = reply.body.jobs;
+  const jobs = reply.body.jobs, was = knownJobs;
   knownJobs = jobs;
+  // 這一間有一次剛結束：手上的預覽還是它開跑時的那一份，送出去只會回到它；重新預覽好之前不給按。
+  if (was.some((job) => job.scheme_id === schemeId && GOING.includes(job.state) && !GOING.includes(jobs.find((now) => now.job_id === job.job_id)?.state)) && previewHolds()) { previewedRequest = ""; markStale(); }
   rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
   cardBusy = reply.body.gpu_cards?.busy || null;
