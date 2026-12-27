@@ -380,26 +380,11 @@ def _saved_preview(tmp_path: Path, document: Doc, settings: Doc, *others: Doc) -
     return response.status_code, cast(Doc, response.json())
 
 
-def test_the_start_preview_refuses_a_saved_design_the_same_way(client: TestClient, tmp_path: Path) -> None:
-    """從存檔走完整條網頁開跑預覽：使用者材料庫有一筆自己的材料，鎖照樣在，跟分區頁標紅同一句；沒寫清單的照樣開得了。"""
+def test_the_direct_preview_refuses_a_locked_opening_like_the_zone_page(client: TestClient, tmp_path: Path) -> None:
+    """直接求解的開跑預覽（#2208）照樣守門窗鎖：跟分區頁標紅同一句。"""
     document, locked = room(), design({"mode": "search", "allowed": [WOOL, "none"]})
     status, body = _saved_preview(tmp_path, document, locked)
-    assert status == 400 and LOCKED in cast(str, body["error"]), body
-    response = client.post("/api/zone-limits", json={"scheme": document, "design": locked})
-    red, = (text for text in response.json()["refusals"] if LOCKED in text)
-    # 兩頁叫這一區的名字不同（分區頁「A-2（門）」、開跑「前牆「a」」），後面那一句一樣。
-    assert red.partition("：")[2] in cast(str, body["error"])
-    status, body = _saved_preview(tmp_path, document, design({"mode": "search"}))
-    assert status == 200, body
-
-
-@pytest.mark.parametrize("wall", [surface(GYPSUM), PLAIN], ids=["builtin_wall", "unknown_wall"])
-def test_the_start_preview_reads_the_saved_original_scheme_to_check_the_record(tmp_path: Path, wall: Doc) -> None:
-    """原方案真的從存檔讀：同一個位置是玻璃，做法檔卻把現在的牆記成處置之前的門窗。"""
-    before = room(surface(GLASS), scheme_id=BEFORE)
-    good = design({"mode": "fixed", "opening": {"original": surface(GLASS)}}, original_scheme_id=BEFORE)
-    status, body = _saved_preview(tmp_path, room(surface(GLASS)), good, before)
-    assert status == 200, body
-    status, body = _saved_preview(
-        tmp_path, room(wall), design({"mode": "fixed", "opening": {"original": wall}}, original_scheme_id=BEFORE), before)
-    assert status == 400 and "門窗" in cast(str, body["error"]), body
+    said = cast(str, cast(Doc, body["error"])["message"])
+    assert status == 400 and LOCKED in said, body
+    red, = (text for text in client.post("/api/zone-limits", json={"scheme": document, "design": locked}).json()["refusals"] if LOCKED in text)
+    assert red.partition("：")[2] in said

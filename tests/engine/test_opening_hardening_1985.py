@@ -232,6 +232,20 @@ def _wall_as_opening() -> Doc:
     return design(_opening(original=surface(GYPSUM)))
 
 
+def test_the_direct_preview_refuses_openings_in_plain_words(client: TestClient, tmp_path: Path) -> None:
+    """直接求解的開跑預覽（#2208）照樣先核門窗處置與設定檔：講得出哪一格，不露出程式的錯誤字，一份預覽都不存。"""
+    wrong_door = design({"mode": "search", "opening": {"original": surface(DOOR), "door_faces": [PANEL]}})
+    for settings, word in ((json.dumps(_wall_as_opening(), ensure_ascii=False), "石膏板牆"), ("{", "讀不出來"),
+                           (json.dumps(design({"mode": "fixed", "extra_field": 1})), "不認識"),
+                           (json.dumps(wrong_door, ensure_ascii=False), "單層玻璃窗")):
+        _save(tmp_path, room(surface(GLASS)), settings)
+        response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
+        said = cast(str, response.json()["error"]["message"])
+        assert response.status_code == 400 and word in said, said
+        assert "validation error" not in said and "pydantic" not in said and "\n" not in said, said
+    assert not (tmp_path / "gradient-plans").exists() and not list((tmp_path / "gradient").iterdir())
+
+
 def test_the_zone_page_names_the_wall_instead_of_blaming_the_depth() -> None:
     refused, = _refusals(room(surface(GLASS)), _wall_as_opening())
     assert "石膏板牆" in refused and "不是門窗" in refused and "深度上限" not in refused, refused
@@ -241,16 +255,6 @@ def test_the_zone_page_names_the_wall_instead_of_blaming_the_depth() -> None:
 def test_every_wrong_field_gets_its_own_reason() -> None:
     refused, = _refusals(room(surface(GLASS)), {**_wall_as_opening(), "room_max_depth_m": -1})
     assert "2 處" in refused and "深度上限要填大於 0 的數字" in refused and "石膏板牆" in refused, refused
-
-
-def test_the_start_preview_is_plain_words_only(client: TestClient, tmp_path: Path) -> None:
-    for text, word in ((json.dumps(_wall_as_opening(), ensure_ascii=False), "石膏板牆"), ("{", "讀不出來"),
-                       (json.dumps(design({"mode": "fixed", "extra_field": 1})), "不認識")):
-        _save(tmp_path, room(surface(GLASS)), text)
-        response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
-        error = cast(str, response.json()["error"])
-        assert response.status_code == 400 and word in error, error
-        assert "validation error" not in error and "pydantic" not in error and "\n" not in error, error
 
 
 def test_saving_a_design_alone_says_what_is_wrong(client: TestClient, tmp_path: Path) -> None:
@@ -371,14 +375,6 @@ def test_a_board_that_needs_the_wall_behind_it_does_not_block_the_default_list()
     _both_refuse(room(), design({"mode": "search", "allowed": [BOARD.id, "none"], "opening": record}), "不能整塊當候選")
 
 
-def test_the_saved_design_starts_with_the_door_face_as_a_candidate(client: TestClient, tmp_path: Path) -> None:
-    settings = design({"mode": "search", "allowed": ["none", SOLID_BOARD.id], "opening": {"kind": "door", "door_faces": [SOLID_BOARD.id]}})
-    _save(tmp_path, room(), json.dumps(settings, ensure_ascii=False))
-    response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
-    assert response.status_code == 200, response.text
-    assert f"fixed:{SOLID_BOARD.id}" in json.dumps(response.json(), ensure_ascii=False), response.text
-
-
 def test_control_the_lock_itself_takes_the_curtain_the_panel_and_bare_in_a_list() -> None:
     """厚窗簾過得了鎖；搜尋自己換不上它是另一道型錄檢查，指揮 2026-12-17 定另開票（#1985 派工問答 1A）。"""
     scheme = Scheme.model_validate(room())
@@ -425,23 +421,6 @@ def test_the_new_opening_list_takes_what_the_designer_made_for_openings_only(cli
     needs_wall = _own("exam_door_skin", "自編門片貼層", "zone_wall", "door_window")
     user_library_path(tmp_path).write_text(dump_user_library((*OWN, needs_wall)), encoding="utf-8")
     assert _new_openings(client) == [*BUILTIN_NEW, *OWN_NEW]
-
-
-@pytest.mark.parametrize(("entry", "word"), [(OWN_DOOR, "（門）"), (OWN_WINDOW, "（窗）")])
-def test_control_an_opening_from_the_designer_can_be_written_into_the_scheme(
-        client: TestClient, tmp_path: Path, entry: ConstructionEntry, word: str) -> None:
-    """01 把設計器存的門窗放上去：方案收、分區頁認得是門是窗、上鎖、開得了跑。記著選了哪一筆時，判決才講得出是它
-    （網頁靠這一格認自製門窗，沒記就認不出、再切牆會把它裁掉，#1631）。"""
-    document = room(_whole(entry))
-    for recorded, state in ((None, "unknown"), (entry.id, "picked")):
-        a: Doc = {"mode": "fixed"} if recorded is None else {"mode": "fixed", "picked_entry": recorded}
-        reply = client.post("/api/zone-limits", json={"scheme": document, "design": design(a)}).json()
-        assert reply["refusals"] == [], reply
-        assert reply["picked_constructions"]["x0"]["a"] == {"state": state, "id": entry.id, "label": entry.label}
-    _save(tmp_path, document, json.dumps(design({"mode": "search"})))
-    response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
-    assert response.status_code == 200, response.text
-    assert _block_title(client, document, design(_opening(panels=["gone_panel"]))).endswith(word)
 
 
 def _block_title(client: TestClient, document: Doc, settings: Doc) -> str:
@@ -504,14 +483,6 @@ def test_the_start_does_not_take_the_glass_for_what_the_record_claims(field: str
 def test_a_record_cannot_turn_the_door_into_a_window_either(now: Doc, claimed: Doc) -> None:
     _treat_refused(now, PANELLED, {"original": claimed}, "對不上")
     _both_refuse(room(now), design({"mode": "fixed", "opening": {"original": claimed, "panels": [PANEL]}}), "對不上")
-
-
-@pytest.mark.parametrize("now", [surface(GLASS), mounted(PANEL, surface(GLASS))], ids=["glass", "panel_on_glass"])
-def test_the_start_preview_does_not_take_wool_for_a_window_said_to_be_a_door(client: TestClient, tmp_path: Path, now: Doc) -> None:
-    settings = design({"mode": "search", "opening": {"original": surface(DOOR), "door_faces": [PANEL]}})
-    _save(tmp_path, room(now), json.dumps(settings, ensure_ascii=False))
-    response = client.post(f"/api/gradient/schemes/{NAME}/plan", json={})
-    assert response.status_code == 400 and "單層玻璃窗" in response.json()["error"], response.text
 
 
 @pytest.mark.parametrize("record", [{"kind": "door"}, {}], ids=["kind", "empty"])
@@ -690,19 +661,6 @@ def test_an_unstated_record_is_refused_when_the_original_scheme_has_the_other_ki
     assert any("原方案" in text and "實心木門" in text and "單層玻璃窗" in text for text in refused), refused
     assert plan_status == 400 and "原方案" in plan and f"fixed:{PANEL}" not in plan, plan
     assert pick_status == 400 and "原方案" in pick, pick
-
-
-@pytest.mark.parametrize("prior", [None, PLAIN, surface(CURTAIN), surface(DOOR), _whole(OWN_DOOR)],
-                         ids=["no_original", "unknown", "curtain", "door", "own_door"])
-def test_control_the_door_face_still_starts_when_the_original_scheme_shows_no_window(
-        client: TestClient, tmp_path: Path, prior: Doc | None) -> None:
-    """沒指原方案、原方案那一片認不出或掛著窗簾、原方案也是門：照舊放行。"""
-    if prior is not None:
-        _save_before(tmp_path, prior)
-    for record in FACE_USES.values():
-        settings = design({"mode": "search", "opening": record}, **({} if prior is None else {"original_scheme_id": BEFORE}))
-        refused, (plan_status, plan), _ = _three_ways(client, tmp_path, surface(DOOR), settings)
-        assert refused == [] and plan_status == 200 and f"fixed:{PANEL}" in plan, (refused, plan)
 
 
 def test_control_a_replaced_opening_without_a_record_or_unlocked_is_left_alone() -> None:

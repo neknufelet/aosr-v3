@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Final
 
-from aosr.gradient.folder_files import ENDPOINT_FILE, LEDGER_FILE, RESULT_FILE, TEMPLATES_FILE, ReadOnlyFolder, folder_standing
+from aosr.gradient.folder_files import ENDPOINT_FILE, LEDGER_FILE, PROJECT_FILE, RESULT_FILE, TEMPLATES_FILE, ReadOnlyFolder, folder_standing
 from aosr.gradient.legacy_documents import read_legacy_endpoint, read_legacy_project, read_legacy_result
 from aosr.gradient.result_documents import (
     Components, GradientResult, file_sha256, read_direct_endpoint, read_direct_project, read_result,
@@ -27,6 +27,8 @@ def report_text(folder: Path) -> str:
     standing = folder_standing(folder)
     if standing == "legacy":
         return _lines(_legacy(folder))
+    if standing == "missing":
+        raise FileNotFoundError(f"找不到這一次的紀錄：{folder / PROJECT_FILE}")
     if standing != "direct":
         raise ReadOnlyFolder(standing)
     return _lines(_direct(folder))

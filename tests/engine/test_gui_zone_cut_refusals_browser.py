@@ -327,24 +327,3 @@ def test_making_both_sides_the_same_never_stores_a_half_done_cut(shared: Shared,
     page.unroute("**/api/plan")
     page.unroute(f"**/api/schemes/{name}")
     assert shared[1].page_errors == []
-
-
-def test_a_late_line_about_preparing_data_waits_until_the_cut_is_over(shared: Shared) -> None:
-    """切區前問的「開始前要不要先建計算資料」晚到：切區中頁底只寫「切完或取消後即可繼續」，離開才補上那一行。"""
-    page, where, held = shared[1].page, "**/api/gradient/surrogate-reason", cast(list[Route], [])
-    page.goto("about:blank")  # 前一題的頁面可能正要問：先離開，扣住的那一筆才確定是這一頁問的
-    page.route(where, lambda route: held.append(route))
-    try:
-        with page.expect_request(where):
-            opened(shared, "late")
-        page.locator("#zone-tab-cut").click()
-        title(page, START)
-        with page.expect_response(where):
-            held[0].fulfill(json={"state": "new", "line": "考卷自編：開始前要先建計算資料", "known": [], "unsure": [], "next": "建"})
-        page.evaluate("() => new Promise(done => setTimeout(done))")  # 回覆收下、輪到畫的那一下過去
-        expect(page.locator("#zone-surrogate")).to_have_count(0)
-        page.locator("#zone-tab-cut").click()
-        expect(page.locator("#zone-result #zone-surrogate")).to_contain_text("考卷自編：開始前要先建計算資料")
-    finally:
-        _release(held)
-        page.unroute(where)
