@@ -33,8 +33,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix, eye_array
 
+from aosr.geometry.patch_keys import NamedPoints, PatchKey, SlabRoomInput
+from aosr.geometry.slab_room_mesh import SlabRoomMesh
 from aosr.physics.fem_adjoint import DirectContractError as DirectContractError
 from aosr.physics.fem_adjoint import coefficient_sensitivity, gradient_differences, pressure_differences
+from aosr.physics.fem_helmholtz import POINT_SOURCE_STRENGTH
+from aosr.physics.fem_shell import MediumRegion, assemble_region, assemble_shell_operators, field_probe
 from aosr.physics.fem_slabs import BackendSettings as BackendSettings
 from aosr.physics.fem_slabs import BackendUnavailable as BackendUnavailable
 from aosr.physics.fem_slabs import CoefficientKind as CoefficientKind
@@ -281,6 +285,50 @@ def build_fixed_model(*, input_digest: str, mesh_points: NDArray[np.float64], me
         basis_slots=np.concatenate([np.zeros(0, dtype=np.int32), *(slots(matrix) for matrix in basis)]),
         basis_values=np.concatenate([np.zeros(0), *(matrix.data for matrix in basis)]),
         loads=np.stack(list(loads.values())), samples=np.stack(list(samples.values())))
+
+
+def wall_coefficient(name: str) -> str:
+    """一片牆面的導納（1/Z）那個係數的鍵；``name`` 是面片的代號。"""
+    return f"{name}:wall"
+
+
+def slab_coefficient(name: str, index: int, kind: CoefficientKind) -> str:
+    """一塊薄層的剛度或質量係數的鍵；``index`` 由牆往房間數，0 起算。"""
+    return f"{name}:{index}:{kind.value}"
+
+
+def slab_room_model(room: SlabRoomInput, mesh: SlabRoomMesh, *, names: Mapping[PatchKey, str], density_kg_m3: float) -> FixedModel:
+    """切好的房間組成固定模型：等向薄層每塊一份剛度與一份質量，每片牆面一份導納（角落蓋著薄層的那幾片仍算原牆的）。
+
+    骨架，限公開合成小房各向同性範例，待波 2 A1／A2 擴充與 3 級審查。跟正式 04 同一支組裝（:mod:`aosr.physics.fem_shell`）。
+    係數的次序：先照面片每片的導納，再照薄層由牆往房間的剛度、質量；鍵見 :func:`wall_coefficient`、:func:`slab_coefficient`。
+    這一段不能住在幾何離散那一支：矩陣組裝在物理層，幾何層不准往上匯入。"""
+    if mesh.input_digest != room.digest():
+        raise FixedModelError("網格不是這一份房間輸入切出來的")
+    if set(names) != set(room.patch_keys()):
+        raise FixedModelError("面片的代號要恰好覆蓋這間房的面片")
+    operators = assemble_shell_operators(mesh.mesh)
+    bases = []
+    for key in room.patch_keys():
+        faces = [operators.layer_mass[layer] for layer, owner in mesh.boundary if owner == key]
+        if not faces:
+            raise FixedModelError(f"面片 {names[key]} 在網格上沒有面")
+        bases.append(BasisMatrix(wall_coefficient(names[key]), CoefficientKind.ADMITTANCE, csr_matrix(sum(faces[1:], faces[0]))))
+    for region in mesh.regions:
+        neutral = (1.0 + 0.0j,)
+        parts = assemble_region(operators, MediumRegion(region.tetrahedra, neutral, neutral))
+        bases += [BasisMatrix(slab_coefficient(names[region.key], region.index, kind), kind, matrix)
+                  for kind, matrix in ((CoefficientKind.STIFFNESS, parts.stiffness), (CoefficientKind.MASS, parts.mass))]
+
+    def at(points: NamedPoints) -> dict[str, NDArray[np.float64]]:
+        rows = field_probe(operators, np.array([point.as_tuple() for _, point in points], dtype=np.float64)).toarray()
+        return {name: row for (name, _), row in zip(points, rows, strict=True)}
+
+    return build_fixed_model(
+        input_digest=mesh.input_digest, mesh_points=mesh.mesh.nodes, mesh_cells=mesh.mesh.tetrahedra,
+        dof_points=np.ascontiguousarray(operators.basis.doflocs.T), stiffness=operators.stiffness, mass=operators.mass, bases=bases,
+        loads={name: (POINT_SOURCE_STRENGTH * row).astype(np.complex128) for name, row in at(room.sources).items()},
+        samples=at(room.receivers), sound_speed_m_s=room.mesh.sound_speed_m_s, density_kg_m3=density_kg_m3)
 
 
 def slab_system(fixed: FixedModel) -> SlabSystem:

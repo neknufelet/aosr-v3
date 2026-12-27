@@ -283,15 +283,23 @@ direct_entries = [
 # K1（#2208）：面片鍵、面片阻抗、完整算子與喇叭座位座標四支新檔，只往下拿既有的幾何型別與有限元素組裝。
 # K2（#2208）：分解器接修正掃頻的工廠型別；整張卡的鎖讀裝置名單。
 # B2（#2208）：外部聲壓的唯一轉接點接既有的六類評分核。
+# M1（#2208）：骨架的材料係數取材料層的正本與物理常數；房間模型用正式 04 那一支有限元素組裝。
 direct_reachable_old = [
   "aosr.config.compute_devices",
+  "aosr.config.physics_constants",
+  "aosr.config.porous_model_ranges",
   "aosr.geometry.plan_walls",
   "aosr.geometry.plan_zones",
   "aosr.geometry.room_shell",
   "aosr.geometry.room_shell_mesh",
   "aosr.geometry.shoebox",
   "aosr.geometry.shoebox_mesh",
+  "aosr.materials.construction",
+  "aosr.materials.construction_models",
+  "aosr.materials.transfer_matrix",
+  "aosr.materials.volume_coefficients",
   "aosr.physics.fem_helmholtz",
+  "aosr.physics.fem_shell",
   "aosr.physics.fem_sweep",
   "aosr.scoring.six_category_jax",
 ]
