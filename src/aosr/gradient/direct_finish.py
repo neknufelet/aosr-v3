@@ -125,7 +125,8 @@ def _energy(real: float, imag: float) -> float:
 
 def _phase_turns(pressure: NDArray[np.complex128]) -> bool:
     """聲壓的相位有沒有隨頻率在轉。由能量開根號編出來的只有一個方向：相鄰兩頻的相位只差雙精度捨入，或整條軸用單精度看仍在
-    同一條過原點的線上（秩只有一）。這裡沒有可以調的容差；喇叭離座位很近、吸音很重的聲場也轉得夠多，不會誤擋。"""
+    同一條過原點的線上（秩只有一）。這裡沒有可以調的容差。真聲場的相位靠牆的損耗才轉，六面全無損耗的房間會被當成編的；直解開跑
+    只收「恰好一區貼在牆上的多孔棉」，那一區一定有損耗，其他牆再硬、喇叭離座位再近也轉得夠多。"""
     if not np.all(pressure):
         return False
     unit = pressure / np.abs(pressure)

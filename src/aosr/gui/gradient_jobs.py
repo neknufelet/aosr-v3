@@ -372,8 +372,8 @@ class GradientJobs:
             return None
         try:
             return StepExit.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValueError as error:  # 檔在就是那一步結束過；讀不懂只當離開碼不知道，不讓一份拖垮整張清單
-            return StepExit(exit_code=None, error=f"離開碼檔讀不懂：{type(error).__name__}", finished_at=path.stat().st_mtime)
+        except ValueError:  # 檔在就是那一步結束過；讀不懂只當離開碼不知道，不讓一份拖垮整張清單
+            return StepExit(exit_code=None, error="離開碼檔讀不懂", finished_at=path.stat().st_mtime)
 
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""

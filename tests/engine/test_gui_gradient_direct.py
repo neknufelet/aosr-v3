@@ -354,6 +354,7 @@ def test_a_broken_companion_closes_only_its_own_job(page: Page, version: str, br
     with nothing_written(directory):
         listed, shared = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS)
         assert (listed.status_code, shared.status_code) == (200, 200), (listed.text, shared.text)
+        assert "Error" not in listed.text + shared.text  # 格式檢查的類別名不上畫面
         item, = listed.json()["jobs"]
         assert item["job_id"] == OLD and item["read_only"] is (version == "舊" or broken == "兩個搜尋資料夾")
         # 舊的那份結果檔與兩本帳自己核得出真的搜完，少一個離開碼不影響；直解那份什麼都還沒寫，照「沒成功」講。
