@@ -23,6 +23,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import re
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Final, Literal
 
@@ -65,7 +68,7 @@ from aosr.gui import gradient_direct
 from aosr.gui.gradient_launch import (
     UNSETTLED_TEXT, Groups, grant, job_extras, plan_reachable, read_groups, refuse_busy, refuse_unsettled, turned_out_running,
 )
-from aosr.gui.gradient_exec import StepExit
+from aosr.gui.gradient_exec import LostExit, StepExit
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
@@ -104,9 +107,11 @@ from aosr.materials.search_library import (
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env, default_jax_cache_dir
 
+_LOG = logging.getLogger(__name__)
 JOBS_DIR: Final = "gradient"
 JOB_ID = re.compile(r"[0-9a-f]{32}\Z")
 LOG_TAIL_LINES: Final = 8
+_NO_TIME: Final = 0.0  # 結束時間查不到時記的那一格；畫面上是空的
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 STATE_TEXTS: Final[dict[str, str]] = {
@@ -162,9 +167,15 @@ def public_coverage_failure(text: str) -> str:
 
 
 def tail_lines(path: Path) -> list[str]:
-    if not path.is_file():
-        return []
-    return path.read_text(encoding="utf-8", errors="replace").splitlines()[-LOG_TAIL_LINES:]
+    return _log_text(path).splitlines()[-LOG_TAIL_LINES:]
+
+
+def _log_text(path: Path) -> str:
+    """一步的輸出；還沒有、或讀不開都是空的（它只給人看，不拿來判這一步做完沒有）。"""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
@@ -323,9 +334,12 @@ class GradientJobs:
         if standing == "unknown":  # 版本不認得：不拿任何一版的格式硬讀
             raise ReadOnlyJob(folder_files.UNKNOWN_TEXT)
         try:
-            return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValueError as error:  # 版本認得、內文壞了（缺欄、改過、半寫）：一樣只准看，不把格式檢查的原文丟到畫面上
+            job = GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:  # 版本認得、內文壞了（缺欄、改過、半寫）：一樣只准看，不把格式檢查的原文丟到畫面上
             raise ReadOnlyJob(folder_files.UNKNOWN_TEXT) from error
+        if job.job_id != job_id:  # 寫的是別份工作的代號：照它講的走，看的、停的、判權的就會落到那一份身上
+            raise ReadOnlyJob(folder_files.UNKNOWN_TEXT)
+        return job
 
     def started_with_materials(self, job_id: str) -> bool:
         """這一跑開跑那一步有沒有帶使用者材料庫（``--materials``，工作資料夾會留一份快照）：分得出「開跑時材料庫是空的」
@@ -369,12 +383,16 @@ class GradientJobs:
 
     def _exit(self, job_id: str, index: int) -> StepExit | None:
         path = self._exit_path(job_id, index)
-        if not path.is_file():
-            return None
         try:
             return StepExit.model_validate_json(path.read_text(encoding="utf-8"))
-        except ValueError:  # 檔在就是那一步結束過；讀不懂只當離開碼不知道，不讓一份拖垮整張清單
-            return StepExit(exit_code=None, error="離開碼檔讀不懂", finished_at=path.stat().st_mtime)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:  # 檔在就是那一步寫過；內容拿不到只當離開碼不知道，不讓一份拖垮整張清單
+            text = "離開碼檔讀不開" if isinstance(error, OSError) else "離開碼檔讀不懂"
+        try:
+            return LostExit(exit_code=None, error=text, finished_at=path.stat().st_mtime)
+        except OSError:
+            return LostExit(exit_code=None, error=text, finished_at=_NO_TIME)
 
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""
@@ -388,9 +406,10 @@ class GradientJobs:
 
     def _step_state(self, job: GradientJob, index: int) -> tuple[str, StepExit | None]:
         """running／finished／vanished：先看離開碼檔，再看服務；服務不在時再讀一次（剛好在兩次之間結束）。
-        明確被拒的就是失敗；記著「逾時沒回應」的才再問服務，它可能晚一點才起來（#2081、#2097）。"""
+        明確被拒的就是失敗；記著「逾時沒回應」的才再問服務，它可能晚一點才起來（#2081、#2097）。離開碼檔內容拿不到的也再問一次，
+        不把還在跑的說成結束了。"""
         record = self._exit(job.job_id, index)
-        if record is not None and not record.unanswered:
+        if record is not None and not record.unanswered and not isinstance(record, LostExit):
             return "finished", record
         if self.launcher.is_active(job.steps[index].unit):
             return "running", None
@@ -434,8 +453,7 @@ class GradientJobs:
         return any(f"失敗：{name}：" in text for name in _OLD_REFUSALS)
 
     def _last_log(self, job: GradientJob) -> str:
-        log = self._log_path(job.job_id, len(job.steps) - 1)
-        return log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+        return _log_text(self._log_path(job.job_id, len(job.steps) - 1))
 
     def _actions(self, job: GradientJob, state: str, folder: Path | None, dead: DeadEnd | None = None) -> dict[str, bool]:
         """``dead``：注定接不起來的原因（:func:`dead_end`）；有就不給接續。"""
@@ -468,9 +486,10 @@ class GradientJobs:
             try:
                 steps.append(self._step_state(job, index))
             except (LaunchFailed, subprocess.TimeoutExpired):
-                if job.plan.request.gpu_index is None:
+                record = self._exit(job.job_id, index)
+                if job.plan.request.gpu_index is None and not isinstance(record, LostExit):
                     raise
-                steps.append(("unknown", self._exit(job.job_id, index)))
+                steps.append(("unknown", record))
         last = steps[-1] if steps else None
         return "unknown" if last is not None and last[0] == "unknown" else self._state(job, folder, probe=False, last=last), steps
 
@@ -485,7 +504,7 @@ class GradientJobs:
                           "stop_requested": step.stop_requested,
                           "exit_code": None if record is None else record.exit_code,
                           "error": None if record is None else record.error,
-                          "finished_at": None if record is None else record.finished_at,
+                          "finished_at": None if record is None or record.finished_at == _NO_TIME else record.finished_at,
                           "log_tail": [public_coverage_failure(line) for line in tail_lines(self._log_path(job.job_id, index))]})
         endpoint = None
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
@@ -546,7 +565,7 @@ class GradientJobs:
                     job = self._job(path.name)
                     self.folder(job)
                     found.append(job)
-                except ReadOnlyJob:
+                except (ReadOnlyJob, OSError):
                     broken.append(path.name)
         return sorted(found, key=lambda job: job.created_at, reverse=True), sorted(broken)
 
@@ -621,7 +640,7 @@ class GradientJobs:
         try:
             status, record = self._step_state(job, len(job.steps) - 1) if job.steps else ("vanished", None)
         except (LaunchFailed, subprocess.TimeoutExpired):
-            if job.plan.request.gpu_index is None:
+            if job.plan.request.gpu_index is None and not isinstance(self._exit(job.job_id, len(job.steps) - 1), LostExit):
                 raise
             status, record = "running", None  # 查不到在不在：先不核完成沒有（畫面寫 unknown，見 _shown）
         needed = bool(job.steps) and status != "running" and (record is None or record.exit_code != 0)
@@ -649,12 +668,12 @@ class GradientJobs:
 
     def listing(self) -> dict[str, object]:
         """共用頁（沒帶標頭）的清單：格式照舊，只准看的工作不列，免得收尾清單替它畫出按不動的採用鍵。"""
-        listed, views = self._listed()
+        listed, views, _ = self._listed()
         # 舊的先準備與建模已經停掉；共用外殼還會讀這兩格，留著空的。
         return {**listed, "jobs": [view for view in views if not view.get("read_only")], "prepare": None, "running_builds": []}
 
-    def _listed(self) -> tuple[dict[str, object], list[dict[str, object]]]:
-        """（除了工作以外的幾格, 每一份工作的檢視）。清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
+    def _listed(self) -> tuple[dict[str, object], list[dict[str, object]], list[str]]:
+        """（除了工作以外的幾格, 每一份工作的檢視, 紀錄讀得懂、檢視卻排不出來的代號）。清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
         查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。
         只讀：一個檔都不寫，殘留的記號留給真的要開跑時清（#2208）。"""
         with self.lock:
@@ -668,36 +687,42 @@ class GradientJobs:
         with self.lock:
             found = self._jobs()
             groups = read_groups(self, found)
-            jobs = [self.view(job, groups) for job in found if job.job_id not in groups.hidden]
+            jobs, lost = _each({job.job_id: partial(self.view, job, groups) for job in found if job.job_id not in groups.hidden})
             try:
                 busy, problem = self.active_job(), None
             except LaunchFailed as error:
                 busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
             if problem is None and any(view["state"] == "unknown" for view in jobs):  # 別份在跑時上面不會問到這一份
                 busy, problem = None, "有一份一時查不到有沒有在跑，先不開新的一跑"
-            return {"busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}, jobs
+            return {"busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}, jobs, lost
 
     # ---- 最佳化材料新頁的投影（X-AOSR-View: 1） ----
 
     def page_listing(self) -> dict[str, object]:
-        """新頁的清單：只准看的也列；認不出版本、或內文壞了的列成一筆看得到、動不了的。"""
-        listed, views = self._listed()
+        """新頁的清單：只准看的也列；認不出版本、內文壞了、或有一格排不出來的列成一筆看得到、動不了的。"""
+        listed, views, lost = self._listed()
         receipts = folder_files.read_receipts(self.recompute_store)
         with self.lock:
             readable, broken = self._read_all()
             groups = read_groups(self, readable)
-            jobs = [self._page_item(view, receipts, groups) for view in views]
-        jobs += [self._unknown_item(job_id) for job_id in broken]
+            jobs, failed = _each({str(view["job_id"]): partial(self._page_item, view, receipts, groups) for view in views})
+        jobs += [self._unknown_item(job_id) for job_id in sorted({*broken, *lost, *failed})]
         return {"version": 1, "jobs": jobs, "busy": listed["busy"] is not None, "busy_problem": listed["busy_problem"]}
 
     def page_item(self, job_id: str) -> dict[str, object]:
         """新頁的單筆。"""
         try:
-            view = self.get(job_id)
+            self._job(job_id)
         except ReadOnlyJob:
             return {"version": 1, **self._unknown_item(job_id)}
-        with self.lock:
-            return {"version": 1, **self._page_item(view, folder_files.read_receipts(self.recompute_store), read_groups(self, self._jobs()))}
+
+        def item() -> dict[str, object]:
+            view = self.get(job_id)
+            with self.lock:
+                return self._page_item(view, folder_files.read_receipts(self.recompute_store), read_groups(self, self._jobs()))
+
+        found, _ = _each({job_id: item})
+        return {"version": 1, **(found[0] if found else self._unknown_item(job_id))}
 
     @property
     def recompute_store(self) -> Path:
@@ -832,14 +857,32 @@ class GradientJobs:
 
 # ---- 網址 ----
 
+def _each(calls: Mapping[str, Callable[[], dict[str, object]]]) -> tuple[list[dict[str, object]], list[str]]:
+    """一份一份排：（排得出來的, 排不出來的代號）。一份的檔讀不開、一格的數字送不出去，只有它自己排不出來。
+    查不到服務的照舊往外丟：那不是這一份壞掉。"""
+    done: list[dict[str, object]] = []
+    lost: list[str] = []
+    for job_id, call in calls.items():
+        try:
+            found = call()
+            json.dumps(found, allow_nan=False)
+        except (ReadOnlyJob, OSError, ValueError, OverflowError):
+            _LOG.info("這一份工作排不出來：%s", job_id, exc_info=True)
+            lost.append(job_id)
+        else:
+            done.append(found)
+    return done, lost
+
+
 def _spent(view: Mapping[str, object]) -> float | None:
-    """每一步一共跑了幾秒；還在跑的那一步算到現在，沒有一步記得結束時間是 None。"""
+    """每一步一共跑了幾秒；還在跑的那一步算到現在，沒有一步記得結束時間、或加起來超出數字範圍是 None。"""
     steps = view["steps"]
     if not isinstance(steps, list):
         return None
     took = [float(step["finished_at"]) - float(step["launched_at"]) if step["finished_at"] is not None else float(str(view["elapsed_s"]))
             for step in steps if step["finished_at"] is not None or step["state"] == "running"]
-    return round(sum(max(0.0, one) for one in took), 1) if took else None
+    total = sum(max(0.0, one) for one in took)
+    return round(total, 1) if took and math.isfinite(total) else None
 
 
 def _error(message: str, code: int, **extra: object) -> JSONResponse:

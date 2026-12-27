@@ -43,6 +43,7 @@ from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import ActionRefused, selectable
 from aosr.gui.gradient_carry import write_carry
+from aosr.gui.gradient_exec import LostExit
 from aosr.gui.gradient_launch import SEARCHED_STATES, plan_view, refuse_busy, refuse_unsettled
 from aosr.gui.gradient_plan import (
     DEFAULT_MOUNT, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
@@ -373,7 +374,7 @@ def _ran(jobs: GradientJobs, job: GradientJob) -> bool:
     if len(job.steps) != 1 or jobs.folder(job) is not None or jobs._log_path(job.job_id, 0).is_file():
         return True
     state, exited = jobs._step_state(job, 0)
-    return state == "running" or (exited is not None and exited.exit_code is not None)
+    return state == "running" or (exited is not None and (exited.exit_code is not None or isinstance(exited, LostExit)))
 
 
 def start(jobs: GradientJobs, scheme_id: str, order: StartOrder, checked: str) -> str:

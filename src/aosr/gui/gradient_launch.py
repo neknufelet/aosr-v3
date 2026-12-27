@@ -20,7 +20,7 @@ from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGrad
 from aosr.gradient.fixed_surfaces import listed_material_ids
 from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT, presets_table, reachable_families
 from aosr.gui.gradient_cards import ActionRefused, unit_card
-from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, take, write_exit
+from aosr.gui.gradient_exec import LostExit, StepExit, classify_launch_error, launch_timed_out, take, write_exit
 from aosr.gui.gradient_plan import SearchPlan, fixed_depths, library_depth_targets
 from aosr.gui.gradient_progress import final_score, search_now, search_score
 from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, only_settings_changed
@@ -174,14 +174,16 @@ def has_data(directory: Path) -> bool:
 
 
 def never_started(jobs: GradientJobs, job: GradientJob) -> bool:
-    """確定沒開始：只有開跑那一步、什麼都沒寫、服務不在、也沒有真的離開碼。服務查不到就是還不確定，不算。"""
-    if job.batch is None or len(job.steps) != 1 or has_data(jobs._dir(job.job_id)):
+    """確定沒開始：只有開跑那一步、什麼都沒寫、服務不在、也沒有真的離開碼。服務查不到、檔案讀不開就是還不確定，不算。"""
+    if job.batch is None or len(job.steps) != 1:
         return False
     try:
+        if has_data(jobs._dir(job.job_id)):
+            return False
         state, record = jobs._step_state(job, 0)
     except (LaunchFailed, OSError, ValueError, subprocess.TimeoutExpired):
         return False
-    return state != "running" and (record is None or record.exit_code is None)
+    return state != "running" and (record is None or (record.exit_code is None and not isinstance(record, LostExit)))
 
 
 def not_opened(job: GradientJob, detail: str, *, sent: bool = True) -> NotOpened:

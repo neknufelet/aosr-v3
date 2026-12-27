@@ -55,6 +55,10 @@ class StepExit(BaseModel):
     unanswered: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
+class LostExit(StepExit):
+    """離開碼檔在、內容卻拿不到（讀不懂，或沒有權限讀）：這一步跑過，怎麼結束的不知道。只在記憶體裡，不寫回檔案。"""
+
+
 def write_exit(path: Path, record: StepExit) -> None:
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)

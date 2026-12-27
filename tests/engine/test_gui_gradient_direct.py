@@ -29,7 +29,7 @@ from tests.engine._old_job_case import Record, nothing_written, snapshot, write_
 
 VIEW = {"X-AOSR-View": "1"}
 PLAN, START, JOBS = f"/api/gradient/schemes/{ROOM}/plan", f"/api/gradient/schemes/{ROOM}/start", "/api/gradient/jobs"
-OLD = "1" * 32
+OLD, OTHER = "1" * 32, "2" * 32
 SURFACES = ("floor", "ceiling", "x0@b", "x0@a", "xL", "y0", "yL")
 
 
@@ -550,11 +550,13 @@ def _damage(directory: Path, kind: str) -> None:
     version = {"schema_version": record["schema_version"]}
     text = {"缺欄": json.dumps(version | {"broken": True}), "型別不對": json.dumps(record | {"created_at": "昨天"}),
             "多一格": json.dumps(record | {"extra": 1}), "分派對不上": json.dumps(record | {"dispatch": "0" * 64}),
+            "代號是別人的": json.dumps(record | {"job_id": OTHER}),
             "截斷": path.read_text(encoding="utf-8")[:-40]}[kind]
     path.write_text(text, encoding="utf-8")
 
 
-DAMAGED = [("舊", "缺欄"), ("舊", "型別不對"), ("舊", "多一格"), ("舊", "截斷"), ("直解", "缺欄"), ("直解", "分派對不上")]
+DAMAGED = [("舊", "缺欄"), ("舊", "型別不對"), ("舊", "多一格"), ("舊", "截斷"), ("舊", "代號是別人的"),
+           ("直解", "缺欄"), ("直解", "分派對不上"), ("直解", "代號是別人的")]
 
 
 def _damaged_job(page: Page, version: str, kind: str) -> Path:
@@ -634,6 +636,118 @@ def test_a_damaged_record_with_a_live_service_still_keeps_the_door_closed(page: 
     assert page.client.get(JOBS, headers=VIEW).json()["busy"] is True and page.shown()["busy"] is True
     _error(page.start(shown), 409, "busy")
     assert page.launcher.launched == [] and page.opened() == [OLD]
+
+
+@pytest.mark.parametrize("version", ("舊", "直解"))
+def test_a_record_naming_another_job_never_speaks_for_it(page: Page, version: str) -> None:
+    """紀錄裡寫的是另一份好好的工作的代號：它照自己資料夾的名字列成動不了的一筆，那一份不受影響、不重複、不多出權限。"""
+    from tests.engine._old_job_case import write_direct_job
+
+    healthy = str(page.start(page.shown()).json()["job_id"])
+    before = _items(page)[healthy]
+    if version == "舊":
+        write_job(page.data_dir, OLD, ROOM, job={"job_id": healthy})
+    else:
+        write_direct_job(page.data_dir, OLD, ROOM)
+        shutil.copyfile(page.data_dir / "gradient" / healthy / "job.json", page.data_dir / "gradient" / OLD / "job.json")
+    with nothing_written(page.data_dir / "gradient" / OLD, page.data_dir / "gradient" / healthy):
+        listed, shared = page.client.get(JOBS, headers=VIEW).json()["jobs"], page.client.get(JOBS).json()["jobs"]
+        assert sorted(item["job_id"] for item in listed) == sorted((OLD, healthy)) and [item["job_id"] for item in shared] == [healthy]
+        found = {str(item["job_id"]): item for item in listed}
+        assert found[healthy] | {"spent_s": 0} == before | {"spent_s": 0} and before["read_only"] is False
+        assert found[OLD]["read_only"] is True and not any(found[OLD]["actions"].values())
+        assert page.client.post(f"{JOBS}/{OLD}/stop", json={}, headers=VIEW).status_code == 409
+    assert page.launcher.active == {page.launcher.launched[0][0]}
+
+
+@contextmanager
+def _unreadable(path: Path, how: str) -> Iterator[None]:
+    """這個檔讀不開：拿掉讀取權限，或被同名的資料夾佔走（用最高權限跑考卷時前一種擋不住，後一種照樣擋得住）。離開時照原樣還回去。"""
+    kept, mode = path.with_name(path.name + ".kept"), path.stat().st_mode
+    if how == "沒有權限":
+        path.chmod(0)
+    else:
+        path.rename(kept)
+        path.mkdir()
+    try:
+        yield
+    finally:
+        if how == "沒有權限":
+            path.chmod(mode)
+        else:
+            path.rmdir()
+            kept.rename(path)
+
+
+@pytest.mark.parametrize("how", ("沒有權限", "被資料夾佔走"))
+@pytest.mark.parametrize("version", ("舊", "直解"))
+def test_an_unreadable_exit_record_stays_with_its_own_job(page: Page, version: str, how: str) -> None:
+    """離開碼檔讀不開：兩份清單、預覽、開跑都照常，別的工作一格不變；它自己列得出來，不說英文、不漏路徑。"""
+    from tests.engine._old_job_case import write_direct_job
+
+    first = str(page.start(page.shown()).json()["job_id"])
+    page.finish(first)
+    before = _items(page)[first]
+    if version == "舊":
+        write_search(write_job(page.data_dir, OLD, ROOM))
+    else:
+        write_direct_job(page.data_dir, OLD, ROOM)
+    with _unreadable(page.data_dir / "gradient" / OLD / "steps" / "0.exit.json", how):
+        listed, shared, one = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS), page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
+        assert (listed.status_code, shared.status_code, one.status_code) == (200, 200, 200), (listed.text, shared.text, one.text)
+        found = {str(item["job_id"]): item for item in listed.json()["jobs"]}
+        assert found[first] == before and found[OLD]["state"] == ("searched" if version == "舊" else "failed")
+        assert listed.json()["busy"] is False and listed.json()["busy_problem"] is None
+        for text in (listed.text, one.text):
+            assert "Error" not in text and "Errno" not in text and str(page.data_dir) not in text
+        shown = page.shown()
+        assert page.start(shown).status_code == 200 and len(page.launcher.launched) == 2
+
+
+def test_an_unreadable_exit_record_does_not_hide_a_live_service(page: Page) -> None:
+    """離開碼檔讀不開、服務卻還在：是在跑，不是做完了；不准開新的，也停得掉。"""
+    shown = page.shown()
+    job_id = str(page.start(shown).json()["job_id"])
+    record = page.data_dir / "gradient" / job_id / "steps" / "0.exit.json"
+    record.write_text("{}", encoding="utf-8")
+    with _unreadable(record, "被資料夾佔走"):
+        body = page.client.get(JOBS, headers=VIEW).json()
+        assert body["busy"] is True and body["jobs"][0]["state"] == "checking" and body["jobs"][0]["actions"]["stop"] is True
+        _error(page.start(page.shown(max_steps=3)), 409, "busy")
+        assert page.client.post(f"{JOBS}/{job_id}/stop", json={}, headers=VIEW).status_code == 200
+    assert len(page.launcher.launched) == 1
+
+
+def test_an_unreadable_exit_record_never_opens_a_second_service(page: Page) -> None:
+    """送出過的那一份，離開碼檔在、只是讀不開：跑過就是跑過，回覆遺失重送還是它，不多開一份。"""
+    shown = page.shown()
+    job_id = str(page.start(shown).json()["job_id"])
+    page.launcher.active.clear()
+    record = page.data_dir / "gradient" / job_id / "steps" / "0.exit.json"
+    record.write_text("{}", encoding="utf-8")
+    for how in ("沒有權限", "被資料夾佔走"):
+        with _unreadable(record, how):
+            assert page.start(shown).json()["job_id"] == job_id and len(page.launcher.launched) == 1
+
+
+@pytest.mark.parametrize("version", ("舊", "直解"))
+def test_impossible_finish_times_leave_the_time_out(page: Page, version: str) -> None:
+    """兩步的結束時間都大得離譜，各自是合法的數字、加起來就超出範圍：那一份的時間寫不知道，清單與預覽照常。"""
+    from tests.engine._old_job_case import write_direct_job
+
+    if version == "舊":
+        write_job(page.data_dir, OLD, ROOM, kinds=("start", "endpoint"), codes=(0, 0))
+    else:
+        write_direct_job(page.data_dir, OLD, ROOM, kinds=("start", "endpoint"), codes=(0, 0))
+    directory = page.data_dir / "gradient" / OLD
+    for index in range(2):
+        (directory / "steps" / f"{index}.exit.json").write_text('{"exit_code": 0, "finished_at": 1e308}', encoding="utf-8")
+    with nothing_written(directory):
+        listed, shared, one = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS), page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
+        assert (listed.status_code, shared.status_code, one.status_code) == (200, 200, 200), (listed.text, shared.text, one.text)
+        item, = listed.json()["jobs"]
+        assert item["job_id"] == OLD and item["spent_s"] is None and one.json() == {"version": 1, **item}
+        assert page.start(page.shown()).status_code == 200
 
 
 # ---- 收得下的、收不下的 ----
