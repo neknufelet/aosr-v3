@@ -748,7 +748,9 @@ def _display_on_top(*readers: str) -> Change:
 def test_old_work_file_may_not_lend_the_scheme(tmp_path: Path) -> None:
     files = {**CLEAN, "gradient.run": "from aosr.reporting.scheme import plan_room\n",
              START: CLEAN[START] + "from .run import plan_room\n"}
-    _only(_hits(tmp_path, files, _with_scheme), _src("gradient.run", 1), "不准借 aosr.reporting.scheme")
+    borrowed, relayed = sorted(_hits(tmp_path, files, _with_scheme), reverse=True)
+    assert _src("gradient.run", 1) in borrowed and "不准借 aosr.reporting.scheme" in borrowed
+    assert _src(START, 4) in relayed and "轉手拿到 aosr.reporting.scheme 的 plan_room" in relayed
 
 
 def test_old_work_file_may_not_lend_a_frozen_line(tmp_path: Path) -> None:
@@ -1078,7 +1080,215 @@ def test_every_changed_heir_is_listed_for_review(history: History, capsys: pytes
     assert "aosr.gui.c" in said and "換了承接檔" in said
 
 
-# ── 十三、真卡釘住的名冊（條數不釘，釘的是「誰」）────────────────────────────
+# ── 十三、第二輪複審的八項（R2-1～R2-8）──────────────────────────────────────
+
+BOTH = READ + f"OTHER = tomllib.load(open('{SMALL.replace('fem_reduced', 'full_solve')}', 'rb'))\n"
+PICK = "def pick(cfg: dict) -> int:\n    return cfg['build']['batch']\n"
+
+
+@pytest.mark.parametrize("body,word", [
+    ("PART = DATA['build']\nCOUNT = PART['batch']\nPART = DATA['plan_room']\n", "build.batch"),
+    ("COUNT = DATA['build'].setdefault('batch', 1)\n", "build.batch"),
+    ("COUNT = DATA['build'].__getitem__('batch')\n", "build.batch"),
+    ("COUNT = DATA['build'].pop('batch', 1)\n", "build.batch"),
+    ("COUNT = DATA['build'].popitem()\n", "整節"),
+    ("match DATA:\n    case {'build': {'batch': n}}:\n        COUNT = n\n", "build.batch"),
+    (PICK + "COUNT = pick(DATA)\n", "build.batch"),
+    ("def go() -> int:\n    PART = DATA['build']\n    return PART['batch']\nPART = OTHER['build']\n", "build.batch"),
+], ids=["變數後來換人", "setdefault", "雙底線取鍵", "pop", "不認得的呼叫", "match", "同檔傳參數", "函式裡同名"])
+def test_retired_key_is_traced_through_scope_and_order(tmp_path: Path, body: str, word: str) -> None:
+    hits = _hits(tmp_path, {**CLEAN, "physics.direct_api": BOTH + body + "solve = 1\n"}, _with_scheme)
+    assert hits and all(_src("physics.direct_api") in hit and word in hit for hit in hits), hits
+
+
+def test_retired_key_is_traced_across_one_call(tmp_path: Path) -> None:
+    """設定在甲檔打開、傳給乙檔的函式去讀：紅在真的讀那一格的乙檔；傳別份設定進去就不紅。"""
+    files = {**CLEAN, "physics.picker": PICK}
+    for name, source in (("lent", "DATA"), ("own", "OTHER")):
+        files["physics.direct_api"] = BOTH + f"from aosr.physics.picker import pick\nsolve = pick({source})\n"
+        hits = _hits(tmp_path / name, files, _reachable("aosr.physics.picker"))
+        if source == "DATA":
+            _only(hits, _src("physics.picker", 2), "build.batch")
+        else:
+            assert hits == []
+
+
+def test_two_settings_in_one_file_are_told_apart(tmp_path: Path) -> None:
+    """同一支檔開兩份設定：從降階那份只拿殘差上限、批量拿的是完整解自己那份，合法。"""
+    body = BOTH + "LIMIT = DATA['build']['full_solve_max_relative_residual']\nCOUNT = OTHER['build']['batch']\n"
+    body += "PART = DATA['plan_room']\nPART = OTHER['build']\nAGAIN = PART.get('batch')\nsolve = 1\n"
+    assert _hits(tmp_path, {**CLEAN, "physics.direct_api": body}, _with_scheme) == []
+
+
+@pytest.mark.parametrize("name,red", [("DATA", True), ("OTHER", False)])
+def test_shared_loader_does_not_mix_up_its_callers(tmp_path: Path, name: str, red: bool) -> None:
+    """大家共用一支讀檔函式：開的是降階那份才算，別份從同一支函式出來不會被牽連。"""
+    loader = "import tomllib\ndef load(path: str) -> dict:\n    with open(path, 'rb') as file:\n        return tomllib.load(file)\n"
+    opened = BOTH.replace("tomllib.load(open(", "load((").replace("import tomllib", "from aosr.config.loader import load")
+    body = opened.replace(", 'rb')", ")") + f"solve = {name}['build']['batch']\n"
+    hits = _hits(tmp_path, {**CLEAN, "config.loader": loader, "physics.direct_api": body}, _reachable("aosr.config.loader"))
+    if red:
+        _only(hits, _src("physics.direct_api", 4), "build.batch")
+    else:
+        assert hits == []
+
+
+def test_file_and_folder_of_the_same_name_are_red(tmp_path: Path) -> None:
+    files = {"physics.report_io": "x = 1\n", "physics.report_io.__init__": "x = 2\n"}
+    _only(_hits(tmp_path, files), _src("physics.report_io"), _src("physics.report_io.__init__"), "同一個模組名")
+
+
+@pytest.mark.parametrize("files,word", [
+    ({"gradient.fresh.__init__": "def solve() -> int:\n    return 1\n", START: CLEAN[START] + "from .fresh import solve as s\n"},
+     "aosr.gradient.fresh"),
+    ({"physics.helper": "def solve_slabs() -> int:\n    return 1\n", "physics.bridge.__init__": "from ..helper import solve_slabs\n",
+      START: CLEAN[START] + "from aosr.physics.bridge import solve_slabs\n"}, "aosr.physics.bridge"),
+], ids=["新的資料夾入口", "資料夾入口轉手"])
+def test_package_door_with_content_counts_as_a_file(history: History, files: Files, word: str) -> None:
+    """資料夾入口檔裡有東西就是一支檔；只有說明文字的照舊不管。"""
+    history.start(CLEAN, _with_scheme)
+    hits = history.now({**CLEAN, **files}, _with_scheme)
+    assert any(word in hit or _src(word.removeprefix("aosr.") + ".__init__") in hit for hit in hits), hits
+    blank = {name: '"""說明。"""\nfrom __future__ import annotations\n' for name in files if name.endswith("__init__")}
+    assert history.now({**CLEAN, **blank}, _with_scheme) == []
+
+
+VIA = "from aosr.gradient.endpoint_run import "
+
+
+@pytest.mark.parametrize("name", ["gui.fresh", "gui.app"], ids=["新檔", "掛在舊檔上"])
+@pytest.mark.parametrize("body", [
+    VIA + "export_operators\n", VIA + "*\n",
+    "from aosr.gradient import endpoint_run\nX = endpoint_run.export_operators\n",
+    "def late() -> None:\n    from aosr.gui.relay import again\n",
+], ids=["具名", "整包", "點屬性", "轉兩手"])
+def test_relayed_surrogate_still_has_a_new_reader(history: History, name: str, body: str) -> None:
+    """舊檔原封不動轉出來的替身：拿轉手的那個名字，一樣是舊替身的新讀者。"""
+    before = {**OLD_SIDE, "gui.app": "x = 1\n", "gui.relay": VIA + "export_operators as again\n"}
+    history.start(before, _locked())
+    hits = history.now({**before, name: body}, _locked())
+    assert hits and all(_src(name) + ":" in hit and SCHEME_FILE in hit and "舊替身" in hit for hit in hits), hits
+
+
+def test_old_relays_and_plain_new_files_stay_green(history: History) -> None:
+    before = {**OLD_SIDE, "gui.app": VIA + "export_operators\n", "gradient.endpoint": "def plain() -> int:\n    return 1\n"}
+    history.start(before, _locked())
+    after = {**before, "gui.app": "# 改字\n" + VIA + "export_operators\n", "gui.fresh": "from aosr.gradient.endpoint import plain\n"}
+    assert history.now(after, _locked()) == []
+
+
+@pytest.mark.parametrize("word", ["surrogate_training.toml", "surrogate_reason.js"])
+def test_new_file_off_the_chain_may_not_read_retired_resources(history: History, word: str) -> None:
+    history.start(CLEAN, _with_scheme)
+    _only(history.now({**CLEAN, "gui.harmless": f"PATH = 'data/{word}'\n"}, _with_scheme), _src("gui.harmless", 1), word)
+
+
+def test_borrowing_and_launching_the_scheme_are_both_seen(tmp_path: Path) -> None:
+    body = "import subprocess\nsubprocess.run(['python', '-m', 'aosr.reporting.scheme'])\n"
+    _only(_hits(tmp_path, {**CLEAN, START: CLEAN[START] + body}, _with_scheme), _src(START, 2), "多拿了 ['<整支>']")
+
+
+@pytest.mark.parametrize("name,symbol,red", [
+    ("direct_cache", "plan_room", True), ("run", "plan_room", True), ("run", "Scheme", True),
+    ("direct_start", "plan_room", True), ("direct_start", "Scheme", False),
+])
+def test_scheme_through_another_report_file_is_still_the_scheme(tmp_path: Path, name: str, symbol: str, red: bool) -> None:
+    """直解的工作檔、它走得到的舊檔，隔一支報表檔去拿方案：跟直接拿同一個規矩。"""
+    files = {**CLEAN, "reporting.validation": "from aosr.reporting.scheme import Scheme, plan_room\n", "gradient.run": ""}
+    files[START] += "from .run import anything\n"
+    files[f"gradient.{name}"] = files.get(f"gradient.{name}", "") + f"from aosr.reporting.validation import {symbol}\n"
+
+    def change(card: Card) -> None:
+        _reachable("aosr.reporting.validation")(card)
+        card.settings["calculation_targets"] = ["gradient -> aosr.reporting.validation"]
+
+    hits = _hits(tmp_path, files, change)
+    if red:
+        _only(hits, _src(f"gradient.{name}") + ":", "aosr.reporting.scheme", symbol)
+    else:
+        assert hits == []
+
+
+FOLDER = "/".join(("src", "aosr"))
+FROM_REPORTS = f", cwd='{FOLDER}/reporting')\n"
+
+
+@pytest.mark.parametrize("tail", [
+    f"'{FOLDER}/physics/../{{0}}/{{1}}.py'])\n", f"'{FOLDER}/./{{0}}/{{1}}.py'])\n",
+    "'../{0}/{1}.py']" + FROM_REPORTS, "'-c', 'from aosr.{0} import {1}'])\n", "'-Ic', CODE.strip()] + REST)\n",
+], ids=["中間往上", "中間一點", "換了工作目錄", "短程式", "看不出的短程式"])
+def test_script_path_and_inline_code_are_resolved(tmp_path: Path, tail: str) -> None:
+    """路徑先消掉上一層與工作目錄再認；``-c`` 的短程式剖開來看它拿誰。兩道門都要。"""
+    run = "import subprocess\nsubprocess.run(['python', "
+    hidden = "CODE" in tail
+    first = {**CLEAN, "gradient.surrogate_build": "", START: CLEAN[START] + run + tail.format("gradient", "surrogate_build")}
+    hits = _hits(tmp_path / "first", first, _with_scheme)
+    assert any(("看不出目的" if hidden else "通得到舊替身 aosr.gradient.surrogate_build") in hit for hit in hits), hits
+    second = {"physics.direct_api": "", "reporting.physics_stage": run + tail.format("physics", "direct_api")}
+    if not hidden:
+        hits = _hits(tmp_path / "second", second, _ENTRY_ON)
+        assert any("物理閉包" in hit and "aosr.physics.direct_api" in hit for hit in hits), hits
+
+
+def test_inline_code_obeys_the_same_bans(tmp_path: Path) -> None:
+    code = f"import tomllib; print(tomllib.load(open('{SMALL}', 'rb'))['build']['batch'])"
+    files = {**CLEAN, START: CLEAN[START] + f'import subprocess\nsubprocess.run(["python", "-c", "{code}"])\n'}
+    _only(_hits(tmp_path / "read", files, _with_scheme), _src(START), "build.batch")
+    files[START] = CLEAN[START] + "import subprocess\nsubprocess.run(['python', '-c', 'def ('])\n"
+    _only(_hits(tmp_path / "broken", files, _with_scheme), _src(START, 5), "看不出目的")
+
+
+@pytest.mark.parametrize("argv,red", [
+    ("'-W', 'ignore', NAME", True), ("'-X', 'utf8', NAME", True), ("'--check-hash-based-pycs', 'always', NAME", True),
+    ("'-W', 'ignore', '-m', 'aosr.gradient.worker'", False), ("'-Wignore', '-X', 'utf8', '-c', 'print(1)'", False),
+])
+def test_interpreter_options_eat_their_own_value(tmp_path: Path, argv: str, red: bool) -> None:
+    files = {**CLEAN, "gradient.worker": "", START: CLEAN[START] + f"import subprocess\nsubprocess.run(['python', {argv}])\n"}
+    hits = _hits(tmp_path, files, _with_scheme)
+    if red:
+        _only(hits, _src(START, 5), "看不出目的")
+    else:
+        assert hits == []
+
+
+NAMESAKE = "def probe() -> None:\n    command = ['nvidia-smi']\n    subprocess.run(command)\n"
+
+
+def test_argument_does_not_borrow_a_namesake(history: History) -> None:
+    """別支函式裡同名的變數看得出目的，不代表這支函式的參數也看得出；新增一列一樣的也算新的。"""
+    before = {**CLEAN, "gradient.cli": "import subprocess\n" + NAMESAKE}
+    history.start(before, _with_scheme)
+    fresh = "def new_task(command: list[str]) -> None:\n    subprocess.run(command)\n"
+    once = {**before, "gradient.cli": before["gradient.cli"] + fresh}
+    _only(history.now(once, _with_scheme), _src("gradient.cli", 6), "看不出目的")
+    history.start(once, _with_scheme)
+    assert history.now(once, _with_scheme) == []
+    assert history.now({**once, "gradient.cli": once["gradient.cli"] + fresh.replace("new_task", "again")}, _with_scheme)
+
+
+def test_outer_entry_that_touches_direct_code_shows_its_launches(history: History) -> None:
+    uses = "from aosr.gradient.direct_start import KEEP\n"
+    history.start({**CLEAN, "gui.app": "x = 1\n"}, _with_scheme)
+    _only(history.now({**CLEAN, "gui.app": uses + LAUNCH}, _with_scheme), _src("gui.app", 6), "看不出目的")
+    history.start({**CLEAN, "gui.app": LAUNCH}, _with_scheme)
+    assert history.now({**CLEAN, "gui.app": uses + LAUNCH}, _with_scheme) == []
+
+
+@pytest.mark.parametrize("call,red", [
+    ('"/api/gradient/schemes/demo/surrogate/plan"', True), ('"/api/gradient/schemes/" + name + "/surrogate"', True),
+    ('"/api/gradient/surrogates/demo/stop"', True), ('"/api/gradient/jobs"', False),
+    ('"/api/gradient/schemes/demo/plan"', False),
+])
+def test_filled_in_route_is_the_same_route(tmp_path: Path, call: str, red: bool) -> None:
+    """路由裡 ``{name}`` 那一段填了真的名字、或用加號接起來，還是同一條；程式與網頁檔都算。"""
+    page = {**CLEAN, PAGE: f"fetch({call});\n", START: CLEAN[START] + f"PAGE = '{PAGE}'\n"}
+    code = {**CLEAN, START: CLEAN[START] + f"def ask(name: str) -> str:\n    return {call}\n"}
+    for name, files, where in (("page", page, f"{FOLDER}/{PAGE}:1"), ("code", code, _src(START, 5))):
+        hits = _hits(tmp_path / name, files, _with_scheme)
+        assert bool(hits) is red and all(where in hit and "surrogate" in hit for hit in hits), hits
+
+
+# ── 十四、真卡釘住的名冊（釘的是「誰」；凍結線連「哪幾桶」都釘）──────────────
 
 SETTINGS = _real_settings()
 FROZEN = {
@@ -1122,7 +1332,8 @@ def test_real_card_shared_data_only_shrinks_and_keeps_its_dates() -> None:
 
 def test_real_card_frozen_lines_only_name_the_original_readers() -> None:
     entries = by_design_entries(REAL, layers.BY_DESIGN_KEYS, CARD.as_posix())
-    assert entries
+    # 桶一個都不准少、也不准改列別類：整桶真的歸零要撤，連這裡一起改、一起送審。
+    assert {(setting_text(entry, "source"), setting_text(entry, "target")) for entry in entries} == set(FROZEN)
     for entry in entries:
         source = setting_text(entry, "source")
         allowed = {f"aosr.{source}.{name}" for name in FROZEN[source, setting_text(entry, "target")].split()}
