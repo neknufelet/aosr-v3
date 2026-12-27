@@ -330,8 +330,8 @@ def test_ledger_repair_never_touches_an_old_book(two_old_jobs: Path) -> None:
         lambda: templates.append_template_rows(template_path, template, ()),
         lambda: templates.truncate_template_rows(template_path, template, 0),
         lambda: templates.create_template_ledger(template_path, template))
-    for call in calls:
-        with nothing_written(two_old_jobs), pytest.raises(ValueError):
+    for call in calls:  # 認拒絕的種類：標頭對不上也是 ValueError，只認那個就分不出是不是判權擋的
+        with nothing_written(two_old_jobs), pytest.raises(folder_files.ReadOnlyFolder):
             call()
 
 
