@@ -40,6 +40,10 @@ v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟�
 #2176（版本不升）：標頭多兩格，單步改善早停的門檻 ``retune_improvement_stop`` 與重調步數上限 ``retune_max_steps``，成對、只收真正的
 數值；重調段的停止原因多「單步改善早停」。讀回時照帳本自己記的值與步數逐步重算（:func:`check_retune_stops`），「單步改善早停」與
 「步數到上限」互換、該停沒停都拒收。沒有這條規則的兩格都不寫、缺了讀成沒有：舊帳本照讀，接續由設定指紋擋。
+
+v8（#2208）：直接求解寫的帳本。標頭多記求解方式、模型摘要、輸入版本與殘差上限，``input_hash`` 由前三樣算出來
+（:func:`direct_input_hash`）；每一列多記那一次求值的最大殘差與修正步數。分數的形狀同 v7。v4～v7 是舊替身流程留下的：
+只准讀，建檔、接續、截尾與補修尾行一律在動檔案之前就拒絕（:func:`require_writable_version`）。
 """
 from __future__ import annotations
 
@@ -64,6 +68,7 @@ from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
 from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
+from aosr.gradient.folder_files import DIRECT_SOLVER, refuse_write_into, require_direct, require_writable_version
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
 from aosr.gradient.descent_stop import RETUNE_PHASES, STOP_REASONS, STOP_SMALL_GAIN, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule, retune_rule
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
@@ -81,6 +86,8 @@ DEVICE_DEPENDENT_FIELDS: Final = ("fixed_normal", "fixed_early", "fixed_late_alp
 # 評分常數裡刻意不進指紋的欄：斜牆照哪一面繼承散射，由方案檔雜湊與標頭 ``scattering_digests`` 守（審查 M1，見 objective_fingerprint）。
 FINGERPRINT_SKIPPED_FIELDS: Final = ("fixed_scattering_source",)
 LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v7"
+# 直接求解寫的（#2208）；上面那一版與更舊的都是舊替身流程，只准讀。
+DIRECT_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v8"
 # 六類、舊低頻尺（低頻兩分項加大峰代理，#2142 之前）：唯讀，接續與寫入拒收。
 OLD_RULER_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v6"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
@@ -105,6 +112,54 @@ _CANDIDATE_ID: Final = re.compile(r"^(?P<surface>.+):(?P<direction>thinner|thick
 # 讀回帳本時重算兩個分數恆等式的容差：編譯後的新合分、舊合分跟 Python 浮點照同一組常數重算，差在幾個末位內
 # （加法與乘除的次序、XLA 可合成融合乘加）。尺是那一格本身的這麼多個末位（``np.spacing``）；考卷用同一個數。
 SCORE_IDENTITY_ULPS: Final = 4
+
+
+def direct_input_hash(*, solver: str, model_digest: str, input_version: str) -> str:
+    """直解帳本的 ``input_hash``：求解方式、模型摘要、輸入版本三樣一起算；任一樣換了就接不上。"""
+    content = json.dumps({"input": input_version, "model": model_digest, "solver": solver}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+class DirectSolve(BaseModel):
+    """兩本帳標頭共用：直解的求解方式、模型摘要、輸入版本與殘差上限。直解的帳本四格都要有，舊帳本一格都不准有。"""
+
+    model_config = _FROZEN
+    solver: Literal["direct"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    direct_model_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
+    input_version: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    residual_limit: float | None = Field(default=None, gt=0.0, exclude_if=lambda value: value is None)
+
+    def check_direct(self, direct: bool, input_hash: str, program_fingerprint: str | None) -> None:
+        """照標頭版本核這四格的有無，並重算 ``input_hash``。"""
+        model, version = self.direct_model_digest, self.input_version
+        if not direct:
+            if any(item is not None for item in (self.solver, model, version, self.residual_limit)):
+                raise ValueError("舊版帳本的標頭不可帶直接求解的格子")
+            return
+        if self.solver != DIRECT_SOLVER or model is None or version is None or self.residual_limit is None or program_fingerprint is None:
+            raise ValueError("直接求解的帳本標頭要記求解方式、模型摘要、輸入版本、殘差上限與程式指紋")
+        if input_hash != direct_input_hash(solver=self.solver, model_digest=model, input_version=version):
+            raise ValueError("直接求解的帳本標頭：input_hash 不是由求解方式、模型摘要與輸入版本算出來的")
+
+
+class SolvedRow(BaseModel):
+    """兩本帳的列共用：那一次求值的最大殘差與修正步數；直解的列兩格都要有，舊帳本沒有。"""
+
+    model_config = _FROZEN
+    max_residual: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
+    refinement_steps: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None)
+
+
+def check_solved_rows(residual_limit: float | None, rows: Sequence[SolvedRow], where: str) -> None:
+    """標頭有殘差上限（直解）的，每一列都要記殘差與修正步數、殘差不可超過上限；沒有的（舊帳本）每一列都不准記。"""
+    for index, row in enumerate(rows):
+        if residual_limit is None:
+            if row.max_residual is not None or row.refinement_steps is not None:
+                raise ValueError(f"{where}第 {index} 列：舊版帳本不可帶殘差與修正步數")
+        elif row.max_residual is None or row.refinement_steps is None:
+            raise ValueError(f"{where}第 {index} 列沒記最大殘差或修正步數")
+        elif row.max_residual > residual_limit:
+            raise ValueError(f"{where}第 {index} 列的最大殘差 {row.max_residual:g} 超過上限 {residual_limit:g}，那一次沒解好，不准記成分數")
 
 
 class ScoreConstants(BaseModel):
@@ -267,13 +322,13 @@ def check_same_point(pairs: Iterable[tuple[PointRow, PointRow]], where: str) -> 
             raise ValueError(f"{same}，左右聲道差有沒有超過硬底線卻記得不同")
 
 
-class MaterialGradientHeader(BaseModel):
+class MaterialGradientHeader(DirectSolve):
     """帳本第一列：替身身分、每面（面代號, preset id 或 None）、θ 變數名順序、設定指紋、評分常數指紋、
     不貼的面各自保留的原牆材料摘要；安裝方式（剛背不寫、缺這一格讀成剛背；貼在原牆上時 ``kept_digests`` 也收
     貼樣板那幾面背後的原牆）。"""
 
     model_config = _FROZEN
-    ledger_version: Literal["aosr.material_gradient_ledger.v7", "aosr.material_gradient_ledger.v6", "aosr.material_gradient_ledger.v5", "aosr.material_gradient_ledger.v4"]
+    ledger_version: Literal["aosr.material_gradient_ledger.v8", "aosr.material_gradient_ledger.v7", "aosr.material_gradient_ledger.v6", "aosr.material_gradient_ledger.v5", "aosr.material_gradient_ledger.v4"]
     input_hash: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
     physics_identity: str = Field(min_length=1)
@@ -312,11 +367,12 @@ class MaterialGradientHeader(BaseModel):
             raise ValueError(f"{LEDGER_VERSION} 的標頭要記分數常數（score_constants），上一版沒有")
         if self.ledger_version == LEGACY_LEDGER_VERSION and self.score_constants is not None and self.score_constants.category_weights is not None:
             raise ValueError("舊 v5 標頭沒有六類 category_weights")
-        if self.ledger_version in (LEDGER_VERSION, OLD_RULER_LEDGER_VERSION) and (
+        if self.ledger_version in (DIRECT_LEDGER_VERSION, LEDGER_VERSION, OLD_RULER_LEDGER_VERSION) and (
                 self.score_constants is None or self.score_constants.category_weights is None):
-            raise ValueError("六類 v7／v6 標頭缺 category_weights")
-        if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version == LEDGER_VERSION):
-            raise ValueError("v7 標頭記三項低頻尺的三軸權重；v6 與更舊的是舊低頻尺")
+            raise ValueError("六類 v8／v7／v6 標頭缺 category_weights")
+        if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version in (DIRECT_LEDGER_VERSION, LEDGER_VERSION)):
+            raise ValueError("v8、v7 標頭記三項低頻尺的三軸權重；v6 與更舊的是舊低頻尺")
+        self.check_direct(self.ledger_version == DIRECT_LEDGER_VERSION, self.input_hash, self.program_fingerprint)
         check_rule_pair(self)
         return self
 
@@ -425,7 +481,7 @@ class RoundDecision(BaseModel):
         return self
 
 
-class MaterialGradientRow(BaseModel):
+class MaterialGradientRow(SolvedRow):
     """一列：全帳本第幾列（從 0 起連號）、階段、第幾輪、哪個候選、θ（float.hex）、值（新合分）、舊合分、三分項、
     梯度範數、步長、秒數、停止原因、最後一次試的步長、這段求值次數、取法、跳點、決定。
 
@@ -825,7 +881,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
     """全帳本連號、θ 長度等於變數數、前段階段不倒退、每段下降的停止原因恰在最後一列、迴圈一輪一輪的列序與決定一致、
     累計求值次數逐輪相加。最後一輪可以沒寫完（寫到一半斷掉的帳本，接續時丟掉那半輪）。"""
     surface_ids = tuple(surface_id for surface_id, _ in header.surfaces)
-    component_count = {LEDGER_VERSION: 11, OLD_RULER_LEDGER_VERSION: 11, LEGACY_LEDGER_VERSION: 3, PRE_PROXY_LEDGER_VERSION: 2}[header.ledger_version]
+    component_count = {DIRECT_LEDGER_VERSION: 11, LEDGER_VERSION: 11, OLD_RULER_LEDGER_VERSION: 11, LEGACY_LEDGER_VERSION: 3, PRE_PROXY_LEDGER_VERSION: 2}[header.ledger_version]
     for index, row in enumerate(rows):
         if len(row.components) != component_count:
             raise ValueError(f"第 {index} 列的形狀跟標頭版本 {header.ledger_version} 不同"
@@ -858,6 +914,7 @@ def check_rows(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRo
             total = last.decision.total_evaluations
     if header.score_constants is not None:
         check_scores(header.score_constants, rows)
+    check_solved_rows(header.residual_limit, rows, "帳本")
     twice = neighbours_at_one_point(rows, lambda row: row.theta_hex)
     check_same_point(twice, "帳本")
     check_retune_stops(rows, header, "帳本")
@@ -876,14 +933,17 @@ def _rerun_text(version: object) -> str:
     return OLD_RULER_RERUN_TEXT if version == OLD_RULER_LEDGER_VERSION else f"六類目標之前的帳本；{PROXY_RERUN_TEXT}"
 
 
-def _current(header: MaterialGradientHeader) -> None:
-    if header.ledger_version != LEDGER_VERSION:
+def _current(path: Path, header: MaterialGradientHeader) -> None:
+    """動檔案之前先判權：只寫直解的版本，而且不寫進已經有舊紀錄的資料夾（#2208）。"""
+    if header.ledger_version not in (LEDGER_VERSION, DIRECT_LEDGER_VERSION):
         raise ValueError(f"只寫 {LEDGER_VERSION} 的帳本，收到 {header.ledger_version}；{_rerun_text(header.ledger_version)}")
+    require_writable_version("ledger", header.ledger_version)
+    refuse_write_into(path.parent)
 
 
 def write_ledger(path: Path, header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> None:
     """獨佔建檔（已有檔案即丟錯），先驗整段再逐列寫，每列 flush 與 fsync；只寫這一版。"""
-    _current(header)
+    _current(path, header)
     checked_header = MaterialGradientHeader.model_validate(header.model_dump())
     checked = tuple(MaterialGradientRow.model_validate(row.model_dump()) for row in rows)
     check_rows(checked_header, checked)
@@ -895,7 +955,7 @@ def write_ledger(path: Path, header: MaterialGradientHeader, rows: Sequence[Mate
 
 def append_rows(path: Path, header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> None:
     """接在既有帳本後面寫：先讀回整本（標頭要等於 ``header``），連同新列一起驗，再逐列寫、每列 flush 與 fsync。"""
-    _current(header)
+    _current(path, header)
     _, existing = read_ledger(path, expected_header=header)
     checked = tuple(MaterialGradientRow.model_validate(row.model_dump()) for row in rows)
     check_rows(header, (*existing, *checked))
@@ -928,6 +988,8 @@ def _save_partial_tail(path: Path, tail: bytes) -> None:
 
 def truncate_rows(path: Path, header: MaterialGradientHeader, keep: int) -> None:
     """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪或斷電半列）；破尾先留證據，截完整本再驗一次。"""
+    _current(path, header)
+    require_direct(path.parent)
     lines, tail = _split_complete_lines(path, allow_partial_tail=True)
     _, rows = read_ledger(path, expected_header=header, allow_partial_tail=True)
     if not 0 <= keep <= len(rows):
@@ -943,7 +1005,8 @@ def truncate_rows(path: Path, header: MaterialGradientHeader, keep: int) -> None
 
 
 def trim_partial_tail(path: Path, header: MaterialGradientHeader) -> tuple[MaterialGradientHeader, tuple[MaterialGradientRow, ...]]:
-    """接續讀回前若尾端有斷電半列，先驗前面所有完整列、存證並截除破尾，再回完整列。"""
+    """接續讀回前若尾端有斷電半列，先驗前面所有完整列、存證並截除破尾，再回完整列。截尾是寫檔：舊帳本連讀都不往下走。"""
+    _current(path, header)
     parsed = read_ledger(path, expected_header=header, allow_partial_tail=True)
     if not path.read_bytes().endswith(b"\n"):
         truncate_rows(path, header, len(parsed[1]))
@@ -967,7 +1030,7 @@ def read_ledger(path: Path, *, expected_header: MaterialGradientHeader | None = 
                          f"不能接續；這一版只收 {LEDGER_VERSION}，要重跑")
     if version in LEGACY_LEDGER_VERSIONS and not (legacy and (expected_header is None or expected_header.ledger_version == version)):
         raise ValueError(f"帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {LEDGER_VERSION}")
-    if version not in (LEDGER_VERSION, *LEGACY_LEDGER_VERSIONS):
+    if version not in (DIRECT_LEDGER_VERSION, LEDGER_VERSION, *LEGACY_LEDGER_VERSIONS):
         raise ValueError(f"帳本版本是 {version!r}，這一版只收 {LEDGER_VERSION}；舊版帳本不做相容，要重跑")
     refuse_null_rule(document, "帳本")
     header = MaterialGradientHeader.model_validate_json(lines[0])

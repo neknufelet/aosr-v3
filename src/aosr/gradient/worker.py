@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Final, Literal
 import jax
 
 from aosr import runtime
+from aosr.gradient import folder_files
 from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
 from aosr.gradient.endpoint_run import run_endpoint
 from aosr.gradient.material_gradient import SearchStopped, StopCheck, Unestimable
@@ -72,10 +73,23 @@ def _status(folder: Path, state: State, started_at: str, message: str | None = N
         template_rounds_done=template_rounds, pid=os.getpid(), message=message))
 
 
+def _read_only(folder: Path) -> str | None:
+    """這個資料夾不准動的原因（舊流程、混版、認不出）；准動是 None。直接叫工人的也要在寫任何狀態之前過這一關（#2208）。"""
+    try:
+        folder_files.require_direct(folder)
+    except folder_files.ReadOnlyFolder as error:
+        return str(error)
+    return None
+
+
 def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
     """跑一次（開始或接續），寫狀態檔與結果檔（結果檔由 ``run_search``／``resume_search`` 跑完時寫），回離開碼。
 
     初始 running 寫入也在中斷處理範圍內，寫完就中斷仍須記 interrupted。"""
+    if (refused := _read_only(folder)) is not None:
+        sys.stderr.write(f"梯度搜尋失敗：{refused}\n")
+        return EXIT_FAILED
+
     def interruptible_stop() -> bool:
         if _INTERRUPTED.is_set():
             raise KeyboardInterrupt
@@ -120,6 +134,9 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
 
 def run_endpoint_worker(folder: Path, *, workers: int = 1, device: Device = "cpu") -> int:
     """終點一次：寫 ``scheme-endpoint.json`` 與 ``endpoint.json``，回離開碼；不寫狀態檔。"""
+    if (refused := _read_only(folder)) is not None:
+        sys.stderr.write(f"終點失敗：{refused}\n")
+        return EXIT_FAILED
     try:
         checked_device_workers(device, workers)
         if runtime.jax_settings() != ("cpu", True):

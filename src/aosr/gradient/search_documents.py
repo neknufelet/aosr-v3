@@ -2,6 +2,8 @@
 
 從 ``aosr.gradient.run`` 拆出來（#1628，那一支貼著單檔行數上限）：版本代號、檔案內容的型別、資料夾名怎麼算、讀寫與各種摘要。
 這裡只認資料，不跑搜尋、不開替身；各版本的來歷見 ``run`` 開頭。呼叫端照舊從 ``run`` 拿，那邊明示再匯出。
+
+專案 v2（:class:`DirectProject`）與結果 v10／v11（#2208）是直接求解寫的；v1 與 v3～v9 是舊替身流程留下的，只准讀。
 """
 from __future__ import annotations
 
@@ -13,9 +15,9 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, Mount
 from aosr.gradient.boundary import partition_identity, scheme_patch_keys
@@ -24,7 +26,10 @@ from aosr.gradient.fixed_candidates import FixedCandidateCheck
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, check_surface_left,
 )
-from aosr.gradient.folder_files import PROJECT_FILE, RESULT_FILE
+from aosr.gradient.folder_files import (
+    DOCUMENTS, FOLDER_DOCUMENTS, PROJECT_FILE, RESULT_FILE, refuse_write_into, require_direct,
+    require_writable_version,
+)
 from aosr.gradient.gpu import Device, LegacyPrecisionComparison, PrecisionComparison
 from aosr.gradient.material_gradient_ledger import OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT
 from aosr.gradient.surrogate_fixed_checks import check_units_covered
@@ -32,10 +37,14 @@ from aosr.gradient.ties import Ties, checked_ties
 from aosr.physics.fem_reduced import checked_axis
 from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck
-from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.scheme import Scheme
 
 PROJECT_VERSION: Final = "aosr.material_gradient_project.v1"
+# 直接求解寫的專案與結果（#2208）；其他版本只准讀。
+DIRECT_PROJECT_VERSION: Final = "aosr.material_gradient_project.v2"
+DIRECT_RESULT_VERSION: Final = "aosr.material_gradient_result.v10"
+DIRECT_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v11"
+DIRECT_RESULT_VERSIONS: Final = (DIRECT_RESULT_VERSION, DIRECT_MOUNTED_RESULT_VERSION)
 # 專案外殼仍向後相容、CPU 位元組不變；六類由目標指紋換版，舊顯卡比較另在接續閘門明拒。
 RESULT_VERSION: Final = "aosr.material_gradient_result.v8"
 # 六類、舊低頻尺（#2142 之前，剛背 v6、貼牆 v7）：報告准讀並標明舊尺，終點與接續不收。
@@ -49,16 +58,18 @@ LOW_FREQUENCY_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v5"
 LEGACY_RESULT_VERSIONS: Final = (*OLD_RULER_RESULT_VERSIONS, LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION, "aosr.material_gradient_result.v3")
 # 上一版（梯度目標還沒有大峰代理項）：報告准讀，終點與接續不收。
 LEGACY_RESULT_VERSION: Final = "aosr.material_gradient_result.v3"
-_ON_WALL_VERSIONS: Final = (MOUNTED_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION)
+_ON_WALL_VERSIONS: Final = (DIRECT_MOUNTED_RESULT_VERSION, MOUNTED_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION)
 _AXES: Final = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat")
 _OLD_RULER_COMPONENTS: Final = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db")
 _CATEGORY_COMPONENTS: Final = ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
                                "low_frequency_cost", "objective_total", "product_total")
+_SURROGATE_BUILD_FILES: Final = "aosr.gradient.surrogate_"
 FREQUENCY_RULER: Final = "fem_reduced_holdout_frequency_db"
 BAND_RULER: Final = "fem_reduced_holdout_band_db"
 SCORE_RULER: Final = "fem_reduced_holdout_score"
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 _SHA256 = r"^[0-9a-f]{64}$"
+Sha256 = Annotated[str, Field(pattern=_SHA256)]
 
 
 class GradientProject(BaseModel):
@@ -141,6 +152,96 @@ class GradientProject(BaseModel):
         return self
 
 
+class StartCheck(BaseModel):
+    """開跑前的試解：試了幾個頻點、最大殘差、最多修正幾步、花幾秒。沒過的不會寫出專案檔。"""
+
+    model_config = _FROZEN
+    frequencies: int = Field(ge=1, strict=True)
+    max_residual: float = Field(ge=0.0)
+    max_refinement_steps: int = Field(ge=0, strict=True)
+    seconds: float = Field(ge=0.0)
+
+
+class DirectProject(BaseModel):
+    """``project.json`` v2：直接求解的一次搜尋的輸入與身分（#2208）。沒有替身、驗證收據與固定材料留出驗證那幾格。
+
+    ``direct_model_digest`` 是固定模型的摘要，``slab_cuts`` 是每一片材料層的切面（片 → 離牆公尺，由小到大）；
+    ``refinement_target``、``residual_limit`` 是這一次求解用的修正目標與殘差上限，``start_check`` 是開跑前的試解。
+    其餘各格的意思同 v1；``input_version`` 是網頁開跑輸入那一版的指紋。資料夾名由 :func:`direct_gradient_id` 算。"""
+
+    model_config = _FROZEN
+    format_version: Literal["aosr.material_gradient_project.v2"]
+    solver: Literal["direct"]
+    gradient_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    input_version: str = Field(min_length=1)
+    direct_model_digest: Sha256
+    slab_cuts: dict[str, tuple[float, ...]]
+    refinement_target: float = Field(gt=0.0)
+    residual_limit: float = Field(gt=0.0)
+    start_check: StartCheck
+    scheme_path: str
+    scheme_sha256: Sha256
+    presets: tuple[str | None, ...] = Field(min_length=1)
+    purpose: str = Field(min_length=1)
+    settings_path: str
+    settings_fingerprint: Sha256
+    template_settings_fingerprint: Sha256
+    objective_settings_fingerprint: Sha256
+    program_fingerprint: str = Field(min_length=1)
+    capabilities_path: str
+    physics_identity: str = Field(min_length=1)
+    mesh_hash: str = Field(min_length=1)
+    source_points: dict[str, PointHex] = Field(min_length=1)
+    receiver_points: dict[str, PointHex] = Field(min_length=1)
+    boundary_patches: tuple[tuple[str, str], ...] = Field(default=(), exclude_if=lambda value: not value)
+    engine_commit: str | None
+    started_at: str
+    mount: Mount = Field(default=MOUNT_RIGID, exclude_if=lambda value: value == MOUNT_RIGID)
+    fixed_surfaces: FixedSurfaces = Field(default_factory=dict, exclude_if=lambda value: not value)
+    max_depths: MaxDepths = Field(default_factory=dict, exclude_if=lambda value: not value)
+    device: Device = "cpu"
+    max_steps: int | None = Field(default=None, gt=0, strict=True, exclude_if=lambda value: value is None)
+    materials_path: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    materials_sha256: Sha256 | None = Field(default=None, exclude_if=lambda value: value is None)
+    allowed_targets: AllowedTargets = Field(default_factory=dict, exclude_if=lambda value: not value)
+    ties: Ties = Field(default=(), exclude_if=lambda value: not value)
+    ranges: ZoneRanges = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+    @field_validator("slab_cuts")
+    @classmethod
+    def _cuts(cls, value: dict[str, tuple[float, ...]]) -> dict[str, tuple[float, ...]]:
+        if any(low >= high for cuts in value.values() for low, high in zip((0.0, *cuts), cuts)):
+            raise ValueError("材料層的切面要大於 0、由小到大、不可重複")
+        return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        check_surface_left(self.fixed_surfaces, len(self.presets))
+        check_fixed_depth_conflicts(self.fixed_surfaces, self.max_depths)
+        if (self.materials_path is None) != (self.materials_sha256 is None):
+            raise ValueError("材料快照的路徑與 SHA-256 要一起記，或都不記")
+        if self.start_check.max_residual > self.residual_limit:
+            raise ValueError("開跑前試解的殘差超過上限，不准開跑")
+        if self.gradient_id != direct_gradient_id(self):
+            raise ValueError("專案的資料夾名跟它記的輸入算出來的不同")
+        return self
+
+
+def direct_gradient_id(project: DirectProject) -> str:
+    """直解搜尋的資料夾名：整份專案（扣掉名字本身、開始時刻、引擎提交、試解花的時間與檔案放哪）正規化 JSON 的 SHA-256
+    前 32 位。求解方式、模型、輸入版本、切面、修正目標與殘差上限都算在內：換了任一樣就是另一個資料夾。"""
+    identity = project.model_dump(mode="json", exclude={
+        "gradient_id", "started_at", "engine_commit", "start_check", "scheme_path", "settings_path", "capabilities_path", "materials_path"})
+    content = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:32]
+
+
+def read_direct_project(folder: Path) -> DirectProject:
+    """讀 v2 專案；舊的、混的、認不出的在讀內容之前就拒收。"""
+    require_direct(folder)
+    return DirectProject.model_validate_json((folder / PROJECT_FILE).read_bytes())
+
+
 class SurfaceSpec(BaseModel):
     """一面的規格：面代號、preset（不貼的面 None）、棉板厚度與空腔（公尺；不貼的面都是 None、沒有空腔層的空腔是 None）、
     材料摘要（``endpoint.design_digest``：有樣板的面是換 θ 之前的樣板構造的——貼在原牆上是貼牆構造的、不貼的面是保留的
@@ -191,10 +292,11 @@ class GradientResult(BaseModel):
     貼牆構造的；剛背的搜尋照舊寫 v4（沒有安裝方式那一格就是剛背，終點照收）。v2 與更舊的檔不收。
     v8（剛背）／v9（貼在原牆上）（#2142）：低頻那一類是跟 02、04 同一把的三項低頻尺，``screening_total`` 就是低頻那一類的
     代價、``components`` 前三格換成三軸；v6／v7 是舊低頻尺，只准報告讀。
+    v10（剛背）／v11（貼在原牆上）（#2208）：直接求解寫的，分項同 v8／v9，另記整場的最大殘差與最多修正幾步。
     """
 
     model_config = _FROZEN
-    format_version: Literal["aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4",
+    format_version: Literal["aosr.material_gradient_result.v11", "aosr.material_gradient_result.v10", "aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4",
                             "aosr.material_gradient_result.v3"]
     gradient_id: str
     surfaces: tuple[SurfaceSpec, ...]
@@ -211,10 +313,15 @@ class GradientResult(BaseModel):
     template_evaluations: int = Field(ge=0, strict=True)
     ledger_sha256: str = Field(pattern=_SHA256)
     template_ledger_sha256: str = Field(pattern=_SHA256)
+    max_residual: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
+    max_refinement_steps: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _version_matches_content(self) -> Self:
-        current = self.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION)
+        direct = self.format_version in DIRECT_RESULT_VERSIONS
+        if any((value is not None) != direct for value in (self.max_residual, self.max_refinement_steps)):
+            raise ValueError(f"{DIRECT_MOUNTED_RESULT_VERSION} 與 {DIRECT_RESULT_VERSION} 要記最大殘差與修正步數；更舊的沒有這兩格")
+        current = direct or self.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION)
         pre_proxy = self.format_version == LEGACY_RESULT_VERSION
         wanted = _AXES if current else _OLD_RULER_COMPONENTS[:2] if pre_proxy else _OLD_RULER_COMPONENTS
         present = tuple(name for name in (*_AXES, *_OLD_RULER_COMPONENTS) if getattr(self.components, name) is not None)
@@ -248,7 +355,7 @@ def file_sha256(path: Path) -> str:
 
 def manifest_sha256(npz_path: Path) -> str:
     """替身 manifest 記的整份摘要（manifest 自己核過才可信；呼叫端先過 :func:`load_validated_reduced`）。"""
-    return manifest_sha256_of(manifest_path(npz_path).read_bytes())
+    return manifest_sha256_of(npz_path.with_name(f"{npz_path.stem}.manifest.json").read_bytes())
 
 
 def manifest_sha256_of(content: bytes) -> str:
@@ -337,14 +444,22 @@ def parse_result(content: bytes, *, legacy: bool = False) -> GradientResult:
     if version in LEGACY_RESULT_VERSIONS and not legacy:
         raise ValueError(f"{RESULT_FILE} 版本是 {version!r}（六類目標之前），{PROXY_RERUN_TEXT}；"
                          f"這一版只收 {RESULT_VERSION}（剛背）與 {MOUNTED_RESULT_VERSION}（貼在原牆上）")
-    if version not in (RESULT_VERSION, MOUNTED_RESULT_VERSION, *LEGACY_RESULT_VERSIONS):
+    if version not in (*DIRECT_RESULT_VERSIONS, RESULT_VERSION, MOUNTED_RESULT_VERSION, *LEGACY_RESULT_VERSIONS):
         raise ValueError(f"{RESULT_FILE} 版本是 {version!r}，這一版只收 {RESULT_VERSION}（剛背）與 "
                          f"{MOUNTED_RESULT_VERSION}（貼在原牆上）；跑 resume 會從帳本重建、覆寫成這一版")
     return GradientResult.model_validate_json(content)
 
 
 def write_json_atomic(path: Path, value: BaseModel) -> None:
-    """同資料夾暫存檔寫完、flush 與 fsync 後換名：讀的人只會看到完整的舊檔或完整的新檔。"""
+    """同資料夾暫存檔寫完、flush 與 fsync 後換名：讀的人只會看到完整的舊檔或完整的新檔。
+
+    建暫存檔之前先判權（#2208）：舊流程的資料夾一個檔都不寫；有版本的那幾種紀錄只准寫直解的版本。
+    建舊替身的那個資料夾不是搜尋資料夾（它的 ``result.json`` 是另一種檔），不歸這一條管。"""
+    if not str(getattr(value, "schema_version", "")).startswith(_SURROGATE_BUILD_FILES):
+        kind = next((kind for kind in FOLDER_DOCUMENTS if DOCUMENTS[kind].file == path.name), None)
+        if kind is not None:
+            require_writable_version(kind, getattr(value, DOCUMENTS[kind].key, None))
+        refuse_write_into(path.parent)
     descriptor, name = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
     temporary = Path(name)
     try:

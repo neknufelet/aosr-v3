@@ -66,7 +66,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Final
 
 from aosr import runtime
-from aosr.gradient import gpu_cards
+from aosr.gradient import folder_files, gpu_cards
 from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
@@ -361,6 +361,7 @@ def _start(args: argparse.Namespace) -> int:
     from aosr.gradient.surrogate_fixed_checks import configuration_document
     from aosr.gradient.ties import parse_ties
 
+    folder_files.require_writable_version("project", run.PROJECT_VERSION)  # 舊流程不再開新的（#2208），讀檔、建資料夾之前就停
     _report_search_compute(args)
     fixed, caps, allowed, ties, ranges = parse_fixed_surfaces(args.fixed_surface, surfaces=len(args.presets)), parse_max_depths(args.max_depth), parse_allowed_targets(args.allowed), parse_ties(args.tie), parse_ranges(args.range)
     scheme_path, surrogate, settings_path, root = args.scheme.resolve(), args.surrogate.resolve(), args.settings.resolve(), args.root.resolve()
@@ -856,6 +857,7 @@ def _resume(args: argparse.Namespace) -> int:
     from aosr.reporting.physics_identity import physics_identity
 
     folder = args.folder.resolve()
+    folder_files.require_direct(folder)
     project = run.read_project(folder)
     card = getattr(args, "gpu_index", None)  # 自己組參數的呼叫者沒有這一格＝沒指定
     if card is not None and project.device != "gpu":
@@ -863,6 +865,7 @@ def _resume(args: argparse.Namespace) -> int:
     if args.compute_check:
         sys.stderr.write(f"第三階段搜材料 {checked_search_compute(project.device)}\n")
     with _locked(folder) as descriptor:
+        folder_files.require_direct(folder)
         marker = folder / run.STOP_FILE
         # 第一次只讀、不拿停止記號鎖：拿鎖要建 .stop-lock，核對拒收的接續就在資料夾多留一個檔（#1922）。
         # 停止記號是整份換上去的（_write_stop_marker），不拿鎖也讀不到寫一半的記號。
@@ -889,8 +892,10 @@ def _stop(args: argparse.Namespace) -> int:
     from aosr.gradient import run
 
     folder = args.folder.resolve()
+    folder_files.require_direct(folder)
     run.read_project(folder)
     with _stop_marker_lock(folder):
+        folder_files.require_direct(folder)
         _write_stop_marker(folder / run.STOP_FILE)
     sys.stdout.write(f"已建停止記號 {folder / run.STOP_FILE}；子行程在下一次求值之前停\n")
     return 0
@@ -902,6 +907,7 @@ def _endpoint(args: argparse.Namespace) -> int:
 
     checked_device_workers(args.device, args.workers)
     folder = args.folder.resolve()
+    folder_files.require_direct(folder)
     run.read_project(folder)
     if args.compute_check:
         if args.device == "gpu":
@@ -910,6 +916,7 @@ def _endpoint(args: argparse.Namespace) -> int:
             resolved_device("gpu", 1, 0)  # 套件、卡、試解一題：用不了就在開子行程之前停下，不退回處理器
         sys.stderr.write(f"算終點 {checked_endpoint_compute(args.device, args.workers)}\n")
     with _locked(folder) as descriptor:
+        folder_files.require_direct(folder)
         if args.device == "gpu":
             return _spawn_and_wait(folder, "endpoint", descriptor, workers=args.workers, device=args.device)
         if args.workers == 1:
