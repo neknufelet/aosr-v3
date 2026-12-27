@@ -8,7 +8,7 @@
 
 候選的**產生**（:func:`candidates_from_gradient`）跟候選的**確認、停止與帳本**（:func:`confirmation_round`、
 :func:`run_rounds`）分開：今天候選只有「同一面、同一家族、換到相鄰的合法厚度」一種，不換樣板（紙第 4 條）。
-本模組只執行替身低頻目標的候選比較；尚未實作決策紙第 2 條要求的候選確認與終點大峰檢查，待完整模型確認階段補齊。
+目標函式不管聲壓是誰算的（完整直解或舊替身），由呼叫端交進來。
 
 純函式，沒有命令列、沒有行程、不印東西；同一起點重跑逐位相同（秒數除外）。帳本是唯一的接續來源：
 :func:`resume_rounds` 讀回帳本、丟掉最後一列決定之後的半輪、從那裡重跑，跑完的帳本跟一口氣跑完的逐值相同。
@@ -16,23 +16,23 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 
 from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
     ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, SolveNote, StopCheck, SurfaceDesign, Unestimable, check_stop,
-    checked_theta, cavity_with, compiled_evaluator, design_top, estimable, fits_with, is_feasible,
+    checked_theta, cavity_with, design_top, estimable, finite_slope, fits_with, is_feasible,
     line_search_trials as line_search_trials, objective_reading, retune_cavities, retune_evaluation_bound as retune_evaluation_bound,
+    value_and_slope,
 )
 from aosr.gradient.descent_stop import check_rule_settings
-from aosr.gradient.extra_depth import depth_extras
+from aosr.gradient.extra_depth import KinkedGradient, checked_kinks, depth_extras
 from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
     decision_row, descent_rows, jump_row, read_ledger, truncate_rows,
@@ -125,7 +125,7 @@ class LoopResult(NamedTuple):
 
 # ---- 候選的產生 ----
 
-def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: jax.Array | FloatVector,
+def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: jax.Array | FloatVector | KinkedGradient,
                              designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings,
                              ties: Sequence[tuple[str, str]] = ()) -> tuple[Candidate, ...]:
     """在可行 θ 用「梯度 · 整個可行位移」估每面換到相鄰合法厚度的變化，取最負的前 ``max_per_round`` 個。
@@ -135,14 +135,13 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
     排序：預測變化由小到大、同值照面序、再照薄先厚後。在 θ 的精度下算。
     ``ties`` 是綁定表（#1206）：成對兩片算一個單位，只由面序在前的那一片出候選（代號用它），位移兩片的格都填同一個值，
     預測變化就是兩片加起來的。
+    直解的偏導在切面上分左右（:class:`~aosr.gradient.extra_depth.KinkedGradient`）：照每個界面實際的淨位移選邊、逐段累加，
+    不拿單一條梯度去乘；厚度加多少、空腔就減多少的時候，沒動的那個面不算貢獻。
     """
     values = checked_theta(theta_feasible, designs)
     if not is_feasible(values, designs):
         raise ValueError("候選要從取過規格的可行 θ 產生")
-    slope = np.asarray(gradient)
-    if slope.shape != values.shape or not np.all(np.isfinite(slope)):
-        raise ValueError(f"梯度必須是有限、形狀 {values.shape} 的陣列")
-    slope = slope.astype(values.dtype)
+    predict = _prediction(values, gradient)
     dtype = values.dtype.type
     found: list[tuple[float, int, int, Candidate]] = []
     offset = 0
@@ -167,19 +166,34 @@ def candidates_from_gradient(theta_feasible: jax.Array | FloatVector, gradient: 
             # 同取規格那一條加法判準（#1101 第 1 條；#1564 加板厚；不調的層加回去對原上限判，#1468 審查 M1）
             if not fits_with(max_total, thickness, cavity_low, extras, design.fixed_depth_m, float(dtype(design.max_total_depth_m))):
                 continue
-            delta = np.zeros_like(values)
-            delta[mates] = thickness - values[offset]
+            delta, landed = np.zeros_like(values), values.copy()
+            delta[mates], landed[mates] = thickness - values[offset], thickness
             cavity: float | None = None
             if has_cavity:
                 new_cavity = cavity_with(max_total, thickness, values[offset + 1], cavity_low, extras)
-                delta[[mate + 1 for mate in mates]] = new_cavity - values[offset + 1]
+                below = [mate + 1 for mate in mates]
+                delta[below], landed[below] = new_cavity - values[offset + 1], new_cavity
                 cavity = float(new_cavity)
-            predicted = float(np.dot(slope, delta))
+            predicted = predict(landed, delta)
             found.append((predicted, surface_index, order, Candidate(
                 design.surface_id, direction, float(thickness), cavity, tuple(float(x) for x in delta), predicted)))
         offset += len(design.variables)
     found.sort(key=lambda item: item[:3])
     return tuple(item[3] for item in found[:settings.candidates.max_per_round])
+
+
+def _prediction(values: FloatVector, gradient: jax.Array | FloatVector | KinkedGradient) -> Callable[[FloatVector, FloatVector], float]:
+    """（跳過去的 θ, 位移）→ 預測變化。一條梯度就乘位移；直解的照淨位移選左右斜率。"""
+    if isinstance(gradient, KinkedGradient):
+        kinked = checked_kinks(gradient, values.size)
+        if not kinked.finite():
+            raise ValueError("直解的左右斜率必須是有限數")
+        return lambda landed, delta: kinked.predicted(values, landed)
+    slope = np.asarray(gradient)
+    if slope.shape != values.shape or not np.all(np.isfinite(slope)):
+        raise ValueError(f"梯度必須是有限、形狀 {values.shape} 的陣列")
+    slope = slope.astype(values.dtype)
+    return lambda landed, delta: float(np.dot(slope, delta))
 
 
 def apply_candidate(theta_feasible: jax.Array | FloatVector, candidate: Candidate,
@@ -251,12 +265,12 @@ def confirmation_round(objective: ChainObjective, theta_feasible: jax.Array | Fl
                            LOOP_STOP_MAX_EVALUATIONS)
     check_stop(should_stop)
     clock = time.perf_counter()
-    (value, aux), gradient = compiled_evaluator(objective)(jnp.asarray(theta))
+    (value, aux), gradient = value_and_slope(objective, theta)
     # 梯度非有限也是不可估（比照下降起點；#1468 第三步 3b agy N4），不交給候選產生拋一般錯、讓整場判失敗。
-    if not estimable(value, aux) or not np.all(np.isfinite(np.asarray(gradient))):
+    if not estimable(value, aux) or not finite_slope(gradient):
         raise Unestimable("候選確認起點不可估")
     start_value = float(value)
-    candidates = candidates_from_gradient(theta, np.asarray(gradient), designs, settings, ties)
+    candidates = candidates_from_gradient(theta, gradient, designs, settings, ties)
     if not candidates:
         reading = objective_reading(aux)
         return RoundResult(True, bound, start_value, (), None, (), None, theta, start_value, reading.screening_total,

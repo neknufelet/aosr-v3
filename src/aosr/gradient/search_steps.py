@@ -11,7 +11,6 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple, Protocol, cast
 
-import jax.numpy as jnp
 from pydantic import TypeAdapter
 
 from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target
@@ -20,7 +19,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.descent import (
     COMPONENT_NAMES, ChainObjective, FloatVector, StopCheck, SurfaceDesign, Unestimable, baseline_theta, check_stop,
-    compiled_evaluator, depth_limits, design_bounds, design_names, estimable, is_feasible, objective_reading, projected_descent,
+    depth_limits, design_bounds, design_names, estimable, is_feasible, objective_reading, point_score, projected_descent,
     retune_cavities, snap_to_specs, solve_note, split_extras,
 )
 from aosr.gradient.descent_stop import rule_conflict
@@ -93,7 +92,7 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
     snapped = snap_to_specs(descent.theta, designs, header.ties)
     check_stop(should_stop)
     clock = time.perf_counter()
-    (value, aux), _ = compiled_evaluator(objective)(jnp.asarray(snapped.theta))
+    value, aux = point_score(objective, snapped.theta)
     if not estimable(value, aux):
         raise Unestimable("取規格不可估：取規格點當不可行，不寫列")
     reading = objective_reading(aux)

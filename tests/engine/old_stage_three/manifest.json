@@ -1,5 +1,9 @@
 {
  "files": {
+  "src/aosr/config/data/material_gradient.toml": {
+   "git_blob": "92128468f33faa366d50910ae07755a05c480bf2",
+   "sha256": "90d5fbbfcee761046ae7c0a2f1b4eba272aee1f75e42fbfada6b9d92e978735c"
+  },
   "src/aosr/gradient/cli.py": {
    "git_blob": "c1054a1e29a74aa6f9c50da95d2c59f4d877b07e",
    "sha256": "5a0ac1d9e4a39c7e6488f322fee691ffd54b5eb11e6df67ea84796ef4924dcfc"

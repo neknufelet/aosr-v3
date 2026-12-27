@@ -13,7 +13,7 @@
 
 不同配置是不同的設計清單、不同的目標函式：每個（面, 目標）用 ``TemplateContext.objective_for`` 重建一份
 ``chain_objective``，編譯版掛在那份目標函式自己身上（``compiled_evaluator``），配置之間不共用快取、不會撞；
-快速評分完就丟；進重調的候選各自重建一份（多幾次編譯），最多 ``max_per_round`` 份同時在手（加上目前配置那一份）。
+直解的快速評分只求值不求導（:func:`~aosr.gradient.descent.point_score`）。快速評分完就丟；進重調的候選各自重建一份（多幾次編譯），最多 ``max_per_round`` 份同時在手（加上目前配置那一份）。
 「不貼」的保留代號 :data:`~aosr.config.material_gradient.NONE_TARGET` 只住在設定層（載入器拒收叫這個名字的家族）。
 
 純函式，沒有命令列、沒有行程、不印東西；給了 ``should_stop`` 就在每次求值之前查一次。精度跟 θ 走。
@@ -26,14 +26,13 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple, cast
 
-import jax.numpy as jnp
 import numpy as np
 
 from aosr.config.material_gradient import MOUNT_RIGID, MaterialGradientSettings, Mount
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.descent import (
     ChainObjective, Components, DescentResult, FloatVector, SolveNote, StopCheck, SurfaceDesign, Unestimable, check_stop,
-    checked_theta, compiled_evaluator, design_names, estimable, holds_device, is_feasible, objective_reading, project_initial,
+    checked_theta, design_names, estimable, holds_device, is_feasible, objective_reading, point_score, project_initial,
     retune_cavities, solve_note,
 )
 from aosr.gradient.export_materials import checked_wall_designs
@@ -225,7 +224,7 @@ def quick_scores(point: TemplatePoint, context: TemplateContext, *,
         check_stop(should_stop)
         clock = time.perf_counter()
         designs, theta = swap(point.designs, point.theta, surface_id, target, context)
-        (value, aux), _ = compiled_evaluator(context.objective_for(designs))(jnp.asarray(theta))
+        value, aux = point_score(context.objective_for(designs), theta)
         number = float(value)
         estimable_number = number if estimable(value, aux) else None
         reading = objective_reading(aux)

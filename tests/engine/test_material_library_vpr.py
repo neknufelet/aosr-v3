@@ -73,7 +73,9 @@ PINNED: dict[str, tuple[str, int]] = {
     # 改成關著、搜尋設定拿掉那一格重算等於 e779070c…（10428）與 6a743d09…，其餘八份一個位元都沒動
     # #2176：搜尋設定多 retune.improvement_stop 一格（單步改善早停），兩個指紋跟著變，這兩份照分支重存；拿掉那一格重算等於
     # a3b34827…（10502）與 0880d832…，其餘八份一個位元都沒動
-    "search_materials.json": ("6021c9fdb5db060f4320af4b1cec0ba33a6b27380c35ecebf50c172f8bfc6475", 10535),
+    # #2208：templates.max_seconds 7200 改 18000（Florian 2026-12-27 核准），兩個指紋與那個數字跟著變；換回 7200 重算等於
+    # 6021c9fd…（10535），其餘九份一個位元都沒動
+    "search_materials.json": ("2bdebb883f3e21c3f54fda70b65c9d39aaacf0a03f8f71b8b83cc73738963fc2", 10536),
     "plan.json": ("ab1dbce6ad5749bee431cabfd37271599dca5d1a43d866efe3811bcd05a6a64b", 2442),
     "api_materials_rows.json": ("2d03cbf26903f5d14a4b6002f3fa325e38afdf592299f4692eba7db5bb32c448", 142897),
     "api_materials_old_kind_labels.json": ("3bcd2f32eaaaca4e02ca9633ab80d1fefabdabb428e044fb335d78b9c32bdf8c", 69),
