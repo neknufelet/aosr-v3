@@ -1,4 +1,4 @@
-"""#2208 §5：前三道交接的固定樣本重播——幾何輸入、固定模型、求解結果進評分。
+"""#2208 §5：前三道交接的固定樣本重播——幾何輸入、固定模型、求解結果進評分；加上每一種材料的薄層係數（M2）。
 
 每一道只跑**收件那一側**，輸入與預期輸出都在 ``replay_contracts/`` 的檔裡（手算，或沒有注入搜尋聲壓的正式 04），不拿實作自己的輸出
 當答案。換掉交件那一側的實作，這裡一個字都不必改；換掉收件那一側，這裡照跑就知道有沒有走樣。
@@ -111,6 +111,45 @@ def test_room_input_refuses_every_written_counterexample(name: str, item: Record
     _room_input(given)
     with pytest.raises(ValueError, match=str(item["says"])):
         _room_input(cast(Record, changed(given, cast("list[str | int]", item["at"]), item["value"])))
+
+
+# ---- 外層材料 → 2.2：每一種貼材的係數 ----
+
+def _layer_rows(material: object, variables: list[str]) -> tuple[tuple[str, ...], NDArray[np.complex128]]:
+    """樣本的一種材料 → 每個係數一欄；鍵與次序照樣本寫的那幾片。"""
+    from pydantic import TypeAdapter
+
+    from aosr.config.construction_environment import construction_environment
+    from aosr.materials.construction_models import SurfaceMaterial
+    from aosr.materials.slab_coefficients import SlabCoefficients, SlabDesign, SlabLayout
+
+    given, wanted = (cast(Record, sample("layer_rows")[side]) for side in ("input", "expected"))
+    air, ranges = construction_environment(density_kg_m3=cast(float, given["density_kg_m3"]), sound_speed_m_s=cast(float, given["sound_speed_m_s"]))
+    keys = tuple(next(iter(cast("dict[str, Record]", wanted["rows"]).values())))
+    parsed = cast("TypeAdapter[SurfaceMaterial]", TypeAdapter(SurfaceMaterial)).validate_python(material)
+    found = SlabCoefficients(
+        SlabLayout(cuts_m={"x0.a": tuple(cast("list[float]", given["cuts_m"]))}, coefficient_keys=keys),
+        {"x0.a": SlabDesign(material=parsed, name="樣本", variables=tuple(variables))},
+        tuple(cast("list[float]", given["frequencies_hz"])), air=air, ranges=ranges).evaluate(())
+    return found.coefficient_keys, found.coefficients
+
+
+@pytest.mark.parametrize("name", cast(Record, cast(Record, sample("layer_rows")["input"])["materials"]))
+def test_layer_rows_match_what_the_formal_stage_four_uses(name: str) -> None:
+    """棉、空腔、布、薄板、沖孔、開槽、微孔板與沒貼的牆：每一片的每一個係數等於主線正式 04 那一套材料列。"""
+    material = cast(Record, cast(Record, sample("layer_rows")["input"])["materials"])[name]
+    keys, found = _layer_rows(material, [])
+    wanted = cast("dict[str, dict[str, list[list[float]]]]", cast(Record, sample("layer_rows")["expected"])["rows"])[name]
+    assert keys == tuple(wanted)
+    for column, (key, pairs) in enumerate(wanted.items()):
+        values = np.array([complex(*pair) for pair in pairs])
+        assert np.max(np.abs(found[:, column] - values)) <= 1e-12 * np.max(np.abs(values)), key
+
+
+@pytest.mark.parametrize(("name", "item"), rejects("layer_rows"), ids=lambda value: value if isinstance(value, str) else "")
+def test_layer_rows_refuse_every_written_counterexample(name: str, item: Record) -> None:
+    with pytest.raises(ValueError, match=str(item["says"])):
+        _layer_rows(item["material"], cast("list[str]", item["variables"]))
 
 
 # ---- 2.1 → 2.2：FixedModel ----
