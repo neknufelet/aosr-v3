@@ -179,7 +179,7 @@ def test_stop_and_deadline_end_the_wait_with_nothing_held(tmp_path: Path) -> Non
         return len(asked) > 2
 
     with _busy(paths[1]):
-        with pytest.raises(LeaseStopped), whole_card(CARD, directory=tmp_path, should_stop=stop):
+        with pytest.raises(LeaseStopped), whole_card(CARD, directory=tmp_path, should_stop=stop, wait_s=WAIT_S):
             pytest.fail("停了還進得去")
         with pytest.raises(CardBusy), whole_card(CARD, directory=tmp_path, wait_s=0.15):
             pytest.fail("到期還進得去")
@@ -304,6 +304,19 @@ def test_formal_run_slips_in_between_evaluations_while_the_search_keeps_its_fact
         assert _line(formal) == "solved" and rounds < 40, f"正式重算排了 {rounds} 輪還插不進來"
     sweep.close()
     assert len(made) == 1 and made[0].plans == 1 and made[0].factorizations == rounds + 1
+
+
+def test_card_stays_free_for_a_moment_between_evaluations(tmp_path: Path) -> None:
+    """抓：放掉馬上又拿，排在內鎖上的人醒來時鎖又不見了，能不能插進來全憑運氣。"""
+    from aosr.reporting.gpu_lease import YIELD_S, whole_card
+
+    for _ in range(3):
+        with whole_card(CARD, directory=tmp_path):
+            pass
+        released = time.monotonic()
+        with whole_card(CARD, directory=tmp_path):
+            gap = time.monotonic() - released
+        assert gap >= 0.8 * YIELD_S, gap
 
 
 def test_outer_and_inner_locks_never_stack_in_one_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
