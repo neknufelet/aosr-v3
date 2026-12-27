@@ -6,13 +6,16 @@
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,17 +24,19 @@ from aosr.gradient import cli, endpoint_run, folder_files, worker
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
-from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec
+from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_start
 from aosr.gui.gradient_follow import GradientFollow
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
+from aosr.gui.gradient_records import ReadOnlyJob
 from aosr.gui.gradient_start import Repeat
 from aosr.gui.jobs import JobManager
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import (
-    OLD_TEXT, TAIL, Record, book, compact, nothing_written, old_header, old_job, read_only, snapshot, write_job, write_search,
+    OLD_TEXT, TAIL, Record, Snapshot, book, compact, nothing_written, old_header, old_job, read_only, snapshot, turn_old, write_direct_job,
+    write_job, write_search,
 )
 from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
 
@@ -158,6 +163,72 @@ def test_a_restarted_page_still_reads_and_never_writes(two_old_jobs: Path) -> No
         again.listing()
 
 
+def test_cleaning_up_for_a_new_start_skips_what_old_jobs_point_at(two_old_jobs: Path) -> None:
+    """開新的一份之前那三支清理：舊工作記著的半成品不刪、殘留記號不清、原因不改寫。直解的開跑接上之後，這三道是唯一的防線。"""
+    jobs = _jobs(two_old_jobs, FakeLauncher())
+    with nothing_written(two_old_jobs):
+        gradient_start._clear_unsent(jobs, NAME)
+        gradient_start._clear_sent_notes(jobs)
+        for job_id in (FIRST, SECOND):
+            gradient_start._write_note(jobs, job_id, None)
+    assert (two_old_jobs / "gradient" / HALF / "scheme.json").is_file()
+
+
+class _TurnsOld(FakeLauncher):
+    """排到開跑鎖的那一刻，別的行程剛好把這份工作的搜尋資料夾換成舊的。"""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self.folder = folder
+        self.after: Snapshot = {}
+
+    @contextmanager
+    def starting(self) -> Iterator[None]:
+        with self.start_lock:
+            turn_old(self.folder)
+            self.after = snapshot(self.folder)
+            yield
+
+
+@pytest.mark.parametrize(("action", "kinds", "codes"), (
+    ("resume", ("start",), (3,)), ("endpoint", ("start",), (0,)), ("stop", ("start",), (None,)), ("carry", ("start",), (0,))))
+def test_page_entries_judge_again_once_they_hold_the_lock(tmp_path: Path, action: str, kinds: tuple[str, ...],
+                                                         codes: tuple[int | None, ...]) -> None:
+    """鎖前是直解的、排到鎖時已經是舊的：接續、終點、停止、自動接續都要拒絕，不清段落檔、不放記號、不開服務。
+    認拒絕的種類：後面看狀態那一道也會拒絕、字裡也有同一句，只比字分不出是不是重驗擋的。"""
+    data_dir = _data(tmp_path)
+    folder = write_direct_job(data_dir, FIRST, NAME, kinds=kinds, codes=codes)
+    (folder / "endpoint-phase.json").write_text("{}", encoding="utf-8")
+    gradient_carry.write_carry(data_dir / "gradient" / FIRST)
+    launcher = _TurnsOld(folder)
+    if action == "stop":
+        launcher.active.add(f"aosr-gradient-{FIRST}-0")
+    jobs = _jobs(data_dir, launcher)
+    with pytest.raises(ReadOnlyJob, match=folder_files.MIXED_TEXT):
+        if action == "carry":
+            gradient_carry_run.carry_on(_follow(data_dir, jobs), FIRST, 0)
+        else:
+            getattr(jobs, action)(FIRST)
+    assert launcher.after and snapshot(folder) == launcher.after
+    assert launcher.launched == [] and launcher.stopped == [] and not list(launcher.permits().iterdir())
+
+
+def test_adopting_judges_again_once_it_holds_the_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """採用排到鎖時工作已經是舊的：不存方案、不記採用。"""
+    data_dir = _data(tmp_path)
+    folder = write_direct_job(data_dir, FIRST, NAME, kinds=("start", "endpoint"), codes=(0, 0))
+    real = fcntl.flock
+
+    def turns_old(handle: int, operation: int) -> None:
+        real(handle, operation)
+        turn_old(folder)
+    monkeypatch.setattr(fcntl, "flock", turns_old)
+    follow = _follow(data_dir, _jobs(data_dir, FakeLauncher()))
+    with pytest.raises(ReadOnlyJob, match=folder_files.MIXED_TEXT):
+        follow.adopt(FIRST)
+    assert not (data_dir / "gradient" / FIRST / "adopted.json").exists() and len(list((data_dir / "schemes").iterdir())) == 1
+
+
 def test_permission_is_checked_again_after_the_lock(two_old_jobs: Path) -> None:
     """拿鎖之前看是新的、排到鎖的時候已經變成舊的（別的行程換了紀錄）：拿到鎖要重驗，不照鎖前的答案做。"""
     directory = two_old_jobs / "gradient" / FIRST
@@ -213,6 +284,31 @@ def test_a_real_child_process_on_a_read_only_old_folder_gets_the_plain_refusal(t
     assert snapshot(two_old_jobs) == before
 
 
+@pytest.mark.parametrize("command", ("resume", "endpoint", "stop"))
+def test_the_command_line_judges_again_once_it_holds_the_lock(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str) -> None:
+    """命令列鎖前看是直解的、拿到鎖時已經換成舊的：不放停止記號、不清舊記號、不起子行程。"""
+    folder = tmp_path / "run"
+    folder.mkdir()
+    (folder / "project.json").write_text(compact({"format_version": "aosr.material_gradient_project.v2", "solver": "direct"}), encoding="utf-8")
+    (folder / "stop").write_text("old-stop", encoding="utf-8")
+    name = "_stop_marker_lock" if command == "stop" else "_locked"
+    real = getattr(cli, name)
+    after: Snapshot = {}
+
+    @contextmanager
+    def turns_old(where: Path) -> Iterator[object]:
+        with real(where) as held:
+            turn_old(folder)
+            after.update(snapshot(folder))
+            yield held
+    monkeypatch.setattr(cli, name, turns_old)
+    monkeypatch.setattr(run, "read_project", lambda _: SimpleNamespace(device="cpu", physics_identity="x"))
+    monkeypatch.setattr(cli, "_spawn_and_wait", lambda *a, **kw: pytest.fail("拒絕之前起了子行程"))
+    assert cli.main([command, str(folder)]) == cli.EXIT_FAILED
+    assert OLD_TEXT in capsys.readouterr().err and after and snapshot(folder) == after
+
+
 def _old_books(folder: Path) -> tuple[ledger.MaterialGradientHeader, templates.TemplateHeader]:
     """檔案層的考法只要版本格對：標頭不經驗證直接組。"""
     return (ledger.MaterialGradientHeader.model_construct(ledger_version=_version(folder / "ledger.jsonl")),
@@ -240,7 +336,7 @@ def test_ledger_repair_never_touches_an_old_book(two_old_jobs: Path) -> None:
 
 
 def test_nothing_new_is_written_beside_an_old_record(two_old_jobs: Path) -> None:
-    """抓繞過入口、直接用共用的寫檔那一支往舊資料夾塞檔（狀態、進度、結果都經過它），與終點匯出那一支。"""
+    """抓繞過入口、直接用共用的寫檔那一支往舊資料夾塞檔，與終點匯出那一支。真的搜尋進度檔不經這一支，靠工人入口擋（上面那題）。"""
     folder = _folder(two_old_jobs)
     status = run.GradientStatus(state="running", started_at="x", updated_at="x", evaluations=0, rounds_done=0, last_value=None,
                                 stop_reason=None, pid=1)

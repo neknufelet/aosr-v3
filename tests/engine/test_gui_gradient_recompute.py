@@ -138,15 +138,15 @@ def test_the_chosen_result_is_really_rebuilt_without_the_surrogate(tmp_path: Pat
 
 
 @pytest.mark.parametrize(("gone", "words"), (
-    (("design.json",), "開跑時每一區的做法"), (("root/{f}/templates.jsonl", "root/{f}/result.json"), "換材料種類的帳本、搜尋選定的結果"),
-    (("root/{f}/project.json",), "搜尋的輸入紀錄")))
+    (("design.json",), "開跑時每一區的做法"), (("{f}:templates.jsonl", "{f}:result.json"), "換材料種類的帳本、搜尋選定的結果"),
+    (("{f}:project.json",), "搜尋的輸入紀錄")))
 def test_missing_parts_are_only_listed(tmp_path: Path, gone: tuple[str, ...], words: str) -> None:
     """資料不全：講缺哪幾樣就停，不建新位置、不存方案、不開計算。"""
     data_dir = _data(tmp_path)
     directory = write_job(data_dir, JOB, NAME)
     write_search(directory)
     for name in gone:
-        (directory / name.format(f="f" * 32)).unlink()
+        (directory / name.replace("{f}:", "root/" + "f" * 32 + "/")).unlink()
     follow = _follow(data_dir)
     with nothing_written(data_dir), pytest.raises(ActionRefused, match=words):
         follow.recompute(JOB)
@@ -259,10 +259,11 @@ def test_the_page_can_ask_for_it_and_sees_the_result_link(tmp_path: Path) -> Non
     _done(data_dir)
     write_job(data_dir, OTHER, NAME, codes=(None,))
     with nothing_written(data_dir / "gradient"):
-        before, done, short, after, adopt = _ask(
+        before, done, short, after, adopt, shared, detail = _ask(
             data_dir, ("GET", f"/api/gradient/jobs/{JOB}", VIEW), ("POST", f"/api/gradient/runs/{JOB}/recompute", {}),
             ("POST", f"/api/gradient/runs/{OTHER}/recompute", {}), ("GET", f"/api/gradient/jobs/{JOB}", VIEW),
-            ("POST", f"/api/gradient/runs/{JOB}/adopt", {}))
+            ("POST", f"/api/gradient/runs/{JOB}/adopt", {}), ("GET", "/api/gradient/jobs", {}), ("GET", f"/api/gradient/runs/{JOB}/detail", {}))
+    assert shared.status_code == 200 and detail.status_code == 200, (shared.text, detail.text)
     assert before.json()["actions"]["recompute"] is True and before.json()["result_url"] is None
     assert done.status_code == 200, done.text
     assert short.status_code == 409 and "缺：" in short.json()["error"]

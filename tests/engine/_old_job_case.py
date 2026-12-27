@@ -78,6 +78,35 @@ def old_job(job_id: str, scheme_id: str, surrogate: Path, *, created_at: float =
             "plan": old_plan(), "surrogate": str(surrogate), "steps": steps} | changes
 
 
+def direct_job(job_id: str, scheme_id: str, *, kinds: tuple[str, ...] = ("start",), **changes: object) -> Record:
+    """``job.json`` v2：直解的工作，分派指紋照產品的算法綁好。"""
+    from aosr.gui.gradient_plan import DirectPlan
+    from aosr.gui.gradient_records import DIRECT_JOB_VERSION, dispatch_fingerprint
+
+    request: Record = {"family": None, "mount": "on_wall", "device": "cpu", "max_steps": 5, "max_depths": {}}
+    plan = DirectPlan.model_validate_json(compact(old_plan(request=request)))
+    dispatch = dispatch_fingerprint(input_version="v-a", scheme_id=scheme_id, plan=plan, batch=None, start_from=None)
+    old = {name: value for name, value in old_job(job_id, scheme_id, Path("gone"), kinds=kinds).items() if name != "surrogate"}
+    return old | {"schema_version": DIRECT_JOB_VERSION, "plan": plan.model_dump(mode="json"), "input_version": "v-a", "dispatch": dispatch} | changes
+
+
+def write_direct_job(data_dir: Path, job_id: str, scheme_id: str, *, kinds: tuple[str, ...] = ("start",),
+                     codes: tuple[int | None, ...] = (0,)) -> Path:
+    """一份直解工作：外殼同 :func:`write_job`，搜尋資料夾只有認得出是直解的專案檔；回搜尋資料夾。"""
+    directory = write_job(data_dir, job_id, scheme_id, kinds=kinds, codes=codes)
+    (directory / "root" / "empty").rmdir()
+    (directory / "job.json").write_text(compact(direct_job(job_id, scheme_id, kinds=kinds)), encoding="utf-8")
+    folder = directory / "root" / GRADIENT_ID
+    folder.mkdir()
+    (folder / "project.json").write_text(compact({"format_version": "aosr.material_gradient_project.v2", "solver": "direct"}), encoding="utf-8")
+    return folder
+
+
+def turn_old(folder: Path) -> None:
+    """別的行程把這個搜尋資料夾換成舊流程的（考「拿到鎖之後要再判一次」）。"""
+    (folder / "project.json").write_text(compact({"format_version": "aosr.material_gradient_project.v1"}), encoding="utf-8")
+
+
 def write_job(data_dir: Path, job_id: str, scheme_id: str, *, surrogate: Path | None = None, kinds: tuple[str, ...] = ("start",),
               codes: tuple[int | None, ...] = (0,), job: Mapping[str, object] | None = None) -> Path:
     """一份舊工作的外殼：``job.json``、開跑快照、每一步的輸出與離開碼；回工作資料夾。替身預設已經不在。"""

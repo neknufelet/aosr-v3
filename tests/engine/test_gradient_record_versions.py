@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -15,9 +16,9 @@ from aosr.gradient import endpoint_run, folder_files, job_actions, legacy_docume
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import template_ledger as templates
 from aosr.gui.gradient_plan import DirectPlan, DirectRequest
-from aosr.gui.gradient_records import DIRECT_JOB_VERSION, GradientJob, dispatch_fingerprint
+from aosr.gui.gradient_records import GradientJob
 from tests.engine._old_job_case import (
-    GRADIENT_ID, Record, book, compact, nothing_written, old_endpoint, old_header, old_job, old_plan, old_result, old_row, write_job,
+    GRADIENT_ID, Record, book, compact, direct_job, nothing_written, old_endpoint, old_header, old_job, old_plan, old_row, write_job,
     write_search,
 )
 from tests.engine.test_gui_gradient_jobs import NAME, _data
@@ -70,7 +71,7 @@ def test_a_folder_is_judged_by_every_record_in_it(tmp_path: Path) -> None:
         made = tmp_path / name
         made.mkdir()
         for kind, content in files.items():
-            (made / folder_files.DOCUMENTS[kind].file).write_bytes(content)  # type: ignore[index]
+            (made / folder_files.DOCUMENTS[cast(folder_files.DocumentKind, kind)].file).write_bytes(content)
         return made
     old, new = _content("project", 1), _content("project", 2)
     cases = {
@@ -236,13 +237,14 @@ def _direct_project(**changes: object) -> Record:
     whole: Record = {
         "format_version": "aosr.material_gradient_project.v2", "solver": "direct", "gradient_id": "0" * 32, "input_version": "v-a",
         "direct_model_digest": "1" * 64, "slab_cuts": {"floor": [0.05, 0.1]}, "refinement_target": 1e-6, "residual_limit": 1e-3,
-        "start_check": {"frequencies": 3, "max_residual": 1e-7, "max_refinement_steps": 2, "seconds": 1.5}, "scheme_path": "a/scheme.json",
+        "start_check": {"frequencies": 3, "max_residual": 1e-7, "max_refinement_steps": 2, "seconds": 1.5}, "scheme_path": "first-scheme.json",
         "scheme_sha256": "2" * 64, "presets": ["glass_wool_48k_50mm_gap50", None], "purpose": "x", "settings_path": "settings.toml",
         "settings_fingerprint": "3" * 64, "template_settings_fingerprint": "4" * 64, "objective_settings_fingerprint": "5" * 64,
         "program_fingerprint": "calc-v1:x", "capabilities_path": "capabilities.toml", "physics_identity": "physics-x", "mesh_hash": "mesh-x",
         "source_points": {"L": point}, "receiver_points": {"main": point}, "engine_commit": None, "started_at": "x"} | changes
-    draft = search_documents.DirectProject.model_construct(**{name: value for name, value in whole.items() if name != "slab_cuts"},  # type: ignore[arg-type]
-                                                           slab_cuts={"floor": tuple(whole["slab_cuts"]["floor"])})  # type: ignore[index]
+    cuts = cast(dict[str, list[float]], whole["slab_cuts"])
+    values = cast(dict[str, Any], whole | {"slab_cuts": {name: tuple(at) for name, at in cuts.items()}})
+    draft = search_documents.DirectProject.model_construct(None, **values)
     return whole | {"gradient_id": search_documents.direct_gradient_id(draft)}
 
 
@@ -270,7 +272,7 @@ def test_the_new_project_has_no_surrogate_and_names_its_model(tmp_path: Path) ->
         {"direct_model_digest": "9" * 64}, {"input_version": "v-b"}, {"slab_cuts": {"floor": [0.05]}}, {"residual_limit": 2e-3},
         {"refinement_target": 1e-5})]
     assert len({read.gradient_id, *others}) == 6
-    assert _direct_project(started_at="y", engine_commit="z", scheme_path="b/scheme.json")["gradient_id"] == read.gradient_id
+    assert _direct_project(started_at="y", engine_commit="z", scheme_path="second-scheme.json")["gradient_id"] == read.gradient_id
     for change in ({"direct_model_digest": "9" * 64}, {"mesh_hash": "other"}):
         with pytest.raises(ValidationError, match="資料夾名"):
             search_documents.DirectProject.model_validate_json(compact(whole | change))
@@ -296,11 +298,27 @@ def test_new_rows_must_record_residual_and_refinement() -> None:
     assert ledger.DIRECT_LEDGER_VERSION.endswith(".v8") and templates.DIRECT_TEMPLATE_LEDGER_VERSION.endswith(".v5")
 
 
-def test_result_versions_split_by_mount() -> None:
-    assert search_documents.DIRECT_RESULT_VERSION.endswith(".v10") and search_documents.DIRECT_MOUNTED_RESULT_VERSION.endswith(".v11")
-    old = old_result(b"", b"")
-    assert set(old) >= {"ledger_sha256", "template_ledger_sha256"}  # 兩版共用的那幾格沒有被改名
-    assert {"max_residual", "max_refinement_steps"} <= set(search_documents.GradientResult.model_fields)
+def _solved_result(version: str, mount: str | None, **changes: object) -> Record:
+    surface = {"surface_id": "floor", "preset_id": None, "thickness_m": None, "cavity_m": None, "material_digest": None}
+    parts = {name: 1.0 for name in (*search_documents._AXES, *search_documents._CATEGORY_COMPONENTS)} | {"objective_total": 6.0}
+    return {"format_version": version, "gradient_id": GRADIENT_ID, "surfaces": [surface | ({} if mount is None else {"mount": mount})],
+            "variable_names": [], "theta_hex": [], "value": 6.0, "screening_total": 1.0, "components": parts, "round_stop_reason": "x",
+            "stop_reason": "x", "evaluations": 1, "rounds": 1, "template_rounds": 1, "template_evaluations": 0, "ledger_sha256": "1" * 64,
+            "template_ledger_sha256": "2" * 64, "max_residual": 1e-6, "max_refinement_steps": 1} | changes
+
+
+def test_new_results_split_by_mount_and_carry_the_residual() -> None:
+    """v10 剛背、v11 貼原牆，兩格求解品質都要有；安裝方式配錯版本、少一格、舊版多帶，都不收。"""
+    rigid, mounted = search_documents.DIRECT_RESULT_VERSION, search_documents.DIRECT_MOUNTED_RESULT_VERSION
+    assert (rigid[-4:], mounted[-4:]) == (".v10", ".v11")
+    for version, mount in ((rigid, None), (mounted, "on_wall")):
+        read = search_documents.parse_result(compact(_solved_result(version, mount)).encode("utf-8"))
+        assert (read.max_residual, read.max_refinement_steps, read.mount) == (1e-6, 1, mount or "rigid")
+    without = {name: value for name, value in _solved_result(rigid, None).items() if name != "max_residual"}
+    for bad in (_solved_result(rigid, "on_wall"), _solved_result(mounted, None), without,
+                _solved_result("aosr.material_gradient_result.v8", None)):
+        with pytest.raises(ValidationError):
+            search_documents.parse_result(compact(bad).encode("utf-8"))
 
 
 def test_the_new_endpoint_keeps_two_formal_runs() -> None:
@@ -318,17 +336,9 @@ def test_the_new_endpoint_keeps_two_formal_runs() -> None:
             record.model_validate_json(compact(bad))
 
 
-def _direct_job(**changes: object) -> Record:
-    request: Record = {"family": None, "mount": "on_wall", "device": "cpu", "max_steps": 5, "max_depths": {}}
-    plan = DirectPlan.model_validate_json(compact(old_plan(request=request)))
-    dispatch = dispatch_fingerprint(input_version="v-a", scheme_id=NAME, plan=plan, batch=None, start_from=None)
-    old = {name: value for name, value in old_job(JOB, NAME, Path("gone")).items() if name != "surrogate"}
-    return old | {"schema_version": DIRECT_JOB_VERSION, "plan": plan.model_dump(mode="json"), "input_version": "v-a", "dispatch": dispatch} | changes
-
-
 def test_a_new_job_record_is_bound_to_its_request_and_dispatch() -> None:
     """v2 紀錄讀回來還是同一份；事後改方案、改步數、改同一次的代號，或塞舊請求、舊替身，都讀不回來。"""
-    whole = _direct_job()
+    whole = direct_job(JOB, NAME)
     read = GradientJob.model_validate_json(compact(whole))
     assert isinstance(read.plan, DirectPlan) and "surrogate" not in json.loads(read.model_dump_json())
     assert GradientJob.model_validate_json(read.model_dump_json()) == read
