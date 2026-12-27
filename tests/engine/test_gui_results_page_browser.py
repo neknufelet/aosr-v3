@@ -92,7 +92,8 @@ def test_a_run_that_cannot_go_on_opens_a_new_one_instead(browser: Browser, tmp_p
         assert OLD_PHYSICS not in page.locator("#plan-foot").inner_text()
         expect(page.locator("#again-line")).to_be_hidden()  # 主按鈕就是這條路，右欄不放第二顆
         page.locator("#plan-foot .finish-log").click()
-        expect(page.locator("#job-failures pre")).to_contain_text(OLD_PHYSICS)
+        expect(page.locator("#job-steps pre")).to_contain_text(OLD_PHYSICS)
+        expect(page.locator("#job-failures")).to_have_text("程式更新過，這一次接不下去，要另開一次。按右下角另開一次。")
         expect(page.get_by_role("button", name="接著跑")).to_have_count(0)
         go.click()
         expect(page.locator("#start-block")).to_be_visible()

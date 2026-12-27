@@ -483,7 +483,7 @@ def test_nothing_goes_into_04_when_no_one_can_say_which(tmp_path: Path, monkeypa
 
 def _placed(data_dir: Path) -> list[str]:
     """放進 04 的是哪幾份。"""
-    return [path.parent.name for path in (data_dir / "gradient").glob("*/adopted.json")]
+    return [path.name for path in (data_dir / "gradient").iterdir() if (path / "adopted.json").is_file()]
 
 
 # ---- 讀的不寫、舊的不動 ----

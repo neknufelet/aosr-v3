@@ -649,7 +649,7 @@ function jobSeen(id) {
   // 兩份一起開的：下一步接的是哪一份要講明。
   const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
   const back = seen.button?.act === "zones" && sendingJob !== id && !problem ? "　核對完回來就能重新開始。" : "";
-  const wall = seen.kind === "done" ? wallWords(id) : "", [broke] = seen.bad && !problem && sendingJob !== id ? reasonsOf(job) : [];
+  const wall = seen.kind === "done" ? wallWords(id) : "", [broke] = seen.bad && !problem && !job.cannot_resume && sendingJob !== id ? reasonsOf(job) : [];
   const said = broke ? `${broke.said}${seen.button?.act !== "zones" && blockedBy(job) ? "　等正在跑的那一次做完，才能接這一次。" : ""}` : note;
   return {...seen, note: `${which}${wall}${said}${back}`, where: "job", sending: sendingJob === id, trouble: Boolean(problem) && sendingJob !== id};
 }
@@ -1095,6 +1095,7 @@ const NO_REASON = [{surfaces: [], said: "計算途中出錯，沒算成。", tod
 // 沒算成的每一種原因：哪裡不對、怎麼做，各一句。原因由伺服器分好，這裡只把面片代號換成圖上的叫法（A-1）。
 function reasonsOf(job) {
   if (!FAILED_STATES.includes(job.state)) return [];
+  if (job.cannot_resume) return [{said: `${job.cannot_resume}。`, todo: job.completion_unknown ? "先別重開，等一下再看。" : "按右下角另開一次。"}];
   const names = (surfaces) => [...new Set(surfaces.map((surface) => job.scheme_id === schemeId ? zoneName(surface) : placeName(surface, job.wall_names)))];
   return (pageJobs.get(job.job_id)?.error?.reasons || NO_REASON).map(({surfaces, said, todo}) => ({said: [names(surfaces).join("、"), said].filter(Boolean).join(" "), todo}));
 }

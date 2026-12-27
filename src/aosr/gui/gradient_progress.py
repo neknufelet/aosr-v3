@@ -307,7 +307,7 @@ class CheckFailure(BaseModel):
 
 
 class CheckProgress(BaseModel):
-    """計算行程寫在工作的 ``root/start-check.json``：正在檢第 ``done`` 項、共 ``total`` 項；沒過的列在 ``failures``。"""
+    """計算行程寫在工作的 ``root`` 資料夾裡、名字是 :data:`CHECK_FILE`：正在檢第 ``done`` 項、共 ``total`` 項；沒過的列在 ``failures``。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
     format_version: Literal["aosr.gui.start_check.v1"]
