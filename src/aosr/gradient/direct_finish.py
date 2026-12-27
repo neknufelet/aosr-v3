@@ -6,7 +6,7 @@
 是唯一組參數的地方，沒有交頻率分片或房間預備檔的那兩格）。兩份方案用同一個用途、同一張能力表、同一個引擎提交。
 
 順序：核結果檔由兩本帳重建得出來 → 寫兩份方案 → 04 算選定規格 → 04 算原牆 → 讀回兩份報告，核算的就是那兩份方案、物理身分
-跟開跑時相同 → 最後才寫 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``，重跑整段重算。
+跟開跑時相同、低頻每一頻都是 04 自己解的 → 最後才寫 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``，重跑整段重算。
 """
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ import json
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal, NamedTuple
+from typing import Final, Literal, NamedTuple, cast
 
 from aosr import runtime
 from aosr.config.compute_devices import allowed_cpu_cores, stage_cpu_cores
@@ -40,6 +40,7 @@ _FORWARDED: Final = frozenset((signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
 _STOP_WAIT_S: Final = 30.0
 
 Which = Literal["chosen", "original"]
+_Part = dict[str, object]
 # 跑一份 04 的那一步：收 04 命令列的參數，回離開碼與標準錯誤的尾巴。
 RunStageFour = Callable[[Sequence[str]], tuple[int, str]]
 
@@ -107,6 +108,13 @@ def _enter(folder: Path, phase: EndpointPhaseName) -> None:
     write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
 
 
+def _solved_here(report: Mapping[str, object]) -> bool:
+    """每一對、每一個低頻點都帶複數聲壓才是 04 自己解的；別處交進來的只有能量，沒有複數聲壓。"""
+    points = [point for pair in cast(list[_Part], report.get("pairs") or [])
+              for point in cast(list[_Part], cast(_Part, pair["report"])["points"]) if point.get("fem_energy") is not None]
+    return bool(points) and all(point.get(name) is not None for point in points for name in ("fem_pressure_real", "fem_pressure_imag"))
+
+
 def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunStageFour) -> FormalRun:
     """算一份 04，讀回報告核過才算數。"""
     place, project = PLACES[which], found.project
@@ -130,6 +138,8 @@ def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunStageFour) 
         raise FormalRunFailed(f"{place.report_file} 的物理身分跟搜尋開始時不同，這一次不算數")
     if report.get("fem_device") != "cpu":
         raise FormalRunFailed(f"{place.report_file} 的低頻不是 04 自己用處理器算的，這一次不算數")
+    if not _solved_here(report):
+        raise FormalRunFailed(f"{place.report_file} 的低頻沒有逐頻的複數聲壓，是別處交進來的能量，這一次不算數")
     return FormalRun(scheme_file=place.scheme_file, scheme_sha256=given, report_file=place.report_file, report_sha256=file_sha256(report_path))
 
 

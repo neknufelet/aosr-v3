@@ -17,6 +17,9 @@ from tests.engine._old_job_case import Record, nothing_written
 
 CHOSEN, ORIGINAL = "scheme-endpoint.json", "scheme-original.json"
 REPORTS = {CHOSEN: "stage-four-chosen.json", ORIGINAL: "stage-four-original.json"}
+# 04 自己解的低頻點帶複數聲壓；沒有低頻的高頻點不帶。
+SOLVED: Record = {"report": {"points": [{"fem_energy": 0.25, "fem_pressure_real": 0.3, "fem_pressure_imag": -0.4}, {"fem_energy": None}]}}
+INJECTED: Record = {"report": {"points": [{"fem_energy": 0.25}, {"fem_energy": None}]}}
 WRITTEN = (CHOSEN, ORIGINAL, *REPORTS.values())
 
 
@@ -57,7 +60,8 @@ class StageFour:
         scheme, report = Path(arguments[1]), Path(arguments[3])
         assert not report.exists()  # 上一次留下的報告先收掉
         if self._write:
-            document = {"scheme": json.loads(scheme.read_bytes()), "physics_identity": "phys-hand", "fem_device": "cpu"} | self._changes
+            document = {"scheme": json.loads(scheme.read_bytes()), "physics_identity": "phys-hand", "fem_device": "cpu",
+                        "pairs": [SOLVED, SOLVED]} | self._changes
             report.write_text(json.dumps(document), encoding="utf-8")
         if self._then is not None:
             self._then(scheme)
@@ -124,8 +128,10 @@ def _touched(scheme: Path) -> None:
     (StageFour(physics_identity="phys-別版"), "物理身分"),
     (StageFour(fem_device="gpu"), "不是 04 自己用處理器算的"),
     (StageFour(fem_device=None), "不是 04 自己用處理器算的"),
+    (StageFour(pairs=[SOLVED, INJECTED]), "別處交進來的能量"),
+    (StageFour(pairs=[]), "別處交進來的能量"),
     (StageFour(then=_touched), "被改過")],
-    ids=["離開碼不是零", "沒寫報告", "算了別份方案", "物理身分不同", "低頻用了顯卡", "沒說低頻用什麼算", "方案途中被改"])
+    ids=["離開碼不是零", "沒寫報告", "算了別份方案", "物理身分不同", "低頻用了顯卡", "沒說低頻用什麼算", "有一對是注入的能量", "一對都沒有", "方案途中被改"])
 def test_endpoint_refuses_a_report_it_cannot_trust(folder: Path, run: StageFour, said: str) -> None:
     """報告對不上就不寫 ``endpoint.json``，也不往下算第二份；段落檔收掉，重跑照樣做得完。"""
     from aosr.gradient.direct_finish import FormalRunFailed, run_endpoint
