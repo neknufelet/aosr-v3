@@ -1124,6 +1124,7 @@ function showJobDepths(plan, names) {
 
 const TRY_RULER_NOTES = {
   current: "，跟結果頁的總分同一把尺",
+  estimated: "，算法跟結果頁的總分一樣，只是用快速模型估，會差一點",  // 舊替身流程留下的紀錄（#2208）
   old: "；這一次用的是舊的低頻分數，不能跟總分比",
 };
 const TRY_SCALE_NOTE = "快篩是換上去先算一次的粗篩；" +
@@ -1214,7 +1215,8 @@ function showJob(job, detail, detailError) {
   const adopted = detail ? detail.adopted : null;
   byId("job-endpoint-note").hidden = !job.endpoint;
   byId("job-endpoint-note").textContent = job.endpoint ? plainWords(job.endpoint.baseline_note) : "";
-  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null, detail ? detail.template_ruler : null);
+  showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null,
+    detail ? (job.read_only && detail.template_ruler === "current" ? "estimated" : detail.template_ruler) : null);
   showWall();
   const adoptedLine = byId("job-adopted");
   adoptedLine.hidden = !adopted;

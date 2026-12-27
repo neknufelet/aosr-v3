@@ -203,10 +203,15 @@ def test_going_back_opens_this_room_on_the_zone_page(browser: Browser, tmp_path:
         expect(page.locator("#save-id")).to_have_value(ROOM)
 
 
-def test_the_record_does_not_call_the_direct_score_an_estimate(browser: Browser, tmp_path: Path) -> None:
-    """直接求解的合分就是結果頁那一把尺，沒有「快速模型估、會差一點」這回事（端到端實跑時在右欄看到舊的那句）。"""
+@pytest.mark.parametrize("old", (False, True), ids=("direct", "old"))
+def test_only_old_records_call_the_score_an_estimate(browser: Browser, tmp_path: Path, old: bool) -> None:
+    """直接求解的合分就是結果頁那一把尺，不寫「快速模型估、會差一點」；舊替身留下的紀錄（舊書籤打得開）照舊寫。"""
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    case.searched(data_dir, launcher)
+    if old:
+        job_id = OLD
+        write_search(write_job(data_dir, OLD, ROOM, kinds=("start",), codes=(0,)))
+    else:
+        _, job_id = case.searched(data_dir, launcher)
     tried = {"surface": "x0@a", "target": "k", "label": "自編棉", "value": 1.5, "retuned": None, "fixed": False, "chosen": False}
     rounds = [{"round": 1, "baseline": 1.25, "accepted": False, "stop_reason": None, "tries": [tried]}]
 
@@ -215,8 +220,8 @@ def test_the_record_does_not_call_the_direct_score_an_estimate(browser: Browser,
         route.fulfill(response=answer, json={**answer.json(), "template_tries": rounds, "template_ruler": "current"})
     with _material_page(browser, data_dir, launcher) as seen:
         seen.page.route("**/api/gradient/runs/*/detail", with_tries)
-        seen.page.get_by_role("button", name="最佳化過的紀錄").click()
-        seen.page.locator("#zone-page").get_by_text("最佳化", exact=False).first.wait_for()
+        seen.page.goto(f"{seen.page.url.split('?')[0]}?job={job_id}")
         box = seen.page.locator("#job-template-tries")
-        expect(box).to_contain_text("合分越小越好，跟結果頁的總分同一把尺")
-        expect(box).not_to_contain_text("快速模型")
+        said, unsaid = ("只是用快速模型估，會差一點", "同一把尺") if old else ("跟結果頁的總分同一把尺", "快速模型")
+        expect(box).to_contain_text(f"合分越小越好，{'算法跟結果頁的總分一樣，' if old else ''}{said}")
+        expect(box).not_to_contain_text(unsaid)
