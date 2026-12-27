@@ -282,6 +282,7 @@ direct_entries = [
 # 沒有人在用的不准先登記。
 # K1（#2208）：面片鍵、面片阻抗、完整算子與喇叭座位座標四支新檔，只往下拿既有的幾何型別與有限元素組裝。
 # K2（#2208）：分解器接修正掃頻的工廠型別；整張卡的鎖讀裝置名單。
+# B2（#2208）：外部聲壓的唯一轉接點接既有的六類評分核。
 direct_reachable_old = [
   "aosr.config.compute_devices",
   "aosr.geometry.plan_walls",
@@ -292,6 +293,7 @@ direct_reachable_old = [
   "aosr.geometry.shoebox_mesh",
   "aosr.physics.fem_helmholtz",
   "aosr.physics.fem_sweep",
+  "aosr.scoring.six_category_jax",
 ]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
 direct_static_entries = []
