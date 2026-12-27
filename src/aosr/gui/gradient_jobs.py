@@ -53,7 +53,7 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, folder_snapshot,
 )
-from aosr.gui.gradient_carry import ADOPTED_FILE, GOING_TEXT, between_steps, carry_extras, hold_waiting, new_round, read_carry, stop_target, then_arguments
+from aosr.gui.gradient_carry import ADOPTED_FILE, GOING_TEXT, between_steps, carry_extras, hold_waiting, new_round, page_scores, read_carry, stop_target, then_arguments
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
@@ -66,7 +66,7 @@ from aosr.gui.gradient_launch import (
     UNSETTLED_TEXT, Groups, grant, job_extras, plan_reachable, read_groups, refuse_busy, refuse_unsettled, turned_out_running,
 )
 from aosr.gui.gradient_exec import StepExit
-from aosr.gui.gradient_progress import StopAsks, ask_before_stop, final_score, live_progress
+from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search,
@@ -129,7 +129,7 @@ STATE_TEXTS: Final[dict[str, str]] = {
 VIEW_HEADER: Final = "X-AOSR-View"
 _RUNNING_STATES: Final = frozenset(("checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"))
 _BROKEN_STATES: Final = frozenset(("failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"))
-_ACTION_LABELS: Final[dict[str, str]] = {"stop": "停止", "resume": "接著跑", "endpoint": "跑終點", "recompute": "另外算 04"}
+_ACTION_LABELS: Final[dict[str, str]] = {"stop": "停止", "resume": "接著跑", "endpoint": "跑終點", "recompute": "另算 04"}
 # 指定了卡的搜尋還沒算出任何東西就停下（#2081）：沒有搜尋資料夾，接續不了，不說「可以接續」。
 NO_DATA_TEXTS: Final[dict[str, str]] = {
     "stopped": "停下了，還沒算出東西，請重新開始",
@@ -140,8 +140,8 @@ _NOT_TRAINED: Final = "SurrogateNotTrainedOn"
 _OLD_REFUSALS: Final = (_NOT_TRAINED, "FixedCandidateInaccurate", "SurrogateScoringChanged", "ReducedModelNotValidated")
 # 舊紀錄裡閘門原句從這裡開始，照抄收據的用途；裡面的字不准拿來認原因。
 _OLD_GATE_WORDS: Final = "閘門原句："
-ENDPOINT_BASELINE_TEXT: Final = ("終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；"
-                                 "改善多少以結果頁算的為準")
+CHECKING_TEXT: Final = "檢查中"
+PROGRESS_LOST_TEXT: Final = "進度暫時讀不到"
 
 
 def endpoint_phase_text(folder: Path | None) -> str | None:
@@ -449,8 +449,8 @@ class GradientJobs:
             return None, None
         try:
             status = GradientStatus.model_validate_json((folder / STATUS_FILE).read_text(encoding="utf-8")).model_dump(mode="json")
-        except (OSError, ValueError) as error:
-            return None, f"狀態檔讀不懂：{type(error).__name__}"
+        except (OSError, ValueError):
+            return None, PROGRESS_LOST_TEXT
         if isinstance(message := status.get("message"), str):
             status["message"] = public_coverage_failure(message)
         try:
@@ -488,8 +488,7 @@ class GradientJobs:
                           "log_tail": [public_coverage_failure(line) for line in tail_lines(self._log_path(job.job_id, index))]})
         endpoint = None
         if folder is not None and (folder / ENDPOINT_FILE).is_file():
-            endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE),
-                        "baseline_note": ENDPOINT_BASELINE_TEXT}
+            endpoint = {"file": str(folder / ENDPOINT_FILE), "exported_scheme": str(folder / EXPORTED_SCHEME_FILE)}
         dead, text = dead_end(job, state, folder, self._completion), self._state_text(job, state)
         groups, text, actions = groups or read_groups(self, self._jobs()), dead_text(text, dead) if dead else text, self._actions(job, state, folder, dead)
         found: dict[str, object] = {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
@@ -683,8 +682,11 @@ class GradientJobs:
         """新頁的清單：只准看的也列；認不出版本、或內文壞了的列成一筆看得到、動不了的。"""
         listed, views = self._listed()
         receipts = folder_files.read_receipts(self.recompute_store)
-        jobs = [self._page_item(view, receipts) for view in views]
-        jobs += [self._unknown_item(job_id) for job_id in self._read_all()[1]]
+        with self.lock:
+            readable, broken = self._read_all()
+            groups = read_groups(self, readable)
+            jobs = [self._page_item(view, receipts, groups) for view in views]
+        jobs += [self._unknown_item(job_id) for job_id in broken]
         return {"version": 1, "jobs": jobs, "busy": listed["busy"] is not None, "busy_problem": listed["busy_problem"]}
 
     def page_item(self, job_id: str) -> dict[str, object]:
@@ -693,7 +695,8 @@ class GradientJobs:
             view = self.get(job_id)
         except ReadOnlyJob:
             return {"version": 1, **self._unknown_item(job_id)}
-        return {"version": 1, **self._page_item(view, folder_files.read_receipts(self.recompute_store))}
+        with self.lock:
+            return {"version": 1, **self._page_item(view, folder_files.read_receipts(self.recompute_store), read_groups(self, self._jobs()))}
 
     @property
     def recompute_store(self) -> Path:
@@ -703,10 +706,11 @@ class GradientJobs:
     def _unknown_item(self, job_id: str) -> dict[str, object]:
         return {"scheme_id": None, "job_id": job_id, "state": "unknown", "state_text": folder_files.UNKNOWN_TEXT, "read_only": True,
                 "progress": None, "scores": None, "actions": dict.fromkeys(_ACTION_LABELS, False), "action_labels": {}, "error": None,
-                "result_url": None}
+                "result_url": None, "created_at": None, "spent_s": None}
 
-    def _page_item(self, view: Mapping[str, object], receipts: Mapping[str, folder_files.RecomputeReceipt]) -> dict[str, object]:
-        """從同一份工作檢視轉出新頁要的那幾格：不送資料夾、內部路徑、命令列與裝置。不知道的寫 None，不用 0 頂替。"""
+    def _page_item(self, view: Mapping[str, object], receipts: Mapping[str, folder_files.RecomputeReceipt], groups: Groups) -> dict[str, object]:
+        """從同一份工作檢視轉出新頁要的那幾格：不送資料夾、內部路徑、命令列與裝置。不知道的寫 None，不用 0 頂替。
+        檢查中的 ``progress`` 是檢到第幾項；同一次開了兩份的多一格 ``comparison``（04 比到哪、哪一份較好）。"""
         job_id, state = str(view["job_id"]), str(view["state"])
         directory, read_only = self._dir(job_id), bool(view.get("read_only"))
         given, progress, folder = view["actions"], view["progress"], view["folder"]
@@ -715,13 +719,29 @@ class GradientJobs:
         value = None if folder is None else final_score(Path(str(folder)))[1]
         receipt = receipts.get(job_id)
         run_id = self._adopted_run(directory) if receipt is None else receipt.run_id
-        done = progress.get("evaluations") if isinstance(progress, dict) else None
-        return {"scheme_id": view["scheme_id"], "job_id": job_id, "state": state, "state_text": view["state_text"], "read_only": read_only,
-                "progress": None if done is None else {"done": done, "total": None},
-                "scores": None if value is None else {"search": value, "stage_four": None, "original": None},
+        done, total = progress.get("evaluations") if isinstance(progress, dict) else None, None
+        check = None if read_only else check_progress(directory)
+        if state == "checking":
+            done, total = (None, None) if check is None else (check.done, check.total)
+        (stage_four, original), pair = ((None, None), None) if read_only else page_scores(self, self._job(job_id), groups)
+        scores = {"search": value, "stage_four": stage_four, "original": original}
+        return {"scheme_id": view["scheme_id"], "job_id": job_id, "state": state, "read_only": read_only,
+                "state_text": CHECKING_TEXT if state == "checking" and not read_only else view["state_text"],
+                "progress": None if done is None else {"done": done, "total": total},
+                "scores": None if all(one is None for one in scores.values()) else scores,
                 "actions": actions, "action_labels": {name: _ACTION_LABELS[name] for name, given in actions.items() if given},
-                "error": {"code": state, "message": view["state_text"]} if state in _BROKEN_STATES else None,
-                "result_url": None if run_id is None else f"/results/{run_id}"}
+                "error": None if state not in _BROKEN_STATES else {"code": state, "message": view["state_text"], "reasons": [
+                    one._asdict() for one in trouble_of(state, check, self._last_lines(view), actions)]},
+                "result_url": None if run_id is None else f"/results/{run_id}",
+                "created_at": view["created_at"], "spent_s": _spent(view), **({} if pair is None else {"comparison": pair})}
+
+    @staticmethod
+    def _last_lines(view: Mapping[str, object]) -> list[str]:
+        """這一份最後講的話：搜尋自己留的那一句、最後一步的輸出。"""
+        steps, progress = view["steps"], view["progress"]
+        said = progress.get("message") if isinstance(progress, dict) and progress.get("state") == "failed" else None
+        last = steps[-1] if isinstance(steps, list) and steps else {}
+        return [str(line) for line in (last.get("error"), *last.get("log_tail", ()), said) if line]
 
     @staticmethod
     def _adopted_run(directory: Path) -> str | None:
@@ -798,7 +818,9 @@ class GradientJobs:
                 return self.view(job)
             # 上一跑留下的段落檔先清：新行程走到它自己清檔之前，網頁不准讀到舊段落（#1384 審查中 2）。
             (folder / ENDPOINT_PHASE_FILE).unlink(missing_ok=True)
-            return self.view(self._launch(job, "endpoint", endpoint_arguments(folder)))
+            job = self._launch(job, "endpoint", endpoint_arguments(folder))
+            new_round(self, job, read_groups(self, self._jobs()))
+            return self.view(job)
 
     def resume(self, job_id: str) -> dict[str, object]:
         return self._follow_up(job_id, "resume")
@@ -808,6 +830,16 @@ class GradientJobs:
 
 
 # ---- 網址 ----
+
+def _spent(view: Mapping[str, object]) -> float | None:
+    """每一步一共跑了幾秒；還在跑的那一步算到現在，沒有一步記得結束時間是 None。"""
+    steps = view["steps"]
+    if not isinstance(steps, list):
+        return None
+    took = [float(step["finished_at"]) - float(step["launched_at"]) if step["finished_at"] is not None else float(str(view["elapsed_s"]))
+            for step in steps if step["finished_at"] is not None or step["state"] == "running"]
+    return round(sum(max(0.0, one) for one in took), 1) if took else None
+
 
 def _error(message: str, code: int, **extra: object) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=code)

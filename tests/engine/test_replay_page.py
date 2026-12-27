@@ -26,7 +26,7 @@ __all__ = ["shared_page"]
 SHAPES = {"page": {"X-AOSR-View": "1"}, "shared": {}}
 OLD, STRANGE = "1" * 32, "3" * 32
 JOBS = "/api/gradient/jobs"
-_TIMES = ("created_at", "launched_at", "finished_at", "elapsed_s")
+_TIMES = ("created_at", "launched_at", "finished_at", "elapsed_s", "spent_s")
 
 
 class Scene(NamedTuple):
@@ -102,7 +102,8 @@ def test_page_sample_follows_the_written_shape() -> None:
     """樣本自己合不合 §5.1 寫的格式：新頁固定那幾格、沒有內部路徑；共用頁不列只准看的，格式沒有版本號。"""
     pair = cast("dict[str, dict[str, Record]]", cast(Record, sample("page_replies")["expected"])["replies"])
     new, shared = (cast(Record, pair[shape]["GET jobs"]["body"]) for shape in ("page", "shared"))
-    fields = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url"}
+    fields = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url",
+              "created_at", "spent_s"}
     listed = cast(list[Record], new["jobs"])
     assert set(new) == {"version", "jobs", "busy", "busy_problem"} and all(set(item) == fields for item in listed)
     assert [item["job_id"] for item in listed] == ["<running>", "<searched>", "<failed>", "<old>", "<strange>"]

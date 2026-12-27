@@ -8,7 +8,6 @@ from playwright.sync_api import Browser, Dialog, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from tests.engine._direct_page_case import failed, one_room, recalculated, searched, started, two_rooms, with_design
 from tests.engine._finish_page_case import OTHER, ROOM, add_rooms, hold, named_result, wait_held
-from tests.engine._gradient_page_steps import open_options
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher
@@ -202,7 +201,7 @@ def test_going_to_another_room_and_back_by_the_menu(browser: Browser, tmp_path: 
 
 def test_a_late_older_room_list_does_not_replace_the_newer_one(browser: Browser, tmp_path: Path) -> None:
     """別頁：第一次問的清單還在路上就換了房、又開一次選單——新的先到、舊的晚到，後來才新增的那一間還在。
-    頁內換房（那一頁自己的下拉）的那一刻，頂列房名與小方點就跟著換，不必先開選單。"""
+    頁內換房（只改網址、不換頁）的那一刻，頂列房名與小方點就跟著換，不必先開選單。"""
     data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
     with_design(data_dir, OTHER)
     searched(data_dir, launcher)
@@ -220,8 +219,7 @@ def test_a_late_older_room_list_does_not_replace_the_newer_one(browser: Browser,
                 break
             page.wait_for_timeout(50)
         button.click()
-        open_options(page)
-        page.locator("#scheme-pick").select_option(OTHER)
+        page.evaluate("name => history.replaceState(null, '', `/gradient?scheme=${encodeURIComponent(name)}`)", OTHER)
         assert page.evaluate("""() => [document.querySelector('#room-menu-button .room-name').textContent,
             document.querySelectorAll('#room-menu-button .room-dot').length]""") == [OTHER, 0]
         add_rooms(data_dir, ["demo-new"])

@@ -206,8 +206,8 @@
         "scheme_id": "zoned",
         "job_id": "<running>",
         "state": "checking",
-        "state_text": "開跑前核對中（切網格、試解）",
         "read_only": false,
+        "state_text": "檢查中",
         "progress": null,
         "scores": null,
         "actions": {
@@ -220,14 +220,16 @@
          "stop": "停止"
         },
         "error": null,
-        "result_url": null
+        "result_url": null,
+        "created_at": "<時間>",
+        "spent_s": "<時間>"
        },
        {
         "scheme_id": "zoned",
         "job_id": "<searched>",
         "state": "searched",
-        "state_text": "搜尋做完了，可以跑終點",
         "read_only": false,
+        "state_text": "搜尋做完了，可以跑終點",
         "progress": null,
         "scores": null,
         "actions": {
@@ -240,14 +242,16 @@
          "endpoint": "跑終點"
         },
         "error": null,
-        "result_url": null
+        "result_url": null,
+        "created_at": "<時間>",
+        "spent_s": "<時間>"
        },
        {
         "scheme_id": "zoned",
         "job_id": "<failed>",
         "state": "failed",
-        "state_text": "搜尋失敗",
         "read_only": false,
+        "state_text": "搜尋失敗",
         "progress": null,
         "scores": null,
         "actions": {
@@ -259,16 +263,25 @@
         "action_labels": {},
         "error": {
          "code": "failed",
-         "message": "搜尋失敗"
+         "message": "搜尋失敗",
+         "reasons": [
+          {
+           "surfaces": [],
+           "said": "計算途中出錯，沒算成。",
+           "todo": "重新開始一次。"
+          }
+         ]
         },
-        "result_url": null
+        "result_url": null,
+        "created_at": "<時間>",
+        "spent_s": "<時間>"
        },
        {
         "scheme_id": "zoned",
         "job_id": "<old>",
         "state": "done",
-        "state_text": "舊流程停下，請重新開始",
         "read_only": true,
+        "state_text": "舊流程停下，請重新開始",
         "progress": null,
         "scores": {
          "search": 12.5,
@@ -282,10 +295,12 @@
          "recompute": true
         },
         "action_labels": {
-         "recompute": "另外算 04"
+         "recompute": "另算 04"
         },
         "error": null,
-        "result_url": null
+        "result_url": null,
+        "created_at": "<時間>",
+        "spent_s": "<時間>"
        },
        {
         "scheme_id": null,
@@ -303,7 +318,9 @@
         },
         "action_labels": {},
         "error": null,
-        "result_url": null
+        "result_url": null,
+        "created_at": null,
+        "spent_s": null
        }
       ],
       "busy": true,
@@ -319,8 +336,8 @@
       "scheme_id": "zoned",
       "job_id": "<running>",
       "state": "checking",
-      "state_text": "開跑前核對中（切網格、試解）",
       "read_only": false,
+      "state_text": "檢查中",
       "progress": null,
       "scores": null,
       "actions": {
@@ -333,7 +350,9 @@
        "stop": "停止"
       },
       "error": null,
-      "result_url": null
+      "result_url": null,
+      "created_at": "<時間>",
+      "spent_s": "<時間>"
      }
     },
     "GET jobs/searched": {
@@ -345,8 +364,8 @@
       "scheme_id": "zoned",
       "job_id": "<searched>",
       "state": "searched",
-      "state_text": "搜尋做完了，可以跑終點",
       "read_only": false,
+      "state_text": "搜尋做完了，可以跑終點",
       "progress": null,
       "scores": null,
       "actions": {
@@ -359,7 +378,9 @@
        "endpoint": "跑終點"
       },
       "error": null,
-      "result_url": null
+      "result_url": null,
+      "created_at": "<時間>",
+      "spent_s": "<時間>"
      }
     },
     "GET jobs/failed": {
@@ -371,8 +392,8 @@
       "scheme_id": "zoned",
       "job_id": "<failed>",
       "state": "failed",
-      "state_text": "搜尋失敗",
       "read_only": false,
+      "state_text": "搜尋失敗",
       "progress": null,
       "scores": null,
       "actions": {
@@ -384,9 +405,18 @@
       "action_labels": {},
       "error": {
        "code": "failed",
-       "message": "搜尋失敗"
+       "message": "搜尋失敗",
+       "reasons": [
+        {
+         "surfaces": [],
+         "said": "計算途中出錯，沒算成。",
+         "todo": "重新開始一次。"
+        }
+       ]
       },
-      "result_url": null
+      "result_url": null,
+      "created_at": "<時間>",
+      "spent_s": "<時間>"
      }
     },
     "GET jobs/old": {
@@ -398,8 +428,8 @@
       "scheme_id": "zoned",
       "job_id": "<old>",
       "state": "done",
-      "state_text": "舊流程停下，請重新開始",
       "read_only": true,
+      "state_text": "舊流程停下，請重新開始",
       "progress": null,
       "scores": {
        "search": 12.5,
@@ -413,10 +443,12 @@
        "recompute": true
       },
       "action_labels": {
-       "recompute": "另外算 04"
+       "recompute": "另算 04"
       },
       "error": null,
-      "result_url": null
+      "result_url": null,
+      "created_at": "<時間>",
+      "spent_s": "<時間>"
      }
     },
     "GET jobs/strange": {
@@ -440,7 +472,9 @@
       },
       "action_labels": {},
       "error": null,
-      "result_url": null
+      "result_url": null,
+      "created_at": null,
+      "spent_s": null
      }
     },
     "POST jobs/old/stop": {
@@ -1020,8 +1054,7 @@
       ],
       "endpoint": {
        "file": "<資料夾>/gradient/<old>/root/<搜尋>/endpoint.json",
-       "exported_scheme": "<資料夾>/gradient/<old>/root/<搜尋>/scheme-endpoint.json",
-       "baseline_note": "終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；改善多少以結果頁算的為準"
+       "exported_scheme": "<資料夾>/gradient/<old>/root/<搜尋>/scheme-endpoint.json"
       },
       "wall_names": {
        "floor": "地板",

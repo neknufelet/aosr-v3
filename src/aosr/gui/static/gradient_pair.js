@@ -13,8 +13,8 @@ function groupOf(job) { return job.group || job.job_id; }
 function cardOf(job) { return job.plan.request.gpu_index ?? null; }
 // 沒指定卡就開的舊紀錄沒有卡號。
 function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
-// 這一份在哪裡算：直接解完整模型的只用處理器。
-function whereText(job) { return job.plan.request.device === "cpu" ? "這台電腦" : cardText(cardOf(job)); }
+// 這一份用哪個算；用顯卡、沒指定哪一張的只說顯卡。
+function whereText(job) { return job.plan.request.device === "cpu" ? "處理器" : cardOf(job) === null ? "顯卡" : cardText(cardOf(job)); }
 
 // 這一跑所在的那一次：兩份、或一份加上沒開起來的那一份；只有自己一份時是空的（畫面照舊）。
 // 看著的那一份查明沒開起來、從清單收掉了，照樣找得到同一次。
@@ -44,13 +44,39 @@ function lastValue(job) {
   return Number.isFinite(value) ? value : null;
 }
 
-function scoreText(job) {
-  const value = lastValue(job);
-  return value !== null ? value.toFixed(4) : job.score && job.score.unreadable ? "讀不到結果" : "還沒有";
+// 04 總分、原牆的 04 總分、搜尋自己的分數，都由伺服器給；沒有的不猜。
+function scoresOf(job) {
+  const given = pageJobs.get(job.job_id)?.scores || {}, search = given.search ?? lastValue(job);
+  return {total: given.stage_four ?? null, original: given.original ?? null, search: search ?? null};
+}
+function versusWall({total, original}) {
+  if (total === null || original === null) return null;
+  const gap = original - total, shown = Math.abs(gap).toFixed(2);
+  return shown === "0.00" ? "跟原牆差不多" : `比原牆${gap > 0 ? "好" : "差"} ${shown}`;
 }
 
-// 哪一份較好由伺服器判（gradient_carry.py 的 better_of，自動接著做也用它）：兩份都跑完、都讀得到最終分數才有；一樣是 same。
-function betterOf(members) { return members.length < 2 ? null : members[0].better ?? null; }
+// 哪一份較好由伺服器照正式 04 判（gradient_carry.py 的 comparison，自動接著做也用它），搜尋分數不參與；沒分出高下就沒有。
+const PAIR_WAITS = "兩份都算完 04，才比哪份好。";
+const VERDICT_WORDS = {
+  decided: "用 04 總分比，搜尋分數只供參考。",
+  tied: "兩份的 04 總分一樣。",
+  same_spec: "兩份挑出同一套材料，結果一樣。",
+  incomplete: PAIR_WAITS,
+  stopped: "有一份停了，先不比哪份好。",
+  failed: "有一份沒算成，先不比哪份好。",
+  not_comparable: "兩份的計算條件不同，不能比。",
+  unranked: "兩份都沒過 04 的底線，不比哪份好。",
+};
+function comparisonOf(members) { return members.length < 2 ? null : pageJobs.get(members[0].job_id)?.comparison ?? null; }
+function betterOf(members) { return comparisonOf(members)?.winner ?? null; }
+function verdictWords(members) {
+  const found = comparisonOf(members);
+  if (!found) return "";
+  const totals = members.map((job) => scoresOf(job).total), close = found.state === "decided" && totals.every((value) => value !== null)
+    && Math.max(...totals).toFixed(2) === Math.min(...totals).toFixed(2);
+  return `${close ? "兩份差不到 0.01。" : ""}${VERDICT_WORDS[found.state] || "這一刻比不出哪份好。"}`;
+}
+function pairState(job) { return {done: "04 算好了", endpoint_running: "正在算 04"}[job.state] || plainWords(job.state_text); }
 
 function ranFor(job) {
   const step = job.steps[job.steps.length - 1];
@@ -64,15 +90,17 @@ function pairCard(job, better) {
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
   const button = (id, text, shown, action, css) => shown
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
+  const scores = scoresOf(job), wall = versusWall(scores);
   return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id},
     el("h3", {text: cardText(cardOf(job))}),
+    el("p", {class: "pair-score"}, el("span", {text: "04 總分 "}), el("b", {text: scores.total === null ? "還沒有" : scores.total.toFixed(2)}),
+      better === job.job_id ? el("span", {class: "pair-better", text: "較好（總分較低）"}) : null),
+    el("p", {class: "pair-wall", text: wall || ""}),
+    el("p", {class: "pair-search", text: scores.search === null ? "" : `搜尋分數 ${scores.search.toFixed(2)}`}),
     el("p", {class: "pair-from", text: startLine(job.start_from)}),
-    el("p", {class: "pair-state" + (!lost && PAIR_BAD.has(job.state) ? " bad-word" : ""), text: lost ? "這一刻讀不到" : plainWords(job.state_text)}),
+    el("p", {class: "pair-state" + (!lost && PAIR_BAD.has(job.state) ? " bad-word" : ""), text: lost ? "這一刻讀不到" : pairState(job)}),
     el("p", {class: "pair-progress", text: [rounds, ranFor(job)].filter(Boolean).join(" · ")}),
     ...(lost ? [] : job.search_now?.lines || []).map((text) => el("p", {class: "pair-progress pair-now", text})),
-    el("p", {class: "pair-score"}, el("span", {text: "分數 "}), el("b", {text: scoreText(job)}),
-      better === job.job_id ? el("span", {class: "pair-better", text: "較好（分數較低）"}) :
-        better === "same" ? el("span", {class: "pair-same", text: "兩份一樣"}) : null),
     el("p", {class: "actions"},
       button("stop", "停止", actions.stop, () => pairAction(job.job_id, "stop"), "danger"),
       button("resume", "接著跑", actions.resume, () => pairAction(job.job_id, "resume"), null),
@@ -129,9 +157,10 @@ function showPair() {
   block.hidden = !members.length;
   block.dataset.group = members.length ? groupOf(members[0]) : "";
   if (changed) { say("pair-message", ""); heldSpot = null; }  // 換看別的一次：送出時記的焦點作廢
-  if (!members.length) { byId("pair-cards").replaceChildren(); return; }
+  if (!members.length) { byId("pair-cards").replaceChildren(); byId("pair-verdict").textContent = ""; return; }
   byId("pair-title").textContent = `這一次開了 ${members.length + (members[0].not_opened ? 1 : 0)} 份`;
   const better = betterOf(members);
+  byId("pair-verdict").textContent = verdictWords(members);
   const missing = members.length === 1 ? members[0].not_opened : null;
   const spot = pairSpot();
   // 點開看原因的那一格不要被每 5 秒的更新關掉。
@@ -193,16 +222,17 @@ function spentWords(job) {
     const seconds = Number.isFinite(step.finished_at) ? step.finished_at - step.launched_at : step === job.steps.at(-1) ? job.elapsed_s : null;
     if (Number.isFinite(seconds)) { total += Math.max(0, seconds); known = true; }
   }
-  if (!known) return "";
-  return total < 60 ? "不到 1 分" : window.durationWords(Math.round(total));
+  return known ? spentText(total) : "";
 }
+function spentText(seconds) { return seconds < 60 ? "不到 1 分" : window.durationWords(Math.round(seconds)); }
 // found：[{members: 同一次的一份或兩份, seen: 每一份的判定}]。兩份不在同一組時照還要人管的那一份排：等你按 > 正在跑 > 停在半路 > 已進 04 > 沒算成；
-// 自動接著做的是另一份時（passed），這一份不算在等人，照接下去的那一份排。
+// 放進 04 的是另一份時，這一份不算在等人，照放進去的那一份排。
 function arrangeRecords(found) {
   const order = RECORD_GROUPS.map(([key]) => key), rows = found.map((group) => {
     const kept = group.members.map((job, index) => ({job, one: group.seen[index]})).sort((a, b) => (cardOf(a.job) ?? -1) - (cardOf(b.job) ?? -1));
     const members = kept.map(({job}) => job), seen = kept.map(({one}) => one);
-    const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : one.passed && members.length > 1 ? order.length : at; });
+    const placed = seen.some((one) => one.kind === "done");
+    const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : one.kind === "wait" && placed ? order.length : at; });
     const lead = ranks.indexOf(Math.min(...ranks)), missing = members.length === 1 ? members[0].not_opened : null, alone = members.length === 1 && !missing;
     const words = members.map((job, index) => ({text: `${alone ? "" : `${cardText(cardOf(job))}：`}${recordWords(seen[index])}`, bad: seen[index].kind === "bad"}));
     if (missing) words.push({text: `${cardText(missing.card)}：${missingText(missing)}`, bad: true});

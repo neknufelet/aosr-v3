@@ -53,7 +53,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target,
+    MOUNT_ON_WALL, NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
@@ -85,8 +85,9 @@ if TYPE_CHECKING:
     from aosr.gradient.surface_design import SurfaceDesign
 
 Device = Literal["cpu", "gpu"]
-# 網頁開跑的裝法與裝置預設住進階參數清單（#1343）；清單寫了這裡不認得的值，開機就炸。
-DEFAULT_MOUNT: Mount = TypeAdapter(Mount).validate_python(advanced_text("gradient.mount"))
+# 網頁開跑一律貼在 01／03 的原牆上（2026-12-27 拿掉「背後」那一格，#2208）；舊紀錄寫的別種裝法照樣讀得到。
+DEFAULT_MOUNT: Mount = MOUNT_ON_WALL
+# 用哪個算的預設住進階參數清單（#1343）；清單寫了這裡不認得的值，開機就炸。
 DEFAULT_DEVICE: Device = TypeAdapter(Device).validate_python(advanced_text("gradient.device"))
 _LOG = logging.getLogger(__name__)
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
