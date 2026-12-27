@@ -91,7 +91,7 @@ source = "人工"
 reason = "梯度共用程式與預設資料，由材料梯度命令列考卷及慢速端到端考卷使用。"
 
 [[map]]
-paths = ["src/aosr/physics/fem_*.py", "src/aosr/config/data/fem_reduced.toml"]
+paths = ["src/aosr/physics/fem_*.py", "src/aosr/config/data/fem_reduced.toml", "src/aosr/config/data/full_solve.toml"]
 tests = ["tests/engine/test_fem_reduced*", "tests/engine/slow_fem_gpu_fenics.py"]
 source = "人工"
 reason = "有限元素縮減模型讀寫與全尺寸 GPU 考卷。"

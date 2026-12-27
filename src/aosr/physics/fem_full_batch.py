@@ -23,6 +23,9 @@ from aosr import runtime
 from aosr.physics.fem_reduced import FullOperators, FullSolver
 from aosr.physics.fem_full_gpu import GPUFullSolver
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances
+# 裝置與工人數的檢核正本在 gpu_factor（#2208），名字照舊從這裡也拿得到。
+from aosr.physics.gpu_factor import checked_device_workers as checked_device_workers
+from aosr.physics.gpu_factor import checked_workers as checked_workers
 
 if TYPE_CHECKING:
     from pydiso.mkl_solver import MKLPardisoSolver
@@ -30,22 +33,6 @@ if TYPE_CHECKING:
 FullSolveJob = tuple[float, BoundaryImpedances]
 # 每行程一份的槽；只由工人行程的初始化函式寫入，父行程不設。
 _WORKER_SLOT: object = None
-
-
-def checked_workers(workers: int) -> int:
-    """完整解的工人數必須是正整數；布林也拒收。"""
-    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-        raise ValueError("workers 必須是正整數")
-    return workers
-
-
-def checked_device_workers(device: Literal["cpu", "gpu"], workers: int) -> None:
-    """單張顯卡只用一個工人；錯誤在開子行程或組裝前拒收。"""
-    checked_workers(workers)
-    if device not in ("cpu", "gpu"):
-        raise ValueError("device 必須是 cpu 或 gpu")
-    if device == "gpu" and workers != 1:
-        raise ValueError("gpu 完整解的 workers 必須是 1")
 
 
 def collect_refinement_steps(solver: FullSolver, steps: list[int] | None) -> None:
