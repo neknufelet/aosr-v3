@@ -139,7 +139,9 @@ class StartRequest(BaseModel):
     """按下開始那一刻的全部輸入：父行程寫進還沒定名的資料夾，計算行程照它做前檢、寫 ``project.json``（#2208 M2）。
 
     各格的意思同 :class:`DirectProject`；``materials_path`` 是資料夾裡那份材料快照現在的位置，``model_cache`` 是固定模型的
-    快取根（沒有就每次重切），``may_clean_cache`` 是那個根歸這個程式管、可以清舊的。"""
+    快取根（沒有就每次重切），``may_clean_cache`` 是那個根歸這個程式管、可以清舊的。
+    ``physics_identity`` 是正式 04 會有的那一把，由命令列在它的環境（處理器＋雙精度）量好：這把連 JAX 用哪個平台都算在內，
+    在顯卡上的計算行程自己量就跟 04 對不上。網頁預覽只拆設定、不開跑，不帶。"""
 
     model_config = _FROZEN
     format_version: Literal["aosr.material_gradient_start.v1"] = "aosr.material_gradient_start.v1"
@@ -163,6 +165,7 @@ class StartRequest(BaseModel):
     ranges: ZoneRanges = Field(default_factory=dict)
     model_cache: str | None = Field(default=None, min_length=1)
     may_clean_cache: bool = Field(default=False, strict=True)
+    physics_identity: str | None = Field(default=None, min_length=1)
 
 
 def direct_gradient_id(project: DirectProject) -> str:

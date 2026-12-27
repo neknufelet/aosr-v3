@@ -290,11 +290,13 @@ def _start(args: argparse.Namespace) -> int:
     refuse_changed_settings(settings, args.settings_fingerprint)
     fixed, allowed = parse_fixed_surfaces(args.fixed_surface, surfaces=len(args.presets)), parse_allowed_targets(args.allowed)
     snapshot, (cache, may_clean) = _materials(args, scheme, allowed=allowed, fixed=fixed), _cache_arguments(args)
+    capabilities = args.capabilities.resolve()
+    physics = _physics_now(capabilities)
 
     def request(folder: Path) -> StartRequest:
         return StartRequest(
             input_version=args.input_version, scheme_path=str(scheme), purpose=args.purpose, settings_path=str(args.settings.resolve()),
-            settings_fingerprint=settings.full_fingerprint, capabilities_path=str(args.capabilities.resolve()),
+            settings_fingerprint=settings.full_fingerprint, capabilities_path=str(capabilities), physics_identity=physics,
             engine_commit=args.engine_commit, presets=args.presets, mount=args.mount, fixed_surfaces=fixed,
             max_depths=parse_max_depths(args.max_depth), device=card.device, max_steps=args.max_steps,
             materials_path=None if snapshot is None else str(folder / SNAPSHOT_FILE),
@@ -364,7 +366,7 @@ def _resume(args: argparse.Namespace) -> int:
         # 第一次只讀、不拿停止記號鎖：拿鎖要建 .stop-lock，核對拒收的接續就在資料夾多留一個檔（#1922）。
         # 停止記號是整份換上去的（_write_stop_marker），不拿鎖也讀不到寫一半的記號。
         before_stop = _stop_marker_state(marker)
-        if (current := _physics_now(project)) != project.physics_identity:
+        if (current := _physics_now(Path(project.capabilities_path))) != project.physics_identity:
             sys.stderr.write(f"物理身分跟開始時不同（現在 {current}，開始時 {project.physics_identity}），不接續\n")
             return EXIT_FAILED
         _check_inputs(project)
@@ -378,12 +380,13 @@ def _resume(args: argparse.Namespace) -> int:
         return _spawn_and_wait(folder, "resume", descriptor, card=card, extra=extra)
 
 
-def _physics_now(project: DirectProject) -> str:
+def _physics_now(capabilities_path: Path) -> str:
+    """現在的正式 04 會有的物理身分。這把連 JAX 的平台與精度都算在內，所以只在這個父行程量：它跟 04 同一組（處理器＋雙精度）。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.reporting.physics_identity import physics_identity
 
-    return physics_identity(capabilities=load_capabilities(project.capabilities_path),
+    return physics_identity(capabilities=load_capabilities(capabilities_path),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
 
 

@@ -25,6 +25,8 @@ from tests.engine._old_job_case import Record, nothing_written
 
 START: Final = "glass_wool_48k_50mm_gap50"
 # 產品設定只把輪數改少：往下走一步、重調一步、各一輪、每輪一個候選；尺寸、門檻與步長都沒動。
+# 開跑請求帶來的那一把 04 物理身分：故意不是現在這一把，搜尋行程自己另外量就會露餡。
+HANDED: Final = "phys-v1:" + "a" * 64
 SHORTER: Final = (("steps = 5", "steps = 1"), ("max_rounds = 10", "max_rounds = 1"), ("max_rounds = 6", "max_rounds = 1"),
                   ("max_per_round = 3", "max_per_round = 1"))
 
@@ -57,7 +59,7 @@ def _staged(root: Path, document: Record, **changes: object) -> Path:
     fields: Record = {
         "input_version": "v-a", "scheme_path": str(root / "scheme.json"), "purpose": document["purpose"], "settings_path": str(root / "settings.toml"),
         "capabilities_path": str(config_path("capabilities.toml")), "presets": tuple(START if name == "x0@a" else None for name in case.NAMES),
-        "mount": "on_wall", "fixed_surfaces": {name: "scheme-material" for name in case.NAMES if name != "x0@a"}, "max_steps": 1,
+        "mount": "on_wall", "fixed_surfaces": {name: "scheme-material" for name in case.NAMES if name != "x0@a"}, "max_steps": 1, "physics_identity": HANDED,
         "allowed_targets": {"x0@a": ("glass_wool_48k", "none")}, "ranges": {"x0@a": {"glass_wool_48k": ZoneRange(porous_m=(0.05, 0.1), cavity_m=(0.0, 0.08))}}}
     write_json_atomic(staging / "start-request.json", StartRequest.model_validate(fields | changes))
     return staging
@@ -121,6 +123,24 @@ def test_a_stopped_search_keeps_its_name_and_its_evidence(run: _Run) -> None:
     assert project.gradient_id == run.folder.name and project.device == "cpu" and project.slab_cuts == {"x0@a": (0.05, 0.1, 0.18)}
     assert [item.number for item in check.checks] == list(CHECK_NAMES) and check.checks[3].status == "not_applicable"
     assert project.start_check.max_residual <= project.residual_limit and str(check.model_digest).endswith(project.direct_model_digest)
+
+
+def test_the_search_keeps_the_physics_identity_it_was_handed(run: _Run) -> None:
+    """物理身分連 JAX 用哪個平台都算在內：搜尋行程可能在顯卡上，自己量的那一把跟正式 04 永遠對不上，所以照開跑請求帶來的記。"""
+    from aosr.gradient.material_gradient_ledger import read_ledger
+    from aosr.gradient.result_documents import read_direct_project
+
+    header, _ = read_ledger(run.folder / "ledger.jsonl")
+    assert (read_direct_project(run.folder).physics_identity, header.physics_identity) == (HANDED, HANDED)
+
+
+def test_a_request_without_the_physics_identity_never_starts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """沒帶那一把就不開跑：搜完接不到 04 要在開跑前講，不是等搜完。"""
+    from aosr.gradient import worker
+
+    staging = _staged(tmp_path / "root", case.scheme_document(bare=True), physics_identity=None)
+    assert worker.run_worker(staging, "start") == worker.EXIT_FAILED
+    assert "物理身分" in capsys.readouterr().err and _folders(tmp_path / "root") == [staging.name]
 
 
 def test_the_page_can_read_how_far_the_checks_went(tmp_path: Path, run: _Run) -> None:

@@ -167,6 +167,23 @@ def test_the_material_library_is_frozen_into_the_folder(tmp_path: Path, spawned:
     assert b"user_wool" in snapshot and b"other_wool" not in snapshot
 
 
+@pytest.mark.parametrize("device", ["cpu", "gpu"])
+def test_the_start_request_carries_the_identity_the_formal_run_will_have(tmp_path: Path, spawned: list[_Spawned], two_cards: None,
+                                                                         device: str) -> None:
+    """用顯卡搜也一樣：請求裡的物理身分是正式 04 那個環境（處理器＋雙精度）量的，搜完接得到 04、停下也接得回來。"""
+    from aosr.config.paths import config_path
+    from aosr.gradient import cli
+    from aosr.gradient.formal_04 import formal_context
+    from aosr.gradient.result_documents import StartRequest
+
+    assert cli.main(_start(tmp_path, *FIXED, "--device", device)) == 0
+    (seen,) = spawned
+    request = StartRequest.model_validate_json(seen.files["start-request.json"])
+    formal = formal_context(request.purpose, capabilities_path=config_path("capabilities.toml"), engine_commit=None)
+    assert request.device == device and request.physics_identity == formal.version.physics_identity
+    assert seen.env["JAX_PLATFORMS"] == ("cuda,cpu" if device == "gpu" else "cpu")
+
+
 @pytest.fixture
 def two_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.gradient import gpu_cards
@@ -203,12 +220,10 @@ def test_a_missing_card_is_refused_not_replaced(tmp_path: Path, spawned: list[_S
 # ---- 接續與終點 ----
 
 @pytest.fixture
-def written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """一個寫好專案檔的搜尋資料夾；物理身分照檔裡那一個（算它要載入整個 04）。"""
-    from aosr.gradient import cli
+def written(tmp_path: Path) -> Path:
+    """一個寫好專案檔的搜尋資料夾；物理身分是現在的正式 04 那一把，接續時命令列真的重量一次來比。"""
     from tests.engine._direct_search_case import one_plan, written_project
 
-    monkeypatch.setattr(cli, "_physics_now", lambda given: given.physics_identity)
     folder = tmp_path / "search"
     with jax.enable_x64(), one_plan():
         written_project(folder)
@@ -257,6 +272,18 @@ def test_resume_refuses_changed_inputs_without_writing(written: Path, capsys: py
     with nothing_written(written):
         assert _main(["resume", str(written)]) == 1
     assert said in capsys.readouterr().err and not spawned
+
+
+def test_resume_refuses_another_program_without_writing(tmp_path: Path, capsys: pytest.CaptureFixture[str], spawned: list[_Spawned]) -> None:
+    """專案記的物理身分不是現在的正式 04 那一把（程式、設定或平台換過）：不接續，資料夾一個位元都不動。"""
+    from tests.engine._direct_search_case import one_plan, written_project
+
+    folder = tmp_path / "search"
+    with jax.enable_x64(), one_plan():
+        written_project(folder, physics_identity="phys-v1:" + "0" * 64)
+    with nothing_written(folder):
+        assert _main(["resume", str(folder)]) == 1
+    assert "物理身分跟開始時不同" in capsys.readouterr().err and not spawned
 
 
 @pytest.mark.usefixtures("two_cards")

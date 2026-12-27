@@ -42,7 +42,7 @@ from aosr.gradient.direct_checks import StartCheck as FullStartCheck
 from aosr.gradient.direct_checks import StartJob, require_start_check, run_start_checks
 from aosr.gradient.direct_cuts import layers_at, wall_cuts
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
-from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, product_tables, reachable_targets
+from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
 from aosr.gradient.direct_reach import MaterialReach, scheme_reach
 from aosr.gradient.export_materials import materials_from_surfaces
 from aosr.gradient.extra_depth import InterfaceSlopes, KinkedGradient
@@ -69,7 +69,6 @@ from aosr.physics.direct_api import (
     BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, formal_gpu_factor, slab_room_model, try_gpu_factor,
 )
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.scheme_coordinates import (
     exported_scheme, scene_with_materials, scheme_corner_scattering, scheme_points, scheme_slab_room,
@@ -451,6 +450,8 @@ class Prepared(NamedTuple):
 @contextmanager
 def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Callable[[int], None]) -> Iterator[Prepared]:
     """開跑請求 → 前檢過了的一場；離開時放掉分解資源與快取的使用登記。任何一項不過都不會有專案檔。``root`` 是搜尋資料夾要放的地方。"""
+    if request.physics_identity is None:
+        raise ValueError("開跑請求沒帶正式 04 的物理身分：搜完接不到 04，不開跑")
     content, clock = Path(request.scheme_path).read_bytes(), time.perf_counter()
     source, program = hashlib.sha256(content).hexdigest(), calculation_fingerprint(capabilities_path=Path(request.capabilities_path))
     plan = search_plan(scheme_from_document(json.loads(content)), request, source_version=source)
@@ -484,14 +485,12 @@ _NOT_IN_PROJECT: Final = frozenset(("format_version", "settings_fingerprint", "m
 
 def _project(request: StartRequest, plan: SearchPlan, engine: DirectEngine, *, root: Path, source: str, program: str,
              check: StartCheck) -> DirectProject:
-    capabilities, directivity = product_tables(Path(request.capabilities_path))
     sources, receivers = scheme_points(plan.setup.room.scheme)
     fields: dict[str, object] = {
         **{name: getattr(request, name) for name in type(request).model_fields if name not in _NOT_IN_PROJECT},
         **_engine_record(plan, engine), "format_version": DIRECT_PROJECT_VERSION, "solver": "direct", "start_check": check, "scheme_sha256": source,
         "settings_fingerprint": plan.setup.settings.fingerprint, "template_settings_fingerprint": plan.setup.settings.full_fingerprint,
         "objective_settings_fingerprint": _objective_fingerprint(request.purpose), "program_fingerprint": program,
-        "physics_identity": physics_identity(capabilities=capabilities, directivity=directivity),
         "source_points": points_hex(sources), "receiver_points": points_hex(receivers),
         "boundary_patches": partition_identity(tuple(plan.setup.room.names)), "started_at": now_text()}
     draft = DirectProject.model_construct(None, **{"gradient_id": "0" * 32, **fields, "materials_path": None})
