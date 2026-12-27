@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from playwright.sync_api import Browser, Page, Request, Response, expect
+from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from tests.engine import _direct_page_case as case
 from tests.engine._fake_launcher import FakeLauncher
@@ -201,3 +201,22 @@ def test_going_back_opens_this_room_on_the_zone_page(browser: Browser, tmp_path:
         expect(page.locator("body")).to_have_attribute("data-input-ready", "true")
         expect(page.locator("#zone-page")).to_be_visible()
         expect(page.locator("#save-id")).to_have_value(ROOM)
+
+
+def test_the_record_does_not_call_the_direct_score_an_estimate(browser: Browser, tmp_path: Path) -> None:
+    """直接求解的合分就是結果頁那一把尺，沒有「快速模型估、會差一點」這回事（端到端實跑時在右欄看到舊的那句）。"""
+    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
+    case.searched(data_dir, launcher)
+    tried = {"surface": "x0@a", "target": "k", "label": "自編棉", "value": 1.5, "retuned": None, "fixed": False, "chosen": False}
+    rounds = [{"round": 1, "baseline": 1.25, "accepted": False, "stop_reason": None, "tries": [tried]}]
+
+    def with_tries(route: Route) -> None:
+        answer = route.fetch()
+        route.fulfill(response=answer, json={**answer.json(), "template_tries": rounds, "template_ruler": "current"})
+    with _material_page(browser, data_dir, launcher) as seen:
+        seen.page.route("**/api/gradient/runs/*/detail", with_tries)
+        seen.page.get_by_role("button", name="最佳化過的紀錄").click()
+        seen.page.locator("#zone-page").get_by_text("最佳化", exact=False).first.wait_for()
+        box = seen.page.locator("#job-template-tries")
+        expect(box).to_contain_text("合分越小越好，跟結果頁的總分同一把尺")
+        expect(box).not_to_contain_text("快速模型")

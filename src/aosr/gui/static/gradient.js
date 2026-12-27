@@ -1123,7 +1123,7 @@ function showJobDepths(plan, names) {
 }
 
 const TRY_RULER_NOTES = {
-  current: "，算法跟結果頁的總分一樣，只是用快速模型估，會差一點",
+  current: "，跟結果頁的總分同一把尺",
   old: "；這一次用的是舊的低頻分數，不能跟總分比",
 };
 const TRY_SCALE_NOTE = "快篩是換上去先算一次的粗篩；" +
