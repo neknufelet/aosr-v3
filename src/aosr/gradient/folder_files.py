@@ -36,7 +36,7 @@ SEARCH_PROGRESS_FILE: Final = "search-progress.json"
 # 終點每進一段就整檔換寫一次；網頁在「終點計算中」時讀它、把這一段的字接在後面。
 EndpointPhaseName = Literal["export", "endpoint", "baseline", "six_category"]
 ENDPOINT_PHASE_TEXTS: Final[Mapping[EndpointPhaseName, str]] = {
-    "export": "匯出完整模型",
+    "export": "核對結果、寫出方案",
     "endpoint": "完整模型重算：改後",
     "baseline": "完整模型重算：原牆",
     "six_category": "六類評分對照：改後、原牆各算一次高頻報告",

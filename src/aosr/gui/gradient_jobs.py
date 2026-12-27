@@ -1,7 +1,7 @@
 """網頁開第三階段梯度搜尋的工作（#1093）：開跑、停止、接續、終點、讀進度。
 
 一跑＝ ``data_dir/gradient/<工作代號>/`` 一個資料夾：
-- ``job.json``：方案代號、請求、轉好的搜尋參數、替身路徑、每一步（開始／接續／終點）的服務名與命令列；
+- ``job.json``：方案代號、請求、轉好的搜尋參數、輸入版本與分派、每一步（開始／接續／終點）的服務名與命令列；
 - ``scheme.json``、``design.json``：開跑那一刻方案與設計設定的快照。接續與終點要求方案檔逐位不變，命令列指向快照，
   不指向網頁之後還會再存的那一份；
 - ``root/<搜尋代號>/``：搜尋命令列自己的資料夾（``project.json``、``status.json``、帳本、``result.json``、``endpoint.json``…）；
@@ -109,7 +109,7 @@ LOG_TAIL_LINES: Final = 8
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 STATE_TEXTS: Final[dict[str, str]] = {
-    "checking": "開跑前核對中（匯出完整模型、核替身）",
+    "checking": "開跑前核對中（切網格、試解）",
     "searching": "搜尋中",
     "stopping": "停止中（下一次求值之前停）",
     "stopped": "已停止，可以接續",

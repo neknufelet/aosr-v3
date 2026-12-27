@@ -96,6 +96,11 @@ def _ended(data_dir: Path, launcher: FakeLauncher, jobs: GradientJobs, job_id: s
     _finish(data_dir, launcher, jobs.get(job_id), code)
 
 
+def ended(data_dir: Path, launcher: FakeLauncher, job_id: str, code: int = 0) -> None:
+    """網頁自己開的那一跑結束了（假服務收掉，寫下離開碼）。"""
+    _ended(data_dir, launcher, _jobs(data_dir, launcher), job_id, code)
+
+
 def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     """這一間最佳化材料做好了，等著完整重算。"""
     jobs, job_id = opened(data_dir, launcher)

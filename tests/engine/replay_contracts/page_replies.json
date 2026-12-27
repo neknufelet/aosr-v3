@@ -1,0 +1,1130 @@
+{
+ "contract": "3.3 → 4：工作保存交給網頁的兩種回覆",
+ "version": "X-AOSR-View 1／共用頁",
+ "producer": "整合席（#2208 M1）；mainline 那一格是主線 05d6cec1b 的程式對同樣三種工作真的回的；收件那一側是沒有改動的共用頁腳本 finish_steps.js",
+ "basis": "另一端固定資料",
+ "command": "uv run pytest tests/engine/test_replay_page.py",
+ "compare": "狀態碼、快取標頭與整份內容逐格相等；工作代號、搜尋代號、資料夾與時間先換成固定的字；共用頁的欄位、順序、狀態與動作另外對主線回過的那一份",
+ "input": {
+  "jobs": {
+   "running": "直解，搜尋正在跑",
+   "searched": "直解，搜尋做完、還沒算終點",
+   "failed": "直解，自己結束、離開碼 1",
+   "old": "舊流程，搜尋與終點都做完、方案已匯出",
+   "strange": "認不出版本"
+  },
+  "how": "同一句話輪流帶與不帶 X-AOSR-View: 1；新的排前面"
+ },
+ "expected": {
+  "mainline": {
+   "top": [
+    "busy",
+    "busy_problem",
+    "jobs",
+    "prepare",
+    "running_builds"
+   ],
+   "order": [
+    "running",
+    "searched",
+    "failed"
+   ],
+   "jobs": {
+    "running": {
+     "state": "checking",
+     "state_text": "開跑前核對中（匯出完整模型、核替身）",
+     "actions": {
+      "stop": true,
+      "resume": false,
+      "endpoint": false
+     },
+     "fields": [
+      "actions",
+      "created_at",
+      "elapsed_s",
+      "endpoint",
+      "folder",
+      "job_id",
+      "max_steps",
+      "plan",
+      "progress",
+      "progress_note",
+      "scheme_id",
+      "state",
+      "state_text",
+      "steps",
+      "wall_names"
+     ],
+     "plan": [
+      "family",
+      "fixed_surfaces",
+      "max_depths",
+      "max_steps",
+      "modes",
+      "presets",
+      "request",
+      "surfaces"
+     ],
+     "step": [
+      "error",
+      "exit_code",
+      "finished_at",
+      "kind",
+      "launched_at",
+      "log_tail",
+      "state",
+      "stop_requested",
+      "unit"
+     ]
+    },
+    "searched": {
+     "state": "searched",
+     "state_text": "搜尋做完了，可以跑終點",
+     "actions": {
+      "stop": false,
+      "resume": false,
+      "endpoint": true
+     },
+     "fields": [
+      "actions",
+      "created_at",
+      "elapsed_s",
+      "endpoint",
+      "folder",
+      "job_id",
+      "max_steps",
+      "plan",
+      "progress",
+      "progress_note",
+      "scheme_id",
+      "state",
+      "state_text",
+      "steps",
+      "wall_names"
+     ],
+     "plan": [
+      "family",
+      "fixed_surfaces",
+      "max_depths",
+      "max_steps",
+      "modes",
+      "presets",
+      "request",
+      "surfaces"
+     ],
+     "step": [
+      "error",
+      "exit_code",
+      "finished_at",
+      "kind",
+      "launched_at",
+      "log_tail",
+      "state",
+      "stop_requested",
+      "unit"
+     ]
+    },
+    "failed": {
+     "state": "failed",
+     "state_text": "搜尋失敗",
+     "actions": {
+      "stop": false,
+      "resume": false,
+      "endpoint": false
+     },
+     "fields": [
+      "actions",
+      "created_at",
+      "elapsed_s",
+      "endpoint",
+      "folder",
+      "job_id",
+      "max_steps",
+      "plan",
+      "progress",
+      "progress_note",
+      "scheme_id",
+      "state",
+      "state_text",
+      "steps",
+      "wall_names"
+     ],
+     "plan": [
+      "family",
+      "fixed_surfaces",
+      "max_depths",
+      "max_steps",
+      "modes",
+      "presets",
+      "request",
+      "surfaces"
+     ],
+     "step": [
+      "error",
+      "exit_code",
+      "finished_at",
+      "kind",
+      "launched_at",
+      "log_tail",
+      "state",
+      "stop_requested",
+      "unit"
+     ]
+    }
+   },
+   "single": [
+    "actions",
+    "created_at",
+    "edited_since",
+    "elapsed_s",
+    "endpoint",
+    "folder",
+    "job_id",
+    "max_steps",
+    "plan",
+    "progress",
+    "progress_note",
+    "scheme_id",
+    "state",
+    "state_text",
+    "steps",
+    "wall_names"
+   ],
+   "busy": "running",
+   "busy_problem": null
+  },
+  "replies": {
+   "page": {
+    "GET jobs": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "jobs": [
+       {
+        "scheme_id": "zoned",
+        "job_id": "<running>",
+        "state": "checking",
+        "state_text": "開跑前核對中（切網格、試解）",
+        "read_only": false,
+        "progress": null,
+        "scores": null,
+        "actions": {
+         "stop": true,
+         "resume": false,
+         "endpoint": false,
+         "recompute": false
+        },
+        "action_labels": {
+         "stop": "停止"
+        },
+        "error": null,
+        "result_url": null
+       },
+       {
+        "scheme_id": "zoned",
+        "job_id": "<searched>",
+        "state": "searched",
+        "state_text": "搜尋做完了，可以跑終點",
+        "read_only": false,
+        "progress": null,
+        "scores": null,
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": true,
+         "recompute": false
+        },
+        "action_labels": {
+         "endpoint": "跑終點"
+        },
+        "error": null,
+        "result_url": null
+       },
+       {
+        "scheme_id": "zoned",
+        "job_id": "<failed>",
+        "state": "failed",
+        "state_text": "搜尋失敗",
+        "read_only": false,
+        "progress": null,
+        "scores": null,
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": false,
+         "recompute": false
+        },
+        "action_labels": {},
+        "error": {
+         "code": "failed",
+         "message": "搜尋失敗"
+        },
+        "result_url": null
+       },
+       {
+        "scheme_id": "zoned",
+        "job_id": "<old>",
+        "state": "done",
+        "state_text": "舊流程停下，請重新開始",
+        "read_only": true,
+        "progress": null,
+        "scores": {
+         "search": 12.5,
+         "stage_four": null,
+         "original": null
+        },
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": false,
+         "recompute": true
+        },
+        "action_labels": {
+         "recompute": "另外算 04"
+        },
+        "error": null,
+        "result_url": null
+       },
+       {
+        "scheme_id": null,
+        "job_id": "<strange>",
+        "state": "unknown",
+        "state_text": "認不出這一次的紀錄是哪一版，先不動它，請重新開始",
+        "read_only": true,
+        "progress": null,
+        "scores": null,
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": false,
+         "recompute": false
+        },
+        "action_labels": {},
+        "error": null,
+        "result_url": null
+       }
+      ],
+      "busy": true,
+      "busy_problem": null
+     }
+    },
+    "GET jobs/running": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "scheme_id": "zoned",
+      "job_id": "<running>",
+      "state": "checking",
+      "state_text": "開跑前核對中（切網格、試解）",
+      "read_only": false,
+      "progress": null,
+      "scores": null,
+      "actions": {
+       "stop": true,
+       "resume": false,
+       "endpoint": false,
+       "recompute": false
+      },
+      "action_labels": {
+       "stop": "停止"
+      },
+      "error": null,
+      "result_url": null
+     }
+    },
+    "GET jobs/searched": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "scheme_id": "zoned",
+      "job_id": "<searched>",
+      "state": "searched",
+      "state_text": "搜尋做完了，可以跑終點",
+      "read_only": false,
+      "progress": null,
+      "scores": null,
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": true,
+       "recompute": false
+      },
+      "action_labels": {
+       "endpoint": "跑終點"
+      },
+      "error": null,
+      "result_url": null
+     }
+    },
+    "GET jobs/failed": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "scheme_id": "zoned",
+      "job_id": "<failed>",
+      "state": "failed",
+      "state_text": "搜尋失敗",
+      "read_only": false,
+      "progress": null,
+      "scores": null,
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": false,
+       "recompute": false
+      },
+      "action_labels": {},
+      "error": {
+       "code": "failed",
+       "message": "搜尋失敗"
+      },
+      "result_url": null
+     }
+    },
+    "GET jobs/old": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "scheme_id": "zoned",
+      "job_id": "<old>",
+      "state": "done",
+      "state_text": "舊流程停下，請重新開始",
+      "read_only": true,
+      "progress": null,
+      "scores": {
+       "search": 12.5,
+       "stage_four": null,
+       "original": null
+      },
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": false,
+       "recompute": true
+      },
+      "action_labels": {
+       "recompute": "另外算 04"
+      },
+      "error": null,
+      "result_url": null
+     }
+    },
+    "GET jobs/strange": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "scheme_id": null,
+      "job_id": "<strange>",
+      "state": "unknown",
+      "state_text": "認不出這一次的紀錄是哪一版，先不動它，請重新開始",
+      "read_only": true,
+      "progress": null,
+      "scores": null,
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": false,
+       "recompute": false
+      },
+      "action_labels": {},
+      "error": null,
+      "result_url": null
+     }
+    },
+    "POST jobs/old/stop": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "error": {
+       "code": "read_only",
+       "message": "舊流程停下，請重新開始",
+       "retryable": false,
+       "next_step": null
+      }
+     }
+    },
+    "POST jobs/old/resume": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "error": {
+       "code": "read_only",
+       "message": "舊流程停下，請重新開始",
+       "retryable": false,
+       "next_step": null
+      }
+     }
+    },
+    "POST jobs/old/endpoint": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "error": {
+       "code": "read_only",
+       "message": "舊流程停下，請重新開始",
+       "retryable": false,
+       "next_step": null
+      }
+     }
+    },
+    "POST jobs/running/endpoint": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "error": {
+       "code": "refused",
+       "message": "現在是「開跑前核對中（切網格、試解）」，不能跑終點",
+       "retryable": false,
+       "next_step": null
+      }
+     }
+    },
+    "POST jobs/failed/resume": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "version": 1,
+      "error": {
+       "code": "refused",
+       "message": "現在是「搜尋失敗」，不能接續",
+       "retryable": false,
+       "next_step": null
+      }
+     }
+    }
+   },
+   "shared": {
+    "GET jobs": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "busy": "<running>",
+      "busy_problem": null,
+      "jobs": [
+       {
+        "job_id": "<running>",
+        "scheme_id": "zoned",
+        "created_at": "<時間>",
+        "elapsed_s": "<時間>",
+        "state": "checking",
+        "state_text": "開跑前核對中（切網格、試解）",
+        "actions": {
+         "stop": true,
+         "resume": false,
+         "endpoint": false
+        },
+        "plan": {
+         "surfaces": [
+          "floor",
+          "ceiling"
+         ],
+         "modes": [
+          "search",
+          "fixed"
+         ],
+         "presets": [
+          "glass_wool_48k_50mm_gap50",
+          null
+         ],
+         "fixed_surfaces": {
+          "ceiling": "scheme-material"
+         },
+         "max_depths": {},
+         "family": "glass_wool_48k",
+         "max_steps": 5,
+         "request": {
+          "family": null,
+          "mount": "on_wall",
+          "device": "cpu",
+          "max_steps": 5,
+          "max_depths": {}
+         }
+        },
+        "max_steps": 5,
+        "folder": null,
+        "progress": null,
+        "progress_note": null,
+        "steps": [
+         {
+          "kind": "start",
+          "unit": "aosr-gradient-<running>-0",
+          "launched_at": "<時間>",
+          "state": "running",
+          "stop_requested": false,
+          "exit_code": null,
+          "error": null,
+          "finished_at": null,
+          "log_tail": []
+         }
+        ],
+        "endpoint": null,
+        "wall_names": {
+         "floor": "地板",
+         "ceiling": "天花",
+         "x0": "前牆",
+         "xL": "後牆",
+         "y0": "左牆",
+         "yL": "右牆"
+        }
+       },
+       {
+        "job_id": "<searched>",
+        "scheme_id": "zoned",
+        "created_at": "<時間>",
+        "elapsed_s": "<時間>",
+        "state": "searched",
+        "state_text": "搜尋做完了，可以跑終點",
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": true
+        },
+        "plan": {
+         "surfaces": [
+          "floor",
+          "ceiling"
+         ],
+         "modes": [
+          "search",
+          "fixed"
+         ],
+         "presets": [
+          "glass_wool_48k_50mm_gap50",
+          null
+         ],
+         "fixed_surfaces": {
+          "ceiling": "scheme-material"
+         },
+         "max_depths": {},
+         "family": "glass_wool_48k",
+         "max_steps": 5,
+         "request": {
+          "family": null,
+          "mount": "on_wall",
+          "device": "cpu",
+          "max_steps": 5,
+          "max_depths": {}
+         }
+        },
+        "max_steps": 5,
+        "folder": "<資料夾>/gradient/<searched>/root/<搜尋>",
+        "progress": null,
+        "progress_note": null,
+        "steps": [
+         {
+          "kind": "start",
+          "unit": "aosr-gradient-<searched>-0",
+          "launched_at": "<時間>",
+          "state": "finished",
+          "stop_requested": false,
+          "exit_code": 0,
+          "error": null,
+          "finished_at": "<時間>",
+          "log_tail": []
+         }
+        ],
+        "endpoint": null,
+        "wall_names": {
+         "floor": "地板",
+         "ceiling": "天花",
+         "x0": "前牆",
+         "xL": "後牆",
+         "y0": "左牆",
+         "yL": "右牆"
+        }
+       },
+       {
+        "job_id": "<failed>",
+        "scheme_id": "zoned",
+        "created_at": "<時間>",
+        "elapsed_s": "<時間>",
+        "state": "failed",
+        "state_text": "搜尋失敗",
+        "actions": {
+         "stop": false,
+         "resume": false,
+         "endpoint": false
+        },
+        "plan": {
+         "surfaces": [
+          "floor",
+          "ceiling"
+         ],
+         "modes": [
+          "search",
+          "fixed"
+         ],
+         "presets": [
+          "glass_wool_48k_50mm_gap50",
+          null
+         ],
+         "fixed_surfaces": {
+          "ceiling": "scheme-material"
+         },
+         "max_depths": {},
+         "family": "glass_wool_48k",
+         "max_steps": 5,
+         "request": {
+          "family": null,
+          "mount": "on_wall",
+          "device": "cpu",
+          "max_steps": 5,
+          "max_depths": {}
+         }
+        },
+        "max_steps": 5,
+        "folder": null,
+        "progress": null,
+        "progress_note": null,
+        "steps": [
+         {
+          "kind": "start",
+          "unit": "aosr-gradient-<failed>-0",
+          "launched_at": "<時間>",
+          "state": "finished",
+          "stop_requested": false,
+          "exit_code": 1,
+          "error": null,
+          "finished_at": "<時間>",
+          "log_tail": []
+         }
+        ],
+        "endpoint": null,
+        "wall_names": {
+         "floor": "地板",
+         "ceiling": "天花",
+         "x0": "前牆",
+         "xL": "後牆",
+         "y0": "左牆",
+         "yL": "右牆"
+        }
+       }
+      ],
+      "prepare": null,
+      "running_builds": []
+     }
+    },
+    "GET jobs/running": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "job_id": "<running>",
+      "scheme_id": "zoned",
+      "created_at": "<時間>",
+      "elapsed_s": "<時間>",
+      "state": "checking",
+      "state_text": "開跑前核對中（切網格、試解）",
+      "actions": {
+       "stop": true,
+       "resume": false,
+       "endpoint": false
+      },
+      "plan": {
+       "surfaces": [
+        "floor",
+        "ceiling"
+       ],
+       "modes": [
+        "search",
+        "fixed"
+       ],
+       "presets": [
+        "glass_wool_48k_50mm_gap50",
+        null
+       ],
+       "fixed_surfaces": {
+        "ceiling": "scheme-material"
+       },
+       "max_depths": {},
+       "family": "glass_wool_48k",
+       "max_steps": 5,
+       "request": {
+        "family": null,
+        "mount": "on_wall",
+        "device": "cpu",
+        "max_steps": 5,
+        "max_depths": {}
+       }
+      },
+      "max_steps": 5,
+      "folder": null,
+      "progress": null,
+      "progress_note": null,
+      "steps": [
+       {
+        "kind": "start",
+        "unit": "aosr-gradient-<running>-0",
+        "launched_at": "<時間>",
+        "state": "running",
+        "stop_requested": false,
+        "exit_code": null,
+        "error": null,
+        "finished_at": null,
+        "log_tail": []
+       }
+      ],
+      "endpoint": null,
+      "wall_names": {
+       "floor": "地板",
+       "ceiling": "天花",
+       "x0": "前牆",
+       "xL": "後牆",
+       "y0": "左牆",
+       "yL": "右牆"
+      },
+      "edited_since": false
+     }
+    },
+    "GET jobs/searched": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "job_id": "<searched>",
+      "scheme_id": "zoned",
+      "created_at": "<時間>",
+      "elapsed_s": "<時間>",
+      "state": "searched",
+      "state_text": "搜尋做完了，可以跑終點",
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": true
+      },
+      "plan": {
+       "surfaces": [
+        "floor",
+        "ceiling"
+       ],
+       "modes": [
+        "search",
+        "fixed"
+       ],
+       "presets": [
+        "glass_wool_48k_50mm_gap50",
+        null
+       ],
+       "fixed_surfaces": {
+        "ceiling": "scheme-material"
+       },
+       "max_depths": {},
+       "family": "glass_wool_48k",
+       "max_steps": 5,
+       "request": {
+        "family": null,
+        "mount": "on_wall",
+        "device": "cpu",
+        "max_steps": 5,
+        "max_depths": {}
+       }
+      },
+      "max_steps": 5,
+      "folder": "<資料夾>/gradient/<searched>/root/<搜尋>",
+      "progress": null,
+      "progress_note": null,
+      "steps": [
+       {
+        "kind": "start",
+        "unit": "aosr-gradient-<searched>-0",
+        "launched_at": "<時間>",
+        "state": "finished",
+        "stop_requested": false,
+        "exit_code": 0,
+        "error": null,
+        "finished_at": "<時間>",
+        "log_tail": []
+       }
+      ],
+      "endpoint": null,
+      "wall_names": {
+       "floor": "地板",
+       "ceiling": "天花",
+       "x0": "前牆",
+       "xL": "後牆",
+       "y0": "左牆",
+       "yL": "右牆"
+      },
+      "edited_since": false
+     }
+    },
+    "GET jobs/failed": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "job_id": "<failed>",
+      "scheme_id": "zoned",
+      "created_at": "<時間>",
+      "elapsed_s": "<時間>",
+      "state": "failed",
+      "state_text": "搜尋失敗",
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": false
+      },
+      "plan": {
+       "surfaces": [
+        "floor",
+        "ceiling"
+       ],
+       "modes": [
+        "search",
+        "fixed"
+       ],
+       "presets": [
+        "glass_wool_48k_50mm_gap50",
+        null
+       ],
+       "fixed_surfaces": {
+        "ceiling": "scheme-material"
+       },
+       "max_depths": {},
+       "family": "glass_wool_48k",
+       "max_steps": 5,
+       "request": {
+        "family": null,
+        "mount": "on_wall",
+        "device": "cpu",
+        "max_steps": 5,
+        "max_depths": {}
+       }
+      },
+      "max_steps": 5,
+      "folder": null,
+      "progress": null,
+      "progress_note": null,
+      "steps": [
+       {
+        "kind": "start",
+        "unit": "aosr-gradient-<failed>-0",
+        "launched_at": "<時間>",
+        "state": "finished",
+        "stop_requested": false,
+        "exit_code": 1,
+        "error": null,
+        "finished_at": "<時間>",
+        "log_tail": []
+       }
+      ],
+      "endpoint": null,
+      "wall_names": {
+       "floor": "地板",
+       "ceiling": "天花",
+       "x0": "前牆",
+       "xL": "後牆",
+       "y0": "左牆",
+       "yL": "右牆"
+      },
+      "edited_since": false
+     }
+    },
+    "GET jobs/old": {
+     "status": 200,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "job_id": "<old>",
+      "scheme_id": "zoned",
+      "created_at": "<時間>",
+      "elapsed_s": "<時間>",
+      "state": "done",
+      "state_text": "舊流程停下，請重新開始",
+      "actions": {
+       "stop": false,
+       "resume": false,
+       "endpoint": false
+      },
+      "plan": {
+       "surfaces": [
+        "floor",
+        "ceiling"
+       ],
+       "modes": [
+        "search",
+        "fixed"
+       ],
+       "presets": [
+        "glass_wool_48k_50mm_gap50",
+        null
+       ],
+       "fixed_surfaces": {
+        "ceiling": "scheme-material"
+       },
+       "max_depths": {},
+       "family": "glass_wool_48k",
+       "max_steps": 5,
+       "request": {
+        "family": null,
+        "mount": "on_wall",
+        "device": "cpu",
+        "max_steps": 5,
+        "frequency_batch": null,
+        "max_depths": {}
+       }
+      },
+      "max_steps": 5,
+      "folder": "<資料夾>/gradient/<old>/root/<搜尋>",
+      "progress": null,
+      "progress_note": null,
+      "steps": [
+       {
+        "kind": "start",
+        "unit": "aosr-gradient-<old>-0",
+        "launched_at": "<時間>",
+        "state": "finished",
+        "stop_requested": false,
+        "exit_code": 0,
+        "error": null,
+        "finished_at": "<時間>",
+        "log_tail": [
+         "舊的輸出"
+        ]
+       },
+       {
+        "kind": "endpoint",
+        "unit": "aosr-gradient-<old>-1",
+        "launched_at": "<時間>",
+        "state": "finished",
+        "stop_requested": false,
+        "exit_code": 0,
+        "error": null,
+        "finished_at": "<時間>",
+        "log_tail": [
+         "舊的輸出"
+        ]
+       }
+      ],
+      "endpoint": {
+       "file": "<資料夾>/gradient/<old>/root/<搜尋>/endpoint.json",
+       "exported_scheme": "<資料夾>/gradient/<old>/root/<搜尋>/scheme-endpoint.json",
+       "baseline_note": "終點檔裡的基準是方案存檔那一份材料（固定的區已經算貼上），不是「同一套切法、每區都不貼」；改善多少以結果頁算的為準"
+      },
+      "wall_names": {
+       "floor": "地板",
+       "ceiling": "天花",
+       "x0": "前牆",
+       "xL": "後牆",
+       "y0": "左牆",
+       "yL": "右牆"
+      },
+      "read_only": true,
+      "edited_since": false
+     }
+    },
+    "GET jobs/strange": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "認不出這一次的紀錄是哪一版，先不動它，請重新開始"
+     }
+    },
+    "POST jobs/old/stop": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "舊流程停下，請重新開始"
+     }
+    },
+    "POST jobs/old/resume": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "舊流程停下，請重新開始"
+     }
+    },
+    "POST jobs/old/endpoint": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "舊流程停下，請重新開始"
+     }
+    },
+    "POST jobs/running/endpoint": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "現在是「開跑前核對中（切網格、試解）」，不能跑終點"
+     }
+    },
+    "POST jobs/failed/resume": {
+     "status": 409,
+     "vary": "X-AOSR-View",
+     "cache": "no-store",
+     "body": {
+      "error": "現在是「搜尋失敗」，不能接續"
+     }
+    }
+   }
+  }
+ },
+ "rejects": [
+  {
+   "name": "偽送採用舊工作",
+   "post": "runs/old/adopt",
+   "status": 409,
+   "says": "舊流程"
+  },
+  {
+   "name": "偽送停止舊工作",
+   "post": "jobs/old/stop",
+   "status": 409,
+   "says": "舊流程"
+  },
+  {
+   "name": "偽送接續認不出的工作",
+   "post": "jobs/strange/resume",
+   "status": 409,
+   "says": "認不出"
+  },
+  {
+   "name": "開跑送舊欄位",
+   "post": "schemes/ROOM/start?checked=x",
+   "body": {
+    "plan_id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "action": "start",
+    "prepare": true
+   },
+   "status": 400,
+   "says": "prepare"
+  },
+  {
+   "name": "拿不存在的預覽開跑",
+   "post": "schemes/ROOM/start?checked=x",
+   "body": {
+    "plan_id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "action": "start"
+   },
+   "status": 409,
+   "says": "plan_changed"
+  }
+ ]
+}

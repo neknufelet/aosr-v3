@@ -2,8 +2,8 @@
 
 骨架，限公開合成小房各向同性範例，待波 2 C2 擴充與 3 級審查。
 
-搜尋算過的聲壓一概不交給 04：這裡只交方案檔，04 在另開的行程裡自己切網格、自己解每一對喇叭與座位（:func:`stage_four_command`
-是唯一組命令的地方，沒有交頻率分片或房間預備檔的那兩格）。兩份方案用同一個用途、同一張能力表、同一個引擎提交。
+搜尋算過的聲壓一概不交給 04：這裡只交方案檔，04 在另開的行程裡自己切網格、自己解每一對喇叭與座位（:func:`stage_four_arguments`
+是唯一組參數的地方，沒有交頻率分片或房間預備檔的那兩格）。兩份方案用同一個用途、同一張能力表、同一個引擎提交。
 
 順序：核結果檔由兩本帳重建得出來 → 寫兩份方案 → 04 算選定規格 → 04 算原牆 → 讀回兩份報告，核算的就是那兩份方案、物理身分
 跟開跑時相同 → 最後才寫 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``，重跑整段重算。
@@ -40,8 +40,8 @@ _FORWARDED: Final = frozenset((signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
 _STOP_WAIT_S: Final = 30.0
 
 Which = Literal["chosen", "original"]
-# 跑一份 04 的那一步：收命令列，回離開碼與標準錯誤的尾巴。
-RunCommand = Callable[[Sequence[str]], tuple[int, str]]
+# 跑一份 04 的那一步：收 04 命令列的參數，回離開碼與標準錯誤的尾巴。
+RunStageFour = Callable[[Sequence[str]], tuple[int, str]]
 
 
 class FormalRunFailed(RuntimeError):
@@ -61,23 +61,23 @@ PLACES: Final[dict[Which, _Place]] = {
     "original": _Place(ORIGINAL_SCHEME_FILE, ORIGINAL_REPORT_FILE, "baseline")}
 
 
-def stage_four_command(scheme: Path, report: Path, *, capabilities: Path, engine_commit: str | None) -> tuple[str, ...]:
-    """跑一份正式 04 的命令列：只交方案、能力表與提交，其餘由 04 自己算。"""
-    return (sys.executable, "-m", "aosr.reporting.scheme_cli", "run", str(scheme), "--out", str(report),
-            "--capabilities", str(capabilities), "--engine-commit", engine_commit or UNKNOWN_COMMIT)
+def stage_four_arguments(scheme: Path, report: Path, *, capabilities: Path, engine_commit: str | None) -> tuple[str, ...]:
+    """跑一份正式 04 的參數：只交方案、能力表與提交，其餘由 04 自己算。"""
+    return ("run", str(scheme), "--out", str(report), "--capabilities", str(capabilities), "--engine-commit", engine_commit or UNKNOWN_COMMIT)
 
 
-def run_stage_four(command: Sequence[str]) -> tuple[int, str]:
+def run_stage_four(arguments: Sequence[str]) -> tuple[int, str]:
     """在自己的行程群裡跑一份 04，等它結束；收到停止就先把它收掉再往外丟。低頻照規定表用幾核處理器。"""
-    _check_own_calculation(command)
+    _check_own_calculation(arguments)
     cores = min(allowed_cpu_cores(), stage_cpu_cores("endpoint"))
     env = runtime.child_process_env(threads=1, fem=runtime.FemCompute("cpu", cores), jax_cache_dir=runtime.inherited_jax_cache_dir())
     process: subprocess.Popen[str] | None = None
     try:
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, _FORWARDED)
         try:
-            process = subprocess.Popen(list(command), env=env, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+            process = subprocess.Popen([sys.executable, "-m", "aosr.reporting.scheme_cli", *arguments], env=env, start_new_session=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                       encoding="utf-8", errors="replace")
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         _, said = process.communicate()
@@ -88,9 +88,9 @@ def run_stage_four(command: Sequence[str]) -> tuple[int, str]:
         raise
 
 
-def _check_own_calculation(command: Sequence[str]) -> None:
+def _check_own_calculation(arguments: Sequence[str]) -> None:
     """04 要自己切網格、自己解每一頻；命令列夾帶搜尋或別處算好的聲壓就不跑。"""
-    if given := [item for item in command if item.split("=", 1)[0] in GIVEN_BY_OTHERS]:
+    if given := [item for item in arguments if item.split("=", 1)[0] in GIVEN_BY_OTHERS]:
         raise FormalRunFailed(f"正式 04 要自己算，命令列不准夾帶別處算好的結果：{'、'.join(given)}")
 
 
@@ -107,7 +107,7 @@ def _enter(folder: Path, phase: EndpointPhaseName) -> None:
     write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
 
 
-def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunCommand) -> FormalRun:
+def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunStageFour) -> FormalRun:
     """算一份 04，讀回報告核過才算數。"""
     place, project = PLACES[which], found.project
     scheme_path, report_path = folder / place.scheme_file, folder / place.report_file
@@ -116,9 +116,9 @@ def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunCommand) ->
     write_json_atomic(scheme_path, scheme)
     given = file_sha256(scheme_path)
     report_path.unlink(missing_ok=True)  # 上一次沒跑完留下的那一份，不能被當成這一次的
-    command = stage_four_command(scheme_path, report_path, capabilities=Path(project.capabilities_path), engine_commit=project.engine_commit)
-    _check_own_calculation(command)
-    code, said = run(command)
+    arguments = stage_four_arguments(scheme_path, report_path, capabilities=Path(project.capabilities_path), engine_commit=project.engine_commit)
+    _check_own_calculation(arguments)
+    code, said = run(arguments)
     if code != 0 or not report_path.is_file():
         raise FormalRunFailed(f"{place.scheme_file} 的正式 04 沒有算成（離開碼 {code}）：{said.strip()[-2000:]}")
     if file_sha256(scheme_path) != given:
@@ -133,7 +133,7 @@ def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunCommand) ->
     return FormalRun(scheme_file=place.scheme_file, scheme_sha256=given, report_file=place.report_file, report_sha256=file_sha256(report_path))
 
 
-def run_endpoint(folder: Path, *, run: RunCommand = run_stage_four) -> DirectEndpointRecord:
+def run_endpoint(folder: Path, *, run: RunStageFour = run_stage_four) -> DirectEndpointRecord:
     """終點一次；做完才寫 ``endpoint.json``，算過就不覆寫。``run`` 是跑一份 04 的那一步。"""
     require_direct(folder)
     if (folder / ENDPOINT_FILE).exists():

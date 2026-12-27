@@ -1,0 +1,353 @@
+"""#2208 M1：最佳化材料頁的預覽與開跑，走正式網頁的真路由，只有「開服務」那一層是假的。
+
+2026-12 直接求解取代舊替身。舊請求帶一堆替身欄位（``gpu_index``、``frequency_batch``、``seen``…），新入口一格都不收；
+預覽過期、連按、回覆遺失重送都不准多開一份；讀的網址不准寫檔；收不下的方案當場講是哪一樣，不改走別的算法。
+方案是自編的公開小房（:mod:`_direct_case`）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import NamedTuple, cast
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from aosr.gui.app import GuiSettings, create_app
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._finish_page_case import ROOM
+from tests.engine._old_job_case import Record, nothing_written, snapshot, write_job, write_search
+
+VIEW = {"X-AOSR-View": "1"}
+PLAN, START, JOBS = f"/api/gradient/schemes/{ROOM}/plan", f"/api/gradient/schemes/{ROOM}/start", "/api/gradient/jobs"
+OLD = "1" * 32
+
+
+class Page(NamedTuple):
+    app: Starlette
+    client: TestClient
+    launcher: FakeLauncher
+    data_dir: Path
+
+    def plan(self, **parameters: object) -> httpx.Response:
+        return cast(httpx.Response, self.client.post(PLAN, json={"parameters": parameters}, headers=VIEW))
+
+    def shown(self, **parameters: object) -> Record:
+        answer = self.plan(**parameters)
+        assert answer.status_code == 200, answer.text
+        return cast(Record, answer.json())
+
+    def start(self, shown: Record, **changes: object) -> httpx.Response:
+        """照畫面給的那一份送：預覽代號、第一個動作與它的確認碼。"""
+        action, = cast(list[Record], shown["actions"])
+        order = {"plan_id": shown["plan_id"], "action": action["id"], "parameters": {"carry_on": False}, "confirmation_id": action["confirmation_id"]}
+        return cast(httpx.Response, self.client.post(f"{START}?checked={shown['input_version']}", json=order | changes, headers=VIEW))
+
+    def opened(self) -> list[str]:
+        """真的寫下工作紀錄的那幾個。"""
+        return sorted(path.parent.name for path in (self.data_dir / "gradient").glob("*/job.json"))
+
+    def finish(self, job_id: str) -> None:
+        """這一個搜尋做完了（假服務結束、離開碼 0、專案檔與結果都在）。"""
+        from tests.engine._direct_page_case import write_project
+        from tests.engine.test_gui_gradient_jobs import _finish
+
+        write_project(self.data_dir, job_id)
+        _finish(self.data_dir, self.launcher, self.client.get(f"{JOBS}/{job_id}").json(), 0)
+
+
+@pytest.fixture
+def page(tmp_path: Path) -> Iterator[Page]:
+    from tests.engine._direct_page_case import one_room
+
+    data_dir, launcher = one_room(tmp_path), FakeLauncher()
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher))
+    with TestClient(app, base_url="http://localhost") as client:
+        yield Page(app, client, launcher, data_dir)
+
+
+def _error(answer: httpx.Response, status: int, code: str) -> Record:
+    assert answer.status_code == status, answer.text
+    body = answer.json()
+    assert body["version"] == 1 and set(body["error"]) == {"code", "message", "retryable", "next_step"} and body["error"]["code"] == code, body
+    return cast(Record, body["error"])
+
+
+# ---- 路由 ----
+
+def test_each_address_is_served_once_and_the_old_ones_are_gone(page: Page) -> None:
+    """三條一般路由只掛一次；六條建模、兩條準備的舊網址不再有人接。"""
+    served = [(method, route.path) for route in page.app.routes if isinstance(route, Route) and route.path.startswith("/api/gradient")
+              for method in route.methods or () if method != "HEAD"]
+    assert sorted(served) == sorted(set(served))
+    assert {("GET", JOBS), ("POST", "/api/gradient/schemes/{name}/plan"), ("POST", "/api/gradient/schemes/{name}/start")} <= set(served)
+    gone = [("GET", "/api/gradient/prepare"), ("POST", "/api/gradient/prepare/stop"), ("GET", "/api/gradient/surrogates"),
+            ("GET", f"/api/gradient/surrogates/{OLD}"), ("POST", f"/api/gradient/surrogates/{OLD}/stop"), ("POST", "/api/gradient/surrogate-reason"),
+            ("POST", f"/api/gradient/schemes/{ROOM}/surrogate/plan"), ("POST", f"/api/gradient/schemes/{ROOM}/surrogate")]
+    assert [page.client.request(method, url, json=None if method == "GET" else {}).status_code for method, url in gone] == [404] * len(gone)
+
+
+# ---- 預覽 ----
+
+def test_preview_stores_exactly_what_it_showed(page: Page) -> None:
+    """回覆的預覽代號就是存下來那一份的雜湊；同樣內容再預覽還是同一份；沒有開任何工作。"""
+    shown = page.shown()
+    assert shown["version"] == 1 and shown["scheme_id"] == ROOM and shown["busy"] is False
+    assert [action["id"] for action in cast(list[Record], shown["actions"])] == ["start"]
+    assert [(start["surface"], start["start"]) for start in cast(list[Record], shown["starts"])] == [("x0@a", "多孔棉，流阻率 12000")]
+    stored, = (page.data_dir / "gradient-plans").iterdir()
+    text = json.dumps(json.loads(stored.read_bytes()), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert stored.name == f"{shown['plan_id']}.json" and hashlib.sha256(text.encode()).hexdigest() == shown["plan_id"]
+    assert page.shown() == shown and [path.name for path in (page.data_dir / "gradient-plans").iterdir()] == [stored.name]
+    assert page.opened() == [] and page.launcher.launched == []
+
+
+def test_preview_shows_no_internals(page: Page) -> None:
+    """不送資料夾、命令列、裝置與舊流程的字。"""
+    text = json.dumps(page.shown(), ensure_ascii=False)
+    for secret in (str(page.data_dir), "aosr-gradient-", "surrogate", "gpu", "cuda", "scheme.json"):
+        assert secret not in text, secret
+
+
+OLD_FIELDS = {"surrogate": "x.npz", "device": "cpu", "gpu_index": 0, "frequency_batch": 8, "max_full_solves": 3, "stop_residual": 1e-6,
+              "auto_cards": True, "seen": [], "prepare": True, "repeat": "all"}
+
+
+@pytest.mark.parametrize("field", sorted(OLD_FIELDS))
+def test_old_fields_are_refused_by_name_and_leave_nothing(page: Page, field: str) -> None:
+    """舊請求的每一格，放在裡層或外層、預覽或開跑，都是 400 並點名；零寫入、零開跑。"""
+    shown, extra = page.shown(), {field: OLD_FIELDS[field]}
+    with nothing_written(page.data_dir):
+        answers = [page.plan(**extra), page.client.post(PLAN, json={"parameters": {}} | extra, headers=VIEW),
+                   page.start(shown, **extra), page.start(shown, parameters={"carry_on": False} | extra)]
+        said = [str(_error(answer, 400, "bad_request")["message"]) for answer in answers]
+    assert all(field in text for text in said), said
+    assert page.launcher.launched == []
+
+
+@pytest.mark.parametrize("changes", ({"plan_id": "zz"}, {"plan_id": None}, {"action": "delete"}, {"confirmation_id": "yes"}, {"parameters": {"carry_on": "yes"}}))
+def test_a_malformed_order_is_refused(page: Page, changes: Record) -> None:
+    shown = page.shown()
+    with nothing_written(page.data_dir):
+        _error(page.start(shown, **changes), 400, "bad_request")
+        assert page.client.post(START, json={"plan_id": shown["plan_id"], "action": "start"}, headers=VIEW).status_code == 400  # 沒帶 checked
+        assert page.client.post(PLAN, content=b"{not json", headers=VIEW | {"content-type": "application/json"}).status_code == 400
+    assert page.launcher.launched == []
+
+
+# ---- 開跑 ----
+
+def test_start_opens_one_service_with_the_shown_inputs(page: Page) -> None:
+    """一個工作、一個服務；快照逐位等於現在的方案；命令列帶預覽那一版的輸入與設定指紋，沒有舊參數。"""
+    shown = page.shown(max_steps=3)
+    body = page.start(shown).json()
+    job_id = str(body["job_id"])
+    assert body["version"] == 1 and body["scheme_id"] == ROOM and body["actions"]["stop"] is True and page.opened() == [job_id]
+    (unit, argv, env, _), = page.launcher.launched
+    directory = page.data_dir / "gradient" / job_id
+    command = argv[argv.index("aosr.gradient.cli") + 1:]
+    options = {name: command[index + 1] for index, name in enumerate(command[:-1]) if name.startswith("--")}
+    assert command[0] == "start" and options["--scheme"] == str(directory / "scheme.json") and options["--input-version"] == shown["input_version"]
+    assert options["--max-steps"] == "3" and len(options["--settings-fingerprint"]) == 64
+    assert not {"--surrogate", "--presets", "--device", "--gpu-index"} & set(command) and env and job_id in unit
+    assert (directory / "scheme.json").read_bytes() == (page.data_dir / "schemes" / f"{ROOM}.json").read_bytes()
+    record = json.loads((directory / "job.json").read_bytes())
+    assert record["schema_version"] == "aosr.gui.gradient_job.v2" and record["input_version"] == shown["input_version"]
+    assert not (directory / "carry.json").exists()
+
+
+def test_carry_on_is_the_only_thing_that_arms_the_follow_up(page: Page) -> None:
+    body = page.start(page.shown(), parameters={"carry_on": True}).json()
+    assert (page.data_dir / "gradient" / str(body["job_id"]) / "carry.json").is_file()
+
+
+def test_sending_twice_gives_the_same_job(page: Page) -> None:
+    """連按、回覆遺失重送、換一個網頁行程再送，都是原來那一個。"""
+    shown = page.shown()
+    first = page.start(shown).json()["job_id"]
+    again = create_app(GuiSettings(engine_commit="a" * 40, data_dir=page.data_dir, gradient_launcher=page.launcher))
+    with TestClient(again, base_url="http://localhost") as other:
+        assert page._replace(client=other).start(shown).json()["job_id"] == first
+    assert page.start(shown).json()["job_id"] == first and page.opened() == [first] and len(page.launcher.launched) == 1
+
+
+def test_the_same_search_from_another_preview_joins_the_running_one(page: Page) -> None:
+    """「送出的是哪個工作」那張紀錄不見了（別份預覽、別的分頁）：同一個搜尋在跑就回它，不再開。"""
+    shown = page.shown()
+    first = page.start(shown).json()["job_id"]
+    (page.data_dir / "gradient-plans" / f"{shown['plan_id']}.sent.json").unlink()
+    assert page.start(shown).json()["job_id"] == first and len(page.launcher.launched) == 1
+
+
+def _change_scheme(page: Page) -> None:
+    from tests.engine._direct_case import BASE_SIGMA, scheme_document
+
+    from aosr.reporting.scheme import Scheme
+
+    changed = Scheme.model_validate(scheme_document(BASE_SIGMA, ROOM))
+    (page.data_dir / "schemes" / f"{ROOM}.json").write_text(changed.model_dump_json(), encoding="utf-8")
+
+
+def _change_design(page: Page) -> None:
+    path = page.data_dir / "designs" / f"{ROOM}.json"
+    path.write_text(json.dumps(json.loads(path.read_bytes()) | {"room_max_depth_m": 0.4}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("change", (_change_scheme, _change_design))
+def test_an_expired_preview_opens_nothing_and_brings_a_new_one(page: Page, change: Callable[[Page], None]) -> None:
+    """預覽之後方案或設計改過：409、零開跑，附照原本選的重新預覽那一份；照新的送就開得起來。"""
+    shown = page.shown(max_steps=4)
+    change(page)
+    answer = page.start(shown)
+    _error(answer, 409, "plan_changed")
+    fresh = answer.json()["plan"]
+    assert fresh["plan_id"] != shown["plan_id"] and fresh["input_version"] != shown["input_version"] and fresh["plan"]["max_steps"] == 4
+    assert page.opened() == [] and page.launcher.launched == []
+    assert page.start(fresh).status_code == 200 and len(page.launcher.launched) == 1
+
+
+def test_a_wrong_version_or_a_damaged_preview_opens_nothing(page: Page) -> None:
+    """網址帶的版本不是那一份、存檔被改過、存檔不見：都當成要重新預覽。"""
+    shown = page.shown()
+    stored = page.data_dir / "gradient-plans" / f"{shown['plan_id']}.json"
+    _error(page.start(shown | {"input_version": "0" * 64}), 409, "plan_changed")
+    kept = stored.read_text(encoding="utf-8")
+    stored.write_text(kept.replace("12000", "16000", 1), encoding="utf-8")
+    _error(page.start(shown), 409, "plan_changed")
+    stored.unlink()
+    _error(page.start(shown), 409, "plan_changed")
+    assert page.opened() == [] and page.launcher.launched == []
+
+
+def test_a_finished_search_needs_the_confirmation_it_showed(page: Page) -> None:
+    """跑完的同一份：只給「照樣再跑一次」；沒帶、帶錯確認碼都不開；帶對只多開一份，重送還是那一份。"""
+    first = str(page.start(page.shown()).json()["job_id"])
+    page.finish(first)
+    shown = page.shown()
+    action, = cast(list[Record], shown["actions"])
+    assert action["id"] == "rerun" and action["confirmation_id"] and action["confirm"]
+    for changes in ({"action": "start", "confirmation_id": None}, {"confirmation_id": None}, {"confirmation_id": "0" * 64}):
+        answer = page.start(shown, **changes)
+        _error(answer, 409, "needs_confirmation")
+        assert answer.json()["plan"]["plan_id"] == shown["plan_id"]
+    assert page.opened() == [first]
+    second = page.start(shown).json()["job_id"]
+    assert second != first and page.start(shown).json()["job_id"] == second and page.opened() == sorted([first, str(second)])
+    assert len(page.launcher.launched) == 2
+
+
+def test_another_calculation_keeps_the_door_closed(page: Page) -> None:
+    shown = page.shown()
+    page.launcher.active.add("aosr-gradient-" + "9" * 32 + "-0")
+    assert page.shown()["busy"] is True
+    assert _error(page.start(shown), 409, "busy")["retryable"] is True
+    assert page.opened() == [] and page.launcher.launched == []
+
+
+def test_a_service_that_never_came_up_can_be_sent_again(page: Page) -> None:
+    """服務沒起來：503、可以重試；再按一次才開，跑著的只有一份。"""
+    shown = page.shown()
+    page.launcher.fail = "服務管理不在"
+    assert _error(page.start(shown), 503, "service_unavailable")["retryable"] is True
+    page.launcher.fail = None
+    again = page.start(shown)
+    assert again.status_code == 200 and len(page.launcher.launched) == 1
+    assert page.start(shown).json()["job_id"] == again.json()["job_id"] and len(page.launcher.active) == 1
+
+
+# ---- 讀的不寫、舊的不動 ----
+
+def test_reading_never_writes(page: Page) -> None:
+    job_id = page.start(page.shown()).json()["job_id"]
+    with nothing_written(page.data_dir):
+        for headers in ({}, VIEW):
+            for url in (JOBS, f"{JOBS}/{job_id}", f"/api/gradient/runs/{job_id}/detail", f"{JOBS}/{'9' * 32}"):
+                assert page.client.get(url, headers=headers).status_code in (200, 404)
+
+
+def test_an_old_job_next_door_is_not_touched(page: Page) -> None:
+    """旁邊放著舊流程的工作：預覽、開跑、重送、列表之後，它一個位元、一個時間都沒變。"""
+    old = write_job(page.data_dir, OLD, ROOM, kinds=("start", "endpoint"), codes=(0, 0))
+    write_search(old, exported=(page.data_dir / "schemes" / f"{ROOM}.json").read_bytes(), tail='{"step": 3, "phase": "desc')
+    before = snapshot(old)
+    shown = page.shown()
+    assert page.start(shown).status_code == page.start(shown).status_code == 200
+    page.client.get(JOBS, headers=VIEW)
+    assert snapshot(old) == before
+
+
+# ---- 收不下的 ----
+
+def _scheme(page: Page, change: Callable[[Record], None]) -> None:
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._direct_case import scheme_document
+
+    document = scheme_document(scheme_id=ROOM)
+    change(document)
+    scheme = Scheme.model_validate(document)
+    (page.data_dir / "schemes" / f"{ROOM}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones={"x0": {"a": ZoneDesign(mode="search")}}), scheme)
+
+
+def _zones(document: Record) -> dict[str, list[Record]]:
+    return cast(dict[str, list[Record]], cast(Record, document["scene"])["surface_zones_by_wall"])
+
+
+def _second_slab(document: Record) -> None:
+    zones = _zones(document)
+    zones["y0"][0]["material"] = zones["x0"][1]["material"]
+
+
+def _no_slab(document: Record) -> None:
+    zones = _zones(document)
+    zones["x0"][1]["material"] = zones["floor"][0]["material"]
+
+
+def _other_wool(document: Record) -> None:
+    layers = cast(list[Record], cast(Record, _zones(document)["x0"][1]["material"])["layers"])
+    layers[0]["flow_resistivity_pa_s_m2"] = 9999.0
+
+
+def _wool_only(document: Record) -> None:
+    del cast(list[Record], cast(Record, _zones(document)["x0"][1]["material"])["layers"])[1]
+
+
+@pytest.mark.parametrize(("change", "said"), ((_second_slab, "有 2 區"), (_no_slab, "有 0 區"), (_other_wool, "流阻率只收"), (_wool_only, "還不收")))
+def test_materials_it_cannot_solve_are_refused_in_words(page: Page, change: Callable[[Record], None], said: str) -> None:
+    """這一版不會算的材料：400、講哪一面哪一樣；沒有預覽存檔、沒有工作、不改走別的算法。"""
+    _scheme(page, change)
+    message = str(_error(page.plan(), 400, "unsupported")["message"])
+    assert said in message and "x0@a" not in message
+    assert not (page.data_dir / "gradient-plans").exists() and page.launcher.launched == []
+
+
+def _zone(page: Page, **settings: object) -> None:
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+    from aosr.reporting.scheme import Scheme
+
+    scheme = Scheme.model_validate_json((page.data_dir / "schemes" / f"{ROOM}.json").read_bytes())
+    zone = ZoneDesign.model_validate({"mode": "search", **settings})
+    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones={"x0": {"a": zone}}), scheme)
+
+
+@pytest.mark.parametrize(("settings", "said"), (({"allowed": ("glass_wool_48k",)}, "可用材料清單"), ({"max_depth_m": 0.06}, "不會改厚度")))
+def test_zone_settings_it_cannot_honour_are_refused_not_dropped(page: Page, settings: Record, said: str) -> None:
+    """分區頁上設了、這一版做不到的：講明，不默默丟掉。"""
+    _zone(page, **settings)
+    assert said in str(_error(page.plan(), 400, "unsupported")["message"]) and page.launcher.launched == []
+
+
+def test_only_the_slab_zone_may_be_searched(page: Page) -> None:
+    from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+    from aosr.reporting.scheme import Scheme
+
+    scheme = Scheme.model_validate_json((page.data_dir / "schemes" / f"{ROOM}.json").read_bytes())
+    zones = {"x0": {"a": ZoneDesign(mode="search"), "b": ZoneDesign(mode="search")}}
+    write_design(page.data_dir, DesignSettings(scheme_id=ROOM, zones=zones), scheme)
+    assert "只搜尋貼著棉的那一區" in str(_error(page.plan(), 400, "unsupported")["message"])

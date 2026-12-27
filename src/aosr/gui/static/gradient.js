@@ -898,6 +898,7 @@ function drawRecords() {
 // 預覽過期（409）時伺服器一起回現在的預覽：換上去、講原因，不自己再送。
 async function start(agreed = false) {
   hideRepeat();
+  if (startFoot.sending === schemeId) return;  // 這一間的上一次還在路上：同一瞬間連按只送一次
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
   const action = (lastPreview.actions || [])[0];
   if (!action) return;
