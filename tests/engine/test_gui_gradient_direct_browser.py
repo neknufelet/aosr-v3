@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -187,3 +188,16 @@ def test_old_records_are_read_only_on_the_page(browser: Browser, tmp_path: Path)
         expect(row.locator("button")).to_have_text(["另外算 04"])
         assert not page.locator(f"#job-list tr[data-job='{OLD}']").count()
         assert [path for path, _ in seen.posts if not path.endswith("/plan")] == []
+
+
+def test_going_back_opens_this_room_on_the_zone_page(browser: Browser, tmp_path: Path) -> None:
+    """從這一頁按「回 03」：回到同一間的分區頁，不是最近存的別間。"""
+    data_dir, launcher = case.two_rooms(tmp_path), FakeLauncher()
+    with _material_page(browser, data_dir, launcher) as seen:
+        page = seen.page
+        expect(page.locator("#start-block")).to_be_visible()
+        page.locator("#back-to-input").click()
+        expect(page).to_have_url(re.compile(rf"/\?scheme={ROOM}&step=03$"))
+        expect(page.locator("body")).to_have_attribute("data-input-ready", "true")
+        expect(page.locator("#zone-page")).to_be_visible()
+        expect(page.locator("#save-id")).to_have_value(ROOM)

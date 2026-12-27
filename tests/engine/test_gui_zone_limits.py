@@ -462,27 +462,6 @@ def test_route_answers_drafts_with_200_and_refuses_non_json(tmp_path: Path) -> N
     assert ROOM_109["Ly"] > 1.0
 
 
-def test_the_search_page_preview_refuses_a_saved_design_with_red_zones(tmp_path: Path) -> None:
-    """存好的方案裡固定區貼太深：搜尋頁要開跑參數那一步就被擋（400、原文照講），不必等按開跑。"""
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
-
-    (tmp_path / "schemes").mkdir()
-    (tmp_path / "designs").mkdir()
-    (tmp_path / "schemes" / "room109.json").write_text(_scheme(_cut()).model_dump_json(), encoding="utf-8")
-    design = _design(wall_max_depth_m={"x0": 0.1}, zones={"x0": {"auto1": {"mode": "search"}}})
-    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
-    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher())
-    client = TestClient(create_app(settings), base_url="http://127.0.0.1")
-    response = client.post("/api/gradient/schemes/room109/plan", json={})
-    assert response.status_code == 400 and "有超過限制的區" in response.json()["error"]
-    (tmp_path / "designs" / "room109.json").write_text(_design(wall_max_depth_m={"x0": 0.2}, zones={"x0": {"auto1": {"mode": "search"}}})
-                                                     .model_dump_json(), encoding="utf-8")
-    response = client.post("/api/gradient/schemes/room109/plan", json={})
-    assert response.status_code == 200, response.text
-    assert response.json()["plan"]["max_depths"] == {"x0@auto1": 0.2}
-    assert response.json()["plan"]["depth_sources"] == {"x0@auto1": "wall"}
-
-
 def test_the_real_entry_checks_the_trust_range_the_same_way_as_the_material_page(tmp_path: Path) -> None:
     """正式網頁入口開機就開雙精度：可信範圍真的算（材料頁那三個流阻值）。內建玻璃棉在範圍內、什麼都不說；
     流阻 5000 低於原研究樣品，警告不擋；3000 低於手動試算下限，物理拒算，紅。"""
@@ -502,43 +481,6 @@ def test_the_real_entry_checks_the_trust_range_the_same_way_as_the_material_page
         assert ask(_cut(PRESET)) == []
         assert ask(flow(5000.0)) == [("komatsu_flow_below_samples", "warn")]
         assert ask(flow(3000.0)) == [("range_uncomputable", "red")]
-
-
-def test_building_a_surrogate_refuses_red_designs_too(tmp_path: Path) -> None:
-    """建替身也走開跑同一份計畫：有紅照講、400，不是 500。"""
-    (tmp_path / "schemes").mkdir()
-    (tmp_path / "designs").mkdir()
-    scheme = _scheme(_cut())
-    scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})})
-    (tmp_path / "schemes" / "room109.json").write_text(scheme.model_dump_json(), encoding="utf-8")
-    design = _design(wall_max_depth_m={"x0": 0.1}, zones={"x0": {"auto1": {"mode": "search"}}})
-    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
-    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
-    response = client.post("/api/gradient/schemes/room109/surrogate/plan", json={})
-    assert response.status_code == 400 and "有超過限制的區" in response.json()["error"]
-
-
-def test_the_real_entry_refuses_to_plan_a_search_over_an_uncomputable_fixed_material(tmp_path: Path) -> None:
-    """頁面上物理拒算是紅：伺服器開跑那一步也擋（同一把，帶可信範圍）；在範圍內的照常回計畫。"""
-    document = _cut(PRESET)
-    z1 = next(zone for zone in _zones(document)["x0"] if zone["id"] == "z1")
-    cast(list[dict[str, object]], cast(Doc, z1["material"])["layers"])[0]["flow_resistivity_pa_s_m2"] = 3000.0
-    (tmp_path / "schemes").mkdir()
-    (tmp_path / "designs").mkdir()
-    scheme = _scheme(document)    # 建替身要方案有低頻軸
-    scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})})
-    (tmp_path / "schemes" / "room109.json").write_text(scheme.model_dump_json(), encoding="utf-8")
-    design = _design(zones={"x0": {"auto1": {"mode": "search"}}})
-    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
-    with real_server(tmp_path) as base, httpx.Client(trust_env=False, timeout=60) as client:
-        for path in ("plan", "surrogate/plan"):
-            response = client.post(f"{base}/api/gradient/schemes/room109/{path}", json={})
-            assert response.status_code == 400, (path, response.text)
-            assert "前牆「z1」" in response.json()["error"] and "算不出吸音曲線" in response.json()["error"], path
-        (tmp_path / "schemes" / "room109.json").write_text(_scheme(_cut(PRESET)).model_dump_json(), encoding="utf-8")
-        # 在範圍內就過了限制這一關（考卷行程連不上使用者的服務匯流排，下一步查「現在有沒有一跑在算」會回 503，那不是這一段的事）
-        again = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
-        assert "有超過限制的區" not in again.text and "算不出吸音曲線" not in again.text, again.text
 
 
 def test_sources_stay_when_requests_tighten_every_design_cap() -> None:
@@ -637,25 +579,6 @@ def test_a_fixed_zone_picking_a_library_impedance_is_red_and_original_walls_stay
                 assert _lines(result, wall, zone) == lines, (wall, zone)
                 assert [line["code"] for line in lines] == ["depth_not_comparable"]
     assert [line["code"] for line in _lines(result, "ceiling", "whole_wall")] == ["depth_not_comparable"]
-
-
-def test_the_page_and_the_search_preview_judge_picks_from_the_web_library(tmp_path: Path) -> None:
-    """抓網頁的限制檢查與開跑預覽沒拿網頁那份材料庫認固定區選了什麼（頁面不紅、存好的方案照樣開得了搜尋）。"""
-    from tests.engine.test_material_gradient_allowed import _measured
-
-    table = _measured(imaginary=False)
-    (tmp_path / "materials.json").write_text(library.dump_user_library((table,)), encoding="utf-8")
-    (tmp_path / "schemes").mkdir()
-    (tmp_path / "designs").mkdir()
-    document = _picked(table)
-    design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}, "auto1": {"mode": "search"}}})
-    client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://127.0.0.1")
-    body = client.post("/api/zone-limits", json={"scheme": document, "design": design.model_dump(mode="json")}).json()
-    assert body["red"] == 1 and body["refusals"][0].startswith("A-1：實測吸音板（自填）：不可用——總深 0.05 公尺")
-    (tmp_path / "schemes" / "room109.json").write_text(_scheme(document).model_dump_json(), encoding="utf-8")
-    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
-    response = client.post("/api/gradient/schemes/room109/plan", json={})
-    assert response.status_code == 400 and "前牆「z1」：實測吸音板（自填）：不可用" in response.json()["error"]
 
 
 @pytest.mark.parametrize("backing", ["rigid", "air"])
@@ -936,31 +859,6 @@ def test_recorded_pick_across_page_launch_and_preview(tmp_path: Path, case: str)
         assert any(f"設計設定記的那一筆「{label}」跟這一區現在的材料對不上" in line["text"] for line in lines)
 
 
-def test_preview_refuses_an_unexpected_original_wall_conversion_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.gui import gradient_jobs
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
-
-    def refuse(scheme: Scheme, **_: object) -> None:
-        raise ValueError("自編原牆換算失敗\n後續細節")
-
-    monkeypatch.setattr(gradient_jobs, "comparison_walls", refuse)
-    entry = construction("rigid")
-    current = _cut(None)
-    zone = next(item for item in _zones(current)["x0"] if item["id"] == "z1")
-    zone["material"] = {"kind": "assembly", "backing": "rigid", "layers": entry["layers"]}
-    design = _design(original_scheme_id="before", zones={"x0": {
-        "z1": {"mode": "fixed", "max_depth_m": 0.05}, "auto1": {"mode": "search"}}})
-    settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher())
-    with TestClient(create_app(settings), base_url="http://127.0.0.1") as client:
-        schemes = tmp_path / "schemes"
-        (schemes / "before.json").write_text(json.dumps(room109_document("before")))
-        (schemes / "room109.json").write_text(_scheme(current).model_dump_json())
-        (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json())
-        assert client.put(f"/api/materials/{entry['id']}", json=entry).status_code == 200
-        response = client.post("/api/gradient/schemes/room109/plan", json={})
-    assert (response.status_code, response.json().get("error")) == (400, "自編原牆換算失敗\n後續細節")
-
-
 def test_depth_and_material_pick_both_include_builtin_constructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 
@@ -992,3 +890,81 @@ def test_a_table_gone_from_the_library_is_still_judged_against_a_different_origi
         (tmp_path / "schemes" / "original.json").write_text(json.dumps(same))
         kept = client.post("/api/zone-limits", json={"scheme": current, "design": design.model_dump(mode="json")}).json()
     assert [row["code"] for row in _lines(kept, "x0", "z1")] == ["depth_not_comparable"]
+
+
+# ---- 最佳化材料頁的新預覽（#2208 直接求解）：同一把限制，紅了就不給開跑 ----
+
+def _saved(folder: Path, document: Doc, design: DesignSettings, entry: library.LibraryEntry | None = None) -> Path:
+    """把方案、分區設定（與網頁材料庫的一筆）存成網頁自己存的那幾個檔。"""
+    for name, text in (("schemes", _scheme(document).model_dump_json()), ("designs", design.model_dump_json())):
+        (folder / name).mkdir(parents=True, exist_ok=True)
+        (folder / name / "room109.json").write_text(text, encoding="utf-8")
+    if entry is not None:
+        (folder / "materials.json").write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    return folder
+
+
+def _preview(folder: Path) -> dict[str, object]:
+    """要一份開跑預覽，收不下的那一份回話；沒有留預覽、沒有開工作。"""
+    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+
+    launcher = FakeLauncher()
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=folder, gradient_launcher=launcher))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        answer = client.post("/api/gradient/schemes/room109/plan", json={})
+    assert answer.status_code == 400, answer.text
+    assert launcher.launched == [] and not (folder / "gradient-plans").exists()
+    return cast(dict[str, object], answer.json()["error"])
+
+
+SEARCH_REST = {"x0": {"auto1": {"mode": "search"}}}
+
+
+def test_the_direct_preview_refuses_a_saved_design_with_red_zones(tmp_path: Path) -> None:
+    """固定區貼太深：要預覽那一步就擋、原文照講；上限放寬到裝得下，這一關就過（這間房另有直接求解不收的理由）。"""
+    error = _preview(_saved(tmp_path, _cut(), _design(wall_max_depth_m={"x0": 0.1}, zones=SEARCH_REST)))
+    assert error["code"] == "refused_input" and "有超過限制的區" in str(error["message"]) and "前牆「z1」" in str(error["message"])
+    after = _preview(_saved(tmp_path, _cut(), _design(wall_max_depth_m={"x0": 0.2}, zones=SEARCH_REST)))
+    assert after["code"] == "unsupported" and "有超過限制的區" not in str(after["message"])
+
+
+def test_the_direct_preview_refuses_an_uncomputable_fixed_material(tmp_path: Path) -> None:
+    """頁面上物理拒算是紅：真伺服器的預覽也擋，講哪一面哪一區；換回算得出的，這一關就過。"""
+    document = _cut(PRESET)
+    z1 = next(zone for zone in _zones(document)["x0"] if zone["id"] == "z1")
+    cast(list[dict[str, object]], cast(Doc, z1["material"])["layers"])[0]["flow_resistivity_pa_s_m2"] = 3000.0
+    _saved(tmp_path, document, _design(zones=SEARCH_REST))
+    with real_server(tmp_path) as base, httpx.Client(trust_env=False, timeout=60) as client:
+        answer = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
+        assert answer.status_code == 400 and answer.json()["error"]["code"] == "refused_input", answer.text
+        assert "前牆「z1」" in answer.json()["error"]["message"] and "算不出吸音曲線" in answer.json()["error"]["message"]
+        _saved(tmp_path, _cut(PRESET), _design(zones=SEARCH_REST))
+        again = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
+        assert again.json()["error"]["code"] == "unsupported" and "算不出吸音曲線" not in again.text, again.text
+
+
+def test_the_direct_preview_judges_picks_from_the_web_library(tmp_path: Path) -> None:
+    """固定區選的是網頁材料庫的一筆：預覽拿同一份材料庫認，頁面上不可用的這裡也擋。"""
+    from tests.engine.test_material_gradient_allowed import _measured
+
+    table = _measured(imaginary=False)
+    design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}, "auto1": {"mode": "search"}}})
+    error = _preview(_saved(tmp_path, _picked(table), design, table))
+    assert error["code"] == "refused_input" and "前牆「z1」：實測吸音板（自填）：不可用" in str(error["message"])
+
+
+def test_the_direct_preview_reports_an_original_wall_conversion_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """原牆換算出錯不是伺服器壞掉：400、原文照講。"""
+    from aosr.gui import gradient_jobs
+
+    def refuse(scheme: Scheme, **_: object) -> None:
+        raise ValueError("自編原牆換算失敗\n後續細節")
+
+    monkeypatch.setattr(gradient_jobs, "comparison_walls", refuse)
+    entry, current = construction("rigid"), _cut(None)
+    zone = next(item for item in _zones(current)["x0"] if item["id"] == "z1")
+    zone["material"] = {"kind": "assembly", "backing": "rigid", "layers": entry["layers"]}
+    design = _design(original_scheme_id="before", zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.05}, "auto1": {"mode": "search"}}})
+    _saved(tmp_path, current, design, _ENTRY.validate_python(entry))
+    (tmp_path / "schemes" / "before.json").write_text(json.dumps(room109_document("before")), encoding="utf-8")
+    assert _preview(tmp_path)["message"] == "自編原牆換算失敗\n後續細節"
