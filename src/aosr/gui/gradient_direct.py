@@ -80,6 +80,7 @@ _FROZEN: Final = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_
 CPU_TEXT: Final = "用處理器算，可能要好幾天。"
 SETTINGS_COPY: Final = "search-settings.toml"
 _SECONDS_PER_HOUR: Final = 3600
+_MOST_TEMPLATE_HOURS: Final = 8760  # 一年；只擋填錯的（再大換成秒會溢位），不是建議值
 _TEMPLATE_LIMIT: Final = re.compile(r"(?ms)(^\[templates\][^\n]*\n(?:(?!^\[).)*?^max_seconds[ \t]*=[ \t]*)\d[\d_]*")
 CHANGED_TEXT: Final = "預覽之後有東西改過了，這次沒有開跑；已照現在的內容重新預覽，看過再按一次"
 REPEAT_TEXT: Final = "同樣的搜尋已經跑完，再跑會得到一樣的結果"
@@ -208,12 +209,20 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         raise UnsupportedDirectScheme(f"{places.get(error.surface, error.surface)}：{error.text}") from error
 
 
-def _timed(settings: MaterialGradientSettings, hours: float | None) -> MaterialGradientSettings:
-    """換樣板那一段的時間上限換成人填的；沒填、或跟設定檔一樣就是原來那一份。"""
-    if hours is None or (seconds := round(hours * _SECONDS_PER_HOUR)) == settings.templates.max_seconds:
-        return settings
+def _template_seconds(hours: float) -> int:
+    """人填的小時數換成設定檔記的整數秒；太大、太小當場講。"""
+    if hours > _MOST_TEMPLATE_HOURS:
+        raise PlanRefused(f"換樣板最多幾小時填得太大，最多填 {_MOST_TEMPLATE_HOURS}（一年）")
+    seconds = round(hours * _SECONDS_PER_HOUR)
     if seconds < 1:
         raise PlanRefused("換樣板最多幾小時填得太小，不到 1 秒")
+    return seconds
+
+
+def _timed(settings: MaterialGradientSettings, hours: float | None) -> MaterialGradientSettings:
+    """換樣板那一段的時間上限換成人填的；沒填、或跟設定檔一樣就是原來那一份。"""
+    if hours is None or (seconds := _template_seconds(hours)) == settings.templates.max_seconds:
+        return settings
     return settings.model_copy(update={"templates": settings.templates.model_copy(update={"max_seconds": seconds})})
 
 
@@ -444,7 +453,7 @@ def _settings_file(jobs: GradientJobs, content: PlanContent, directory: Path) ->
     if content.parameters.template_hours is None or jobs.search_settings().full_fingerprint == content.started_with.settings:
         return jobs.settings_path
     source = jobs.settings_path or config_path("material_gradient.toml")
-    seconds = round(content.parameters.template_hours * _SECONDS_PER_HOUR)
+    seconds = _template_seconds(content.parameters.template_hours)
     text, changed = _TEMPLATE_LIMIT.subn(lambda found: f"{found[1]}{seconds}", source.read_text(encoding="utf-8"), count=1)
     path = directory / SETTINGS_COPY
     write_text_atomic(path, text)

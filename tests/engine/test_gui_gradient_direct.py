@@ -335,6 +335,18 @@ def test_a_wrong_number_is_refused_in_words(page: Page, field: str, value: objec
         assert _error(page.plan(**{field: value}), 400, "bad_request")["message"] == said
 
 
+@pytest.mark.parametrize("hours", [8760.5, 1e10, 1e300, 1e308])
+def test_hours_beyond_a_year_are_refused_in_words(page: Page, hours: float) -> None:
+    """大到換成秒會溢位的（1e308）、換得出來但沒有意義的，都當場講是哪一格填太大，不是伺服器出錯。"""
+    with nothing_written(page.data_dir):
+        assert "換樣板最多幾小時填得太大" in str(_error(page.plan(template_hours=hours), 400, "refused_input")["message"])
+
+
+def test_a_whole_year_is_still_accepted(page: Page) -> None:
+    page.start(page.shown(template_hours=8760))
+    assert "max_seconds = 31536000" in Path(_command(page)[1]["--settings"]).read_text(encoding="utf-8")
+
+
 def test_the_card_can_be_picked_when_there_are_two(tmp_path: Path) -> None:
     """顯卡排第一、是預設，有兩張卡才給選哪一張；選的那一張真的送進命令列與服務名；選處理器就真的用處理器。"""
     from tests.engine._direct_page_case import one_room
