@@ -21,6 +21,7 @@ from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import load_quality_targets
 from aosr.config.three_lane_crossover import SCHROEDER_T60_BANDS_HZ
+from aosr.geometry.patch_keys import boundary_patches
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction import _outside_table
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, SurfaceMaterial
@@ -30,7 +31,6 @@ from aosr.materials.transfer_matrix import diffuse_incidence_angles_deg
 from aosr.physics import geometric_early_jax as early
 from aosr.physics.air_absorption import room_air_absorption_fraction
 from aosr.physics.room_paths import image_source_paths
-from aosr.physics.fem_reduced_boundary import boundary_patches
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs, furniture_absorption_area_m2
 from aosr.physics.late_decay_jax import late_decay_geometry
 from aosr.physics.late_energy_jax import zoned_late_energy_geometry
