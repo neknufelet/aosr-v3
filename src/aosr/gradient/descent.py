@@ -36,6 +36,23 @@ from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays, objecti
 
 if TYPE_CHECKING:
     from aosr.gradient.six_category_gpu import SixCategoryChainAux
+    from aosr.scoring.six_category_jax import SixCategoryArrays
+
+
+class SolveNote(NamedTuple):
+    """這一次求值的直接求解結果：所有頻點裡最差的相對殘差、最多修正幾步（帳本每列要記）。"""
+
+    max_residual: float
+    refinement_steps: int
+
+
+class SolvedAux(NamedTuple):
+    """直接求解的目標交回的分項：六類與兩個總分，外加這一次求解的殘差與修正步數。"""
+
+    categories: SixCategoryArrays
+    objective_total: jax.Array
+    product_total: jax.Array
+    solve: SolveNote
 
 
 # 候選確認迴圈（``material_gradient_loop``）整場的停止原因，封閉集合；字面只說做過的事：
@@ -48,7 +65,7 @@ LoopStopReason = Literal["已確認候選內沒有超過門檻", "沒有候選",
 LOOP_STOP_REASONS: Final[tuple[LoopStopReason, ...]] = (
     LOOP_STOP_NO_IMPROVEMENT, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_MAX_EVALUATIONS)
 # 舊鏈仍供低頻控制與既有顯卡入口；正式搜尋只建六類工廠。
-type ObjectiveAux = GradientObjectiveArrays | SixCategoryChainAux
+type ObjectiveAux = GradientObjectiveArrays | SixCategoryChainAux | SolvedAux
 ChainObjective = Callable[[jax.Array], tuple[jax.Array, ObjectiveAux]]
 Evaluator = Callable[[jax.Array], tuple[tuple[jax.Array, ObjectiveAux], jax.Array]]
 # 低頻控制回舊尺三分項；正式搜尋回低頻三軸、六類與兩個總分。
@@ -75,6 +92,11 @@ def objective_reading(aux: ObjectiveAux) -> ObjectiveReading:
     values = (*aux.categories.low_frequency_axes, *aux.categories[:6], aux.objective_total, aux.product_total)
     components = tuple(float(x) for x in values)
     return ObjectiveReading(float(aux.categories.low_frequency_cost), components, float(aux.objective_total))
+
+
+def solve_note(aux: ObjectiveAux) -> SolveNote | None:
+    """這一次求值的殘差與修正步數；不是直接求解的目標沒有這一格，回 None。"""
+    return aux.solve if isinstance(aux, SolvedAux) else None
 
 
 def estimable(value: jax.Array, aux: ObjectiveAux) -> bool:
@@ -130,7 +152,8 @@ class SnapResult(NamedTuple):
 
 
 class DescentStep(NamedTuple):
-    """第幾步（0 是起點）、θ、新合分、舊合分、三分項、投影梯度範數、步長、秒數、左右聲道差超線沒有（沒有六類是 None）。"""
+    """第幾步（0 是起點）、θ、新合分、舊合分、三分項、投影梯度範數、步長、秒數、左右聲道差超線沒有（沒有六類是 None）、
+    直接求解的殘差與修正步數（不是直接求解的是 None）。"""
 
     step: int
     theta: tuple[float, ...]
@@ -141,6 +164,7 @@ class DescentStep(NamedTuple):
     step_size: float
     seconds: float
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 class DescentResult(NamedTuple):
@@ -274,6 +298,12 @@ def checked_theta(theta: jax.Array | FloatVector, designs: Sequence[SurfaceDesig
 
 # 編譯好的評估函式掛在目標函式物件自己身上的屬性名。
 _EVALUATOR_ATTRIBUTE: Final = "aosr_compiled_evaluator"
+_DEVICE_ATTRIBUTE: Final = "aosr_holds_device"
+
+
+def holds_device(objective: ChainObjective) -> bool:
+    """這個目標自己佔著顯卡記憶體（淘汰的候選要馬上放掉）；目標類別自己講，這裡不認型別。"""
+    return bool(getattr(objective, _DEVICE_ATTRIBUTE, False))
 
 
 def compiled_evaluator(objective: ChainObjective) -> Evaluator:
@@ -475,7 +505,7 @@ def _descent_step(index: int, theta: jax.Array, value: jax.Array, aux: Objective
     """一步的紀錄：值（新合分）照目標函式交回的那一個，舊合分與三分項從同一次求值的分項讀。"""
     reading = objective_reading(aux)
     return DescentStep(index, tuple(float(x) for x in np.asarray(theta)), float(value), reading.screening_total,
-                       reading.components, gradient_norm, step, seconds, floor_state(aux))
+                       reading.components, gradient_norm, step, seconds, floor_state(aux), solve_note(aux))
 
 
 def descent_start(theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],

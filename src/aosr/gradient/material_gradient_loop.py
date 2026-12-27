@@ -27,7 +27,7 @@ import numpy as np
 from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, Unestimable, check_stop,
+    ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, SolveNote, StopCheck, SurfaceDesign, Unestimable, check_stop,
     checked_theta, cavity_with, compiled_evaluator, design_top, estimable, fits_with, is_feasible,
     line_search_trials as line_search_trials, objective_reading, retune_cavities, retune_evaluation_bound as retune_evaluation_bound,
 )
@@ -96,6 +96,7 @@ class RoundResult(NamedTuple):
     seconds: float
     stop_reason: LoopStopReason | None
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 class RoundSummary(NamedTuple):
@@ -282,7 +283,8 @@ def confirmation_round(objective: ChainObjective, theta_feasible: jax.Array | Fl
                        accepted.candidate if accepted is not None else None, chosen.theta, chosen.steps[-1].value,
                        chosen.steps[-1].screening_total, chosen.steps[-1].components, evaluations,
                        time.perf_counter() - clock,
-                       None if accepted is not None else LOOP_STOP_NO_IMPROVEMENT, chosen.steps[-1].matching_floor_breached)
+                       None if accepted is not None else LOOP_STOP_NO_IMPROVEMENT, chosen.steps[-1].matching_floor_breached,
+                       chosen.steps[-1].solve)
 
 
 # ---- 整場與接續 ----
@@ -296,6 +298,7 @@ class _LoopStart(NamedTuple):
     total: int
     next_step: int
     breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 def _jump_model(item: ConfirmedCandidate) -> CandidateJump:
@@ -317,7 +320,7 @@ def _segment_rows(result: RoundResult, round_index: int, first_step: int) -> lis
         start = item.retune.steps[0]
         batch = [jump_row(step, round_index, item.candidate.candidate_id, tuple(float(x) for x in item.jump_theta),
                           start.value, start.screening_total, start.components, _jump_model(item),
-                          breached=start.matching_floor_breached),
+                          breached=start.matching_floor_breached, solve=start.solve),
                  *descent_rows(item.retune, "candidate_retune", step + 1, round=round_index,
                                candidate=item.candidate.candidate_id)]
         batches.append(batch)
@@ -342,7 +345,7 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
                      settings: MaterialGradientSettings, ledger_path: Path, header: MaterialGradientHeader,
                      should_stop: StopCheck | None) -> None:
     theta, value, screening, components = start.theta, start.value, start.screening_total, start.components
-    round_index, total, step, breached = start.round, start.total, start.next_step, start.breached
+    round_index, total, step, breached, solve = start.round, start.total, start.next_step, start.breached, start.solve
     while True:
         enter(should_stop, "rounds", round_index + 1)
         result = confirmation_round(objective, theta, designs, settings, ties=header.ties,
@@ -358,7 +361,7 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
                     and result.components is not None):
                 # 有重調才換值；沒有候選的輪 θ 原樣，值、舊合分、分項與旗標沿用起點那一列（帳本核的就是這件事）。
                 value, screening, components = result.value, result.screening_total, result.components
-                breached = result.matching_floor_breached
+                breached, solve = result.matching_floor_breached, result.solve
         else:
             reason, bound = LOOP_STOP_MAX_EVALUATIONS, result.bound
         decision = RoundDecision(
@@ -376,7 +379,7 @@ def _continue_rounds(objective: ChainObjective, start: _LoopStart, designs: Sequ
             round_evaluations=result.evaluations, total_evaluations=total, next_round_bound=bound)
         append_rows(ledger_path, header, [decision_row(step, round_index, tuple(float(x) for x in theta), value,
                                                        screening, components, result.seconds, decision, reason,
-                                                       breached=breached)])
+                                                       breached=breached, solve=solve)])
         step += 1
         round_index += 1
         if reason is not None:
@@ -424,7 +427,7 @@ def _pre_loop_start(rows: Sequence[MaterialGradientRow], designs: Sequence[Surfa
     theta = np.asarray(last.theta(), dtype=np.float64)
     if not is_feasible(theta, designs):
         raise ValueError("帳本前段最後一列的 θ 不可行")
-    return _LoopStart(theta, *last.scores(), 0, 0, len(pre_loop), last.matching_floor_breached)
+    return _LoopStart(theta, *last.scores(), 0, 0, len(pre_loop), last.matching_floor_breached, last.solve_note())
 
 
 def run_rounds(objective: ChainObjective, theta_feasible: jax.Array | FloatVector, designs: Sequence[SurfaceDesign],
@@ -493,7 +496,8 @@ def resume_rounds(objective: ChainObjective, designs: Sequence[SurfaceDesign], s
         if last.decision is None or last.round is None:
             raise ValueError("決定列缺內容")
         start = _LoopStart(np.asarray(last.theta(), dtype=np.float64), *last.scores(), last.round + 1,
-                           last.decision.total_evaluations, decisions[-1] + 1, last.matching_floor_breached)
+                           last.decision.total_evaluations, decisions[-1] + 1, last.matching_floor_breached,
+                           last.solve_note())
         _check_should_continue(last.decision, start, designs, settings, header.ties)
         truncate_rows(ledger_path, header, decisions[-1] + 1)
     _continue_rounds(objective, start, designs, settings, ledger_path, header, should_stop)

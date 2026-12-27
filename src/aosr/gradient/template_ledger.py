@@ -45,10 +45,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule
-from aosr.gradient.descent import Components, DescentResult
+from aosr.gradient.descent import Components, DescentResult, SolveNote
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, DirectSolve, ScoreConstants, SolvedRow, check_row_ties, check_same_point,
-    check_scores, check_solved_rows, neighbours_at_one_point,
+    check_scores, check_solved_rows, neighbours_at_one_point, solved_fields,
 )
 from aosr.gradient.folder_files import TEMPLATES_FILE, refuse_write_into, require_direct, require_writable_version
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
@@ -401,7 +401,8 @@ def _check_layout(surfaces: Surfaces, names: Sequence[str]) -> None:
 
 
 class TemplateStart(NamedTuple):
-    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分、三分項與超線旗標（沒記是 None）。"""
+    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分、三分項與超線旗標（沒記是 None）、
+    直接求解的殘差與修正步數（不是直接求解是 None）。"""
 
     surfaces: Surfaces
     theta_hex: tuple[str, ...]
@@ -409,6 +410,7 @@ class TemplateStart(NamedTuple):
     screening_total: float
     components: Components
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 # ---- 造列 ----
@@ -426,7 +428,7 @@ def quick_row(step: int, round: int, score: QuickScore, *,
     return _row(step=step, phase="quick_score", round=round, candidate=score.candidate_id, surfaces=score.surfaces,
                 variable_names=score.variable_names, theta_hex=tuple(float(value).hex() for value in score.theta),
                 value=score.value, screening_total=score.screening_total, components=score.components,
-                seconds=score.seconds, matching_floor_breached=score.matching_floor_breached,
+                seconds=score.seconds, matching_floor_breached=score.matching_floor_breached, **solved_fields(score.solve),
                 swapped_retunable=swapped_retunable(score.candidate_id, score.variable_names, settings=settings))
 
 
@@ -442,18 +444,18 @@ def segment_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
-        matching_floor_breached=item.matching_floor_breached,
+        matching_floor_breached=item.matching_floor_breached, **solved_fields(item.solve),
     ) for offset, item in enumerate(result.steps))
 
 
 def decision_row(step: int, round: int, *, surfaces: Surfaces, variable_names: tuple[str, ...],
                  theta_hex: tuple[str, ...], value: float, screening_total: float, components: Components,
                  seconds: float, decision: TemplateDecision, stop_reason: str | None,
-                 breached: bool | None = None) -> TemplateRow:
+                 breached: bool | None = None, solve: SolveNote | None = None) -> TemplateRow:
     """決定一列：這一輪交出去的配置、θ、值、舊合分與分項、整輪秒數、決定內容；整段停在這一輪時帶換樣板的停止原因。"""
     return _row(step=step, phase="template_decision", round=round, surfaces=surfaces, variable_names=variable_names,
                 theta_hex=theta_hex, value=value, screening_total=screening_total, components=components,
-                seconds=seconds, stop_reason=stop_reason, decision=decision, matching_floor_breached=breached)
+                seconds=seconds, stop_reason=stop_reason, decision=decision, matching_floor_breached=breached, **solved_fields(solve))
 
 
 # ---- 讀回驗證 ----

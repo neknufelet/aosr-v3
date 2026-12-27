@@ -170,7 +170,7 @@ def _design_material(design: SurfaceDesign, spec: SurfaceSpec, min_cavity_m: flo
     layers: list[Layer] = []
     for index, layer in enumerate(material.layers, start=1):
         if index == wool:
-            layers.append(PorousLayer.model_validate({**layer.model_dump(), "thickness_m": float(spec.thickness_m)}))
+            layers.append(PorousLayer.model_validate({**layer.model_dump(), **by_layer.get(index, {}), "thickness_m": float(spec.thickness_m)}))
         elif index in gaps:
             if cavity is not None:
                 layers.append(AirLayer(thickness_m=cavity))

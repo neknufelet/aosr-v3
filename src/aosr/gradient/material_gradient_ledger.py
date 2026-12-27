@@ -73,7 +73,7 @@ from aosr.gradient.matching_floor import accepted_index, check_decision_flags, c
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names,
+    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SolveNote, SurfaceDesign, design_names,
 )
 from aosr.gradient.export_materials import design_digest, material_digest
 from aosr.gradient.surface_design import designs_mount
@@ -147,6 +147,17 @@ class SolvedRow(BaseModel):
     model_config = _FROZEN
     max_residual: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
     refinement_steps: int | None = Field(default=None, ge=0, strict=True, exclude_if=lambda value: value is None)
+
+    def solve_note(self) -> SolveNote | None:
+        """這一列記的殘差與修正步數；接續時從帳本讀回那一點，跟當時一樣帶著它。"""
+        if self.max_residual is None or self.refinement_steps is None:
+            return None
+        return SolveNote(self.max_residual, self.refinement_steps)
+
+
+def solved_fields(note: SolveNote | None) -> dict[str, object]:
+    """寫列時的兩格；不是直接求解的沒有，列的位元組照舊。"""
+    return {} if note is None else note._asdict()
 
 
 def check_solved_rows(residual_limit: float | None, rows: Sequence[SolvedRow], where: str) -> None:
@@ -722,35 +733,37 @@ def descent_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
-        matching_floor_breached=item.matching_floor_breached,
+        matching_floor_breached=item.matching_floor_breached, **solved_fields(item.solve),
     ) for offset, item in enumerate(result.steps))
 
 
 def snap_row(snapped: SnapResult, value: float, screening_total: float, components: Components, seconds: float,
-             step: int, *, breached: bool | None = None) -> MaterialGradientRow:
-    """取規格一列：取到的 θ、在那裡重算的值、舊合分與分項、每面取法、那裡超線沒有（下同：沒有六類是 None、不寫）。"""
+             step: int, *, breached: bool | None = None, solve: SolveNote | None = None) -> MaterialGradientRow:
+    """取規格一列：取到的 θ、在那裡重算的值、舊合分與分項、每面取法、那裡超線沒有（下同：沒有六類是 None、不寫）、
+    那一次求解的殘差與修正步數（下同：不是直接求解是 None、不寫）。"""
     return _row(step=step, phase="snap", theta_hex=tuple(float(value).hex() for value in snapped.theta),
                 value=value, screening_total=screening_total, components=components, seconds=seconds,
-                matching_floor_breached=breached,
+                matching_floor_breached=breached, **solved_fields(solve),
                 snap=tuple(SnapChoice(**choice._asdict()) for choice in snapped.surfaces))
 
 
 def jump_row(step: int, round: int, candidate: str, theta: Sequence[float], value: float, screening_total: float,
-             components: Components, jump: CandidateJump, *, breached: bool | None = None) -> MaterialGradientRow:
+             components: Components, jump: CandidateJump, *, breached: bool | None = None,
+             solve: SolveNote | None = None) -> MaterialGradientRow:
     """跳點一列：跳到的 θ 與那裡的值（就是候選重調的起點那一次求值，不另外求）。"""
     return _row(step=step, phase="candidate_jump", round=round, candidate=candidate,
                 theta_hex=tuple(float(value).hex() for value in theta), value=value, screening_total=screening_total,
-                components=components, seconds=0.0, jump=jump, matching_floor_breached=breached)
+                components=components, seconds=0.0, jump=jump, matching_floor_breached=breached, **solved_fields(solve))
 
 
 def decision_row(step: int, round: int, theta: Sequence[float], value: float, screening_total: float,
                  components: Components, seconds: float, decision: RoundDecision,
-                 stop_reason: str | None, *, breached: bool | None = None) -> MaterialGradientRow:
+                 stop_reason: str | None, *, breached: bool | None = None, solve: SolveNote | None = None) -> MaterialGradientRow:
     """決定一列：這一輪交出去的 θ、值、舊合分與分項、決定內容；整場停在這一輪時帶迴圈的停止原因。"""
     return _row(step=step, phase="round_decision", round=round,
                 theta_hex=tuple(float(value).hex() for value in theta), value=value, screening_total=screening_total,
                 components=components, seconds=seconds, stop_reason=stop_reason, decision=decision,
-                matching_floor_breached=breached)
+                matching_floor_breached=breached, **solved_fields(solve))
 
 
 # ---- 讀回驗證 ----

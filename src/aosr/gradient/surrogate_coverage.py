@@ -46,6 +46,7 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.gradient.depth_fit import fitting_thicknesses
+from aosr.gradient.start_config import reachable_families as reachable_families
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import PresetMaterial, SearchMaterials, snapshot_bytes
 from aosr.materials.construction_models import MountedOnWall
@@ -246,22 +247,6 @@ def _seen_bare(seen: FamilyCoverage, min_cavity_m: float) -> bool:
     if seen.bare is not None:
         return seen.bare
     return seen.cavity_m is None or seen.cavity_m[0] <= 0.0
-
-
-def reachable_families(settings: MaterialGradientSettings, search_surfaces: Iterable[str],
-                       allowed: Mapping[str, Sequence[str]], fixed_presets: Iterable[str] = ()) -> frozenset[str]:
-    """這一場搜尋走得到的家族代號：交給搜尋的每一片（``search_surfaces``，固定面不列）有准用清單（``allowed``，面片代號 →
-    目標，命令列 ``--allowed`` 展開到面片的寫法）就取清單裡的家族，沒寫清單的那一片走得到全部家族；全部取聯集。
-    固定面的構造（``fixed_presets``，命令列 ``--fixed-surface`` 的值）屬於哪個家族也算進來（替身每一步都算它）。
-    不貼與固定材料（``fixed:<代號>``）不是家族，固定材料另核（:func:`fixed_targets`）。"""
-    every = tuple(family.id for family in settings.family)
-    found: set[str] = {family.id for preset in fixed_presets if (family := settings.family_of(preset)) is not None}
-    for surface in search_surfaces:
-        listed = allowed.get(surface)
-        if listed is None:
-            return frozenset(every)
-        found.update(target for target in listed if target in every)
-    return frozenset(found)
 
 
 def _member_problems(settings: MaterialGradientSettings, presets: Sequence[PresetMaterial],

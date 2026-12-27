@@ -256,6 +256,8 @@ class SixCategorySinglePrecisionObjective:
     aosr_compiled_evaluator 供既有搜尋編譯快取直接取用，避免外層 jit 又把裝置常數關回閉包。
     """
 
+    aosr_holds_device = True
+
     def __init__(self, kernel: Kernel, constants: SolverConstants, score_constants: SixCategoryConstants, *,
                  device_constants: SolverConstants | None = None, score_arrays: ScoreArrays | None = None,
                  _trusted_angle_fields: bool = False) -> None:

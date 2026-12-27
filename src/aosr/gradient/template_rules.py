@@ -10,7 +10,7 @@ from typing import Final, Literal, NamedTuple
 
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, is_fixed_target, target_order
 from aosr.gradient.depth_fit import family_fits
-from aosr.gradient.descent import Components, FloatVector, retune_evaluation_bound
+from aosr.gradient.descent import Components, FloatVector, SolveNote, retune_evaluation_bound
 from aosr.gradient.fixed_surfaces import expanded_max_depths
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.ties import tie_followers
@@ -46,6 +46,7 @@ class QuickScore(NamedTuple):
     components: Components
     seconds: float
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
     @property
     def candidate_id(self) -> str:

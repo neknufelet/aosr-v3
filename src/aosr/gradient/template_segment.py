@@ -18,7 +18,7 @@ from typing import NamedTuple
 import numpy as np
 
 from aosr.config.material_gradient import MaterialGradientSettings
-from aosr.gradient.material_gradient import (
+from aosr.gradient.descent import (
     Components, FloatVector, StopCheck, SurfaceDesign, design_names, is_feasible,
 )
 from aosr.gradient.search_progress import enter
@@ -152,11 +152,13 @@ def _point_of(start: TemplateStart, context: TemplateContext) -> TemplatePoint:
     if len(theta) != len(design_names(designs)) or not is_feasible(theta, designs):
         raise ValueError("帳本記的配置與 θ 對不上重建的設計，或 θ 不可行")
     check_ties_hold(theta, designs, context.ties, "換樣板接續或開跑的起點")
-    return TemplatePoint(designs, theta, start.value, start.screening_total, start.components, start.matching_floor_breached)
+    return TemplatePoint(designs, theta, start.value, start.screening_total, start.components, start.matching_floor_breached,
+                         start.solve)
 
 
 def _row_point(row: TemplateRow, context: TemplateContext) -> TemplatePoint:
-    point = _point_of(TemplateStart(row.surfaces, row.theta_hex, *row.scores(), row.matching_floor_breached), context)
+    point = _point_of(TemplateStart(row.surfaces, row.theta_hex, *row.scores(), row.matching_floor_breached,
+                                    row.solve_note()), context)
     if row.variable_names != design_names(point.designs):
         raise ValueError(f"換樣板帳本第 {row.step} 列的變數名跟重建的設計不同")
     return point
@@ -184,7 +186,7 @@ def _continue(context: TemplateContext, path: Path, header: TemplateHeader, orig
                            theta_hex=tuple(float(value).hex() for value in chosen.theta), value=chosen.value,
                            screening_total=chosen.screening_total, components=chosen.components, seconds=result.seconds,
                            decision=_decision(result, settings.candidates.improvement_threshold, total, bound),
-                           stop_reason=reason, breached=chosen.matching_floor_breached)
+                           stop_reason=reason, breached=chosen.matching_floor_breached, solve=chosen.solve)
         append_template_rows(path, header, [row], settings=settings, start=origin)
         if reason is not None:
             return

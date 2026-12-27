@@ -32,13 +32,12 @@ import numpy as np
 from aosr.config.material_gradient import MOUNT_RIGID, MaterialGradientSettings, Mount
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.descent import (
-    ChainObjective, Components, DescentResult, FloatVector, StopCheck, SurfaceDesign, Unestimable, check_stop, checked_theta,
-    compiled_evaluator, design_names, estimable, is_feasible, objective_reading, project_initial, retune_cavities,
+    ChainObjective, Components, DescentResult, FloatVector, SolveNote, StopCheck, SurfaceDesign, Unestimable, check_stop,
+    checked_theta, compiled_evaluator, design_names, estimable, holds_device, is_feasible, objective_reading, project_initial,
+    retune_cavities, solve_note,
 )
+from aosr.gradient.export_materials import checked_wall_designs
 from aosr.gradient.fixed_surfaces import designs_with_fixed, designs_with_max_depths, designs_with_ranges
-from aosr.gradient.endpoint import checked_wall_designs
-from aosr.gradient.gpu import SinglePrecisionObjective
-from aosr.gradient.six_category_gpu import SixCategorySinglePrecisionObjective
 from aosr.gradient.matching_floor import accepted_index, floor_state
 from aosr.gradient.surface_design import designs_from_presets
 from aosr.gradient.template_rules import (
@@ -91,6 +90,7 @@ class TemplatePoint(NamedTuple):
     screening_total: float
     components: Components
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 class RetunedTemplate(NamedTuple):
@@ -230,7 +230,7 @@ def quick_scores(point: TemplatePoint, context: TemplateContext, *,
         estimable_number = number if estimable(value, aux) else None
         reading = objective_reading(aux)
         found.append(QuickScore(surface_id, target, surfaces_of(designs), design_names(designs), theta, estimable_number,
-                                reading.screening_total, reading.components, time.perf_counter() - clock, floor_state(aux)))
+                                reading.screening_total, reading.components, time.perf_counter() - clock, floor_state(aux), solve_note(aux)))
     return tuple(found)
 
 
@@ -239,7 +239,7 @@ def quick_scores(point: TemplatePoint, context: TemplateContext, *,
 def _end_point(designs: tuple[SurfaceDesign, ...], retuned: DescentResult) -> TemplatePoint:
     """一段重調的末點：交出去的那一點逐位等於它。"""
     last = retuned.steps[-1]
-    return TemplatePoint(designs, retuned.theta, last.value, last.screening_total, last.components, last.matching_floor_breached)
+    return TemplatePoint(designs, retuned.theta, last.value, last.screening_total, last.components, last.matching_floor_breached, last.solve)
 
 
 def template_round(objective: ChainObjective, point: TemplatePoint, context: TemplateContext, *,
@@ -289,7 +289,7 @@ def template_round(objective: ChainObjective, point: TemplatePoint, context: Tem
         chosen, chosen_objective = _end_point(designs, baseline), objective
     else:
         chosen, chosen_objective = _end_point(accepted.designs, accepted.retune), cast(ChainObjective, accepted.objective)
-    if isinstance(objective, (SinglePrecisionObjective, SixCategorySinglePrecisionObjective)):
+    if holds_device(objective):
         # 淘汰目標不必隨帳本數值活到下一輪；勝出者由 accepted 與 objective 繼續持有。
         retuned = [item if item is accepted else item._replace(objective=None) for item in retuned]
     no_improvement: TemplateStopReason = TEMPLATE_STOP_NO_IMPROVEMENT_TIED if context.ties else TEMPLATE_STOP_NO_IMPROVEMENT

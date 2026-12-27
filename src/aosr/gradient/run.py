@@ -40,62 +40,47 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Literal, NamedTuple, Protocol, cast
+from typing import Literal
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 from pydantic import TypeAdapter
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target, load_material_gradient_settings, with_max_steps,
+    MaterialGradientSettings, load_material_gradient_settings, with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.config.construction_environment import construction_environment
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
 from aosr.config.quality_targets import load_quality_targets
-from aosr.geometry.shoebox import Wall
-from aosr.gradient.descent_stop import rule_conflict
 from aosr.gradient.gpu import single_precision_constants
 from aosr.gradient.gpu_preflight import ensure_start_precision
 from aosr.gradient.frequency_batch import frequency_batch_for
-from aosr.gradient.matching_floor import floor_state
 from aosr.gradient.start_config import (
-    _uncapped_designs_for, designs_for as designs_for, presets_table as presets_table, scene_wall_materials as scene_wall_materials,
+    designs_for as designs_for, presets_table as presets_table, scene_wall_materials as scene_wall_materials,
 )
 from aosr.gradient.surrogate_guard import (
     SchemePoints as SchemePoints, check_same_points as _check_same_points, scheme_points_hex as scheme_points_hex,
     check_surrogate_axis_covers_scoring as check_surrogate_axis_covers_scoring, require_matching_patches,
 )
-from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import (
-    designs_with_max_depths,
-    designs_with_ranges, expanded_allowed_targets, expanded_ranges, fixed_targets_of, ranged_starts,
+    expanded_allowed_targets, expanded_ranges, fixed_targets_of,
 )
-from aosr.gradient.endpoint import design_digest, material_digest
-from aosr.gradient.ties import check_ties_against_start, tied_cells
+from aosr.gradient.ties import check_ties_against_start
 from aosr.gradient.material_gradient import (
-    COMPONENT_NAMES, Unestimable, ChainObjective, FloatVector, StopCheck, SurfaceDesign, baseline_theta, check_stop, objective_reading,
-    designs_from_presets, is_feasible, split_extras,
-    compiled_evaluator, depth_limits, design_bounds, design_names, projected_descent, retune_cavities, snap_to_specs, estimable,
+    ChainObjective, StopCheck, SurfaceDesign,
 )
 from aosr.gradient.material_gradient_ledger import (
-    LEDGER_VERSION, LEGACY_LEDGER_VERSION, OLD_RULER_LEDGER_VERSION, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, MaterialGradientRow, append_rows, descent_rows, header_for, read_ledger, snap_row,
-    truncate_rows, trim_partial_tail, write_ledger,
+    OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, SCORED_RANGE_RERUN_TEXT, MaterialGradientHeader, header_for, read_ledger, write_ledger,
 )
-from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_rounds
 from aosr.gradient.template_ledger import (
-    TEMPLATE_LEDGER_VERSION, LEGACY_TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION, PRE_PROXY_TEMPLATE_LEDGER_VERSION, TemplateHeader, TemplateStart, read_template_ledger,
+    TemplateHeader,
 )
 from aosr.gradient.template_rounds import TemplateContext
-from aosr.gradient.template_segment import (
-    TemplateResult, finished_result, resume_template_rounds, run_template_rounds,
-)
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
@@ -103,11 +88,10 @@ from aosr.materials.search_library import (
     with_user_presets,
 )
 from aosr.gradient.boundary import (
-    BoundaryKey, material_keys, named_materials, scheme_corner_scattering, scheme_patch_keys, surface_ids,
+    BoundaryKey, named_materials, scheme_corner_scattering, scheme_patch_keys, surface_ids,
 )
 from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, ReducedModelNotValidated, Ruler, load_validated_reduced, receipt_path
-from aosr.gradient.search_progress import enter
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
@@ -126,6 +110,15 @@ from aosr.gradient.six_category_chain import six_category_chain_objective
 from aosr.gradient.six_category_gpu import double_precision_score_arrays
 from aosr.gradient.patch_merge import MergedDeviceConstants, merged_device_constants, search_patch_groups
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants
+# 跟怎麼求解無關的編排住 search_steps、使用者材料的核對住 material_checks（#2208）；原名明示再匯出。
+from aosr.gradient import search_steps
+from aosr.gradient.material_checks import check_user_families as check_user_families
+from aosr.gradient.search_steps import (
+    final_designs as final_designs, _fresh as _fresh, GradientProblem as GradientProblem, Layout as Layout,
+    ledger_closed as ledger_closed, ledger_progress as ledger_progress, _pre_loop as _pre_loop,
+    pre_loop_complete as pre_loop_complete, _resume as _resume, stop_requested as stop_requested, surface_specs as surface_specs,
+    template_header_for as template_header_for, _template_segment as _template_segment, template_start as template_start,
+)
 # 兩份檔的型別、版本代號與摘要住 search_documents（#1628 拆出去）；原名明示再匯出，既有呼叫端不必跟著改。
 from aosr.gradient.search_documents import (
     BAND_RULER as BAND_RULER, FREQUENCY_RULER as FREQUENCY_RULER, LEGACY_RESULT_VERSION as LEGACY_RESULT_VERSION,
@@ -144,29 +137,6 @@ from aosr.gradient.folder_files import (
 )
 
 
-class GradientProblem(NamedTuple):
-    """重建好的一次搜尋：每面設計（``project.presets`` 的起點配置）、搜尋設定、目標函式、庚二帳本標頭、
-    方案原本六面的牆、換樣板要的固定材料（設計清單 → 目標函式的工廠）。"""
-
-    designs: tuple[SurfaceDesign, ...]
-    settings: MaterialGradientSettings
-    objective: ChainObjective
-    header: MaterialGradientHeader
-    kept: dict[BoundaryKey, SurfaceMaterial]
-    templates: TemplateContext
-    rebuilt_id: str
-
-
-class Layout(Protocol):
-    """帶配置與變數名的東西（庚二帳本標頭、換樣板帳本的列）。"""
-
-    @property
-    def surfaces(self) -> tuple[tuple[str, str | None], ...]: ...
-
-    @property
-    def variable_names(self) -> tuple[str, ...]: ...
-
-
 # ---- 小工具 ----
 
 def holdout_rulers(purpose: str | None = None) -> HoldoutRulers:
@@ -175,12 +145,6 @@ def holdout_rulers(purpose: str | None = None) -> HoldoutRulers:
     contracts = load_precision_contracts(default_precision_contracts_path())
     frequency, band, score = (Ruler(name, contracts[name].value) for name in (FREQUENCY_RULER, BAND_RULER, SCORE_RULER))
     return HoldoutRulers(frequency, band, score, None if purpose is None else score_basis(purpose))
-
-
-def stop_requested(folder: Path) -> StopCheck:
-    """產品的停止判斷：資料夾裡有 ``stop`` 記號就是要停（每次求值之前查一次，只看檔在不在）。"""
-    marker = folder / STOP_FILE
-    return marker.exists
 
 
 # ---- 替身與方案 ----
@@ -433,76 +397,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
                            kept, context, _project_identity(project, scheme))
 
 
-def check_user_families(materials: SearchMaterials, frequencies_hz: Sequence[float], *, density_kg_m3: float,
-                        sound_speed_m_s: float, only: Collection[str] | None = None) -> None:
-    """開跑前把每個接進來的使用者家族都真的建一次（#1082 段 2-3a）：換樣板會換到每一個家族，不先擋會在搜尋半路才壞。
-
-    每一筆：用它的樣板建一面設計（調厚度的最後一層多孔、棉後面最多一層空腔、厚度界照合法厚度）、初值要在盒界內而且可行、
-    樣板在這一場搜尋的頻點算得出垂直入射阻抗（空氣照方案場景、多孔範圍照產品設定，跟 :func:`load_problem` 同一組）。
-    物理拒算（例如小松模型流阻出了手動試算範圍）原文照轉、前面點名是哪一筆材料的多孔層；範圍數字只住設定檔，這裡不重寫。
-    """
-    if not materials.entries:
-        return
-    from aosr.materials.construction import surface_impedance
-    from aosr.materials.search_library import MaterialsRefused
-
-    if jnp.asarray(0.0).dtype != jnp.float64:
-        # 正式入口（命令列 main）開機就開雙精度；沒開時物理會拒算，那是行程設定的問題，不准講成材料參數的錯。
-        raise RuntimeError("這個行程沒有開雙精度，算不了材料物理檢查；這是開機設定的問題，不是材料參數的問題")
-    air, ranges = construction_environment(density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s)
-    axis = jnp.asarray(tuple(frequencies_hz), dtype=jnp.float64)
-    for entry in (materials.entries if only is None else (item for item in materials.entries if item.id in only)):
-        name = f"材料「{entry.label}」（{entry.id}）"
-        family = materials.settings.family_by_id(entry.id)
-        try:
-            designs = designs_from_presets((("check", family.template_preset),), materials.settings, materials.presets)
-            if not is_feasible(baseline_theta(designs), designs):
-                raise ValueError("初值的厚度加空腔超過總深度上限")
-        except ValueError as error:
-            raise MaterialsRefused(f"{name}建不成搜尋樣板：{error}") from error
-        template = designs[0].material
-        if template is None:
-            raise MaterialsRefused(f"{name}建不成搜尋樣板：樣板是空的")
-        try:
-            surface_impedance(template, axis, air=air, ranges=ranges)
-        except ValueError as error:
-            raise MaterialsRefused(f"{name}的多孔層（porous）參數物理拒算，搜尋不開：{error}") from error
-
-
-# ---- 前段與整場 ----
-
-def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | None) -> FloatVector:
-    """連續下降、取規格、重調三段，各自整段算完才寫成一批；回重調完的可行 θ（逐位等於帳本前段最後一列）。
-    起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
-    designs, settings, objective, header = problem.designs, problem.settings, problem.objective, problem.header
-    enter(should_stop, "descent")
-    descent = projected_descent(objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs), settings.descent,
-                                limits=depth_limits(designs), should_stop=should_stop, tied_cells=tied_cells(designs, header.ties))
-    if not descent.steps:
-        raise Unestimable(descent.stop_reason)
-    append_rows(path, header, descent_rows(descent, "descent", 0))
-    enter(should_stop, "retune")
-    snapped = snap_to_specs(descent.theta, designs, header.ties)
-    check_stop(should_stop)
-    clock = time.perf_counter()
-    (value, aux), _ = compiled_evaluator(objective)(jnp.asarray(snapped.theta))
-    if not estimable(value, aux):
-        raise Unestimable("取規格不可估：取規格點當不可行，不寫列")
-    reading = objective_reading(aux)
-    append_rows(path, header, (snap_row(snapped, float(value), reading.screening_total, reading.components,
-                                        time.perf_counter() - clock, len(descent.steps), breached=floor_state(aux)),))
-    retune = retune_cavities(objective, snapped.theta, designs, settings, should_stop=should_stop, ties=header.ties)
-    if not retune.steps:
-        raise Unestimable("重調不可估：起點當不可行，不寫列")
-    append_rows(path, header, descent_rows(retune, "retune", len(descent.steps) + 1))
-    return retune.theta
-
-
-def _fresh(problem: GradientProblem, path: Path, should_stop: StopCheck | None) -> LoopResult:
-    theta = _pre_loop(problem, path, should_stop)
-    return run_rounds(problem.objective, theta, problem.designs, problem.settings, path, problem.header,
-                      should_stop=should_stop)
-
+# ---- 整場 ----
 
 def run_search(folder: Path, *, should_stop: StopCheck | None) -> GradientResult:
     """開始：帳本獨佔建檔（已有帳本就丟錯）、先寫標頭，再跑前段與迴圈、換樣板段；跑完寫 ``result.json``。"""
@@ -514,19 +409,6 @@ def run_search(folder: Path, *, should_stop: StopCheck | None) -> GradientResult
     _fresh(problem, path, should_stop)
     _template_segment(problem, folder, should_stop)
     return write_result(folder, problem)
-
-
-def pre_loop_complete(rows: Sequence[MaterialGradientRow]) -> bool:
-    """前段完整：已經有迴圈的列，或最後一列是帶停止原因的重調列（重調段收好了）。"""
-    if any(row.round is not None for row in rows):
-        return True
-    return bool(rows) and rows[-1].phase == "retune" and rows[-1].stop_reason is not None
-
-
-def ledger_closed(rows: Sequence[MaterialGradientRow]) -> bool:
-    """庚二帳本收尾了：最後一列是帶停止原因與決定的決定列。"""
-    return bool(rows) and rows[-1].phase == "round_decision" and rows[-1].stop_reason is not None and (
-        rows[-1].decision is not None)
 
 
 def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientResult:
@@ -555,189 +437,21 @@ def resume_search(folder: Path, *, should_stop: StopCheck | None) -> GradientRes
     return write_result(folder, problem)
 
 
-def _resume(problem: GradientProblem, path: Path, should_stop: StopCheck | None) -> LoopResult:
-    if not path.exists():
-        write_ledger(path, problem.header, ())
-        return _fresh(problem, path, should_stop)
-    _, rows = trim_partial_tail(path, problem.header)
-    if pre_loop_complete(rows):
-        return resume_rounds(problem.objective, problem.designs, problem.settings, path, problem.header,
-                             should_stop=should_stop)
-    truncate_rows(path, problem.header, 0)
-    return _fresh(problem, path, should_stop)
-
-
 # ---- 換樣板段 ----
-
-def template_start(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> TemplateStart:
-    """換樣板的起點：庚二帳本收尾那一列的 θ、值、舊合分與分項，配置是庚二標頭的（＝``project.presets``）；沒收尾就拒收。"""
-    if not ledger_closed(rows):
-        raise ValueError(f"{LEDGER_FILE} 沒有以帶停止原因的決定列結尾，換樣板段不知道從哪個點起跑")
-    last = rows[-1]
-    return TemplateStart(header.surfaces, last.theta_hex, *last.scores(), last.matching_floor_breached)
-
-
-def template_header_for[K: BoundaryKey](header: MaterialGradientHeader, settings: MaterialGradientSettings,
-                        kept: Mapping[K, SurfaceMaterial], *, base_ledger_sha256: str,
-                        allowed: Mapping[str, tuple[str, ...]] | None = None,
-                        table: Sequence[PresetMaterial] | None = None) -> TemplateHeader:
-    """換樣板帳本的標頭：替身身分與評分常數指紋抄庚二標頭、完整設定指紋（含 ``[templates]``）、庚二帳本整份摘要、
-    起點配置（庚二標頭的六面）、六面方案原本那面牆的材料摘要；有准用清單（已展開到面片）就再記清單與清單裡每個
-    固定材料的材料摘要（材料從 ``table`` 裡同名那一筆來）。"""
-    targets = fixed_targets_of(allowed or {})
-    by_id = {preset.id: preset for preset in (table or ())}
-    missing = [target for target in targets if target not in by_id]
-    if missing:
-        raise ValueError(f"准用清單的固定材料 {missing} 不在這一場的構造清單裡")
-    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
-    candidate_digests = {target: material_digest(adapter.validate_python(by_id[target].material)) for target in targets}
-    whole_kept = cast(Mapping[Wall, SurfaceMaterial], kept)
-    digests = ({name: material_digest(material) for name, material in named_materials(kept).items()}
-               if header.boundary_patches else
-               {wall.wall_name(): material_digest(whole_kept[wall]) for wall in Wall.all()})
-    return TemplateHeader(
-        ledger_version=(TEMPLATE_LEDGER_VERSION if header.ledger_version == LEDGER_VERSION else
-                        OLD_RULER_TEMPLATE_LEDGER_VERSION if header.ledger_version == OLD_RULER_LEDGER_VERSION else
-                        LEGACY_TEMPLATE_LEDGER_VERSION if header.ledger_version == LEGACY_LEDGER_VERSION else
-                        PRE_PROXY_TEMPLATE_LEDGER_VERSION), input_hash=header.input_hash, mesh_hash=header.mesh_hash,
-        physics_identity=header.physics_identity, settings_fingerprint=settings.full_fingerprint, program_fingerprint=header.program_fingerprint,
-        objective_fingerprint=header.objective_fingerprint, base_ledger_sha256=base_ledger_sha256,
-        initial_surfaces=header.surfaces, score_constants=header.score_constants,
-        kept_digests=digests, mount=header.mount,
-        fixed_surfaces=header.fixed_surfaces, max_depths=header.max_depths, boundary_patches=header.boundary_patches,
-        allowed_targets=dict(allowed or {}), fixed_candidate_digests=candidate_digests, ties=header.ties, ranges=header.ranges,
-        scattering_digests=header.scattering_digests, retune_improvement_stop=header.retune_improvement_stop,
-        retune_max_steps=header.retune_max_steps)
-
-
-def _template_segment(problem: GradientProblem, folder: Path, should_stop: StopCheck | None, *,
-                      before_resume: Callable[[], None] | None = None) -> TemplateResult:
-    """庚二收尾之後：沒有 ``templates.jsonl`` 就開、有就接；起點與標頭由現在的庚二帳本算。"""
-    path = folder / LEDGER_FILE
-    _, rows = read_ledger(path, expected_header=problem.header)
-    origin = template_start(problem.header, rows)
-    header = template_header_for(problem.header, problem.settings, problem.kept, base_ledger_sha256=file_sha256(path),
-                                 allowed=problem.templates.allowed, table=problem.templates.presets)
-    templates = folder / TEMPLATES_FILE
-    if templates.exists():
-        return resume_template_rounds(problem.templates, templates, header, origin, should_stop=should_stop,
-                                      before_write=before_resume)
-    return run_template_rounds(problem.templates, templates, header, origin, should_stop=should_stop)
 
 
 # ---- 讀帳本：每面規格、進度、結果 ----
-
-def surface_specs(layout: Layout, theta: Sequence[float], *, digests: Mapping[str, str | None] | None = None,
-                  mount: Mount | None = None,
-                  fixed_surfaces: Mapping[str, str] | None = None, settings: MaterialGradientSettings | None = None) -> tuple[SurfaceSpec, ...]:
-    """θ 切回每面規格（版面照 ``layout`` 的配置與變數名：庚二帳本標頭，或換樣板帳本的一列）：每面的變數照「厚度、空腔」排
-    （變數名 ``<面代號>.<樣板變數名>``），不貼的面沒有變數。``digests``（面代號 → 材料摘要）給了就照填、缺一面拒收；
-    沒給（報告只要厚度與空腔）摘要是 None。``mount`` 每面照抄（貼在原牆上的 v5 結果檔要它；剛背與報告不給是 None）。"""
-    if len(theta) != len(layout.variable_names):
-        raise ValueError("θ 長度跟版面的變數數不同")
-    specs = []
-    for surface_id, preset_id in layout.surfaces:
-        values, extras = split_extras(layout.variable_names, theta, surface_id, settings, preset_id)
-        if (preset_id is None or is_fixed_target(preset_id)) and values:
-            raise ValueError(f"不貼或整塊換成固定材料的面 {surface_id} 不該有變數")
-        if digests is not None and surface_id not in digests:
-            raise ValueError(f"材料摘要缺面 {surface_id}")
-        if preset_id is not None and not is_fixed_target(preset_id) and not 1 <= len(values) <= 2:
-            raise ValueError(f"面 {surface_id} 的變數要是厚度或厚度加空腔")
-        specs.append(SurfaceSpec(surface_id=surface_id, preset_id=preset_id, thickness_m=values[0] if values else None,
-                                 cavity_m=values[1] if len(values) > 1 else None,
-                                 material_digest=None if digests is None else digests[surface_id], mount=mount,
-                                 fixed_material_id=(fixed_surfaces or {}).get(surface_id), extras=extras))
-    return tuple(specs)
-
-
-def ledger_progress(rows: Sequence[MaterialGradientRow]) -> tuple[int, int, float | None, str | None]:
-    """帳本記的累計求值次數、做完幾輪、最後一列的值、迴圈收尾的停止原因（沒收尾是 None）。"""
-    decisions = [row for row in rows if row.decision is not None]
-    evaluations = decisions[-1].decision.total_evaluations if decisions and decisions[-1].decision else 0
-    stop_reason = rows[-1].stop_reason if rows and rows[-1].phase == "round_decision" else None
-    return evaluations, len(decisions), rows[-1].value if rows else None, stop_reason
-
-
-def final_designs[K: BoundaryKey](surfaces: Sequence[tuple[str, str | None]], settings: MaterialGradientSettings,
-                  kept: Mapping[K, SurfaceMaterial], *, mount: Mount = MOUNT_RIGID,
-                  fixed_surfaces: Mapping[str, str] | None = None,
-                  max_depths: Mapping[str, float] | None = None,
-                  table: Sequence[PresetMaterial] | None = None,
-                  ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> tuple[SurfaceDesign, ...]:
-    """最後配置（每面 preset 或 None，照 ``Wall.all()``）→ 每面設計；不貼的面帶方案原本那面的牆；安裝方式照 ``mount``。
-    ``table`` 同 :func:`_uncapped_designs_for`（有材料快照的搜尋要給 :func:`project_presets`）。
-
-    每面上限已在起跑驗證，換家族後沿用換樣板的 min 規則（放不下的家族換樣板根本不換過去）。
-    ``ranges``（#1199）同換樣板那一把收窄（最後那一族有範圍的面，合法厚度與界都只到範圍裡；不核起跑值）。
-    """
-    if tuple(surface_id for surface_id, _ in surfaces) != surface_ids(material_keys(kept)):
-        raise ValueError(f"配置的面要照 Wall.all() 給六面，收到 {[surface_id for surface_id, _ in surfaces]}")
-    designs = _uncapped_designs_for(tuple(preset for _, preset in surfaces), settings, kept=kept, mount=mount,
-                                    fixed_surfaces=fixed_surfaces, table=table)
-    designs = designs_with_ranges(designs, settings, ranges)
-    return designs_with_max_depths(designs, settings, max_depths or {}, ranges)
 
 
 def result_from_ledger[K: BoundaryKey](folder: Path, settings: MaterialGradientSettings, kept: Mapping[K, SurfaceMaterial], *,
                        expected_header: MaterialGradientHeader | None = None, expected_template_header: TemplateHeader | None = None, legacy: bool = False,
                        table: Sequence[PresetMaterial] | None = None) -> GradientResult:
-    """從兩本帳重建整份結果，不寫檔：庚二帳本要收尾（給了 ``expected_header`` 標頭要逐格相等）；換樣板帳本要收尾、
-    標頭記的庚二帳本摘要等於現在那本、起點是庚二收尾那一點（給了 ``expected_template_header`` 要逐格相等），
-    最後配置與 θ 取它最後一列決定。每面材料摘要從最後配置重建的設計（``endpoint.design_digest``）來，安裝方式照庚二帳本標頭：
-    剛背寫 v8、貼在原牆上寫 v9；legacy 唯讀重建仍回 v4／v5（v6／v7 的舊低頻尺不重建，終點不收）。
-    寫 ``result.json`` 與終點核結果檔都走這一支（終點拿它跟檔裡那份整個比）。``table`` 同 :func:`final_designs`。"""
-    path, templates = folder / LEDGER_FILE, folder / TEMPLATES_FILE
-    header, rows = read_ledger(path, expected_header=expected_header, legacy=legacy)
-    if header.ledger_version == OLD_RULER_LEDGER_VERSION:
-        raise ValueError(OLD_RULER_RERUN_TEXT)
-    origin = template_start(header, rows)
-    last = rows[-1]
-    if not templates.exists():
-        raise ValueError(f"沒有 {TEMPLATES_FILE}：換樣板段還沒開，沒有結果可寫")
-    template_header, template_rows = read_template_ledger(templates, expected_header=expected_template_header,
-                                                          settings=settings, start=origin, legacy=legacy)
-    if template_header.base_ledger_sha256 != file_sha256(path):
-        raise ValueError(f"{TEMPLATES_FILE} 標頭記的庚二帳本摘要跟現在的 {LEDGER_FILE} 不同，不寫結果")
-    if template_header.ties != header.ties:
-        raise ValueError(f"{TEMPLATES_FILE} 標頭的綁定表跟 {LEDGER_FILE} 不同，不寫結果")
-    if (conflict := rule_conflict(header, template_header)) is not None:
-        raise ValueError(f"{conflict}，不寫結果")
-    final = finished_result(template_rows)
-    if final is None or last.decision is None or last.stop_reason is None:
-        raise ValueError(f"{TEMPLATES_FILE} 沒有以帶停止原因的決定列結尾，沒有結果可寫")
-    closing = template_rows[-1]
-    value, screening, components = closing.scores()
-    designs = final_designs(final.surfaces, settings, kept, mount=header.mount, fixed_surfaces=header.fixed_surfaces,
-                            max_depths=header.max_depths, table=table, ranges=header.ranges)
-    if design_names(designs) != final.variable_names:
-        raise ValueError("換樣板帳本最後配置的變數名跟重建的設計不同")
-    if not is_feasible(final.theta, designs):
-        raise ValueError("換樣板帳本最後配置的 θ 不可行")
-    mounted = header.mount == MOUNT_ON_WALL
-    version = (LOW_FREQUENCY_MOUNTED_RESULT_VERSION if mounted else LOW_FREQUENCY_RESULT_VERSION) if legacy else (
-        MOUNTED_RESULT_VERSION if mounted else RESULT_VERSION)
-    result_components = (Components(own_line_ripple_rms_db=components[0], seat_robustness_rms_db=components[1],
-        big_peak_proxy_db=components[2]) if legacy else Components.model_validate(dict(zip(COMPONENT_NAMES, components, strict=True))))
-    return GradientResult(
-        format_version=cast(Literal["aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4", "aosr.material_gradient_result.v3"], version), gradient_id=read_project(folder).gradient_id,
-        surfaces=surface_specs(closing, closing.theta(),
-                               digests={design.surface_id: design_digest(design) for design in designs},
-                               mount=header.mount if mounted else None, fixed_surfaces=header.fixed_surfaces, settings=settings),
-        variable_names=closing.variable_names, theta_hex=closing.theta_hex, value=value, screening_total=screening,
-        components=result_components,
-        round_stop_reason=last.stop_reason, stop_reason=final.stop_reason, evaluations=last.decision.total_evaluations,
-        rounds=sum(1 for row in rows if row.decision is not None), template_rounds=final.rounds,
-        template_evaluations=final.evaluations, ledger_sha256=file_sha256(path),
-        template_ledger_sha256=file_sha256(templates))
+    """:func:`search_steps.result_from_ledger`，搜尋身分讀舊專案檔。"""
+    return search_steps.result_from_ledger(
+        folder, settings, kept, gradient_id=read_project(folder).gradient_id, expected_header=expected_header,
+        expected_template_header=expected_template_header, legacy=legacy, table=table)
 
 
 def write_result(folder: Path, problem: GradientProblem) -> GradientResult:
-    """:func:`result_from_ledger`（兩本帳的標頭都要等於這一次重建的）重建、原子寫成 ``result.json``。"""
-    template_header = template_header_for(problem.header, problem.settings, problem.kept,
-                                          base_ledger_sha256=file_sha256(folder / LEDGER_FILE),
-                                          allowed=problem.templates.allowed, table=problem.templates.presets)
-    result = result_from_ledger(folder, problem.settings, problem.kept, expected_header=problem.header,
-                                expected_template_header=template_header, table=problem.templates.presets)
-    write_json_atomic(folder / RESULT_FILE, result)
-    return result
+    """:func:`search_steps.write_result`，搜尋身分讀舊專案檔。"""
+    return search_steps.write_result(folder, problem, read_project(folder).gradient_id)

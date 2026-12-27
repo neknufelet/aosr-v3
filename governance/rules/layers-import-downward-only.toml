@@ -357,6 +357,7 @@ direct_work_modules = [
   "aosr.reporting.scheme_coordinates",
   "aosr.gradient.material_gradient_loop",
   "aosr.gradient.template_segment",
+  "aosr.gradient.search_steps",
   "aosr.gradient.run",
   "aosr.gradient.cli",
   "aosr.gradient.worker",

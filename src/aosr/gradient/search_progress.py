@@ -1,6 +1,6 @@
 """搜尋每算完一次就更新 ``search-progress.json``（#2137）：帳本整段算完才寫一次，真房間最久兩個多小時沒有新的一列。
 
-接在停止檢查上：每次求值之前一定會叫一次 ``should_stop``（:func:`~aosr.gradient.material_gradient.check_stop`），
+接在停止檢查上：每次求值之前一定會叫一次 ``should_stop``（:func:`~aosr.gradient.descent.check_stop`），
 所以下一次檢查到了就是上一次算完了。:class:`SearchReporter` 包住原本那一支，照樣每次只問它一次、照它的回答；
 計算那一邊只在進新的一段時叫 :func:`enter` 講一聲，沒有包（考卷、別的呼叫端）就什麼都不做。
 
@@ -21,7 +21,7 @@ from statistics import median
 from typing import Final
 
 from aosr.gradient.folder_files import SEARCH_PROGRESS_FILE, SearchPhase, SearchProgress
-from aosr.gradient.search_documents import now_text
+from aosr.gradient.result_documents import now_text
 
 _USUAL_COUNT: Final = 20
 

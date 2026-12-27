@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.material_gradient import (
-    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, ExtraVariableSettings, FamilySettings,
+    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, WOOL_FIELDS, ExtraVariableSettings, FamilySettings,
     MaterialGradientSettings, Mount, is_fixed_target,
 )
 from aosr.geometry.shoebox import Wall
@@ -149,7 +149,7 @@ class SurfaceDesign:
     def _check_extras(self, material: Assembly) -> None:
         """其他可調參數（#1564）：樣板有那一格、下界大於 0（不准到零）、產品規格在盒界裡；不調的層深度非負有限。"""
         extra_names = _extra_names(material)
-        if any(extra.name not in extra_names for extra in self.extras):
+        if any(extra.name not in extra_names | _wool_names(material) for extra in self.extras):
             raise ValueError(f"面 {self.surface_id} 的其他可調參數樣板沒有：{[extra.name for extra in self.extras]}；"
                              f"這個樣板能另外調的是 {sorted(extra_names)}")
         if not np.isfinite(self.fixed_depth_m) or self.fixed_depth_m < 0.0:
@@ -177,6 +177,12 @@ def _extra_names(material: Assembly) -> set[str]:
             for field in EXTRA_FIELDS if getattr(layer, field, None) is not None}
 
 
+def _wool_names(material: Assembly) -> set[str]:
+    """調厚度的那一層棉還能調的參數名（``WOOL_FIELDS``；只有直接求解的開跑程式會列，#2208）。"""
+    wool = wool_layer(material.layers)
+    return set() if wool is None else {variable_name(wool, field) for field in WOOL_FIELDS}
+
+
 def layer_with_extras(layer: Layer, values: Mapping[str, float]) -> Layer:
     """終點匯出材料換其他可調參數（同材料庫的 :func:`~aosr.materials.library.tuned_layer`，板厚帶板重）。"""
     return tuned_layer(layer, values)
@@ -195,7 +201,7 @@ def _extra_specs(surface_id: str, preset_id: str, material: Assembly,
     by_layer: dict[int, list[ExtraVariableSettings]] = {}
     for item in family.extra:
         name = variable_name(item.layer, item.field)
-        if name not in names:
+        if name not in names | _wool_names(material):
             raise ValueError(f"家族 {family.id} 的{item.words()}在構造 {preset_id} 裡沒有（只能調棉與空氣以外、有寫值的"
                              f" {list(EXTRA_FIELDS)}）；這個構造能另外調的是 {sorted(names)}")
         written = getattr(material.layers[item.layer - 1], item.field)

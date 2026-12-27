@@ -36,6 +36,8 @@ class SinglePrecisionObjective:
     有範圍的乘法設定只在追蹤這條鏈時生效，涵蓋身分閉包內的 TMM 與求解反傳。
     """
 
+    aosr_holds_device = True
+
     def __init__(self, kernel: Kernel, constants: ReducedConstants, *,
                  device_constants: ReducedConstants | None = None) -> None:
         self.constants = single_precision_constants(constants) if device_constants is None else device_constants

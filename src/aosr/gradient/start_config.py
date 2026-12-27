@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Final, cast
 
 from pydantic import TypeAdapter
@@ -81,6 +81,22 @@ def designs_for[K: BoundaryKey](presets: Sequence[str | None], settings: Materia
     designs = _uncapped_designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed_surfaces, table=table)
     designs = designs_with_ranges(designs, settings, ranges)
     return designs_with_max_depths(designs, settings, max_depths or {}, ranges)
+
+
+def reachable_families(settings: MaterialGradientSettings, search_surfaces: Iterable[str],
+                       allowed: Mapping[str, Sequence[str]], fixed_presets: Iterable[str] = ()) -> frozenset[str]:
+    """這一場搜尋走得到的家族代號：交給搜尋的每一片（``search_surfaces``，固定面不列）有准用清單（``allowed``，面片代號 →
+    目標，命令列 ``--allowed`` 展開到面片的寫法）就取清單裡的家族，沒寫清單的那一片走得到全部家族；全部取聯集。
+    固定面的構造（``fixed_presets``，命令列 ``--fixed-surface`` 的值）屬於哪個家族也算進來（替身每一步都算它）。
+    不貼與固定材料（``fixed:<代號>``）不是家族，固定材料另核（:func:`~aosr.gradient.surrogate_coverage.fixed_targets`）。"""
+    every = tuple(family.id for family in settings.family)
+    found: set[str] = {family.id for preset in fixed_presets if (family := settings.family_of(preset)) is not None}
+    for surface in search_surfaces:
+        listed = allowed.get(surface)
+        if listed is None:
+            return frozenset(every)
+        found.update(target for target in listed if target in every)
+    return frozenset(found)
 
 
 def start_configuration(kept: Mapping[BoundaryKey, SurfaceMaterial], settings: MaterialGradientSettings,
