@@ -15,6 +15,7 @@ import pytest
 from aosr import runtime
 from aosr.search import timings
 from tests.engine._identity_memo import apply_identity_memo
+from tests.engine._legacy_flow import OLD_FLOW_TESTS, legacy_flow
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -67,3 +68,13 @@ def identity_memo(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
     每個工人第一次照舊真算，每一跑是新行程，產品突變照樣重新量；身分算法本身由考身分的三支真算守（名單在 _identity_memo）。
     """
     apply_identity_memo(request, monkeypatch)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def legacy_search_flow(request: pytest.FixtureRequest) -> Iterator[None]:
+    """具名的舊替身流程考卷才放回 #2208 之前的定義（名單與理由在 _legacy_flow），整支檔有效、跑完還原；其餘考卷不碰。"""
+    if request.path.name not in OLD_FLOW_TESTS:
+        yield
+        return
+    with legacy_flow():
+        yield

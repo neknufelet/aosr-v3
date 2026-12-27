@@ -6,6 +6,8 @@
 - 它自己記的三樣（:class:`~aosr.gui.gradient_records.StartedWith`，命令列寫在 ``project.json``）：替身重建過、計算程式或
   設定換過就不算一樣。少記一樣的舊搜尋比不出來，當成不一樣（不提醒、不併成同一次，照開）。
 
+舊流程的工作不算（#2208）：它的結果不能當成「再跑會一樣」，也不跟新開的併成同一次。
+
 正在跑的也比這三樣；還沒寫 ``project.json`` 的那一段照開跑時記在工作紀錄的那一份。只讀檔、不開行程。
 """
 from __future__ import annotations
@@ -22,7 +24,7 @@ from aosr.gradient.fixed_surfaces import listed_material_ids
 from aosr.gradient.folder_files import PROJECT_FILE
 from aosr.gradient.start_config import presets_table
 from aosr.gui.gradient_plan import SearchPlan, start_arguments
-from aosr.gui.gradient_records import StartedWith
+from aosr.gui.gradient_records import StartedWith, job_admitted
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.materials.search_library import MaterialsRefused, with_user_materials
@@ -106,7 +108,8 @@ class SameRuns:
 
     @cached_property
     def _candidates(self) -> Sequence[GradientJob]:
-        return [job for job in self._jobs._jobs() if job.scheme_id == self._given.scheme_id and job.steps and self._same_files(job)]
+        return [job for job in self._jobs._jobs() if job.scheme_id == self._given.scheme_id and job.steps
+                and job_admitted(self._jobs._dir(job.job_id)) and self._same_files(job)]
 
     def _same_files(self, job: GradientJob) -> bool:
         directory = self._jobs._dir(job.job_id)

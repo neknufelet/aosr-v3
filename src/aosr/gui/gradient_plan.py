@@ -153,6 +153,25 @@ class SearchPlan(BaseModel):
     ranges: dict[str, dict[str, ZoneRange]] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
+class DirectRequest(GradientRequest):
+    """直解的開跑請求（#2208）：沒有替身那幾格。舊請求的鍵（每批頻點、完整解次數、停止殘差…）只要出現就拒收，不默默丟掉。"""
+
+    frequency_batch: None = Field(default=None, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_surrogate_keys(cls, value: object) -> object:
+        if isinstance(value, dict) and "frequency_batch" in value:
+            raise ValueError("直解的請求沒有 frequency_batch（那是舊流程的格子）")
+        return value
+
+
+class DirectPlan(SearchPlan):
+    """直解的搜尋參數：形狀同 :class:`SearchPlan`，請求只收 :class:`DirectRequest`。"""
+
+    request: DirectRequest
+
+
 class TargetLine(BaseModel):
     """一組材料在一片的判決：目標代號（命令列寫法）、名字、可不可用、生效上限（公尺；不可用是 None）、
     哪一條擋住（``case`` 個案上限／``material`` 材料組自己）與一句白話；放得下的可調材料另記 ``thickest_m``：

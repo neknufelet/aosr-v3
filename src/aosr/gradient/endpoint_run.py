@@ -19,6 +19,8 @@ v4（#1032）：終點與原牆各加低於第三階段計分下界的觀察，�
 v5（#562 C）：接六類搜尋結果 v6／v7；三組數與原牆改善必填，交接頻率與截斷旗標各記一次；舊終點 v4／v3／v2 僅准報告讀。
 v6（#2142）：接結果 v8／v9，搜尋跟正式評分同一把三項低頻尺，實作差六類與總分都直接相減；v5（舊低頻尺）僅准報告讀，
 舊尺的結果 v6／v7 不補算終點（準用閘門也不收舊評分公式的替身收據）。舊合分、大峰代理與真大峰照舊當低頻歷史對照留著。
+v7（#2208，:class:`DirectEndpointRecord`）：直接求解的終點，只記選定規格與原牆各自那一份正式 04。v6 與更舊的是舊替身
+流程留下的，只准讀：舊資料夾補算終點一律在清階段檔之前就拒絕，要看 04 的走另算（:func:`rebuilt_choice`），寫在新位置。
 """
 from __future__ import annotations
 
@@ -42,25 +44,25 @@ from aosr.config.construction_environment import construction_environment
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.scoring.stage_one_score import stage_one_score_settings
-from aosr.gradient.cli import keep_signal_handlers
 from aosr.gradient.gpu import Device
 from aosr.gradient.frequency_batch import frequency_batch_for
 from aosr.physics.fem_full_batch import checked_device_workers
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, check_surface_left, expanded_ranges
 from aosr.gradient.endpoint_six import EndpointSix, score_endpoint, scoring_context
 from aosr.gradient.endpoint import (
-    EndpointReport, EndpointResult, big_peaks, endpoint_check, exported_scene, full_model_pressures,
+    EndpointReport, EndpointResult, big_peaks, design_digest, endpoint_check, exported_scene, full_model_pressures,
     UnscoredBand, UnscoredImprovement, below_scoring_improvement, below_scoring_notes, require_audible, worst_big_peak,
 )
 from aosr.config.material_gradient import MaterialGradientSettings
 from aosr.gradient.boundary import BoundaryKey
 from aosr.gradient.material_gradient_ledger import MaterialGradientHeader, header_for
-from aosr.gradient.material_gradient import SurfaceDesign
+from aosr.gradient.material_gradient import SurfaceDesign, design_names
 from aosr.gradient.run import (
     LEDGER_FILE, RESULT_FILE, RESULT_VERSION, MOUNTED_RESULT_VERSION, LOW_FREQUENCY_RESULT_VERSION,
     LOW_FREQUENCY_MOUNTED_RESULT_VERSION, GradientProject, GradientResult, check_inputs, designs_for, file_sha256, final_designs, now_text,
-    parse_result, project_allowed, project_presets, read_project, result_from_ledger, scene_wall_materials, search_objective_constants,
+    parse_result, project_allowed, project_presets, project_settings, read_project, result_from_ledger, scene_wall_materials, search_objective_constants,
     search_objective_settings, template_header_for, write_json_atomic,
 )
 from aosr.materials.construction_models import SurfaceMaterial
@@ -75,10 +77,13 @@ from aosr.scoring.gradient_objective_jax import (
     objective_reading,
 )
 
+from aosr.gradient import folder_files
 from aosr.gradient.folder_files import ENDPOINT_FILE as ENDPOINT_FILE, EXPORTED_SCHEME_FILE as EXPORTED_SCHEME_FILE
 from aosr.gradient.folder_files import ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EndpointPhase, EndpointPhaseName
 _T = TypeVar("_T")
 ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v6"
+# 直接求解寫的（#2208）；上面那一版與更舊的只准讀。
+DIRECT_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v7"
 # 六類、舊低頻尺（#2142 之前）：只准報告讀並標明舊尺。
 OLD_RULER_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v5"
 PRE_SIX_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v4"
@@ -114,6 +119,7 @@ def export_retry_reason(folder: Path) -> str | None:
 
 def _write_export(folder: Path, exported: Scheme) -> str:
     """先記預定摘要再寫方案；核對期間有人換檔仍拒收，不替換入的檔背書。"""
+    folder_files.require_direct(folder)
     reason = export_retry_reason(folder)
     if reason is not None:
         raise ValueError(reason)
@@ -237,6 +243,46 @@ def read_endpoint(folder: Path, *, legacy: bool = False) -> EndpointRecord:
     return EndpointRecord.model_validate_json(content)
 
 
+class FormalRun(BaseModel):
+    """一份正式 04：算的是哪一份方案、報告檔放哪（相對於搜尋資料夾），各自整份的 SHA-256。"""
+
+    model_config = _FROZEN
+    scheme_file: str = Field(min_length=1)
+    scheme_sha256: str = Field(pattern=_SHA256)
+    report_file: str = Field(min_length=1)
+    report_sha256: str = Field(pattern=_SHA256)
+
+
+class DirectEndpointRecord(BaseModel):
+    """``endpoint.json`` v7：直接求解的終點（#2208）。選定規格與原牆各有一份正式 04；分數看那兩份報告，這裡不另存一套。
+    兩本帳與結果檔的摘要用來認過期，同 v6。"""
+
+    model_config = _FROZEN
+    format_version: Literal["aosr.material_gradient_endpoint.v7"]
+    solver: Literal["direct"]
+    gradient_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    result_ledger_sha256: str = Field(pattern=_SHA256)
+    result_template_ledger_sha256: str = Field(pattern=_SHA256)
+    result_sha256: str = Field(pattern=_SHA256)
+    chosen: FormalRun
+    original: FormalRun
+    finished_at: str
+    engine_commit: str | None
+    device: Device = "cpu"
+
+    @model_validator(mode="after")
+    def _two_runs(self) -> Self:
+        if self.chosen.scheme_sha256 == self.original.scheme_sha256 or self.chosen.report_file == self.original.report_file:
+            raise ValueError("選定規格與原牆要各是一份方案、各有一份 04 報告")
+        return self
+
+
+def read_direct_endpoint(folder: Path) -> DirectEndpointRecord:
+    """讀 v7 終點；舊的、混的、認不出的在讀內容之前就拒收。"""
+    folder_files.require_direct(folder)
+    return DirectEndpointRecord.model_validate_json((folder / ENDPOINT_FILE).read_bytes())
+
+
 def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
     """讀六類結果 v8（剛背）／v9（貼牆）；歷史 v4／v5 仍核帳本，``legacy`` 另准報告讀 v7／v6（舊低頻尺）與 v3。"""
     content = (folder / RESULT_FILE).read_bytes()
@@ -285,6 +331,33 @@ def exported_scheme(scheme: Scheme, scene: Scene, gradient_id: str, *, purpose: 
         raise TypeError("方案內容必須是欄位字典")
     return Scheme.model_validate({**content, "scene": scene, "scheme_id": f"{scheme.scheme_id}-gradient-{gradient_id[:8]}",
                                   "purpose": scheme.purpose if purpose is None else purpose})
+
+
+def rebuilt_choice(folder: Path) -> Scheme:
+    """舊工作另算 04 用（#2208）：只讀專案、選定結果、方案與材料快照，照選定的規格重建那一份方案；一個檔都不寫、不求值。
+
+    結果檔要跟兩本帳現在的摘要對得上。設定或內建材料之後改過就可能重建成別的東西，所以重建出來每一面的構造摘要、
+    變數名都要跟結果檔記的一樣才收；對不上就拒收，不拿現在的材料頂替。"""
+    project, result = read_project(folder), read_result(folder, legacy=True)
+    if result.gradient_id != project.gradient_id:
+        raise ValueError(f"{RESULT_FILE} 跟搜尋的輸入紀錄不是同一次")
+    if result.ledger_sha256 != file_sha256(folder / LEDGER_FILE) or result.template_ledger_sha256 != file_sha256(folder / folder_files.TEMPLATES_FILE):
+        raise ValueError(f"{RESULT_FILE} 跟帳本對不上，不能照它另算")
+    content = Path(project.scheme_path).read_bytes()
+    if hashlib.sha256(content).hexdigest() != project.scheme_sha256:
+        raise ValueError("開跑時的房間方案檔變了，不能照它另算")
+    scheme = Scheme.model_validate_json(content)
+    kept = scene_wall_materials(scheme, capabilities=load_capabilities(project.capabilities_path),
+                                directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+    settings = project_settings(project)
+    designs = final_designs([(spec.surface_id, spec.preset_id) for spec in result.surfaces], settings, kept, mount=project.mount,
+                            fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths,
+                            table=project_presets(project), ranges=project.ranges)
+    recorded = {spec.surface_id: spec.material_digest for spec in result.surfaces}
+    if design_names(designs) != result.variable_names or any(design_digest(design) != recorded[design.surface_id] for design in designs):
+        raise ValueError("當時用的材料或設定後來改過，照現在的重建不出同一份選定結果")
+    theta = np.asarray([float.fromhex(value) for value in result.theta_hex], dtype=np.float64)
+    return exported_scheme(scheme, exported_scene(scheme.scene, designs, theta, settings), project.gradient_id, purpose=project.purpose)
 
 
 def checked_result[K: BoundaryKey](folder: Path, given: GradientResult, header: MaterialGradientHeader,
@@ -452,6 +525,7 @@ def _endpoint_inputs(folder: Path, workers: int, device: Device) -> tuple[
         GradientProject, Scheme, ReducedModel, MaterialGradientSettings, str]:
     """先核輸入；上次匯出內容未變可重試，改過或沒有寫入證據則保留並交代解法。"""
     checked_device_workers(device, workers)
+    folder_files.require_direct(folder)
     if (folder / ENDPOINT_FILE).exists():
         raise ValueError("已有 endpoint.json；要重算先把舊檔移走")
     reason = export_retry_reason(folder)

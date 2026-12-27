@@ -11,6 +11,8 @@
 從讀這一步的紀錄、選哪一份、開服務（放進 04）到記下沒接成的原因，整段只拿一次開跑鎖（:func:`carry_on`），跟網頁那一邊的手動動作、
 停止、另一份的接續排隊，誰先拿到誰算數，後到的看得到前一個寫了什麼。
 
+舊流程的工作（#2208）在建任何東西之前就停下：不接下一步、不記原因、也不在例外時補寫。
+
 一般計算平常是網頁的子行程；這裡的服務一結束，系統會把它底下的行程全部收掉，所以計算包一層 ``systemd-run --scope`` 放到
 自己的範圍（行程代號、組號、環境都不變，網頁照樣認得、停得掉）。
 """
@@ -40,6 +42,7 @@ from aosr.gui.gradient_carry import (
 )
 from aosr.gui.gradient_follow import GradientFollow
 from aosr.gui.gradient_jobs import GradientJob, GradientJobs, JobBusy, Launcher, SystemdLauncher
+from aosr.gui.gradient_records import ReadOnlyJob, job_admitted, refuse_read_only
 from aosr.gui.gradient_start import read_groups
 from aosr.gui.jobs import JobManager
 from aosr.gui.problem_text import plain_problems
@@ -102,7 +105,7 @@ def _why(error: Exception) -> str:
 def _hold(jobs: GradientJobs, job: GradientJob, error: Exception) -> None:
     """沒接下去：原因記在做完的那一步上（還拿著開跑鎖）。已經走了新的一步（開服務那一刻才失敗）就由那一步自己講。"""
     now = jobs._job(job.job_id)
-    if len(now.steps) == len(job.steps):
+    if len(now.steps) == len(job.steps) and job_admitted(jobs._dir(job.job_id)):
         write_carry(jobs._dir(job.job_id), CarryProblem(step=len(job.steps) - 1, text=_why(error)))
     _LOG.warning("%s 第 %d 步做完，沒有自動接下去：%s", job.job_id, len(job.steps) - 1, error, exc_info=not isinstance(error, EXPECTED))
 
@@ -126,7 +129,9 @@ def carry_on(follow: GradientFollow, job_id: str, index: int) -> None:
     """第 ``index`` 步的服務做完了：照這一步是哪一種接下一步。沒開自動、已經走了別的一步、被停掉的都不動。
     從頭到尾拿著開跑鎖，沒接成的原因也在鎖裡寫好才放。"""
     jobs = follow.gradient
+    refuse_read_only(jobs._dir(job_id))
     with jobs.launcher.starting():
+        refuse_read_only(jobs._dir(job_id))
         job = jobs._job(job_id)
         if read_carry(jobs._dir(job_id)) is None or len(job.steps) != index + 1 or job.steps[-1].stop_requested:
             return
@@ -175,11 +180,17 @@ def main(argv: Sequence[str]) -> int:
     logging.basicConfig(level=logging.INFO)
     job_dir: Path = given.job_dir.resolve()
     try:
+        refuse_read_only(job_dir)  # 建管理員之前就判：建它會動到網頁資料夾
         follow = build_follow(job_dir.parent.parent, engine_commit=given.engine_commit, capabilities=given.capabilities,
                               settings=given.settings)
         carry_on(follow, job_dir.name, given.index)
+    except ReadOnlyJob as refused:
+        sys.stderr.write(f"不自動接下去：{refused}\n")
+        return 1
     except Exception as error:
         _LOG.exception("自動接著做出錯")
+        if not job_admitted(job_dir):
+            return 1
         write_carry(job_dir, CarryProblem(step=given.index, text=_why(error) if isinstance(error, LaunchFailed) else BROKEN_TEXT))
         return 1
     return 0

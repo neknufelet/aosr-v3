@@ -925,7 +925,10 @@ def reached(*args, **kwargs):
 
 fem_reduced_scheme.export_operators = reached
 from aosr.gradient import cli
-raise SystemExit(cli.main(sys.argv[1:]))
+sys.path.append({str(Path(__file__).resolve().parents[2])!r})
+from tests.engine._legacy_flow import legacy_flow
+with legacy_flow():
+    raise SystemExit(cli.main(sys.argv[1:]))
 """
 
 

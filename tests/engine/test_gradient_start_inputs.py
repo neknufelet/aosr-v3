@@ -10,15 +10,22 @@ import pytest
 from pathlib import Path
 
 from aosr.gradient import cli
-from aosr.physics.fem_reduced_receipt import receipt_path
-from aosr.physics.fem_reduced_store import manifest_path
+
+
+def _manifest(surrogate: Path) -> Path:
+    """舊替身旁邊那兩件的檔名，照當年的寫法。"""
+    return surrogate.with_name(f"{surrogate.stem}.manifest.json")
+
+
+def _receipt(surrogate: Path) -> Path:
+    return surrogate.with_name(f"{surrogate.stem}.validation.json")
 
 
 def _slot(tmp_path: Path, name: str) -> Path:
     surrogate = tmp_path / "slot" / "surrogate.npz"
     surrogate.parent.mkdir(exist_ok=True)
-    manifest_path(surrogate).write_text(json.dumps({"manifest_sha256": name * 64}), encoding="utf-8")
-    receipt_path(surrogate).write_text(json.dumps({"receipt": name}), encoding="utf-8")
+    _manifest(surrogate).write_text(json.dumps({"manifest_sha256": name * 64}), encoding="utf-8")
+    _receipt(surrogate).write_text(json.dumps({"receipt": name}), encoding="utf-8")
     return surrogate
 
 
@@ -29,7 +36,7 @@ def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_
     inputs = cli.StartInputs.read(scheme, surrogate)
     assert inputs.scheme_bytes == b'{"scheme": "A"}' and inputs.manifest_sha256 == "a" * 64
     assert inputs.scheme_sha256 == hashlib.sha256(b'{"scheme": "A"}').hexdigest()
-    assert inputs.manifest_file_sha256 == hashlib.sha256(manifest_path(surrogate).read_bytes()).hexdigest()
+    assert inputs.manifest_file_sha256 == hashlib.sha256(_manifest(surrogate).read_bytes()).hexdigest()
     inputs.require_unchanged(scheme, surrogate)
     scheme.write_text('{"scheme": "B"}', encoding="utf-8")
     with pytest.raises(ValueError, match="方案檔 .* 在開跑途中被改過"):
@@ -39,7 +46,7 @@ def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_
     with pytest.raises(ValueError, match="替身格子 .* 在開跑途中換過"):
         inputs.require_unchanged(scheme, surrogate)
     _slot(tmp_path, "a")
-    receipt_path(surrogate).write_text(json.dumps({"receipt": "other"}), encoding="utf-8")
+    _receipt(surrogate).write_text(json.dumps({"receipt": "other"}), encoding="utf-8")
     with pytest.raises(ValueError, match="替身格子"):
         inputs.require_unchanged(scheme, surrogate)
 
@@ -84,3 +91,14 @@ def test_check_surrogate_axis_rejects_point_missing_outside_scored_range() -> No
         frequencies_hz=FEM_LANE_FREQUENCIES_HZ[1:]))
     with pytest.raises(ValueError, match="頻率軸"):
         run.check_surrogate_axis_covers_scoring(model, scheme, score)
+
+
+def test_the_old_start_no_longer_opens_anything(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """#2208：舊流程的開跑停用了，讀方案、核替身、建資料夾之前就講；不留半個資料夾。"""
+    scheme = tmp_path / "scheme.json"
+    scheme.write_text("{}", encoding="utf-8")
+    presets = ",".join(["none"] * 6)
+    code = cli.main(["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "gone.npz"), "--presets", presets,
+                     "--purpose", "x", "--root", str(tmp_path / "root")])
+    assert code == cli.EXIT_FAILED and "舊的搜尋流程已經停用" in capsys.readouterr().err
+    assert [path.name for path in tmp_path.iterdir()] == ["scheme.json"]

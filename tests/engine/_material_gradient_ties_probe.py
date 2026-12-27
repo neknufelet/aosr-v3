@@ -33,6 +33,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from tests.engine._legacy_flow import legacy_flow
 from tests.engine._material_gradient_legacy import with_retune_rule
 from tests.engine._material_gradient_templates_probe import SYNTHETIC_SCORES
 from tests.engine._six_search_helpers import six_objective
@@ -303,4 +304,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    with legacy_flow():
+        raise SystemExit(main(sys.argv[1:]))
