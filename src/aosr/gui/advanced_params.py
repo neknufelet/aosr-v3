@@ -34,6 +34,8 @@ class Source(_Frozen):
 
     file: str = Field(pattern=r"^[a-z_]+\.toml$")
     key: str = Field(pattern=r"^[a-z_0-9]+(\.[a-z_0-9]+)*$")
+    per: int = Field(default=1, ge=1)
+    """那一檔的單位比畫面細幾倍（檔裡記秒、畫面填小時是 3600）；讀出來除以它。"""
 
 
 class Choice(_Frozen):
@@ -141,6 +143,10 @@ def resolved_default(param: Param, directory: str | Path) -> Value | None:
         return param.default
     with (Path(directory) / param.source.file).open("rb") as handle:
         value = _walk(tomllib.load(handle), param.source.key, param.source.file)
+    if param.source.per != 1:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"{param.key}：{param.source.file} 的 {param.source.key} 不是數字，換算不了單位")
+        value = value / param.source.per
     check_value(param, value)
     if not isinstance(value, bool | int | float | str):
         raise ValueError(f"{param.key}：{param.source.file} 的 {param.source.key} 不是單一個值")

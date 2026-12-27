@@ -313,15 +313,16 @@ range_note = "設定檔登記的那幾家"
 blurb = "交給搜尋的區從這一家材料開始找。"
 
 [[param]]
-key = "gradient.mount"
+key = "gradient.template_hours"
 page = "gradient"
-field = "mount"
-name = "裝法"
-unit = ""
-kind = "choice"
-default = "on_wall"
-choices = [{ value = "on_wall", label = "貼在原牆上" }, { value = "rigid", label = "貼在硬底上" }]
-blurb = "材料背後是原本的牆，還是當成硬底。"
+field = "template-hours"
+name = "換樣板最多幾小時"
+unit = "小時"
+kind = "number"
+source = { file = "material_gradient.toml", key = "templates.max_seconds", per = 3600 }
+min = 0
+min_open = true
+blurb = "換材料種類那一段最多算多久，一輪算完才看時間；這一跑改了只換這一跑。"
 
 [[param]]
 key = "gradient.device"
@@ -333,44 +334,6 @@ kind = "choice"
 default = "gpu"
 choices = [{ value = "gpu", label = "顯卡" }, { value = "cpu", label = "處理器" }]
 blurb = "顯卡算單精度、快；處理器算雙精度、慢。"
-
-[[param]]
-key = "gradient.frequency_batch"
-page = "gradient"
-field = "frequency-batch"
-name = "替身每批算幾個頻點"
-unit = "個頻點"
-kind = "integer"
-default_note = "空白＝照記憶體自動分"
-min = 1
-blurb = "自動分了還是爆記憶體時才填小。"
-
-# ---- 第三階段搜尋：建替身 ----
-
-[[param]]
-key = "surrogate.max_full_solves"
-page = "gradient"
-field = "max-full-solves"
-name = "完整解預算"
-unit = "次"
-kind = "integer"
-source = { file = "fem_reduced.toml", key = "build.max_full_solves" }
-min = 1
-blurb = "建替身最多做幾次完整求解，用完就停。"
-
-[[param]]
-key = "surrogate.stop_residual"
-page = "gradient"
-field = "stop-residual"
-name = "停止殘差"
-unit = ""
-kind = "number"
-source = { file = "fem_reduced.toml", key = "build.stop_residual" }
-min = 0
-min_open = true
-max = 1
-max_open = true
-blurb = "替身誤差小到這個值就停止加點；非長方形房間沒填時改用設定檔另一格更嚴的預設。"
 
 # ---- 計算裝置（#1639，老闆 12-04：預設顯卡；顯卡不能用就報錯；選處理器要多核心） ----
 # 這一格是預設；「所有參數」頁上可以改成處理器，改了存在資料夾的 fem_device.json，整個網頁一個設定。
