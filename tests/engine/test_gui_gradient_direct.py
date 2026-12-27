@@ -50,7 +50,7 @@ class Page(NamedTuple):
 
     def opened(self) -> list[str]:
         """真的寫下工作紀錄的那幾個。"""
-        return sorted(path.parent.name for path in (self.data_dir / "gradient").glob("*/job.json"))
+        return sorted(path.name for path in (self.data_dir / "gradient").iterdir() if (path / "job.json").is_file())
 
     def finish(self, job_id: str) -> None:
         """這一個搜尋做完了（假服務結束、離開碼 0、專案檔與結果都在）。"""
