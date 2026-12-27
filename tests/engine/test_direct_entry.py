@@ -280,11 +280,11 @@ def test_an_existing_folder_is_told_apart_from_a_running_one(written: Path) -> N
             assert "還有計算在跑" in cli.existing_folder(written)
 
 
-def test_the_step_log_is_not_flooded_by_the_graphics_solver() -> None:
+def test_the_step_log_is_not_flooded_by_the_graphics_solver(tmp_path: Path) -> None:
     """顯卡分解器每一頻的提醒不進這一步的紀錄；它的錯誤、別的程式的提醒照印。"""
     from aosr.gradient.worker import worth_keeping
 
     def said(level: int, path: str) -> bool:
         return worth_keeping(logging.LogRecord("root", level, path, 1, "話", None, None))
-    solver, own = "/x/site-packages/nvmath/sparse/advanced/direct_solver.py", "/x/aosr/gradient/formal_04.py"
+    solver, own = str(tmp_path / "nvmath" / "solver.py"), str(tmp_path / "aosr" / "formal.py")
     assert [said(logging.WARNING, solver), said(logging.ERROR, solver), said(logging.WARNING, own)] == [False, True, True]
