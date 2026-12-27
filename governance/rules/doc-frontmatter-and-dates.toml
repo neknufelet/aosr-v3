@@ -88,10 +88,12 @@ blocks_merge = true
 # 每一份必紅樣本底下也帶一份同樣形狀的 [settings]，因為每份樣本都是獨立的掃描根。
 [settings]
 # 2026-12-10 11:58（台北）老闆原話「4.150 /10份好了」：治理計畫第 4 步，單份決策紙超過 150 行擋。
-max_lines_per_paper = 150
+# 2026-12-27 03:15（台北，#2207）Florian 核准放寬成一律 220 行；每行 440 字元不變。
+max_lines_per_paper = 220
 # 2026-12-10 18:20（台北）老闆回「1」：家具、三個最佳化階段、牆構造三張，現行規則留在活紙，另訂上限 180 行；其他照上一行。
+# 2026-12-27（#2207）三張改跟一般值 220，這張表留空；鍵不准拿掉，檢查程式照樣讀它，之後真的要例外還是寫這裡。
 # 鍵是相對掃描根的路徑；檔改名後這一格就不再套用，那張紙會回到上一行的上限、被咬到。
-max_lines_per_paper_overrides = { "docs/decisions/stage-two-furniture-v1-boxes-single-bounce-approximate-ranking.md" = 180, "docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md" = 180, "docs/decisions/wall-constructions-three-lanes-komatsu-measured-table.md" = 180 }
+max_lines_per_paper_overrides = {}
 # 只量 docs/decisions/；docs/archive/ 的歷史摘要不量。
 max_lines_classes = ["decisions"]
 # docs 那一層在掃描根裡的位置（相對掃描根，結尾一定帶斜線）。

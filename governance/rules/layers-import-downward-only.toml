@@ -15,7 +15,7 @@
 # 卡後立，那些拿反方向的寫法會先被抄進來，然後就變成沒人敢動的債。
 id = "layers-import-downward-only"
 admission_issue = 125
-human = "新引擎的資料夾有高低順序，底下的不准去拿上面的東西，也不准繞成一圈；只有最底下那一層 `runtime` 可以動 JAX（算數用的函式庫）的全域設定和環境變數（開機前給程式的設定）。高低順序寫在這張卡的登記簿裡，檢查程式不另外存一份。誰在上誰在下是量出來的：被別人拿得最多的那個擺最底下。「去拿別的檔的東西」那一行寫在哪裡都算，寫在檔案開頭算，藏在某個函式裡也算。用 `from ...xxx` 那種往上數幾層的寫法，一律紅：它其實也是在往上拿，只是看不出來。同一層之間互相拿可以，但只要繞回自己就是一圈，紅。資料夾沒登記在順序表裡也紅：不知道它在第幾層，就判不出它是往上還是往下拿。跑的時候才決定要載入什麼的偷渡寫法，也只有最底下那一層能用，別處出現就紅。換個名字叫它一樣咬：卡上登記的是那個東西本人，不是它被寫成什麼樣子。連 `JAX_`、`XLA_` 開頭的設定名字被寫成一段文字都不行——把名字準備好交給別人去設，一樣是在動全域設定。這一條的舊帳是：上一代有一支檔在被載入的時候偷改了一次全域設定，整套測試從此跑在另一組設定上，而紅綠燈上只看得到「昨天會過、今天不過」。順序表、資料夾的位置、可以動的那幾個東西的名字，全部只住在這張卡的登記簿裡；登記簿讀不到、順序表寫壞、新引擎底下一支檔都沒有、某支檔看不懂，一律回「這一跑不算數」，不回綠。"
+human = "新引擎的資料夾有高低順序，底下的不准去拿上面的東西，也不准繞成一圈；只有最底下那一層 `runtime` 可以動 JAX（算數用的函式庫）的全域設定和環境變數（開機前給程式的設定）。高低順序寫在這張卡的登記簿裡，檢查程式不另外存一份。誰在上誰在下是量出來的：被別人拿得最多的那個擺最底下。「去拿別的檔的東西」那一行寫在哪裡都算，寫在檔案開頭算，藏在某個函式裡也算。用 `from ...xxx` 那種往上數幾層的寫法，一律紅：它其實也是在往上拿，只是看不出來。同一層之間互相拿可以，但只要繞回自己就是一圈，紅。資料夾沒登記在順序表裡也紅：不知道它在第幾層，就判不出它是往上還是往下拿。跑的時候才決定要載入什麼的偷渡寫法，也只有最底下那一層能用，別處出現就紅。換個名字叫它一樣咬：卡上登記的是那個東西本人，不是它被寫成什麼樣子。連 `JAX_`、`XLA_` 開頭的設定名字被寫成一段文字都不行——把名字準備好交給別人去設，一樣是在動全域設定。這一條的舊帳是：上一代有一支檔在被載入的時候偷改了一次全域設定，整套測試從此跑在另一組設定上，而紅綠燈上只看得到「昨天會過、今天不過」。另外管四塊大模組的界線（#2207）：網頁直接拿物理、梯度搜尋與搜尋去拿報表的每一條線，都要在這張卡上歸到三類之一——放錯資料夾的共用資料（有到期日，當天就紅）、凍結線（只准原來那幾支與審過的承接檔，不准新增讀者，還有人在拿就不准撤掉或改列別類）、合法的計算下行；對不上就紅，已經沒有的線還留著登記也紅。第三階段直解的新檔順著引用、啟動別支程式的命令與用到的網頁檔追到底，都不准碰到舊替身和降階的設定；舊替身不准再長新讀者；第四階段的物理那一串不准碰到任何直解新檔，多走到別的檔也要先登記。順序表、資料夾的位置、可以動的那幾個東西的名字、三類登記與直解名冊，全部只住在這張卡的登記簿裡；登記簿讀不到、順序表寫壞、新引擎底下一支檔都沒有、某支檔看不懂，一律回「這一跑不算數」，不回綠。"
 
 # 掃描面：新家底下每一支 .py，加上所有規矩卡（層次表住在卡上，這支檢查要打開每一張卡
 # 去找自己那一張）。刻意寫成 glob 而不是 "src/aosr"：那樣會把新家底下的非 .py 檔
@@ -28,6 +28,8 @@ human = "新引擎的資料夾有高低順序，底下的不准去拿上面的�
 scope = [
   "governance/rules",
   "src/aosr/**.py",
+  "src/aosr/**.js",
+  "src/aosr/**.html",
 ]
 check = "governance/checks/layers_import_downward_only.py"
 negative_fixture = "governance/fixtures/layers-import-downward-only"
@@ -160,6 +162,570 @@ dynamic_import_origins = [
   "sys.modules",
 ]
 
+# ── 四塊模組的界線（#2207；Florian 2026-12-27 拍板）────────────────────────
+#
+# 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
+# 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
+# 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
+# 今天真的還沒有東西的名單：純型別檔要到 K 階段才抽，直解新檔也還沒有一支在樹上。
+declared_empty = [
+  "direct_type_modules",
+  "direct_reachable_old",
+  "direct_static_entries",
+  "launch_declared",
+  "identity_additions",
+]
+# 列管的方向：來源資料夾 -> 目的資料夾。
+boundary_directions = [
+  "gui -> physics",
+  "gradient -> reporting",
+  "search -> reporting",
+]
+# 第三類：合法的計算下行，20 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
+# 沒有人拿了就同批撤掉。
+calculation_targets = [
+  "gradient -> aosr.reporting.fem_reduced_scheme",
+  "gradient -> aosr.reporting.validation",
+  "gradient -> aosr.reporting.physics_identity",
+  "gradient -> aosr.reporting.stage_three_plan",
+  "gradient -> aosr.reporting.calculation_fingerprint",
+  "gradient -> aosr.reporting.import_closure",
+  "gradient -> aosr.reporting.pipeline",
+  "gradient -> aosr.reporting.compare",
+  "gradient -> aosr.reporting.closure_code",
+  "search -> aosr.reporting.stage_one_result",
+  "search -> aosr.reporting.result",
+  "search -> aosr.reporting.validation",
+  "search -> aosr.reporting.modal_diagnosis_model",
+  "search -> aosr.reporting.furniture_layout",
+  "search -> aosr.reporting.modal_diagnosis",
+  "search -> aosr.reporting.stage_one_walls",
+  "search -> aosr.reporting.modal_lookup",
+  "search -> aosr.reporting.fem_devices",
+  "search -> aosr.reporting.evaluation",
+  "search -> aosr.reporting.compare",
+  "search -> aosr.reporting.early_reflection_advisory",
+  "search -> aosr.reporting.scheme_cli",
+  "search -> aosr.reporting.physics_identity",
+  "search -> aosr.reporting.calculation_fingerprint",
+]
+
+# ── 直解名冊 ──
+# 階段：M0（這張票）與 K（骨架前）准許樹上還沒有新檔，每一跑會印出「實樹新檔 0 支」。
+# 改成 M1 之後，direct_required_modules 少一支就紅。
+direct_stage = "M0"
+direct_stages = ["M0", "K", "M1"]
+direct_empty_stages = ["M0", "K"]
+# 唯一准具名借用的共用資料，以及「每一支都要先分組」的那個資料夾。
+scheme_module = "aosr.reporting.scheme"
+direct_role_package = "gradient"
+# 直解的新檔。名字長得像（direct_name_prefixes）卻沒登記的檔會紅；
+# direct_core_prefixes 底下的檔不必逐支登記，一律當求解那一塊的新檔。
+direct_new_modules = [
+  "aosr.geometry.slab_room_mesh",
+  "aosr.geometry.patch_keys",
+  "aosr.materials.slab_coefficients",
+  "aosr.physics.direct_api",
+  "aosr.physics.fem_slabs",
+  "aosr.physics.fem_adjoint",
+  "aosr.physics.gpu_factor",
+  "aosr.physics.patch_impedance",
+  "aosr.physics.full_operators",
+  "aosr.config.full_solve",
+  "aosr.gradient.direct_objective",
+  "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_start",
+  "aosr.gradient.material_reach",
+  "aosr.gradient.legacy_documents",
+  "aosr.gradient.job_actions",
+  "aosr.reporting.gpu_lease",
+  "aosr.reporting.scheme_coordinates",
+]
+# 新檔裡從舊碼抽出來的共用件：舊檔可以單向去拿，不會因此被當成直解那一側。
+direct_shared_modules = [
+  "aosr.config.full_solve",
+  "aosr.geometry.patch_keys",
+  "aosr.physics.patch_impedance",
+  "aosr.physics.full_operators",
+  "aosr.physics.gpu_factor",
+  "aosr.reporting.scheme_coordinates",
+  "aosr.reporting.gpu_lease",
+]
+direct_core_prefixes = ["aosr.geometry.slab_", "aosr.materials.slab_"]
+direct_name_prefixes = ["direct_", "slab_"]
+# 過了准空的階段就一定要在樹上的檔。
+direct_required_modules = [
+  "aosr.geometry.patch_keys",
+  "aosr.physics.patch_impedance",
+  "aosr.reporting.scheme_coordinates",
+  "aosr.physics.full_operators",
+  "aosr.physics.gpu_factor",
+  "aosr.reporting.gpu_lease",
+  "aosr.config.full_solve",
+  "aosr.gradient.legacy_documents",
+  "aosr.gradient.job_actions",
+  "aosr.geometry.slab_room_mesh",
+  "aosr.materials.slab_coefficients",
+  "aosr.physics.direct_api",
+  "aosr.physics.fem_slabs",
+  "aosr.physics.fem_adjoint",
+  "aosr.gradient.direct_objective",
+]
+# 使用者或子行程進得來的入口：追到底碰得到新檔，就從這裡也追一次第一道門。
+direct_entries = [
+  "aosr.gradient.cli",
+  "aosr.gradient.worker",
+  "aosr.gui.gradient_jobs",
+  "aosr.gui.app",
+]
+# 直解那條鏈可以接的舊檔（沒有分組的那些）：新檔直接接的、鏈上的舊檔這次新接的，都要先核再寫進來。
+# 沒有人在用的不准先登記。
+direct_reachable_old = []
+# 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
+direct_static_entries = []
+# 看不出目的的啟動列（命令列是別人傳進來的那一種）實際上跑誰，一列一筆「哪支檔 -> 哪支模組」；
+# 不是這個套件的寫「外部程式」。登記了就當成一條真的線往下追，不是放行。
+launch_declared = []
+# 分組：一支檔只准一組。求解那一塊禁報表、評分、搜尋、網頁與上面三類的每一條；
+# 評分不准拿找法與工作，找法不准拿工作、帳本、裝置與求解器，工作只經公開入口呼叫求解。
+direct_core_modules = [
+  "aosr.geometry.slab_room_mesh",
+  "aosr.geometry.patch_keys",
+  "aosr.materials.slab_coefficients",
+  "aosr.physics.direct_api",
+  "aosr.physics.fem_slabs",
+  "aosr.physics.fem_adjoint",
+  "aosr.physics.gpu_factor",
+  "aosr.physics.patch_impedance",
+  "aosr.physics.full_operators",
+  "aosr.config.full_solve",
+]
+direct_score_modules = [
+  "aosr.gradient.direct_objective",
+  "aosr.gradient.six_category_chain",
+  "aosr.gradient.six_category_gpu",
+  "aosr.gradient.impedance_angles",
+]
+direct_strategy_modules = [
+  "aosr.gradient.material_gradient",
+  "aosr.gradient.template_rounds",
+  "aosr.gradient.extra_depth",
+]
+direct_work_modules = [
+  "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_start",
+  "aosr.gradient.material_reach",
+  "aosr.gradient.legacy_documents",
+  "aosr.gradient.job_actions",
+  "aosr.reporting.gpu_lease",
+  "aosr.reporting.scheme_coordinates",
+  "aosr.gradient.material_gradient_loop",
+  "aosr.gradient.template_segment",
+  "aosr.gradient.run",
+  "aosr.gradient.cli",
+  "aosr.gradient.worker",
+  "aosr.gradient.search_documents",
+  "aosr.gradient.material_gradient_ledger",
+  "aosr.gradient.template_ledger",
+  "aosr.gradient.folder_files",
+  "aosr.gradient.search_progress",
+  "aosr.gradient.start_config",
+  "aosr.gradient.boundary",
+  "aosr.gradient.gpu",
+  "aosr.gradient.gpu_preflight",
+  "aosr.gradient.gpu_reference",
+  "aosr.gradient.frequency_batch",
+  "aosr.gradient.material_checks",
+  "aosr.gradient.fixed_candidates",
+  "aosr.gradient.endpoint",
+  "aosr.gradient.endpoint_six",
+  "aosr.gradient.endpoint_six_report",
+  "aosr.gradient.endpoint_run",
+  "aosr.gradient.report",
+]
+direct_type_modules = []
+direct_outer_modules = [
+  "aosr.gui.app",
+  "aosr.gui.gradient_jobs",
+]
+direct_solver_public = ["aosr.physics.direct_api"]
+direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"]
+# 直解那一側只有這四支准借方案的型別與讀檔，而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
+scheme_borrowers = [
+  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_start",
+  "aosr.gradient.legacy_documents",
+  "aosr.gradient.job_actions",
+]
+scheme_borrow_symbols = ["Scheme", "Scene", "load_scheme", "scheme_from_document"]
+# 求解那一塊追到底不准碰到的（寫資料夾就含底下全部；結尾是底線的是同一個開頭的那一族）。
+core_forbidden = [
+  "aosr.scoring",
+  "aosr.dsp",
+  "aosr.records",
+  "aosr.reporting",
+  "aosr.calibration",
+  "aosr.gradient",
+  "aosr.search",
+  "aosr.zoning",
+  "aosr.gui",
+  "aosr.physics.report_",
+  "aosr.physics.fem_batch",
+  "aosr.physics.plan_linings",
+]
+# 找法除了工作那一組，另外不准碰到的帳本與裝置。
+strategy_forbidden = [
+  "aosr.gradient.material_gradient_ledger",
+  "aosr.gradient.template_ledger",
+  "aosr.gradient.gpu",
+  "aosr.gradient.gpu_cards",
+  "aosr.reporting.fem_devices",
+  "aosr.reporting.gpu_lease",
+  "aosr.physics.gpu_factor",
+]
+forbidden_paths = ["aosr.gradient.gpu_preflight -> aosr.gradient.run"]
+
+# ── 舊替身：第一道門的禁止清單 ──
+# 退役盤點的整退檔逐支寫名字，不用「同一個開頭」的寫法：那會連要留下的完整求解也一起禁掉。
+surrogate_modules = [
+  "aosr.config.surrogate_training",
+  "aosr.gradient.check_identity",
+  "aosr.gradient.holdout_score",
+  "aosr.gradient.patch_merge",
+  "aosr.gradient.surrogate_build",
+  "aosr.gradient.surrogate_scoring_change",
+  "aosr.gradient.surrogate_training",
+  "aosr.gradient.surrogate_validation_text",
+  "aosr.physics.dense_threads",
+  "aosr.physics.fem_reduced_build",
+  "aosr.physics.fem_reduced_subspace",
+  "aosr.gui.gradient_prepare",
+  "aosr.gui.surrogate_builds",
+  "aosr.gui.surrogate_reason",
+  "aosr.gui.surrogate_slots",
+  "aosr.gradient.surrogate_coverage",
+  "aosr.gradient.surrogate_files",
+  "aosr.gradient.surrogate_fixed_checks",
+  "aosr.gradient.surrogate_guard",
+  "aosr.gradient.surrogate_retired",
+  "aosr.physics.fem_reduced_check",
+  "aosr.physics.fem_reduced_jax",
+  "aosr.physics.fem_reduced_receipt",
+  "aosr.physics.fem_reduced_store",
+]
+# 不是程式的那兩支：新鏈上的字串提到檔名（路徑最後一段）就紅。
+# 實體檔撤掉的那一批，把這裡改成只留檔名：禁令要留著，死路徑不留。
+surrogate_resources = [
+  "src/aosr/config/data/surrogate_training.toml",
+  "src/aosr/gui/static/surrogate_reason.js",
+]
+# 混合檔：一半要留、一半是降階段。寫「模組=名字」，那支檔只要還定義或匯入任何一個名字，整檔就不准進新鏈；
+# 抽乾淨之後才准（降階建模的設定鍵也算名字，它們是設定類別的欄位）。
+surrogate_mixed = [
+  "aosr.config.fem_reduced=ReducedModelSettings",
+  "aosr.config.fem_reduced=PlanRoomSettings",
+  "aosr.config.fem_reduced=load_reduced_model_settings",
+  "aosr.config.fem_reduced=initial_impedance_count",
+  "aosr.config.fem_reduced=initial_frequency_count",
+  "aosr.config.fem_reduced=candidates_per_round",
+  "aosr.config.fem_reduced=batch",
+  "aosr.config.fem_reduced=stop_residual",
+  "aosr.config.fem_reduced=max_full_solves",
+  "aosr.config.fem_reduced=svd_relative_cutoff",
+  "aosr.config.fem_reduced=greedy_seed",
+  "aosr.gradient.fixed_candidates=FixedCandidateCheck",
+  "aosr.gradient.fixed_candidates=CandidateVerdict",
+  "aosr.gradient.fixed_candidates=candidate_configurations",
+  "aosr.gradient.fixed_candidates=judge_candidates",
+  "aosr.gradient.fixed_candidates=check_fixed_candidates",
+  "aosr.gradient.fixed_candidates=reused_check",
+  "aosr.gradient.fixed_candidates=holdout_ruler_values",
+  "aosr.gradient.fixed_candidates=_recheck",
+  "aosr.gradient.frequency_batch=frequency_batch_for",
+  "aosr.gradient.frequency_batch=MATRICES_PER_FREQUENCY",
+  "aosr.gradient.frequency_batch=MATRICES_PER_PATCH",
+  "aosr.gradient.frequency_batch=FIXED_MATRICES",
+  "aosr.physics.fem_reduced=ReducedMatrices",
+  "aosr.physics.fem_reduced=GreedyRound",
+  "aosr.physics.fem_reduced=BuildLedger",
+  "aosr.physics.fem_reduced=ReducedModel",
+  "aosr.physics.fem_reduced=reduced_pressure",
+  "aosr.physics.fem_reduced=evaluate_reduced",
+  "aosr.physics.fem_reduced=FullSolver",
+  "aosr.physics.fem_reduced=snapshot_basis",
+  "aosr.physics.fem_reduced=project",
+  "aosr.physics.fem_reduced_boundary=boundary_patches",
+  "aosr.physics.fem_reduced_boundary=checked_patch_keys",
+  "aosr.physics.fem_reduced_boundary=patch_values",
+  "aosr.physics.fem_reduced_boundary=checked_patch_rows",
+  "aosr.reporting.fem_reduced_scheme=export_operators",
+  "aosr.reporting.fem_reduced_scheme=scheme_fixed_rows",
+  "aosr.reporting.fem_reduced_scheme=scheme_fixed_fields",
+]
+# 混合的設定檔：只退降階建模那幾格，寫「檔案=節.鍵」。新鏈上直接打開它讀到這幾格就紅，整節拿走也紅
+# （看不出用了哪幾格）。變數換名、當參數傳給別支函式、同一支檔另外開別份設定，都照資料實際從哪一份檔來算。留下來的只有完整解的殘差上限 build.full_solve_max_relative_residual；
+# `batch` 只在這一節裡算降階的，別處叫 batch 的不管。
+surrogate_setting_keys = [
+  "src/aosr/config/data/fem_reduced.toml=build.initial_impedance_count",
+  "src/aosr/config/data/fem_reduced.toml=build.initial_frequency_count",
+  "src/aosr/config/data/fem_reduced.toml=build.candidates_per_round",
+  "src/aosr/config/data/fem_reduced.toml=build.batch",
+  "src/aosr/config/data/fem_reduced.toml=build.stop_residual",
+  "src/aosr/config/data/fem_reduced.toml=build.max_full_solves",
+  "src/aosr/config/data/fem_reduced.toml=build.svd_relative_cutoff",
+  "src/aosr/config/data/fem_reduced.toml=build.greedy_seed",
+  "src/aosr/config/data/fem_reduced.toml=plan_room.stop_residual",
+]
+# 舊替身每一支的讀者，寫「舊替身 -> 原讀者=承接檔」。合法的計算下行裡還含舊替身的，讀者要全部寫在這裡，多一支就紅；
+# 其他舊替身平常不用寫，只有拆檔時才寫承接的那一支。原讀者要真的在範圍起點那一版讀過它。
+surrogate_readers = [
+  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.cli=aosr.gradient.cli",
+  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.endpoint_run=aosr.gradient.endpoint_run",
+  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.run=aosr.gradient.run",
+  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_build=aosr.gradient.surrogate_build",
+  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_guard=aosr.gradient.surrogate_guard",
+]
+# 降階段的名字與設定鍵：新鏈上任何一支檔（混合檔也算）定義、匯入、點屬性或當鍵去拿都紅，防止換一支檔名再端回來。
+surrogate_symbols = [
+  "ReducedModel",
+  "ReducedMatrices",
+  "GreedyRound",
+  "BuildLedger",
+  "reduced_pressure",
+  "evaluate_reduced",
+  "snapshot_basis",
+  "FullSolver",
+  "ReducedModelSettings",
+  "load_reduced_model_settings",
+  "CandidateVerdict",
+  "judge_candidates",
+  "check_fixed_candidates",
+  "reused_check",
+  "holdout_ruler_values",
+  "MATRICES_PER_FREQUENCY",
+  "MATRICES_PER_PATCH",
+  "FIXED_MATRICES",
+  "initial_impedance_count",
+  "initial_frequency_count",
+  "candidates_per_round",
+  "stop_residual",
+  "max_full_solves",
+  "svd_relative_cutoff",
+  "greedy_seed",
+]
+# 舊路由與舊參數。大括號那一段是網址裡隨便填的一段：填了真的名字、或用加號接起來都算同一條。
+surrogate_strings = [
+  "/api/gradient/surrogate",
+  "/api/gradient/prepare",
+  "{name}/surrogate",
+  "--surrogate",
+]
+# 第二道門從這裡往下追：第四階段的物理那一串，跟直解新檔的交集一定要空。
+identity_entries = [
+  "aosr.reporting.physics_stage",
+]
+# 這一串比範圍起點多走到的檔，核過物理身分要跟著換才寫進來（直解新檔永遠不准）。
+identity_additions = []
+
+# 第一類：放錯資料夾的共用資料，10 筆，都等 #2206 搬走。到期日當天就紅（見檢查程式的說明）；
+# 到期前搬走撤掉，或附理由請 Florian 核展期，不自動續。
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.zone_fill"
+reason = "牆面補格與切格的純幾何工具住在物理資料夾，網頁畫分區要用同一份；直解上線後第一批下移到幾何"
+ticket = "#2206"
+expires = "2027-02-26"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_surfaces"
+reason = "報表用的牆面資料型別住在物理資料夾，網頁顯示要讀；它在第四階段的物理那一串裡，搬家會換掉舊結果的身分，要另案驗過才搬"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_plan"
+reason = "房間平面的資料型別住在物理資料夾，網頁畫平面要讀；它在第四階段的物理那一串裡，要另案驗過才搬"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_furniture"
+reason = "家具的資料型別住在物理資料夾，網頁讀家具設定時要用同一份"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_source"
+reason = "聲源的資料型別住在物理資料夾，網頁讀喇叭設定時要用同一份"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_research_text"
+reason = "研究用標示的固定文字住在物理資料夾，網頁要顯示同一句"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gui"]
+target = "aosr.physics.report_validation"
+reason = "報表輸入的檢核住在物理資料夾，網頁送出前要用同一套檢核"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["gradient"]
+target = "aosr.reporting.scheme"
+reason = "方案的型別與讀檔住在報表資料夾，梯度搜尋的輸入就是方案；它在第四階段的物理那一串裡，要另案驗過才搬"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["search"]
+target = "aosr.reporting.scheme"
+reason = "方案的型別與讀檔住在報表資料夾，搜尋的輸入就是方案；它在第四階段的物理那一串裡，要另案驗過才搬"
+ticket = "#2206"
+expires = "2027-06-30"
+
+[[settings.allow]]
+sources = ["search"]
+target = "aosr.reporting.room_prep_name"
+reason = "房間準備檔的命名規則住在報表資料夾，搜尋要認得同一個檔名"
+ticket = "#2206"
+expires = "2027-06-30"
+
+# 第二類：凍結線，13 桶 32 條，沒有到期日，只准變少。readers 逐筆寫「原讀者=承接檔」，一開始都指自己；
+# 拆檔可以同一個原讀者多列幾個承接檔，要送審。原讀者跟範圍起點那張卡比，只准少不准多。歸零的桶同批撤掉。
+
+[[by_design]]
+source = "gradient"
+target = "aosr.reporting.display"
+readers = [
+  "aosr.gradient.endpoint_six_report=aosr.gradient.endpoint_six_report",
+  "aosr.gradient.holdout_score=aosr.gradient.holdout_score",
+]
+reason = "報告與留出查核的文字沿用同一套顯示換算"
+
+[[by_design]]
+source = "search"
+target = "aosr.reporting.display"
+readers = [
+  "aosr.search.crossover_record=aosr.search.crossover_record",
+  "aosr.search.labels=aosr.search.labels",
+  "aosr.search.modal_record=aosr.search.modal_record",
+  "aosr.search.report=aosr.search.report",
+  "aosr.search.report_calibration=aosr.search.report_calibration",
+  "aosr.search.report_comparison=aosr.search.report_comparison",
+  "aosr.search.report_modal=aosr.search.report_modal",
+  "aosr.search.stage_one_post_check=aosr.search.stage_one_post_check",
+  "aosr.search.stage_one_post_check_report=aosr.search.stage_one_post_check_report",
+]
+reason = "搜尋報告的數字沿用同一套顯示換算"
+
+[[by_design]]
+source = "search"
+target = "aosr.reporting.modal_diagnosis_readout"
+readers = [
+  "aosr.search.report_modal=aosr.search.report_modal",
+  "aosr.search.stage_one_post_check_report=aosr.search.stage_one_post_check_report",
+]
+reason = "搜尋報告沿用模態診斷的讀數文字"
+
+[[by_design]]
+source = "search"
+target = "aosr.reporting.furniture_display"
+readers = [
+  "aosr.search.report=aosr.search.report",
+]
+reason = "搜尋報告沿用家具的顯示文字"
+
+[[by_design]]
+source = "search"
+target = "aosr.reporting.low_frequency_display"
+readers = [
+  "aosr.search.report=aosr.search.report",
+]
+reason = "搜尋報告沿用低頻的顯示文字"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.fem_reduced_store"
+readers = [
+  "aosr.gui.gradient_jobs=aosr.gui.gradient_jobs",
+  "aosr.gui.gradient_resumable=aosr.gui.gradient_resumable",
+  "aosr.gui.gradient_same=aosr.gui.gradient_same",
+  "aosr.gui.own_files=aosr.gui.own_files",
+  "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
+]
+reason = "最佳化材料頁讀舊替身的存檔；替身退出網頁時歸零"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.fem_reduced_receipt"
+readers = [
+  "aosr.gui.gradient_jobs=aosr.gui.gradient_jobs",
+  "aosr.gui.gradient_resumable=aosr.gui.gradient_resumable",
+  "aosr.gui.own_files=aosr.gui.own_files",
+  "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
+]
+reason = "最佳化材料頁讀舊替身的收據；替身退出網頁時歸零"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.wall_surfaces"
+readers = [
+  "aosr.gui.construction_notes_view=aosr.gui.construction_notes_view",
+  "aosr.gui.material_curves=aosr.gui.material_curves",
+  "aosr.gui.measured_view=aosr.gui.measured_view",
+]
+reason = "材料頁直接讀牆面資料來畫曲線與說明"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.report_zone_seams"
+readers = [
+  "aosr.gui.measured_view=aosr.gui.measured_view",
+]
+reason = "實測頁直接讀分區接縫"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.report_measured"
+readers = [
+  "aosr.gui.measured_view=aosr.gui.measured_view",
+]
+reason = "實測頁直接讀實測曲線的型別"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.furniture_paths"
+readers = [
+  "aosr.gui.plan_objects=aosr.gui.plan_objects",
+]
+reason = "平面圖直接讀家具路徑"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.three_lane_report_plan"
+readers = [
+  "aosr.gui.zone_areas=aosr.gui.zone_areas",
+]
+reason = "分區面積直接讀三路報表的平面"
+
+[[by_design]]
+source = "gui"
+target = "aosr.physics.report_io"
+readers = [
+  "aosr.gui.zone_result=aosr.gui.zone_result",
+]
+reason = "分區結果頁直接讀報表輸入"
+
 # ── 實際量到的：這張卡一立，重寫那幾塊的時候哪幾處會亮紅燈 ────────────────
 # 同一次唯讀的量測（上一代那份凍結的副本，每一支檔整份讀過，寫在函式裡的也算）。
 # 上一代有十一對資料夾是互相拿的，每一對在重寫的時候都要當場選一個方向：
@@ -188,13 +754,15 @@ dynamic_import_origins = [
 
 # ── 這張卡故意沒管的事（寫在這裡，不要當成忘了做）──────────────────────────
 #
-# 1) 同一個資料夾裡面，檔跟檔之間怎麼互相拿，這張卡不看。高低順序是「資料夾」這一級的事，
+# 1) 同一個資料夾裡面，檔跟檔之間怎麼互相拿，這張卡原則上不看。高低順序是「資料夾」這一級的事，
 #    不是「檔」這一級。同一個資料夾裡兩支檔互相拿、繞成一圈，這張卡看不到。
+#    例外只有一塊（#2207）：直解那條鏈走到的 gradient 檔，照上面的分組守單向。
 #    故意的：一個資料夾裡面怎麼寫是它自己的事，管到那一層會把「切資料夾」變成「切檔案」。
 #    已知的缺口，照實寫下來。
 #
-# 2) 轉手一次就追不到。A 去拿 C 的東西，B 再從 A 把同一個東西拿走——B 那一行看起來只拿了 A，
-#    這張卡畫的圖上就少一條線。原因是它一次只讀一支檔，看不到隔壁那支檔轉手了什麼。
+# 2) 高低順序與三類登記，轉手一次就追不到。A 去拿 C 的東西，B 再從 A 把同一個東西拿走——B 那一行看起來
+#    只拿了 A，這張卡畫的圖上就少一條線（直解的兩道硬門不一樣，它們是一路追到底的，轉手照樣抓；舊替身的新讀者、直解這一側借方案，
+#    也會認出別支檔原封不動轉出來的名字）。原因是它一次只讀一支檔，看不到隔壁那支檔轉手了什麼。
 #    要這樣繞，得特地多寫一支轉手的檔，那種改動在送審的時候看得見。
 #
 # 3) 「只在檢查型別的時候才去拿」那種寫法，照樣算。這是選擇，不是疏忽。
@@ -240,3 +808,25 @@ dynamic_import_origins = [
 # 9) 順序表本身對不對，機器判不出來。它是人填的，改它就等於改判準。
 #    壓住它的是兩件事：它寫在卡上、看得見，改它要送審；以及上面那一段實際量到的數字
 #    ——改了順序就要重新量一次，會紅的地方是變多還是變少，在送審的時候看得見。
+#
+# 10) **直解那兩道硬門看不到的**（#2207，照實寫下來）：
+#    ①網頁的 .html／.js 是逐行找字，不是真的執行：直解新檔提到的、這次才新增的、卡上點名的那幾頁，
+#      跟它們再載入的檔都掃；執行時才拼出來的檔名或網址看不到。還沒切換的舊頁故意不管，切換時要把頁名寫進
+#      direct_static_entries，忘了寫的話機器不會響。
+#    ②拼出來的字串（檔名、路由、模組名、設定鍵分段再接起來）看不到，理由同第 8 條。
+#    ③承接檔的用途是不是真的跟原讀者一樣，機器判不出來：它只驗名冊與線對得上、原讀者沒有變多，
+#      用途由審查的人核。
+#    ④混合檔只認卡上登記的名字；把降階段的內容改了名再留在原檔，要靠審查看出來。
+#    ⑤launch_declared 寫的目的是不是真的，機器判不出來；它只保證「看不出目的的啟動」一定有人寫過名字、
+#      寫的那一支照樣往下追。
+#    ⑥跟範圍起點比的那幾條只在真的 git 工作樹上判；樣本樹沒有版本可比，那一跑會印一行說沒判。
+#      雲端的拉取請求拿不到起點就回 2，不當成沒事。
+#    ⑦跟四塊界線、直解、舊替身、第四階段物理那一串都沒關係的新檔不擋，只印名字。逐支都要登記的話，
+#      每加一支普通的檔都要改規矩卡，代價大過擋到的東西。
+#    ⑧設定檔的資料追得到：變數、函式參數與回傳值、模組變數、屬性。追不到的（例如傳給某個物件的方法），
+#      只有自己或直接引用的檔打開過那一份時才從嚴判紅；整份設定原封不動丟給外部函式庫，看不到它在裡面拿了哪一格。
+#    ⑨轉手只認檔案最上層原封不動轉出來的名字；包成一支新函式再轉出來，機器當成那支檔自己的東西。
+#      直解這一側經報表檔轉手拿共用資料與凍結線的，只有方案那一支會被認出來，其餘靠審查。
+#
+# 11) 條數（共用資料 119、凍結 32、計算 85，合計 236，2026-12-27 量）故意不當門檻：同樣的數字可以換一批線，
+#    數字相等不代表沒有變。檢查逐條認「誰拿誰」，條數只印出來給人看。
