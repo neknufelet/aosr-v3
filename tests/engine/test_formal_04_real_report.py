@@ -13,8 +13,10 @@ from functools import cache
 import numpy as np
 import pytest
 
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gradient import formal_04
 from aosr.reporting.result import SchemeResult
+from aosr.reporting.scheme import Scheme
 from tests.engine._formal_case import changed_pressure, context, own_calculation, room
 
 pytestmark = pytest.mark.xdist_group("formal-04-real")
@@ -74,3 +76,18 @@ def test_an_absorbing_room_cannot_borrow_the_hard_room_exception() -> None:
         return (float(np.sign(value.real)) * abs(value), 0.0)
     with pytest.raises(formal_04.InjectedFem, match="相位沒有隨頻率變"):
         formal_04.refuse_injected(changed_pressure(solved("有吸音的原牆"), real_only, energy_follows=True))
+
+
+@pytest.mark.parametrize(("impedance", "refused"), [(411.6, True), (HARD["impedance_pa_s_m"], False)], ids=["一整片斜牆很吸音", "斜牆也沒有損耗"])
+def test_a_whole_slanted_wall_counts_when_asking_whether_the_room_loses_nothing(impedance: float, refused: bool) -> None:
+    """六面都硬、只有一整片斜牆是別的材料（``corner_materials``）：斜牆會吸音，這間就不是沒有損耗的房間，「只有正負兩個方向」
+    的聲壓照樣擋；斜牆也一樣硬才是真的例外，照收。聲壓是手寫的（能量 1、正負交替），不必解房間。"""
+    document = room("whole-corner", every=HARD).model_dump(mode="json")
+    document["scene"]["plan"]["corner_materials"] = {"front_left": {"material": HARD | {"impedance_pa_s_m": impedance}}}
+    scheme = Scheme.model_validate(document)
+    axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)[0]
+    points = [{"frequency_hz": frequency, "fem_energy": 1.0, "fem_pressure_real": (-1.0) ** index, "fem_pressure_imag": 0.0}
+              for index, frequency in enumerate(axis)]
+    problem = formal_04.low_frequency_problem([(speaker, point.receiver_id, points) for speaker in scheme.speakers
+                                               for point in scheme.receiver_set.points], scheme)
+    assert (problem is not None and "相位沒有隨頻率變" in problem) if refused else problem is None

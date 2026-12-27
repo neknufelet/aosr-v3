@@ -174,10 +174,11 @@ def _energy(real: float, imag: float) -> float:
 
 
 def _wall_materials(scheme: Scheme) -> Iterator[SurfaceMaterial | float]:
-    """方案裡每一片牆（含斜牆）的材料；六面固定阻抗那一種寫法給的是阻抗數字。"""
+    """方案裡每一片牆的材料，斜牆含整面一種的與分了區的；六面固定阻抗那一種寫法給的是阻抗數字。"""
     scene = scheme.scene
     yield from (scene.impedance_pa_s_per_m_by_wall or {}).values()
-    corners = {} if scene.plan is None else scene.plan.corner_zones or {}
+    whole, corners = ({}, {}) if scene.plan is None else (scene.plan.corner_materials or {}, scene.plan.corner_zones or {})
+    yield from (corner.material for corner in whole.values())
     for cells in (*(scene.surface_zones_by_wall or {}).values(), *corners.values()):
         yield from (cell.material for cell in cells)
 
