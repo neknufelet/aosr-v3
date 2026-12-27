@@ -13,6 +13,10 @@
 整台機器同時只准一跑（一張 12 GB 顯卡、46 GB 記憶體；搜尋最多約 16 GB、終點約 21 GB）。
 例外只有兩張卡各跑一份搜尋（#2080，``gradient_cards``）。
 
+舊替身流程留下的工作只准看（#2208）：清單與單筆只讀不寫，開跑、停止、接續、終點與改紀錄一律在動任何檔、放准跑記號之前就拒絕，
+拿到鎖之後再核一次。清單有兩種：帶 ``X-AOSR-View: 1`` 的是最佳化材料新頁的投影（不送資料夾、內部路徑與裝置，舊工作列出來、標唯讀）；
+沒帶的是共用頁照舊的格式，不列只准看的工作（``finish_steps.js`` 對做完而沒採用的會自己畫採用鍵）。
+
 終點那一份 ``endpoint.json`` 的基準是「方案存檔那一份材料」（固定的區已經算貼上），不是「同一套切法、每區都不貼」；
 「改善多少」要用後者，由結果頁那一段算（#1092），這裡只交路徑、不把終點的改善數字當成改善多少講。
 """
@@ -46,6 +50,7 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gradient.surrogate_coverage import (
     NOT_TRAINED_TEXT, FixedTarget, SurrogateNotTrainedOn, check_covers, check_original_walls, fixed_targets, held_walls,
@@ -63,19 +68,20 @@ from aosr.gradient.folder_files import (
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, export_retry_reason as export_retry_reason, folder_snapshot,
 )
-from aosr.gui.gradient_carry import GOING_TEXT, between_steps, carry_extras, hold_waiting, new_round, read_carry, stop_target, then_arguments
+from aosr.gui.gradient_carry import ADOPTED_FILE, GOING_TEXT, between_steps, carry_extras, hold_waiting, new_round, read_carry, stop_target, then_arguments
 from aosr.gui.gradient_cards import ActionRefused as ActionRefused, CardRules, GpuCards as GpuCards, Running, running_cards, step_unit
 from aosr.gui.gradient_records import (
     GradientJob as GradientJob, JobBusy as JobBusy, JobStep as JobStep, NeedsSurrogate as NeedsSurrogate, StepKind as StepKind,
-    editing, input_version as input_version, write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
+    ReadOnlyJob as ReadOnlyJob, editing, input_version as input_version, job_admitted, refuse_old_writer, refuse_read_only, JOB_VERSION,
+    write_snapshot_atomic as write_snapshot_atomic, write_text_atomic as write_text_atomic,
 )
 from aosr.gui.gradient_resumable import RESUMABLE_STATES, UNCHECKED_TEXT, CannotResume, DeadEnd, dead_end, dead_text, program_now
 from aosr.gui.gradient_start import (
     UNSETTLED_TEXT, Asked, Groups, Opening, Repeat, RepeatFound, SeenRun, auto_view, grant, job_extras, open_searches, read_groups, refuse_busy,
-    refuse_changed_input, refuse_unsettled, tidy_sent_notes, turned_out_running,
+    refuse_changed_input, refuse_unsettled, turned_out_running,
 )
 from aosr.gui.gradient_exec import StepExit
-from aosr.gui.gradient_progress import StopAsks, ask_before_stop, live_progress
+from aosr.gui.gradient_progress import StopAsks, ask_before_stop, final_score, live_progress
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, draft_symmetry, endpoint_arguments as endpoint_arguments, fixed_depths,
     gpu_arguments, library_depth_targets, plan_search, start_arguments, used_ranges,
@@ -145,6 +151,10 @@ STATE_TEXTS: Final[dict[str, str]] = {
     "done": "做完了：終點算好、方案已匯出",
     "unknown": UNSETTLED_TEXT,
 }
+VIEW_HEADER: Final = "X-AOSR-View"
+_RUNNING_STATES: Final = frozenset(("checking", "searching", "stopping", "endpoint_running", "endpoint_stopping"))
+_BROKEN_STATES: Final = frozenset(("failed", "surrogate_refused", "endpoint_failed", "endpoint_blocked"))
+_ACTION_LABELS: Final[dict[str, str]] = {"stop": "停止", "resume": "接著跑", "endpoint": "跑終點", "recompute": "另外算 04"}
 # 指定了卡的搜尋還沒算出任何東西就停下（#2081）：沒有搜尋資料夾，接續不了，不說「可以接續」。
 NO_DATA_TEXTS: Final[dict[str, str]] = {
     "stopped": "停下了，還沒算出東西，請重新開始",
@@ -400,6 +410,8 @@ class GradientJobs:
         path = self._dir(job_id) / "job.json"
         if not path.is_file():
             raise FileNotFoundError(f"沒有這一跑：{job_id}")
+        if folder_files.read_standing("job", path) == "unknown":  # 版本不認得：不拿任何一版的格式硬讀
+            raise ReadOnlyJob(folder_files.UNKNOWN_TEXT)
         return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
 
     def started_with_materials(self, job_id: str) -> bool:
@@ -409,15 +421,29 @@ class GradientJobs:
         return bool(steps) and steps[0].kind == "start" and "--materials" in steps[0].argv
 
     def _save(self, job: GradientJob) -> None:
-        """整份寫回。別的網頁剛記下的「要停」留著：停止不拿開跑鎖，``job`` 可能是它記之前讀的（#2095）。"""
+        """整份寫回。別的網頁剛記下的「要停」留著：停止不拿開跑鎖，``job`` 可能是它記之前讀的（#2095）。
+        鎖前、鎖後各判一次權：舊的工作不改、也不寫新的舊版紀錄（#2208）。"""
+        self._refuse_write(job)
         with editing(self._dir(job.job_id)):
+            self._refuse_write(job)
             path = self._dir(job.job_id) / "job.json"
             asked = {step.unit for step in self._job(job.job_id).steps if step.stop_requested} if path.is_file() else set()
             write_text_atomic(path, job.with_stop(asked).model_dump_json())
 
+    def _refuse_write(self, job: GradientJob) -> None:
+        refuse_old_writer(job.schema_version)
+        refuse_read_only(self._dir(job.job_id), new=True)
+
+    def _refuse_fixed(self, job_id: str) -> None:
+        """要動已經在的一份工作之前：沒有這一跑照講沒有，只准看的就拒絕。"""
+        self._job(job_id)
+        refuse_read_only(self._dir(job_id))
+
     def _ask_stop(self, job_id: str, unit: str) -> GradientJob:
         """只在這一步記下「要停」，其餘照磁碟上現在的。"""
+        self._refuse_fixed(job_id)
         with editing(self._dir(job_id)):
+            self._refuse_fixed(job_id)
             job = self._job(job_id).with_stop({unit})
             write_text_atomic(self._dir(job_id) / "job.json", job.model_dump_json())
         return job
@@ -498,7 +524,7 @@ class GradientJobs:
 
     def _actions(self, job: GradientJob, state: str, folder: Path | None, dead: DeadEnd | None = None) -> dict[str, bool]:
         """``dead``：注定接不起來的原因（:func:`dead_end`）；有就不給接續。"""
-        running = state in ("checking", "searching", "stopping", "endpoint_running", "endpoint_stopping")
+        running = state in _RUNNING_STATES
         return {"stop": running,
                 "resume": folder is not None and state in RESUMABLE_STATES and dead is None,
                 "endpoint": folder is not None and state in ("searched", "endpoint_stopped", "endpoint_interrupted",
@@ -552,7 +578,7 @@ class GradientJobs:
                         "baseline_note": ENDPOINT_BASELINE_TEXT}
         dead, text = dead_end(job, state, folder, self._completion), self._state_text(job, state)
         groups, text, actions = groups or read_groups(self, self._jobs()), dead_text(text, dead) if dead else text, self._actions(job, state, folder, dead)
-        return {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
+        found: dict[str, object] = {"job_id": job.job_id, "scheme_id": job.scheme_id, "created_at": job.created_at,
                 # 這一次開跑（接續就從接續那一刻）到現在幾秒：停著的那段不算跑。
                 "elapsed_s": round(max(0.0, time.time() - (job.steps[-1].launched_at if job.steps else job.created_at))),
                 "state": state, "state_text": text, "actions": actions,
@@ -560,6 +586,12 @@ class GradientJobs:
                 "folder": None if folder is None else str(folder), "progress": progress, "progress_note": note,
                 "steps": steps, "endpoint": endpoint, "wall_names": self._wall_names(job), **(dead.fields() if dead else {}),
                 **job_extras(self, job, folder, progress, state, groups), **carry_extras(self, job, state, text, actions, groups)}
+        if job_admitted(directory := self._dir(job.job_id)):
+            return found
+        # 只准看的：每個動作都關掉、不講「可以接續」，也不留自動接續那一格（畫面會照它畫下一步）。放在最後才蓋得過上面每一格。
+        found.pop("carry", None)
+        return {**found, "actions": dict.fromkeys(actions, False), "read_only": True,
+                "state_text": str(folder_files.ReadOnlyFolder(folder_files.job_standing(directory)))}
 
     def _wall_names(self, job: GradientJob) -> dict[str, str]:
         """這一跑自己那份方案快照的牆名（#1134）：清單跨方案，不能借頁面上現在選的那一份；快照讀不出照座標名。"""
@@ -601,7 +633,8 @@ class GradientJobs:
     def _jobs(self) -> list[GradientJob]:
         found = []
         for path in self.root.iterdir():
-            if JOB_ID.fullmatch(path.name) and (path / "job.json").is_file():
+            if (JOB_ID.fullmatch(path.name) and (path / "job.json").is_file()
+                    and folder_files.read_standing("job", path / "job.json") != "unknown"):
                 found.append(GradientJob.model_validate_json((path / "job.json").read_text(encoding="utf-8")))
         return sorted(found, key=lambda job: job.created_at, reverse=True)
 
@@ -637,6 +670,7 @@ class GradientJobs:
     # ---- 動作 ----
 
     def _launch(self, job: GradientJob, kind: StepKind, arguments: Sequence[str], card: int | None = None) -> GradientJob:
+        self._refuse_write(job)  # 准跑記號也是一個檔：放它之前就判
         index = len(job.steps)
         unit = step_unit(job.job_id, index, card)
         argv = (self.python, "-m", "aosr.gui.gradient_exec", str(self._exit_path(job.job_id, index)),
@@ -740,6 +774,7 @@ class GradientJobs:
         搜尋設定檔只在這裡讀一次，之後（排隊、送出之前、引擎讀檔時）跟這一份不同就不跑（#2102）。
         ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
         （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
+        refuse_old_writer(JOB_VERSION)  # 這一支開的是舊流程：停用了，直解的開跑由整合時換上
         text, scheme, design = self.inputs(scheme_id)
         self.cards.check(request)
         settings = self.search_settings()
@@ -801,12 +836,17 @@ class GradientJobs:
             return None
 
     def listing(self) -> dict[str, object]:
-        """清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
-        查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。"""
+        """共用頁（沒帶標頭）的清單：格式照舊，只准看的工作不列，免得收尾清單替它畫出按不動的採用鍵。"""
+        listed, views = self._listed()
+        return {**listed, "jobs": [view for view in views if not view.get("read_only")]}
+
+    def _listed(self) -> tuple[dict[str, object], list[dict[str, object]]]:
+        """（除了工作以外的幾格, 每一份工作的檢視）。清單＋整台機器現在忙不忙（同開跑鎖的 :meth:`active_job`）：網頁每次輪詢靠它停用「開始搜尋」（#1119）。
+        查不到服務清單時不讓整張清單失敗，``busy_problem`` 照講原因、網頁照樣不准開。
+        只讀：一個檔都不寫，殘留的記號留給真的要開跑時清（#2208）。"""
         with self.lock:
             found = self._jobs()
             snapshots = [self._completion_snapshot(job) for job in found]
-        tidy_sent_notes(self, found)
         for snapshot in snapshots:
             self._completion.check(snapshot)
         self.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
@@ -822,7 +862,61 @@ class GradientJobs:
                 busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
             if problem is None and any(view["state"] == "unknown" for view in jobs):  # 別份在跑時上面不會問到這一份
                 busy, problem = None, "有一份一時查不到有沒有在跑，先不開新的一跑"
-            return {"jobs": jobs, "busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}
+            return {"busy": busy, "busy_problem": problem, **({} if problem else self.cards.view())}, jobs
+
+    # ---- 最佳化材料新頁的投影（X-AOSR-View: 1） ----
+
+    def page_listing(self) -> dict[str, object]:
+        """新頁的清單：只准看的也列；認不出版本的列成一筆看得到、動不了的。"""
+        listed, views = self._listed()
+        receipts = folder_files.read_receipts(self.recompute_store)
+        jobs = [self._page_item(view, receipts) for view in views]
+        jobs += [self._unknown_item(path.name) for path in sorted(self.root.iterdir()) if JOB_ID.fullmatch(path.name)
+                 and folder_files.read_standing("job", path / "job.json") == "unknown"]
+        return {"version": 1, "jobs": jobs, "busy": listed["busy"] is not None, "busy_problem": listed["busy_problem"]}
+
+    def page_item(self, job_id: str) -> dict[str, object]:
+        """新頁的單筆。"""
+        if folder_files.read_standing("job", self._dir(job_id) / "job.json") == "unknown":
+            return {"version": 1, **self._unknown_item(job_id)}
+        return {"version": 1, **self._page_item(self.get(job_id), folder_files.read_receipts(self.recompute_store))}
+
+    @property
+    def recompute_store(self) -> Path:
+        """舊工作另算 04 的新位置，跟工作總夾並排，不在任何一份工作裡面。"""
+        return self.data_dir / folder_files.RECOMPUTE_DIR
+
+    def _unknown_item(self, job_id: str) -> dict[str, object]:
+        return {"scheme_id": None, "job_id": job_id, "state": "unknown", "state_text": folder_files.UNKNOWN_TEXT, "read_only": True,
+                "progress": None, "scores": None, "actions": dict.fromkeys(_ACTION_LABELS, False), "action_labels": {}, "error": None,
+                "result_url": None}
+
+    def _page_item(self, view: Mapping[str, object], receipts: Mapping[str, folder_files.RecomputeReceipt]) -> dict[str, object]:
+        """從同一份工作檢視轉出新頁要的那幾格：不送資料夾、內部路徑、命令列與裝置。不知道的寫 None，不用 0 頂替。"""
+        job_id, state = str(view["job_id"]), str(view["state"])
+        directory, read_only = self._dir(job_id), bool(view.get("read_only"))
+        given, progress, folder = view["actions"], view["progress"], view["folder"]
+        actions = {**(given if isinstance(given, dict) else {}), "recompute": read_only and state not in _RUNNING_STATES
+                   and folder_files.job_standing(directory) == "legacy" and not folder_files.missing_parts(directory)}
+        value = None if folder is None else final_score(Path(str(folder)))[1]
+        receipt = receipts.get(job_id)
+        run_id = self._adopted_run(directory) if receipt is None else receipt.run_id
+        done = progress.get("evaluations") if isinstance(progress, dict) else None
+        return {"scheme_id": view["scheme_id"], "job_id": job_id, "state": state, "state_text": view["state_text"], "read_only": read_only,
+                "progress": None if done is None else {"done": done, "total": None},
+                "scores": None if value is None else {"search": value, "stage_four": None, "original": None},
+                "actions": actions, "action_labels": {name: _ACTION_LABELS[name] for name, given in actions.items() if given},
+                "error": {"code": state, "message": view["state_text"]} if state in _BROKEN_STATES else None,
+                "result_url": None if run_id is None else f"/results/{run_id}"}
+
+    @staticmethod
+    def _adopted_run(directory: Path) -> str | None:
+        try:
+            found = json.loads((directory / ADOPTED_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        run_id = found.get("run_id") if isinstance(found, dict) else None
+        return run_id if isinstance(run_id, str) and JOB_ID.fullmatch(run_id) else None
 
     def _marker_holds(self, step: JobStep, folder: Path) -> bool:
         """放停止記號停得到嗎：搜尋的步驟才看記號；接續那一步還要等工作行程已經起來（狀態檔是這一步之後寫的）——
@@ -842,7 +936,9 @@ class GradientJobs:
         接續剛開、終點）停服務：最外層轉一次 SIGTERM，命令列轉成中斷、收好工作行程，一樣回「已停止」。
         自動接著做的（#2114）拿開跑鎖，跟接下一步的那一支排隊；剛好在兩步之間就只在正要接的那一份記下要停，下一步不會開。
         會丟掉算到一半的那一段時先問；``confirmed`` 是問的時候給的那一格，跟現在算到的對得上才停（#2137）。"""
+        self._refuse_fixed(job_id)
         with self.launching() if read_carry(self._dir(job_id)) is not None else self.lock:
+            self._refuse_fixed(job_id)
             job = self._job(job_id)
             going = bool(job.steps) and self._step_state(job, len(job.steps) - 1)[0] == "running"
             groups = read_groups(self, self._jobs())
@@ -850,6 +946,7 @@ class GradientJobs:
             if target is None:
                 raise ActionRefused("這一跑沒有在算，不用停")
             job = target
+            self._refuse_fixed(job.job_id)
             step, folder = job.steps[-1], self.folder(job)
             ask_before_stop(step if going else None, folder, self._progress(folder)[0], confirmed)
             if not going:
@@ -862,8 +959,10 @@ class GradientJobs:
             return self.view(self._job(job_id))
 
     def _follow_up(self, job_id: str, action: Literal["resume", "endpoint"]) -> dict[str, object]:
+        self._refuse_fixed(job_id)  # 鎖前、鎖後各判一次：段落檔、准跑記號與新的一步都在這之後
         self.get(job_id)  # 完成核對在開服務與工作鎖之外；鎖內只採用仍符合內容鍵的快取。
         with self.launching():
+            self._refuse_fixed(job_id)
             job = self._job(job_id)
             if between_steps(self, job):
                 raise ActionRefused(GOING_TEXT)
@@ -963,12 +1062,19 @@ class GradientHandlers:
         name = request.path_params["name"]
         return await self._respond(lambda: self.jobs.set_baseline(name, original))
 
+    async def _read(self, call: Callable[[], dict[str, object]]) -> Response:
+        """會變的狀態：不准存、而且兩種格式分開（同一個網址看標頭回兩種）。"""
+        answer = await self._respond(call)
+        answer.headers["Vary"], answer.headers["Cache-Control"] = VIEW_HEADER, "no-store"
+        return answer
+
     async def listing(self, request: Request) -> Response:
-        return await self._respond(self.jobs.listing)
+        return await self._read(self.jobs.page_listing if request.headers.get(VIEW_HEADER) == "1" else self.jobs.listing)
 
     async def item(self, request: Request) -> Response:
         job_id = request.path_params["job_id"]
-        return await self._respond(lambda: self.jobs.get(job_id))
+        page = request.headers.get(VIEW_HEADER) == "1"
+        return await self._read(lambda: self.jobs.page_item(job_id) if page else self.jobs.get(job_id))
 
     async def action(self, request: Request) -> Response:
         job_id, action, confirmed = request.path_params["job_id"], request.path_params["action"], request.query_params.get("confirmed")

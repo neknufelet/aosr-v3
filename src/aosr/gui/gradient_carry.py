@@ -8,6 +8,7 @@
 - 同一次的兩份：都結束了才接，只接分數較好的那一份（:func:`better_of`，畫面標「較好」用的也是它）；一份沒算成就接算成的那一份。
 - 停止：被停的那一步不接下一步。剛好在兩步之間按停止，記在正要接下去的那一份上（:func:`stop_target`，跟畫面同一個判斷）；
   停掉還在跑的那一份，已經做完、在等它的另一份也記下不接（:func:`hold_waiting`）。接續那一支在開跑鎖裡重讀，看到就不開。
+- 舊流程的工作只准看（#2208）：記號照讀，但不替它寫任何一格，也不接下一步。
 - 同一步只自動試一次：沒接下去的原因寫好了，另一份的接續就不再替它開；人按了接著跑（:func:`new_round`）才重新算起。
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from aosr.gui.gradient_progress import final_score
-from aosr.gui.gradient_records import GradientJob, write_text_atomic
+from aosr.gui.gradient_records import GradientJob, job_admitted, refuse_read_only, write_text_atomic
 from aosr.gui.gradient_same import SEARCHED_STATES
 from aosr.gui.systemd_launcher import LaunchFailed
 
@@ -75,6 +76,8 @@ def read_carry(directory: Path) -> Carry | None:
 
 
 def write_carry(directory: Path, problem: CarryProblem | None = None) -> None:
+    """記下這一份開著自動（或沒接下去的原因）；不准動的工作在寫之前就拒絕。"""
+    refuse_read_only(directory, new=True)
     write_text_atomic(directory / CARRY_FILE, Carry(problem=problem).model_dump_json())
 
 
@@ -189,7 +192,8 @@ def _others(jobs: GradientJobs, job: GradientJob, groups: Groups) -> list[Gradie
     """同一次裡還停在搜尋那一步的另外那幾份；這一份沒開自動、或已經在完整重算就沒有。"""
     if read_carry(jobs._dir(job.job_id)) is None or job.steps[-1].kind == "endpoint":
         return []
-    return _searches([one for one in carried_members(jobs, job, groups) if one.job_id != job.job_id])
+    return _searches([one for one in carried_members(jobs, job, groups)
+                      if one.job_id != job.job_id and job_admitted(jobs._dir(one.job_id))])
 
 
 def hold_waiting(jobs: GradientJobs, stopped: GradientJob, groups: Groups) -> None:

@@ -60,6 +60,27 @@ def _checked_folder(snapshot: FolderSnapshot) -> FolderCheck:
     return FolderCheck(completed, reason)
 
 
+def rebuilt_scheme(folder: Path) -> bytes:
+    """舊搜尋選定的那一份方案，照它自己的紀錄重建（#2208 另算 04）；只在 CPU 子行程裡讀檔重建，不求解、不寫檔。
+    重建不出同一份時照講原因，不拿別的頂替。"""
+    source = ("import sys; from pathlib import Path; from aosr.gradient.endpoint_run import rebuilt_choice\n"
+              "try:\n    text = rebuilt_choice(Path(sys.argv[1])).model_dump_json()\n"
+              "except (OSError, ValueError) as error:\n    sys.stderr.write(f'重建失敗：{error}'); raise SystemExit(4)\n"
+              "sys.stdout.write(text)")
+    env = child_process_env()
+    configure_jax(platforms='cpu', enable_x64=True, env=env)
+    env.update(CUDA_VISIBLE_DEVICES='', XLA_PYTHON_CLIENT_PREALLOCATE='false', PYTHONIOENCODING='utf-8')
+    try:
+        done = subprocess.run((sys.executable, '-c', source, str(folder)), env=env, capture_output=True, text=True,
+                              encoding='utf-8', timeout=PROBE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError('舊結果重建不出來：讀檔的程式沒有跑完') from error
+    if done.returncode != 0:
+        said = done.stderr.rpartition('重建失敗：')
+        raise ValueError(f"舊結果重建不出來：{said[2].strip() if said[1] else '讀檔的程式出錯了'}")
+    return done.stdout.encode('utf-8')
+
+
 class FolderChecks:
     """工作鎖只用來取快取與登記核對；子行程在鎖外，回鎖內核快照仍相同才存結果。"""
 

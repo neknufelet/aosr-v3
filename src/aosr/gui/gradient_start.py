@@ -8,6 +8,7 @@
 
 沒真的開始的那一份（開不起來、兩份之間網頁中斷、逾時後查明沒有開始）都照同一條規則：它不佔同一次的第二個位置，原因記在
 另一份的 ``not_opened``，下次補開同一種起點就回到同一次。送第一份之前先記下「第二份還沒送出」，兩份都送出才拿掉。
+舊流程的工作只看不動（#2208）：它記的殘留記號、準備到一半的那一份都原樣留著；看清單、看單筆一律不清不改。
 開服務逾時、分不出開了沒有的那一份留著（可能真的在跑），擋住再開。算不算沒開始由 :func:`read_groups` 現算；資料夾只在下一次
 開跑、拿著兩把鎖時才清，搜尋資料夾裡有東西、或服務寫過輸出檔的一律不碰。
 """
@@ -32,7 +33,10 @@ from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_exec import StepExit, classify_launch_error, launch_timed_out, take, write_exit
 from aosr.gui.gradient_plan import SearchPlan, library_depth_targets, start_arguments
 from aosr.gui.gradient_progress import final_score, search_now, search_score
-from aosr.gui.gradient_records import GradientJob, JobBusy, NotOpened, only_settings_changed, write_snapshot_atomic, write_text_atomic
+from aosr.gui.gradient_records import (
+    JOB_VERSION, GradientJob, JobBusy, NotOpened, job_admitted, only_settings_changed, refuse_old_writer, write_snapshot_atomic,
+    write_text_atomic,
+)
 from aosr.gui.gradient_same import SEARCHED_STATES, Presets, SameRuns, SearchInput, engine_settings
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.second_start import no_second_reason, second_start, start_families
@@ -346,7 +350,8 @@ def read_groups(jobs: GradientJobs, found: Sequence[GradientJob]) -> Groups:
 
 
 def _drop(jobs: GradientJobs, job_id: str) -> None:
-    """清掉只準備到一半的資料夾。有 ``job.json`` 的一律不碰：送出前就會寫，那個服務可能晚一點才起來。"""
+    """清掉只準備到一半的資料夾。有 ``job.json`` 的一律不碰：送出前就會寫，那個服務可能晚一點才起來。
+    呼叫端要有持有證明：剛才自己開的，或直解工作的紀錄上記著它（舊工作記的不算，由呼叫端擋）。"""
     directory = jobs._dir(job_id)
     if directory.is_dir() and not (directory / "job.json").is_file() and not _has_data(directory):
         shutil.rmtree(directory, ignore_errors=True)
@@ -356,7 +361,7 @@ def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None
     """改這一份記的「另一份沒開起來」。寫不進去只留記錄：服務已經開了，殘留的記號遇到真的在的另一份就不算數。"""
     try:
         job = jobs._job(job_id)
-        if job.not_opened != note:
+        if job.not_opened != note and job_admitted(jobs._dir(job_id)):
             jobs._save(job.model_copy(update={"not_opened": note}))
     except OSError:
         _LOG.warning("同一次的另一份沒開起來，原因寫不進 %s", job_id, exc_info=True)
@@ -382,26 +387,17 @@ def _not_sent_is_stale(jobs: GradientJobs, job: GradientJob) -> bool:
 
 
 def _clear_sent_notes(jobs: GradientJobs) -> None:
-    """清掉上面那種殘留的記號。呼叫端拿著開跑鎖與工作鎖。"""
+    """清掉上面那種殘留的記號。呼叫端拿著開跑鎖與工作鎖；只在真的要開跑時叫，看清單不清（:func:`read_groups` 本來就不算它）。"""
     for job in jobs._jobs():
-        if _not_sent_is_stale(jobs, job):
+        if job_admitted(jobs._dir(job.job_id)) and _not_sent_is_stale(jobs, job):
             _write_note(jobs, job.job_id, None)
-
-
-def tidy_sent_notes(jobs: GradientJobs, found: Sequence[GradientJob]) -> None:
-    """清單輪詢順手清那種殘留：``found`` 裡真的有才去拿開跑鎖（改工作紀錄要拿著它），拿不到就下次再清。"""
-    if any(_not_sent_is_stale(jobs, job) for job in found):
-        try:
-            with jobs.launching():
-                _clear_sent_notes(jobs)
-        except LaunchFailed:
-            _LOG.warning("拿不到開跑鎖，「還沒送出」的殘留記號下次再清", exc_info=True)
 
 
 def _clear_unsent(jobs: GradientJobs, scheme_id: str) -> None:
     """真的要開之前（兩把鎖都在手上）收掉這份方案上次準備好、還沒送出網頁就中斷的資料夾。"""
     for job in jobs._jobs():
-        if job.scheme_id == scheme_id and job.not_opened is not None and job.not_opened.job_id is not None:
+        if (job.scheme_id == scheme_id and job.not_opened is not None and job.not_opened.job_id is not None
+                and job_admitted(jobs._dir(job.job_id))):
             _drop(jobs, job.not_opened.job_id)
 
 
@@ -519,6 +515,7 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
                   after_job_lock: Callable[[], None] | None = None, carry_on: bool = False) -> dict[str, object]:
     """開一份或兩份，回開成的第一份；呼叫端已經拿著開跑鎖與工作鎖。``after_job_lock`` 是緊貼開服務前的最後一道核對，
     它不讓開就什麼都不留。``carry_on``：做完自動接著做（#2114），記在每一份自己的資料夾。"""
+    refuse_old_writer(JOB_VERSION)
     refuse_unsettled(jobs, opening.plan.request.gpu_index)
     _clear_sent_notes(jobs)
     same = opening.same(jobs)

@@ -4,7 +4,7 @@
 讀得到、而且確定不同（或那個檔不見了）才說接不起來；紀錄缺格、讀不懂、一時讀不到的都不猜，照舊給接續，由命令列自己核。
 
 先看得出來的：物理身分、計算程式指紋（設定檔、構造預設、評分目標都在套件裡，改了指紋就變）、舊版沒記全、方案快照、材料快照、
-替身摘要、替身的驗證收據。看不出來的（要載入替身或 JAX：替身閘門、訓練涵蓋、搜尋身分重算、帳本矛盾，還有放在套件外的設定檔）照舊給接續，
+替身摘要、替身的驗證收據。舊流程的工作（#2208）不看這些，一律接不起來。看不出來的（要載入替身或 JAX：替身閘門、訓練涵蓋、搜尋身分重算、帳本矛盾，還有放在套件外的設定檔）照舊給接續，
 按了由命令列拒收。只看現在的檔案，不看以前被拒過沒有：程式或檔案換回來了就又接得起來。
 
 物理身分不能只用網頁啟動時那一份（``aosr.gui.__main__``）：接續那一刻命令列量的是磁碟上現在的程式，網頁開著時主線更新過、
@@ -31,7 +31,7 @@ from aosr.gradient.folder_files import PROJECT_FILE
 from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gui.gradient_cards import ActionRefused
 from aosr.gui.gradient_completion import FolderChecks, folder_snapshot
-from aosr.gui.gradient_records import GradientJob
+from aosr.gui.gradient_records import GradientJob, refuse_read_only
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
@@ -190,6 +190,10 @@ def dead_end(job: GradientJob, state: str, folder: Path | None, checks: FolderCh
     結果檔已經在、算完了沒卻一時核不出來時（``unsure``）說不定早就算完了：照樣不給接續，但不叫人另開一次。"""
     if folder is None or state not in RESUMABLE_STATES or not job.steps:
         return None
+    try:
+        refuse_read_only(folder.parent.parent)
+    except ActionRefused as refused:
+        return DeadEnd(str(refused))
     reason = _reason(_document(folder / PROJECT_FILE))
     if reason is None:
         return None
