@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -44,7 +45,7 @@ def _subprocess_env(directory: Path) -> dict[str, str]:
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"] = str(directory)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(REPO_ROOT)))
     return env
 
 

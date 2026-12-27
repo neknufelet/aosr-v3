@@ -1,0 +1,93 @@
+{
+ "files": {
+  "src/aosr/gradient/cli.py": {
+   "git_blob": "c1054a1e29a74aa6f9c50da95d2c59f4d877b07e",
+   "sha256": "5a0ac1d9e4a39c7e6488f322fee691ffd54b5eb11e6df67ea84796ef4924dcfc"
+  },
+  "src/aosr/gradient/endpoint_run.py": {
+   "git_blob": "24d64c1d8ba1eb65180ca6038e3710aaa58a982b",
+   "sha256": "6109faf6a416f3a0032dfc0352dbf95a1582a02a4a53713abe76a98df9b12bbd"
+  },
+  "src/aosr/gradient/folder_files.py": {
+   "git_blob": "48c7800c5d698223474f061bd93e9d84688922ed",
+   "sha256": "de680cd5c3173967da7543188f2dac0be3da9dcc118dff16bd4815d56e5d5f37"
+  },
+  "src/aosr/gradient/material_gradient_ledger.py": {
+   "git_blob": "d13b9f2a0b4a024f31b76bf7fe2a1d843ce8d406",
+   "sha256": "e2124abd1f3694c53845977dc61462c15bddd42dc80b7fc0e3df2bfca8e954d1"
+  },
+  "src/aosr/gradient/search_documents.py": {
+   "git_blob": "225baff0b91b6ad3e35db57c4cb3a32504d431e8",
+   "sha256": "ed52262de2e95c05fe3c128d725db028f1925c3fcb5cba8a9b3887d68dad2394"
+  },
+  "src/aosr/gradient/template_ledger.py": {
+   "git_blob": "725f07ca9a78544e4466304edaac807f65f5e5b0",
+   "sha256": "4a7bca93661b1085f05ec0717c3c44e7d5aca8435347121f40a2f7e2ae23f46b"
+  },
+  "src/aosr/gradient/worker.py": {
+   "git_blob": "735d87ae1267e692ac444a388862c1d6c2ce6075",
+   "sha256": "ffa45d3d404fcaba914c525c1d3c4308bd5eb5995b1fdaadc99f6ac0e4093fe7"
+  },
+  "src/aosr/gui/app.py": {
+   "git_blob": "83df9a0e98bf14b2f7f9052b4afbd46f1062ccc6",
+   "sha256": "fafa2102dcc15f6993880e53c04151d461e967f91e89bf561110a1e118974941"
+  },
+  "src/aosr/gui/gradient_carry.py": {
+   "git_blob": "b6573f9177389345347d984005c9dd12f40b1720",
+   "sha256": "c16e486b20af0129a4893be16540e9826a37751d8d9f724a247edf1b92614166"
+  },
+  "src/aosr/gui/gradient_carry_run.py": {
+   "git_blob": "89587b0f659c854bb740ae30edacb12623a92766",
+   "sha256": "45c5f1fa7376424bd2a0da45a545931385f0cdb45455048b9dd9b047f3384658"
+  },
+  "src/aosr/gui/gradient_completion.py": {
+   "git_blob": "4fdf07beff8b1b538768be1a27d4c743b88c9ba5",
+   "sha256": "237f6d46df56f9d0091e28819e658ffdbad485b0426566bb569ff839525d66af"
+  },
+  "src/aosr/gui/gradient_exec.py": {
+   "git_blob": "6ce42f2e4ce3782e890b1702a27d44b269c3ab62",
+   "sha256": "a43c797265b58fea5eb5406a3c846f677353a6d63431a0789829629aa77490c3"
+  },
+  "src/aosr/gui/gradient_follow.py": {
+   "git_blob": "0a028d45f88f078e612828950ba66cf4bac4125d",
+   "sha256": "39ae040f8b5358ec7c7973742e14058932e849a21e637511bad7c2185cf4f171"
+  },
+  "src/aosr/gui/gradient_jobs.py": {
+   "git_blob": "dcde984acdafcec6c4c7ff1d6fbefabf1dabb853",
+   "sha256": "86eca8581b0c3e5e6db65ff83a800a4d488044e17625f10dda5402bcd86bad71"
+  },
+  "src/aosr/gui/gradient_plan.py": {
+   "git_blob": "787cc4f94043532c45612cf3305374d534c8dcf0",
+   "sha256": "6ad65bd9932428687c1fd00bb8a455c8fa3a4a147adcf0d59cd9efb91eb671b5"
+  },
+  "src/aosr/gui/gradient_records.py": {
+   "git_blob": "49721cf2f56b1fe7bc9553d4e21486f9e5da42c5",
+   "sha256": "abc38a593288b7c83f96d8f9f1cc892c014de5f3874fa9090cb40ee07e6c1d61"
+  },
+  "src/aosr/gui/gradient_resumable.py": {
+   "git_blob": "de5c8a1a4fb5800b3ef5f4565c1c7915b891649b",
+   "sha256": "4f95dc4055fc8e48706a6df27e60cffa83ac96f09ae61528cdf6a6dbc700ffc8"
+  },
+  "src/aosr/gui/gradient_same.py": {
+   "git_blob": "b0ff55658233d17ed4247258845e33a5b87a6bdc",
+   "sha256": "a3bd501d10ee551b5868e35bf0ad4e28a6f96625a13b08b582adb1010fbc48a1"
+  },
+  "src/aosr/gui/gradient_start.py": {
+   "git_blob": "c00c39c182c616ea45e4a2c05f19ab51a6ec00e0",
+   "sha256": "7438776d0908ab84fddeb4b6cc80cb2ab9079c2e01267dc7a17a9d1e68a30bee"
+  },
+  "src/aosr/gui/static/gradient.html": {
+   "git_blob": "ec7836e8ce0b7906324e1cc1b267d5f1aaca5ed5",
+   "sha256": "75c1e68347d3d9b426444c7c09ddeeb6d21027c31b089635a66d0505c3a13e3a"
+  },
+  "src/aosr/gui/static/gradient.js": {
+   "git_blob": "27d0e005114e78116c4792bab0e76cf2681231c9",
+   "sha256": "e481414225e326618a33da8088e85de95d9f71dc6ce83ff50755da569ce23dd1"
+  },
+  "src/aosr/gui/static/index.html": {
+   "git_blob": "11a3265fb402dd96e355b16f3e4fe40069c31852",
+   "sha256": "1db634bef3c804963cb903c4d8a42a279c3d3fbaa012e9fc1852e277d381c588"
+  }
+ },
+ "source_commit": "2b55debbd5c414f78d7760cf588015e4dd6e9350"
+}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import re
 import subprocess
@@ -829,7 +830,7 @@ def test_the_web_process_still_has_no_jax_after_really_pairing(tmp_path: Path, a
     ``test_web_process_never_imports_jax`` 只看載入那一刻，引擎檢查是第一次被叫才載入它要的模組，那一題抓不到。"""
     env = forward_cpu_pins(child_process_env())
     env["TMPDIR"] = str(tmp_path)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
     done = subprocess.run([sys.executable, "-c", _NO_JAX_AFTER_A_CALL, str(tmp_path), allowed], env=env, cwd=tmp_path,
                           capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stdout[-300:] + done.stderr[-1500:]
@@ -925,10 +926,7 @@ def reached(*args, **kwargs):
 
 fem_reduced_scheme.export_operators = reached
 from aosr.gradient import cli
-sys.path.append({str(Path(__file__).resolve().parents[2])!r})
-from tests.engine._legacy_flow import legacy_flow
-with legacy_flow():
-    raise SystemExit(cli.main(sys.argv[1:]))
+raise SystemExit(cli.main(sys.argv[1:]))
 """
 
 
