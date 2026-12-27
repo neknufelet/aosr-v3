@@ -14,7 +14,6 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import CONFIG_DIR, config_path
 from aosr.gui.advanced_params import AdvancedParams, load_advanced_params, resolved_default
@@ -56,11 +55,19 @@ def test_zone_cut_defaults_come_from_the_registry() -> None:
 
 def test_gradient_request_defaults_come_from_the_registry() -> None:
     request = GradientRequest()
-    assert request.mount == _default("gradient.mount")
     assert request.device == _default("gradient.device")
-    # 沒填就不帶命令列參數：清單的「沒有固定值」對上請求的 None。
-    assert request.frequency_batch is None and _default("gradient.frequency_batch") is None
-    assert request.max_steps is None
+    assert request.mount == "on_wall"  # 網頁開跑一律貼在原牆上，畫面沒有這一格（#2208）
+    # 沒填就不帶命令列參數。
+    assert request.frequency_batch is None and request.max_steps is None
+
+
+def test_the_fields_taken_off_the_page_are_off_the_list() -> None:
+    """最佳化材料頁拿掉的四格（背後、每批頻點、準備資料最多算幾次、停止殘差），清單上也沒有，順序照畫面由上而下（#2208）。"""
+    registry = _registry()
+    assert [param.key for param in registry.param if param.page == "gradient"] == [
+        "gradient.max_steps", "gradient.family", "gradient.template_hours", "gradient.device"]
+    page = (STATIC / "gradient.html").read_text(encoding="utf-8")
+    assert not [name for name in ("mount", "frequency-batch", "max-full-solves", "stop-residual", "scheme-pick") if f'id="{name}"' in page]
 
 
 def test_sourced_defaults_equal_the_engine_settings_and_keep_their_type() -> None:
@@ -68,17 +75,14 @@ def test_sourced_defaults_equal_the_engine_settings_and_keep_their_type() -> Non
     steps = _default("gradient.max_steps")
     assert steps == settings.descent.max_steps and type(steps) is int
     assert _default("gradient.family") == settings.family[0].id
-    reduced = load_reduced_model_settings(config_path("fem_reduced.toml"))
-    solves = _default("surrogate.max_full_solves")
-    assert solves == reduced.max_full_solves and type(solves) is int
-    assert _default("surrogate.stop_residual") == reduced.stop_residual
+    assert _default("gradient.template_hours") == settings.templates.max_seconds / 3600  # 檔裡記秒，畫面填小時
 
 
 def test_sourced_params_keep_no_number_of_their_own() -> None:
     with REGISTRY.open("rb") as handle:
         raw = tomllib.load(handle)
     sourced = [param for param in raw["param"] if "source" in param]
-    assert {param["key"] for param in sourced} >= {"gradient.max_steps", "surrogate.max_full_solves", "surrogate.stop_residual"}
+    assert {param["key"] for param in sourced} >= {"gradient.max_steps", "gradient.family", "gradient.template_hours"}
     assert all("default" not in param for param in sourced)
 
 
@@ -99,9 +103,9 @@ def test_search_start_script_reads_its_numbers_from_the_registry() -> None:
 
 def test_gradient_page_takes_its_default_marks_from_the_server() -> None:
     html = (STATIC / "gradient.html").read_text(encoding="utf-8")
-    assert "（預設）</option>" not in html, "裝法／裝置的預設改由伺服器標，選項字不另寫"
+    assert "（預設）</option>" not in html, "用哪個算的預設改由伺服器標，選項字不另寫"
     script = (STATIC / "gradient.js").read_text(encoding="utf-8")
-    assert 'markDefault("mount", defaults.mount)' in script and 'markDefault("device", defaults.device)' in script
+    assert 'markDefault("device", defaults.device)' in script
 
 
 def test_api_and_page_serve_the_registry(tmp_path: Path) -> None:

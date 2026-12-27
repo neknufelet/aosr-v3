@@ -21,7 +21,8 @@ from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
 
 OLD, SHORT, STRANGE = "1" * 32, "2" * 32, "3" * 32
 VIEW = {"X-AOSR-View": "1"}
-ITEM = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url"}
+ITEM = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url",
+        "created_at", "spent_s"}
 
 
 @pytest.fixture
@@ -54,6 +55,7 @@ def test_the_new_page_lists_old_jobs_as_read_only(jobs: GradientJobs) -> None:
     allowed = {job_id: {name for name, given in item["actions"].items() if given} for job_id, item in items.items()}
     assert allowed == {OLD: {"recompute"}, SHORT: set(), STRANGE: set()}
     assert items[OLD]["action_labels"].keys() == {"recompute"}
+    assert items[OLD]["created_at"] == 1_790_000_000.0 and items[STRANGE]["created_at"] is None and items[STRANGE]["spent_s"] is None
     assert items[STRANGE]["state"] == "unknown" and items[STRANGE]["state_text"] == folder_files.UNKNOWN_TEXT
 
 

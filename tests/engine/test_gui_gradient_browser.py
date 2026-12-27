@@ -74,9 +74,10 @@ def _data(tmp_path: Path, *, surrogate: bool = True) -> Path:
 
 
 @contextmanager
-def _serve(data_dir: Path, launcher: FakeLauncher) -> Iterator[str]:
+def _serve(data_dir: Path, launcher: FakeLauncher, *, settings: Path | None = None, cards: int | None = None) -> Iterator[str]:
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher,
-                                 runner=(sys.executable, "-c", "pass")))
+                                 runner=(sys.executable, "-c", "pass"), gradient_settings=settings,
+                                 gpu_cards=None if cards is None else lambda: cards))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

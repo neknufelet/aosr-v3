@@ -72,6 +72,10 @@
    "git_blob": "735d87ae1267e692ac444a388862c1d6c2ce6075",
    "sha256": "ffa45d3d404fcaba914c525c1d3c4308bd5eb5995b1fdaadc99f6ac0e4093fe7"
   },
+  "src/aosr/gui/advanced_params.toml": {
+   "git_blob": "2ad782cbbd44fbc7b562f0d0e055f10cd4e7e046",
+   "sha256": "27f759a36865cc7d2be398c76c37b35402d3aa45690732f29e22470f49714761"
+  },
   "src/aosr/gui/app.py": {
    "git_blob": "83df9a0e98bf14b2f7f9052b4afbd46f1062ccc6",
    "sha256": "fafa2102dcc15f6993880e53c04151d461e967f91e89bf561110a1e118974941"
@@ -127,6 +131,10 @@
   "src/aosr/gui/own_files.py": {
    "git_blob": "1ab2121ea28580a1e0300ab28a7a7dd2b61e39bf",
    "sha256": "0e125c3675e2c4bafcfbabff9a651aeb05573833b4f00c561ed35d7c6a15d6d1"
+  },
+  "src/aosr/gui/static/gradient.css": {
+   "git_blob": "5fc9af2eb9d25e92af7ee3d52f16424ff725a2b8",
+   "sha256": "cf64faa40631ceebfe0e173690e3e1ab20d16230aa1d17372d384a047ef75eb4"
   },
   "src/aosr/gui/static/gradient.html": {
    "git_blob": "ec7836e8ce0b7906324e1cc1b267d5f1aaca5ed5",

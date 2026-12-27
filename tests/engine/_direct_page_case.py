@@ -7,16 +7,27 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import sys
 import time
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Final
+
+import pytest
 
 from aosr.config.paths import config_path
 from aosr.gradient import folder_files
 from aosr.gradient.cli import EXIT_STOPPED
-from aosr.gradient.result_documents import DIRECT_ENDPOINT_VERSION, DIRECT_PROJECT_VERSION, DirectProject, StartCheck, direct_gradient_id
+from aosr.gradient.result_documents import (
+    DIRECT_ENDPOINT_VERSION, DIRECT_PROJECT_VERSION, DIRECT_RESULT_VERSION, DirectProject, StartCheck, direct_gradient_id,
+)
+from aosr.gui.gradient_carry import write_carry
+from aosr.gui.gradient_exec import StepExit, write_exit
 from aosr.gui.gradient_jobs import GradientJobs
-from aosr.gui.gradient_records import GradientJob
+from aosr.gui.gradient_plan import DirectPlan
+from aosr.gui.gradient_records import GradientJob, dispatch_fingerprint
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
 from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
@@ -57,6 +68,11 @@ def with_design(data_dir: Path, name: str) -> None:
 def opened(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     """這一間開了一個直解搜尋，服務（假的）還在跑，搜尋資料夾還沒開出來。"""
     jobs, job_id = _jobs(data_dir, launcher), uuid.uuid4().hex
+    _open(jobs, job_id, direct_job(job_id, ROOM, steps=[], created_at=time.time()))
+    return jobs, job_id
+
+
+def _open(jobs: GradientJobs, job_id: str, record: Record, *, card: int | None = None, carry_on: bool = False) -> None:
     directory = jobs.root / job_id
     (directory / "root").mkdir(parents=True)
     (directory / "steps").mkdir()
@@ -64,9 +80,9 @@ def opened(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     (directory / "scheme.json").write_text(text, encoding="utf-8")
     if design is not None:
         (directory / "design.json").write_text(design.model_dump_json(), encoding="utf-8")
-    record = direct_job(job_id, ROOM, steps=[], created_at=time.time())
-    jobs._launch(GradientJob.model_validate_json(compact(record)), "start", ["start"])
-    return jobs, job_id
+    if carry_on:
+        write_carry(directory)
+    jobs._launch(GradientJob.model_validate_json(compact(record)), "start", ["start"], card=card)
 
 
 def write_project(data_dir: Path, job_id: str, **changes: object) -> Path:
@@ -130,12 +146,122 @@ def halted(data_dir: Path, launcher: FakeLauncher, *, code: int = EXIT_STOPPED, 
 def recalculated(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     """完整重算也做完、方案匯出了，等著放進 04。"""
     jobs, job_id = searched(data_dir, launcher)
-    folder, = (data_dir / "gradient" / job_id / "root").iterdir()
-    view = jobs.endpoint(job_id)
+    jobs.endpoint(job_id)
+    write_endpoint(data_dir, job_id)
+    _ended(data_dir, launcher, jobs, job_id, 0)
+    return jobs, job_id
+
+
+def write_endpoint(data_dir: Path, job_id: str) -> None:
+    """完整重算那一步留下的檔：匯出的方案與核它的那一份。"""
+    folder, = (path for path in (data_dir / "gradient" / job_id / "root").iterdir() if path.is_dir())
     exported = json.loads((data_dir / "schemes" / f"{ROOM}.json").read_bytes()) | {"scheme_id": f"{ROOM}-gradient-0123abcd"}
     (folder / folder_files.EXPORTED_SCHEME_FILE).write_text(json.dumps(exported), encoding="utf-8")
     sha = hashlib.sha256((folder / folder_files.EXPORTED_SCHEME_FILE).read_bytes()).hexdigest()
     (folder / folder_files.ENDPOINT_FILE).write_text(
         json.dumps({"format_version": DIRECT_ENDPOINT_VERSION, "exported_scheme_sha256": sha}), encoding="utf-8")
-    _finish(data_dir, launcher, view, 0)
-    return jobs, job_id
+
+
+# ---- 同一次開的兩份（兩張卡、兩種起點） ----
+
+STARTS: Final = ("48K 玻璃棉（可調厚度與空腔）", "32K 玻璃棉（可調厚度與空腔）")
+
+
+def pair(data_dir: Path, launcher: FakeLauncher, *, carry_on: bool = False) -> tuple[GradientJobs, list[str]]:
+    """這一間一次開了兩份，兩個服務（假的）都還在跑；回工作代號，照卡的順序。"""
+    jobs, batch, ids = _jobs(data_dir, launcher), uuid.uuid4().hex, [uuid.uuid4().hex, uuid.uuid4().hex]
+    for card, (job_id, label) in enumerate(zip(ids, STARTS, strict=True)):
+        record = direct_job(job_id, ROOM, steps=[], created_at=time.time() + card / 1000)
+        plan = DirectPlan.model_validate_json(compact(record["plan"]))
+        plan = plan.model_copy(update={"request": plan.request.model_copy(update={"device": "gpu", "gpu_index": card})})
+        start_from = {"x0@a": label}
+        dispatch = dispatch_fingerprint(input_version="v-a", scheme_id=ROOM, plan=plan, batch=batch, start_from=start_from)
+        _open(jobs, job_id, record | {"plan": plan.model_dump(mode="json"), "batch": batch, "start_from": start_from, "dispatch": dispatch},
+              card=card, carry_on=carry_on)
+    return jobs, ids
+
+
+def write_result(data_dir: Path, job_id: str, score: float) -> None:
+    """搜尋做完那一步留下的檔：專案檔，與記著搜尋自己分數的結果檔。"""
+    folder = write_project(data_dir, job_id)
+    (folder / folder_files.RESULT_FILE).write_text(json.dumps({"format_version": DIRECT_RESULT_VERSION, "value": score}), encoding="utf-8")
+
+
+def both_recalculated(data_dir: Path, launcher: FakeLauncher, scores: Sequence[float], *, only: Iterable[int] = (0, 1)) -> tuple[GradientJobs, list[str]]:
+    """兩份的搜尋都做完；``only`` 那幾份連 04 也算好了。"""
+    jobs, ids = pair(data_dir, launcher)
+    for job_id, score in zip(ids, scores, strict=True):
+        write_result(data_dir, job_id, score)
+        _ended(data_dir, launcher, jobs, job_id, 0)
+    for which in only:
+        jobs.endpoint(ids[which])
+        write_endpoint(data_dir, ids[which])
+        _ended(data_dir, launcher, jobs, ids[which], 0)
+    return jobs, ids
+
+
+def judge_by(monkeypatch: pytest.MonkeyPatch, totals: Mapping[str, float], *, original: float = 20.0, state: str = "decided") -> None:
+    """正式 04 的比較換成考卷給的總分；回的形狀照 ``endpoint_six.FormalVerdict``。還沒算完、停了、沒算成的照它的規矩不排名。"""
+    from aosr.gui import gradient_carry
+
+    def judge(contenders: Sequence[gradient_carry.Contender]) -> dict[str, object]:
+        done = [one.name for one in contenders if one.folder is not None]
+        found = ("stopped" if any(one.stopped for one in contenders) else "failed" if any(one.error for one in contenders)
+                 else "incomplete" if len(done) < len(contenders) else state)
+        rows = [{"name": one.name, "scores": {"total": totals[one.name]} if one.name in done else None,
+                 "original_total": original if one.name in done else None} for one in contenders]
+        return {"state": found, "winner": min(done, key=lambda name: totals[name]) if found == "decided" else None, "rows": rows}
+    monkeypatch.setattr(gradient_carry, "formal_judge", judge)
+
+
+class Chain(FakeLauncher):
+    """會自動接著做的假服務層：:meth:`ends` 是「這一步的命令列結束了」，跟真的服務一樣先寫紀錄、再叫接續那一支、服務才不見。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__()
+        from aosr.gui import gradient_carry_run
+
+        monkeypatch.setattr(gradient_carry_run, "SystemdLauncher", lambda: self)
+        monkeypatch.setattr(gradient_carry_run, "own_scope", lambda command: (sys.executable, "-c", "pass"))
+
+    def ends(self, job_id: str, code: int = 0) -> None:
+        from aosr.gui import gradient_carry_run
+
+        unit, argv = next((unit, argv) for unit, argv, _, _ in reversed(self.launched) if unit.startswith(f"aosr-gradient-{job_id}-"))
+        write_exit(Path(argv[3]), StepExit(exit_code=code, finished_at=time.time()))
+        if "--then" in argv and code != EXIT_STOPPED:
+            gradient_carry_run.main(argv[argv.index("--then") + 4:argv.index("--")])
+        self.active.discard(unit)
+
+    def opened(self) -> list[str]:
+        """開過的每一步：哪一個工作的第幾步，照開的順序。"""
+        return ["-".join(unit.split("-")[2:4]) for unit, *_ in self.launched]
+
+
+# ---- 開跑前的檢查寫下的進度 ----
+
+def write_check(data_dir: Path, job_id: str, done: int, *failures: tuple[str, Sequence[str]], total: int = 6) -> None:
+    """計算行程寫的檢查進度（``aosr.gui.start_check.v1``）。"""
+    kept = {"format_version": "aosr.gui.start_check.v1", "done": done, "total": total,
+            "failures": [{"kind": kind, "surfaces": list(surfaces)} for kind, surfaces in failures]}
+    (data_dir / "gradient" / job_id / "root" / "start-check.json").write_text(json.dumps(kept), encoding="utf-8")
+
+
+def write_log(data_dir: Path, job_id: str, text: str, index: int = 0) -> None:
+    (data_dir / "gradient" / job_id / "steps" / f"{index}.log").write_text(text, encoding="utf-8")
+
+
+def five_hours(folder: Path) -> Path:
+    """換樣板那一段給 5 小時的搜尋設定檔：現在的設定檔只換那一個數字。"""
+    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
+    changed, count = re.subn(r"(?m)^max_seconds = \d+$", "max_seconds = 18000", text)
+    assert count == 1
+    (folder / "five-hours.toml").write_text(changed, encoding="utf-8")
+    return folder / "five-hours.toml"
+
+
+def with_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    """開跑命令列收得下顯卡之後的樣子（這一版還只收處理器）。"""
+    from aosr.gui import gradient_direct
+
+    monkeypatch.setattr(gradient_direct, "SOLVED_ON", ("gpu", "local"))

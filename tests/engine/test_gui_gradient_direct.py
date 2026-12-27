@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+import tomllib
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple, cast
 
@@ -18,6 +20,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
@@ -61,14 +64,24 @@ class Page(NamedTuple):
         _finish(self.data_dir, self.launcher, self.client.get(f"{JOBS}/{job_id}").json(), 0)
 
 
+@contextmanager
+def _served(data_dir: Path, launcher: FakeLauncher, settings: Path | None = None, cards: int | None = None) -> Iterator[Page]:
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher, gradient_settings=settings,
+                                 gpu_cards=None if cards is None else lambda: cards))
+    with TestClient(app, base_url="http://localhost") as client:
+        yield Page(app, client, launcher, data_dir)
+
+
 @pytest.fixture
 def page(tmp_path: Path) -> Iterator[Page]:
     from tests.engine._direct_page_case import one_room
 
-    data_dir, launcher = one_room(tmp_path), FakeLauncher()
-    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, gradient_launcher=launcher))
-    with TestClient(app, base_url="http://localhost") as client:
-        yield Page(app, client, launcher, data_dir)
+    with _served(one_room(tmp_path), FakeLauncher()) as found:
+        yield found
+
+
+def _items(page: Page) -> dict[str, Record]:
+    return {str(item["job_id"]): item for item in page.client.get(JOBS, headers=VIEW).json()["jobs"]}
 
 
 def _error(answer: httpx.Response, status: int, code: str) -> Record:
@@ -258,6 +271,219 @@ def test_a_service_that_never_came_up_can_be_sent_again(page: Page) -> None:
     again = page.start(shown)
     assert again.status_code == 200 and len(page.launcher.launched) == 1
     assert page.start(shown).json()["job_id"] == again.json()["job_id"] and len(page.launcher.active) == 1
+
+
+# ---- 進階設定：換樣板最多幾小時、用哪個算 ----
+
+def _command(page: Page) -> tuple[str, dict[str, str]]:
+    """最近開的那個服務的名字，與命令列的每一格（沒帶值的是空字串）。"""
+    unit, argv, _, _ = page.launcher.launched[-1]
+    command = [*argv[argv.index("aosr.gradient.cli") + 2:], "--"]
+    return unit, {name: "" if value.startswith("--") else value for name, value in zip(command, command[1:], strict=False) if name.startswith("--")}
+
+
+def test_the_form_gets_its_defaults_from_the_settings_in_use(tmp_path: Path) -> None:
+    """小時數照網頁現在用的那一份設定檔；材料給短名稱；開跑命令列還不收顯卡，畫面就只列處理器並先講要很久。"""
+    from aosr.gui.gradient_direct import _short
+    from tests.engine._direct_page_case import five_hours, one_room
+
+    with _served(one_room(tmp_path), FakeLauncher(), five_hours(tmp_path)) as page:
+        defaults = cast(Record, page.shown()["defaults"])
+        assert defaults["template_hours"] == 5 and defaults["max_steps"] == 60 and defaults["mount"] == "on_wall"
+        assert defaults["family_names"] == {"skeleton_wool": "多孔棉"} and _short("48K 玻璃棉（可調厚度與空腔）") == "48K 玻璃棉"
+        assert defaults["executions"] == [{"id": "local", "label": "處理器", "warning": "用處理器算，可能要好幾天。", "cards": []}]
+        page.start(page.shown(template_hours=5))
+        assert _command(page)[1]["--settings"] == str(tmp_path / "five-hours.toml")  # 跟設定檔一樣就照原檔，不另抄
+
+
+def test_hours_someone_changed_go_to_this_run_only(page: Page) -> None:
+    """改了小時數：這一次讀自己那一份設定，只差那一個數字，指紋也是那一份的；網頁用的設定檔不動。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+
+    kept = config_path("material_gradient.toml").read_bytes()
+    plain, shown = page.shown(), page.shown(template_hours=1.5)
+    assert shown["plan_id"] != plain["plan_id"]
+    job_id = page.start(shown).json()["job_id"]
+    options = _command(page)[1]
+    own = Path(options["--settings"])
+    assert own.parent == page.data_dir / "gradient" / str(job_id)
+    before, after = tomllib.loads(kept.decode("utf-8")), tomllib.loads(own.read_text(encoding="utf-8"))
+    assert after["templates"].pop("max_seconds") == 5400 != before["templates"].pop("max_seconds") and after == before
+    assert options["--settings-fingerprint"] == load_material_gradient_settings(own).full_fingerprint
+    assert config_path("material_gradient.toml").read_bytes() == kept
+
+
+@pytest.mark.parametrize(("field", "value", "said"), [
+    *(("template_hours", value, "換樣板最多幾小時要填大於 0 的數字") for value in (0, -1, "5", True)),
+    *(("max_steps", value, "最多幾步要填 1 以上的整數") for value in (0, 1.5, "9"))])
+def test_a_wrong_number_is_refused_in_words(page: Page, field: str, value: object, said: str) -> None:
+    with nothing_written(page.data_dir):
+        assert _error(page.plan(**{field: value}), 400, "bad_request")["message"] == said
+
+
+def test_the_card_can_be_picked_once_the_command_line_takes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """命令列收得下顯卡之後：顯卡排第一、是預設，有兩張卡才給選哪一張；選的那一張真的送進命令列與服務名。"""
+    from tests.engine._direct_page_case import one_room, with_gpu
+
+    with _served(one_room(tmp_path), FakeLauncher(), cards=2) as page:
+        assert "不能用顯卡" in str(_error(page.plan(execution="gpu"), 400, "refused_input")["message"])
+        with_gpu(monkeypatch)
+        defaults = cast(Record, page.shown()["defaults"])
+        gpu, local = cast(list[Record], defaults["executions"])
+        assert (defaults["execution"], gpu["id"], gpu["label"], gpu["warning"]) == ("gpu", "gpu", "顯卡", None)
+        assert gpu["cards"] == [{"id": None, "label": "自動"}, {"id": 0, "label": "卡 1"}, {"id": 1, "label": "卡 2"}]
+        assert (local["id"], local["cards"]) == ("local", [])
+        assert "選卡" in str(_error(page.plan(execution="local", card=1), 400, "refused_input")["message"])
+        assert page.plan(execution="gpu", card=2).status_code == 409  # 沒有第三張
+        page.start(page.shown(execution="gpu", card=1))
+        unit, options = _command(page)
+        assert (options["--device"], options["--gpu-index"]) == ("gpu", "1") and unit.endswith("-gpu1")
+        assert _error(page.start(page.shown(execution="gpu", card=1, max_steps=7)), 409, "busy")
+        assert page.start(page.shown(execution="gpu", card=0)).status_code == 200  # 另一張卡空著
+
+
+# ---- 檢查中、沒算成 ----
+
+def test_the_check_says_how_far_only_when_it_was_told(page: Page) -> None:
+    """計算行程寫了檢到第幾項才給；沒寫、寫壞都只說檢查中，不猜。"""
+    from tests.engine._direct_page_case import write_check
+
+    job_id = str(page.start(page.shown()).json()["job_id"])
+    file = page.data_dir / "gradient" / job_id / "root" / "start-check.json"
+    seen = _items(page)[job_id]
+    assert (seen["state"], seen["state_text"], seen["progress"]) == ("checking", "檢查中", None)
+    write_check(page.data_dir, job_id, 1)
+    assert _items(page)[job_id]["progress"] == {"done": 1, "total": 6}
+    write_check(page.data_dir, job_id, 7)
+    assert _items(page)[job_id]["progress"] is None
+    file.write_text("{", encoding="utf-8")
+    assert _items(page)[job_id]["progress"] is None
+
+
+DEEP, NOT_KNOWN = ("太厚，會碰到喇叭。", "回 03 改薄，再重新開始。"), ("計算途中出錯，沒算成。", "重新開始一次。")
+MEMORY = ("記憶體不夠，沒算成。", "先停掉別的計算，再開一次。")
+
+
+@pytest.mark.parametrize(("failures", "log", "reasons"), [
+    ([("too_deep", ["x0@a"]), ("too_deep", ["x0@b", "x0@a"])], "", [(["x0@a", "x0@b"], *DEEP)]),
+    ([("too_deep", ["x0@a"]), ("strange_code", [])], "",
+     [(["x0@a"], *DEEP), ([], "開始前的檢查沒過。", "回 03 核對分區，再重新開始。")]),
+    ([], "XlaRuntimeError: RESOURCE_EXHAUSTED: Out of memory allocating 12 bytes\n", [([], *MEMORY)]),
+    ([], "Traceback (most recent call last):\nKeyError: 'floor.theta'\n", [([], *NOT_KNOWN)]),
+    ([], "梯度搜尋開始失敗：GradientRefused：x0@a 的 theta 不是有限數\n", [([], *NOT_KNOWN)]),
+    ([], "梯度搜尋開始失敗：GradientRefused：喇叭站在棉裡面\n", [([], "喇叭站在棉裡面。", "回 03 改好，再重新開始。")]),
+])
+def test_a_failure_is_two_sentences_a_person_can_act_on(page: Page, failures: list[tuple[str, Sequence[str]]], log: str,
+                                                        reasons: list[tuple[list[str], str, str]]) -> None:
+    """哪裡不對、怎麼做各一句；同一個原因的幾區併成一筆；程式代號、英文錯誤不進這兩句，原文留在每一步的紀錄。"""
+    from tests.engine import _direct_page_case as case
+
+    job_id = str(page.start(page.shown()).json()["job_id"])
+    if failures:
+        case.write_check(page.data_dir, job_id, 6, *failures)
+    case.write_log(page.data_dir, job_id, log)
+    case.ended(page.data_dir, page.launcher, job_id, 1)
+    seen = _items(page)[job_id]
+    said = [(item["surfaces"], item["said"], item["todo"]) for item in cast(list[Record], cast(Record, seen["error"])["reasons"])]
+    assert seen["state"] == "failed" and said == reasons
+    kept = page.client.get(f"{JOBS}/{job_id}").json()["steps"][0]["log_tail"]
+    assert kept == log.splitlines()
+
+
+# ---- 兩份比哪份好：只看 04 總分 ----
+
+def test_two_runs_are_compared_only_by_the_formal_total(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """搜尋分數比較低的那一份、04 總分比較高：較好的是另一份。兩份的總分、原牆的總分都送給畫面，舊的 passed 與基準說明都沒有了。"""
+    from tests.engine import _direct_page_case as case
+
+    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
+    _, (first, second) = case.both_recalculated(data_dir, launcher, (2.0, 3.0))
+    with _served(data_dir, launcher) as page:
+        assert [item["comparison"] for item in _items(page).values()] == [{"state": "unread", "winner": None}] * 2  # 比不了就不比，不拿搜尋分數頂
+        case.judge_by(monkeypatch, {first: 12.346, second: 11.504})
+        items = _items(page)
+        assert items[first]["scores"] == {"search": 2.0, "stage_four": 12.346, "original": 20.0}
+        assert items[second]["scores"] == {"search": 3.0, "stage_four": 11.504, "original": 20.0}
+        assert [item["comparison"] for item in items.values()] == [{"state": "decided", "winner": second}] * 2
+        shared = page.client.get(JOBS).json()
+        text = json.dumps(shared, ensure_ascii=False)
+        assert '"better"' not in text and '"passed"' not in text and "baseline_note" not in text
+
+
+@pytest.mark.parametrize("state", ("tied", "same_spec", "not_comparable", "unranked"))
+def test_no_winner_is_named_when_the_verdict_names_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    from tests.engine import _direct_page_case as case
+
+    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
+    _, ids = case.both_recalculated(data_dir, launcher, (2.0, 3.0))
+    case.judge_by(monkeypatch, dict.fromkeys(ids, 12.0), state=state)
+    with _served(data_dir, launcher) as page:
+        assert [item["comparison"] for item in _items(page).values()] == [{"state": state, "winner": None}] * 2
+
+
+def test_one_unfinished_run_means_no_comparison_yet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """只有一份算完 04：它自己的總分照給，但不說哪份好。有一份停了、沒算成也一樣。"""
+    from tests.engine import _direct_page_case as case
+
+    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
+    jobs, (first, second) = case.both_recalculated(data_dir, launcher, (2.0, 3.0), only=(0,))
+    case.judge_by(monkeypatch, {first: 12.0, second: 1.0})
+
+    def compared(page: Page) -> object:
+        items = _items(page)
+        assert cast(Record, items[first]["scores"])["stage_four"] == 12.0 and cast(Record, items[second]["scores"])["stage_four"] is None
+        assert items[first]["comparison"] == items[second]["comparison"]
+        return items[first]["comparison"]
+    with _served(data_dir, launcher) as page:
+        assert compared(page) == {"state": "incomplete", "winner": None}
+        jobs.endpoint(second)
+        case.ended(data_dir, launcher, second, 1)
+        assert compared(page) == {"state": "failed", "winner": None}
+
+
+def test_both_are_recalculated_before_one_goes_into_04(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """自動接著做：兩份搜尋都結束才一份一份算 04，都算完才放 04 總分較低的那一份，搜尋分數較低的不算數。"""
+    from tests.engine import _direct_page_case as case
+
+    data_dir, chain = case.one_room(tmp_path), case.Chain(monkeypatch)
+    _, (first, second) = case.pair(data_dir, chain, carry_on=True)
+    case.judge_by(monkeypatch, {first: 12.0, second: 11.0})
+    opened = [f"{first}-0", f"{second}-0"]
+    for job_id, score in ((second, 3.0), (first, 2.0)):
+        assert chain.opened() == opened  # 另一份還在跑：先等
+        case.write_result(data_dir, job_id, score)
+        chain.ends(job_id)
+    assert chain.opened() == [*opened, f"{first}-1"]
+    case.write_endpoint(data_dir, first)
+    chain.ends(first)
+    assert chain.opened() == [*opened, f"{first}-1", f"{second}-1"] and _placed(data_dir) == []
+    case.write_endpoint(data_dir, second)
+    chain.ends(second)
+    assert _placed(data_dir) == [second] and len(chain.launched) == 4
+
+
+@pytest.mark.parametrize("state", ("not_comparable", "unranked"))
+def test_nothing_goes_into_04_when_no_one_can_say_which(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str) -> None:
+    """分不出哪一份好：不替人挑，兩份都留著，畫面講要自己挑。"""
+    from tests.engine import _direct_page_case as case
+
+    data_dir, chain = case.one_room(tmp_path), case.Chain(monkeypatch)
+    jobs, ids = case.pair(data_dir, chain, carry_on=True)
+    case.judge_by(monkeypatch, dict.fromkeys(ids, 12.0), state=state)
+    for job_id in ids:
+        case.write_result(data_dir, job_id, 2.0)
+        chain.ends(job_id)
+    for job_id in ids:
+        case.write_endpoint(data_dir, job_id)
+        chain.ends(job_id)
+    assert _placed(data_dir) == []
+    said = [cast(Record, jobs.get(job_id)["carry"]) for job_id in ids]
+    assert all(carry["state"] == "held" and "自己挑一份" in str(carry["text"]) for carry in said)
+
+
+def _placed(data_dir: Path) -> list[str]:
+    """放進 04 的是哪幾份。"""
+    return [path.parent.name for path in (data_dir / "gradient").glob("*/adopted.json")]
 
 
 # ---- 讀的不寫、舊的不動 ----
