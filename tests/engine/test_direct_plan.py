@@ -1,6 +1,6 @@
 """#2208 M2：一場直解搜尋的設定與切面——每一片從哪裡開始、換得到什麼、要切在哪裡，收不下的點名哪一片。
 
-答案全部手算：產品棉的厚度是 50／100／150／200 mm、總深上限 300 mm、薄層至少 20 mm、有調得動的空腔至少三片薄層。
+答案全部手算：產品棉的厚度是 50／100／150／200 mm、總深上限 300 mm、薄層至少 20 mm、有空腔的至少三片薄層。
 """
 from __future__ import annotations
 
@@ -126,13 +126,56 @@ def test_a_shallower_cap_still_leaves_three_slabs_for_the_cavity(cap: float, han
 
 
 def test_neighbouring_zones_share_one_set_of_cuts() -> None:
-    """隔壁區已經貼了 30 mm 棉、背後 60 mm 空腔：它的兩個面跟著進來，搜尋那一區的面避開 20 mm 以內的，兩區逐一對齊。"""
+    """隔壁區已經貼了 30 mm 棉、背後 60 mm 空腔：它的兩個面跟著進來，搜尋那一區的面避開 20 mm 以內的，兩區逐一對齊；
+    空腔不調也一樣至少三片：最厚的那一片（60 mm 空腔）對分。"""
     lined = MountedOnWall(layers=(case.wool().model_copy(update={"thickness_m": 0.03}), AirLayer(thickness_m=0.06)), wall=WALL)
     setup = _setup(_scheme({"b": lined}))
     found, cuts = _cuts(setup)
     # 兩個上限（300、90 mm）先定；其餘由深到淺：200、150 留下，100 離 90 太近不留，60 留下，50 離 60 太近不留。
-    assert _near(found, {"x0@b": (0.06, 0.09), "x0@a": (0.06, 0.09, 0.15, 0.20, 0.30)})
-    assert {setup.room.names[key] for key in cuts.cavity} == {"x0@a"}
+    assert _near(found, {"x0@b": (0.03, 0.06, 0.09), "x0@a": (0.03, 0.06, 0.09, 0.15, 0.20, 0.30)})
+    assert {setup.room.names[key] for key in cuts.cavity} == {"x0@a", "x0@b"}
+
+
+@pytest.mark.parametrize(("wool_m", "air_m", "hand"), [
+    (0.03, 0.06, (0.03, 0.06, 0.09)),  # 空腔對分
+    (0.05, 0.10, (0.05, 0.10, 0.15)),
+    (0.03, 0.09, (0.045, 0.09, 0.12)),  # 差一片就只對分，不多切
+    (0.04, 0.0, (0.04,)),  # 沒有空腔：照舊一片
+    (0.025, 0.025, (0.025, 0.05, 0.07)),  # 兩片都薄到不能再分：材料的兩個面不動，前面多留 20 mm 空氣
+    (0.03, 0.03, (0.03, 0.06, 0.08)),
+    (0.01, 0.015, (0.025, 0.045, 0.065))], ids=["30+60", "50+100", "30+90", "只有棉", "25+25", "30+30", "10+15"])
+def test_a_fixed_lining_with_a_cavity_gets_three_slabs_too(wool_m: float, air_m: float, hand: tuple[float, ...]) -> None:
+    """不搜的那一區也貼著帶空腔的材料：一樣至少三片、一樣記在案，原本收得下的淺貼材照樣收得下；交給網格的切面就是這一份。"""
+    from aosr.geometry.slab_room_mesh import MIN_CAVITY_SLABS
+
+    layers: tuple[Layer, ...] = (case.wool().model_copy(update={"thickness_m": wool_m}), *((AirLayer(thickness_m=air_m),) if air_m else ()))
+    setup = _setup(_scheme({"b": MountedOnWall(layers=layers, wall=WALL)}), searched={"xL": None}, allowed_targets={"xL": ("none",)})
+    found, cuts = _cuts(setup)
+    assert _near(found, {"x0@b": hand}) and (len(hand) >= MIN_CAVITY_SLABS or not air_m)
+    assert {setup.room.names[key] for key in cuts.cavity} == ({"x0@b"} if air_m else set())
+    cap, = (limit for places, limit in cuts.slabs.values() if places)
+    assert cap == pytest.approx(hand[-1])
+
+
+def test_a_thin_fixed_cavity_beside_a_searched_zone_keeps_everyone_aligned() -> None:
+    """隔壁區的淺貼材放不下三片：往房間多留的那一刀兩區都有；搜尋那一區自己的面一個不少。"""
+    lined = MountedOnWall(layers=(case.wool().model_copy(update={"thickness_m": 0.025}), AirLayer(thickness_m=0.025)), wall=WALL)
+    found, _ = _cuts(_setup(_scheme({"b": lined})))
+    assert _near(found, {"x0@b": (0.025, 0.05, 0.07), "x0@a": (0.025, 0.05, 0.07, 0.10, 0.15, 0.20, 0.30)})
+
+
+def test_the_mesh_input_carries_the_fixed_cavity_on_its_list() -> None:
+    """切面、上限與「可能有空腔」的名冊一路交到網格那一支；那一支自己再核一次至少三片。"""
+    import jax
+
+    from aosr.geometry.patch_keys import surface_id
+    from aosr.gradient.direct_start import search_plan
+    from tests.engine._direct_case import mounted
+
+    scheme = _scheme({"b": mounted()})
+    with jax.enable_x64(True):
+        plan = search_plan(scheme, _request(scheme), source_version="v")
+    assert {surface_id(key) for key in plan.rules.cavity_zones} == {"x0@a", "x0@b"} and all(len(cuts) >= 3 for cuts in plan.cuts_m.values())
 
 
 def test_a_fixed_cloth_keeps_its_place_and_two_close_cloths_are_refused_by_name() -> None:
@@ -142,8 +185,8 @@ def test_a_fixed_cloth_keeps_its_place_and_two_close_cloths_are_refused_by_name(
         return MountedOnWall(layers=(CLOTH, AirLayer(thickness_m=gap)), wall=WALL)
     setup = _setup(_scheme({"b": cloth(0.07)}))
     found, cuts = _cuts(setup)
-    # 布在 70 mm 先定；100、50 離它 30、20 mm，剛好夠遠，都留下。
-    assert _near(found, {"x0@b": (0.05, 0.07), "x0@a": (0.05, 0.07, 0.10, 0.15, 0.20, 0.30)})
+    # 布在 70 mm 先定；100、50 離它 30、20 mm，剛好夠遠，都留下。布後面 70 mm 空腔只有兩片，最厚那一片（50 mm）再對分。
+    assert _near(found, {"x0@b": (0.025, 0.05, 0.07), "x0@a": (0.025, 0.05, 0.07, 0.10, 0.15, 0.20, 0.30)})
     assert {setup.room.names[key] for key in cuts.cloth} == {"x0@b"}
     both = _setup(_scheme({"a": cloth(0.085), "b": cloth(0.07)}), searched={"xL": START})
     with pytest.raises(UnsupportedDirectScheme, match="85 mm.*15 mm|70 mm.*15 mm") as caught:

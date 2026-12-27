@@ -6,7 +6,8 @@
    布會停在哪裡、有沒有調得動的空腔。貼在剛背上的樣板、固定阻抗、實測表與剛背構造只是牆面阻抗，不佔深度、不切。
 2. 同一面牆的各片合成一份切面，緊鄰的兩片才會逐一對齊。布的位置動不得；深度上限只往深處挪，不往淺處挪；其餘由深到淺排，
    跟已經留下的、跟牆都隔得夠遠才留。
-3. 有調得動的空腔的那一片至少要三片薄層，不夠就把最厚那一片等分到夠。
+3. 有空腔的那一片至少要三片薄層，空腔調不調都一樣，固定不搜的貼材也算。不夠就把最厚那一片等分到夠；薄到不能再分的，
+   材料的面不動，改在房間那一側多留一片空氣。
 
 排不出來（例如兩種布隔不到最小間距）就丟 :class:`~aosr.gradient.direct_plan.UnsupportedDirectScheme`，不移布、不換算法。
 這裡只算位置，不載入 JAX、不切網格。
@@ -34,7 +35,7 @@ _SAME_M: Final = 1e-9  # 只用來認同一個位置（浮點加總誤差），�
 
 
 class WallCuts(NamedTuple):
-    """每一片的切面與深度上限（上限是 0＝不切），以及哪幾片有布、哪幾片有調得動的空腔。"""
+    """每一片的切面與深度上限（上限是 0＝不切），以及哪幾片有布、哪幾片可能有空腔（固定的也算）。"""
 
     slabs: dict[PatchKey, tuple[tuple[float, ...], float]]
     cloth: frozenset[PatchKey]
@@ -42,15 +43,21 @@ class WallCuts(NamedTuple):
 
 
 class _Wants(NamedTuple):
-    """一片要的切面：``deepest`` 是最深貼到哪裡，``cloth`` 是布停的位置，``faces`` 是其餘想切的面。"""
+    """一片要的切面：``deepest`` 是最深貼到哪裡，``cloth`` 是布停的位置，``faces`` 是其餘想切的面；``cavity`` 是可能有空腔，
+    ``tuned`` 是那個空腔還調得動（材料的面會移動，上限先留足三片的深度）。"""
 
     deepest: float
     cloth: frozenset[float]
     faces: frozenset[float]
     cavity: bool
+    tuned: bool = False
 
 
 _NOTHING: Final = _Wants(0.0, frozenset(), frozenset(), False)
+
+
+def _has_air(layers: Iterable[Layer]) -> bool:
+    return any(isinstance(layer, AirLayer) and layer.thickness_m > _SAME_M for layer in layers)
 
 
 # ---- 一種材料要的切面 ----
@@ -93,7 +100,8 @@ def _fixed_wants(material: SurfaceMaterial) -> _Wants:
     depths = tuple(itertools.accumulate(layer_depth_m(layer) for layer in reversed(material.layers)))
     if not depths or depths[-1] <= _SAME_M:
         return _NOTHING
-    return _Wants(depths[-1], cloth_depths(material.layers), frozenset(depth for depth in depths if depth > _SAME_M), False)
+    return _Wants(depths[-1], cloth_depths(material.layers), frozenset(depth for depth in depths if depth > _SAME_M),
+                  _has_air(material.layers))
 
 
 def _written(design: SurfaceDesign) -> dict[str, float]:
@@ -136,15 +144,18 @@ def _family_wants(setup: SearchSetup, surface: str, family: FamilySettings, pres
     deep = {design.thickness_variable, design.cavity_variable, *(extra.name for extra in design.extras if extra.depth)}
     full = design.fixed_depth_m + math.fsum(high for name, high in zip(design.variables, design.upper, strict=True) if name in deep)
     cloth = frozenset(depth for values in _specs(design, fitted, fit.effective_m) for depth in cloth_depths(layers_at(design, values)))
-    room = None if design.cavity_variable is None else design.variables.index(design.cavity_variable)
-    return _Wants(min(fit.effective_m, full), cloth, frozenset(design.legal_thicknesses_m),
-                  room is not None and design.upper[room] > design.lower[room])
+    assert design.material is not None
+    if design.cavity_variable is None:
+        return _Wants(min(fit.effective_m, full), cloth, frozenset(design.legal_thicknesses_m), _has_air(design.material.layers))
+    room = design.variables.index(design.cavity_variable)
+    return _Wants(min(fit.effective_m, full), cloth, frozenset(design.legal_thicknesses_m), design.upper[room] > _SAME_M,
+                  design.upper[room] > design.lower[room])
 
 
 def _merged(wants: Iterable[_Wants]) -> _Wants:
     found = list(wants)
     return _Wants(max((item.deepest for item in found), default=0.0), frozenset[float]().union(*(item.cloth for item in found)),
-                  frozenset[float]().union(*(item.faces for item in found)), any(item.cavity for item in found))
+                  frozenset[float]().union(*(item.faces for item in found)), any(item.cavity for item in found), any(item.tuned for item in found))
 
 
 def _surface_wants(setup: SearchSetup, surface: str, targets: tuple[str, ...], wall: SurfaceMaterial) -> _Wants:
@@ -193,7 +204,7 @@ def _cloth_cuts(wants: Mapping[str, _Wants]) -> list[float]:
 
 def _cap_cut(item: _Wants, fixed: list[float], caps: list[float]) -> float:
     """這一片的深度上限：太薄或跟已經定下來的面太近，就往深處挪到放得下為止（只多切一點空氣，不改材料）。"""
-    place = max(item.deepest, MIN_SLAB_M * (CAVITY_SLABS if item.cavity else 1))
+    place = max(item.deepest, MIN_SLAB_M * (CAVITY_SLABS if item.tuned else 1))
     for other in sorted({*fixed, *caps}):
         if _known((place,), other):
             return other
@@ -214,17 +225,28 @@ def _wall_cuts(wants: Mapping[str, _Wants]) -> tuple[list[float], dict[str, floa
             chosen.append(place)
     for name, item in lined.items():
         while item.cavity and (short := CAVITY_SLABS - sum(place <= caps[name] + _SAME_M for place in chosen)) > 0:
-            chosen += _split([place for place in chosen if place <= caps[name] + _SAME_M], short, name)
+            if added := _split([place for place in chosen if place <= caps[name] + _SAME_M], short):
+                chosen += added
+                continue
+            caps[name] = _in_front(chosen, caps[name])
+            if not _known(chosen, caps[name]):
+                chosen.append(caps[name])
     return sorted(chosen), caps
 
 
-def _split(inside: list[float], short: int, name: str) -> list[float]:
-    """還差 ``short`` 片：把最厚那一片等分成剛好夠的片數；放不下就先對分，連對分都不到最小厚度就排不出來。"""
+def _in_front(chosen: list[float], cap: float) -> float:
+    """這一片的上限往房間挪一片空氣：再過去就有別片的面、中間又塞不下兩片時，直接用那一個。"""
+    beyond = min((place for place in chosen if place > cap + _SAME_M), default=math.inf)
+    return cap + MIN_SLAB_M if beyond - cap >= 2 * MIN_SLAB_M - _SAME_M else beyond
+
+
+def _split(inside: list[float], short: int) -> list[float]:
+    """還差 ``short`` 片：把最厚那一片等分成剛好夠的片數；放不下就先對分，連對分都不到最小厚度就回空的。"""
     edges = [0.0, *sorted(inside)]
     low, high = max(itertools.pairwise(edges), key=lambda pair: pair[1] - pair[0])
     parts = next((count for count in range(short + 1, 1, -1) if high - low >= count * MIN_SLAB_M - _SAME_M), None)
     if parts is None:
-        raise UnsupportedDirectScheme(f"空腔調得動的地方至少要 {CAVITY_SLABS} 片薄層，每片至少 {MIN_SLAB_M * 1000:g} mm，這裡排不下", surface=name)
+        return []
     return [low + (high - low) * step / parts for step in range(1, parts)]
 
 
