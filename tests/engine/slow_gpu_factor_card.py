@@ -13,6 +13,7 @@ from pathlib import Path
 
 from aosr import runtime
 from aosr.reporting import fem_devices, gpu_lease
+from tests.engine._cpu_pins import forward_cpu_pins
 
 REPO = Path(__file__).resolve().parents[2]
 SMALL = """
@@ -106,7 +107,7 @@ def test_formal_child_reads_back_the_real_card_and_solves_on_it() -> None:
 def test_formal_run_slips_in_while_the_search_keeps_its_real_factor() -> None:
     """搜尋與正式重算各在乾淨行程、真的 cuDSS：搜尋算的時候正式重算在等，放開就插進來，搜尋的分解器不重建。"""
     formal_env = fem_devices.endpoint_child_env("gpu", gpu_index=0)
-    env = runtime.child_process_env(threads=1)
+    env = forward_cpu_pins(runtime.child_process_env(threads=1))
     runtime.select_gpu(0, env=env)
     found = _child(SEARCH, env, FORMAL, json.dumps(formal_env))
     formal = found["formal"]
