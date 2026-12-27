@@ -316,11 +316,15 @@ class GradientJobs:
 
     def _job(self, job_id: str) -> GradientJob:
         path = self._dir(job_id) / "job.json"
-        if not path.is_file():
+        standing = folder_files.read_standing("job", path)
+        if standing == "missing":
             raise FileNotFoundError(f"沒有這一跑：{job_id}")
-        if folder_files.read_standing("job", path) == "unknown":  # 版本不認得：不拿任何一版的格式硬讀
+        if standing == "unknown":  # 版本不認得：不拿任何一版的格式硬讀
             raise ReadOnlyJob(folder_files.UNKNOWN_TEXT)
-        return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
+        try:
+            return GradientJob.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValueError as error:  # 版本認得、內文壞了（缺欄、改過、半寫）：一樣只准看，不把格式檢查的原文丟到畫面上
+            raise ReadOnlyJob(folder_files.UNKNOWN_TEXT) from error
 
     def started_with_materials(self, job_id: str) -> bool:
         """這一跑開跑那一步有沒有帶使用者材料庫（``--materials``，工作資料夾會留一份快照）：分得出「開跑時材料庫是空的」
@@ -364,14 +368,19 @@ class GradientJobs:
 
     def _exit(self, job_id: str, index: int) -> StepExit | None:
         path = self._exit_path(job_id, index)
-        return StepExit.model_validate_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+        if not path.is_file():
+            return None
+        try:
+            return StepExit.model_validate_json(path.read_text(encoding="utf-8"))
+        except ValueError as error:  # 檔在就是那一步結束過；讀不懂只當離開碼不知道，不讓一份拖垮整張清單
+            return StepExit(exit_code=None, error=f"離開碼檔讀不懂：{type(error).__name__}", finished_at=path.stat().st_mtime)
 
     def folder(self, job: GradientJob) -> Path | None:
         """搜尋命令列在 ``root`` 底下開的那一個資料夾；開跑前核對那一段還沒有。"""
         root = self._dir(job.job_id) / "root"
         found = sorted(path for path in root.iterdir() if not path.name.startswith(".") and (path / PROJECT_FILE).is_file()) if root.is_dir() else []
         if len(found) > 1:
-            raise RuntimeError(f"{root} 底下有 {len(found)} 個搜尋資料夾，一跑只該有一個")
+            raise ReadOnlyJob(f"這一跑底下有 {len(found)} 個搜尋資料夾，一跑只該有一個；先不動它，請重新開始")
         return found[0] if found else None
 
     # ---- 狀態 ----
@@ -524,12 +533,22 @@ class GradientJobs:
         return text
 
     def _jobs(self) -> list[GradientJob]:
-        found = []
+        return self._read_all()[0]
+
+    def _read_all(self) -> tuple[list[GradientJob], list[str]]:
+        """（讀得懂的工作, 讀不懂的代號）。一份認不出版本、內文壞了或底下不只一個搜尋資料夾，只有它自己動不了，不拖垮清單、預覽與開跑；
+        它的服務還在不在跑另由 :meth:`active_job` 查整台機器的服務。只讀。"""
+        found: list[GradientJob] = []
+        broken: list[str] = []
         for path in self.root.iterdir():
-            if (JOB_ID.fullmatch(path.name) and (path / "job.json").is_file()
-                    and folder_files.read_standing("job", path / "job.json") != "unknown"):
-                found.append(GradientJob.model_validate_json((path / "job.json").read_text(encoding="utf-8")))
-        return sorted(found, key=lambda job: job.created_at, reverse=True)
+            if JOB_ID.fullmatch(path.name) and folder_files.read_standing("job", path / "job.json") != "missing":
+                try:
+                    job = self._job(path.name)
+                    self.folder(job)
+                    found.append(job)
+                except ReadOnlyJob:
+                    broken.append(path.name)
+        return sorted(found, key=lambda job: job.created_at, reverse=True), sorted(broken)
 
     def active_job(self) -> str | None:
         """還在算的那一跑：先看這個資料夾的工作，再看整台機器有沒有別處開的重計算服務，最後看命令列開著的搜尋。"""
@@ -661,19 +680,20 @@ class GradientJobs:
     # ---- 最佳化材料新頁的投影（X-AOSR-View: 1） ----
 
     def page_listing(self) -> dict[str, object]:
-        """新頁的清單：只准看的也列；認不出版本的列成一筆看得到、動不了的。"""
+        """新頁的清單：只准看的也列；認不出版本、或內文壞了的列成一筆看得到、動不了的。"""
         listed, views = self._listed()
         receipts = folder_files.read_receipts(self.recompute_store)
         jobs = [self._page_item(view, receipts) for view in views]
-        jobs += [self._unknown_item(path.name) for path in sorted(self.root.iterdir()) if JOB_ID.fullmatch(path.name)
-                 and folder_files.read_standing("job", path / "job.json") == "unknown"]
+        jobs += [self._unknown_item(job_id) for job_id in self._read_all()[1]]
         return {"version": 1, "jobs": jobs, "busy": listed["busy"] is not None, "busy_problem": listed["busy_problem"]}
 
     def page_item(self, job_id: str) -> dict[str, object]:
         """新頁的單筆。"""
-        if folder_files.read_standing("job", self._dir(job_id) / "job.json") == "unknown":
+        try:
+            view = self.get(job_id)
+        except ReadOnlyJob:
             return {"version": 1, **self._unknown_item(job_id)}
-        return {"version": 1, **self._page_item(self.get(job_id), folder_files.read_receipts(self.recompute_store))}
+        return {"version": 1, **self._page_item(view, folder_files.read_receipts(self.recompute_store))}
 
     @property
     def recompute_store(self) -> Path:

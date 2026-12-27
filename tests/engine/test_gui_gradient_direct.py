@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple, cast
@@ -279,6 +280,98 @@ def test_an_old_job_next_door_is_not_touched(page: Page) -> None:
     assert page.start(shown).status_code == page.start(shown).status_code == 200
     page.client.get(JOBS, headers=VIEW)
     assert snapshot(old) == before
+
+
+def _damage(directory: Path, kind: str) -> None:
+    """把這一份的工作紀錄弄壞；版本那一格除了「截斷」都還認得出來。"""
+    path = directory / "job.json"
+    record = cast(Record, json.loads(path.read_bytes()))
+    version = {"schema_version": record["schema_version"]}
+    text = {"缺欄": json.dumps(version | {"broken": True}), "型別不對": json.dumps(record | {"created_at": "昨天"}),
+            "多一格": json.dumps(record | {"extra": 1}), "分派對不上": json.dumps(record | {"dispatch": "0" * 64}),
+            "截斷": path.read_text(encoding="utf-8")[:-40]}[kind]
+    path.write_text(text, encoding="utf-8")
+
+
+DAMAGED = [("舊", "缺欄"), ("舊", "型別不對"), ("舊", "多一格"), ("舊", "截斷"), ("直解", "缺欄"), ("直解", "分派對不上")]
+
+
+def _damaged_job(page: Page, version: str, kind: str) -> Path:
+    from tests.engine._old_job_case import write_direct_job
+
+    if version == "舊":
+        write_search(write_job(page.data_dir, OLD, ROOM))
+    else:
+        write_direct_job(page.data_dir, OLD, ROOM)
+    directory = page.data_dir / "gradient" / OLD
+    _damage(directory, kind)
+    return directory
+
+
+@pytest.mark.parametrize(("version", "kind"), DAMAGED, ids=[f"{version}-{kind}" for version, kind in DAMAGED])
+def test_one_damaged_record_closes_only_itself(page: Page, version: str, kind: str) -> None:
+    """有一份工作紀錄壞掉：清單、預覽、開跑照常；它自己在新頁列成看得到、動不了，共用頁不列；它的資料夾一個位元都沒變。"""
+    from aosr.gradient.folder_files import LEGACY_TEXT, UNKNOWN_TEXT
+
+    directory = _damaged_job(page, version, kind)
+    with nothing_written(directory):
+        listed, shared = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS)
+        assert (listed.status_code, shared.status_code) == (200, 200), (listed.text, shared.text)
+        item, = listed.json()["jobs"]
+        assert (item["job_id"], item["read_only"], item["state"], item["state_text"]) == (OLD, True, "unknown", UNKNOWN_TEXT)
+        assert not any(item["actions"].values()) and item["scores"] is None and item["result_url"] is None
+        assert shared.json()["jobs"] == [] and all(body["busy_problem"] is None for body in (listed.json(), shared.json()))
+        one = page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
+        assert one.status_code == 200 and one.json() == {"version": 1, **item}
+        asked = [page.client.post(f"{JOBS}/{OLD}/{name}", json={}, headers=VIEW) for name in ("stop", "resume", "endpoint")]
+        asked += [page.client.post(f"/api/gradient/runs/{OLD}/{name}", json={}, headers=VIEW) for name in ("adopt", "recompute")]
+        asked += [page.client.get(f"{JOBS}/{OLD}"), page.client.get(f"/api/gradient/runs/{OLD}/detail")]
+        assert [answer.status_code for answer in asked] == [409] * len(asked), [answer.text for answer in asked]
+        assert all(answer.json()["error"] in (UNKNOWN_TEXT, LEGACY_TEXT) or answer.json()["error"]["message"] in (UNKNOWN_TEXT, LEGACY_TEXT)
+                   for answer in asked)  # 只講白話，不帶格式檢查的原文
+        shown = page.shown()
+        opened = page.start(shown)
+        assert opened.status_code == 200 and shown["busy"] is False, opened.text
+        assert page.start(shown).json()["job_id"] == opened.json()["job_id"] and len(page.launcher.launched) == 1
+        assert {found["job_id"] for found in page.client.get(JOBS, headers=VIEW).json()["jobs"]} == {OLD, opened.json()["job_id"]}
+
+
+@pytest.mark.parametrize("broken", ("離開碼檔", "兩個搜尋資料夾"))
+@pytest.mark.parametrize("version", ("舊", "直解"))
+def test_a_broken_companion_closes_only_its_own_job(page: Page, version: str, broken: str) -> None:
+    """紀錄本身讀得懂，旁邊的離開碼檔寫壞、或底下多出一個搜尋資料夾：一樣只影響它自己，清單、預覽、開跑照常，不動它一個位元。"""
+    from tests.engine._old_job_case import write_direct_job
+
+    if version == "舊":
+        write_search(write_job(page.data_dir, OLD, ROOM))
+    else:
+        write_direct_job(page.data_dir, OLD, ROOM)
+    directory = page.data_dir / "gradient" / OLD
+    if broken == "離開碼檔":
+        (directory / "steps" / "0.exit.json").write_bytes(b"{")
+    else:
+        shutil.copytree(directory / "root" / ("f" * 32), directory / "root" / ("e" * 32))
+    with nothing_written(directory):
+        listed, shared = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS)
+        assert (listed.status_code, shared.status_code) == (200, 200), (listed.text, shared.text)
+        item, = listed.json()["jobs"]
+        assert item["job_id"] == OLD and item["read_only"] is (version == "舊" or broken == "兩個搜尋資料夾")
+        # 舊的那份結果檔與兩本帳自己核得出真的搜完，少一個離開碼不影響；直解那份什麼都還沒寫，照「沒成功」講。
+        ended = "searched" if version == "舊" else "failed"
+        assert item["state"] == (ended if broken == "離開碼檔" else "unknown") and item["result_url"] is None
+        one = page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
+        assert one.status_code == 200 and one.json() == {"version": 1, **item} and str(page.data_dir) not in one.text
+        assert page.start(page.shown()).status_code == 200 and len(page.launcher.launched) == 1
+
+
+def test_a_damaged_record_with_a_live_service_still_keeps_the_door_closed(page: Page) -> None:
+    """紀錄讀不懂不等於沒在跑：它的服務還在，清單照樣說忙、照樣不准開新的。"""
+    shown = page.shown()
+    _damaged_job(page, "直解", "缺欄")
+    page.launcher.active.add(f"aosr-gradient-{OLD}-0")
+    assert page.client.get(JOBS, headers=VIEW).json()["busy"] is True and page.shown()["busy"] is True
+    _error(page.start(shown), 409, "busy")
+    assert page.launcher.launched == [] and page.opened() == [OLD]
 
 
 # ---- 收不下的 ----
