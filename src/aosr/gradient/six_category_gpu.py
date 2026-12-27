@@ -1,4 +1,7 @@
-"""六類單精度包裝：材料／替身單精度，評分雙精度；大常數作動態入參。"""
+"""六類單精度包裝：材料與求解單精度，評分雙精度；大常數作動態入參。
+
+求解常數是呼叫端自己的一包陣列（舊鏈交替身的裝置常數），這裡只負責轉單精度、放上裝置、原樣交回給 kernel；沒有就交空的 ``()``。
+直解的外部聲壓不經這個包裝（:mod:`~aosr.gradient.direct_objective`），只共用評分陣列與分項的型別。"""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
@@ -8,20 +11,36 @@ from typing import TYPE_CHECKING, Generic, Literal, NamedTuple, TypeVar, cast
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
-from aosr.gradient.gpu import single_precision_constants
 from aosr.materials import transfer_matrix as tmm
-from aosr.physics.fem_reduced_jax import ReducedConstants
-from aosr.scoring.six_category_jax import SixCategoryConstants
+from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants
 
-if TYPE_CHECKING:
-    from aosr.gradient.six_category_chain import SixCategoryChainAux
+
+class SixCategoryChainAux(NamedTuple):
+    """六類代價與旗標（低頻三軸在裡面）與總分；兩個總分名字同一個值（#2142 起搜尋目標就是正式那把尺）。"""
+
+    categories: SixCategoryArrays
+    objective_total: jax.Array
+    product_total: jax.Array
+
+
+# 求解那一側的常數：任何一包陣列（具名組也是，空的也是），包裝不看裡面是什麼。
+type SolverConstants = tuple[object, ...]
+
+
+class NamedSolverConstants(tuple[object, ...]):
+    """只給型別用：包裝保管的那一包，欄名由呼叫端定，讀出來都是裝置陣列。執行時就是呼叫端原本那個物件。"""
+
+    if TYPE_CHECKING:
+        def __getattr__(self, name: str) -> jax.Array: ...
+
 
 type ScoreArrays = tuple[jax.Array, ...]
-type Kernel = Callable[[jax.Array, ReducedConstants, SixCategoryConstants], tuple[jax.Array, SixCategoryChainAux]]
+type Kernel = Callable[..., tuple[jax.Array, SixCategoryChainAux]]  # (θ, 求解常數, 六類常數)；求解常數的型別由呼叫端定
 type Evaluation = tuple[tuple[jax.Array, SixCategoryChainAux], jax.Array]
 _ResultT = TypeVar("_ResultT")
-type CompiledFn[T] = Callable[[jax.Array, ReducedConstants, ScoreArrays], T]
+type CompiledFn[T] = Callable[[jax.Array, SolverConstants, ScoreArrays], T]
 
 
 def score_array_names(constants: SixCategoryConstants) -> tuple[str, ...]:
@@ -96,7 +115,7 @@ class _GuardedCompiledExecutable(Generic[_ResultT]):
         self._compiled = compiled
         self._owner = owner
 
-    def __call__(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> _ResultT:
+    def __call__(self, theta: jax.Array, reduced: SolverConstants, arrays: ScoreArrays) -> _ResultT:
         if self._owner._select(arrays) is self._owner._fast:
             return self._compiled(theta, reduced, arrays)
         return self._owner._get_checked()(theta, reduced, arrays)
@@ -176,15 +195,15 @@ class _AngleGuardedCompiled(Generic[_ResultT]):
             return self._fast
         return self._get_checked()
 
-    def __call__(self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> _ResultT:
+    def __call__(self, theta: jax.Array, reduced: SolverConstants, arrays: ScoreArrays) -> _ResultT:
         return self._select(arrays)(theta, reduced, arrays)
 
     def lower(
-        self, theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays
+        self, theta: jax.Array, reduced: SolverConstants, arrays: ScoreArrays
     ) -> jax.stages.Lowered | _GuardedLowered[_ResultT]:
         chosen = self._select(arrays)
         lower_fn = cast(
-            Callable[[jax.Array, ReducedConstants, ScoreArrays], jax.stages.Lowered],
+            Callable[[jax.Array, SolverConstants, ScoreArrays], jax.stages.Lowered],
             getattr(chosen, "lower"),
         )
         lowered = lower_fn(theta, reduced, arrays)
@@ -202,14 +221,23 @@ def double_precision_leaf(value: jax.Array) -> jax.Array:
     return value
 
 
+def single_precision_tree(constants: SolverConstants) -> SolverConstants:
+    """一包陣列轉單精度並放上裝置；布林保持布林，空的照樣是空的。"""
+    def put(value: np.ndarray | jax.Array) -> jax.Array:
+        dtype = jnp.complex64 if np.issubdtype(value.dtype, np.complexfloating) else (
+            jnp.bool_ if np.issubdtype(value.dtype, np.bool_) else jnp.float32)
+        return cast(jax.Array, jax.device_put(jnp.asarray(value, dtype=dtype)))
+    return cast(SolverConstants, jax.tree.map(put, constants))
+
+
 def _make_single_kernel(
     kernel: Kernel,
     score_constants: SixCategoryConstants,
     dynamic_names: tuple[str, ...],
     *,
     trusted: bool,
-) -> Callable[[jax.Array, ReducedConstants, ScoreArrays], tuple[jax.Array, SixCategoryChainAux]]:
-    def single(theta: jax.Array, reduced: ReducedConstants, arrays: ScoreArrays) -> tuple[jax.Array, SixCategoryChainAux]:
+) -> Callable[[jax.Array, SolverConstants, ScoreArrays], tuple[jax.Array, SixCategoryChainAux]]:
+    def single(theta: jax.Array, reduced: SolverConstants, arrays: ScoreArrays) -> tuple[jax.Array, SixCategoryChainAux]:
         # NamedTuple 的建構型別是 numpy；同形狀的 JAX 追蹤陣列在既有核心直接由 jnp.asarray 消費。
         bind = cast(Callable[..., SixCategoryConstants], score_constants._replace)
         scoring = bind(**dict(zip(dynamic_names, arrays, strict=True)))
@@ -224,14 +252,14 @@ def _make_single_kernel(
 class SixCategorySinglePrecisionObjective:
     """θ 先轉 float32；kernel（數值鏈）負責在評分前把五個數值輸入升 complex128。
 
-    第二個動態入參是單精度替身；第三個是雙精度六類陣列。結構欄保留在 constants 的閉包副本。
+    第二個動態入參是單精度的求解常數（可以是空的）；第三個是雙精度六類陣列。結構欄保留在 constants 的閉包副本。
     aosr_compiled_evaluator 供既有搜尋編譯快取直接取用，避免外層 jit 又把裝置常數關回閉包。
     """
 
-    def __init__(self, kernel: Kernel, constants: ReducedConstants, score_constants: SixCategoryConstants, *,
-                 device_constants: ReducedConstants | None = None, score_arrays: ScoreArrays | None = None,
+    def __init__(self, kernel: Kernel, constants: SolverConstants, score_constants: SixCategoryConstants, *,
+                 device_constants: SolverConstants | None = None, score_arrays: ScoreArrays | None = None,
                  _trusted_angle_fields: bool = False) -> None:
-        self.constants = single_precision_constants(constants) if device_constants is None else device_constants
+        self.constants = cast(NamedSolverConstants, single_precision_tree(constants) if device_constants is None else device_constants)
         self.dynamic_names = score_array_names(score_constants)
         angles_index = _angle_field_index(self.dynamic_names, "angles_deg")
         paris_index = _angle_field_index(self.dynamic_names, "paris_angles_deg")

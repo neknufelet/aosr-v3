@@ -234,7 +234,7 @@ def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model()
 def test_direct_objective_closure_is_pure_scoring() -> None:
     """抓：轉接點通到舊替身、報表、找法、工作或求解器。
 
-    ``fem_reduced_boundary`` 是共用面片鍵的混合檔，由既有 ``scoring/_six_category_build.py`` 帶進來（K1 改接 ``geometry.patch_keys``
+    ``fem_reduced_boundary`` 是共用面片鍵的混合檔，由既有 ``src/aosr/scoring/_six_category_build.py`` 帶進來（K1 改接 ``geometry.patch_keys``
     之後就沒有）；只准經那一支，不准這條線自己接。"""
     reached = _closure("aosr.gradient.direct_objective")
     assert {m for m in reached if m.startswith("aosr.gradient.")} <= {"aosr.gradient.direct_objective", "aosr.gradient.six_category_gpu"}
@@ -399,6 +399,21 @@ def test_interleaved_chunks_keep_their_keys(case: Case) -> None:
     assert whole.partials is not None and split.partials is not None
     assert whole.objective_total == split.objective_total
     assert whole.partials.d_coefficient.tobytes() == split.partials.d_coefficient.tobytes()
+
+
+def test_state_without_coefficients_or_parameters_still_scores(case: Case) -> None:
+    """整間保留原牆：沒有係數、沒有參數，照樣有分數與空的梯度。"""
+    sweep = sweep_at(case)
+    bare = replace(sweep, coefficient_keys=(), dp_dc=np.empty((*sweep.pressure.shape, 0), dtype=np.complex128))
+    score = case.objective.evaluate(bare, material_at(case), need_derivative=True)
+    assert score.partials is not None and score.partials.d_coefficient.shape == (len(sweep.frequencies_hz), 0)
+    axis = sweep.frequencies_hz
+    only_walls = replace(mapping_at(case), coefficient_keys=(), dc_dtheta=np.empty((len(axis), 0, len(PARAMETERS)), dtype=np.complex128))
+    found = score.partials.gradient(only_walls)
+    np.testing.assert_array_equal(found.pressure_chain, np.zeros(len(PARAMETERS)))
+    np.testing.assert_array_equal(found.total, found.direct_impedance)
+    nothing = replace(only_walls, names=(), dc_dtheta=np.empty((len(axis), 0, 0), dtype=np.complex128), impedance_pullback=lambda routes: np.zeros(0))
+    assert score.partials.gradient(nothing).total.shape == (0,)
 
 
 # ---- 拒收 ----
