@@ -459,7 +459,11 @@ def _number(value: object, what: str) -> float:
 
 
 def _stored_arrays(path: Path) -> dict[str, NDArray[np.generic]]:
-    with np.load(path, allow_pickle=False) as stored:
+    """整包陣列檔；讀得開、但不是這一種容器（例如單獨一個陣列的檔）也拒。"""
+    stored = np.load(path, allow_pickle=False)
+    if not isinstance(stored, np.lib.npyio.NpzFile):
+        raise FixedModelError("陣列檔不是一整包陣列")
+    with stored:
         if set(stored.files) != set(_ARRAYS):
             raise FixedModelError(f"陣列檔的欄位不合，要剛好是 {sorted(_ARRAYS)}")
         return {name: stored[name] for name in _ARRAYS}
@@ -472,7 +476,7 @@ def load_fixed_model(directory: Path) -> FixedModel:
         arrays = _stored_arrays(directory / ARRAYS_NAME)
     except FixedModelError:
         raise
-    except (OSError, ValueError, EOFError, KeyError, zipfile.BadZipFile, zlib.error) as exc:
+    except (OSError, ValueError, EOFError, KeyError, RecursionError, zipfile.BadZipFile, zlib.error) as exc:
         raise FixedModelError(f"固定模型的檔案讀不完整（{type(exc).__name__}: {exc}）") from exc
     outer = _table(document, {"digest", "content"}, "清單")
     content = _table(outer["content"], {"version", "input_digest", "byte_order", "sound_speed_m_s", "density_kg_m3",

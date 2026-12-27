@@ -219,13 +219,27 @@ def _read_owner(folder: Path) -> Mapping[str, object] | None:
         if path.is_symlink():
             return None
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return document if isinstance(document, dict) and document.get("owner") == _OWNER else None
 
 
+def _check_own_files(folder: Path) -> None:
+    """三個檔都要是這個使用者自己的普通檔：連結讀得到的內容再對，也不是這裡存下來的那一份。"""
+    for name in sorted(_ENTRY_FILES):
+        try:
+            status = (folder / name).lstat()
+        except OSError as exc:
+            raise FixedModelError(f"快取的 {name} 讀不到（{type(exc).__name__}）") from exc
+        if stat.S_ISLNK(status.st_mode):
+            raise FixedModelError(f"快取的 {name} 是連結，可能連到別處")
+        if not stat.S_ISREG(status.st_mode) or status.st_uid != os.getuid():
+            raise FixedModelError(f"快取的 {name} 不是這個使用者自己的普通檔")
+
+
 def _verified(folder: Path, key: CacheKey) -> FixedModel:
-    """整份讀回重驗：歸屬、鍵、格式自己的全部摘要、軸。任何一項不合就丟 :class:`FixedModelError`。"""
+    """整份讀回重驗：檔案是不是自己的、歸屬、鍵、格式自己的全部摘要、軸。任何一項不合就丟 :class:`FixedModelError`。"""
+    _check_own_files(folder)
     owner = _read_owner(folder)
     if owner is None or owner.get("key") != key.digest or owner.get("inputs") != asdict(key):
         raise FixedModelError("快取的歸屬或鍵對不上")

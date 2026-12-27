@@ -17,6 +17,7 @@ import math
 import multiprocessing
 import os
 import shutil
+import zipfile
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -564,13 +565,24 @@ def _spoil(place: Path, name: str) -> None:
         manifest.write_text(json.dumps(document), encoding="utf-8")
     elif name == "半寫":
         manifest.unlink()
+    elif name == "單一陣列檔":
+        with (place / "arrays.npz").open("wb") as handle:
+            np.save(handle, np.zeros(3))
+    elif name == "裡面不是陣列":
+        with zipfile.ZipFile(place / "arrays.npz") as kept:
+            names = kept.namelist()
+        with zipfile.ZipFile(place / "arrays.npz", "w") as other:
+            for member in names:
+                other.writestr(member, b"not an array")
+    elif name == "清單套太多層":
+        manifest.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
     else:
         document = json.loads((place / "owner.json").read_text(encoding="utf-8"))
         document["key"] = "0" * 64
         (place / "owner.json").write_text(json.dumps(document), encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["截斷", "版本不合", "半寫"])
+@pytest.mark.parametrize("name", ["截斷", "版本不合", "半寫", "單一陣列檔", "裡面不是陣列", "清單套太多層"])
 def test_broken_copy_is_refused_then_rebuilt_by_the_writer(world: World, tmp_path: Path, name: str) -> None:
     from aosr.gradient.direct_cache import hold_fixed_model, lookup
 
@@ -584,6 +596,30 @@ def test_broken_copy_is_refused_then_rebuilt_by_the_writer(world: World, tmp_pat
         assert (held.origin, held.stored) == ("built", True)
     with hold_fixed_model(key, _refuse_build, _root(tmp_path)) as again:
         assert again.origin == "disk"
+
+
+@pytest.mark.parametrize("name", ["arrays.npz", "manifest.json"])
+def test_a_linked_file_inside_a_copy_is_never_a_hit(world: World, tmp_path: Path, name: str) -> None:
+    """內容一個字都沒換、只是檔案變成連到別處的連結：不算命中，等鎖之後再核也不算，改用記憶體；連結與它指到的檔案都不動。"""
+    from aosr.gradient.direct_cache import hold_fixed_model, lookup
+
+    key, outside = _key(world), tmp_path / "outside" / name
+    root = tmp_path / "data"
+    root.mkdir()
+    outside.parent.mkdir()
+    hold_fixed_model(key, world.build, _root(root)).close()
+    place = _place(root, key)
+    (place / name).rename(outside)
+    (place / name).symlink_to(outside)
+    before = _tree(tmp_path)
+    found = lookup(key, _root(root))
+    assert found.held is None and "連結" in found.reason
+    with hold_fixed_model(key, world.build, _root(root)) as held:
+        assert (held.origin, held.stored) == ("built", False) and _same_bits(held.model, world.model)
+    after = _tree(tmp_path)
+    assert {path: after[path] for path in before if path.startswith("outside/") or path.endswith(name)} == {
+        path: row for path, row in before.items() if path.startswith("outside/") or path.endswith(name)}
+    assert (place / name).is_symlink() and _entries(root) == [key.digest]
 
 
 def test_copy_filed_under_a_wrong_key_is_refused(world: World, tmp_path: Path) -> None:
