@@ -192,6 +192,7 @@ calculation_targets = [
   "gradient -> aosr.reporting.pipeline",
   "gradient -> aosr.reporting.compare",
   "gradient -> aosr.reporting.closure_code",
+  "gradient -> aosr.reporting.gpu_lease",
   "search -> aosr.reporting.stage_one_result",
   "search -> aosr.reporting.result",
   "search -> aosr.reporting.validation",
@@ -281,6 +282,7 @@ direct_entries = [
 # 沒有人在用的不准先登記。
 direct_reachable_old = [
   "aosr.physics.fem_sweep",
+  "aosr.config.compute_devices",
 ]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
 direct_static_entries = []

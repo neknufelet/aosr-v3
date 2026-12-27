@@ -6,14 +6,21 @@
 """
 from __future__ import annotations
 
-import fcntl
 import os
 import sys
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import TYPE_CHECKING, Literal, TextIO
 
 from aosr import runtime
 from aosr.config.compute_devices import ActualCompute, checked_compute, stage_cpu_cores
+from aosr.reporting import gpu_lease
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+    from scipy.sparse import csr_matrix
+
+    from aosr.physics.fem_sweep import FactorFactory, SinglePrecisionFactor
 
 FemStage = Literal["room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem", "modal_check"]
 
@@ -41,19 +48,37 @@ def in_process_fem_compute(stage: FemStage) -> str | None:
                                chosen_cpu=compute.device == "cpu")
 
 
+def _refusing(reason: str) -> FactorFactory:
+    """真的要解才報錯的工廠：開算前問不到顯卡，不擋「這一跑其實不用解」的入口（低頻分片已經算好那種）。"""
+    from aosr.physics.fem_sweep import FemDeviceUnavailable
+
+    def factory(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SinglePrecisionFactor:
+        raise FemDeviceUnavailable(f"顯卡不能用：{reason}")
+
+    return factory
+
+
 def prepare_fem_device(*, gpu_slots: int = 1) -> runtime.FemCompute:
-    """計算入口開算前叫一次：選了顯卡就把真的顯卡分解器登記給 :mod:`aosr.physics.fem_sweep`。
+    """計算入口開算前叫一次：選了顯卡就把真的顯卡分解器與那張卡的內鎖登記給 :mod:`aosr.physics.fem_sweep`。
 
     ``gpu_slots`` 是開分片的父行程在命令列寫的「這一段同時准幾支上卡」（規定表 gpu_processes，#1672）；別的入口一個位子。
+    材料搜尋的行程不叫這一支，它用 :func:`aosr.reporting.gpu_lease.whole_card`；拿著外鎖來登記會等到自己，直接拒絕。
 
     顯卡那一支（:mod:`aosr.physics.gpu_factor`）在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
     """
     compute = runtime.fem_compute()
     if compute.device == "gpu":
+        if gpu_lease.holding_whole_card():
+            raise RuntimeError("這個行程拿著整張顯卡，不能再登記一般低頻計算的顯卡鎖（會等到自己）；正式重算要開獨立的行程")
         from aosr.physics.fem_sweep import use_gpu_factory
         from aosr.physics.gpu_factor import nvmath_factor
-        use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(),
-                        refinement_target=current_gpu_target(), lock_path=gpu_lock_path(slots=gpu_slots))
+        factory: FactorFactory = nvmath_factor
+        try:
+            lock_path = gpu_lock_path(slots=gpu_slots)
+        except gpu_lease.CardUnknown as error:
+            factory, lock_path = _refusing(str(error)), Path(os.devnull)
+        use_gpu_factory(factory, max_relative_residual=current_gpu_limit(),
+                        refinement_target=current_gpu_target(), lock_path=lock_path)
     return compute
 
 
@@ -74,33 +99,22 @@ def current_gpu_target() -> float:
 _RESERVED: list[tuple[TextIO, int]] = []
 
 
-def gpu_lock_path(*, slots: int = 1, directory: Path = Path("/tmp")) -> Path:
-    """整台機器共用的顯卡鎖檔：固定放 /tmp（不跟 TMPDIR 走，網頁、搜尋、命令列開的行程才對得上同一個檔），一個使用者一個。
+def gpu_lock_path(*, slots: int = 1, card: str | None = None, directory: Path = gpu_lease.LOCK_DIRECTORY) -> Path:
+    """這支行程的內鎖檔：那張實體卡（不給 ``card`` 就問這個行程會用哪一張）的一個工作鎖，檔名照 :mod:`aosr.reporting.gpu_lease`。
 
     父行程准同時好幾支上卡時（``slots``＞1，分片命令列 ``--gpu-slots``），每支行程開算前先佔一個位子（第 k 個位子的保留鎖，
     不等、佔不到就試下一個），顯卡鎖用那個位子的檔：同時上卡的行程不超過位子數，每個位子仍一次一支。
-    第 0 個位子就是原本那一個鎖檔，網頁算這間房、建替身這些只有一個位子的照舊跟它排隊。位子全滿（不該發生）就用第 0 個、照順序等。
+    只有一個位子的（正式重算、算這間房、建替身）固定用第 0 個，跟找房型第 0 個位子排隊。位子全滿（不該發生）就用第 0 個、照順序等。
     ``directory`` 只給考卷換地方，不碰這台機器真的鎖。
     """
-    base = f"aosr-fem-gpu-{os.getuid()}"
     if slots < 1:
         raise ValueError(f"顯卡位子數至少一個：{slots}")
+    chosen = gpu_lease.visible_card() if card is None else card
+    slot = 0
     if slots > 1:
-        slot = _RESERVED[0][1] if _RESERVED else _reserve(directory, base, slots)
-        if slot:
-            return directory / f"{base}-{slot}.lock"
-    return directory / f"{base}.lock"
-
-
-def _reserve(directory: Path, base: str, slots: int) -> int:
-    """挑第一個沒人佔的位子並一直佔著（行程結束才放）；全滿回 0。"""
-    for slot in range(slots):
-        handle = (directory / f"{base}.slot{slot}").open("a", encoding="utf-8")
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            handle.close()
-            continue
-        _RESERVED.append((handle, slot))
-        return slot
-    return 0
+        if not _RESERVED:
+            reserved = gpu_lease.reserve_slot(chosen, slots, directory=directory)
+            if reserved is not None:
+                _RESERVED.append(reserved)
+        slot = _RESERVED[0][1] if _RESERVED else 0
+    return gpu_lease.work_lock(chosen, slot, directory=directory)

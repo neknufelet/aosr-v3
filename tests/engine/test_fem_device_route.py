@@ -296,14 +296,15 @@ def test_room_search_runs_as_many_gpu_slices_at_once_as_the_table_allows(tmp_pat
 
 
 def test_gpu_slots_give_each_process_its_own_card_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """每支行程佔一個位子、顯卡鎖用那個位子的檔；第 0 個位子就是原本那一個鎖檔，位子全滿就排第 0 個。"""
+    """每支行程佔一個位子、顯卡鎖用那個位子的檔；第 0 個位子跟只有一個位子的入口同一個鎖檔（檔名帶實體卡，#2208），位子全滿就排第 0 個。"""
     import fcntl
 
     from aosr.reporting import fem_devices
 
-    base = f"aosr-fem-gpu-{os.getuid()}"
+    card = "GPU-simulated"
+    base = f"aosr-fem-gpu-{os.getuid()}-{card}"
     monkeypatch.setattr(fem_devices, "_RESERVED", [])
-    assert fem_devices.gpu_lock_path(directory=tmp_path) == tmp_path / f"{base}.lock"
+    assert fem_devices.gpu_lock_path(card=card, directory=tmp_path) == tmp_path / f"{base}.lock"
     assert fem_devices._RESERVED == []  # 只有一個位子就不佔
     others = []
     for slot in (0, 1):  # 別支行程先佔走的位子（同一行程另開一份也互斥）
@@ -312,15 +313,15 @@ def test_gpu_slots_give_each_process_its_own_card_lock(tmp_path: Path, monkeypat
         others.append(handle)
         expected = tmp_path / (f"{base}-1.lock" if slot == 0 else f"{base}.lock")
         monkeypatch.setattr(fem_devices, "_RESERVED", [])
-        assert fem_devices.gpu_lock_path(slots=2, directory=tmp_path) == expected
+        assert fem_devices.gpu_lock_path(slots=2, card=card, directory=tmp_path) == expected
         if slot == 0:
-            assert fem_devices.gpu_lock_path(slots=2, directory=tmp_path) == expected  # 同一支行程只挑一次
+            assert fem_devices.gpu_lock_path(slots=2, card=card, directory=tmp_path) == expected  # 同一支行程只挑一次
             fem_devices._RESERVED[0][0].close()
     for handle in others:
         handle.close()
     monkeypatch.setattr(fem_devices, "_RESERVED", [])
     with pytest.raises(ValueError, match="顯卡位子數至少一個"):
-        fem_devices.gpu_lock_path(slots=0, directory=tmp_path)
+        fem_devices.gpu_lock_path(slots=0, card=card, directory=tmp_path)
 
 
 def test_search_parent_refuses_a_one_core_layout(tmp_path: Path) -> None:
