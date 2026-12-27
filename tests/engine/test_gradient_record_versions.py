@@ -12,7 +12,7 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from aosr.gradient import endpoint_run, folder_files, job_actions, legacy_documents, search_documents
+from aosr.gradient import endpoint_run, folder_files, job_actions, legacy_documents, result_documents, search_documents
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import template_ledger as templates
 from aosr.gui.gradient_plan import DirectPlan, DirectRequest
@@ -300,7 +300,7 @@ def test_new_rows_must_record_residual_and_refinement() -> None:
 
 def _solved_result(version: str, mount: str | None, **changes: object) -> Record:
     surface = {"surface_id": "floor", "preset_id": None, "thickness_m": None, "cavity_m": None, "material_digest": None}
-    parts = {name: 1.0 for name in (*search_documents._AXES, *search_documents._CATEGORY_COMPONENTS)} | {"objective_total": 6.0}
+    parts = {name: 1.0 for name in (*result_documents._AXES, *result_documents._CATEGORY_COMPONENTS)} | {"objective_total": 6.0}
     return {"format_version": version, "gradient_id": GRADIENT_ID, "surfaces": [surface | ({} if mount is None else {"mount": mount})],
             "variable_names": [], "theta_hex": [], "value": 6.0, "screening_total": 1.0, "components": parts, "round_stop_reason": "x",
             "stop_reason": "x", "evaluations": 1, "rounds": 1, "template_rounds": 1, "template_evaluations": 0, "ledger_sha256": "1" * 64,

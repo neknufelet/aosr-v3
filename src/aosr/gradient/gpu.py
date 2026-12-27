@@ -47,6 +47,7 @@ class SinglePrecisionObjective:
 
         self.forward = jax.jit(single)
         self.compiled = jax.jit(jax.value_and_grad(single, has_aux=True))
+        self.aosr_compiled_evaluator = self.evaluate
 
     def __call__(self, theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
         return cast(tuple[jax.Array, GradientObjectiveArrays], self.forward(theta, self.constants))

@@ -1,32 +1,31 @@
 """開跑那一組起跑配置的原料：方案原本每一面的材料、產品構造預設清單、每一面的起跑設計。
 
 從 ``run`` 原樣搬出來（#1206 第 2 支修補；``run`` 照原名接出去）：命令列開跑、建替身與網頁行程核左右對稱的綁定
-（``cli.start_designs``）建的是同一組起跑配置，而網頁行程不准載入 JAX。所以這一檔**不准載入 JAX**，
-也不准載入會載入 JAX 的模組。只讀方案、設定與材料資料，不算數。
+（:func:`start_configuration`）建的是同一組起跑配置，而網頁行程不准載入 JAX。所以這一檔**不准載入 JAX**，
+也不准載入會載入 JAX 的模組。只讀設定與材料資料，不算數；從方案讀每一片的材料在 ``reporting.scheme_coordinates``（#2208 M1）。
 """
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Final, cast
 
-from aosr.config.capabilities import CapabilityTable
+from pydantic import TypeAdapter
+
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
-from aosr.config.directivity_defaults import DirectivityDefaults
-from aosr.config.material_gradient import MOUNT_RIGID, MaterialGradientSettings, Mount
+from aosr.config.material_gradient import MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.config.paths import config_path
-from aosr.geometry.patch_keys import CornerWall, PatchKey, boundary_patches
+from aosr.geometry.patch_keys import BoundaryKey, boundary_patches, material_keys, named_materials, surface_ids
 from aosr.geometry.shoebox import Wall
-from aosr.gradient.boundary import BoundaryKey, material_keys, named_materials, scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange
-from aosr.gradient.fixed_surfaces import designs_with_fixed, designs_with_max_depths, designs_with_ranges
+from aosr.gradient.fixed_surfaces import (
+    check_allowed_against_start, check_depth_targets, check_mount_targets, check_ranges, designs_with_fixed, designs_with_max_depths,
+    designs_with_ranges, expanded_allowed_targets, expanded_ranges,
+)
 from aosr.gradient.surface_design import SurfaceDesign, wall_designs_from_presets
+from aosr.gradient.ties import check_ties_against_start
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.search_library import PresetMaterial
-from aosr.physics.report_io import ReportInput, solver_inputs
-from aosr.physics.report_plan import ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
-from aosr.reporting.scheme import Scheme
-from aosr.reporting.validation import checked_scheme_inputs
+from aosr.reporting.scheme_coordinates import scene_wall_materials as scene_wall_materials
 
 
 SETTINGS_CHANGED_TEXT: Final = "搜尋設定檔剛改過，這次沒有開跑；重新看過再按一次"
@@ -41,41 +40,6 @@ def refuse_changed_settings(settings: MaterialGradientSettings, expected: str | 
 def presets_table() -> tuple[ConstructionPreset, ...]:
     """產品的構造預設清單（``construction_presets.toml``）。"""
     return load_construction_presets(config_path("construction_presets.toml"))
-
-
-def scene_wall_materials(scheme: Scheme, *, capabilities: CapabilityTable,
-                         directivity: DirectivityDefaults) -> dict[BoundaryKey, SurfaceMaterial]:
-    """沿 ``export_operators`` 的驗證（非長方形房間走單一方案那一關）第一對輸入取材料；分區直接取每片的 material。
-
-    整面仍交 solver_inputs 取 materials_by_wall，不另轉固定阻抗；分區鍵與序由 boundary_patches 共用。
-    """
-    _, documents = checked_scheme_inputs(scheme, capabilities=capabilities, directivity=directivity)
-    return _wall_materials_from_inputs(scheme, next(iter(documents.values()))[1])
-
-
-def _wall_materials_from_inputs(scheme: Scheme, inputs: ReportInput) -> dict[BoundaryKey, SurfaceMaterial]:
-    """共用已驗過的逐對輸入；材料與面片序維持 scene_wall_materials 的讀法。斜牆分區（#2026 第二棒）取方案
-    ``scene.plan.corner_zones`` 那一區的 material（方案驗證已核過）。外框六面是六個固定阻抗（沒有分區清單，
-    #2026 第二棒 R1）時外框照整面那一路，取 solver_inputs 的 materials_by_wall。"""
-    keys = scheme_patch_keys(scheme)
-    if keys != boundary_patches():
-        zones = inputs.surface_zones_by_wall
-        whole = solver_inputs(inputs).materials_by_wall if zones is None else {}
-        plan = scheme.scene.plan
-        corners = {} if plan is None else dict(ordered_corner_zones(plan.corner_zones))
-        return {key: _patch_material(key, zones, whole, corners) for key in keys}
-    return cast(dict[BoundaryKey, SurfaceMaterial], dict(solver_inputs(inputs).materials_by_wall))
-
-
-def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]] | None, whole: Mapping[Wall, SurfaceMaterial],
-                    corners: Mapping[str, Sequence[RectangleZone]]) -> SurfaceMaterial:
-    surface, zone = key
-    if isinstance(surface, CornerWall):
-        return next(cell.material for cell in corners[surface.name] if cell.id == zone)
-    if zones is None:
-        return whole[surface]
-    return next(z.material for z in zones[surface.wall_name()]
-                if (isinstance(z, RectangleZone) and z.id == zone) or (not isinstance(z, RectangleZone) and not zone))
 
 
 def _uncapped_designs_for[K: BoundaryKey](presets: Sequence[str | None], settings: MaterialGradientSettings, *,
@@ -117,3 +81,50 @@ def designs_for[K: BoundaryKey](presets: Sequence[str | None], settings: Materia
     designs = _uncapped_designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed_surfaces, table=table)
     designs = designs_with_ranges(designs, settings, ranges)
     return designs_with_max_depths(designs, settings, max_depths or {}, ranges)
+
+
+def start_configuration(kept: Mapping[BoundaryKey, SurfaceMaterial], settings: MaterialGradientSettings,
+                        table: tuple[PresetMaterial, ...], presets: Sequence[str | None], *, mount: Mount, fixed: dict[str, str],
+                        caps: dict[str, float], allowed: dict[str, tuple[str, ...]], ties: Sequence[tuple[str, str]] = (),
+                        ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
+                        ) -> tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]]]:
+    """開跑那一組起跑配置：每一片原本的材料 ``kept`` 由呼叫端照 :func:`scene_wall_materials` 讀好、起跑設計照 :func:`designs_for`、
+    准用清單對起跑配置核過（:func:`_checked_allowed`）並展開到面片。綁定表（#1206，``ties``）也在這裡對起跑配置核，
+    成對兩片不一樣就點名拒收；有斜牆分區成對的，呼叫端另外核 ``stage_three_plan.checked_corner_ties``（要方案的平面）。
+    每一區的可調範圍（#1199，``ranges``）：起跑設計照它收窄，再跟准用清單一起對這一場的家族核（``fixed_surfaces.check_ranges``）；
+    建替身也給（範圍只收窄、家族代號不變，替身照舊涵蓋；准用清單有固定材料時照投影後的起點核，逐塊審主線第三步 agy 高 新-01）。"""
+    designs = designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed, max_depths=caps, table=table, ranges=ranges)
+    expanded = _checked_allowed(allowed, designs, settings, fixed, caps, table, ranges)
+    check_mount_targets(tuple((d.surface_id, d.preset_id) for d in designs), expanded, named_materials(kept),
+                        mount=mount, fixed_surfaces=fixed)
+    check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
+                             settings=settings)
+    return designs, expanded
+
+
+def _checked_allowed(allowed: dict[str, tuple[str, ...]], designs: tuple[SurfaceDesign, ...],
+                     settings: MaterialGradientSettings, fixed: dict[str, str],
+                     caps: dict[str, float], table: tuple[PresetMaterial, ...],
+                     ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> dict[str, tuple[str, ...]]:
+    """准用清單對起跑配置核一次（:func:`~aosr.gradient.fixed_surfaces.check_allowed_against_start`），回展開到面片的清單。
+    起跑配置任何一面直接寫固定材料都拒收（起點要是家族樣板或 none）。實測阻抗表照收（#1082 段 2-3d：六類評分照產品入口
+    表內／表外分流）。"""
+    surfaces = tuple((design.surface_id, design.preset_id) for design in designs)
+    if any(is_fixed_target(preset) for _, preset in surfaces):
+        raise ValueError("--presets 不能直接寫固定材料（fixed:…）：起點要是家族樣板或 none，固定材料從 --allowed 進來")
+    check_allowed_against_start(allowed, surfaces, settings, fixed_surfaces=fixed, max_depths=caps)
+    if ranges:
+        check_ranges(ranges, surfaces, settings, allowed=allowed)
+    expanded = expanded_allowed_targets(allowed, [name for name, _ in surfaces])
+    check_depth_targets(surfaces, settings, fixed_surfaces=fixed, max_depths=caps, allowed=allowed,
+                        fixed_materials=_listed_fixed_materials(expanded, table), ranges=ranges)
+    return expanded
+
+
+def _listed_fixed_materials(allowed: dict[str, tuple[str, ...]], table: tuple[PresetMaterial, ...]) -> dict[str, SurfaceMaterial]:
+    """准用清單列到的固定材料（``fixed:<代號>`` → 材料）；清單外的不讀。查法跟換樣板建設計那一把同一份
+    （:func:`~aosr.gradient.material_gradient.fixed_candidate_design`：構造清單裡代號就是 ``fixed:<代號>`` 的那一筆，
+    ``_start_materials`` 已把清單點名的固定材料接進來）；查不到的留給後面那一步照講拒收。"""
+    listed = {target for targets in allowed.values() for target in targets if is_fixed_target(target)}
+    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+    return {preset.id: adapter.validate_python(preset.material) for preset in table if preset.id in listed}

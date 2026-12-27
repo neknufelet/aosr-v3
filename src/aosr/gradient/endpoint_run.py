@@ -62,16 +62,16 @@ from aosr.gradient.material_gradient import SurfaceDesign, design_names
 from aosr.gradient.run import (
     LEDGER_FILE, RESULT_FILE, RESULT_VERSION, MOUNTED_RESULT_VERSION, LOW_FREQUENCY_RESULT_VERSION,
     LOW_FREQUENCY_MOUNTED_RESULT_VERSION, GradientProject, GradientResult, check_inputs, designs_for, file_sha256, final_designs, now_text,
-    parse_result, project_allowed, project_presets, project_settings, read_project, result_from_ledger, scene_wall_materials, search_objective_constants,
+    project_allowed, project_presets, project_settings, read_project, result_from_ledger, scene_wall_materials, search_objective_constants,
     search_objective_settings, template_header_for, write_json_atomic,
 )
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.search_library import PresetMaterial
-from aosr.physics.report_surfaces import validation_content
 from aosr.physics.fem_reduced import FullOperators, ReducedModel
 from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings
 from aosr.reporting.fem_reduced_scheme import export_operators
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_coordinates import exported_scheme as exported_scheme
 from aosr.scoring.gradient_objective_jax import (
     GradientObjectiveConstants, ObjectiveReading, gradient_objective_constants, gradient_objective_from_pressures,
     objective_reading,
@@ -80,10 +80,12 @@ from aosr.scoring.gradient_objective_jax import (
 from aosr.gradient import folder_files
 from aosr.gradient.folder_files import ENDPOINT_FILE as ENDPOINT_FILE, EXPORTED_SCHEME_FILE as EXPORTED_SCHEME_FILE
 from aosr.gradient.folder_files import ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EndpointPhase, EndpointPhaseName
+from aosr.gradient.result_documents import (
+    DIRECT_ENDPOINT_VERSION as DIRECT_ENDPOINT_VERSION, DirectEndpointRecord as DirectEndpointRecord, FormalRun as FormalRun,
+    read_direct_endpoint as read_direct_endpoint, read_result as read_result,
+)
 _T = TypeVar("_T")
 ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v6"
-# 直接求解寫的（#2208）；上面那一版與更舊的只准讀。
-DIRECT_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v7"
 # 六類、舊低頻尺（#2142 之前）：只准報告讀並標明舊尺。
 OLD_RULER_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v5"
 PRE_SIX_ENDPOINT_VERSION: Final = "aosr.material_gradient_endpoint.v4"
@@ -243,55 +245,6 @@ def read_endpoint(folder: Path, *, legacy: bool = False) -> EndpointRecord:
     return EndpointRecord.model_validate_json(content)
 
 
-class FormalRun(BaseModel):
-    """一份正式 04：算的是哪一份方案、報告檔放哪（相對於搜尋資料夾），各自整份的 SHA-256。"""
-
-    model_config = _FROZEN
-    scheme_file: str = Field(min_length=1)
-    scheme_sha256: str = Field(pattern=_SHA256)
-    report_file: str = Field(min_length=1)
-    report_sha256: str = Field(pattern=_SHA256)
-
-
-class DirectEndpointRecord(BaseModel):
-    """``endpoint.json`` v7：直接求解的終點（#2208）。選定規格與原牆各有一份正式 04；分數看那兩份報告，這裡不另存一套。
-    兩本帳與結果檔的摘要用來認過期，同 v6。"""
-
-    model_config = _FROZEN
-    format_version: Literal["aosr.material_gradient_endpoint.v7"]
-    solver: Literal["direct"]
-    gradient_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    result_ledger_sha256: str = Field(pattern=_SHA256)
-    result_template_ledger_sha256: str = Field(pattern=_SHA256)
-    result_sha256: str = Field(pattern=_SHA256)
-    chosen: FormalRun
-    original: FormalRun
-    finished_at: str
-    engine_commit: str | None
-    device: Device = "cpu"
-
-    @model_validator(mode="after")
-    def _two_runs(self) -> Self:
-        if self.chosen.scheme_sha256 == self.original.scheme_sha256 or self.chosen.report_file == self.original.report_file:
-            raise ValueError("選定規格與原牆要各是一份方案、各有一份 04 報告")
-        return self
-
-
-def read_direct_endpoint(folder: Path) -> DirectEndpointRecord:
-    """讀 v7 終點；舊的、混的、認不出的在讀內容之前就拒收。"""
-    folder_files.require_direct(folder)
-    return DirectEndpointRecord.model_validate_json((folder / ENDPOINT_FILE).read_bytes())
-
-
-def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:
-    """讀六類結果 v8（剛背）／v9（貼牆）；歷史 v4／v5 仍核帳本，``legacy`` 另准報告讀 v7／v6（舊低頻尺）與 v3。"""
-    content = (folder / RESULT_FILE).read_bytes()
-    document = json.loads(content)
-    version = document.get("format_version") if isinstance(document, dict) else None
-    return parse_result(content, legacy=legacy or version in (
-        LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION))
-
-
 def completed_files(folder: Path | None, *, endpoint: bool) -> bool:
     """異常離開時走正式讀檔與核帳入口；讀得過且摘要一致才把落地成果當完成，不求值。"""
     from aosr.gradient.descent_stop import rule_conflict
@@ -322,15 +275,6 @@ def completed_files(folder: Path | None, *, endpoint: bool) -> bool:
         return not stale_reasons(folder, project, record)
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return False
-
-
-def exported_scheme(scheme: Scheme, scene: Scene, gradient_id: str, *, purpose: str | None = None) -> Scheme:
-    """原方案換場景、方案代號與本次評分用途；沒另給用途時沿用原方案。"""
-    content = validation_content(scheme)
-    if not isinstance(content, dict):
-        raise TypeError("方案內容必須是欄位字典")
-    return Scheme.model_validate({**content, "scene": scene, "scheme_id": f"{scheme.scheme_id}-gradient-{gradient_id[:8]}",
-                                  "purpose": scheme.purpose if purpose is None else purpose})
 
 
 def rebuilt_choice(folder: Path) -> Scheme:

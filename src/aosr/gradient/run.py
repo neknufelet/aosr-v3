@@ -66,8 +66,7 @@ from aosr.gradient.gpu_preflight import ensure_start_precision
 from aosr.gradient.frequency_batch import frequency_batch_for
 from aosr.gradient.matching_floor import floor_state
 from aosr.gradient.start_config import (
-    _uncapped_designs_for, _wall_materials_from_inputs, designs_for as designs_for, presets_table as presets_table,
-    scene_wall_materials as scene_wall_materials,
+    _uncapped_designs_for, designs_for as designs_for, presets_table as presets_table, scene_wall_materials as scene_wall_materials,
 )
 from aosr.gradient.surrogate_guard import (
     SchemePoints as SchemePoints, check_same_points as _check_same_points, scheme_points_hex as scheme_points_hex,
@@ -113,6 +112,7 @@ from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gradient.surrogate_scoring_change import scoring_changes, scoring_refusal
 from aosr.reporting.fem_reduced_scheme import scheme_fixed_fields
 from aosr.reporting.stage_three_plan import checked_corner_ties
+from aosr.reporting.scheme_coordinates import wall_materials_from_inputs
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.gradient_objective_jax import (
@@ -383,7 +383,7 @@ def load_problem(project: GradientProject) -> GradientProblem:
     score_scheme = scheme.model_copy(update={"purpose": project.purpose, "channel_group": group})
     _, pairs = checked_scheme_inputs(score_scheme, capabilities=load_capabilities(project.capabilities_path),
                               directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
-    kept = _wall_materials_from_inputs(score_scheme, next(iter(pairs.values()))[1])
+    kept = wall_materials_from_inputs(score_scheme, next(iter(pairs.values()))[1])
     table = project_presets(project)
     designs = designs_for(project.presets, settings, kept=kept, mount=project.mount,
                           fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths, table=table,

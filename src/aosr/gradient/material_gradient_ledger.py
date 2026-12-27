@@ -13,7 +13,7 @@ v2（庚二）：前段照舊是連續下降、取規格、重調（``descent``�
 v3：標頭多一格評分常數指紋（``objective_fingerprint``）。目標函式吃的計分頻帶、權重、座位與喇叭索引、
 頻率軸（:class:`StageOneObjectiveConstants`）改了，替身與搜尋設定都一樣也不准接續舊帳本；v2 標頭少這一格，一律拒收。
 
-v4（#561 辛三）：標頭多一格 ``kept_digests``（不貼的面 → 保留的原牆材料摘要，``endpoint.design_digest``）。
+v4（#561 辛三）：標頭多一格 ``kept_digests``（不貼的面 → 保留的原牆材料摘要，``export_materials.design_digest``）。
 preset 寫 none 的面從「剛性」改成「保留方案原本的牆」，方案檔位元組沒變、物理身分也沒變，舊語意的 v3 帳本只靠版本擋：
 一律拒收、要重跑；原牆材料換了（同一方案、同一組 preset）標頭就不同，接續拒收。
 
@@ -55,15 +55,13 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import pairwise
 from pathlib import Path
-from typing import BinaryIO, Final, Literal, Protocol, Self
+from typing import BinaryIO, Final, Literal, NamedTuple, Protocol, Self
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount
-from aosr.gradient.boundary import partition_identity
-from aosr.gradient.surrogate_guard import require_matching_patches
-from aosr.physics.fem_reduced import ReducedModel
+from aosr.geometry.patch_keys import PatchKeys, checked_patch_keys, design_patch_keys, partition_identity
 from aosr.scoring.gradient_objective_jax import GradientObjectiveConstants
 from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
@@ -73,11 +71,12 @@ from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, c
 from aosr.gradient.descent_stop import RETUNE_PHASES, STOP_REASONS, STOP_SMALL_GAIN, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule, retune_rule
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
-from aosr.gradient.material_gradient import (
+from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names, designs_mount,
+    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SurfaceDesign, design_names,
 )
-from aosr.gradient.endpoint import design_digest, material_digest
+from aosr.gradient.export_materials import design_digest, material_digest
+from aosr.gradient.surface_design import designs_mount
 from aosr.materials.scattering import MaterialScattering
 
 
@@ -621,21 +620,67 @@ def scattering_digests(designs: Sequence[SurfaceDesign], table: Iterable[object]
     return {key: hashlib.sha256(found[key].model_dump_json().encode("utf-8")).hexdigest() for key in sorted(found)}
 
 
-def header_for(model: ReducedModel, designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings, *,
+class SolvedModel(Protocol):
+    """標頭綁的那個求解模型：三個身分與完整有序的面片清單。舊替身與直解的固定模型都給得出這幾格。"""
+
+    @property
+    def input_hash(self) -> str: ...
+    @property
+    def mesh_hash(self) -> str: ...
+    @property
+    def physics_identity(self) -> str: ...
+    @property
+    def patch_keys(self) -> PatchKeys: ...
+
+
+class DirectModel(NamedTuple):
+    """直接求解的固定模型在帳本標頭裡的身分；``input_hash`` 由求解方式、模型摘要與輸入版本算出來。"""
+
+    model_digest: str
+    input_version: str
+    residual_limit: float
+    mesh_hash: str
+    physics_identity: str
+    patch_keys: PatchKeys
+
+    @property
+    def input_hash(self) -> str:
+        return direct_input_hash(solver=DIRECT_SOLVER, model_digest=self.model_digest, input_version=self.input_version)
+
+
+def _check_model_patches(model: SolvedModel, designs: Sequence[SurfaceDesign]) -> None:
+    """設計清單的面片要跟模型的逐一相同（含順序）。"""
+    try:
+        wanted = design_patch_keys(tuple(design.surface_id for design in designs))
+    except ValueError as error:
+        raise ValueError(f"搜尋的面片清單必須等於模型的面片清單（含順序；整面照 Wall.all()）：{error}") from error
+    if checked_patch_keys(model.patch_keys) != wanted:
+        raise ValueError("搜尋的面片清單必須等於模型的面片清單（含順序；整面照 Wall.all()）")
+
+
+def header_for(model: SolvedModel, designs: Sequence[SurfaceDesign], settings: MaterialGradientSettings, *,
                objective_constants: GradientObjectiveConstants | SixCategoryConstants,
                ties: Sequence[tuple[str, str]] = (),
                ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
                table: Iterable[object] = (), program_fingerprint: str | None = None) -> MaterialGradientHeader:
-    """這一次搜尋的標頭：綁替身身分（輸入雜湊、網格雜湊、物理身分）、設計清單、搜尋設定與評分常數；有綁定表就記綁定表；
+    """這一次搜尋的標頭：綁模型身分（輸入雜湊、網格雜湊、物理身分）、設計清單、搜尋設定與評分常數；有綁定表就記綁定表；
     有每一區的可調範圍（#1199，已展開到面片）就記範圍（接續換一份範圍，標頭不同就拒收）；起跑設計與構造清單 ``table``
     裡帶自己散射的材料記散射摘要（3b-02）。
 
     呼叫端另外注入目標函式的空氣常數（``air``）與多孔材範圍（``ranges``）不在標頭內，只靠替身物理身分裡
     那幾份資料檔的雜湊守：沿用舊替身、另外注入新的常數時，標頭照樣相同、守不到（#561 審查另記的既存缺口）。
+    ``model`` 是 :class:`DirectModel` 時寫直接求解那一版（v8），另記求解方式、模型摘要、輸入版本與殘差上限。
     """
-    require_matching_patches(model, tuple(d.surface_id for d in designs))
+    _check_model_patches(model, designs)
+    direct = model if isinstance(model, DirectModel) else None
+    six = isinstance(objective_constants, SixCategoryConstants)
+    if direct is not None and not six:
+        raise ValueError("直接求解的帳本只收六類評分常數")
     return MaterialGradientHeader(
-        ledger_version=LEDGER_VERSION if isinstance(objective_constants, SixCategoryConstants) else LEGACY_LEDGER_VERSION, input_hash=model.input_hash, mesh_hash=model.mesh_hash,
+        ledger_version=DIRECT_LEDGER_VERSION if direct is not None else LEDGER_VERSION if six else LEGACY_LEDGER_VERSION,
+        solver=None if direct is None else "direct", direct_model_digest=None if direct is None else direct.model_digest,
+        input_version=None if direct is None else direct.input_version, residual_limit=None if direct is None else direct.residual_limit,
+        input_hash=model.input_hash, mesh_hash=model.mesh_hash,
         physics_identity=model.physics_identity, boundary_patches=partition_identity(model.patch_keys),
         surfaces=tuple((design.surface_id, design.preset_id) for design in designs),
         variable_names=design_names(designs), settings_fingerprint=settings.fingerprint,

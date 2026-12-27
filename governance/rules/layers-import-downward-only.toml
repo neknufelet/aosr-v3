@@ -167,9 +167,8 @@ dynamic_import_origins = [
 # 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
 # 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
 # 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
-# 今天真的還沒有東西的名單：純型別檔還沒抽，網頁檔與看不出目的的啟動列也還沒有。
+# 今天真的還沒有東西的名單：網頁檔與看不出目的的啟動列。
 declared_empty = [
-  "direct_type_modules",
   "direct_static_entries",
   "launch_declared",
   "identity_additions",
@@ -180,7 +179,7 @@ boundary_directions = [
   "gradient -> reporting",
   "search -> reporting",
 ]
-# 第三類：合法的計算下行，20 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
+# 第三類：合法的計算下行，21 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
 # 沒有人拿了就同批撤掉。
 calculation_targets = [
   "gradient -> aosr.reporting.fem_reduced_scheme",
@@ -193,6 +192,7 @@ calculation_targets = [
   "gradient -> aosr.reporting.compare",
   "gradient -> aosr.reporting.closure_code",
   "gradient -> aosr.reporting.gpu_lease",
+  "gradient -> aosr.reporting.scheme_coordinates",
   "search -> aosr.reporting.stage_one_result",
   "search -> aosr.reporting.result",
   "search -> aosr.reporting.validation",
@@ -283,9 +283,12 @@ direct_entries = [
 # K1（#2208）：面片鍵、面片阻抗、完整算子與喇叭座位座標四支新檔，只往下拿既有的幾何型別與有限元素組裝。
 # K2（#2208）：分解器接修正掃頻的工廠型別；整張卡的鎖讀裝置名單。
 # B2（#2208）：外部聲壓的唯一轉接點接既有的六類評分核。
-# M1（#2208）：骨架的材料係數取材料層的正本與物理常數；房間模型用正式 04 那一支有限元素組裝。
+# M1（#2208）：骨架的材料係數取材料層的正本與物理常數；房間模型用正式 04 那一支有限元素組裝；
+# 方案翻面片與材料的取法搬進 scheme_coordinates，照舊走報表的驗證與輸入型別。
 direct_reachable_old = [
+  "aosr.config.capabilities",
   "aosr.config.compute_devices",
+  "aosr.config.directivity_defaults",
   "aosr.config.physics_constants",
   "aosr.config.porous_model_ranges",
   "aosr.geometry.plan_walls",
@@ -296,11 +299,16 @@ direct_reachable_old = [
   "aosr.geometry.shoebox_mesh",
   "aosr.materials.construction",
   "aosr.materials.construction_models",
+  "aosr.materials.scattering",
   "aosr.materials.transfer_matrix",
   "aosr.materials.volume_coefficients",
   "aosr.physics.fem_helmholtz",
   "aosr.physics.fem_shell",
   "aosr.physics.fem_sweep",
+  "aosr.physics.report_io",
+  "aosr.physics.report_plan",
+  "aosr.physics.report_surfaces",
+  "aosr.reporting.validation",
   "aosr.scoring.six_category_jax",
 ]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
@@ -332,6 +340,12 @@ direct_strategy_modules = [
   "aosr.gradient.material_gradient",
   "aosr.gradient.template_rounds",
   "aosr.gradient.extra_depth",
+  "aosr.gradient.descent",
+  "aosr.gradient.template_rules",
+  "aosr.gradient.export_materials",
+  "aosr.gradient.fixed_surfaces",
+  "aosr.gradient.depth_fit",
+  "aosr.gradient.ties",
 ]
 direct_work_modules = [
   "aosr.gradient.direct_cache",
@@ -347,6 +361,7 @@ direct_work_modules = [
   "aosr.gradient.cli",
   "aosr.gradient.worker",
   "aosr.gradient.search_documents",
+  "aosr.gradient.result_documents",
   "aosr.gradient.material_gradient_ledger",
   "aosr.gradient.template_ledger",
   "aosr.gradient.folder_files",
@@ -365,7 +380,11 @@ direct_work_modules = [
   "aosr.gradient.endpoint_run",
   "aosr.gradient.report",
 ]
-direct_type_modules = []
+direct_type_modules = [
+  "aosr.gradient.surface_design",
+  "aosr.gradient.descent_stop",
+  "aosr.gradient.matching_floor",
+]
 direct_outer_modules = [
   "aosr.gui.app",
   "aosr.gui.gradient_jobs",
@@ -505,7 +524,6 @@ surrogate_readers = [
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.endpoint_run=aosr.gradient.endpoint_run",
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.run=aosr.gradient.run",
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_build=aosr.gradient.surrogate_build",
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_guard=aosr.gradient.surrogate_guard",
 ]
 # 降階段的名字與設定鍵：新鏈上任何一支檔（混合檔也算）定義、匯入、點屬性或當鍵去拿都紅，防止換一支檔名再端回來。
 surrogate_symbols = [

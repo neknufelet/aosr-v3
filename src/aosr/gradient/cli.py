@@ -89,7 +89,6 @@ if TYPE_CHECKING:
     from aosr.gradient.fixed_candidates import FixedCandidateCheck
     from aosr.gradient.surrogate_fixed_checks import FixedCheckRow
     from aosr.materials.library import LibraryEntry
-    from aosr.materials.construction_models import SurfaceMaterial
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.config.material_gradient import Mount
@@ -429,27 +428,17 @@ def start_designs(scheme: Scheme, settings: MaterialGradientSettings, table: tup
                   ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None,
                   ) -> tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]]]:
     """開跑那一組起跑配置：原牆照 ``run.scene_wall_materials``、起跑設計照 ``run.designs_for``、准用清單對起跑配置核過
-    （:func:`_checked_allowed`）並展開到面片。開跑與建替身（#1082 段 2-8，裝進格子前先核固定材料）共用這一支，
+    （``start_config``）並展開到面片。開跑與建替身（#1082 段 2-8，裝進格子前先核固定材料）共用這一支，
     兩邊核的是同一組配置。綁定表（#1206，``ties``）也在這裡對起跑配置核，成對兩片不一樣就點名拒收。
     每一區的可調範圍（#1199，``ranges``）：起跑設計照它收窄，再跟准用清單一起對這一場的家族核（``fixed_surfaces.check_ranges``）；
     建替身也給（範圍只收窄、家族代號不變，替身照舊涵蓋；准用清單有固定材料時照投影後的起點核，逐塊審主線第三步 agy 高 新-01）。"""
-    # 起跑配置的原料住不載入 JAX 的那一檔（網頁行程核綁定也叫這一支，#1206 第 2 支；``run`` 接出去的是同一份）。
-    from aosr.gradient import start_config as run
-    from aosr.gradient.boundary import named_materials
-    from aosr.gradient.fixed_surfaces import check_mount_targets, expanded_ranges
-    from aosr.gradient.ties import check_ties_against_start
+    from aosr.gradient.start_config import scene_wall_materials, start_configuration
     from aosr.reporting.stage_three_plan import checked_corner_ties
 
-    kept = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
-    designs = run.designs_for(presets, settings, kept=kept, mount=mount, fixed_surfaces=fixed, max_depths=caps, table=table,
-                              ranges=ranges)
-    expanded = _checked_allowed(allowed, designs, settings, fixed, caps, table, ranges)
-    check_mount_targets(tuple((d.surface_id, d.preset_id) for d in designs), expanded, named_materials(kept),
-                        mount=mount, fixed_surfaces=fixed)
-    check_ties_against_start(ties, designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs]),
-                             settings=settings)
+    found = start_configuration(scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity), settings, table, presets,
+                                mount=mount, fixed=fixed, caps=caps, allowed=allowed, ties=ties, ranges=ranges)
     checked_corner_ties(scheme.scene.plan, scheme.scene.room_m, ties)  # 斜牆分區只准左右對稱成對（#2026 第二棒）
-    return designs, expanded
+    return found
 
 
 def _check_start_materials(materials: SearchMaterials, model: ReducedModel, scheme: Scheme, surrogate: Path,
@@ -536,42 +525,6 @@ def _start_scheme(root: Path, scheme_path: Path, content: bytes | None = None) -
     if scheme.scene.low_frequency_axis is None:
         raise ValueError("方案場景沒有 low_frequency_axis（低頻軸）：搜尋跑完之後終點量大峰要它，開始前就拒收")
     return scheme
-
-
-def _checked_allowed(allowed: dict[str, tuple[str, ...]], designs: tuple[SurfaceDesign, ...],
-                     settings: MaterialGradientSettings, fixed: dict[str, str],
-                     caps: dict[str, float], table: tuple[PresetMaterial, ...],
-                     ranges: Mapping[str, Mapping[str, ZoneRange]] | None = None) -> dict[str, tuple[str, ...]]:
-    """准用清單對起跑配置核一次（:func:`~aosr.gradient.fixed_surfaces.check_allowed_against_start`），回展開到面片的清單。
-    起跑配置任何一面直接寫固定材料都拒收（起點要是家族樣板或 none）。實測阻抗表照收（#1082 段 2-3d：六類評分照產品入口
-    表內／表外分流）。"""
-    from aosr.config.material_gradient import is_fixed_target
-    from aosr.gradient.fixed_surfaces import check_allowed_against_start, check_depth_targets, check_ranges, expanded_allowed_targets
-
-    surfaces = tuple((design.surface_id, design.preset_id) for design in designs)
-    if any(is_fixed_target(preset) for _, preset in surfaces):
-        raise ValueError("--presets 不能直接寫固定材料（fixed:…）：起點要是家族樣板或 none，固定材料從 --allowed 進來")
-    check_allowed_against_start(allowed, surfaces, settings, fixed_surfaces=fixed, max_depths=caps)
-    if ranges:
-        check_ranges(ranges, surfaces, settings, allowed=allowed)
-    expanded = expanded_allowed_targets(allowed, [name for name, _ in surfaces])
-    check_depth_targets(surfaces, settings, fixed_surfaces=fixed, max_depths=caps, allowed=allowed,
-                        fixed_materials=_listed_fixed_materials(expanded, table), ranges=ranges)
-    return expanded
-
-
-def _listed_fixed_materials(allowed: dict[str, tuple[str, ...]], table: tuple[PresetMaterial, ...]) -> dict[str, SurfaceMaterial]:
-    """准用清單列到的固定材料（``fixed:<代號>`` → 材料）；清單外的不讀。查法跟換樣板建設計那一把同一份
-    （:func:`~aosr.gradient.material_gradient.fixed_candidate_design`：構造清單裡代號就是 ``fixed:<代號>`` 的那一筆，
-    ``_start_materials`` 已把清單點名的固定材料接進來）；查不到的留給後面那一步照講拒收。"""
-    from pydantic import TypeAdapter
-
-    from aosr.config.material_gradient import is_fixed_target
-    from aosr.materials.construction_models import SurfaceMaterial
-
-    listed = {target for targets in allowed.values() for target in targets if is_fixed_target(target)}
-    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
-    return {preset.id: adapter.validate_python(preset.material) for preset in table if preset.id in listed}
 
 
 def _fixed_candidate_checks(model: ReducedModel, operators: FullOperators | None, designs: tuple[SurfaceDesign, ...],

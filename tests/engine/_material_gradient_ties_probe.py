@@ -38,6 +38,7 @@ from tests.engine._material_gradient_templates_probe import SYNTHETIC_SCORES
 from tests.engine._six_search_helpers import six_objective
 
 from aosr.config.material_gradient import SCHEME_MATERIAL, MaterialGradientSettings
+from aosr.gradient import descent
 from aosr.gradient import material_gradient as gradient_search
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
@@ -284,7 +285,7 @@ def main(argv: list[str]) -> int:
     directory, parts = Path(argv[0]), argv[1:]
     if parts == ["broken-worker"]:
         return _broken_worker(directory)
-    for module in (gradient_search, loop, rounds, run):
+    for module in (descent, gradient_search, loop, rounds, run):  # 下降那一段的計時住 descent（#2208 M1 搬出）
         setattr(module, "time", _Clock)
     output: Record = {}
     for part in parts:

@@ -4,7 +4,7 @@
 鍵的第一格是 :class:`CornerWall`（角名），第二格是區代號；排在六面外框牆之後，角照 ``CORNERS``（前左、前右、後左、後右）、
 同一角的區照方案的區序。整面斜牆不是設計面片（照固定材質當固定圖層），所以斜牆鍵一定帶區代號。沒有斜牆分區時鍵與鍵序逐位照舊。
 
-檔尾的 :class:`SlabRoomInput` 是「輸入與幾何 → 幾何離散」那一道交接的資料（第三階段直解）：房間殼、面片、切面、座標、頻率軸
+面片代號（「牆名@區代號」）的寫法也只住這裡。檔尾的 :class:`SlabRoomInput` 是「輸入與幾何 → 幾何離散」那一道交接的資料（第三階段直解）：房間殼、面片、切面、座標、頻率軸
 與網格設定，建好就不能改。外層翻譯用 :func:`slab_room_input` 造，下游只收這個型別。
 """
 from __future__ import annotations
@@ -89,6 +89,59 @@ def wall_patch_keys(keys: PatchKeys) -> tuple[WallPatchKey, ...]:
             raise ValueError(f"長方體的面片清單不收斜牆：{surface.wall_name()} {name!r}")
         found.append((surface, name))
     return tuple(found)
+
+
+# ── 面片代號 ──
+# 搜尋、帳本與網頁用的寫法：外框牆「牆名」、分區「牆名@區代號」、斜牆分區「角名@區代號」。@ 不在區代號字集，
+# 也不占變數的點或命令列的等號。整面斜牆不是設計面片，沒有面片代號。
+
+BoundaryKey: TypeAlias = Wall | PatchKey
+# 只有外框牆的鍵（長方體與舊呼叫端的寫法）；Mapping 的鍵型別不變（invariant），收材料表的型別另外列它一格。
+WallBoundaryKey: TypeAlias = Wall | WallPatchKey
+
+
+def surface_id(key: BoundaryKey) -> str:
+    wall, zone = key if isinstance(key, tuple) else (key, "")
+    return wall.wall_name() + ("@" + zone if zone else "")
+
+
+def patch_key(name: str) -> PatchKey:
+    """面片代號 → 面片鍵：外框牆「牆名」或「牆名@區代號」、斜牆分區「角名@區代號」（整面斜牆不是設計面片，不收）。"""
+    wall, separator, zone = name.partition("@")
+    found = surface_of(wall)
+    if (found is None or (separator and (not zone or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for c in zone)))
+            or (isinstance(found, CornerWall) and not zone)):
+        raise ValueError(f"面片代號不認識：{name!r}")
+    return found, zone
+
+
+def is_corner_surface(name: str) -> bool:
+    """面片代號是不是斜牆分區（「角名@區代號」）。"""
+    return isinstance(surface_of(name.partition("@")[0]), CornerWall)
+
+
+def surface_ids(keys: PatchKeys) -> tuple[str, ...]:
+    return tuple(surface_id(key) for key in keys)
+
+
+def design_patch_keys(names: Sequence[str]) -> PatchKeys:
+    return checked_patch_keys(tuple(patch_key(name) for name in names))
+
+
+def named_materials[K: BoundaryKey, V](materials: Mapping[K, V]) -> dict[str, V]:
+    return {surface_id(key): value for key, value in materials.items()}
+
+
+def material_keys[K: BoundaryKey, V](materials: Mapping[K, V]) -> PatchKeys:
+    names = named_materials(materials)
+    if all(isinstance(key, Wall) for key in materials):
+        return boundary_patches()
+    # 方案建立的字典已照 boundary_patches 排好；不要排序抹掉區序。
+    return design_patch_keys(tuple(names))
+
+
+def partition_identity(keys: PatchKeys) -> tuple[tuple[str, str], ...]:
+    return tuple((w.wall_name(), z) for w, z in keys) if keys != boundary_patches() else ()
 
 
 # ── 輸入與幾何 → 幾何離散的交接（SlabRoomInput.v1）──────────────────────────
@@ -315,3 +368,13 @@ def _check_points(what: str, points: NamedPoints, shell: RoomShell) -> None:
         for triangle in shell.shell:
             if _dot(_minus(point.as_tuple(), triangle.a), _unit_normal(triangle.a, triangle.b, triangle.c)) <= 0.0:
                 raise ValueError(f"{what} {name} 在 {point.as_tuple()}，不在房間裡（{triangle.layer} 那一面之外）；單位要用公尺")
+
+
+# ---- 座標的逐位寫法 ----
+
+PointHex = tuple[str, str, str]
+
+
+def points_hex(points: Mapping[str, Point]) -> dict[str, PointHex]:
+    """名字 → 三個座標的 ``float.hex()``（逐位，不經十進位）。"""
+    return {name: (float(point.x).hex(), float(point.y).hex(), float(point.z).hex()) for name, point in points.items()}

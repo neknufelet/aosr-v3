@@ -45,7 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule
-from aosr.gradient.material_gradient import Components, DescentResult
+from aosr.gradient.descent import Components, DescentResult
 from aosr.gradient.material_gradient_ledger import (
     CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, DirectSolve, ScoreConstants, SolvedRow, check_row_ties, check_same_point,
     check_scores, check_solved_rows, neighbours_at_one_point,
@@ -56,7 +56,7 @@ from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left, fixed_targets_of,
 )
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
-from aosr.gradient.template_rounds import (
+from aosr.gradient.template_rules import (
     CANDIDATE_SEPARATOR, TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS,
     TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_NO_IMPROVEMENT,
     TEMPLATE_STOP_NO_IMPROVEMENT_TIED, TEMPLATE_STOP_REASONS,

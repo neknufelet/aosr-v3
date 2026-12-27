@@ -24,11 +24,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings
-from aosr.gradient.material_gradient import (
+from aosr.config.material_gradient import MaterialGradientSettings
+from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, check_stop, checked_theta,
-    cavity_with, compiled_evaluator, design_top, fits_with, is_feasible, retune_cavities,
+    ChainObjective, Components, DescentResult, FloatVector, LoopStopReason, StopCheck, SurfaceDesign, Unestimable, check_stop,
+    checked_theta, cavity_with, compiled_evaluator, design_top, estimable, fits_with, is_feasible,
+    line_search_trials as line_search_trials, objective_reading, retune_cavities, retune_evaluation_bound as retune_evaluation_bound,
 )
 from aosr.gradient.descent_stop import check_rule_settings
 from aosr.gradient.extra_depth import depth_extras
@@ -36,7 +37,6 @@ from aosr.gradient.material_gradient_ledger import (
     CandidateJump, CandidateOutcome, MaterialGradientHeader, MaterialGradientRow, RoundDecision, append_rows,
     decision_row, descent_rows, jump_row, read_ledger, truncate_rows,
 )
-from aosr.gradient.material_gradient import objective_reading, estimable, Unestimable
 from aosr.gradient.matching_floor import accepted_index
 from aosr.gradient.search_progress import enter
 from aosr.gradient.ties import check_ties_hold, unit_offsets
@@ -202,22 +202,6 @@ def apply_candidate(theta_feasible: jax.Array | FloatVector, candidate: Candidat
 
 
 # ---- 求值預算 ----
-
-def line_search_trials(settings: DescentSettings) -> int:
-    """一步線搜尋最多試幾次：從 ``initial_step`` 起每次乘 ``backtrack_ratio``、不小於 ``min_step`` 的試探個數。
-
-    暖啟動（#1050）的第一個試探以 ``initial_step`` 封頂、往下每一個不大於這裡同序號的那一個
-    （:func:`aosr.gradient.material_gradient.first_trial`），所以開著暖啟動這仍是上界。"""
-    trials, trial = 0, settings.initial_step
-    while trial >= settings.min_step:
-        trials += 1
-        trial = settings.backtracked(trial)
-    return trials
-
-
-def retune_evaluation_bound(settings: MaterialGradientSettings) -> int:
-    """一段空腔重調最壞要求幾次目標：起點一次＋最多 K 步 × 每步最多試探數（庚二候選確認與庚三換樣板共用）。"""
-    return 1 + settings.retune.steps * line_search_trials(settings.descent)
 
 
 def round_evaluation_bound(settings: MaterialGradientSettings, candidate_count: int) -> int:
