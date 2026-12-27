@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from aosr.physics import fem_full_gpu
+from aosr.physics import gpu_factor
 from aosr.reporting import fem_devices, scheme_cli
 
 
@@ -17,7 +17,7 @@ def _no_device(*_args: object) -> object:
 
 
 def main() -> int:
-    setattr(fem_full_gpu, "nvmath_factor", _no_device)
+    setattr(gpu_factor, "nvmath_factor", _no_device)
     out = Path(sys.argv[sys.argv.index("--out") + 1])
     setattr(fem_devices, "gpu_lock_path", lambda slots: out.parent / "gpu.lock")
     return scheme_cli.main(sys.argv[1:])

@@ -167,10 +167,9 @@ dynamic_import_origins = [
 # 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
 # 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
 # 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
-# 今天真的還沒有東西的名單：純型別檔要到 K 階段才抽，直解新檔也還沒有一支在樹上。
+# 今天真的還沒有東西的名單：純型別檔還沒抽，網頁檔與看不出目的的啟動列也還沒有。
 declared_empty = [
   "direct_type_modules",
-  "direct_reachable_old",
   "direct_static_entries",
   "launch_declared",
   "identity_additions",
@@ -280,7 +279,9 @@ direct_entries = [
 ]
 # 直解那條鏈可以接的舊檔（沒有分組的那些）：新檔直接接的、鏈上的舊檔這次新接的，都要先核再寫進來。
 # 沒有人在用的不准先登記。
-direct_reachable_old = []
+direct_reachable_old = [
+  "aosr.physics.fem_sweep",
+]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
 direct_static_entries = []
 # 看不出目的的啟動列（命令列是別人傳進來的那一種）實際上跑誰，一列一筆「哪支檔 -> 哪支模組」；

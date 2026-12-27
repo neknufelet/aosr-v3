@@ -46,22 +46,22 @@ def prepare_fem_device(*, gpu_slots: int = 1) -> runtime.FemCompute:
 
     ``gpu_slots`` 是開分片的父行程在命令列寫的「這一段同時准幾支上卡」（規定表 gpu_processes，#1672）；別的入口一個位子。
 
-    顯卡那一支（:mod:`aosr.physics.fem_full_gpu`）在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
+    顯卡那一支（:mod:`aosr.physics.gpu_factor`）在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
     """
     compute = runtime.fem_compute()
     if compute.device == "gpu":
-        from aosr.physics.fem_full_gpu import nvmath_factor
         from aosr.physics.fem_sweep import use_gpu_factory
+        from aosr.physics.gpu_factor import nvmath_factor
         use_gpu_factory(nvmath_factor, max_relative_residual=current_gpu_limit(),
                         refinement_target=current_gpu_target(), lock_path=gpu_lock_path(slots=gpu_slots))
     return compute
 
 
 def current_gpu_limit() -> float:
-    """顯卡修正的收解上限：沿用建替身完整解那一格（``fem_reduced.toml``），不另立數字。"""
-    from aosr.config.fem_reduced import load_reduced_model_settings
+    """顯卡修正的收解上限：完整解共用那一格（``full_solve.toml``），不另立數字。"""
+    from aosr.config.full_solve import load_full_solve_settings
     from aosr.config.paths import config_path
-    return load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+    return load_full_solve_settings(config_path("full_solve.toml")).full_solve_max_relative_residual
 
 
 def current_gpu_target() -> float:

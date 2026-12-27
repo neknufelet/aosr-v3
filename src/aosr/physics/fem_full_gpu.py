@@ -1,12 +1,11 @@
 """cuDSS 單精度分解、CPU 雙精度殘差修正；沿用完整模型組裝與殘差上限（#1030）。"""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
-
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
+from aosr.physics import gpu_factor
 from aosr.physics.fem_reduced import FullOperators, FullSolver
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances
 # 修正迴圈與單精度分解器的介面搬到 fem_sweep（#1639，低頻有限元素的顯卡那一路共用）；名字照舊從這裡也拿得到。
@@ -14,57 +13,13 @@ from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS as MAX_REFINEMENT_STEPS
 from aosr.physics.fem_sweep import FactorFactory as FactorFactory
 from aosr.physics.fem_sweep import SinglePrecisionFactor as SinglePrecisionFactor
 from aosr.physics.fem_sweep import refine_to_limit
-
-
-class NvmathSolverOptions(Protocol):
-    """nvmath 1.0.0 選項中本票使用的欄位；上游以整數接收矩陣種類列舉。"""
-
-    sparse_system_type: int
-
-
-class NvmathMatrixTypes(Protocol):
-    """只描述本票使用的複數對稱種類；上游 MatrixType 是 IntEnum。"""
-
-    SYMMETRIC: int
-
-
-class NvmathAdvanced(Protocol):
-    """選用模組的具體介面；只收本票使用的 CPU 單精度運算元與選項。"""
-
-    DirectSolverMatrixType: NvmathMatrixTypes
-
-    def DirectSolver(self, a: csr_matrix[np.complex64], b: NDArray[np.complex64], *,
-                     options: NvmathSolverOptions | None = None) -> SinglePrecisionFactor: ...
-
-    # 上游是 dataclass，亦接受位置參數與預設值；此處只開本票使用的具名參數。
-    def DirectSolverOptions(self, *, sparse_system_type: int) -> NvmathSolverOptions: ...
-
-
-def nvmath_factor(a: csr_matrix[np.complex64], b: NDArray[np.complex64]) -> SinglePrecisionFactor:
-    """只有選 GPU 並真的解第一題才載入選用依賴；複數對稱不是 Hermitian（共軛對稱）。"""
-    if TYPE_CHECKING:
-        advanced: NvmathAdvanced
-    else:
-        import nvmath.sparse.advanced as advanced
-
-    return advanced.DirectSolver(a, b, options=advanced.DirectSolverOptions(
-        sparse_system_type=advanced.DirectSolverMatrixType.SYMMETRIC))
+# 工廠的正本在 gpu_factor（#2208，直解與正式重算共用，不帶降階那一串）；這裡是舊讀者的入口。
+from aosr.physics.gpu_factor import nvmath_factor as nvmath_factor
 
 
 def trial_solve() -> None:
-    """拿一題 2×2 複數對稱系統真的跑一次顯卡分解器（plan、factorize、solve、free）；解不出有限的數就丟錯。
-    建替身 auto 選裝置時在子行程裡叫它（驅動壞掉可能整個行程當掉或卡住，不能在建模行程裡試）。"""
-    a = csr_matrix(np.array([[2.0, 1.0], [1.0, 3.0]], dtype=np.complex64))
-    b = np.asfortranarray(np.ones((2, 1), dtype=np.complex64))
-    factor = nvmath_factor(a, b)
-    try:
-        factor.plan()
-        factor.factorize()
-        solution = np.asarray(factor.solve())
-    finally:
-        factor.free()
-    if not bool(np.all(np.isfinite(solution))):
-        raise RuntimeError("顯卡分解器試解出非有限數")
+    """:func:`aosr.physics.gpu_factor.trial_solve` 的舊入口（建替身的子行程照這個名字叫）；用這一支拿到的那個工廠。"""
+    gpu_factor.trial_solve(nvmath_factor)
 
 
 class GPUFullSolver(FullSolver):

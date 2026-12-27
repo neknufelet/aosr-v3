@@ -357,7 +357,7 @@ def test_search_cli_and_modal_children_get_the_device(monkeypatch: pytest.Monkey
 
 def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                              capsys: pytest.CaptureFixture[str]) -> None:
-    from aosr.physics import fem_full_gpu
+    from aosr.physics import gpu_factor
     from aosr.reporting import scheme_cli
     from tests.engine import _fem_shared_cases as cases
 
@@ -365,7 +365,7 @@ def test_fem_slice_reports_gpu_unavailable_and_writes_nothing(tmp_path: Path, mo
         raise RuntimeError("CUDA driver: no CUDA-capable device is detected")
 
     monkeypatch.setattr(runtime, "fem_compute", lambda **_: FemCompute("gpu", 6))
-    monkeypatch.setattr(fem_full_gpu, "nvmath_factor", no_device)
+    monkeypatch.setattr(gpu_factor, "nvmath_factor", no_device)
     from aosr.reporting import fem_devices
     monkeypatch.setattr(fem_devices, "gpu_lock_path", lambda slots: tmp_path / "gpu.lock")  # 不碰這台機器真的顯卡鎖
     monkeypatch.setattr(fem_sweep._GpuFactory, "factory", None)
