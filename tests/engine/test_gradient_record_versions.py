@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from pydantic import ValidationError
@@ -243,7 +243,7 @@ def _direct_project(**changes: object) -> Record:
         "program_fingerprint": "calc-v1:x", "capabilities_path": "capabilities.toml", "physics_identity": "physics-x", "mesh_hash": "mesh-x",
         "source_points": {"L": point}, "receiver_points": {"main": point}, "engine_commit": None, "started_at": "x"} | changes
     cuts = cast(dict[str, list[float]], whole["slab_cuts"])
-    values = cast(dict[str, Any], whole | {"slab_cuts": {name: tuple(at) for name, at in cuts.items()}})
+    values = whole | {"slab_cuts": {name: tuple(at) for name, at in cuts.items()}}
     draft = search_documents.DirectProject.model_construct(None, **values)
     return whole | {"gradient_id": search_documents.direct_gradient_id(draft)}
 
