@@ -136,23 +136,30 @@ def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]] | 
 
 
 def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[float], float]], *, frequencies_hz: Sequence[float],
-                     source_version: str) -> SlabRoomInput:
-    """長方形方案 → 直解的幾何輸入（``SlabRoomInput.v1``）；``slabs`` 每一片給（切面離牆幾公尺, 深度上限），沒有薄層的給空的。
+                     source_version: str, mesh: SlabMeshSettings | None = None) -> SlabRoomInput:
+    """方案 → 直解的幾何輸入（``SlabRoomInput.v1``）；``slabs`` 每一片給（切面離牆幾公尺, 深度上限），沒有薄層的給空的。
 
-    牆、分區、網格的頻率上限、每波長格數、亂數種子與焊接距離都跟正式 04 組有限元素時同一份。平面不是長方形的方案不收。"""
-    scene = scheme.scene
-    if scene.plan is not None:
-        raise ValueError("這一支只翻長方形的方案")
-    frame, weld = PlanFrame(Wall.X0.wall_name(), scene.room_m), load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    長方形與切角的平面都收。牆、分區、斜牆分區、網格的頻率上限、每波長格數、亂數種子與焊接距離都跟正式 04 組有限元素時同一份；
+    ``mesh`` 只給考卷換粗一點的網格用。"""
+    scene, plan = scheme.scene, scheme.scene.plan
+    weld = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    if plan is None:
+        frame = PlanFrame(Wall.X0.wall_name(), scene.room_m)
+        walls, limits = PlanWalls.rectangle(*frame.depth_width()), replace(plan_limits(), min_wall_m=weld)
+    else:
+        frame, walls, limits = plan.frame(scene.room_m), plan.plan_walls(scene.room_m), plan_limits()
     cells = {wall: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones if isinstance(zone, RectangleZone))
              for wall, zones in (scene.surface_zones_by_wall or {}).items()}
-    shell = zoned_room_shell(PlanWalls.rectangle(*frame.depth_width()), scene.room_m.Lz, replace(plan_limits(), min_wall_m=weld), frame,
-                             {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld)
+    corners = {corner: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones)
+               for corner, zones in ordered_corner_zones(None if plan is None else plan.corner_zones)}
+    shell = zoned_room_shell(walls, scene.room_m.Lz, limits, frame, {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld,
+                             corner_zones=corners)
     sources, receivers = scheme_points(scheme)
     return slab_room_input(
         shell, source_version=source_version, keys=scheme_patch_keys(scheme), slabs=slabs, sources=sources, receivers=receivers,
         frequencies_hz=frequencies_hz, length_unit=LENGTH_UNIT, frequency_unit=FREQUENCY_UNIT,
-        mesh=SlabMeshSettings(FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_ELEMENTS_PER_WAVELENGTH, scene.sound_speed_m_s, FEM_MESH_RANDOM_SEED, weld))
+        mesh=mesh or SlabMeshSettings(FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_ELEMENTS_PER_WAVELENGTH, scene.sound_speed_m_s,
+                                      FEM_MESH_RANDOM_SEED, weld))
 
 
 def _patch_names[K: BoundaryKey](materials: Mapping[K, object]) -> tuple[str, ...]:

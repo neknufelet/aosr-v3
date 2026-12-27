@@ -1,32 +1,36 @@
-"""搜尋單精度鏈：裝置常數明確入參、區域最高乘法精度、登記簿精度閘門。"""
+"""搜尋單精度鏈：裝置常數明確入參、區域最高乘法精度、登記簿精度閘門。
+
+三把閘門的尺都只從登記簿讀，沒登記就拒跑：六類搜尋目標（顯卡單精度對處理器雙精度）、直解的聲壓、直解的伴隨梯度
+（後兩把 #2208 B1，:func:`direct_sweep_comparison`、:func:`require_direct_rulers`）。求解常數是呼叫端自己的一包陣列，
+這支檔不認得是哪一種求解器：舊鏈交替身的常數，直解不用這個包裝。"""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Final, Literal, cast
+from typing import Final, Literal, Self, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from numpy.typing import NDArray
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
-from aosr.physics.fem_reduced_jax import ReducedConstants
+from aosr.gradient.six_category_gpu import SolverConstants, single_precision_tree
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 
 Device = Literal["cpu", "gpu"]
 CONTRACT: Final = "rom_search_gpu_single_vs_cpu_double"
 SIX_CATEGORY_CONTRACT: Final = "six_category_search_gpu_single_vs_cpu_double"
-Kernel = Callable[[jax.Array, ReducedConstants], tuple[jax.Array, GradientObjectiveArrays]]
+DIRECT_PRESSURE_CONTRACT: Final = "stage_three_direct_gpu_pressure_vs_cpu"
+DIRECT_GRADIENT_CONTRACT: Final = "stage_three_direct_gpu_gradient_vs_cpu"
+Kernel = Callable[..., tuple[jax.Array, GradientObjectiveArrays]]  # (θ, 求解常數)；求解常數的型別由呼叫端定
 Evaluation = tuple[tuple[jax.Array, GradientObjectiveArrays], jax.Array]
+type ConstantArrays = tuple[np.ndarray | jax.Array, ...]  # 包裝保管的那一包：呼叫端自己的具名組，每一格都是陣列
 
 
-def single_precision_constants(constants: ReducedConstants) -> ReducedConstants:
-    """一次轉換並放上裝置；呼叫端持有這一包，供整次搜尋的目標共用。"""
-    def put(value: np.ndarray | jax.Array) -> jax.Array:
-        dtype = jnp.complex64 if np.issubdtype(value.dtype, np.complexfloating) else (
-            jnp.bool_ if np.issubdtype(value.dtype, np.bool_) else jnp.float32)
-        return cast(jax.Array, jax.device_put(jnp.asarray(value, dtype=dtype)))
-    return cast(ReducedConstants, jax.tree.map(put, constants))
+def single_precision_constants[C: SolverConstants](constants: C) -> C:
+    """一次轉換並放上裝置；呼叫端持有這一包，供整次搜尋的目標共用。具名組進來、同一種具名組出去。"""
+    return cast(C, single_precision_tree(constants))
 
 
 class SinglePrecisionObjective:
@@ -38,11 +42,11 @@ class SinglePrecisionObjective:
 
     aosr_holds_device = True
 
-    def __init__(self, kernel: Kernel, constants: ReducedConstants, *,
-                 device_constants: ReducedConstants | None = None) -> None:
-        self.constants = single_precision_constants(constants) if device_constants is None else device_constants
+    def __init__(self, kernel: Kernel, constants: SolverConstants, *,
+                 device_constants: SolverConstants | None = None) -> None:
+        self.constants = cast(ConstantArrays, single_precision_constants(constants) if device_constants is None else device_constants)
 
-        def single(theta: jax.Array, arrays: ReducedConstants) -> tuple[jax.Array, GradientObjectiveArrays]:
+        def single(theta: jax.Array, arrays: SolverConstants) -> tuple[jax.Array, GradientObjectiveArrays]:
             with jax.default_matmul_precision("highest"):
                 value, aux = kernel(theta.astype(jnp.float32), arrays)
                 return value.astype(jnp.float64), jax.tree.map(lambda x: x.astype(jnp.float64), aux)
@@ -138,3 +142,51 @@ def _require_six_category_precision(comparison: PrecisionComparison) -> None:
             or categories != comparison.category_absolute_differences):
         raise ValueError(f'顯卡單精度 objective_total 絕對差 {difference!r}（absolute，無因次）超過或不符登記尺 {limit!r}；'
                          f'CPU 雙精度={comparison.cpu_double!r}，GPU 單精度={comparison.gpu_single!r}；拒絕搜尋')
+
+
+# ---- 直解的兩把尺：同模型、同軸、同係數，兩種裝置各自真解 ----
+
+class DirectSweepComparison(BaseModel):
+    """直解顯卡對處理器的逐頻讀數（量法住求解那一側的 ``compare_sweeps``）。梯度逐頻只留最差的那一個係數與它的鍵。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    frequencies_hz: tuple[float, ...]
+    pressure: tuple[float, ...]
+    gradient: tuple[float, ...]
+    gradient_keys: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def _same_length(self) -> Self:
+        if not self.frequencies_hz or len({len(row) for row in (self.frequencies_hz, self.pressure, self.gradient, self.gradient_keys)}) != 1:
+            raise ValueError("直解兩把尺的讀數要逐頻各一格，而且不能是空的")
+        if min(*self.pressure, *self.gradient) < 0.0:
+            raise ValueError("直解兩把尺的相對差不能是負的")
+        return self
+
+
+def direct_sweep_comparison(*, frequencies_hz: Sequence[float], coefficient_keys: Sequence[str], pressure: NDArray[np.float64],
+                            gradient: NDArray[np.float64] | None) -> DirectSweepComparison:
+    """``pressure`` 是 [頻]、``gradient`` 是 [頻, 係數] 的相對差；沒有梯度或有一格非有限就停，不當作零。"""
+    if gradient is None or gradient.shape != (len(frequencies_hz), len(coefficient_keys)) or not coefficient_keys:
+        raise ValueError("直解的兩把尺都要量：少了伴隨梯度，或形狀對不上")
+    for index, frequency in enumerate(frequencies_hz):
+        if not (np.isfinite(pressure[index]) and np.all(np.isfinite(gradient[index]))):
+            raise ValueError(f"直解顯卡對處理器的差在 {frequency:g} Hz 不是有限數；拒絕搜尋")
+    worst = np.argmax(gradient, axis=1)
+    return DirectSweepComparison(
+        frequencies_hz=tuple(frequencies_hz), pressure=tuple(pressure.tolist()),
+        gradient=tuple(float(row[at]) for row, at in zip(gradient, worst, strict=True)),
+        gradient_keys=tuple(coefficient_keys[int(at)] for at in worst))
+
+
+def require_direct_rulers(comparison: DirectSweepComparison) -> None:
+    """兩把都過才放行；超界就拒跑並點名頻率（梯度另點名係數），不改用別的裝置。"""
+    contracts = load_precision_contracts(default_precision_contracts_path())
+    for name, words, values in ((DIRECT_PRESSURE_CONTRACT, "聲壓", comparison.pressure), (DIRECT_GRADIENT_CONTRACT, "伴隨梯度", comparison.gradient)):
+        if name not in contracts:
+            raise ValueError(f"登記簿沒有 {name} 這把尺，量了也判不了；拒絕搜尋")
+        limit, worst = contracts[name].value, int(np.argmax(values))
+        if not values[worst] <= limit:
+            where = f"係數 {comparison.gradient_keys[worst]}、" if name == DIRECT_GRADIENT_CONTRACT else ""
+            raise ValueError(f"直解{words}顯卡對處理器的相對差 {values[worst]!r} 超過登記尺 {name}＝{limit!r}："
+                             f"{where}{comparison.frequencies_hz[worst]:g} Hz；拒絕搜尋")

@@ -2,11 +2,17 @@
 
 判法照搬 :func:`aosr.search.stage_one_nearby.own_path`（細算資料夾那一套）；這裡只把拒收換成給畫面的一句白話（不帶本機路徑、
 不帶 Errno），並列出存好的方案要讀的那幾個位置。檔不在不算拒收：照原本那一條回「不在了」。
+
+檔尾登記直解固定模型快取的位置（#2208 B3）：網頁只負責證明那個根是自己的，再把根交給計算那一側；讀寫與回收全住
+``src/aosr/gradient/direct_cache.py``，這裡不建、不清、不看內容。
 """
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Final
 
 from aosr.gui.zone_design import NAME, design_relative, places_relative
 from aosr.search.stage_one_nearby import OutsideFolder, own_path
@@ -30,3 +36,30 @@ def own_files(data_dir: Path, paths: Iterable[Path]) -> None:
             own_path(data_dir, path)
         except OutsideFolder as error:
             raise LinkedFile(f"讀檔前核到{error}；請助理檢查網頁資料夾裡的連結") from error
+
+
+# 跟 src/aosr/gradient/direct_cache.py 的 CACHE_PARTS 是同一個位置（考卷核相等）；網頁入口在切換到直解之前不匯入那支檔。
+_DIRECT_CACHE_PARTS: Final = ("cache", "stage3-direct", "v1")
+
+
+def direct_cache_dir(data_dir: Path) -> Path:
+    """直解固定模型快取的位置：在個別搜尋資料夾之外，一個網頁資料夾一處。"""
+    return data_dir.joinpath(*_DIRECT_CACHE_PARTS)
+
+
+def managed_cache_root(data_dir: Path) -> Path:
+    """核過才交給計算那一側的受管根：根與快取的每一層都不是連結、是這個使用者自己的資料夾；不是就丟 :class:`LinkedFile`。
+    還不存在的層不算拒收，也不建。只讀，畫面查狀態時可以叫。"""
+    if data_dir.is_symlink():
+        raise LinkedFile("網頁資料夾本身是連結，不拿來放計算快取")
+    own_files(data_dir, [direct_cache_dir(data_dir)])
+    here = data_dir
+    for part in ("", *_DIRECT_CACHE_PARTS):
+        here = here / part
+        try:
+            status = here.lstat()
+        except FileNotFoundError:
+            break
+        if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
+            raise LinkedFile(f"「{part or '網頁資料夾'}」不是這個使用者自己的資料夾，不拿來放計算快取")
+    return data_dir
