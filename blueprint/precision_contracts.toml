@@ -339,3 +339,21 @@ unit = "absolute"
 decision_paper = "stage-three-six-category-gpu-single-precision-ruler.md"
 truth = "同一 θ、同一替身與搜尋設定，顯卡單精度鏈對 CPU 雙精度的 objective_total（搜尋 J）絕對差，無因次；材料四路阻抗與替身聲壓單精度、最高矩陣乘法精度，評分前升 complex128，六類評分雙精度。2026-11-09 在 109 號房分區 10 點實測最大 1.26e-5，約 80 倍餘裕。product_total 與六類各自的差只記錄，閘門只看 J；不宣稱梯度誤差界。"
 mutant_test = "tests/engine/test_six_category_gpu.py::test_mutant_beyond_six_category_precision_contract_is_red"
+
+[[contract]]
+name = "stage_three_direct_gpu_pressure_vs_cpu"
+value = 9.313225746154785e-10
+display = "2^-30"
+unit = "relative"
+decision_paper = "stage-three-direct-adjoint-rulers.md"
+truth = "同一份固定模型、同一組軸與係數，顯卡單精度分解加雙精度修正對處理器雙精度 pydiso；逐頻把全部喇叭×座位的複數聲壓排成一列，差的二範數÷處理器那一列的二範數，跨頻率取最大，零參考只收恰零，非有限拒收。設計階段真顯卡實量 1.4e-12（轉錄自設計文件，合併前在真顯卡重量）；開跑前另抽 8 頻同尺比，超過拒跑。只證明兩種裝置同答案，不證明固定薄層等於實際厚度。"
+mutant_test = "tests/engine/test_fem_adjoint.py::test_direct_pressure_mutant_beyond_tolerance_is_red"
+
+[[contract]]
+name = "stage_three_direct_gpu_gradient_vs_cpu"
+value = 9.313225746154785e-10
+display = "2^-30"
+unit = "relative"
+decision_paper = "stage-three-direct-adjoint-rulers.md"
+truth = "同上兩邊，比聲壓對薄層與牆面係數的複數伴隨導數（複對稱、不取共軛）；逐頻、逐個係數把全部喇叭×座位排成一列，差的二範數÷處理器那一列的二範數，跨係數與頻率取最大，零參考只收恰零，非有限拒收。設計階段真顯卡實量 3.7e-12（轉錄自設計文件，合併前在真顯卡重量）；伴隨對中央差分的 1e-6 住考卷，不在這條。"
+mutant_test = "tests/engine/test_fem_adjoint.py::test_direct_gradient_mutant_beyond_tolerance_is_red"
