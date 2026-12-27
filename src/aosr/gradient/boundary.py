@@ -8,10 +8,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple, TypeAlias
 
-from aosr.geometry.shoebox import Wall
-from aosr.physics.fem_reduced_boundary import (
+from aosr.geometry.patch_keys import (
     CornerWall, PatchKey, PatchKeys, WallPatchKey, boundary_patches, checked_patch_keys, surface_of,
 )
+from aosr.geometry.shoebox import Wall
 from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme

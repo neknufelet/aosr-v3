@@ -11,23 +11,20 @@ from collections.abc import Sequence
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, low_frequency_axis_frequencies
+from aosr.geometry.patch_keys import boundary_patches
 from aosr.geometry.plan_zones import ZoneCell, zone_layer
-from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
 from aosr.physics.fem_helmholtz import Impedance
 from aosr.physics.report_plan import RoomPlan, ordered_corner_zones
 from aosr.physics.report_surfaces import mesh_partitions
-from aosr.physics.fem_reduced import FullOperators, export_plan_operators, export_room_operators
-from aosr.physics.fem_reduced_boundary import boundary_patches
+from aosr.physics.fem_reduced import export_plan_operators, export_room_operators
+from aosr.physics.full_operators import FullOperators
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.scheme import Scheme, effective_plan, plan_limits
+# 喇叭與座位座標的正本在 scheme_coordinates（#2208 K1）；舊讀者照舊從這裡拿得到。
+from aosr.reporting.scheme_coordinates import scheme_points as scheme_points
 from aosr.reporting.stage_three_plan import corner_rows
 from aosr.reporting.validation import checked_scheme_inputs
-
-
-def scheme_points(scheme: Scheme) -> tuple[dict[str, Point], dict[str, Point]]:
-    """方案的喇叭與座位座標（名字 → 點，座位照座位組的順序）：匯出算子與核替身位置走同一個取法。"""
-    return dict(scheme.speakers), {point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points}
 
 
 def export_operators(

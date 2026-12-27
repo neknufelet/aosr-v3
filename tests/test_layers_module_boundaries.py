@@ -66,7 +66,7 @@ def _toml(value: object) -> str:
 def _bare_card() -> Card:
     """真卡，但三類登記與第四階段入口先拿掉：小樹自己要哪幾條就自己加。"""
     card = Card()
-    for key in ("allow", "calculation_targets", "identity_entries", "surrogate_readers"):
+    for key in ("allow", "calculation_targets", "direct_reachable_old", "identity_entries", "surrogate_readers"):
         card.settings[key] = []
     return card
 

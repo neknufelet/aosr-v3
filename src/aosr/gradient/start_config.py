@@ -14,6 +14,7 @@ from aosr.config.construction_presets import ConstructionPreset, load_constructi
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.material_gradient import MOUNT_RIGID, MaterialGradientSettings, Mount
 from aosr.config.paths import config_path
+from aosr.geometry.patch_keys import CornerWall, PatchKey, boundary_patches
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import BoundaryKey, material_keys, named_materials, scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange
@@ -21,7 +22,6 @@ from aosr.gradient.fixed_surfaces import designs_with_fixed, designs_with_max_de
 from aosr.gradient.surface_design import SurfaceDesign, wall_designs_from_presets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.search_library import PresetMaterial
-from aosr.physics.fem_reduced_boundary import CornerWall, PatchKey, boundary_patches
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
