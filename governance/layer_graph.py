@@ -497,10 +497,11 @@ def _record_launches(out: FileNode, tree: ast.Module, nodes: list[ast.AST], sett
     for node, clear, aims, cwd in _launch_rows(tree, nodes):
         targets: set[str] = set()
         for kind, text in aims:
-            if kind == _PATH:
-                targets |= set(known.scripts(posixpath.join(cwd, text)))
-            elif kind == _MODULE:
+            if kind != _CODE:
                 targets |= {name for name in (text, f"{text}{DOT}__main__") if name in known.modules}
+                # 換了工作目錄，``-m 模組`` 認的是那個資料夾裡的檔：換成路徑再接起來認
+                script = text if kind == _PATH else text.replace(DOT, "/") + PYTHON_SUFFIX if cwd else ""
+                targets |= set(known.scripts(posixpath.join(cwd, script)))
             else:
                 try:
                     code = ast.parse(text)

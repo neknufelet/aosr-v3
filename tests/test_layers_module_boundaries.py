@@ -1215,8 +1215,8 @@ FROM_REPORTS = f", cwd='{FOLDER}/reporting')\n"
 
 @pytest.mark.parametrize("tail", [
     f"'{FOLDER}/physics/../{{0}}/{{1}}.py'])\n", f"'{FOLDER}/./{{0}}/{{1}}.py'])\n",
-    "'../{0}/{1}.py']" + FROM_REPORTS, "'-c', 'from aosr.{0} import {1}'])\n", "'-Ic', CODE.strip()] + REST)\n",
-], ids=["中間往上", "中間一點", "換了工作目錄", "短程式", "看不出的短程式"])
+    "'../{0}/{1}.py']" + FROM_REPORTS, f"'-m', '{{1}}'], cwd='{FOLDER}/{{0}}')\n", "'-c', 'from aosr.{0} import {1}'])\n", "'-Ic', CODE.strip()] + REST)\n",
+], ids=["中間往上", "中間一點", "換了工作目錄", "到資料夾裡跑模組", "短程式", "看不出的短程式"])
 def test_script_path_and_inline_code_are_resolved(tmp_path: Path, tail: str) -> None:
     """路徑先消掉上一層與工作目錄再認；``-c`` 的短程式剖開來看它拿誰。兩道門都要。"""
     run = "import subprocess\nsubprocess.run(['python', "
@@ -1251,16 +1251,16 @@ def test_interpreter_options_eat_their_own_value(tmp_path: Path, argv: str, red:
         assert hits == []
 
 
-NAMESAKE = "def probe() -> None:\n    command = ['nvidia-smi']\n    subprocess.run(command)\n"
+NAMESAKE = "command = ['nvidia-smi', '-L']\ndef probe() -> None:\n    command = ['nvidia-smi']\n    subprocess.run(command)\n"
 
 
 def test_argument_does_not_borrow_a_namesake(history: History) -> None:
-    """別支函式裡同名的變數看得出目的，不代表這支函式的參數也看得出；新增一列一樣的也算新的。"""
+    """別支函式裡、或檔案最上層同名的變數看得出目的，不代表這支函式的參數也看得出；新增一列一樣的也算新的。"""
     before = {**CLEAN, "gradient.cli": "import subprocess\n" + NAMESAKE}
     history.start(before, _with_scheme)
     fresh = "def new_task(command: list[str]) -> None:\n    subprocess.run(command)\n"
     once = {**before, "gradient.cli": before["gradient.cli"] + fresh}
-    _only(history.now(once, _with_scheme), _src("gradient.cli", 6), "看不出目的")
+    _only(history.now(once, _with_scheme), _src("gradient.cli", 7), "看不出目的")
     history.start(once, _with_scheme)
     assert history.now(once, _with_scheme) == []
     assert history.now({**once, "gradient.cli": once["gradient.cli"] + fresh.replace("new_task", "again")}, _with_scheme)
