@@ -13,7 +13,7 @@
 離開碼：0 跑完（也寫 ``result.json``）、1 失敗（錯誤原文寫標準錯誤、也記進狀態檔）、3 停止記號或中斷（SIGTERM、SIGHUP
 在 ``__main__`` 轉成 KeyboardInterrupt）。停止記號在每兩次求值之間查；帳本停在最後一列寫完整的地方。
 
-``endpoint`` 模式做終點（:func:`aosr.gradient.direct_finish.run_endpoint`），不寫狀態檔（終點不是搜尋狀態機的一段）、不看停止記號：
+``endpoint`` 模式做終點（:func:`aosr.gradient.direct_finish.run_direct_endpoint`），不寫狀態檔（終點不是搜尋狀態機的一段）、不看停止記號：
 0 寫完 ``endpoint.json``、1 失敗（錯誤原文寫標準錯誤）、3 中斷。
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ from aosr import runtime
 from aosr.gradient import folder_files
 from aosr.gradient.cli import search_threads
 from aosr.gradient.descent import SearchStopped, StopCheck, Unestimable
-from aosr.gradient.direct_finish import run_endpoint
+from aosr.gradient.direct_finish import run_direct_endpoint
 from aosr.gradient.direct_start import resume_search, run_search
 from aosr.gradient.folder_files import LEDGER_FILE, STATUS_FILE, GradientStatus, State
 from aosr.gradient.material_gradient_ledger import read_ledger
@@ -131,7 +131,7 @@ def run_endpoint_worker(folder: Path) -> int:
     try:
         if runtime.jax_settings() != ("cpu", True):
             raise RuntimeError(f"終點子行程要中央處理器＋雙精度，生效的是 {runtime.jax_settings()!r}")
-        run_endpoint(folder)
+        run_direct_endpoint(folder)
     except KeyboardInterrupt:
         sys.stderr.write("終點被中斷；endpoint.json 沒寫\n")
         return EXIT_STOPPED

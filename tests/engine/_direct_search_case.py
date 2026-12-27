@@ -10,6 +10,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.gradient.folder_files import PROJECT_FILE
+from aosr.gradient.formal_04 import formal_context
 from aosr.geometry.patch_keys import named_materials
 from aosr.gradient import direct_start
 from aosr.gradient.result_documents import (
@@ -17,7 +18,6 @@ from aosr.gradient.result_documents import (
 )
 from aosr.gradient.search_steps import GradientProblem
 from aosr.gradient.template_rounds import TemplateContext
-from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.scheme import Scheme, scheme_from_document
 from tests.engine._direct_case import CAVITY_M, WOOL_M, scheme_document
 from tests.engine._hand_objective import HandObjective
@@ -52,7 +52,7 @@ def written_project(folder: Path, **changes: object) -> DirectProject:
     path.write_text(json.dumps(scheme_document()), encoding="utf-8")
     scheme = scheme_from_document(json.loads(path.read_bytes()))
     plan = direct_start.search_plan(scheme, settings_path=SETTINGS, capabilities_path=CAPABILITIES, purpose=scheme.purpose, max_steps=None)
-    point = ("0x1.0p+0",) * 3
+    point, version = ("0x1.0p+0",) * 3, formal_context(scheme.purpose, capabilities_path=CAPABILITIES, engine_commit=None).version
     fields: Record = {
         "format_version": DIRECT_PROJECT_VERSION, "solver": "direct", "input_version": "v-a", "direct_model_digest": "4" * 64,
         "slab_cuts": {plan.room.searched_name: (CAVITY_M, CAVITY_M + WOOL_M)}, "refinement_target": 1e-9, "residual_limit": 1e-9,
@@ -60,8 +60,8 @@ def written_project(folder: Path, **changes: object) -> DirectProject:
         "scheme_sha256": file_sha256(path), "presets": plan.presets, "purpose": scheme.purpose, "settings_path": str(SETTINGS),
         "settings_fingerprint": plan.settings.fingerprint, "template_settings_fingerprint": plan.settings.full_fingerprint,
         "objective_settings_fingerprint": direct_start._objective_fingerprint(scheme.purpose),
-        "program_fingerprint": calculation_fingerprint(capabilities_path=CAPABILITIES), "capabilities_path": str(CAPABILITIES),
-        "physics_identity": "phys-hand", "mesh_hash": "mesh-hand", "source_points": {"left": point}, "receiver_points": {"main": point},
+        "program_fingerprint": version.program_fingerprint, "capabilities_path": str(CAPABILITIES),
+        "physics_identity": version.physics_identity, "mesh_hash": "mesh-hand", "source_points": {"left": point}, "receiver_points": {"main": point},
         "engine_commit": "c" * 40, "started_at": "2026-12-27T09:25:00+08:00", "mount": "on_wall", "fixed_surfaces": plan.fixed, "device": "cpu",
         "allowed_targets": plan.allowed} | changes
     name = direct_gradient_id(DirectProject.model_construct(None, **{"gradient_id": "0" * 32, **fields}))

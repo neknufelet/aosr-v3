@@ -1353,7 +1353,8 @@ def test_real_card_names_every_retiring_module_one_by_one() -> None:
 
 def test_real_card_borrowers_and_the_two_doors() -> None:
     assert set(setting_strings(SETTINGS, "scheme_borrowers")) == {
-        f"aosr.gradient.{name}" for name in ("material_reach", "direct_start", "legacy_documents", "job_actions")}
+        f"aosr.gradient.{name}" for name in (
+            "material_reach", "direct_start", "legacy_documents", "job_actions", "direct_finish", "formal_04")}
     assert set(setting_strings(SETTINGS, "scheme_borrow_symbols")) == {
         "Scheme", "Scene", "load_scheme", "scheme_from_document"}
     assert set(setting_strings(SETTINGS, "direct_entries")) == {

@@ -16,6 +16,7 @@ import jax
 import numpy as np
 import pytest
 
+from tests.engine._formal_case import StageFour, Tamper
 from tests.engine._old_job_case import Record, nothing_written
 
 CHOSEN, ORIGINAL = "scheme-endpoint.json", "scheme-original.json"
@@ -33,8 +34,9 @@ def double_precision() -> Iterator[None]:
 @pytest.fixture(scope="module", autouse=True)
 def shared_plan() -> Iterator[None]:
     from tests.engine._direct_search_case import one_plan
+    from tests.engine._formal_case import one_version
 
-    with one_plan():
+    with one_plan(), one_version():
         yield
 
 
@@ -57,55 +59,6 @@ def folder(finished_search: Path, tmp_path: Path) -> Path:
     return Path(shutil.copytree(finished_search, tmp_path / "search"))
 
 
-def solved_pairs(scheme: Record) -> list[Record]:
-    """04 自己逐頻解完的樣子：每支喇叭對每個座位一對，方案那條低頻軸逐點帶複數聲壓與它的能量，更高的頻點三格都空。
-
-    聲壓是自編的：直達加一次反射，兩段路長隨那一對不同，相位隨頻率轉。"""
-    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
-
-    low, whole = low_frequency_axis_frequencies(LowFrequencyAxis(str(cast(Record, scheme["scene"])["low_frequency_axis"])))
-    seats = [str(point["receiver_id"]) for point in cast(list[Record], cast(Record, scheme["receiver_set"])["points"])]
-    pairs: list[Record] = []
-    for speaker in cast(Record, scheme["speakers"]):
-        for receiver in seats:
-            path_m = 2.0 + 0.1 * len(pairs)
-            points: list[Record] = []
-            for frequency in whole:
-                turn = -2j * cmath.pi * frequency / 343.0
-                pressure = cmath.exp(turn * path_m) / path_m + 0.4 * cmath.exp(turn * 1.7 * path_m) / path_m
-                values = (float(abs(pressure) ** 2), pressure.real, pressure.imag) if frequency in low else (None, None, None)
-                points.append({"frequency_hz": frequency, **dict(zip(PARTS, values, strict=True))})
-            pairs.append({"speaker_id": speaker, "receiver_id": receiver, "report": {"points": points}})
-    return pairs
-
-
-Tamper = Callable[[list[Record]], object]
-
-
-class StageFour:
-    """記下每一次的命令列，照方案檔寫一份報告；``changes`` 改報告裡的欄位，``tamper`` 就地改逐對的低頻，``code`` 是離開碼。"""
-
-    def __init__(self, *, code: int = 0, write: bool = True, then: Callable[[Path], None] | None = None, tamper: Tamper | None = None,
-                 **changes: object) -> None:
-        self.asked: list[tuple[str, ...]] = []
-        self._code, self._write, self._then, self._tamper, self._changes = code, write, then, tamper, changes
-
-    def __call__(self, arguments: Sequence[str]) -> tuple[int, str]:
-        self.asked.append(tuple(arguments))
-        scheme, report = Path(arguments[1]), Path(arguments[3])
-        assert not report.exists()  # 上一次留下的報告先收掉
-        if self._write:
-            given = cast(Record, json.loads(scheme.read_bytes()))
-            pairs = solved_pairs(given)
-            if self._tamper is not None:
-                self._tamper(pairs)
-            document = {"scheme": given, "physics_identity": "phys-hand", "fem_device": "cpu", "pairs": pairs} | self._changes
-            report.write_text(json.dumps(document), encoding="utf-8")
-        if self._then is not None:
-            self._then(scheme)
-        return self._code, "它印的最後一句"
-
-
 def _wool(path: Path) -> object:
     zones = cast(Record, cast(Record, json.loads(path.read_bytes())["scene"])["surface_zones_by_wall"])
     zone = next(item for item in cast(list[Record], zones["x0"]) if item["id"] == "a")
@@ -114,13 +67,13 @@ def _wool(path: Path) -> object:
 
 def test_endpoint_sends_both_schemes_to_the_formal_stage_four(folder: Path) -> None:
     """兩份各送一次、只帶方案與能力表；選定的是搜尋選的那個規格，原方案一格沒動；紀錄的摘要全對得上。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
     from aosr.gradient.result_documents import direct_finished, read_direct_endpoint, read_direct_project
     from aosr.reporting.scheme import scheme_from_document
 
     project, run = read_direct_project(folder), StageFour()
     assert direct_finished(folder, endpoint=False) and not direct_finished(folder, endpoint=True)
-    record = run_endpoint(folder, run=run)
+    record = run_direct_endpoint(folder, run=run)
     assert [Path(asked[1]).name for asked in run.asked] == [CHOSEN, ORIGINAL]
     for asked, (scheme, report) in zip(run.asked, REPORTS.items(), strict=True):
         assert asked == ("run", str(folder / scheme), "--out", str(folder / report), "--capabilities", project.capabilities_path,
@@ -135,10 +88,10 @@ def test_endpoint_sends_both_schemes_to_the_formal_stage_four(folder: Path) -> N
 @pytest.mark.parametrize("name", [*WRITTEN, "result.json", "ledger.jsonl", "templates.jsonl"])
 def test_finished_check_notices_any_changed_file(folder: Path, name: str) -> None:
     """做完的終點，任何一份檔後來被改過一個位元組就不算做完。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
     from aosr.gradient.result_documents import direct_finished
 
-    run_endpoint(folder, run=StageFour())
+    run_direct_endpoint(folder, run=StageFour())
     with (folder / name).open("ab") as target:
         target.write(b" ")
     assert not direct_finished(folder, endpoint=True)
@@ -146,12 +99,12 @@ def test_finished_check_notices_any_changed_file(folder: Path, name: str) -> Non
 
 def test_finished_endpoint_is_never_rewritten(folder: Path) -> None:
     """算過的終點再叫一次就拒收，一個檔都不碰，也不再開 04。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
 
-    run_endpoint(folder, run=StageFour())
+    run_direct_endpoint(folder, run=StageFour())
     again = StageFour()
     with nothing_written(folder), pytest.raises(ValueError, match="已經算過"):
-        run_endpoint(folder, run=again)
+        run_direct_endpoint(folder, run=again)
     assert again.asked == []
 
 
@@ -182,14 +135,15 @@ def _touched(scheme: Path) -> None:
     ids=["離開碼不是零", "沒寫報告", "算了別份方案", "物理身分不同", "低頻用了顯卡", "沒說低頻用什麼算", "有一對是注入的能量", "一對都沒有", "方案途中被改"])
 def test_endpoint_refuses_a_report_it_cannot_trust(folder: Path, run: StageFour, said: str) -> None:
     """報告對不上就不寫 ``endpoint.json``，也不往下算第二份；段落檔收掉，重跑照樣做得完。"""
-    from aosr.gradient.direct_finish import FormalRunFailed, run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.formal_04 import FormalRunFailed
 
     run.asked.clear()
     with pytest.raises(FormalRunFailed, match=said):
-        run_endpoint(folder, run=run)
+        run_direct_endpoint(folder, run=run)
     assert len(run.asked) == 1
     assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
-    assert run_endpoint(folder, run=StageFour()).chosen.scheme_file == CHOSEN
+    assert run_direct_endpoint(folder, run=StageFour()).chosen.scheme_file == CHOSEN
 
 
 def _phased(turn: complex) -> Tamper:
@@ -270,27 +224,29 @@ FORGED: dict[str, tuple[Tamper, str]] = {
 @pytest.mark.parametrize("name", FORGED)
 def test_endpoint_refuses_low_frequencies_it_did_not_solve(folder: Path, name: str) -> None:
     """除了動過的那一處，整份都是合格報告：混進別處的能量、編出來的相位、不是數的格子、缺對缺點，一律不寫 ``endpoint.json``。"""
-    from aosr.gradient.direct_finish import FormalRunFailed, run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.formal_04 import FormalRunFailed
 
     tamper, said = FORGED[name]
     with pytest.raises(FormalRunFailed, match=f"不是 04 自己逐頻解的.*{said}"):
-        run_endpoint(folder, run=StageFour(tamper=tamper))
+        run_direct_endpoint(folder, run=StageFour(tamper=tamper))
     assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
 
 
 def test_endpoint_phase_file_follows_each_formal_run(folder: Path) -> None:
     """畫面讀的那一格：算選定規格時是 ``endpoint``，算原牆時是 ``baseline``。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
 
     seen: list[object] = []
-    run_endpoint(folder, run=StageFour(then=lambda scheme: seen.append(json.loads((folder / "endpoint-phase.json").read_bytes())["phase"])))
+    run_direct_endpoint(folder, run=StageFour(then=lambda scheme: seen.append(json.loads((folder / "endpoint-phase.json").read_bytes())["phase"])))
     assert seen == ["endpoint", "baseline"]
 
 
 @pytest.mark.parametrize("given", [("--fem-parts", "x"), ("--fem-parts=x",), ("--room-prep", "x"), ("--room-prep=x",)])
 def test_formal_run_refuses_energies_made_elsewhere(given: tuple[str, ...]) -> None:
     """命令列夾帶搜尋（或別處）算好的低頻聲壓、房間預備就不開行程；04 只准自己算。"""
-    from aosr.gradient.direct_finish import FormalRunFailed, run_stage_four, stage_four_arguments
+    from aosr.gradient.direct_finish import run_stage_four, stage_four_arguments
+    from aosr.gradient.formal_04 import FormalRunFailed
 
     arguments = stage_four_arguments(Path("a.json"), Path("b.json"), capabilities=Path("c.toml"), engine_commit=None)
     assert not any(item.startswith(("--fem-parts", "--room-prep", "--fem-device")) for item in arguments)
@@ -301,7 +257,7 @@ def test_formal_run_refuses_energies_made_elsewhere(given: tuple[str, ...]) -> N
 @pytest.mark.parametrize("name", ["result.json", "ledger.jsonl", "templates.jsonl"])
 def test_endpoint_needs_a_result_rebuilt_from_the_books(folder: Path, name: str) -> None:
     """結果檔要由兩本帳重建得出來：少一份、被改過都拒收，04 一次都不開，段落檔不留。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
 
     path, run = folder / name, StageFour()
     if name == "result.json":
@@ -311,7 +267,7 @@ def test_endpoint_needs_a_result_rebuilt_from_the_books(folder: Path, name: str)
         path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
     before = {item.name for item in folder.iterdir()}
     with pytest.raises(ValueError):
-        run_endpoint(folder, run=run)
+        run_direct_endpoint(folder, run=run)
     assert run.asked == [] and {item.name for item in folder.iterdir()} == before
 
 
@@ -337,7 +293,7 @@ def test_inputs_check_names_what_changed(tmp_path: Path) -> None:
 
 def test_report_shows_a_direct_search_at_every_stage(folder: Path, tmp_path: Path) -> None:
     """文字報告：沒跑完、跑完沒終點、有終點、帳本被改過，各印自己的話；只讀。"""
-    from aosr.gradient.direct_finish import run_endpoint
+    from aosr.gradient.direct_finish import run_direct_endpoint
     from aosr.gradient.direct_report import report_text
     from tests.engine._direct_search_case import written_project
 
@@ -349,7 +305,7 @@ def test_report_shows_a_direct_search_at_every_stage(folder: Path, tmp_path: Pat
         text = report_text(folder)
     assert "（直接求解）" in text and "搜尋總分 13，" in text and "x0@a：skeleton_wool_on_wall，厚 50 mm，空腔 50 mm" in text and "16000" in text
     assert "終點還沒做" in text and "最大殘差" in text
-    run_endpoint(folder, run=StageFour())
+    run_direct_endpoint(folder, run=StageFour())
     assert all(name in report_text(folder) for name in REPORTS.values())
     with (folder / "templates.jsonl").open("ab") as target:
         target.write(b" ")

@@ -26,6 +26,7 @@ from aosr.gradient.folder_files import (
     DOCUMENTS, ENDPOINT_FILE, FOLDER_DOCUMENTS, LEDGER_FILE, OLD_RULER_RERUN_TEXT, PROJECT_FILE, PROXY_RERUN_TEXT, RESULT_FILE, TEMPLATES_FILE,
     refuse_write_into, require_direct, require_writable_version,
 )
+from aosr.gradient.formal_records import FormalComparisonIdentity, FormalScores, PressureGap
 from aosr.gradient.ties import Ties
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -299,18 +300,26 @@ def write_json_atomic(path: Path, value: BaseModel) -> None:
 
 
 class FormalRun(BaseModel):
-    """一份正式 04：算的是哪一份方案、報告檔放哪（相對於搜尋資料夾），各自整份的 SHA-256。"""
+    """一份正式 04：算的是哪一份方案、報告檔放哪（相對於搜尋資料夾），各自整份的 SHA-256。報告檔就是正式 04 的結果檔。
+
+    ``key`` 是這一份的鑰匙（方案內容加哪一版 04），``scores`` 抄正式排名的結論，``reused`` 是沿用同版同內容算好的那一份、這次沒重算。"""
 
     model_config = _FROZEN
     scheme_file: str = Field(min_length=1)
     scheme_sha256: str = Field(pattern=_SHA256)
     report_file: str = Field(min_length=1)
     report_sha256: str = Field(pattern=_SHA256)
+    key: str | None = Field(default=None, pattern=_SHA256, exclude_if=lambda value: value is None)
+    scores: FormalScores | None = Field(default=None, exclude_if=lambda value: value is None)
+    reused: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
 
 class DirectEndpointRecord(BaseModel):
-    """``endpoint.json`` v7：直接求解的終點（#2208）。選定規格與原牆各有一份正式 04；分數看那兩份報告，這裡不另存一套。
-    兩本帳與結果檔的摘要用來認過期，同 v6。"""
+    """``endpoint.json`` v7：直接求解的終點（#2208）。選定規格與原牆各有一份正式 04；分數以那兩份報告為準，這裡抄的只為了
+    不必每次開報告檔。兩本帳與結果檔的摘要用來認過期，同 v6。
+
+    ``comparison`` 是跟別份規格比之前要先對的身分；``search_total`` 是搜尋自己的總分，跟正式 04 的差只報不判；``pressure_gap`` 只有
+    搜尋交得出複數聲壓時才有；``exported_scheme``／``exported_scheme_sha256`` 就是選定規格那一份方案，04 頁採用時照舊認這兩格。"""
 
     model_config = _FROZEN
     format_version: Literal["aosr.material_gradient_endpoint.v7"]
@@ -324,11 +333,26 @@ class DirectEndpointRecord(BaseModel):
     finished_at: str
     engine_commit: str | None
     device: Device = "cpu"
+    comparison: FormalComparisonIdentity | None = Field(default=None, exclude_if=lambda value: value is None)
+    search_total: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    pressure_gap: PressureGap | None = Field(default=None, exclude_if=lambda value: value is None)
+    exported_scheme: str | None = Field(default=None, min_length=1, exclude_if=lambda value: value is None)
+    exported_scheme_sha256: str | None = Field(default=None, pattern=_SHA256, exclude_if=lambda value: value is None)
+    seconds: float | None = Field(default=None, ge=0.0, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _two_runs(self) -> Self:
         if self.chosen.scheme_sha256 == self.original.scheme_sha256 or self.chosen.report_file == self.original.report_file:
             raise ValueError("選定規格與原牆要各是一份方案、各有一份 04 報告")
+        full = (self.comparison, self.search_total, self.exported_scheme, self.exported_scheme_sha256, self.chosen.key, self.original.key,
+                self.chosen.scores, self.original.scores)
+        if len({value is None for value in full}) != 1:
+            raise ValueError("比較身分、搜尋總分、匯出方案與兩份 04 的鑰匙、分數要一起記")
+        if self.comparison is not None and self.comparison.original_key != self.original.key:
+            raise ValueError("比較身分綁的原牆跟這裡的原牆 04 不是同一份")
+        if self.exported_scheme is not None and (self.exported_scheme, self.exported_scheme_sha256) != (
+                self.chosen.scheme_file, self.chosen.scheme_sha256):
+            raise ValueError("匯出方案要就是選定規格那一份")
         return self
 
 
@@ -338,24 +362,31 @@ def read_direct_endpoint(folder: Path) -> DirectEndpointRecord:
     return DirectEndpointRecord.model_validate_json((folder / ENDPOINT_FILE).read_bytes())
 
 
+def endpoint_stale_reasons(folder: Path, gradient_id: str, record: DirectEndpointRecord) -> list[str]:
+    """v7 終點對現在這個資料夾還算不算數：搜尋身分、兩本帳、結果檔、兩份方案與兩份 04 報告都要等於終點綁的；回對不上的那幾件。"""
+    bound = [(LEDGER_FILE, record.result_ledger_sha256, "帳本檔"), (TEMPLATES_FILE, record.result_template_ledger_sha256, "換樣板帳本檔"),
+             (RESULT_FILE, record.result_sha256, RESULT_FILE)]
+    for run, words in ((record.chosen, "選定規格"), (record.original, "原牆")):
+        bound += [(run.scheme_file, run.scheme_sha256, f"{words}的方案檔"), (run.report_file, run.report_sha256, f"{words}的 04 報告檔")]
+    reasons = [] if record.gradient_id == gradient_id else [f"{ENDPOINT_FILE} 的 gradient_id 不是這次搜尋的"]
+    for name, wanted, words in bound:
+        try:
+            if file_sha256(folder / name) != wanted:
+                reasons.append(f"{words}跟終點綁的不同")
+        except OSError:
+            reasons.append(f"{words}讀不到")
+    return reasons
+
+
 def direct_finished(folder: Path, *, endpoint: bool) -> bool:
     """直解的搜尋（或它的終點）真的做完了：結果檔記的兩本帳、終點記的結果、兩份方案與兩份 04 報告，摘要全對得上。
     讀不懂、對不上都是沒做完。結果檔是兩本帳都收尾之後才寫的最後一個檔。"""
-    def same(name: str, digest: str) -> bool:
-        return file_sha256(folder / name) == digest
-
     try:
         project, result = read_direct_project(folder), read_result(folder)
-        ledgers = same(LEDGER_FILE, result.ledger_sha256) and same(TEMPLATES_FILE, result.template_ledger_sha256)
-        if result.gradient_id != project.gradient_id or not ledgers:
+        ledgers = (file_sha256(folder / LEDGER_FILE), file_sha256(folder / TEMPLATES_FILE))
+        if result.gradient_id != project.gradient_id or ledgers != (result.ledger_sha256, result.template_ledger_sha256):
             return False
-        if not endpoint:
-            return True
-        record = read_direct_endpoint(folder)
-        recorded = (record.gradient_id, record.result_ledger_sha256, record.result_template_ledger_sha256)
-        return (recorded == (project.gradient_id, result.ledger_sha256, result.template_ledger_sha256) and same(RESULT_FILE, record.result_sha256)
-                and all(same(formal.scheme_file, formal.scheme_sha256) and same(formal.report_file, formal.report_sha256)
-                        for formal in (record.chosen, record.original)))
+        return not endpoint or not endpoint_stale_reasons(folder, project.gradient_id, read_direct_endpoint(folder))
     except (OSError, ValueError):
         return False
 
