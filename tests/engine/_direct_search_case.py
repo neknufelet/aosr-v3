@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 from aosr.config.paths import config_path
 from aosr.gradient.folder_files import PROJECT_FILE
@@ -14,13 +18,31 @@ from aosr.gradient.result_documents import (
 from aosr.gradient.search_steps import GradientProblem
 from aosr.gradient.template_rounds import TemplateContext
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.scheme import scheme_from_document
+from aosr.reporting.scheme import Scheme, scheme_from_document
 from tests.engine._direct_case import CAVITY_M, WOOL_M, scheme_document
 from tests.engine._hand_objective import HandObjective
 from tests.engine._old_job_case import Record
 
 SIGMA = 2  # θ 裡流阻率是第幾格（前兩格是釘死的棉厚與空腔）
 SETTINGS, CAPABILITIES = config_path("material_gradient.toml"), config_path("capabilities.toml")
+
+
+@contextmanager
+def one_plan() -> Iterator[None]:
+    """這一段裡同一份方案、同一組參數的設計清單與評分常數只真的算一次（一次約 1.2 秒，跟資料夾、時鐘、帳本都無關），之後給同一份。
+
+    核對輸入（指紋、摘要、每片做法）每次照跑，考的東西一件不少；方案或參數換了就重算。要在雙精度已開時叫到第一次。"""
+    real = direct_start.search_plan
+    kept: dict[tuple[object, ...], direct_start.SearchPlan] = {}
+
+    def shared(scheme: Scheme, *, settings_path: Path, capabilities_path: Path, purpose: str, max_steps: int | None) -> direct_start.SearchPlan:
+        key = (scheme.model_dump_json(), settings_path, capabilities_path, purpose, max_steps)
+        if key not in kept:
+            kept[key] = real(scheme, settings_path=settings_path, capabilities_path=capabilities_path, purpose=purpose, max_steps=max_steps)
+        return kept[key]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(direct_start, "search_plan", shared)
+        yield
 
 
 def written_project(folder: Path, **changes: object) -> DirectProject:

@@ -29,6 +29,14 @@ def double_precision() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(scope="module", autouse=True)
+def shared_plan() -> Iterator[None]:
+    from tests.engine._direct_search_case import one_plan
+
+    with one_plan():
+        yield
+
+
 # ---- 3.1 → 3.2：值、分項、梯度、折點 ----
 
 def _descend(case: str, *, should_stop: Callable[[], bool] | None = None, **changes: object) -> tuple[object, object]:

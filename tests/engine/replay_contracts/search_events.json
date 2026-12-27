@@ -103,12 +103,12 @@
   {
    "name": "已經有帳本又從頭開",
    "restart": true,
-   "says": ""
+   "says": "Errno 17.*ledger\\.jsonl"
   },
   {
    "name": "帳本中間少一列",
    "drop_row": 1,
-   "says": ""
+   "says": "第 1 列的步序是 2.*從 0 連號"
   }
  ]
 }

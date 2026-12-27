@@ -36,5 +36,7 @@ def changed(document: object, path: list[str | int], value: object) -> object:
 
 
 def rejects(name: str) -> list[tuple[str, Record]]:
-    """每一種必拒的改法：（名字, 內容）。"""
-    return [(str(item["name"]), item) for item in cast(list[Record], sample(name)["rejects"])]
+    """每一種必拒的改法：（名字, 內容）。要比訊息的那一格不准是空字串——空的跟什麼都比得中，等於沒考。"""
+    items = cast(list[Record], sample(name)["rejects"])
+    assert all(item.get("says", name) for item in items), f"{name} 有反例沒寫要講哪一句"
+    return [(str(item["name"]), item) for item in items]
