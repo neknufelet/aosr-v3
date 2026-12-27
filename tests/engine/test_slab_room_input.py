@@ -54,7 +54,8 @@ def _build(shell: RoomShell, keys: PatchKeys, **changes: object) -> SlabRoomInpu
         "sources": SOURCES, "receivers": SEATS, "frequencies_hz": AXIS, "length_unit": "m", "frequency_unit": "Hz",
         "mesh": SlabMeshSettings(max_frequency_hz=300.0, elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1,
                                  weld_m=1e-4)}
-    return slab_room_input(shell, **{**given, **changes})  # type: ignore[arg-type]  # 考卷逐格換掉一個欄位
+    build: Callable[..., SlabRoomInput] = slab_room_input  # 逐格換欄位，連錯型別的值也要塞得進去
+    return build(shell, **{**given, **changes})
 
 
 def _rectangle(**changes: object) -> SlabRoomInput:
@@ -76,7 +77,8 @@ def _patch(room: SlabRoomInput, wall: str, zone: str = "") -> SlabPatch:
 def _with(room: SlabRoomInput, wall: str, zone: str, **changes: object) -> SlabRoomInput:
     """只換一片裡的一格，其餘照舊。"""
     old = _patch(room, wall, zone)
-    new = replace(old, **changes)  # type: ignore[arg-type]  # 考卷逐格換掉一個欄位
+    swap: Callable[..., SlabPatch] = replace
+    new = swap(old, **changes)
     return replace(room, patches=tuple(new if patch is old else patch for patch in room.patches))
 
 
@@ -300,10 +302,9 @@ def test_input_is_frozen_hashable_and_cut_off_from_the_callers_data() -> None:
     sources["left"] = Point(2.0, 2.0, 1.0)
     slabs.clear()
     assert room.digest() == before and room == _rectangle()
-    with pytest.raises(FrozenInstanceError):
-        room.frequencies_hz = (1.0,)  # type: ignore[misc]  # 就是要考它改不動
-    with pytest.raises(FrozenInstanceError):
-        room.patches[0].depth_limit_m = 0.3  # type: ignore[misc]  # 同上
+    for part, field in ((room, "frequencies_hz"), (room.patches[0], "depth_limit_m")):
+        with pytest.raises(FrozenInstanceError):
+            setattr(part, field, getattr(part, field))
 
 
 @pytest.mark.parametrize("change", [
