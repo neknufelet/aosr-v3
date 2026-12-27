@@ -26,9 +26,9 @@ from aosr.gradient.descent_stop import (
     STOP_STEP as STOP_STEP, STOP_UNESTIMABLE as STOP_UNESTIMABLE, StopReason, descent_ended, gains_too_little as gains_too_little,
 )
 from aosr.gradient.extra_depth import (
-    InterfaceMove, KinkedGradient, KinkStep, cavity_with_extras, checked_kinks, cone_projection_any, depth_extras,
+    InterfaceMove, KinkedGradient, KinkStep, cavity_with_extras, checked_kinks, cone_projection_any, depth_extras, depth_ranges,
     design_top as design_top, extra_start, extras_total, fits_with_extras, floor_choice, kink_step, layered as layered,
-    nearest_choice, project_sum, split_extras as split_extras, stack_exceeds_cap, start_is_moved,
+    nearest_choice, project_sum, split_extras as split_extras, stack_exceeds_cap, start_is_moved, within_span,
 )
 from aosr.gradient.matching_floor import crosses_matching_floor, floor_state
 from aosr.gradient.surface_design import SurfaceDesign as SurfaceDesign
@@ -654,6 +654,8 @@ def _smooth_walk(objective: ChainObjective, theta0: jax.Array | FloatVector, bou
 def _direct_walk(objective: KinkedObjective, theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],
                  limits: Sequence[DepthLimit], tied_cells: Cells, *, smallest: float) -> _Walk[FloatVector, KinkedGradient]:
     """直解：每一個試探步長都重新投影、綁定、選邊（:func:`~aosr.gradient.extra_depth.kink_step`）；沒有會變好的方向就不求值。
+    投影除了盒界與總深上限，還守這一點的斜率管得到的總深範圍（:func:`~aosr.gradient.extra_depth.depth_ranges`）：回溯縮步也守，
+    所以沒有一次求值落在跨刀或沒驗過的深度上。
 
     可下降方向的範數用最小步長 ``smallest`` 真的試走一次的位移除以步長：折點兩側斜率不同，沒有單一條梯度可以取範數；
     左右都不會變好（也沒有沿著折走的路）時是 0。"""
@@ -664,8 +666,15 @@ def _direct_walk(objective: KinkedObjective, theta0: jax.Array | FloatVector, bo
     free, links = lower < upper, [_limit_indices(limit) for limit in limits]
 
     def step(theta: FloatVector, gradient: KinkedGradient, trial: float) -> KinkStep:
-        return kink_step(theta, gradient, trial, lambda moved: project_to_limits(moved, lower, upper, limits),
-                         free=free, links=links, tied=tied_cells)
+        held, spans = depth_ranges(gradient, theta, tied_cells)
+        low, high = np.where(held, theta, lower), np.where(held, theta, upper)
+
+        def project(moved: FloatVector) -> FloatVector:
+            point = project_to_limits(moved, low, high, limits)
+            for span in spans:
+                point = within_span(moved, point, low, high, span)
+            return point
+        return kink_step(theta, gradient, trial, project, free=free & ~held, links=[*links, *(span.cells for span in spans)], tied=tied_cells)
 
     def evaluate(theta: FloatVector) -> KinkedEvaluation:
         output, gradient = objective.evaluate(theta.copy())

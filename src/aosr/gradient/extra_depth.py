@@ -254,11 +254,28 @@ def two_sided(name: str, mapping: tuple[tuple[int, float], ...], theta: FloatVec
     return placed._replace(cuts_m=(placed.position(theta),), slopes=(left, right))
 
 
+class DepthSpan(NamedTuple):
+    """一塊貼材的總深（``offset_m`` ＋ Σ θ[``cells``]）從目前這一點能連續走到哪裡：合計要留在 ``low_m``～``high_m``。
+
+    這一段是求值那一刻的材料與切面決定的，出了這一段斜率就不算數（板材跨刀是跳階，太深的沒驗過）。上下限相同是整塊不准連續動總深；
+    要換到別段只能整個換掉、拿真分數比。管的是合計，不是逐格：棉加厚、空腔減一樣多照走。"""
+
+    name: str
+    cells: tuple[int, ...]
+    offset_m: float
+    low_m: float
+    high_m: float
+
+
 class KinkedGradient(NamedTuple):
-    """一次求值的偏導：``direct`` 是不經界面位置的直接參數項（逐格），``interfaces`` 是每個界面的左右斜率與位置映射。"""
+    """一次求值的偏導：``direct`` 是不經界面位置的直接參數項（逐格），``interfaces`` 是每個界面的左右斜率與位置映射。
+    這條斜率管到哪裡也一起交：``spans`` 是每塊貼材的總深走得到的範圍，``pinned`` 是現在不准連續動的格；下降的每一次試走都要守
+    （:func:`depth_ranges`）。"""
 
     direct: FloatVector
     interfaces: tuple[InterfaceSlopes, ...] = ()
+    spans: tuple[DepthSpan, ...] = ()
+    pinned: tuple[int, ...] = ()
 
     def finite(self) -> bool:
         return bool(np.all(np.isfinite(self.direct))) and all(
@@ -284,7 +301,52 @@ def checked_kinks(gradient: KinkedGradient, size: int) -> KinkedGradient:
             raise ValueError(f"界面 {item.name} 的位置映射與切面要有限")
         if any(first >= last for first, last in itertools.pairwise(item.cuts_m)) or len(item.slopes) != len(item.cuts_m) + 1:
             raise ValueError(f"界面 {item.name} 的切面要由小到大、斜率要比切面多一格：{len(item.cuts_m)} 刀、{len(item.slopes)} 格")
+    for span in gradient.spans:
+        if not span.cells or len(set(span.cells)) != len(span.cells) or any(not 0 <= index < size for index in span.cells):
+            raise ValueError(f"{span.name} 的總深範圍要指到 θ 長度 {size} 內、不重複的格：{span.cells}")
+        if not all(math.isfinite(value) for value in (span.offset_m, span.low_m, span.high_m)) or span.low_m > span.high_m:
+            raise ValueError(f"{span.name} 的總深範圍要是有限數、由小到大：{span.low_m}～{span.high_m}")
     return gradient
+
+
+# ---- 總深走得到的範圍 ----
+
+_FAR_M: Final = 1e3  # 試走的落點離盒子這麼遠就當成這麼遠：再遠都投到同一個角附近，只避免溢位
+
+
+def depth_ranges(gradient: KinkedGradient, theta: FloatVector, tied: Sequence[tuple[int, int]]) -> tuple[NDArray[np.bool_], tuple[DepthSpan, ...]]:
+    """從 ``theta`` 試走之前：（哪幾格這一次不准動, 哪幾組的合計 Σ θ 只准在哪裡）。綁定的兩片一起走：一格不准動另一格也不准，
+    範圍取兩片都收得下的那一段。目前這一點一定收得下（切面上的浮點尾數不算出界）。"""
+    held = np.zeros(theta.size, dtype=bool)
+    held[[*gradient.pinned, *(index for span in gradient.spans if span.low_m == span.high_m for index in span.cells)]] = True
+    partner = {first: second for pair in tied for first, second in (pair, pair[::-1])}
+    for first, second in partner.items():
+        held[second] |= held[first]
+    ranges: dict[tuple[int, ...], tuple[float, float]] = {}
+    for span in gradient.spans:
+        here = math.fsum(float(theta[index]) for index in span.cells)
+        low, high = min(span.low_m - span.offset_m, here), max(span.high_m - span.offset_m, here)
+        for cells in dict.fromkeys((span.cells, tuple(partner.get(index, index) for index in span.cells))):
+            least, most = ranges.get(cells, (-math.inf, math.inf))
+            ranges[cells] = max(least, low), min(most, high)
+    return held, tuple(DepthSpan(str(cells), cells, 0.0, low, high) for cells, (low, high) in ranges.items() if not held[list(cells)].all())
+
+
+def within_span(moved: FloatVector, point: FloatVector, lower: FloatVector, upper: FloatVector, span: DepthSpan) -> FloatVector:
+    """``point`` 是 ``moved`` 投回盒界與總深上限之後的點；它的合計出了 ``span`` 就換成盒界內、合計剛好在那一端、離 ``moved``
+    最近的點。最近點是每一格減同一個位移再收進盒界，合計隨位移只減不增、是折線，照折點內插就是答案。"""
+    cells = list(span.cells)
+    total = span.offset_m + float(np.sum(point[cells]))
+    if span.low_m <= total <= span.high_m:
+        return point
+    target = (span.high_m if total > span.high_m else span.low_m) - span.offset_m
+    low, high = lower[cells], upper[cells]
+    values = np.clip(np.nan_to_num(moved[cells]), low - _FAR_M, high + _FAR_M)
+    bends = np.sort(np.concatenate((values - low, values - high)))
+    totals = np.asarray([float(np.sum(np.clip(values - bend, low, high))) for bend in bends])
+    result = point.copy()
+    result[cells] = np.clip(values - np.interp(target, totals[::-1], bends[::-1]), low, high)
+    return result
 
 
 class InterfaceMove(NamedTuple):

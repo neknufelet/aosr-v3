@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -45,7 +46,7 @@ from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRou
 from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
 from aosr.gradient.direct_reach import MaterialReach, scheme_reach
 from aosr.gradient.export_materials import materials_from_surfaces
-from aosr.gradient.extra_depth import InterfaceSlopes, KinkedGradient
+from aosr.gradient.extra_depth import DepthSpan, InterfaceSlopes, KinkedGradient
 from aosr.gradient.fixed_surfaces import ranged_starts
 from aosr.gradient.folder_files import LEDGER_FILE, PREFLIGHT_FILE, RESULT_FILE
 from aosr.gradient.gpu import Device
@@ -64,7 +65,7 @@ from aosr.gradient.surface_design import SurfaceDesign, design_template_material
 from aosr.gradient.template_rounds import TemplateContext
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.search_library import SNAPSHOT_FILE
-from aosr.materials.slab_coefficients import SlabCoefficients, SlabDesign, SlabLayout, SweepCoefficients, frozen_variables
+from aosr.materials.slab_coefficients import DepthWindow, SlabCoefficients, SlabDesign, SlabLayout, SweepCoefficients, frozen_variables
 from aosr.physics.direct_api import (
     BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, formal_gpu_factor, slab_room_model, try_gpu_factor,
 )
@@ -383,7 +384,9 @@ class DirectChainObjective:
 
     def _slope(self, score: DirectScore, coefficients: SweepCoefficients, columns: tuple[int, ...],
                pullback: Callable[[Sequence[NDArray[np.complex128]]], NDArray[np.float64]]) -> KinkedGradient:
-        """兩條路加起來：係數那一條分成平滑的與材料面左右各一格，阻抗那一條都是平滑的。"""
+        """兩條路加起來：係數那一條分成平滑的與材料面左右各一格，阻抗那一條都是平滑的。
+
+        係數那一支算出的總深範圍（``depth_windows``）與不准連續動的格一起交出去，找法每一次試走都守。"""
         size = len(self._still)
         if score.partials is None:
             return KinkedGradient(np.full(size, np.nan))
@@ -394,7 +397,15 @@ class DirectChainObjective:
         direct[self._still | np.isin(np.arange(size), sorted(held))] = 0.0
         return KinkedGradient(direct, tuple(
             InterfaceSlopes(item.name, tuple((columns[place], weight) for place, weight in item.mapping), item.cuts_m, item.slopes, item.offset_m)
-            for item in parts.interfaces))
+            for item in parts.interfaces), tuple(_span(window, coefficients, columns) for window in coefficients.depth_windows),
+            tuple(int(index) for index in np.flatnonzero(self._still)))
+
+
+def _span(window: DepthWindow, coefficients: SweepCoefficients, columns: tuple[int, ...]) -> DepthSpan:
+    """一區的總深範圍改寫成 θ 的格號；不在參數裡的層（不調的、不能連續調的）算進 ``offset_m``。"""
+    own = [coefficients.parameter_keys.index(item.key) for item in window.parameter_limits]
+    return DepthSpan(window.zone, tuple(columns[place] for place in own),
+                     window.depth_m - math.fsum(coefficients.theta[place] for place in own), window.low_m, window.high_m)
 
 
 def start_theta(setup: SearchSetup) -> NDArray[np.float64]:
