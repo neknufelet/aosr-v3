@@ -4,28 +4,37 @@
 """
 from __future__ import annotations
 
+import cmath
 import json
+import math
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import cast
 
 import jax
+import numpy as np
 import pytest
 
 from tests.engine._old_job_case import Record, nothing_written
 
 CHOSEN, ORIGINAL = "scheme-endpoint.json", "scheme-original.json"
 REPORTS = {CHOSEN: "stage-four-chosen.json", ORIGINAL: "stage-four-original.json"}
-# 04 自己解的低頻點帶複數聲壓；沒有低頻的高頻點不帶。
-SOLVED: Record = {"report": {"points": [{"fem_energy": 0.25, "fem_pressure_real": 0.3, "fem_pressure_imag": -0.4}, {"fem_energy": None}]}}
-INJECTED: Record = {"report": {"points": [{"fem_energy": 0.25}, {"fem_energy": None}]}}
 WRITTEN = (CHOSEN, ORIGINAL, *REPORTS.values())
+PARTS = ("fem_energy", "fem_pressure_real", "fem_pressure_imag")
 
 
 @pytest.fixture(autouse=True)
 def double_precision() -> Iterator[None]:
     with jax.enable_x64():
+        yield
+
+
+@pytest.fixture(scope="module", autouse=True)
+def shared_plan() -> Iterator[None]:
+    from tests.engine._direct_search_case import one_plan
+
+    with one_plan():
         yield
 
 
@@ -48,20 +57,49 @@ def folder(finished_search: Path, tmp_path: Path) -> Path:
     return Path(shutil.copytree(finished_search, tmp_path / "search"))
 
 
-class StageFour:
-    """記下每一次的命令列，照方案檔寫一份報告；``changes`` 改報告裡的欄位，``code`` 是離開碼。"""
+def solved_pairs(scheme: Record) -> list[Record]:
+    """04 自己逐頻解完的樣子：每支喇叭對每個座位一對，方案那條低頻軸逐點帶複數聲壓與它的能量，更高的頻點三格都空。
 
-    def __init__(self, *, code: int = 0, write: bool = True, then: Callable[[Path], None] | None = None, **changes: object) -> None:
+    聲壓是自編的：直達加一次反射，兩段路長隨那一對不同，相位隨頻率轉。"""
+    from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
+
+    low, whole = low_frequency_axis_frequencies(LowFrequencyAxis(str(cast(Record, scheme["scene"])["low_frequency_axis"])))
+    seats = [str(point["receiver_id"]) for point in cast(list[Record], cast(Record, scheme["receiver_set"])["points"])]
+    pairs: list[Record] = []
+    for speaker in cast(Record, scheme["speakers"]):
+        for receiver in seats:
+            path_m = 2.0 + 0.1 * len(pairs)
+            points: list[Record] = []
+            for frequency in whole:
+                turn = -2j * cmath.pi * frequency / 343.0
+                pressure = cmath.exp(turn * path_m) / path_m + 0.4 * cmath.exp(turn * 1.7 * path_m) / path_m
+                values = (float(abs(pressure) ** 2), pressure.real, pressure.imag) if frequency in low else (None, None, None)
+                points.append({"frequency_hz": frequency, **dict(zip(PARTS, values, strict=True))})
+            pairs.append({"speaker_id": speaker, "receiver_id": receiver, "report": {"points": points}})
+    return pairs
+
+
+Tamper = Callable[[list[Record]], object]
+
+
+class StageFour:
+    """記下每一次的命令列，照方案檔寫一份報告；``changes`` 改報告裡的欄位，``tamper`` 就地改逐對的低頻，``code`` 是離開碼。"""
+
+    def __init__(self, *, code: int = 0, write: bool = True, then: Callable[[Path], None] | None = None, tamper: Tamper | None = None,
+                 **changes: object) -> None:
         self.asked: list[tuple[str, ...]] = []
-        self._code, self._write, self._then, self._changes = code, write, then, changes
+        self._code, self._write, self._then, self._tamper, self._changes = code, write, then, tamper, changes
 
     def __call__(self, arguments: Sequence[str]) -> tuple[int, str]:
         self.asked.append(tuple(arguments))
         scheme, report = Path(arguments[1]), Path(arguments[3])
         assert not report.exists()  # 上一次留下的報告先收掉
         if self._write:
-            document = {"scheme": json.loads(scheme.read_bytes()), "physics_identity": "phys-hand", "fem_device": "cpu",
-                        "pairs": [SOLVED, SOLVED]} | self._changes
+            given = cast(Record, json.loads(scheme.read_bytes()))
+            pairs = solved_pairs(given)
+            if self._tamper is not None:
+                self._tamper(pairs)
+            document = {"scheme": given, "physics_identity": "phys-hand", "fem_device": "cpu", "pairs": pairs} | self._changes
             report.write_text(json.dumps(document), encoding="utf-8")
         if self._then is not None:
             self._then(scheme)
@@ -117,6 +155,16 @@ def test_finished_endpoint_is_never_rewritten(folder: Path) -> None:
     assert again.asked == []
 
 
+def low_points(pair: Record) -> list[Record]:
+    return [point for point in cast(list[Record], cast(Record, pair["report"])["points"]) if point["fem_energy"] is not None]
+
+
+def _only_energy(pairs: list[Record]) -> None:
+    """有一對只剩能量：別處算好交進來的就是這個樣子。"""
+    for point in low_points(pairs[-1]):
+        point.update(fem_pressure_real=None, fem_pressure_imag=None)
+
+
 def _touched(scheme: Path) -> None:
     scheme.write_bytes(scheme.read_bytes() + b"\n")
 
@@ -128,7 +176,7 @@ def _touched(scheme: Path) -> None:
     (StageFour(physics_identity="phys-別版"), "物理身分"),
     (StageFour(fem_device="gpu"), "不是 04 自己用處理器算的"),
     (StageFour(fem_device=None), "不是 04 自己用處理器算的"),
-    (StageFour(pairs=[SOLVED, INJECTED]), "別處交進來的能量"),
+    (StageFour(tamper=_only_energy), "別處交進來的能量"),
     (StageFour(pairs=[]), "別處交進來的能量"),
     (StageFour(then=_touched), "被改過")],
     ids=["離開碼不是零", "沒寫報告", "算了別份方案", "物理身分不同", "低頻用了顯卡", "沒說低頻用什麼算", "有一對是注入的能量", "一對都沒有", "方案途中被改"])
@@ -142,6 +190,92 @@ def test_endpoint_refuses_a_report_it_cannot_trust(folder: Path, run: StageFour,
     assert len(run.asked) == 1
     assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
     assert run_endpoint(folder, run=StageFour()).chosen.scheme_file == CHOSEN
+
+
+def _phased(turn: complex) -> Tamper:
+    """每一頻都換成「能量開根號再乘同一個相位」；能量照新的聲壓重算，兩格對得起來，只有相位是假的。"""
+    def change(pairs: list[Record]) -> None:
+        for point in low_points(pairs[-1]):
+            pressure = math.sqrt(cast(float, point["fem_energy"])) * turn
+            point.update(fem_energy=float(abs(pressure) ** 2), fem_pressure_real=pressure.real, fem_pressure_imag=pressure.imag)
+    return change
+
+
+def _flipping(pairs: list[Record]) -> None:
+    """相位只在兩個相反的方向之間跳：實數的駐波乘上一個常數相位。"""
+    for index, point in enumerate(low_points(pairs[-1])):
+        pressure = math.sqrt(cast(float, point["fem_energy"])) * cmath.exp(0.7j) * (-1) ** (index // 5)
+        point.update(fem_energy=float(abs(pressure) ** 2), fem_pressure_real=pressure.real, fem_pressure_imag=pressure.imag)
+
+
+def _single_precision(pairs: list[Record]) -> None:
+    """常數相位用單精度算過，每一頻只差一點捨入。"""
+    _phased(cmath.exp(0.7j))(pairs)
+    for point in low_points(pairs[-1]):
+        real, imag = (float(np.float32(cast(float, point[name]))) for name in PARTS[1:])
+        point.update(fem_energy=float(abs(complex(real, imag)) ** 2), fem_pressure_real=real, fem_pressure_imag=imag)
+
+
+def _partly_flat(pairs: list[Record]) -> None:
+    """只有中間三個低頻點的聲壓是能量開根號湊的，其餘都是真的。"""
+    for point in low_points(pairs[-1])[90:93]:
+        size = math.sqrt(cast(float, point["fem_energy"]))
+        point.update(fem_energy=size**2, fem_pressure_real=size, fem_pressure_imag=0.0)
+
+
+def _one(name: str, value: object) -> Tamper:
+    """只換最後一對中間一個低頻點的一格。"""
+    return lambda pairs: low_points(pairs[-1])[90].update({name: value})
+
+
+def _next_energy(pairs: list[Record]) -> None:
+    """能量只差最後一位。"""
+    point = low_points(pairs[-1])[90]
+    point["fem_energy"] = math.nextafter(cast(float, point["fem_energy"]), math.inf)
+
+
+def _emptied(where: slice) -> Tamper:
+    """最後一對的這幾個低頻點三格都不見。"""
+    return lambda pairs: [point.update(dict.fromkeys(PARTS)) for point in low_points(pairs[-1])[where]]
+
+
+def _cut(pairs: list[Record]) -> None:
+    """最後一對少交一整列低頻點。"""
+    cast(list[Record], cast(Record, pairs[-1]["report"])["points"]).pop(90)
+
+
+def _beyond(**given: float) -> Tamper:
+    """低頻軸以外的頻點也帶了東西。"""
+    def change(pairs: list[Record]) -> None:
+        cast(list[Record], cast(Record, pairs[-1]["report"])["points"])[len(low_points(pairs[-1]))].update(given)
+    return change
+
+
+FORGED: dict[str, tuple[Tamper, str]] = {
+    "零相位": (_phased(1.0 + 0.0j), "相位"), "常數相位": (_phased(cmath.exp(0.7j)), "相位"), "相位只在兩頭跳": (_flipping, "相位"),
+    "常數相位帶單精度捨入": (_single_precision, "相位"), "只有一段是零相位": (_partly_flat, "相位"),
+    "有一點聲壓是零": (lambda pairs: low_points(pairs[-1])[90].update(dict.fromkeys(PARTS, 0.0)), "相位"),
+    "能量是別的規格的": (_one("fem_energy", 999.0), "能量"), "能量差最後一位": (_next_energy, "能量"),
+    "聲壓不是數": (_one("fem_pressure_real", math.nan), "有限"), "聲壓無限大": (_one("fem_pressure_imag", math.inf), "有限"),
+    "能量不是數": (_one("fem_energy", math.nan), "有限"), "聲壓是文字": (_one("fem_pressure_real", "0.3"), "有限"),
+    "聲壓是真假值": (_one("fem_pressure_imag", True), "有限"), "聲壓空了一格": (_one("fem_pressure_imag", None), "有限"),
+    "整對沒有低頻": (_emptied(slice(None)), "低頻點"), "少一個低頻點": (_emptied(slice(90, 91)), "低頻點"), "少一列": (_cut, "低頻點"),
+    "軸外也有低頻": (_beyond(fem_energy=0.25, fem_pressure_real=0.3, fem_pressure_imag=-0.4), "低頻點"),
+    "軸外只有聲壓": (_beyond(fem_pressure_real=0.3), "低頻點"), "少一對": (lambda pairs: pairs.pop(), "每支喇叭對每個座位"),
+    "用重複的一對頂替": (lambda pairs: pairs.__setitem__(-1, pairs[0]), "每支喇叭對每個座位"),
+    "同一對交兩次": (lambda pairs: pairs.append(pairs[0]), "每支喇叭對每個座位"),
+    "多出一對": (lambda pairs: pairs.append(pairs[0] | {"receiver_id": "別的"}), "每支喇叭對每個座位")}
+
+
+@pytest.mark.parametrize("name", FORGED)
+def test_endpoint_refuses_low_frequencies_it_did_not_solve(folder: Path, name: str) -> None:
+    """除了動過的那一處，整份都是合格報告：混進別處的能量、編出來的相位、不是數的格子、缺對缺點，一律不寫 ``endpoint.json``。"""
+    from aosr.gradient.direct_finish import FormalRunFailed, run_endpoint
+
+    tamper, said = FORGED[name]
+    with pytest.raises(FormalRunFailed, match=f"不是 04 自己逐頻解的.*{said}"):
+        run_endpoint(folder, run=StageFour(tamper=tamper))
+    assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
 
 
 def test_endpoint_phase_file_follows_each_formal_run(folder: Path) -> None:

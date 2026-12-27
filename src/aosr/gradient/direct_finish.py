@@ -6,20 +6,25 @@
 是唯一組參數的地方，沒有交頻率分片或房間預備檔的那兩格）。兩份方案用同一個用途、同一張能力表、同一個引擎提交。
 
 順序：核結果檔由兩本帳重建得出來 → 寫兩份方案 → 04 算選定規格 → 04 算原牆 → 讀回兩份報告，核算的就是那兩份方案、物理身分
-跟開跑時相同、低頻每一頻都是 04 自己解的 → 最後才寫 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``，重跑整段重算。
+跟開跑時相同、每一對每一個低頻點都是 04 自己解的 → 最後才寫 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``，重跑整段重算。
 """
 from __future__ import annotations
 
 import json
+import math
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
 
+import numpy as np
+from numpy.typing import NDArray
+
 from aosr import runtime
 from aosr.config.compute_devices import allowed_cpu_cores, stage_cpu_cores
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gradient.direct_start import FinalSchemes, final_schemes
 from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, EXPORTED_SCHEME_FILE, RESULT_FILE, EndpointPhase, EndpointPhaseName, require_direct,
@@ -36,6 +41,8 @@ EXISTING_TEXT: Final = "這一份的終點已經算過；要重算請先把 endp
 UNKNOWN_COMMIT: Final = "unknown"
 # 04 命令列上「低頻聲壓、房間預備由別人算好交來」的那兩格；終點一格都不准給，04 要自己算。
 GIVEN_BY_OTHERS: Final = ("--fem-parts", "--room-prep")
+# 報告逐點列裡有限元素那三格：能量、複數聲壓的實部與虛部。04 解的低頻點三格都有，更高的頻點三格都空。
+_SOLVED_PARTS: Final = ("fem_energy", "fem_pressure_real", "fem_pressure_imag")
 _FORWARDED: Final = frozenset((signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
 _STOP_WAIT_S: Final = 30.0
 
@@ -108,11 +115,53 @@ def _enter(folder: Path, phase: EndpointPhaseName) -> None:
     write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
 
 
-def _solved_here(report: Mapping[str, object]) -> bool:
-    """每一對、每一個低頻點都帶複數聲壓才是 04 自己解的；別處交進來的只有能量，沒有複數聲壓。"""
-    points = [point for pair in cast(list[_Part], report.get("pairs") or [])
-              for point in cast(list[_Part], cast(_Part, pair["report"])["points"]) if point.get("fem_energy") is not None]
-    return bool(points) and all(point.get(name) is not None for point in points for name in ("fem_pressure_real", "fem_pressure_imag"))
+def _energy(real: float, imag: float) -> float:
+    """跟 04 寫 ``fem_energy`` 同一條純量公式，所以可以逐位比；大到溢位時回無限大，跟任何有限的能量都對不上。"""
+    try:
+        return float(abs(complex(real, imag)) ** 2)
+    except OverflowError:
+        return math.inf
+
+
+def _phase_turns(pressure: NDArray[np.complex128]) -> bool:
+    """聲壓的相位有沒有隨頻率在轉。由能量開根號編出來的只有一個方向：相鄰兩頻的相位只差雙精度捨入，或整條軸用單精度看仍在
+    同一條過原點的線上（秩只有一）。這裡沒有可以調的容差；喇叭離座位很近、吸音很重的聲場也轉得夠多，不會誤擋。"""
+    if not np.all(pressure):
+        return False
+    unit = pressure / np.abs(pressure)
+    steps = np.abs((unit[1:] * unit[:-1].conj()).imag)
+    line = np.stack((unit.real, unit.imag)).astype(np.float32)
+    return bool(np.all(steps > np.finfo(np.float64).eps)) and int(np.linalg.matrix_rank(line)) == len(line)
+
+
+def _pair_problem(points: Sequence[_Part], axis: Sequence[float]) -> str | None:
+    """一對喇叭與座位的低頻哪裡不像 04 自己解的；沒問題回 None。三格有任何一格不是空的就算低頻點。"""
+    solved = [point for point in points if any(point.get(name) is not None for name in _SOLVED_PARTS)]
+    if [point.get("frequency_hz") for point in solved] != list(axis):
+        return "低頻點跟方案那條低頻軸對不上"
+    rows = [[value for name in _SOLVED_PARTS if isinstance(value := point.get(name), float) and math.isfinite(value)] for point in solved]
+    if any(len(row) != len(_SOLVED_PARTS) for row in rows):
+        return "能量與複數聲壓有空的、或不是有限的數"
+    if any(_energy(real, imag) != energy for energy, real, imag in rows):
+        return "能量不是聲壓大小的平方"
+    if not _phase_turns(np.array([complex(real, imag) for _, real, imag in rows])):
+        return "聲壓的相位沒有隨頻率變"
+    return None
+
+
+def _not_solved_here(report: Mapping[str, object], wanted: Set[tuple[str, str]], axis: Sequence[float]) -> str | None:
+    """這份報告的低頻哪裡不像 04 自己逐頻解出來的；都對就回 None。``wanted``（喇叭, 座位）與 ``axis``（低頻軸）由方案推出來，不看報告自己說有幾個。
+
+    擋的是交錯東西：搜尋或別的規格的能量、只有能量開根號的聲壓、不是數的格子、缺對缺點。照樣編得出會轉的相位的人這裡擋不住，
+    那一種靠 04 在另開的行程裡自己算、命令列不收別處的結果。"""
+    pairs = cast(list[_Part], report.get("pairs") or [])
+    found = [(pair.get("speaker_id"), pair.get("receiver_id")) for pair in pairs]
+    if len(found) != len(wanted) or set(found) != wanted:
+        return "沒有剛好交齊每支喇叭對每個座位"
+    for (speaker, receiver), pair in zip(found, pairs, strict=True):
+        if (problem := _pair_problem(cast(list[_Part], cast(_Part, pair["report"])["points"]), axis)) is not None:
+            return f"{speaker} 對 {receiver} 的{problem}"
+    return None
 
 
 def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunStageFour) -> FormalRun:
@@ -138,8 +187,10 @@ def _formal(folder: Path, which: Which, found: FinalSchemes, run: RunStageFour) 
         raise FormalRunFailed(f"{place.report_file} 的物理身分跟搜尋開始時不同，這一次不算數")
     if report.get("fem_device") != "cpu":
         raise FormalRunFailed(f"{place.report_file} 的低頻不是 04 自己用處理器算的，這一次不算數")
-    if not _solved_here(report):
-        raise FormalRunFailed(f"{place.report_file} 的低頻沒有逐頻的複數聲壓，是別處交進來的能量，這一次不算數")
+    pairs = {(speaker, point.receiver_id) for speaker in scheme.speakers for point in scheme.receiver_set.points}
+    axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis or LowFrequencyAxis.SEARCH)[0]  # 沒填時 04 用的那一條
+    if (problem := _not_solved_here(report, pairs, axis)) is not None:
+        raise FormalRunFailed(f"{place.report_file} 的低頻不是 04 自己逐頻解的，是別處交進來的能量或聲壓，這一次不算數：{problem}")
     return FormalRun(scheme_file=place.scheme_file, scheme_sha256=given, report_file=place.report_file, report_sha256=file_sha256(report_path))
 
 
