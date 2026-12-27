@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TextIO
+from typing import TYPE_CHECKING, Final, Literal, TextIO
 
 from aosr import runtime
-from aosr.config.compute_devices import ActualCompute, checked_compute, stage_cpu_cores
+from aosr.config.compute_devices import (
+    DEVICE_WORDS, ActualCompute, ComputeSpecMismatch, allowed_cpu_cores, checked_compute, checked_reflections, stage_cpu_cores,
+)
 from aosr.reporting import gpu_lease
 
 if TYPE_CHECKING:
@@ -22,6 +25,9 @@ if TYPE_CHECKING:
 
     from aosr.physics.fem_sweep import FactorFactory, SinglePrecisionFactor
 
+ENDPOINT_STAGE: Final = "endpoint"
+# 父行程認出來的實體卡（UUID），子行程回讀時對；遮罩那一格可能被別的程式改掉，所以另寫一格。
+EXPECTED_CARD_VAR: Final = "AOSR_FEM_EXPECTED_CARD"
 FemStage = Literal["room_search_fem", "placement_search_fem", "room_run_fem", "room_model_fem", "modal_check"]
 
 
@@ -118,3 +124,91 @@ def gpu_lock_path(*, slots: int = 1, card: str | None = None, directory: Path = 
                 _RESERVED.append(reserved)
         slot = _RESERVED[0][1] if _RESERVED else 0
     return gpu_lease.work_lock(chosen, slot, directory=directory)
+
+
+@dataclass(frozen=True)
+class EndpointCompute:
+    """終點（第四步正式重算）子行程真正生效的樣子，給結果紀錄用；每一格都是在那個行程裡讀回來的。"""
+
+    jax_backend: str
+    jax_double: bool
+    fem_device: runtime.FemDevice
+    card: str | None
+    processes: int
+    threads_per_process: int
+    line: str
+
+
+def endpoint_child_env(device: runtime.FemDevice, *, gpu_index: int | None = None,
+                       jax_cache_dir: Path | None = None) -> dict[str, str]:
+    """開終點子行程的環境：JAX 固定處理器雙精度，低頻照 ``device``，核數照規定表 ``endpoint`` 那一格，反射單緒。
+
+    顯卡先認出實體卡（``gpu_index`` 是 ``nvidia-smi -L`` 的編號，不給就是父行程本來會用的那一張），子行程只看得見它，
+    另寫一格讓子行程回讀時對；選處理器就把卡全藏起來。子行程裡接著叫 :func:`prepare_endpoint_compute`。
+    """
+    child = runtime.child_process_env(threads=1, jax_cache_dir=jax_cache_dir,
+                                      fem=runtime.FemCompute(device, stage_cpu_cores(ENDPOINT_STAGE)))
+    runtime.configure_jax(platforms="cpu", enable_x64=True, env=child)
+    if device == "gpu":
+        child[EXPECTED_CARD_VAR] = child[runtime.CUDA_DEVICES_VAR] = gpu_lease.physical_card(gpu_index)
+    elif gpu_index is not None:
+        raise ValueError("終點選了處理器，不能再指定用第幾張顯卡")
+    else:
+        child[runtime.CUDA_DEVICES_VAR] = ""
+    return child
+
+
+def prepare_endpoint_compute(device: runtime.FemDevice, *, workers: int = 1) -> EndpointCompute:
+    """終點子行程量完指紋、開算之前叫一次：把真正生效的裝置、卡、核數逐項讀回來跟規定表對，對得上才登記顯卡分解器。
+
+    父行程沒交代（會默默變成單緒處理器）、裝置或卡或核數不符、JAX 不是處理器雙精度，一律丟 :class:`ComputeSpecMismatch`，
+    不自己換。``workers`` 是同時解完整解的行程數：1 就是這個行程自己開那麼多緒，不是 1 就每支單緒。
+    """
+    from aosr.physics.gpu_factor import checked_device_workers
+
+    checked_device_workers(device, workers)
+    compute = runtime.fem_compute()
+    if not compute.explicit:
+        raise ComputeSpecMismatch("算終點：子行程沒收到低頻要用什麼算（照走會變成單緒處理器），停下不算")
+    if compute.device != device:
+        raise ComputeSpecMismatch(f"算終點：要用{DEVICE_WORDS[device]}，子行程生效的卻是{DEVICE_WORDS[compute.device]}")
+    cores = stage_cpu_cores(ENDPOINT_STAGE)
+    if compute.cpu_cores != cores:
+        raise ComputeSpecMismatch(f"算終點：規定表是 {cores} 核，子行程收到的是 {compute.cpu_cores} 核")
+    if runtime.thread_count() is None:
+        raise ComputeSpecMismatch("算終點：子行程沒有緒數設定")
+    checked_reflections("room_run")
+    backend, double = _effective_jax()
+    if (backend, double) != ("cpu", True):
+        raise ComputeSpecMismatch(f"算終點：JAX 要處理器雙精度，生效的是 {backend}、{'雙' if double else '單'}精度")
+    threads = 1 if device == "gpu" or workers > 1 else cores
+    if device == "cpu" and (workers * threads != cores or allowed_cpu_cores() < cores):
+        raise ComputeSpecMismatch(f"算終點：規定表是 {cores} 核，實際是 {workers} 行程 × {threads} 緒、"
+                                  f"這個行程准用 {allowed_cpu_cores()} 核")
+    card = _checked_card() if device == "gpu" else None
+    line = checked_compute(ENDPOINT_STAGE, ActualCompute(device, workers, threads, chosen_cpu=device == "cpu"))
+    prepare_fem_device()
+    sys.stderr.write(f"{ENDPOINT_STAGE} {line}{'' if card is None else f'（{card}）'}\n")
+    return EndpointCompute(backend, double, compute.device, card, workers, threads, line)
+
+
+def _effective_jax() -> tuple[str, bool]:
+    """JAX 真的載入之後用的後端與精度；不是看環境寫了什麼。網頁也載入這一支，所以在這裡才載入 JAX。"""
+    import jax
+    import jax.numpy as jnp
+
+    return jax.default_backend(), jnp.asarray(1.0).dtype == jnp.float64
+
+
+def _checked_card() -> str:
+    """這個行程真的會用到的實體卡，要跟父行程交代的同一張。"""
+    expected = os.getenv(EXPECTED_CARD_VAR)
+    if not expected:
+        raise ComputeSpecMismatch("算終點：子行程沒收到要用哪一張顯卡")
+    try:
+        card = gpu_lease.visible_card()
+    except gpu_lease.CardUnknown as error:
+        raise ComputeSpecMismatch(f"算終點：{error}") from error
+    if card != expected:
+        raise ComputeSpecMismatch(f"算終點：要用顯卡 {expected}，子行程看得見的卻是 {card}")
+    return card
