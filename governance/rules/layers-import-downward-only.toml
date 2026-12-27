@@ -282,6 +282,8 @@ direct_entries = [
 # K1（#2208）：面片鍵、面片阻抗、完整算子與喇叭座位座標四支新檔，只往下拿既有的幾何型別與有限元素組裝。
 direct_reachable_old = [
   "aosr.geometry.plan_walls",
+  "aosr.geometry.plan_zones",
+  "aosr.geometry.room_shell",
   "aosr.geometry.room_shell_mesh",
   "aosr.geometry.shoebox",
   "aosr.geometry.shoebox_mesh",
