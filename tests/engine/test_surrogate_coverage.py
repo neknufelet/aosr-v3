@@ -423,7 +423,7 @@ def test_a_training_note_is_checked_against_the_model_file_actually_loaded(tmp_p
 
     def refused() -> str | None:
         try:
-            cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+            cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         except SurrogateNotTrainedOn as error:
             return str(error)
         return None
@@ -461,7 +461,7 @@ def test_a_new_model_without_its_training_note_is_refused(tmp_path: Path) -> Non
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
     refused = None
     try:
-        cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+        cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     except SurrogateNotTrainedOn as error:
         refused = str(error)
     assert refused is not None and "少了訓練說明" in refused and "要重建" in refused, refused
@@ -487,7 +487,7 @@ def test_an_old_model_without_a_training_note_is_still_accepted(tmp_path: Path) 
     saved = scheme_saved_walls(case, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     designs = cast(tuple[SurfaceDesign, ...], tuple(SimpleNamespace(surface_id=name) for name in saved))
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
-    cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)
+    cli._check_start_materials(materials, model, case, surrogate, {}, designs, {}, CAPABILITIES, DIRECTIVITY)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_a_training_note_bound_to_another_model_is_refused(tmp_path: Path) -> None:

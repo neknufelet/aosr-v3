@@ -1,7 +1,7 @@
 "use strict";
 // 同一次按下去的兩份（#2081）：並排顯示起點、進度、分數，各自停止、接著跑、完整重算；跟「同樣的跑過了」那一塊；
 // 紀錄怎麼分組（#2110，arrangeRecords，只算不畫，考卷直接拿來核）。
-// 哪兩份算同一次、開不開得了都由伺服器給（job.group、start_from、not_opened，回覆的 repeat），這裡照實排。
+// 哪兩份算同一次、開不開得了都由伺服器給（job.group、start_from、not_opened，預覽的 actions），這裡照實排。
 // 共用 gradient.js 的 byId、el、say、api、materialShort 等；載入排在它前面，函式要等頁面好了才叫。
 
 // 搜尋本身已經跑完的狀態：兩份都到這裡才比分數。
@@ -13,6 +13,8 @@ function groupOf(job) { return job.group || job.job_id; }
 function cardOf(job) { return job.plan.request.gpu_index ?? null; }
 // 沒指定卡就開的舊紀錄沒有卡號。
 function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
+// 這一份在哪裡算：直接解完整模型的只用處理器。
+function whereText(job) { return job.plan.request.device === "cpu" ? "這台電腦" : cardText(cardOf(job)); }
 
 // 這一跑所在的那一次：兩份、或一份加上沒開起來的那一份；只有自己一份時是空的（畫面照舊）。
 // 看著的那一份查明沒開起來、從清單收掉了，照樣找得到同一次。
@@ -213,23 +215,11 @@ function arrangeRecords(found) {
 
 function hideRepeat() { byId("repeat-ask").hidden = true; }
 
-// 每一種選法下面寫它會開哪幾份，按下去時把那幾份帶回去：伺服器這一刻分到的不一樣就不開、照現在的再問一次。
-function askRepeat(message, repeat) {
-  const runs = repeat.runs || {};
-  const will = (listed) => listed && listed.length ? el("span", {class: "hint", text: runsLine(listed)}) : null;
-  const choice = (id, text, css, action) => el("button", {type: "button", id, class: css, text, on: {click: action}});
-  const done = repeat.done[0];
-  const ran = done && knownJobs.find((job) => job.job_id === done.job_id);
-  const said = plainWords(message);
-  const text = repeat.done.length === 1 && repeat.fresh.length && ran && Object.keys(ran.start_from || {}).length
-    ? said.replace("其中一份", `從 ${startFromText(ran.start_from)} 開始的那份`) : said;
-  // 沒有一份跑過（按下去那一刻空著的卡變了）：只剩「照這樣開始」。
-  const again = choice("repeat-all", done ? "照樣再跑" : "照這樣開始", done ? null : "primary", () => start("all", runs.all));
-  // 沒有的選法要先拿掉：空的直接放進去，畫面會印出「null」。
-  byId("repeat-ask").replaceChildren(...[el("p", {text: `${text}。`}),
-    done && repeat.fresh.length ? el("p", {class: "actions"}, choice("repeat-new", "只跑沒跑過的", "primary", () => start("new", runs.new)), will(runs.new)) : null,
-    el("p", {class: "actions"}, again, will(runs.all)), el("p", {class: "actions"},
-    done ? choice("repeat-open", "看跑過的", "quiet", () => { hideRepeat(); selectJob(done.job_id); }) : null,
-    choice("repeat-cancel", "不跑了", "quiet", hideRepeat))].filter(Boolean));
+// action：伺服器給的「照樣再跑一次」（要問的那一句與鈕上的字）；按了才送。
+function askRerun(action) {
+  const choice = (id, text, css, run) => el("button", {type: "button", id, class: css, text, on: {click: run}});
+  byId("repeat-ask").replaceChildren(el("p", {text: action.confirm}),
+    el("p", {class: "actions"}, choice("repeat-all", action.label, null, () => start(true)), choice("repeat-cancel", "不跑了", "quiet", hideRepeat)));
   byId("repeat-ask").hidden = false;
+  byId("repeat-cancel").focus({preventScroll: true});
 }

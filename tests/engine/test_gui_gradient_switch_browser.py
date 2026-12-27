@@ -114,7 +114,7 @@ def test_return_to_input_follows_last_selection(browser: Browser, tmp_path: Path
     _add_scheme(data_dir, old, ONE_ZONE)
     _add_scheme(data_dir, other, THREE_ZONES)
     launcher = FakeLauncher()
-    job = _jobs(data_dir, launcher).start(old, GradientRequest())
+    job = _jobs(data_dir, launcher).start(old, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, job, EXIT_STOPPED)
     before = _saved_files(data_dir, ("schemes", "gradient"))
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/?zones={origin}") as watched:
@@ -156,7 +156,7 @@ def test_saved_job_url_returns_to_its_owner(browser: Browser, tmp_path: Path, pl
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, "alder-hall", ONE_ZONE)
     launcher = FakeLauncher()
-    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, job, EXIT_STOPPED)
     before = _saved_files(data_dir)
     query = f"job={job['job_id']}"
@@ -183,7 +183,7 @@ def test_loading_bookmark_waits_for_owner_and_respects_a_new_plan(browser: Brows
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
-    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, job, EXIT_STOPPED)
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={SECOND}&job={job['job_id']}") as watched:
         page = watched.page
@@ -224,9 +224,9 @@ def test_job_detail_failure_still_returns_to_the_job_owner(browser: Browser, tmp
     data_dir = _data(tmp_path)
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
-    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    job = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, job, EXIT_STOPPED)
-    newer = _jobs(data_dir, launcher).start(SECOND, GradientRequest())
+    newer = _jobs(data_dir, launcher).start(SECOND, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, newer, EXIT_STOPPED)
     with _serve(data_dir, launcher) as base, _open(browser, f"{base}/gradient?scheme={SECOND}&job={job['job_id']}") as watched:
         page = watched.page
@@ -375,7 +375,7 @@ def test_a_rebuild_overtaken_by_a_switch_stops_there(browser: Browser, tmp_path:
     _place_surrogate(data_dir, other)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(SECOND, GradientRequest())
+    view = jobs.start(SECOND, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
@@ -532,7 +532,7 @@ def test_a_rebuild_from_another_schemes_job_does_not_carry_this_schemes_budget(b
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(SECOND, GradientRequest())
+    view = jobs.start(SECOND, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
@@ -583,7 +583,7 @@ def _fail_reply(page: Page, path: str) -> Callable[[str], bool]:
 
 
 def _stopped_job(data_dir: Path, launcher: FakeLauncher, scheme: str) -> str:
-    job = _jobs(data_dir, launcher).start(scheme, GradientRequest())
+    job = _jobs(data_dir, launcher).start(scheme, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, job, EXIT_STOPPED)
     return str(job["job_id"])
 
@@ -650,7 +650,7 @@ def test_a_rebuild_waiting_for_its_job_keeps_the_new_plan(browser: Browser, tmp_
     _add_scheme(data_dir, SECOND, ONE_ZONE)
     _add_scheme(data_dir, THIRD, THREE_ZONES)
     launcher = FakeLauncher()
-    job = _jobs(data_dir, launcher).start(SECOND, GradientRequest())
+    job = _jobs(data_dir, launcher).start(SECOND, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(job["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, job, 1)
@@ -836,7 +836,7 @@ def test_an_older_preview_with_the_same_options_cannot_undo_installation(browser
 
 
 def _refused_job(data_dir: Path, launcher: FakeLauncher, scheme: str) -> str:
-    job = _jobs(data_dir, launcher).start(scheme, GradientRequest())
+    job = _jobs(data_dir, launcher).start(scheme, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(job["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, job, 1)

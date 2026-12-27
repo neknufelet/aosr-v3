@@ -82,12 +82,12 @@ def test_start_refuses_when_the_material_library_changed_after_the_preview(tmp_p
     path.write_text(library.dump_user_library((_optimizable(),)), encoding="utf-8")
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    version = str(jobs.preview(NAME, GradientRequest())["input_version"])
+    version = str(jobs.preview(NAME, GradientRequest())["input_version"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     narrowed = _optimizable(cavity={"adjustable": True, "range_m": [0.0, 0.06], "initial_m": 0.04})
     path.write_text(library.dump_user_library((narrowed,)), encoding="utf-8")
-    assert str(jobs.preview(NAME, GradientRequest())["input_version"]) != version
+    assert str(jobs.preview(NAME, GradientRequest())["input_version"]) != version  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(ActionRefused, match="預覽之後改過了"):
-        jobs.start(NAME, GradientRequest(), checked=version)
+        jobs.start(NAME, GradientRequest(), checked=version)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == []
 
 
@@ -134,7 +134,7 @@ def _command(launcher: FakeLauncher) -> list[str]:
 def _engine_reads(launcher: FakeLauncher) -> MaterialGradientSettings:
     """照最後送出去的命令列，引擎真的拿去跑的那一份設定。"""
     args = cli._parser().parse_args(_command(launcher))
-    return cli._start_materials(args, args.settings, parse_allowed_targets(args.allowed))[1]
+    return cli._start_materials(args, args.settings, parse_allowed_targets(args.allowed))[1]  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 @pytest.mark.parametrize("when", ["planning", "queued", "sending"])
@@ -142,26 +142,26 @@ def test_numbers_changed_before_sending_open_nothing(tmp_path: Path, monkeypatch
     """開跑送出之前改了空腔上限（組好計畫、排隊等開跑鎖、快照都寫好了三個時點）：抓照開。什麼都不留，再看過一次就開得了。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _own_settings(data_dir, launcher)
-    version, before = str(jobs.preview(NAME, GradientRequest())["input_version"]), _files(data_dir)
+    version, before = str(jobs.preview(NAME, GradientRequest())["input_version"]), _files(data_dir)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     def change() -> None:
         _narrow_cavity(jobs)
 
     if when == "planning":
-        real = jobs._surrogate
+        real = jobs._surrogate  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
         def surrogate(scheme: Scheme) -> Path:
             monkeypatch.setattr(jobs, "_surrogate", real)
             change()
-            return real(scheme)
+            return real(scheme)  # type: ignore[no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         monkeypatch.setattr(jobs, "_surrogate", surrogate)
     with pytest.raises(ActionRefused, match=REFUSED):
-        jobs.start(NAME, GradientRequest(), checked=version, before_launch=change if when == "queued" else None,
+        jobs.start(NAME, GradientRequest(), checked=version, before_launch=change if when == "queued" else None,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                    after_job_lock=change if when == "sending" else None)
     assert launcher.launched == [] and _files(data_dir) == before
     with pytest.raises(ActionRefused, match=REFUSED):  # 畫面還是舊的；只有設定檔改過，不怪到方案或材料庫
-        jobs.start(NAME, GradientRequest(), checked=version)
-    jobs.start(NAME, GradientRequest(), checked=str(jobs.preview(NAME, GradientRequest())["input_version"]))
+        jobs.start(NAME, GradientRequest(), checked=version)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    jobs.start(NAME, GradientRequest(), checked=str(jobs.preview(NAME, GradientRequest())["input_version"]))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _engine_reads(launcher) == jobs.search_settings()
 
 
@@ -189,7 +189,7 @@ def test_the_prepare_entry_opens_with_the_numbers_it_read_or_nothing(tmp_path: P
     launcher = FakeLauncher()
     jobs = _own_settings(_data(tmp_path), launcher)
     prepare = GradientPrepare(jobs, SurrogateBuilds(jobs), poll_interval=10.0)
-    version, real = str(prepare.preview(NAME, GradientRequest())["input_version"]), jobs.start
+    version, real = str(prepare.preview(NAME, GradientRequest())["input_version"]), jobs.start  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     def changed_meanwhile(*args: object, **kwargs: object) -> object:
         _narrow_cavity(jobs)
@@ -209,7 +209,7 @@ def test_numbers_changed_after_sending_are_refused_where_the_engine_reads_them(t
     launcher = SendingLauncher()
     jobs = _own_settings(_data(tmp_path), launcher)
     launcher.sent = lambda: _narrow_cavity(jobs)
-    jobs.start(NAME, GradientRequest())
+    jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(ValueError, match=REFUSED):
         _engine_reads(launcher)
 
@@ -219,7 +219,7 @@ def test_the_run_refused_by_the_engine_says_why(tmp_path: Path) -> None:
     launcher = SendingLauncher()
     jobs = _own_settings(_data(tmp_path), launcher)
     launcher.sent = lambda: _narrow_cavity(jobs)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     unit, argv, _env, cwd = launcher.launched[0]
     command = [word for word in argv if word != "--compute-check"]  # 雲端沒有顯卡；拒收走在用卡之前
     subprocess.run(command, env=forward_cpu_pins(child_process_env()) | {"CUDA_VISIBLE_DEVICES": ""}, cwd=cwd, timeout=300, check=False)
@@ -242,7 +242,7 @@ def test_the_same_numbers_open_as_before(tmp_path: Path, change: str) -> None:
             path.write_text(path.read_text(encoding="utf-8") + "# 只多一行註解\n", encoding="utf-8")
 
     launcher.sent = comment
-    view = jobs.start(NAME, GradientRequest(), checked=str(jobs.preview(NAME, GradientRequest())["input_version"]), after_job_lock=comment)
+    view = jobs.start(NAME, GradientRequest(), checked=str(jobs.preview(NAME, GradientRequest())["input_version"]), after_job_lock=comment)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.launched) == 1 and _engine_reads(launcher) == previewed
     saved = data_dir / "gradient" / str(view["job_id"]) / "job.json"
     job = GradientJob.model_validate_json(saved.read_text(encoding="utf-8"))

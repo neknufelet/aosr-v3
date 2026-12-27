@@ -25,8 +25,11 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
 from aosr.gui.zone_limits import DepthTargets, zone_limit_routes, zone_limits
 from aosr.materials import library
 from aosr.materials.search_library import with_user_materials
+from tests.engine._directivity import DIRECTIVITY
+from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
-from tests.engine._zone_range_control import SETTINGS, WOOL, control_design, control_hashes, control_scheme, limits_bytes, sha
+from tests.engine._start_designs import start_designs
+from tests.engine._zone_range_control import SETTINGS, WOOL, control_design, control_plan, control_scheme, limits_bytes, plan_bytes, sha
 
 _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 EXPORT = SETTINGS.export
@@ -306,6 +309,10 @@ def test_zone_range_absent_keeps_the_zone_page_reply_byte_for_byte() -> None:
     assert sha(limits_bytes()) == MAIN["limits"]
 
 
-def test_zone_range_absent_keeps_plan_designs_ledger_and_preview_byte_for_byte(tmp_path: Path) -> None:
-    """抓沒寫範圍時計畫、開跑參數、起跑設計、帳本標頭、資料夾名、project.json 或網頁預覽多了東西。"""
-    assert control_hashes(tmp_path) == MAIN
+def test_zone_range_absent_keeps_plan_and_designs_byte_for_byte() -> None:
+    """抓沒寫範圍時計畫、開跑參數或起跑設計多了東西。舊流程的帳本標頭、資料夾名、project.json 與預覽回覆在 test_old_flow_controls.py。"""
+    plan = control_plan()
+    designs = start_designs(control_scheme(), SETTINGS, presets_table(), plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
+                            caps=dict(plan.max_depths), allowed=dict(plan.allowed), capabilities=CAPABILITIES, directivity=DIRECTIVITY,
+                            ties=plan.ties)
+    assert {"plan": sha(plan_bytes(plan)), "designs": sha(repr(designs).encode())} == {name: MAIN[name] for name in ("plan", "designs")}

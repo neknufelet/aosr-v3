@@ -73,8 +73,8 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
     launcher = FakeLauncher()
     jobs = GradientJobs(data, launcher=launcher, engine_commit="test", capabilities=config_path("capabilities.toml"),
                         scheme_lock=threading.RLock(), settings_path=tmp_path / "settings.toml", gpu_cards=lambda: 2)
-    listed = [SeenRun.model_validate(run) for run in cast(dict[str, list[object]], jobs.preview(NAME, GradientRequest())["auto"])["runs"]]
-    jobs.start(NAME, GradientRequest(), auto=True, seen=listed)
+    listed = [SeenRun.model_validate(run) for run in cast(dict[str, list[object]], jobs.preview(NAME, GradientRequest())["auto"])["runs"]]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    jobs.start(NAME, GradientRequest(), auto=True, seen=listed)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     commands = [_on_cpu(argv) for _, argv, _, _ in launcher.launched]
     assert len(commands) == 2
     presets = [command[command.index("--presets") + 1].split(",") for command in commands]
@@ -97,4 +97,4 @@ def test_the_two_commands_the_page_makes_run_as_two_searches_on_one_surrogate(re
     for command in commands:  # 真的服務由包一層的那支寫離開碼
         write_exit(Path(command[command.index("--root") + 1]).parent / "steps" / "0.exit.json", StepExit(exit_code=0, finished_at=1.0))
     with pytest.raises(RepeatFound, match="兩份都跑過了"):
-        jobs.start(NAME, GradientRequest(), auto=True, repeat="ask", seen=listed)
+        jobs.start(NAME, GradientRequest(), auto=True, repeat="ask", seen=listed)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退

@@ -15,8 +15,9 @@ from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
 from aosr.gui.jobs import JobManager
 from aosr.gui.zone_result import derive_baseline
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine._finish_page_case import (OLD_PHYSICS, OTHER, ROOM, add_rooms, answer_results, halted, hold, mark_baseline, named_result, recalculated,
-                                            row, save_named_result, searched, two_rooms, wait_held)
+from tests.engine._direct_page_case import halted, recalculated, searched, two_rooms
+from tests.engine._finish_page_case import (OLD_PHYSICS, OTHER, ROOM, add_rooms, answer_results, hold, mark_baseline, named_result,
+                                            row, save_named_result, wait_held)
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve
 from tests.engine.test_gui_gradient_jobs import FakeLauncher

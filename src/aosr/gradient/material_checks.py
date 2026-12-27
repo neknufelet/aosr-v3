@@ -1,16 +1,12 @@
 """開跑、建替身與網頁共用的材料拒收與閒置提醒；物理仍交給原有家族檢查。"""
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Collection, Sequence
 
 from aosr.materials.library import LibraryEntry, OptimizableEntry, TunableLayersEntry
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, cavity_notes, with_user_materials,
 )
-
-if TYPE_CHECKING:
-    from aosr.reporting.scheme import Scheme
 
 
 def checkable_entries(materials: SearchMaterials, entries: Sequence[LibraryEntry] | None = None,
@@ -86,20 +82,3 @@ def check_reachable_materials(materials: SearchMaterials, frequencies_hz: Sequen
             if entry.id in reachable:
                 notes.extend(cavity_notes(chosen))
     return tuple(notes)
-
-
-def check_build_materials(materials: SearchMaterials, frequencies_hz: Sequence[float], scheme: Scheme,
-                          allowed: Mapping[str, Sequence[str]], fixed: Mapping[str, str],
-                          entries: Sequence[LibraryEntry]) -> tuple[str, ...]:
-    """建替身照實際面片、准用與固定構造，與開跑用同一支可達判斷。"""
-    if not checkable_entries(materials, entries):
-        return ()
-    from aosr.geometry.patch_keys import surface_ids
-    from aosr.gradient.start_config import reachable_families
-    from aosr.reporting.scheme_coordinates import scheme_patch_keys
-
-    search = (name for name in surface_ids(scheme_patch_keys(scheme)) if name not in fixed)
-    reachable = reachable_families(materials.settings, search, allowed, fixed.values())
-    return check_reachable_materials(materials, frequencies_hz, reachable=reachable, entries=entries,
-                                     density_kg_m3=scheme.scene.density_kg_m3,
-                                     sound_speed_m_s=scheme.scene.sound_speed_m_s)

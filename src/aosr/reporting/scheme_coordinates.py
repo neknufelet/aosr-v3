@@ -6,21 +6,34 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import NamedTuple, cast
 
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
-from aosr.geometry.patch_keys import BoundaryKey, CornerWall, PatchKey, PatchKeys, PointHex, boundary_patches, points_hex, surface_id
+from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SEED
+from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
+from aosr.config.paths import config_path
+from aosr.config.room_shell_import import load_room_shell_import_settings
+from aosr.geometry.patch_keys import (
+    FREQUENCY_UNIT, LENGTH_UNIT, BoundaryKey, CornerWall, PatchKey, PatchKeys, PointHex, SlabMeshSettings, SlabRoomInput,
+    boundary_patches, points_hex, slab_room_input, surface_id,
+)
+from aosr.geometry.plan_walls import PlanFrame, PlanWalls
+from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_io import ReportInput, solver_inputs
-from aosr.physics.report_plan import ordered_corner_zones
+from aosr.physics.report_plan import ordered_corner_zones, plan_limits
 from aosr.physics.report_surfaces import (
     OLD_WALL_FIELD, ZONE_WALL_FIELD, RectangleZone, SurfaceZone, WholeWallZone, validation_content, whole_wall_materials,
 )
 from aosr.reporting.scheme import Scene, Scheme
 from aosr.reporting.validation import checked_scheme_inputs
+
+# 每一對喇叭座位核過的輸入：（喇叭、座位）→（原文、讀進來的輸入）。
+PairInputs = dict[tuple[str, str], tuple[dict[str, object], ReportInput]]
 
 
 def scheme_points(scheme: Scheme) -> tuple[dict[str, Point], dict[str, Point]]:
@@ -120,6 +133,26 @@ def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]] | 
         return whole[surface]
     return next(z.material for z in zones[surface.wall_name()]
                 if (isinstance(z, RectangleZone) and z.id == zone) or (not isinstance(z, RectangleZone) and not zone))
+
+
+def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[float], float]], *, frequencies_hz: Sequence[float],
+                     source_version: str) -> SlabRoomInput:
+    """長方形方案 → 直解的幾何輸入（``SlabRoomInput.v1``）；``slabs`` 每一片給（切面離牆幾公尺, 深度上限），沒有薄層的給空的。
+
+    牆、分區、網格的頻率上限、每波長格數、亂數種子與焊接距離都跟正式 04 組有限元素時同一份。平面不是長方形的方案不收。"""
+    scene = scheme.scene
+    if scene.plan is not None:
+        raise ValueError("這一支只翻長方形的方案")
+    frame, weld = PlanFrame(Wall.X0.wall_name(), scene.room_m), load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+    cells = {wall: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones if isinstance(zone, RectangleZone))
+             for wall, zones in (scene.surface_zones_by_wall or {}).items()}
+    shell = zoned_room_shell(PlanWalls.rectangle(*frame.depth_width()), scene.room_m.Lz, replace(plan_limits(), min_wall_m=weld), frame,
+                             {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld)
+    sources, receivers = scheme_points(scheme)
+    return slab_room_input(
+        shell, source_version=source_version, keys=scheme_patch_keys(scheme), slabs=slabs, sources=sources, receivers=receivers,
+        frequencies_hz=frequencies_hz, length_unit=LENGTH_UNIT, frequency_unit=FREQUENCY_UNIT,
+        mesh=SlabMeshSettings(FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_ELEMENTS_PER_WAVELENGTH, scene.sound_speed_m_s, FEM_MESH_RANDOM_SEED, weld))
 
 
 def _patch_names[K: BoundaryKey](materials: Mapping[K, object]) -> tuple[str, ...]:

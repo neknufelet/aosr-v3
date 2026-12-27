@@ -18,10 +18,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
-from aosr.gui.gradient_jobs import GradientJobs
-from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import write_design
-from tests.engine._finish_page_case import ROOM, hold, recalculated, wait_held
+from tests.engine._finish_page_case import ROOM, hold, wait_held
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_frame_faces import Face, faces
@@ -91,14 +89,13 @@ def shared(folder: Path, browser: Browser) -> Iterator[tuple[str, Watched]]:
 
 @pytest.fixture(scope="module")
 def recalculated_job(folder: Path, shared: tuple[str, Watched]) -> str:
-    """另一間（ROOM）最佳化材料與完整重算都做完了，還沒放進 04：工作資料夾是真的，伺服器照著讀。開跑前核對計算資料那一步跟這裡
-    要考的無關、又要算好幾秒，造資料夾時略過；伺服器那一邊沒動。"""
+    """另一間（ROOM）最佳化材料與完整重算都做完了，還沒放進 04：工作紀錄照產品寫入端寫，伺服器照著讀。"""
+    from tests.engine._direct_page_case import recalculated  # 舊程式樹上的考卷會借這一檔的量法，那邊沒有直解的格式
+
     scheme = _axis_scheme()
     (folder / "schemes" / f"{ROOM}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
     write_design(folder, _design(SEARCH_ZONES), scheme)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(GradientJobs, "_surrogate", lambda jobs, wanted: surrogate_path(jobs.data_dir, wanted))
-        return recalculated(folder, FakeLauncher())[1]
+    return recalculated(folder, FakeLauncher())[1]
 
 
 @contextmanager

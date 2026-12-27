@@ -195,7 +195,7 @@ def test_the_same_search_asks_before_running_again(browser: Browser, tmp_path: P
     """抓同樣的跑完再按一次就默默重跑；兩份裡只跑過一份時，能只跑沒跑過的那份，兩份併成同一次。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known(data_dir)
-    _done(data_dir, launcher, _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0)), 3.4)
+    _done(data_dir, launcher, _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0)), 3.4)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page
         open_another(page)
@@ -317,7 +317,7 @@ def test_an_old_run_beside_a_new_one_is_judged_by_its_result(browser: Browser, t
     """R1：抓舊紀錄（沒有卡號、沒記起點）併排時寫出「卡 NaN」、起點空著，或拿進度分數（5.9）比、把較差的標成較好。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known(data_dir)
-    old = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=card))
+    old = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _done(data_dir, launcher, old, 3.1)
     path = data_dir / "gradient" / str(old["job_id"]) / "job.json"
     kept = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("start_from", "started_with")}
@@ -458,7 +458,7 @@ def test_the_keyboard_stays_when_both_were_on_the_same_card(browser: Browser, tm
     """第 2 輪 R6：兩份都是卡 1、第二份沒開起來：抓更新後焦點照卡號找，跳到第一份的「看細節」。補開成了就落在補開的那一份。"""
     data_dir, launcher = _data(tmp_path), PickyLauncher()
     _known(data_dir)
-    first = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0))
+    first = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _done(data_dir, launcher, first, 3.1)
     launcher.refuse.add(0)
     with pytest.raises(LaunchFailed):
@@ -602,8 +602,8 @@ def test_pressing_with_the_old_line_never_builds_or_opens(browser: Browser, tmp_
     data_dir, launcher = _data(tmp_path), FlakyLauncher()
     _known(data_dir)
     jobs = _jobs(data_dir, launcher)
-    _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)), 3.1)
-    other = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=41))
+    _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)), 3.1)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    other = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=41))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     holding, held, plans = [False], list[Route](), list[int]()
     with _serve(data_dir, launcher, 2) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
         page = watched.page

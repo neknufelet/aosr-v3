@@ -14,6 +14,8 @@
 **識別什麼時候失效。** 關掉模型、關掉整個物件，或求解途中出任何事（殘差超界、裝置壞掉、被中斷），那個模型的資源就放掉、
 識別作廢，要重開才有新的。交來的輸入不合約定時還沒碰到分解器，只拒那一題，模型照開。一個物件同一時間只給一條執行緒用。
 
+正式 04 的顯卡分解器跟搜尋是同一支，也從這裡拿（:func:`formal_gpu_factor`）；04 用自己的網格與掃頻，不走上面那個物件。
+
 收進來的陣列一律另存一份不可寫的副本，交出去的也是：呼叫方之後改自己的陣列，改不到這裡的快照或結果。
 """
 from __future__ import annotations
@@ -27,7 +29,7 @@ import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -35,6 +37,7 @@ from scipy.sparse import csr_matrix, eye_array
 
 from aosr.geometry.patch_keys import NamedPoints, PatchKey, SlabRoomInput
 from aosr.geometry.slab_room_mesh import SlabRoomMesh
+from aosr.physics import gpu_factor
 from aosr.physics.fem_adjoint import DirectContractError as DirectContractError
 from aosr.physics.fem_adjoint import coefficient_sensitivity, gradient_differences, pressure_differences
 from aosr.physics.fem_helmholtz import POINT_SOURCE_STRENGTH
@@ -45,6 +48,7 @@ from aosr.physics.fem_slabs import CoefficientKind as CoefficientKind
 from aosr.physics.fem_slabs import ColumnSweep, SlabSystem, require_supported
 from aosr.physics.fem_slabs import DirectSolveError as DirectSolveError
 from aosr.physics.fem_slabs import SolverBackend as SolverBackend
+from aosr.physics.fem_sweep import FactorFactory
 
 FIXED_MODEL_VERSION = "FixedModel.v1"
 SWEEP_INPUT_VERSION = "SweepInput.v1"
@@ -60,6 +64,16 @@ _ARRAYS: dict[str, tuple[str, int]] = {
     "basis_offsets": ("<i8", 1), "basis_slots": ("<i4", 1), "basis_values": ("<f8", 1),
     "loads": ("<c16", 2), "samples": ("<f8", 2),
 }
+
+
+def formal_gpu_factor() -> FactorFactory:
+    """正式 04 登記給自己掃頻用的顯卡分解器；選用依賴要到真的分解才載入。"""
+    return gpu_factor.nvmath_factor
+
+
+def check_formal_workers(device: Literal["cpu", "gpu"], workers: int) -> None:
+    """正式 04 的裝置與行程數合不合單張顯卡的規定，不合就報錯。"""
+    gpu_factor.checked_device_workers(device, workers)
 
 
 class FixedModelError(DirectContractError):

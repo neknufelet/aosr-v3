@@ -648,10 +648,10 @@ def test_start_designs_refuses_on_wall_family_target_for_already_mounted_zone() 
     capabilities = load_capabilities(config_path("capabilities.toml"))
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
     with pytest.raises(ValueError, match=right):
-        cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL, fixed={},
+        cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL, fixed={},  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                           caps={}, allowed={right: ("none", "glass_wool_24k")}, capabilities=capabilities,
                           directivity=directivity)
-    designs, _ = cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL,
+    designs, _ = cli.start_designs(scheme, settings, run.presets_table(), (None,) * len(names), mount=MOUNT_ON_WALL,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                    fixed={}, caps={}, allowed={right: ("none",)}, capabilities=capabilities,
                                    directivity=directivity)
     assert len(designs) == len(names)

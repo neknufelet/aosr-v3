@@ -67,6 +67,7 @@ from aosr.scoring.six_category_jax import PLAN_ONLY_FIELDS, SixCategoryConstants
 
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.folder_files import DIRECT_SOLVER, refuse_write_into, require_direct, require_writable_version
+from aosr.gradient.folder_files import OLD_RULER_RERUN_TEXT as OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT as PROXY_RERUN_TEXT
 from aosr.gradient.fixed_surfaces import FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left
 from aosr.gradient.descent_stop import RETUNE_PHASES, STOP_REASONS, STOP_SMALL_GAIN, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule, retune_rule
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
@@ -94,10 +95,8 @@ LEGACY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v5"
 PRE_PROXY_LEDGER_VERSION: Final = "aosr.material_gradient_ledger.v4"
 LEGACY_LEDGER_VERSIONS: Final = (OLD_RULER_LEDGER_VERSION, LEGACY_LEDGER_VERSION, PRE_PROXY_LEDGER_VERSION)
 _V2_VERSION: Final = "aosr.material_gradient_ledger.v2"
-# 接續碰到上一版帳本、或標頭的評分常數指紋不同時，訊息要講明的那一句。
+# 接續碰到上一版帳本、或標頭的評分常數指紋不同時，訊息要講明的那一句（另外兩句在 folder_files，結果檔也用）。
 SCORED_RANGE_RERUN_TEXT: Final = "第三階段計分範圍改了（#1032），舊範圍資料夾要重新開始搜尋"
-OLD_RULER_RERUN_TEXT: Final = "這一次是用舊的低頻分數搜的；現在搜尋改用跟 02、04 同一把低頻分數，兩把的分數不能接著比，要重新開始搜尋"
-PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 CONSTANTS_RERUN_TEXT: Final = (
     "評分常數指紋不同：方案、品質目標或設定變了，程式更新改了評分常數（例如殘響加了排名資格），"
     "或這台機器的指令集／處理器釘選跟寫帳本那台不同；要在同一台、同一環境、同一版程式接續，或重新開始")

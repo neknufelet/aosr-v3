@@ -50,7 +50,7 @@ class _RetryWaitProbe:
 def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
                   before_recheck: Callable[[], None]) -> None:
     """在真的開跑之前那一次再核動手前，先讓考卷把準備紀錄改成壞的。"""
-    real_start = prep.jobs.start
+    real_start = prep.jobs.start  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     def start_with_hook(
         scheme_id: str,
@@ -68,7 +68,7 @@ def _hook_recheck(prep: GradientPrepare, monkeypatch: pytest.MonkeyPatch,
             before_recheck()
             after_job_lock()
 
-        return real_start(scheme_id, request, checked=checked,
+        return real_start(scheme_id, request, checked=checked,  # type: ignore[no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                           before_launch=before_launch, after_job_lock=corrupt_then_recheck, auto=auto, seen=seen)
 
     monkeypatch.setattr(prep.jobs, "start", start_with_hook)

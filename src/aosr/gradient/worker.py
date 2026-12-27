@@ -1,10 +1,10 @@
-"""牆面材料梯度搜尋的雙精度子行程（#561 辛一、辛三）：``python -m aosr.gradient.worker <資料夾> start|resume|endpoint``。
+"""牆面材料梯度搜尋的雙精度子行程（#561 辛一、#2208 直接求解）：``python -m aosr.gradient.worker <資料夾> start|resume|endpoint``。
 
 由 ``aosr.gradient.cli`` 起：環境是 ``child_process_env(threads=1)`` 再寫中央處理器＋雙精度，``start_new_session``，
-資料夾鎖的描述子經 ``pass_fds`` 繼承（父行程不解鎖、子行程活著鎖就在）。搜尋依 project 的裝置核 JAX 平台與雙精度；顯卡只讓計算鏈用單精度，終點仍是中央處理器＋雙精度，
-不是就失敗、不算。狀態檔只由這裡寫：開始寫 running（帶自己的行程編號），收尾寫 finished／stopped／failed／interrupted；
-進度數字（帳本記的累計求值次數、做完幾輪、最後一列的值；庚三多兩欄：換樣板帳本記的累計求值次數與做完幾輪）在寫的那一刻
-從帳本讀。跑的途中每算完一次另寫 ``search-progress.json``（``search_progress``，#2137），收尾就拿掉。
+資料夾鎖的描述子經 ``pass_fds`` 繼承（父行程不解鎖、子行程活著鎖就在）。JAX 不是中央處理器＋雙精度就失敗、不算；
+直接求解自己用幾緒照規定表（:func:`aosr.gradient.cli.search_threads`）。狀態檔只由這裡寫：開始寫 running（帶自己的行程編號），
+收尾寫 finished／stopped／failed／interrupted；進度數字（兩本帳記的累計求值次數、做完幾輪、最後一列的值）在寫的那一刻從帳本讀。
+跑的途中每算完一次另寫 ``search-progress.json``（``search_progress``，#2137），收尾就拿掉。
 
 起它的父行程建子行程時擋著 SIGINT、SIGTERM、SIGHUP（遮罩會繼承），所以入口裝好轉換就把這三個放開；
 擋著那段收到的訊號放開時才送到，照樣轉成中斷。
@@ -13,7 +13,7 @@
 離開碼：0 跑完（也寫 ``result.json``）、1 失敗（錯誤原文寫標準錯誤、也記進狀態檔）、3 停止記號或中斷（SIGTERM、SIGHUP
 在 ``__main__`` 轉成 KeyboardInterrupt）。停止記號在每兩次求值之間查；帳本停在最後一列寫完整的地方。
 
-``endpoint`` 模式（辛三）做終點（``endpoint_run.run_endpoint``），不寫狀態檔（終點不是搜尋狀態機的一段）、不看停止記號：
+``endpoint`` 模式做終點（:func:`aosr.gradient.direct_finish.run_endpoint`），不寫狀態檔（終點不是搜尋狀態機的一段）、不看停止記號：
 0 寫完 ``endpoint.json``、1 失敗（錯誤原文寫標準錯誤）、3 中斷。
 """
 from __future__ import annotations
@@ -24,26 +24,21 @@ import sys
 from pathlib import Path
 from threading import Event
 from types import FrameType
-from typing import TYPE_CHECKING, Final, Literal
-
-import jax
+from typing import Final, Literal
 
 from aosr import runtime
 from aosr.gradient import folder_files
-from aosr.physics.fem_full_batch import checked_workers, checked_device_workers
-from aosr.gradient.endpoint_run import run_endpoint
-from aosr.gradient.material_gradient import SearchStopped, StopCheck, Unestimable
+from aosr.gradient.cli import search_threads
+from aosr.gradient.descent import SearchStopped, StopCheck, Unestimable
+from aosr.gradient.direct_finish import run_endpoint
+from aosr.gradient.direct_start import resume_search, run_search
+from aosr.gradient.folder_files import LEDGER_FILE, STATUS_FILE, GradientStatus, State
 from aosr.gradient.material_gradient_ledger import read_ledger
-from aosr.gradient.run import (
-    LEDGER_FILE, STATUS_FILE, GradientStatus, State, ledger_progress, now_text, resume_search, run_search,
-    read_project, stop_requested, write_json_atomic,
-)
+from aosr.gradient.result_documents import now_text, write_json_atomic
 from aosr.gradient.search_progress import SearchReporter
+from aosr.gradient.search_steps import ledger_progress, stop_requested
 from aosr.gradient.template_ledger import template_ledger_progress
 from aosr.gradient.ties import TieBroken
-
-if TYPE_CHECKING:
-    from aosr.gradient.gpu import Device
 
 Mode = Literal["start", "resume"]
 MODES: Final[tuple[Mode, ...]] = ("start", "resume")
@@ -100,13 +95,9 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
     try:
         _status(folder, "running", started)
         reporter = SearchReporter(folder, started, interruptible_stop)
-        project = read_project(folder)
-        platforms = "cuda,cpu" if project.device == "gpu" else "cpu"
-        if runtime.jax_settings() != (platforms, True):
-            raise RuntimeError(f"梯度子行程要 {platforms}＋雙精度，生效的是 {runtime.jax_settings()!r}")
-        if project.device == "gpu" and jax.default_backend() != "gpu":
-            raise RuntimeError("顯卡搜尋需要 GPU 裝置，不能退回 CPU")
-        (run_search if mode == "start" else resume_search)(folder, should_stop=reporter)
+        if runtime.jax_settings() != ("cpu", True):
+            raise RuntimeError(f"梯度子行程要中央處理器＋雙精度，生效的是 {runtime.jax_settings()!r}")
+        (run_search if mode == "start" else resume_search)(folder, cpu_threads=search_threads(), should_stop=reporter)
         _status(folder, "finished", started)
     except Unestimable as error:
         message = f"{error}；這是決定性的，接續會得到同一個結果；要換輸入或設定"
@@ -132,23 +123,17 @@ def run_worker(folder: Path, mode: Mode, *, should_stop: StopCheck) -> int:
     return EXIT_DONE
 
 
-def run_endpoint_worker(folder: Path, *, workers: int = 1, device: Device = "cpu") -> int:
-    """終點一次：寫 ``scheme-endpoint.json`` 與 ``endpoint.json``，回離開碼；不寫狀態檔。"""
+def run_endpoint_worker(folder: Path) -> int:
+    """終點一次：寫兩份方案、兩份 04 報告與 ``endpoint.json``，回離開碼；不寫狀態檔。"""
     if (refused := _read_only(folder)) is not None:
         sys.stderr.write(f"終點失敗：{refused}\n")
         return EXIT_FAILED
     try:
-        checked_device_workers(device, workers)
         if runtime.jax_settings() != ("cpu", True):
             raise RuntimeError(f"終點子行程要中央處理器＋雙精度，生效的是 {runtime.jax_settings()!r}")
-        if device == "gpu":
-            run_endpoint(folder, workers=workers, device=device)
-        elif workers == 1:
-            run_endpoint(folder)
-        else:
-            run_endpoint(folder, workers=workers)
+        run_endpoint(folder)
     except KeyboardInterrupt:
-        sys.stderr.write("終點被中斷；endpoint.json 沒寫（或還是上一份）\n")
+        sys.stderr.write("終點被中斷；endpoint.json 沒寫\n")
         return EXIT_STOPPED
     except Exception as error:
         sys.stderr.write(f"終點失敗：{type(error).__name__}：{error}\n")
@@ -157,31 +142,12 @@ def run_endpoint_worker(folder: Path, *, workers: int = 1, device: Device = "cpu
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (2, 4, 6) or argv[1] not in (*MODES, ENDPOINT_MODE):
+    if len(argv) != 2 or argv[1] not in (*MODES, ENDPOINT_MODE):
         sys.stderr.write("用法：python -m aosr.gradient.worker <資料夾> start|resume|endpoint\n")
         return 2
     folder = Path(argv[0]).resolve()
-    workers = 1
-    device: Device = "cpu"
-    seen: set[str] = set()
-    for option, value in zip(argv[2::2], argv[3::2], strict=True):
-        if argv[1] != ENDPOINT_MODE or option in seen:
-            return 2
-        seen.add(option)
-        try:
-            if option == "--workers":
-                workers = checked_workers(int(value))
-            elif option == "--device" and value in ("cpu", "gpu"):
-                device = "gpu" if value == "gpu" else "cpu"
-            else:
-                return 2
-        except ValueError as error:
-            sys.stderr.write(f"{error}\n")
-            return 2
     if argv[1] == ENDPOINT_MODE:
-        if device == "gpu":
-            return run_endpoint_worker(folder, workers=workers, device=device)
-        return run_endpoint_worker(folder) if workers == 1 else run_endpoint_worker(folder, workers=workers)
+        return run_endpoint_worker(folder)
     mode: Mode = "start" if argv[1] == "start" else "resume"
     return run_worker(folder, mode, should_stop=stop_requested(folder))
 

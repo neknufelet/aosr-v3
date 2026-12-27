@@ -15,7 +15,6 @@
   <script src="/static/zone_corners.js" defer></script>
   <script src="/static/zone_3d.js" defer></script>
   <script src="/static/zone_map_view.js" defer></script>
-  <script src="/static/surrogate_reason.js" defer></script>
   <script src="/static/gradient_pair.js" defer></script>
   <script src="/static/gradient.js" defer></script>
 </head>
@@ -41,21 +40,11 @@
       <p id="scheme-message" aria-live="polite"></p>
       <section id="start-block" hidden>
         <p id="busy-line" class="status-line" hidden></p>
-        <div class="g-head"><h3>會開哪幾份</h3><label id="gpu-index-field" hidden>用哪張卡<select id="gpu-index"><option value="auto">自動</option></select></label></div>
-        <p id="two-runs-line" class="runs-line" hidden></p>
+        <div class="g-head"><h3>從哪裡開始</h3></div>
         <p id="one-run-line" class="runs-line" hidden></p>
+        <div id="start-notes"></div>
         <div id="repeat-ask" class="repeat-ask" role="alert" hidden></div>
-        <p id="prepare-hint" class="hint" hidden>這份切法第一次最佳化，會先自己準備資料（要多花一些時間），之後就直接開始。</p>
-        <p id="prepare-progress" class="status-line" hidden></p>
-        <p id="rebuild-note" class="hint" hidden>資料要重新準備，按「開始最佳化材料」就會先準備</p>
-        <div id="start-reason"></div>
         <p id="start-message" aria-live="polite"></p>
-      </section>
-
-      <section id="prepare-failure-block" hidden>
-        <h3>先準備資料沒做成</h3>
-        <p id="prepare-failure-reason" class="notice"></p>
-        <details id="prepare-failure-details"><summary>看出錯紀錄</summary><pre id="prepare-log"></pre></details>
       </section>
 
       <section id="pair-block" hidden>
@@ -97,15 +86,15 @@
           <div class="option-grid">
             <label>從哪種材料開始<select id="family"></select></label>
             <label>背後<select id="mount">
-              <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
+              <option value="on_wall">原本的牆</option></select></label>
             <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
-            <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
-            <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
-            <label>準備資料最多算幾次<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
-            <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
+            <label>在哪裡算<select id="device"></select></label>
+            <!-- 這三格直接解用不到，先收起來；進階參數清單還指著它們，舊計算撤掉時一起拿掉 -->
+            <label hidden>每批頻點<input id="frequency-batch" type="number" disabled></label>
+            <label hidden>準備資料最多算幾次<input id="max-full-solves" type="number" disabled></label>
+            <label hidden>停止殘差<input id="stop-residual" type="number" disabled></label>
           </div>
           <p id="form-message" aria-live="polite"></p>
-          <p class="hint">交給命令列的參數</p><pre id="plan-arguments"></pre>
         </section>
       </details>
     </div>

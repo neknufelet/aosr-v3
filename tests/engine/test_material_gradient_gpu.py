@@ -51,7 +51,7 @@ def test_child_environment(device: Literal["cpu", "gpu"], mode: str, platforms: 
         def wait(self) -> int:
             return 0
     monkeypatch.setattr(subprocess, "Popen", Child)
-    assert cli._spawn_and_wait(tmp_path, mode, 0, device=device) == 0
+    assert cli._spawn_and_wait(tmp_path, mode, 0, device=device) == 0  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_precision_gate_accepts_and_rejects() -> None:
@@ -268,7 +268,7 @@ def test_create_forwards_persisted_gpu_device(tmp_path: Path, monkeypatch: pytes
         def wait(self) -> int:
             return 0
     monkeypatch.setattr(subprocess, "Popen", Child)
-    assert cli._create_and_run(tmp_path, project) == 0
+    assert cli._create_and_run(tmp_path, project) == 0  # type: ignore[arg-type]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 

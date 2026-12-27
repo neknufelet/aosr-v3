@@ -49,7 +49,7 @@ from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
-from aosr.gradient import folder_files
+from aosr.gradient import folder_files, job_actions
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
@@ -195,10 +195,12 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
     return found
 
 
-# 帳本版本 → 那一次搜尋用哪把低頻尺：（主帳本, 換樣板帳本）成對（#2142）。網頁行程不載入帳本模組，版本字寫在這裡，考卷跟正本對過。
-_RULER_VERSIONS: Final[Mapping[reference_only.SearchRuler, tuple[str, str]]] = {
-    "current": ("aosr.material_gradient_ledger.v7", "aosr.material_gradient_templates.v4"),
-    "old": ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")}
+# 帳本版本 → 那一次搜尋用哪把低頻尺：（主帳本, 換樣板帳本）成對（#2142；v8 與 v5 是直解，#2208）。網頁行程不載入帳本模組，
+# 版本字寫在這裡，考卷跟正本對過。
+_RULER_VERSIONS: Final[tuple[tuple[reference_only.SearchRuler, tuple[str, str]], ...]] = (
+    ("current", ("aosr.material_gradient_ledger.v8", "aosr.material_gradient_templates.v5")),
+    ("current", ("aosr.material_gradient_ledger.v7", "aosr.material_gradient_templates.v4")),
+    ("old", ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")))
 
 
 def _ledger_header(path: Path) -> Mapping[str, object]:
@@ -254,8 +256,8 @@ def search_rulers(folder: Path) -> tuple[reference_only.SearchRuler | None, refe
     或兩本帳跟它對不起來，就不說是現在的尺：頻段不寫（舊尺那一段的頻段是更早那一把），換樣板那張表講不能跟總分比。"""
     headers = _ledger_header(folder / LEDGER_FILE), _ledger_header(folder / TEMPLATES_FILE)
     found = headers[0].get("ledger_version"), headers[1].get("ledger_version")
-    main = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None)
-    templates = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None)
+    main = next((ruler for ruler, versions in _RULER_VERSIONS if versions[0] == found[0]), None)
+    templates = next((ruler for ruler, versions in _RULER_VERSIONS if versions == found), None)
     if main != "current":
         return main, templates
     project = _project_document(folder)
@@ -616,7 +618,7 @@ class GradientFollow:
                 return name, self._calculate(job_id, scheme_id, name, exported)
 
         try:
-            receipt = folder_files.recompute(directory, self.gradient.recompute_store, launch)
+            receipt = job_actions.recompute_stage_four(directory, self.gradient.recompute_store, launch)
         except folder_files.ReadOnlyFolder as refused:
             raise ReadOnlyJob(str(refused)) from refused
         except folder_files.MissingParts as short:
@@ -656,7 +658,8 @@ def _exported_bytes(endpoint: Mapping[str, object]) -> bytes:
     存成方案、開一般計算的就是另一份，結果頁卻掛在這一跑底下。只讀一次，核過的那幾個位元組就是拿去存的那幾個。"""
     content = Path(str(endpoint["exported_scheme"])).read_bytes()
     record = json.loads(Path(str(endpoint["file"])).read_bytes())
-    wanted = record.get("exported_scheme_sha256") if isinstance(record, dict) else None
+    chosen = record.get("chosen") if isinstance(record, dict) else None  # 直解的終點記在選定規格那一格（#2208）
+    wanted = chosen.get("scheme_sha256") if isinstance(chosen, dict) else record.get("exported_scheme_sha256") if isinstance(record, dict) else None
     if not isinstance(wanted, str):
         raise ActionRefused("終點檔沒記匯出方案的 SHA-256（舊版或壞掉的終點檔）：重跑終點再拿去算結果頁")
     if hashlib.sha256(content).hexdigest() != wanted:

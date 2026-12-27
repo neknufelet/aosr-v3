@@ -132,7 +132,7 @@ def _fixed_zone_job(tmp_path: Path, *, library_at_start: bool) -> tuple[Path, Fa
     if library_at_start:
         user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
     launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
+    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     snapshot = data_dir / "gradient" / job_id / USER_LIBRARY_NAME
     assert snapshot.is_file() is library_at_start
     user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")

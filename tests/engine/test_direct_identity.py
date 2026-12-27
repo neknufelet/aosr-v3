@@ -25,6 +25,10 @@ from tests.engine._physics_identity_answers import CLOSURE, CODE_DIGEST
 DIRECT_MODULES = ("aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint")
 # 04 的物理閉包：含父套件 116 支，扣掉七個父套件 109 支（#2208 開工時的主線）。
 WITH_PACKAGES, WITHOUT_PACKAGES = 116, 109
+SHARED_WITH_04 = {"aosr", "aosr.physics", "aosr.physics.fem_sweep", "aosr.runtime"}
+MESHING = {"aosr.config", "aosr.config.room_shell_import", "aosr.physics.fem_helmholtz", "aosr.physics.fem_shell", "aosr.physics.gpu_factor",
+           "aosr.geometry", *(f"aosr.geometry.{name}" for name in (
+               "patch_keys", "plan_walls", "plan_zones", "room_shell", "room_shell_mesh", "shoebox", "shoebox_mesh", "slab_room_mesh"))}
 
 REPO = Path(__file__).resolve().parents[2]
 CARD = tomllib.loads((REPO / "governance/rules/layers-import-downward-only.toml").read_text(encoding="utf-8"))
@@ -115,8 +119,8 @@ def test_stage_four_reaching_a_direct_file_is_red(tmp_path: Path, line: str) -> 
 def test_direct_files_reach_nothing_forbidden(module: str) -> None:
     closure = _closure(_root(), module)
     assert module in closure and _trespass(closure) == set()
-    # 04 與直解共用的只有最底層與那一支掃頻：多接一支舊檔要先核再寫進層次卡。
-    assert closure - set(DIRECT_MODULES) <= {"aosr", "aosr.physics", "aosr.physics.fem_sweep", "aosr.runtime"}
+    # 04 與直解共用的只有最底層與那一支掃頻：多接一支舊檔要先核再寫進層次卡。公開入口另外接第 2.1 塊的網格與組裝、顯卡分解器的正本。
+    assert closure - set(DIRECT_MODULES) <= SHARED_WITH_04 | (MESHING if module == "aosr.physics.direct_api" else set())
 
 
 @pytest.mark.parametrize(("line", "caught"), [

@@ -173,7 +173,7 @@ def _starts(jobs: GradientJobs, search: GradientRequest, slot: Path, restore: Ca
     restore()
     launcher = getattr(jobs, "launcher")
     launcher.active.clear()  # 建替身那一個服務（假的）做完了
-    jobs.start(NAME, search)
+    jobs.start(NAME, search)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = list(launcher.launched[-1][1])
     arguments = argv[argv.index("aosr.gradient.cli") + 1:]
     captured: list[GradientProject] = []
@@ -232,7 +232,7 @@ def main() -> None:
     record = json.loads((slot / "fixed_checks.json").read_text(encoding="utf-8")) if slot.is_dir() else None
     surrogate = None
     if slot.is_dir():
-        surrogate = jobs.preview(NAME, search)["surrogate"]
+        surrogate = jobs.preview(NAME, search)["surrogate"]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     starts = _starts(jobs, search, slot, restore) if MODE == "pass" and code == 0 else None
     (DIRECTORY / "probe.json").write_text(json.dumps({
         "exit": code, "build_id": build_id, "arguments": arguments, "judged": judged, "before": seen["before"],

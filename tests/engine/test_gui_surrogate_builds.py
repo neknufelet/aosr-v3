@@ -187,7 +187,7 @@ def test_search_start_finds_the_built_surrogate(installed: tuple[Path, Surrogate
     data_dir = shutil.copytree(installed[0], tmp_path / "data")
     launcher = FakeLauncher()
     jobs, _ = _managers(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest(device="cpu"))
+    view = jobs.start(NAME, GradientRequest(device="cpu"))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = launcher.launched[0][1]
     assert argv[argv.index("--surrogate") + 1] == str(_slot_npz(data_dir)) and view["state"] == "checking"
 
@@ -392,7 +392,7 @@ def test_starved_build_fails_validation_and_never_enters_the_slot(tmp_path: Path
     assert receipt_path(stage / MODEL_FILE).is_file() and not operators_path(stage / MODEL_FILE).exists()
     jobs, _ = _managers(data_dir, FakeLauncher())
     with pytest.raises(NeedsSurrogate):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 # ---- 真跑：產品預設的停止值、這間小房間留出驗證沒過 ----
@@ -427,7 +427,7 @@ def test_loose_stop_fails_holdouts_here_and_the_gate_refuses_it(tmp_path: Path) 
                             points=points, purpose=base.purpose)
     jobs, _ = _managers(data_dir, FakeLauncher())
     with pytest.raises(NeedsSurrogate):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_rebuild_hint_says_whether_a_bigger_budget_can_help() -> None:
@@ -560,7 +560,7 @@ def test_one_heavy_job_on_the_machine_both_ways(tmp_path: Path) -> None:
         path.write_text("{}", encoding="utf-8")
     receipt_path(slot).write_text(receipt_text(scheme().purpose), encoding="utf-8")
     with pytest.raises(JobBusy) as busy:
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert busy.value.job_id == view["unit"]
     with pytest.raises(JobBusy):
         builds.start(NAME, QUICK.model_copy(update={"replace": True}))
@@ -795,9 +795,9 @@ def test_build_trains_the_library_families_and_the_search_accepts_it(
     assert record is not None and [(row.target, row.passed) for row in record.checks] == [(f"fixed:{FIXED}", True)]
     launcher = FakeLauncher()
     jobs, _ = _managers(data_dir, launcher)
-    preview = jobs.preview(NAME, GradientRequest(device="cpu"))
+    preview = jobs.preview(NAME, GradientRequest(device="cpu"))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert cast(Record, preview["surrogate"])["found"] is True
-    jobs.start(NAME, GradientRequest(device="cpu"))
+    jobs.start(NAME, GradientRequest(device="cpu"))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = launcher.launched[0][1]
     assert argv[argv.index("--surrogate") + 1] == str(_slot_npz(data_dir)) and "--materials" in argv
 
@@ -819,11 +819,11 @@ def test_search_refuses_materials_the_surrogate_was_not_trained_on(
         try:
             launcher = FakeLauncher()
             jobs, _ = _managers(data_dir, launcher)
-            surrogate = cast(Record, jobs.preview(NAME, GradientRequest(device="cpu"))["surrogate"])
+            surrogate = cast(Record, jobs.preview(NAME, GradientRequest(device="cpu"))["surrogate"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             assert surrogate["found"] is False and surrogate["missing"] == []
             assert str(surrogate["message"]).startswith("替身沒用這些材料訓練過，要重建：") and words in str(surrogate["message"])
             with pytest.raises(NeedsSurrogate, match=words) as refused:
-                jobs.start(NAME, GradientRequest(device="cpu"))
+                jobs.start(NAME, GradientRequest(device="cpu"))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             assert refused.value.slot == _slot_npz(data_dir).parent and launcher.launched == []
         finally:
             if before is None:

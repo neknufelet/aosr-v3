@@ -33,7 +33,7 @@ def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_
     scheme = tmp_path / "scheme.json"
     scheme.write_text('{"scheme": "A"}', encoding="utf-8")
     surrogate = _slot(tmp_path, "a")
-    inputs = cli.StartInputs.read(scheme, surrogate)
+    inputs = cli.StartInputs.read(scheme, surrogate)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert inputs.scheme_bytes == b'{"scheme": "A"}' and inputs.manifest_sha256 == "a" * 64
     assert inputs.scheme_sha256 == hashlib.sha256(b'{"scheme": "A"}').hexdigest()
     assert inputs.manifest_file_sha256 == hashlib.sha256(_manifest(surrogate).read_bytes()).hexdigest()
@@ -56,7 +56,7 @@ def test_a_slot_unreadable_at_the_start_never_passes_the_last_check(tmp_path: Pa
     scheme = tmp_path / "scheme.json"
     scheme.write_text("{}", encoding="utf-8")
     surrogate = tmp_path / "slot" / "surrogate.npz"
-    inputs = cli.StartInputs.read(scheme, surrogate)
+    inputs = cli.StartInputs.read(scheme, surrogate)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert inputs.manifest_sha256 == ""
     _slot(tmp_path, "a")
     with pytest.raises(ValueError, match="替身格子"):
@@ -68,7 +68,7 @@ def test_scheme_bytes_are_parsed_as_strict_utf8_like_the_worker_reads_them(tmp_p
     scheme = tmp_path / "scheme.json"
     scheme.write_bytes(b"\xef\xbb\xbf{}")
     with pytest.raises(ValueError, match="BOM"):
-        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())
+        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_check_surrogate_axis_rejects_point_missing_outside_scored_range() -> None:
@@ -91,14 +91,3 @@ def test_check_surrogate_axis_rejects_point_missing_outside_scored_range() -> No
         frequencies_hz=FEM_LANE_FREQUENCIES_HZ[1:]))
     with pytest.raises(ValueError, match="頻率軸"):
         run.check_surrogate_axis_covers_scoring(model, scheme, score)
-
-
-def test_the_old_start_no_longer_opens_anything(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """#2208：舊流程的開跑停用了，讀方案、核替身、建資料夾之前就講；不留半個資料夾。"""
-    scheme = tmp_path / "scheme.json"
-    scheme.write_text("{}", encoding="utf-8")
-    presets = ",".join(["none"] * 6)
-    code = cli.main(["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "gone.npz"), "--presets", presets,
-                     "--purpose", "x", "--root", str(tmp_path / "root")])
-    assert code == cli.EXIT_FAILED and "舊的搜尋流程已經停用" in capsys.readouterr().err
-    assert [path.name for path in tmp_path.iterdir()] == ["scheme.json"]

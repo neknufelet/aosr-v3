@@ -48,6 +48,10 @@
    "git_blob": "b1ac4a5c74478cddd80569af4b9582c344a97047",
    "sha256": "e441a22704112945a466a94368b923de9eb0f2d11adee01e8fce2a85fe5caab3"
   },
+  "src/aosr/gradient/surrogate_build.py": {
+   "git_blob": "c79c454f40e7cb999a47ed26b2252cc0dbd8be5e",
+   "sha256": "003776b1e07d6de859844195ec21c3f1f3ed24cf9e3f4c92e70f7d9ae6e647e3"
+  },
   "src/aosr/gradient/surrogate_coverage.py": {
    "git_blob": "989a0b2d2afc741476b1971206ef67e12812fcfe",
    "sha256": "9f1a7d4d193d0926dd5d4bd36787f966a771efeed2d39cd503df083ce2db5bf2"
@@ -100,6 +104,10 @@
    "git_blob": "787cc4f94043532c45612cf3305374d534c8dcf0",
    "sha256": "6ad65bd9932428687c1fd00bb8a455c8fa3a4a147adcf0d59cd9efb91eb671b5"
   },
+  "src/aosr/gui/gradient_prepare.py": {
+   "git_blob": "0a0853e81a5151ede8e10d20533c0416bd490f57",
+   "sha256": "cda3e7f3288704c4debf1c4bde27e6bee045dd04842162056bfaa7e53f680d20"
+  },
   "src/aosr/gui/gradient_records.py": {
    "git_blob": "49721cf2f56b1fe7bc9553d4e21486f9e5da42c5",
    "sha256": "abc38a593288b7c83f96d8f9f1cc892c014de5f3874fa9090cb40ee07e6c1d61"
@@ -116,6 +124,10 @@
    "git_blob": "c00c39c182c616ea45e4a2c05f19ab51a6ec00e0",
    "sha256": "7438776d0908ab84fddeb4b6cc80cb2ab9079c2e01267dc7a17a9d1e68a30bee"
   },
+  "src/aosr/gui/own_files.py": {
+   "git_blob": "1ab2121ea28580a1e0300ab28a7a7dd2b61e39bf",
+   "sha256": "0e125c3675e2c4bafcfbabff9a651aeb05573833b4f00c561ed35d7c6a15d6d1"
+  },
   "src/aosr/gui/static/gradient.html": {
    "git_blob": "ec7836e8ce0b7906324e1cc1b267d5f1aaca5ed5",
    "sha256": "75c1e68347d3d9b426444c7c09ddeeb6d21027c31b089635a66d0505c3a13e3a"
@@ -124,9 +136,21 @@
    "git_blob": "27d0e005114e78116c4792bab0e76cf2681231c9",
    "sha256": "e481414225e326618a33da8088e85de95d9f71dc6ce83ff50755da569ce23dd1"
   },
+  "src/aosr/gui/static/gradient_pair.js": {
+   "git_blob": "e578a8aaefeb9f2c5612ebee67ef6f65ec998085",
+   "sha256": "f2f8bc53a21aee63c1253515f84fcc8b0d2458edb314e3518a57538f0130f296"
+  },
   "src/aosr/gui/static/index.html": {
    "git_blob": "11a3265fb402dd96e355b16f3e4fe40069c31852",
    "sha256": "1db634bef3c804963cb903c4d8a42a279c3d3fbaa012e9fc1852e277d381c588"
+  },
+  "src/aosr/gui/surrogate_builds.py": {
+   "git_blob": "a185f1a904e9649dcbad6da78a4db1b3285a7617",
+   "sha256": "945f6677e5c618ec8a0fe983edad4049c1cf45e6c2d61be1149efdec9d8bd786"
+  },
+  "src/aosr/gui/surrogate_slots.py": {
+   "git_blob": "e6656587b0c07f8f854e9256b5358dc3e499ee91",
+   "sha256": "0909d60b148540123a507fb3a166b915dd266521ca785bed60c6cf43fcc61c1c"
   }
  },
  "source_commit": "2b55debbd5c414f78d7760cf588015e4dd6e9350"

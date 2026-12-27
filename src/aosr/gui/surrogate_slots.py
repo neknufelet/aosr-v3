@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Wall
+from aosr.gradient.surrogate_coverage import FixedTarget
 from aosr.gradient.surrogate_files import MODEL_FILE
+from aosr.gradient.surrogate_fixed_checks import unchecked_reason
 from aosr.gradient.surrogate_scoring_change import RECEIPT_UNREADABLE, receipt_scoring_problems, recorded_basis
 from aosr.physics.fem_reduced_receipt import receipt_path
 from aosr.physics.fem_reduced_store import manifest_path
@@ -125,3 +128,21 @@ def rebuild_reason(data_dir: Path, scheme: Scheme) -> str | None:
         return _elsewhere(data_dir, scheme)
     problems = receipt_scoring_problems(path, scheme.purpose)
     return _unusable("；".join(problems)) if problems else None
+
+
+def surrogate_files(data_dir: Path, scheme: Scheme) -> list[Path]:
+    """「要不要重建計算資料」那一行會碰的計算資料（第 2 輪 F6）：這份切法那一格、登記簿別的用途那幾格（這一格缺件時
+    ``surrogate_slots`` 會去找），每格模型、說明檔、驗證收據三件。"""
+    names = [item.name for item in load_quality_targets(config_path("quality_targets.toml")).purposes if item.name != scheme.purpose]
+    files: list[Path] = []
+    for purpose in [scheme.purpose, *names]:
+        path = surrogate_path(data_dir, scheme.model_copy(update={"purpose": purpose}))
+        files += [path, manifest_path(path), receipt_path(path)]
+    return files
+
+
+def unchecked(surrogate: Path, configuration: Mapping[str, object], fixed: Sequence[FixedTarget],
+              ties: Iterable[Sequence[str]]) -> str | None:
+    """准用清單有固定材料時：替身裝進格子之前有沒有用這一組起跑配置核過每個候選（#1082 段 2-8）；沒有就回原因、要重建
+    （開跑那一道自己再比一次身分：逐欄相同才沿用紀錄的數字、否則照舊重核，#1142；這裡只讓網頁先講、不說「可以直接開搜尋」）。"""
+    return unchecked_reason(surrogate.parent, manifest_path(surrogate), configuration, fixed, ties)

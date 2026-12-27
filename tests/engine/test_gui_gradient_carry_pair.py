@@ -47,7 +47,7 @@ def _two(tmp_path: Path, chain: Chain) -> tuple[Path, GradientJobs, list[str]]:
     data_dir = _data(tmp_path)
     _known_surrogate(data_dir)
     jobs = _manager(data_dir, chain, 2)
-    jobs.start(NAME, GradientRequest(), auto=True, seen=_listed(), carry_on=True)
+    jobs.start(NAME, GradientRequest(), auto=True, seen=_listed(), carry_on=True)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return data_dir, jobs, [unit.split("-")[2] for unit, *_ in sorted(chain.launched, key=lambda item: item[0][-1])]
 
 
@@ -276,7 +276,7 @@ def test_the_better_one_is_the_same_as_before_it_moved_to_the_server(tmp_path: P
         data_dir = _data(tmp_path / str(index))
         _known_surrogate(data_dir)
         jobs = _manager(data_dir, chain, 2)
-        jobs.start(NAME, GradientRequest(), auto=True, seen=_listed())  # 開關沒開也要標
+        jobs.start(NAME, GradientRequest(), auto=True, seen=_listed())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退；開關沒開也要標
         ids = [unit.split("-")[2] for unit, *_ in sorted(chain.launched, key=lambda item: item[0][-1])]
         for one, value in zip(ids, pair, strict=True):
             if value == "failed":

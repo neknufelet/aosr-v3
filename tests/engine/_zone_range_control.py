@@ -73,7 +73,7 @@ def plan_bytes(plan: SearchPlan) -> bytes:
 
 def start_designs(plan: SearchPlan) -> tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]]]:
     """命令列開跑那一組起跑配置（``cli.start_designs``，網頁核左右對稱也叫它）。"""
-    return cli.start_designs(control_scheme(), SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,
+    return cli.start_designs(control_scheme(), SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                              fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
                              capabilities=load_capabilities(config_path("capabilities.toml")),
                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties)
@@ -120,7 +120,7 @@ def preview_bytes(tmp_path: Path) -> bytes:
                "r1_c1": {"mode": "search"}},
         "ceiling": {"r0_c1": {"mode": "keep_original"}}}}
     write_design(data_dir, DesignSettings.model_validate(document), _scheme())
-    reply = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest(max_steps=5))
+    reply = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest(max_steps=5))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     # #1979：labels 多了厚吸音窗簾一筆名字；拿掉它再比，釘值不動（其餘逐位元組不變）。
     cast(dict[str, str], reply["labels"]).pop(CURTAIN, None)
     # #2102：輸入版本多了點後面那一段（搜尋設定檔的指紋）；拿掉它再比，釘值不動。

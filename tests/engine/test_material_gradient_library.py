@@ -189,11 +189,11 @@ def test_start_ignores_invalid_cavity_only_for_an_unreachable_material(
         "--presets", "glass_wool_48k_50mm_gap50," * 5 + "glass_wool_48k_50mm_gap50",
     ])
     allowed: dict[str, tuple[str, ...]] = {name: ("glass_wool_48k", "none") for name in names}
-    loaded, _, snapshot, _ = cli._start_materials(args, settings_path, allowed, names=names)
+    loaded, _, snapshot, _ = cli._start_materials(args, settings_path, allowed, names=names)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert loaded.entries == () and snapshot is None
     assert entry.label in caplog.text
     with pytest.raises(materials.MaterialsRefused, match=rf"{USER}.*空腔.*請到材料頁"):
-        cli._start_materials(args, settings_path, {**allowed, "x0": (USER, "glass_wool_48k")}, names=names)
+        cli._start_materials(args, settings_path, {**allowed, "x0": (USER, "glass_wool_48k")}, names=names)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_fixed_material_is_never_a_family_and_unreadable_library_is_refused(tmp_path: Path) -> None:
@@ -464,7 +464,7 @@ def test_web_offers_user_families_and_hands_a_library_copy_to_the_search(tmp_pat
     (data_dir / "materials.json").write_text(library.dump_user_library((_fixed(), _optimizable())), encoding="utf-8")
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    preview = jobs.preview(NAME, GradientRequest(family=USER))
+    preview = jobs.preview(NAME, GradientRequest(family=USER))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     plan = cast(dict[str, object], preview["plan"])
     assert plan["family"] == USER and USER in cast(list[str], plan["presets"])
     assert cast(dict[str, list[str]], preview["defaults"])["families"][-1] == USER
@@ -473,12 +473,12 @@ def test_web_offers_user_families_and_hands_a_library_copy_to_the_search(tmp_pat
     assert surrogate["found"] is False and surrogate["missing"] == []
     assert str(surrogate["message"]).startswith("替身沒用這些材料訓練過，要重建：")
     with pytest.raises(NeedsSurrogate, match="替身沒用這些材料訓練過，要重建"):
-        jobs.start(NAME, GradientRequest(family=USER))
+        jobs.start(NAME, GradientRequest(family=USER))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == []
     trained_on(surrogate_path(data_dir, checked_scheme(json.loads((data_dir / "schemes" / f"{NAME}.json").read_text()))),
                jobs.plan(*jobs.inputs(NAME)[1:], GradientRequest(family=USER))[1])
-    assert cast(dict[str, object], jobs.preview(NAME, GradientRequest(family=USER))["surrogate"])["found"] is True
-    view = jobs.start(NAME, GradientRequest(family=USER))
+    assert cast(dict[str, object], jobs.preview(NAME, GradientRequest(family=USER))["surrogate"])["found"] is True  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    view = jobs.start(NAME, GradientRequest(family=USER))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (_, argv, _, _), = launcher.launched
     copy = data_dir / "gradient" / str(view["job_id"]) / "materials.json"
     assert argv[argv.index("--materials") + 1] == str(copy)
@@ -489,15 +489,15 @@ def test_web_refuses_fixed_family_and_unreadable_library_and_omits_flag_without_
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    jobs.start(NAME, GradientRequest())
+    jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (_, argv, _, _), = launcher.launched
     assert "--materials" not in argv
     (data_dir / "materials.json").write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
     with pytest.raises(PlanRefused, match="固定材料.*整塊選或不選"):
-        jobs.preview(NAME, GradientRequest(family=FIXED))
+        jobs.preview(NAME, GradientRequest(family=FIXED))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (data_dir / "materials.json").write_text("{", encoding="utf-8")
     with pytest.raises(PlanRefused, match="使用者材料庫（materials.json）讀不進來"):
-        jobs.preview(NAME, GradientRequest())
+        jobs.preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_physics_check_never_blames_the_material_for_missing_double_precision() -> None:
@@ -710,17 +710,17 @@ def test_web_ignores_unselected_default_family_in_preview_and_start(
     monkeypatch.setattr(gradient_jobs, "_not_trained", lambda *args: None)
     monkeypatch.setattr(gradient_jobs, "_unchecked", lambda *args: None)
     request = GradientRequest(family="idle_rock")
-    reply = jobs.preview(NAME, request)
+    reply = jobs.preview(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     note = "\n".join(cast(list[str], reply.get("material_warnings", [])))
     assert "閒置岩棉" in note and "材料頁" in note
     presets = cast(dict[str, object], reply["plan"])["presets"]
     assert presets == [None, *["glass_wool_48k_50mm_gap50"] * 5]
-    jobs.start(NAME, request)
+    jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.launched) == 1
     used = design.model_copy(update={"zones": {**design.zones, "x0": {WHOLE_WALL_KEY:
         ZoneDesign(mode="search", allowed=("glass_wool_48k", "idle_rock"))}}})
     write_design(data, used, scheme)
-    for action in (jobs.preview, jobs.start):
+    for action in (jobs.preview, jobs.start):  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         with pytest.raises(PlanRefused, match="閒置岩棉.*idle_rock.*材料頁"):
             action(NAME, request)
 

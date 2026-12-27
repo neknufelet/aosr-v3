@@ -10,13 +10,13 @@ from typing import cast
 
 import pytest
 
-from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
 from aosr.gui.zone_map import section_layers
 from aosr.materials.construction_models import Assembly, ConstantImpedance
 from aosr.physics.zone_fill import FILL_PREFIX
+from tests.engine._plan_page import plan_page
 from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs, _scheme
 
 Record = dict[str, object]
@@ -29,7 +29,7 @@ def _zone_map(tmp_path: Path) -> Record:
                "r1_c1": ZoneDesign(mode="search")},
         "ceiling": {"r0_c1": ZoneDesign(mode="keep_original")}})
     write_design(data_dir, design, _scheme())
-    return cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])
+    return cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])
 
 
 def test_search_zones_carry_their_box_allowed_start_and_depth(tmp_path: Path) -> None:
@@ -72,7 +72,7 @@ def test_layered_materials_become_the_card_section_from_the_room_side() -> None:
 def test_a_six_wall_scheme_without_zone_lists_still_draws_every_wall_as_one_zone(tmp_path: Path) -> None:
     """審查 #1374 第 9 條：舊格式六面固定阻抗（沒有分區清單）圖上一區都沒有。每一面要是整面一區，做法照計畫。"""
     data_dir = _data(tmp_path, "whole", {"x0": {"whole_wall": "search"}})
-    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
     assert sorted(walls) == sorted(["x0", "xL", "y0", "yL", "floor", "ceiling"])
     assert walls["x0"] == [{"key": "whole_wall", "mode": "search", "entry": None, "allowed": None, "start": walls["x0"][0]["start"]}]
     assert {row["mode"] for wall in ("xL", "y0", "yL", "floor", "ceiling") for row in walls[wall]} == {"keep"}
@@ -86,7 +86,7 @@ def test_a_family_the_cap_blocks_is_not_listed_as_usable(tmp_path: Path) -> None
     data_dir = _data(tmp_path)
     (data_dir / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
     write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {"r1_c1": ZoneDesign(mode="search", max_depth_m=0.06)}}), _scheme())
-    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
     row = next(row for row in walls["x0"] if row["key"] == "r1_c1")
     assert row["allowed"] == ["48K 玻璃棉（可調厚度與空腔）", "24K 玻璃棉（可調厚度與空腔）", "96K 玻璃棉（可調厚度與空腔）", "不貼"]
     assert row["blocked"] == ["深背岩棉（自填）"]
@@ -145,7 +145,7 @@ def test_a_finished_product_the_family_already_covers_is_not_listed(tmp_path: Pa
     design = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(
         mode="search", max_depth_m=0.2, allowed=("glass_wool_48k", "glass_wool_48k_50mm_gap50", "none"))}})
     write_design(data_dir, design, _scheme())
-    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
     row = next(row for row in walls["x0"] if row["key"] == "r0_c0")
     assert row["allowed"] == ["48K 玻璃棉（可調厚度與空腔）", "不貼"]
 
@@ -171,6 +171,6 @@ def test_a_fixed_zone_whose_library_entry_was_deleted_is_still_drawn_as_fixed(tm
     design = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="fixed", replaced_entry="my_panel"),
                                                           "r1_c1": ZoneDesign(mode="search")}})
     write_design(data_dir, design, scheme)
-    walls = cast(dict[str, list[Record]], cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])["walls"])
+    walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
     row = next(row for row in walls["x0"] if row["key"] == "r0_c0")
     assert row["mode"] == "fixed", row

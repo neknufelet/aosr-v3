@@ -34,7 +34,8 @@ from aosr.gradient.fixed_candidates import FixedCandidateCheck
 from aosr.gradient.fixed_surfaces import (
     check_allowed_against_start, checked_allowed_targets, expanded_allowed_targets, fixed_targets_of, parse_allowed_targets,
 )
-from aosr.gui.gradient_jobs import NeedsSurrogate, plan_configuration, plan_fixed
+from aosr.gui import gradient_jobs
+from aosr.gui.gradient_jobs import NeedsSurrogate
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search, start_arguments
 from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
@@ -483,15 +484,15 @@ def _web_start(tmp_path: Path, listed: str, entry: library.FixedEntry) -> list[s
     request = GradientRequest(max_steps=5)
     # 替身樁旁沒記訓練過這個固定材料候選：照 #1082 段 2-3c 要拒收、說要重建；照產品函式記上之後才開得了跑。
     with pytest.raises(NeedsSurrogate, match=f"固定材料 fixed:{listed} 沒訓練過"):
-        jobs.start(NAME, request)
+        jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _, scheme, design = jobs.inputs(NAME)
     plan, materials, entries = jobs.plan(scheme, design, request)
-    trained_on(surrogate_path(data_dir, scheme), materials, plan_fixed(plan, materials, entries))
+    trained_on(surrogate_path(data_dir, scheme), materials, gradient_jobs.plan_fixed(plan, materials, entries))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     # 訓練過了，但替身裝進格子之前沒用這一組起跑配置核過固定材料（#1082 段 2-8）：照樣要重建；核過的紀錄放上才開。
     with pytest.raises(NeedsSurrogate, match="沒有用開跑那一組起跑配置核過"):
-        jobs.start(NAME, request)
-    fixed_checked_on(surrogate_path(data_dir, scheme), plan_configuration(plan, scheme), plan_fixed(plan, materials, entries))
-    jobs.start(NAME, request)
+        jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    fixed_checked_on(surrogate_path(data_dir, scheme), gradient_jobs.plan_configuration(plan, scheme), gradient_jobs.plan_fixed(plan, materials, entries))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (_, argv, _, _), = launcher.launched
     return argv[argv.index("--") + 5:]
 

@@ -43,6 +43,14 @@ _RETUNES: Final = frozenset(("retune", "baseline_retune", "candidate_retune"))
 
 # ---- 舊的六種紀錄各自的樣子 ----
 
+class LegacyFixedCheck(BaseModel):
+    """開跑時一個固定材料候選做過的留出驗證，只取「哪一個、當時那份材料的摘要」。"""
+
+    model_config = _READ
+    target: str = Field(min_length=1)
+    material_digest: str = Field(min_length=1)
+
+
 class LegacyProject(BaseModel):
     """``project.json`` v1；連版本那一格都沒有的也照這一版讀。舊替身的幾格只當字看，不去開那些檔。"""
 
@@ -60,9 +68,18 @@ class LegacyProject(BaseModel):
     physics_identity: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
     started_at: str
-    mount: str = "rigid"
+    mount: Literal["rigid", "on_wall"] = "rigid"
     materials_path: str | None = None
     materials_sha256: str | None = Field(default=None, pattern=_SHA256)
+    # 照選定結果重建方案才要看的那幾格；沒寫就是當時沒有。
+    settings_path: str | None = None
+    capabilities_path: str | None = None
+    max_steps: int | None = Field(default=None, gt=0, strict=True)
+    fixed_surfaces: dict[str, str] = Field(default_factory=dict)
+    max_depths: dict[str, float] = Field(default_factory=dict)
+    ranges: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
+    allowed_targets: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    fixed_candidate_checks: tuple[LegacyFixedCheck, ...] = ()
 
     @property
     def surrogate_present(self) -> bool:
@@ -315,7 +332,8 @@ def _partner_missing(directory: Path, job: LegacyJob) -> bool:
     return True
 
 
-def _checked_ledgers(folder: Path, result: LegacyResult | None) -> None:
+def check_ledgers(folder: Path, result: LegacyResult | None) -> None:
+    """兩本舊帳讀得懂、講同一件事，而且就是 ``result`` 記的那兩本；不是就丟原因。"""
     ledger, _ = read_legacy_ledger(folder, "ledger")
     if (folder / TEMPLATES_FILE).is_file():
         templates, _ = read_legacy_ledger(folder, "templates")
@@ -350,7 +368,7 @@ def _read_folder(folder: Path, problems: list[str]) -> tuple[LegacyProject | Non
             problems.append(_said(RESULT_FILE, error))
     if (folder / LEDGER_FILE).is_file():
         try:
-            _checked_ledgers(folder, result)
+            check_ledgers(folder, result)
         except (OSError, ValueError) as error:
             problems.append(_said(LEDGER_FILE, error))
             result = None
@@ -363,6 +381,23 @@ def _read_folder(folder: Path, problems: list[str]) -> tuple[LegacyProject | Non
         problems.append("結果或終點跟搜尋的輸入紀錄不是同一次")
         result = endpoint = None
     return project, result, endpoint
+
+
+def finished(folder: Path, *, endpoint: bool) -> bool:
+    """這一份舊搜尋（或它的終點）真的做完了：結果檔、兩本帳與終點記的摘要全對得上。讀不懂、對不上都是沒做完。"""
+    try:
+        project, result = read_legacy_project(folder), read_legacy_result(folder)
+        check_ledgers(folder, result)
+        if result.gradient_id != project.gradient_id or not (folder / TEMPLATES_FILE).is_file():
+            return False
+        if not endpoint:
+            return True
+        record = read_legacy_endpoint(folder)
+        files = ((RESULT_FILE, record.result_sha256), (EXPORTED_SCHEME_FILE, record.exported_scheme_sha256))
+        return record.gradient_id == project.gradient_id and all(
+            hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest for name, digest in files)
+    except (OSError, ValueError):
+        return False
 
 
 def _surrogate_present(project: LegacyProject | None, job: LegacyJob | None) -> bool:

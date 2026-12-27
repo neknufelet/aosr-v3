@@ -54,8 +54,8 @@ def test_two_cards_run_side_by_side_on_one_surrogate(tmp_path: Path) -> None:
     before = _slot_digest(data_dir)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    first = jobs.start(NAME, GradientRequest(gpu_index=0))
-    second = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=5))  # 另一組開跑選項
+    first = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    second = jobs.start(NAME, GradientRequest(gpu_index=1, max_steps=5))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退；另一組開跑選項
     assert [unit for unit, _, _, _ in launcher.launched] == [f"aosr-gradient-{first['job_id']}-0-gpu0",
                                                             f"aosr-gradient-{second['job_id']}-0-gpu1"]
     commands = [_command(argv) for _, argv, _, _ in launcher.launched]
@@ -72,9 +72,9 @@ def test_the_same_card_still_takes_one_job(tmp_path: Path) -> None:
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    first = jobs.start(NAME, GradientRequest(gpu_index=1))
+    first = jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(JobBusy) as busy:
-        jobs.start(NAME, GradientRequest(gpu_index=1))
+        jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert busy.value.job_id == first["job_id"] and len(launcher.launched) == 1
 
 
@@ -95,12 +95,12 @@ def test_everything_else_still_blocks(tmp_path: Path, running: str, request_card
     kind, _, value = running.partition(":")
     if kind == "job":
         request = {"none": GradientRequest(), "cpu": GradientRequest(device="cpu")}.get(value) or GradientRequest(gpu_index=int(value))
-        holder = str(jobs.start(NAME, request)["job_id"])
+        holder = str(jobs.start(NAME, request)["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     else:
         launcher.active.add(value)
         holder = value
     with pytest.raises(JobBusy) as busy:
-        jobs.start(NAME, GradientRequest() if request_card is None else GradientRequest(gpu_index=request_card))
+        jobs.start(NAME, GradientRequest() if request_card is None else GradientRequest(gpu_index=request_card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert busy.value.job_id == holder
     assert len(launcher.launched) == (1 if blocked_by == "job" else 0)
 
@@ -110,7 +110,7 @@ def test_a_job_on_another_card_from_another_data_folder_does_not_block(tmp_path:
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     launcher.active.add(f"aosr-gradient-{OTHER_JOB}-0-gpu1")
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0))
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched[-1][0] == f"aosr-gradient-{view['job_id']}-0-gpu0"
 
 
@@ -124,12 +124,12 @@ def test_no_card_is_byte_for_byte_the_old_job(tmp_path: Path) -> None:
         data_dir = _data(tmp_path / f"cards-{cards}")
         launcher = FakeLauncher()
         jobs = _jobs(data_dir, launcher, cards)
-        view = jobs.start(NAME, request)
+        view = jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         unit, argv, _, _ = launcher.launched[0]
         assert unit == f"aosr-gradient-{view['job_id']}-0" and "--gpu-index" not in argv
         job = json.loads((data_dir / "gradient" / str(view["job_id"]) / "job.json").read_text(encoding="utf-8"))
         assert "gpu_index" not in json.dumps(job)
-        listed, previewed = jobs.listing(), jobs.preview(NAME, request)
+        listed, previewed = jobs.listing(), jobs.preview(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         if cards != 2:  # 一張卡（或不知道幾張）：回覆逐格跟以前一樣
             assert set(listed) == {"jobs", "busy", "busy_problem"} and "gpu_cards" not in previewed
 
@@ -139,10 +139,10 @@ def test_resume_keeps_its_card_and_endpoint_stays_exclusive(tmp_path: Path) -> N
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    first = jobs.start(NAME, GradientRequest(gpu_index=1))
+    first = jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, first)
     _finish(data_dir, launcher, first, 3)  # 停下了
-    other = jobs.start(NAME, GradientRequest(gpu_index=0))
+    other = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     resumed = jobs.resume(str(first["job_id"]))
     unit, argv, _, _ = launcher.launched[-1]
     assert unit == f"aosr-gradient-{first['job_id']}-1-gpu1"
@@ -171,7 +171,7 @@ def test_a_card_the_machine_does_not_have_is_refused(tmp_path: Path, cards: int 
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     with pytest.raises(ActionRefused, match=message):
-        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=card))
+        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == [] and list((data_dir / "gradient").iterdir()) == []
 
 
@@ -181,11 +181,11 @@ def test_two_cards_tell_the_page_which_card_is_free(tmp_path: Path) -> None:
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     assert jobs.listing()["gpu_cards"] == {"count": 2, "busy": [None, None]}
-    first = jobs.start(NAME, GradientRequest(gpu_index=0))
+    first = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     listed = jobs.listing()
     assert listed["busy"] == first["job_id"]  # 沒指定卡的看法不變
     assert listed["gpu_cards"] == {"count": 2, "busy": [first["job_id"], None]}
-    assert jobs.preview(NAME, GradientRequest(gpu_index=1))["gpu_cards"] == listed["gpu_cards"]
+    assert jobs.preview(NAME, GradientRequest(gpu_index=1))["gpu_cards"] == listed["gpu_cards"]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     launcher.active.add("aosr-gradient-surrogate-" + "a" * 32)
     assert cast(Record, jobs.listing()["gpu_cards"])["busy"] == [first["job_id"], "aosr-gradient-surrogate-" + "a" * 32]
 

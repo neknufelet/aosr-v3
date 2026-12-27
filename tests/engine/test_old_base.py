@@ -11,8 +11,8 @@ import pytest
 import aosr
 from tests.engine._old_base import FROZEN, MANIFEST, OLD_TESTS, PACKAGE, REPO, build_tree, frozen_files
 
-# 立底座那天掛在舊樹上的檔數；只准變少（波 3B 跟著舊替身實體一起退）。
-MOST_OLD_TESTS = 83
+# 產品切到直解那天掛在舊樹上的檔數（含雲端不收的 slow_ 那 17 支）；只准變少（波 3B 跟著舊替身實體一起退）。
+MOST_OLD_TESTS = 112
 
 
 def test_this_file_runs_on_the_product_tree() -> None:

@@ -46,10 +46,10 @@ from aosr.gui.gradient_plan import GradientRequest, PlanRefused, configuration_a
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme
-from aosr.gui.own_files import own_files, scheme_files, surrogate_files
+from aosr.gui.own_files import own_files, scheme_files
 from aosr.gui.scheme_snapshot import snapshot_scheme
 from aosr.gui.surrogate_reason import reason_card
-from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key
+from aosr.gui.surrogate_slots import SLOTS_DIR, SURROGATE_FILE, missing_parts, slot_dir, slot_key, surrogate_files
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, load_library_snapshot
 from aosr.reporting.scheme import Scheme, plan_room as is_plan_room
 from aosr.runtime import child_process_env

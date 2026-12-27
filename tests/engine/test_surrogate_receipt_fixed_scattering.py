@@ -23,7 +23,7 @@ from aosr.gradient.surrogate_coverage import (
     FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, read_coverage,
 )
 from aosr.gradient.surrogate_files import MODEL_FILE
-from aosr.gui.gradient_jobs import _not_trained
+from aosr.gui.gradient_jobs import _not_trained  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 from aosr.materials.library import FixedEntry
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials

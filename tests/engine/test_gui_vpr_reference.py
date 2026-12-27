@@ -22,9 +22,9 @@ from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
-from aosr.gui import reference_only, zone_limits
+from aosr.gui import gradient_prepare, reference_only, zone_limits
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_jobs import GradientJobs, plan_fixed
+from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, SearchPlan, library_depth_targets, plan_search, start_arguments
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import DesignSettings
@@ -435,7 +435,7 @@ from pathlib import Path
 from starlette.testclient import TestClient
 from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_jobs import GradientJobs, plan_fixed
+from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused
 from aosr.reporting.scheme import Scheme
 from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
@@ -803,7 +803,7 @@ def test_plan_fixed_translates_zone_wall_refusal(tmp_path: Path) -> None:
                                     _design(["glass_wool_48k", "none"]), GradientRequest())
     listed = plan.model_copy(update={"allowed": {"x0@a": (f"fixed:{entry.id}",)}})
     with pytest.raises(PlanRefused, match="背後要接這一區的原牆"):
-        plan_fixed(listed, materials, (entry,))
+        gradient_prepare.plan_fixed(listed, materials, (entry,))
 
 
 def test_bonded_construction_in_allowed_list_keeps_warning_and_candidate(tmp_path: Path) -> None:
@@ -818,5 +818,5 @@ def test_bonded_construction_in_allowed_list_keeps_warning_and_candidate(tmp_pat
                         scheme_lock=threading.RLock())
     design = _design(["glass_wool_48k", entry.id, "none"])
     plan, materials, entries = jobs.plan(Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR})), design, GradientRequest())
-    candidate, = plan_fixed(plan, materials, entries)
+    candidate, = gradient_prepare.plan_fixed(plan, materials, entries)
     assert candidate.target == f"fixed:{entry.id}"

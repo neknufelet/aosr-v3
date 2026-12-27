@@ -3,7 +3,7 @@
 ``python -m aosr.gradient.surrogate_build --scheme <方案檔> --work <建模資料夾> --slot <格子資料夾> --capabilities <能力表>
 [--settings <搜尋設定>] [--materials <使用者材料庫>] [--allowed 面=目標,… …]``
 
-照搜尋開跑那一段（``aosr.gradient.cli`` 的 ``start``）的同一組取法，免得建出來的替身開跑時被拒：
+照舊替身搜尋開跑那一段（考卷側凍結的舊命令列）的同一組取法，免得建出來的替身開跑時被拒：
 完整模型算子照 ``export_operators`` 的預設網格、頻率軸照方案場景的低頻軸、原牆照 ``run.scene_wall_materials``；
 家族也跟開跑同一份（#1082 段 2-3c）：``--settings`` 的家族在前、``--materials`` 的可最佳化材料一筆一個接在後，
 接進來的先在這一場的頻點與空氣下逐一建得起、算得出（``run.check_user_families``，比匯出完整模型便宜，排前面）。
@@ -120,9 +120,40 @@ class _Progress:
 
 
 def _presets(text: str) -> tuple[str | None, ...]:
-    from aosr.gradient.cli import _presets as parse
+    """``a,b,none,...`` → 面片 preset；至少六片，確切片數載入方案後核對，none 保留該片材料。"""
+    from aosr.geometry.shoebox import Wall
 
-    return parse(text)
+    items = tuple(item.strip() for item in text.split(","))
+    walls = [wall.wall_name() for wall in Wall.all()]
+    if len(items) < len(walls) or any(not item for item in items):
+        raise argparse.ArgumentTypeError(
+            f"--presets 要照 {','.join(walls)} 給 {len(walls)} 個非空的 preset id（不貼的面寫 none），收到 {len(items)} 個")
+    return tuple(None if item == "none" else item for item in items)
+
+
+def user_entries(materials: Path) -> tuple[LibraryEntry, ...]:
+    """``--materials`` 指的使用者材料庫：檔案不在、讀不進來都照講原因拒收，不當成空的。"""
+    from aosr.materials.search_library import MaterialsRefused, read_user_entries
+
+    path = materials.resolve()
+    if not path.is_file():
+        raise MaterialsRefused(f"--materials 指的使用者材料庫 {path} 不存在，搜尋不開（沒有使用者材料就不帶這個旗標）")
+    return read_user_entries(path)
+
+
+def surrogate_build_materials(args: argparse.Namespace, settings_path: Path, names: Sequence[str],
+                              allowed: Mapping[str, Sequence[str]]) -> tuple[SearchMaterials, tuple[LibraryEntry, ...]]:
+    """建替身沿用搜尋的材料准用範圍；固定材料候選另外用原材料庫核對。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.gradient.fixed_surfaces import listed_material_ids, parse_fixed_surfaces
+    from aosr.gradient.start_config import presets_table
+    from aosr.materials.search_library import refuse_family_clash, with_user_materials
+
+    entries = () if args.materials is None else user_entries(args.materials)
+    settings = load_material_gradient_settings(settings_path)
+    refuse_family_clash(settings, entries)
+    required = listed_material_ids(names, allowed, parse_fixed_surfaces(args.fixed_surface, surfaces=names), args.presets or ())
+    return with_user_materials(settings, presets_table(), entries, required=required), entries
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -474,7 +505,6 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
     from aosr.config.surrogate_training import load_surrogate_training_settings
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
     from aosr.gradient.check_identity import check_code_identity
-    from aosr.gradient.cli import surrogate_build_materials
     from aosr.gradient.fixed_surfaces import (
         expanded_allowed_targets, fixed_targets_of, parse_allowed_targets, parse_max_depths, parse_ranges,
     )
@@ -536,18 +566,35 @@ def _open(args: argparse.Namespace, code_identity: str | None = None) -> _Run:
                 material_entries=entries, material_allowed=allowed)
 
 
+def _check_build_materials(materials: SearchMaterials, frequencies_hz: Sequence[float], scheme: Scheme,
+                           allowed: Mapping[str, Sequence[str]], fixed: Mapping[str, str],
+                           entries: Sequence[LibraryEntry]) -> tuple[str, ...]:
+    """建替身照實際面片、准用與固定構造，與開跑用同一支可達判斷。"""
+    from aosr.geometry.patch_keys import surface_ids
+    from aosr.gradient.material_checks import check_reachable_materials, checkable_entries
+    from aosr.gradient.start_config import reachable_families
+    from aosr.reporting.scheme_coordinates import scheme_patch_keys
+
+    if not checkable_entries(materials, entries):
+        return ()
+    search = (name for name in surface_ids(scheme_patch_keys(scheme)) if name not in fixed)
+    reachable = reachable_families(materials.settings, search, allowed, fixed.values())
+    return check_reachable_materials(materials, frequencies_hz, reachable=reachable, entries=entries,
+                                     density_kg_m3=scheme.scene.density_kg_m3,
+                                     sound_speed_m_s=scheme.scene.sound_speed_m_s)
+
+
 def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     """開跑前核對、匯出完整模型、算訓練與留出材料的阻抗，訓練說明寫進 stage/；有固定材料候選時再照開跑那一組起跑配置
-    算每個候選的核對配置（:func:`aosr.gradient.cli.start_designs`、:func:`~aosr.gradient.fixed_candidates.candidate_configurations`，
+    算每個候選的核對配置（:func:`aosr.gradient.start_config.start_configuration`、:func:`~aosr.gradient.fixed_candidates.candidate_configurations`，
     跟開跑同兩支）。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.construction_environment import construction_environment
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.frequency_axis import low_frequency_axis_frequencies
     from aosr.config.paths import config_path
+    from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.gradient import run
-    from aosr.gradient.cli import keep_signal_handlers
-    from aosr.gradient.material_checks import check_build_materials
     from aosr.gradient.endpoint import checked_air
     from aosr.gradient.surrogate_coverage import untrainable_problems
     from aosr.gradient.surrogate_training import TrainingSets, same_configuration
@@ -563,7 +610,7 @@ def _prepare(job: _Run, capabilities_path: Path) -> _Prepared:
     saved = run.scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
     axis = low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0]
     materials = job.materials
-    for note in check_build_materials(materials, axis, scheme, job.material_allowed, job.fixed_surfaces, job.material_entries):
+    for note in _check_build_materials(materials, axis, scheme, job.material_allowed, job.fixed_surfaces, job.material_entries):
         sys.stderr.write(f"注意：{note}\n")
     configurations, search, expanded = _configurations(job, axis, capabilities, directivity)
     with keep_signal_handlers():
@@ -619,17 +666,18 @@ def _configurations(job: _Run, axis: Sequence[float], capabilities: CapabilityTa
                     ) -> tuple[dict[str, FrequencyBoundaryImpedances], tuple[str, ...], dict[str, tuple[str, ...]]]:
     """每個固定材料候選在開跑那一組起跑配置的核對配置、開跑時交給搜尋的片、展開到面片的准用清單；沒有候選全是空的。
     起跑配置開跑會拒收的（准用清單跟起跑樣板不合、深度放不下），這裡也先拒收。"""
-    from aosr.gradient.cli import start_designs
     from aosr.gradient.fixed_candidates import candidate_configurations
     from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, ranged_starts
+    from aosr.gradient.start_config import scene_wall_materials, start_configuration
 
     start = job.start
     if start is None:
         return {}, (), {}
     scheme = job.scheme
-    designs, expanded = start_designs(scheme, job.materials.settings, start.table, start.presets, mount=start.mount,
-                                      fixed=start.fixed_surfaces, caps=start.max_depths, allowed=start.allowed,
-                                      capabilities=capabilities, directivity=directivity, ranges=start.ranges)
+    original = scene_wall_materials(scheme, capabilities=capabilities, directivity=directivity)
+    designs, expanded = start_configuration(original, job.materials.settings, start.table, start.presets, mount=start.mount,
+                                            fixed=start.fixed_surfaces, caps=start.max_depths, allowed=start.allowed,
+                                            ranges=start.ranges)
     names = [design.surface_id for design in designs]
     frozen = expanded_fixed_surfaces(start.fixed_surfaces, names) if start.fixed_surfaces else {}
     # 有可調範圍的片起點照範圍投影（同開跑的核對與下降起點，新-01）；沒有範圍逐位照舊。

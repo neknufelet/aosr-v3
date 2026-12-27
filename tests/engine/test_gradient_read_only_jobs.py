@@ -20,11 +20,11 @@ from types import SimpleNamespace
 import pytest
 
 from aosr.config.paths import config_path
-from aosr.gradient import cli, endpoint_run, folder_files, worker
+from aosr.gradient import cli, endpoint_run, folder_files, result_documents, worker
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
-from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_start
+from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_prepare, gradient_start
 from aosr.gui.gradient_follow import GradientFollow
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
@@ -89,7 +89,7 @@ def test_starting_the_same_scheme_again_leaves_old_folders_alone(two_old_jobs: P
     launcher = FakeLauncher()
     jobs = _jobs(two_old_jobs, launcher)
     with nothing_written(two_old_jobs / "gradient"), pytest.raises(ActionRefused, match="舊的搜尋流程已經停用"):
-        jobs.start(NAME, GradientRequest(), repeat=repeat)
+        gradient_prepare.old_start(jobs, NAME, GradientRequest(), repeat=repeat)
     assert launcher.launched == [] and not list(launcher.permits().iterdir())
 
 
@@ -303,7 +303,7 @@ def test_the_command_line_judges_again_once_it_holds_the_lock(
             after.update(snapshot(folder))
             yield held
     monkeypatch.setattr(cli, name, turns_old)
-    monkeypatch.setattr(run, "read_project", lambda _: SimpleNamespace(device="cpu", physics_identity="x"))
+    monkeypatch.setattr(result_documents, "read_direct_project", lambda _: SimpleNamespace(device="cpu", physics_identity="x"))
     monkeypatch.setattr(cli, "_spawn_and_wait", lambda *a, **kw: pytest.fail("拒絕之前起了子行程"))
     assert cli.main([command, str(folder)]) == cli.EXIT_FAILED
     assert OLD_TEXT in capsys.readouterr().err and after and snapshot(folder) == after

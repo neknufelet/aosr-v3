@@ -17,27 +17,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
-from aosr.config.material_gradient import MaterialGradientSettings, with_max_steps
-from aosr.gradient.fixed_surfaces import listed_material_ids
 from aosr.gradient.folder_files import PROJECT_FILE
-from aosr.gradient.start_config import presets_table
+from aosr.gui.gradient_launch import SEARCHED_STATES, Presets, engine_settings
 from aosr.gui.gradient_plan import SearchPlan, start_arguments
 from aosr.gui.gradient_records import StartedWith, job_admitted
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.materials.library import LibraryEntry, dump_user_library
-from aosr.materials.search_library import MaterialsRefused, with_user_materials
+from aosr.materials.search_library import MaterialsRefused
 from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 
 if TYPE_CHECKING:
     from aosr.gui.gradient_jobs import GradientJob, GradientJobs
-
-Presets = tuple[str | None, ...]
-# 搜尋本身已經跑完的狀態（終點怎樣都不影響搜尋的結果）。
-SEARCHED_STATES: Final = frozenset(("searched", "endpoint_running", "endpoint_stopping", "endpoint_stopped", "endpoint_interrupted",
-                                    "endpoint_failed", "endpoint_blocked", "done"))
 
 
 @dataclass(frozen=True)
@@ -55,15 +48,6 @@ def _arguments(plan: SearchPlan) -> list[str]:
     """交給命令列的設計參數，拿掉卡號、把沒填的步數上限換成實際用的：這兩樣不同，搜尋還是同一個。"""
     request = plan.request.model_copy(update={"gpu_index": None, "max_steps": plan.max_steps})
     return start_arguments(plan.model_copy(update={"request": request}))
-
-
-def engine_settings(settings: MaterialGradientSettings, plan: SearchPlan, presets: Presets,
-                    entries: Sequence[LibraryEntry]) -> MaterialGradientSettings:
-    """命令列真的拿去跑的那一份設定：設定檔接上這一場用得到的使用者材料、換成指定的步數（``cli._start_materials`` 同三步）。
-    設定指紋算的是這一份，不是設定檔本身。"""
-    required = listed_material_ids(plan.surfaces, plan.allowed, plan.fixed_surfaces, presets)
-    merged = with_user_materials(settings, presets_table(), entries, required=required).settings
-    return merged if plan.request.max_steps is None else with_max_steps(merged, plan.request.max_steps)
 
 
 def _document(path: Path) -> dict[str, object]:

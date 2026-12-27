@@ -105,7 +105,7 @@ def _spot_rows(project: run.GradientProject, designs: tuple[search.SurfaceDesign
         return SimpleNamespace(passed=True, max_db=0.0)
 
     with patch.object(fem_reduced_check, "spot_check_reduced", spot):
-        cli._carryover_spot_check(model, cast(FullOperators, None), designs, scheme, project.ranges)
+        cli._carryover_spot_check(model, cast(FullOperators, None), designs, scheme, project.ranges)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (rows, axis), = seen
     material = next(design.material for design in designs if design.surface_id == "x0")
     assert material is not None
@@ -135,7 +135,7 @@ def start(directory: Path) -> dict[str, object]:
 def fixed_ranges(directory: Path, extra: Sequence[str]) -> dict[str, object]:
     from tests.engine._material_gradient_carryover_probe import start as command_start
 
-    with patch.object(cli, "_fixed_candidate_checks", wraps=cli._fixed_candidate_checks) as checks:
+    with patch.object(cli, "_fixed_candidate_checks", wraps=cli._fixed_candidate_checks) as checks:  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         code = command_start(directory, False, tuple(extra))
     return {"exit": code, "ranges": [_ranges(call.kwargs.get("ranges")) for call in checks.call_args_list]}
 

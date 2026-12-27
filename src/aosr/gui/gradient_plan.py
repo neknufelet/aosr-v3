@@ -82,7 +82,7 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
 if TYPE_CHECKING:
-    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surface_design import SurfaceDesign
 
 Device = Literal["cpu", "gpu"]
 # 網頁開跑的裝法與裝置預設住進階參數清單（#1343）；清單寫了這裡不認得的值，開機就炸。
@@ -440,7 +440,7 @@ _TIE_WORDS = {"准用清單": "兩區讓程式選的材料不一樣", "家族": 
 def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSettings, inputs: TieInputs) -> SettingsCheck:
     """位置對上或只差一點的兩區設定是否相同，交給引擎的開跑前檢查 ``aosr.gradient.ties.check_ties_against_start``。
 
-    起跑配置用命令列開跑同一支（``cli.start_designs``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
+    起跑配置用命令列開跑同一支（``start_config.start_configuration``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
     沒有位置對上或只差一點的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
     （不是這一對設定不一樣；例外原文只進伺服器記錄）。"""
     built: list[tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]], dict[str, dict[str, ZoneRange]]] | Unchecked] = []
@@ -449,9 +449,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.config.capabilities import load_capabilities
         from aosr.config.directivity_defaults import load_directivity_defaults
         from aosr.config.material_gradient import fixed_target_id
-        from aosr.gradient.cli import start_designs
         from aosr.gradient.fixed_surfaces import expanded_ranges, fixed_targets_of
-        from aosr.gradient.start_config import presets_table
+        from aosr.gradient.start_config import presets_table, scene_wall_materials, start_configuration
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
@@ -462,11 +461,12 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
                 if targets:
                     listed = user_fixed_entries([fixed_target_id(target) for target in targets], inputs.entries)
                     table = (*table, *fixed_candidates(targets, table, listed))
-                designs, expanded = start_designs(
-                    scheme, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
-                    caps=dict(plan.max_depths), allowed=dict(plan.allowed),
-                    capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
-                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ranges=plan.ranges)
+                original = scene_wall_materials(
+                    scheme, capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
+                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+                designs, expanded = start_configuration(
+                    original, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
+                    caps=dict(plan.max_depths), allowed=dict(plan.allowed), ranges=plan.ranges)
                 built.append((designs, expanded, expanded_ranges(plan.ranges, [design.surface_id for design in designs])))
             except (ValueError, OSError) as error:  # 引擎拒收，或檢查要的檔讀不到：都不讓分區頁的限制檢查整支倒掉
                 # 原文是程式的話（代號、路徑），只進伺服器記錄，不上畫面。
@@ -655,14 +655,9 @@ def range_arguments(plan: SearchPlan) -> list[str]:
             for item in ("--range", range_argument(surface, code, given))]
 
 
-def endpoint_arguments(folder: Path, device: Device) -> list[str]:
-    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
-    from aosr.config.compute_devices import stage_cpu_cores
-
-    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
-    if device == "cpu":
-        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
-    return arguments
+def endpoint_arguments(folder: Path) -> list[str]:
+    """算終點的命令列：兩份正式 04 各自照規定表開核；每一跑都比對規定表。"""
+    return ["endpoint", str(folder), "--compute-check"]
 
 
 def gpu_arguments(gpu_index: int | None) -> list[str]:

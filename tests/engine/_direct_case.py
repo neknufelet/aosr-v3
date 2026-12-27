@@ -69,3 +69,29 @@ def room_input(frequencies_hz: tuple[float, ...] = (40.0, 90.0), *, max_frequenc
         frequencies_hz=frequencies_hz, mesh=SlabMeshSettings(
             max_frequency_hz=max_frequency_hz, elements_per_wavelength=6, sound_speed_m_s=343.0, random_seed=1, weld_m=1e-4),
         length_unit="m", frequency_unit="Hz")
+
+
+def scheme_document(sigma: float = ALT_SIGMA, scheme_id: str = "direct-small") -> dict[str, object]:
+    """同一間房寫成網頁存的那種方案檔：兩支喇叭、主位加前後左右上下各 0.1 m，散射逐面不同，低頻軸是搜尋那一種。"""
+    kept = {name: material.model_dump(mode="json") for name, material in materials(sigma).items()}
+    zones: dict[str, object] = {wall.wall_name(): [{"area": "whole_wall", "material": kept.get(wall.wall_name())}] for wall in WALLS}
+    spans = {"b": [SPLIT, ROOM.Ly], "a": [0.0, SPLIT]}
+    zones["x0"] = [{"area": "rectangle", "id": name, "u_m": span, "v_m": [0.0, ROOM.Lz], "material": kept[f"x0@{name}"]}
+                   for name, span in spans.items()]
+    main = SEATS["main"]
+    moves = {"front": (0.1, 0.0, 0.0), "back": (-0.1, 0.0, 0.0), "left": (0.0, 0.1, 0.0), "right": (0.0, -0.1, 0.0),
+             "up": (0.0, 0.0, 0.1), "down": (0.0, 0.0, -0.1)}
+    seats: list[dict[str, object]] = [{"receiver_id": "main", "position_m": [main.x, main.y, main.z], "role": "primary", "importance": 1.0,
+                                       "direction_relative_to_primary": None}]
+    seats += [{"receiver_id": name, "position_m": [main.x + dx, main.y + dy, main.z + dz], "role": "surrounding", "importance": 1.0,
+               "direction_relative_to_primary": name} for name, (dx, dy, dz) in moves.items()]
+    return {
+        "schema_version": "aosr.scheme.v1", "scheme_id": scheme_id, "purpose": "dedicated_two_channel_listening_room",
+        "scene": {"room_m": {"Lx": ROOM.Lx, "Ly": ROOM.Ly, "Lz": ROOM.Lz}, "sound_speed_m_s": 343.0, "density_kg_m3": 1.2,
+                  "surface_zones_by_wall": zones, "reflection_order_k": 3, "low_frequency_axis": "search_octave_48",
+                  "scattering_by_wall": {wall.wall_name(): 0.08 + 0.07 * index for index, wall in enumerate(WALLS)}},
+        "source_model": "product_default",
+        "speakers": {name: {"x": point.x, "y": point.y, "z": point.z} for name, point in SOURCES.items()},
+        "channel_group": {"channels": [{"role": name, "speaker_id": name} for name in SOURCES],
+                          "comparisons": [{"left_role": "left", "right_role": "right"}], "feature_match_tolerance_hz": 10.0},
+        "receiver_set": {"points": seats}, "furniture": None}

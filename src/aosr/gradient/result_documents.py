@@ -23,9 +23,9 @@ from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, check_surface_left,
 )
 from aosr.gradient.folder_files import (
-    DOCUMENTS, ENDPOINT_FILE, FOLDER_DOCUMENTS, PROJECT_FILE, RESULT_FILE, refuse_write_into, require_direct, require_writable_version,
+    DOCUMENTS, ENDPOINT_FILE, FOLDER_DOCUMENTS, LEDGER_FILE, OLD_RULER_RERUN_TEXT, PROJECT_FILE, PROXY_RERUN_TEXT, RESULT_FILE, TEMPLATES_FILE,
+    refuse_write_into, require_direct, require_writable_version,
 )
-from aosr.gradient.material_gradient_ledger import OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT
 from aosr.gradient.ties import Ties
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -336,6 +336,28 @@ def read_direct_endpoint(folder: Path) -> DirectEndpointRecord:
     """讀 v7 終點；舊的、混的、認不出的在讀內容之前就拒收。"""
     require_direct(folder)
     return DirectEndpointRecord.model_validate_json((folder / ENDPOINT_FILE).read_bytes())
+
+
+def direct_finished(folder: Path, *, endpoint: bool) -> bool:
+    """直解的搜尋（或它的終點）真的做完了：結果檔記的兩本帳、終點記的結果、兩份方案與兩份 04 報告，摘要全對得上。
+    讀不懂、對不上都是沒做完。結果檔是兩本帳都收尾之後才寫的最後一個檔。"""
+    def same(name: str, digest: str) -> bool:
+        return file_sha256(folder / name) == digest
+
+    try:
+        project, result = read_direct_project(folder), read_result(folder)
+        ledgers = same(LEDGER_FILE, result.ledger_sha256) and same(TEMPLATES_FILE, result.template_ledger_sha256)
+        if result.gradient_id != project.gradient_id or not ledgers:
+            return False
+        if not endpoint:
+            return True
+        record = read_direct_endpoint(folder)
+        recorded = (record.gradient_id, record.result_ledger_sha256, record.result_template_ledger_sha256)
+        return (recorded == (project.gradient_id, result.ledger_sha256, result.template_ledger_sha256) and same(RESULT_FILE, record.result_sha256)
+                and all(same(formal.scheme_file, formal.scheme_sha256) and same(formal.report_file, formal.report_sha256)
+                        for formal in (record.chosen, record.original)))
+    except (OSError, ValueError):
+        return False
 
 
 def read_result(folder: Path, *, legacy: bool = False) -> GradientResult:

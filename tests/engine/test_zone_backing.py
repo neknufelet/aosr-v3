@@ -22,10 +22,9 @@ from starlette.testclient import TestClient
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient.cli import start_designs
 from aosr.gradient.start_config import presets_table
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_plan import SearchPlan
+from aosr.gui.gradient_plan import GradientRequest, PlanRefused, SearchPlan
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_symmetry import pair_zones
 from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
@@ -36,9 +35,10 @@ from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
+from tests.engine._start_designs import start_designs
 from tests.engine._surface_zone_cases import zone_document
 from tests.engine._zone_symmetry_room import SIDE, searching, symmetry_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 
 VPR, = FITTED_VPR_IDS
 WOOL = "glass_wool_48k"
@@ -69,6 +69,7 @@ def _front(document: Doc) -> Doc:
 
 class _Gui:
     def __init__(self, folder: Path) -> None:
+        self.folder = folder
         settings = GuiSettings(engine_commit="a49d00f7b8083bb62fe9e3a50dc04fe631538ffa", data_dir=folder, gradient_launcher=FakeLauncher())
         self.client = TestClient(create_app(settings), base_url="http://127.0.0.1")
 
@@ -76,6 +77,17 @@ class _Gui:
         response = self.client.request(method, url, json=body)
         assert response.status_code == code, (url, response.status_code, response.json())
         return cast(Doc, response.json())
+
+    def plan(self, **request: object) -> SearchPlan:
+        """最佳化材料頁排的那一份搜尋計畫。整頁預覽只收直解骨架那一間房；背後換過材料的計畫怎麼排，直接叫它排計畫的那一支。"""
+        jobs = _jobs(self.folder, FakeLauncher())
+        _, scheme, design = jobs.inputs("room")
+        return jobs.plan(scheme, design, GradientRequest.model_validate(request))[0]
+
+    def refused(self, **parameters: object) -> str:
+        """最佳化材料頁預覽拒收時講的那一句。"""
+        answer = self.call("POST", "/api/gradient/schemes/room/plan", {"parameters": parameters}, 400)
+        return cast(str, cast(Doc, answer["error"])["message"])
 
     def change(self, document: Doc, **choice: object) -> Doc:
         body = {"scheme": document, "changes": [{"wall": "x0", "zone": "whole_wall", **choice}]}
@@ -188,7 +200,7 @@ def test_own_rigid_construction_works_as_a_backing_end_to_end(tmp_path: Path) ->
     _front(document)["material"] = got["material"]
     gui.call("PUT", "/api/schemes/room", document)
     gui.design(0.25, got)
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
+    plan = gui.plan()
     assert plan.max_depths["x0"] == 0.187  # 0.25－布（沒有厚度欄）－0.063 空氣層
     limits = gui.call("POST", "/api/zone-limits", {"scheme": document, "design": gui.call("GET", "/api/designs/room")["design"]})
     lines = cast(dict[str, dict[str, list[Doc]]], limits.get("zones", {})).get("x0", {}).get("whole_wall", [])
@@ -225,7 +237,7 @@ def test_a_wall_mounted_construction_cannot_be_a_backing(tmp_path: Path) -> None
 def test_plan_and_limits_subtract_the_backing_and_the_start_uses_it(backed: Backed) -> None:
     gui, document, got, _ = backed
     gui.design(0.25, got)
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
+    plan = gui.plan()
     assert plan.max_depths["x0"] == pytest.approx(0.149, abs=1e-12)
     designs = start_designs(Scheme.model_validate(document), SETTINGS, presets_table(), plan.presets, mount=plan.request.mount,
                             fixed=plan.fixed_surfaces, caps=plan.max_depths, allowed=plan.allowed,
@@ -241,7 +253,7 @@ def test_plan_and_limits_subtract_the_backing_and_the_start_uses_it(backed: Back
 def test_depth_shallower_than_the_backing_is_refused_with_one_sentence(backed: Backed) -> None:
     gui, _, got, _ = backed
     gui.design(0.08, got)
-    error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", {}, 400)["error"])
+    error = gui.refused()
     assert "沒有比背後的「VPR" in error and "前面放不了東西" in error
     assert "沒有一種放得進深度上限" not in error
 
@@ -249,14 +261,14 @@ def test_depth_shallower_than_the_backing_is_refused_with_one_sentence(backed: B
 def test_depth_equal_to_the_backing_is_refused_not_sent_as_a_zero_cap(backed: Backed) -> None:
     gui, _, got, _ = backed
     gui.design(0.101, got)
-    error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", {}, 400)["error"])
+    error = gui.refused()
     assert "沒有比背後的「VPR" in error
 
 
 def test_a_front_layer_that_fits_exactly_is_kept(backed: Backed) -> None:
     gui, _, got, _ = backed
     gui.design(0.151, got)  # 0.151－0.101（1 毫米鋼板加 10 公分美耐皿）照十進位是 0.05，剛好放得下 5 公分的 48K 玻璃棉
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
+    plan = gui.plan()
     assert plan.max_depths["x0"] == 0.05
     assert WOOL in plan.allowed["x0"]
 
@@ -264,19 +276,17 @@ def test_a_front_layer_that_fits_exactly_is_kept(backed: Backed) -> None:
 def test_this_run_depth_shallower_than_the_backing_is_refused(backed: Backed) -> None:
     gui, _, got, _ = backed
     gui.design(0.25, got)
-    body = {"max_depths": {"x0": {"whole_wall": 0.08}}}
-    error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", body, 400)["error"])
+    error = gui.refused(max_depths={"x0": {"whole_wall": 0.08}})
     assert "這一跑另填的最深 0.08 公尺沒有比背後那一筆 0.101 公尺深" in error
-    body = {"max_depths": {"x0": {"whole_wall": 0.22}}}
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", body)["plan"])
+    plan = gui.plan(max_depths={"x0": {"whole_wall": 0.22}})
     assert plan.max_depths["x0"] == 0.119
 
 
 def test_rigid_mount_with_a_backing_is_refused(backed: Backed) -> None:
     gui, _, got, _ = backed
     gui.design(0.25, got)
-    error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", {"mount": "rigid"}, 400)["error"])
-    assert "裝法請選「貼在原牆上」" in error
+    with pytest.raises(PlanRefused, match="裝法請選「貼在原牆上」"):
+        gui.plan(mount="rigid")
 
 
 def _listed(gui: _Gui, got: Doc, allowed: list[str]) -> None:
@@ -287,14 +297,14 @@ def _listed(gui: _Gui, got: Doc, allowed: list[str]) -> None:
 def test_fixed_products_the_engine_could_pick_are_refused_in_front_of_a_backing(backed: Backed) -> None:
     gui, _, got, _ = backed
     _listed(gui, got, ["none", "glass_wool_48k_50mm"])
-    error = cast(str, gui.call("POST", "/api/gradient/schemes/room/plan", {}, 400)["error"])
+    error = gui.refused()
     assert "只能讓程式調可調材料或不貼" in error and "48K 玻璃棉 50 mm 貼牆" in error
 
 
 def test_a_fixed_product_covered_by_a_ticked_family_is_not_refused(backed: Backed) -> None:
     gui, _, got, _ = backed
     _listed(gui, got, [WOOL, "none", "glass_wool_48k_50mm"])  # 48K 玻璃棉那一族已包含這一款，程式不會另外挑它
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
+    plan = gui.plan()
     assert set(plan.allowed["x0"]) == {WOOL, "none"}
 
 
@@ -302,7 +312,7 @@ def test_no_backing_leaves_the_plan_cap_alone(tmp_path: Path) -> None:
     gui = _Gui(tmp_path)
     gui.call("PUT", "/api/schemes/room", _room())
     gui.design(0.25, None)
-    plan = SearchPlan.model_validate(gui.call("POST", "/api/gradient/schemes/room/plan", {})["plan"])
+    plan = gui.plan()
     assert plan.max_depths["x0"] == 0.25
 
 

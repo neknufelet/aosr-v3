@@ -70,15 +70,15 @@ def prepare_fem_device(*, gpu_slots: int = 1) -> runtime.FemCompute:
     ``gpu_slots`` 是開分片的父行程在命令列寫的「這一段同時准幾支上卡」（規定表 gpu_processes，#1672）；別的入口一個位子。
     材料搜尋的行程不叫這一支，它用 :func:`aosr.reporting.gpu_lease.whole_card`；拿著外鎖來登記會等到自己，直接拒絕。
 
-    顯卡那一支（:mod:`aosr.physics.gpu_factor`）在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
+    顯卡那一支從求解的公開入口拿（:func:`aosr.physics.direct_api.formal_gpu_factor`），在這裡才載入：它帶著選用依賴 nvmath，不能進物理身分的閉包。
     """
     compute = runtime.fem_compute()
     if compute.device == "gpu":
         if gpu_lease.holding_whole_card():
             raise RuntimeError("這個行程拿著整張顯卡，不能再登記一般低頻計算的顯卡鎖（會等到自己）；正式重算要開獨立的行程")
+        from aosr.physics.direct_api import formal_gpu_factor
         from aosr.physics.fem_sweep import use_gpu_factory
-        from aosr.physics.gpu_factor import nvmath_factor
-        factory: FactorFactory = nvmath_factor
+        factory = formal_gpu_factor()
         try:
             lock_path = gpu_lock_path(slots=gpu_slots)
         except gpu_lease.CardUnknown as error:
@@ -164,9 +164,9 @@ def prepare_endpoint_compute(device: runtime.FemDevice, *, workers: int = 1) -> 
     父行程沒交代（會默默變成單緒處理器）、裝置或卡或核數不符、JAX 不是處理器雙精度，一律丟 :class:`ComputeSpecMismatch`，
     不自己換。``workers`` 是同時解完整解的行程數：1 就是這個行程自己開那麼多緒，不是 1 就每支單緒。
     """
-    from aosr.physics.gpu_factor import checked_device_workers
+    from aosr.physics.direct_api import check_formal_workers
 
-    checked_device_workers(device, workers)
+    check_formal_workers(device, workers)
     compute = runtime.fem_compute()
     if not compute.explicit:
         raise ComputeSpecMismatch("算終點：子行程沒收到低頻要用什麼算（照走會變成單緒處理器），停下不算")

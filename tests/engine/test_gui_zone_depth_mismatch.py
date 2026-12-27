@@ -104,7 +104,7 @@ def test_saved_panel_depth_controls(tmp_path: Path, case: str, code: str | None)
             (tmp_path / "schemes" / "panel_trial.json").write_text(_scheme(document).model_dump_json())
             (tmp_path / "designs" / "panel_trial.json").write_text(design.model_dump_json())
             with pytest.raises(PlanRefused) as start:
-                jobs.start("panel_trial", GradientRequest())
+                jobs.start("panel_trial", GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             assert red[0]["text"] in str(start.value)
     else:
         assert jobs.plan(_scheme(document), design, GradientRequest())[0].fixed_surfaces["x0"] == "scheme-material"
@@ -265,11 +265,11 @@ def test_legacy_different_wall_stays_refused_after_library_deletion(tmp_path: Pa
     _, scheme, _ = jobs.inputs("panel_trial")
     _place_surrogate(tmp_path, scheme)
     with pytest.raises(PlanRefused, match="總深 0.081 公尺.*超過.*0.05 公尺"):
-        jobs.start("panel_trial", request)
+        jobs.start("panel_trial", request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     catalog.write_text(library.dump_user_library(()))
     assert (scheme_file.read_bytes(), design_file.read_bytes()) == before
     with pytest.raises(PlanRefused, match="總深 0.081 公尺.*超過.*0.05 公尺"):
-        jobs.start("panel_trial", request)
+        jobs.start("panel_trial", request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == []
 
 
@@ -286,12 +286,12 @@ def _check_dispatched_panel(launcher: FakeLauncher, source: Path, design: Design
     args = cli._parser().parse_args(argv[argv.index("aosr.gradient.cli") + 1:])
     assert args.command == "start" and args.scheme.read_bytes() == source.read_bytes()
     assert DesignSettings.model_validate_json((args.scheme.parent / "design.json").read_bytes()) == design
-    scheme = cli._start_scheme(args.root, args.scheme)
+    scheme = cli._start_scheme(args.root, args.scheme)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     fixed, caps = parse_fixed_surfaces(args.fixed_surface), parse_max_depths(args.max_depth)
     allowed = parse_allowed_targets(args.allowed)
     assert fixed["x0"] == "scheme-material" and "x0" not in caps
-    materials, settings, _, _ = cli._start_materials(args, args.settings, allowed)
-    designs, _ = cli.start_designs(scheme, settings, materials.presets, args.presets, mount=args.mount, fixed=fixed,
+    materials, settings, _, _ = cli._start_materials(args, args.settings, allowed)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    designs, _ = cli.start_designs(scheme, settings, materials.presets, args.presets, mount=args.mount, fixed=fixed,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                   caps=caps, allowed=allowed, capabilities=load_capabilities(args.capabilities),
                                   directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),
                                   ties=parse_ties(args.tie), ranges=parse_ranges(args.range))
@@ -320,10 +320,10 @@ def test_saved_fixed_depth_through_dispatch(tmp_path: Path, original: str, delet
         picks = cast(Doc, limits.get("picked_constructions", {})).get("x0", {})
         assert picks == ({} if deleted else {"whole_wall": {"state": "original", "id": "reed_panel", "label": "蘆葦試片"}})
         assert jobs.plan(scheme, design, request)[0].fixed_surfaces["x0"] == "scheme-material"
-        preview = jobs.preview(name, request)
+        preview = jobs.preview(name, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert cast(Doc, preview["surrogate"])["found"] is True
         assert cast(Doc, preview["fixed_depths"])["x0"] == {"cap": {"value_m": 0.05, "level": "zone"}, "lines": []}
-        assert jobs.start(name, request)["state"] == "checking"
+        assert jobs.start(name, request)["state"] == "checking"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         _check_dispatched_panel(launcher, scheme_file, design)
     else:
         refusal, = cast(list[str], limits["refusals"])
@@ -332,9 +332,9 @@ def test_saved_fixed_depth_through_dispatch(tmp_path: Path, original: str, delet
         with pytest.raises(PlanRefused) as plan:
             jobs.plan(scheme, design, request)
         with pytest.raises(PlanRefused) as preview_error:
-            jobs.preview(name, request)
+            jobs.preview(name, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         with pytest.raises(PlanRefused) as start:
-            jobs.start(name, request)
+            jobs.start(name, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert refusal in str(plan.value) == str(preview_error.value) == str(start.value)
         assert launcher.launched == [] and not list((tmp_path / "gradient").iterdir())
     assert (scheme_file.read_bytes(), design_file.read_bytes()) == before

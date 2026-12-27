@@ -31,7 +31,7 @@ from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.ties import TieRefused
-from aosr.gui.gradient_jobs import plan_configuration
+from aosr.gui.gradient_jobs import plan_configuration  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 from aosr.gui import gradient_plan
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, configuration_arguments, plan_search, range_arguments, plan_symmetry, start_arguments, used_ranges,
@@ -62,7 +62,7 @@ Record = dict[str, object]
 
 def start_designs(plan: SearchPlan) -> tuple[tuple[search.SurfaceDesign, ...], dict[str, tuple[str, ...]]]:
     """命令列開跑那一組起跑配置（``cli.start_designs``），計畫的可調範圍一起交進去（控制組那一支只用主線就有的參數）。"""
-    return cli.start_designs(control_scheme(), SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,
+    return cli.start_designs(control_scheme(), SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                              fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
                              capabilities=load_capabilities(config_path("capabilities.toml")),
                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
@@ -390,7 +390,7 @@ def test_zone_range_search_ranged_run_passes_the_launch_gate_without_a_rebuild(t
     configurations = []
     for design in (plain, ranged):
         write_design(data_dir, design, _scheme())
-        preview = jobs.preview(NAME, request)
+        preview = jobs.preview(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert cast(Record, preview["surrogate"])["found"] is True
         _, scheme, saved = jobs.inputs(NAME)
         found, _, _ = jobs.plan(scheme, saved, request)
@@ -400,7 +400,7 @@ def test_zone_range_search_ranged_run_passes_the_launch_gate_without_a_rebuild(t
     assert ranged_ranges == ["--range", "x0@r0_c0=glass_wool_48k:0.05,0.1:0.0,0.08"]
     assert "ranges" not in plain_document and ranged_document == {**plain_document, "ranges": [ranged_ranges[1]]}
     assert preview["ranges"] == {"x0@r0_c0": {WOOL: {"porous_m": [0.05, 0.1], "thicknesses_m": [0.05, 0.1], "cavity_m": [0.0, 0.08]}}}
-    jobs.start(NAME, request)
+    jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (_, argv, _, _), = launcher.launched
     assert argv[argv.index("--range") + 1] == "x0@r0_c0=glass_wool_48k:0.05,0.1:0.0,0.08"
 
@@ -632,7 +632,7 @@ def test_zone_range_search_fixed_candidate_checks_start_from_the_projected_start
         scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0)))
     for carryover in (False, True):
         try:
-            cli._fixed_candidate_checks(cast(ReducedModel, gate.model), cast(FullOperators, object()), designs, allowed,
+            cli._fixed_candidate_checks(cast(ReducedModel, gate.model), cast(FullOperators, object()), designs, allowed,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                         run.presets_table(), cast(Scheme, gate.scheme), 1, tmp_path / "rom.npz",
                                         configuration={}, carryover=carryover, ranges=ranges)
         except _Built:
@@ -679,7 +679,7 @@ def test_zone_range_search_plan_without_ranges_has_no_ranges_anywhere() -> None:
     """沒寫範圍：計畫沒有這一格、開跑參數沒有 ``--range``、起跑設計跟不給範圍逐位相同（位元組控制組在 ``test_zone_range``）。"""
     plan = control_plan()
     assert plan.ranges == {} and "ranges" not in plan.model_dump_json() and "--range" not in start_arguments(plan)
-    assert repr(start_designs(plan)) == repr(cli.start_designs(
+    assert repr(start_designs(plan)) == repr(cli.start_designs(  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         control_scheme(), SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
         caps=dict(plan.max_depths), allowed=dict(plan.allowed), capabilities=load_capabilities(config_path("capabilities.toml")),
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties))
@@ -827,7 +827,7 @@ def test_positive_cavity_floor_on_a_start_template_without_an_air_gap_is_refused
 
 
 def _start_whole_wall_cut(plan: SearchPlan, scheme: Scheme) -> tuple[search.SurfaceDesign, ...]:
-    return cli.start_designs(scheme, SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,
+    return cli.start_designs(scheme, SETTINGS, run.presets_table(), plan.presets, mount=plan.request.mount,  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                              fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
                              capabilities=load_capabilities(config_path("capabilities.toml")),
                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
@@ -904,7 +904,7 @@ def test_a_cavity_floor_inherited_from_the_family_is_refused_on_a_start_template
     index = plan.surfaces.index("ceiling@c")
     presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
     with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層，可調範圍卻要空腔至少 0.001 m"):
-        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,
+        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                           fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
                           capabilities=load_capabilities(config_path("capabilities.toml")),
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
@@ -924,7 +924,7 @@ def test_a_family_cavity_floor_is_refused_on_a_template_without_an_air_gap_even_
     index = plan.surfaces.index("ceiling@c")
     presets = tuple("glass_wool_48k_50mm" if k == index else preset for k, preset in enumerate(plan.presets))
     with pytest.raises(ValueError, match="ceiling@c 的起跑樣板 glass_wool_48k_50mm 沒有空氣層") as refused:
-        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,
+        cli.start_designs(control_scheme(), settings, run.presets_table(), presets, mount=plan.request.mount,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                           fixed=dict(plan.fixed_surfaces), caps=dict(plan.max_depths), allowed=dict(plan.allowed),
                           capabilities=load_capabilities(config_path("capabilities.toml")),
                           directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ties=plan.ties,
@@ -946,7 +946,7 @@ def test_a_pair_with_one_list_omitted_compares_what_fits_under_the_cap(b_listed:
     caps = dict(plan.max_depths) | {"x0@a": 0.1, "x0@b": 0.1}
 
     def start() -> object:
-        return cli.start_designs(control_scheme(), settings, run.presets_table(), plan.presets, mount=plan.request.mount,
+        return cli.start_designs(control_scheme(), settings, run.presets_table(), plan.presets, mount=plan.request.mount,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                  fixed=dict(plan.fixed_surfaces), caps=caps, allowed=allowed,
                                  capabilities=load_capabilities(config_path("capabilities.toml")),
                                  directivity=load_directivity_defaults(config_path("directivity_defaults.toml")),

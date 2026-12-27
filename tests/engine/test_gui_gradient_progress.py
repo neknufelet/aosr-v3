@@ -160,7 +160,7 @@ def _computing(folder: Path, **changes: object) -> None:
 def _searching(tmp_path: Path) -> tuple[GradientJobs, FakeLauncher, str, Path]:
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return jobs, launcher, str(view["job_id"]), _job_folder(data_dir, view, STATUS)
 
 

@@ -55,7 +55,7 @@ def test_launch_timeout_that_cannot_be_judged_leaves_the_exit_record_alone(
     jobs = _jobs(data_dir, launcher)
     monkeypatch.setattr(jobs, "_exit", unreadable)
     with pytest.raises(LaunchFailed) as refused:
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert "逾時" in str(refused.value), str(refused.value)
     assert not launcher.active and asked, "這一格要走到：服務不在、離開碼檔讀不到"
     path, = set(asked)
@@ -147,7 +147,7 @@ def _press_twice(tmp_path: Path, what: str, arrives: str) -> tuple[LateLauncher,
     jobs = _card_jobs(data_dir, launcher, Cards(2))
     job_id = ""
     if what == "resume":
-        view = jobs.start(NAME, GradientRequest(gpu_index=0))
+        view = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         _folder(data_dir, view)
         _finish(data_dir, launcher, view, 1)
         job_id = str(view["job_id"])
@@ -158,7 +158,7 @@ def _press_twice(tmp_path: Path, what: str, arrives: str) -> tuple[LateLauncher,
         elif what == "pair":
             _auto(jobs, "ask")
         else:
-            jobs.start(NAME, GradientRequest(gpu_index=0 if what == "start-card" else None))
+            jobs.start(NAME, GradientRequest(gpu_index=0 if what == "start-card" else None))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     if what == "pair":  # 卡 1 那一份開成、卡 2 那一份逾時：整次不算失敗
         press()
@@ -203,10 +203,10 @@ def test_a_service_that_got_going_first_is_the_run(tmp_path: Path) -> None:
 
     launcher.asked = got_going
     try:
-        view = jobs.start(NAME, GradientRequest())
+        view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert view["state"] == "checking" and view["actions"] == {"stop": True, "resume": False, "endpoint": False}
         with pytest.raises(JobBusy):
-            jobs.start(NAME, GradientRequest())
+            jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert launcher.searched() == [launcher.sent[0][0]] and len(launcher.sent) == 1
     finally:
         (tmp_path / "release").touch()
@@ -217,12 +217,12 @@ def test_a_service_that_got_going_first_is_the_run(tmp_path: Path) -> None:
 @contextmanager
 def _cannot_revoke(error: BaseException, launcher: LateLauncher) -> Iterator[None]:
     """逾時的那一份撤銷不掉（寫不進去，或網頁剛好在這一刻中斷）；別份照常。"""
-    real = gradient_start.revoke
+    real = gradient_start.revoke  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     def fail(path: Path) -> bool:
         if len(launcher.sent) > max(launcher.late, 0) and launcher.sent[launcher.late][0].split("-")[2] in str(path):
             raise error
-        return real(path)
+        return real(path)  # type: ignore[no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(gradient_start, "revoke", fail)
@@ -261,15 +261,15 @@ def test_a_page_on_another_folder_never_opens_beside_the_late_one(tmp_path: Path
     on_card, kept = GradientRequest(gpu_index=0), 1
     with _cannot_revoke(PermissionError("寫不進去") if why == "cannot-revoke" else KeyboardInterrupt(), launcher):
         with pytest.raises((LaunchFailed, KeyboardInterrupt)):
-            first.start(NAME, on_card)
+            first.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         if why == "cannot-revoke":
             for page in (second, first):
                 with pytest.raises(LaunchFailed, match="先不能再開"):
-                    page.start(NAME, on_card)
-            second.start(NAME, GradientRequest(gpu_index=1))
+                    page.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+            second.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             kept = 2
     assert len(launcher.sent) == kept
-    second.start(NAME, on_card)
+    second.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _together(launcher) == [unit for unit, _argv in reversed(launcher.sent[1:])]
 
 
@@ -282,12 +282,12 @@ def test_the_late_one_is_settled_before_the_services_are_listed(tmp_path: Path, 
     first, second = (_card_jobs(_data(tmp_path / name), launcher, Cards(2)) for name in ("first", "second"))
     on_card, stopped = GradientRequest(gpu_index=0), ""
     if entry == "resume":
-        view = second.start(NAME, on_card)
+        view = second.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         _folder(tmp_path / "second" / "data", view)
         _finish(tmp_path / "second" / "data", launcher, view, 1)
         stopped = str(view["job_id"])
     with _cannot_revoke(PermissionError("寫不進去"), launcher), pytest.raises(LaunchFailed):
-        first.start(NAME, on_card)
+        first.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     late, before = launcher.sent[-1][0], len(launcher.sent)
 
     def comes_now(*_unit: str) -> None:
@@ -300,7 +300,7 @@ def test_the_late_one_is_settled_before_the_services_are_listed(tmp_path: Path, 
         launcher.asked = comes_now
     try:
         if entry == "start":
-            second.start(NAME, on_card)
+            second.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         elif entry == "resume":
             second.resume(stopped)
         else:
@@ -317,9 +317,9 @@ def test_a_run_that_was_just_sent_is_not_revoked_by_the_next_press(tmp_path: Pat
     """控制組：正常送出、服務在了、還沒拿走准跑記號的那一份，別人再按（同一張卡、另一張卡、自動）都不能把它撤銷掉。"""
     launcher = LateLauncher(tmp_path, late=-1)
     first, second = (_card_jobs(_data(tmp_path / name), launcher, Cards(2)) for name in ("first", "second"))
-    first.start(NAME, GradientRequest(gpu_index=0))
+    first.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(JobBusy):
-        second.start(NAME, GradientRequest(gpu_index=0))
+        second.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _auto(second)
     assert [unit[-5:] for unit, _argv in launcher.sent] == ["-gpu0", "-gpu1"]
     assert sorted(_together(launcher)) == sorted(unit for unit, _argv in launcher.sent)
@@ -339,9 +339,9 @@ def test_a_step_folder_that_is_gone_for_a_while_is_not_a_revocation(tmp_path: Pa
     with _cannot_revoke(PermissionError("寫不進去"), launcher):
         for _again in range(2):  # 沒有真的寫下撤銷：資料夾在不在都不准開第二份
             with pytest.raises((LaunchFailed, OSError)):
-                jobs.start(NAME, GradientRequest(gpu_index=0))
+                jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.sent) == 1
-    jobs.start(NAME, GradientRequest(gpu_index=0))
+    jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     gone[0].rename(gone[0].with_name("steps"))
     assert _together(launcher) == [launcher.sent[1][0]]
 
@@ -355,21 +355,21 @@ def test_a_card_is_never_blocked_for_good(tmp_path: Path, then: str, page: str) 
     other = first if page == "same-folder" else _card_jobs(_data(tmp_path / "second"), launcher, Cards(2))
     on_card = GradientRequest(gpu_index=0)
     if then == "ended-long-ago":
-        first.start(NAME, on_card)
+        first.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         launcher.active.clear()
     else:
         with _cannot_revoke(PermissionError("寫不進去"), launcher):
             for _again in range(2):
                 with pytest.raises(LaunchFailed):
-                    first.start(NAME, on_card)
+                    first.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             if then == "rebooted":
                 shutil.rmtree(launcher.permits())
-                other.start(NAME, on_card)
+                other.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         if then == "folder-gone":
             folder = data_dir / "gradient" / launcher.sent[0][0].split("-")[2]
             folder.rename(tmp_path / "moved-away")
     if then != "rebooted":
-        other.start(NAME, on_card)
+        other.start(NAME, on_card)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.sent) == 2 and launcher.sent[1][0] in launcher.active
 
 
@@ -385,16 +385,16 @@ def test_nothing_opens_on_that_card_until_the_late_one_is_settled(tmp_path: Path
     launcher.timed_out = fail
     with _cannot_revoke(PermissionError("寫不進去"), launcher):
         with pytest.raises(LaunchFailed):
-            jobs.start(NAME, GradientRequest(gpu_index=0))
+            jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         late = launcher.sent[0][0]
         for _again in range(2):
             with pytest.raises(LaunchFailed, match="先不能再開" if trouble == "cannot-revoke" else "沒有回應"):
-                jobs.start(NAME, GradientRequest(gpu_index=0))
+                jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             assert len(launcher.sent) == 1
         if trouble == "cannot-revoke":
-            jobs.start(NAME, GradientRequest(gpu_index=1))
+            jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     launcher.down = False
-    jobs.start(NAME, GradientRequest(gpu_index=0))
+    jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     launcher.arrive(late)
     for unit in sorted(launcher.active):
         launcher.arrive(unit)
@@ -445,7 +445,7 @@ def test_the_not_sent_note_is_cleared_once_the_other_is_known_to_be_sent(tmp_pat
         jobs.listing()
     else:
         with pytest.raises(JobBusy):
-            jobs.start(NAME, GradientRequest(gpu_index=0))
+            jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _waiting(data_dir, first) is None and _saved(data_dir)[first].not_opened is None
     after = _files(data_dir)
     assert {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)} == {str(Path("gradient", first, "job.json"))}

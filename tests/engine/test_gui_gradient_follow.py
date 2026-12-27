@@ -83,7 +83,7 @@ def test_detail_shows_steps_notes_and_the_full_failure_line(tmp_path: Path) -> N
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest(max_steps=45))
+    view = jobs.start(NAME, GradientRequest(max_steps=45))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     seen: list[Record] = []
 
@@ -115,7 +115,7 @@ def test_detail_shows_steps_notes_and_the_full_failure_line(tmp_path: Path) -> N
 def _done_job(data_dir: Path, launcher: FakeLauncher, exported: Record) -> str:
     """一跑走到終點做完：資料夾、終點檔、匯出的方案都在。"""
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view, None)
     _finish(data_dir, launcher, view, 0)
     view = jobs.endpoint(str(view["job_id"]))
@@ -140,7 +140,7 @@ def test_adopt_saves_the_endpoint_scheme_with_its_design_and_starts_one_run(tmp_
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    early = jobs.start(NAME, GradientRequest())
+    early = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     early_id = str(early["job_id"])
     seen: list[Record] = []
 
@@ -347,7 +347,7 @@ def test_detail_of_a_launch_failure_shows_the_service_error(tmp_path: Path) -> N
     launcher.fail = "systemd-run 找不到"
     jobs = _jobs(data_dir, launcher)
     with pytest.raises(LaunchFailed, match="systemd-run 找不到"):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = next(path.name for path in (data_dir / "gradient").iterdir())
     seen: list[Record] = []
 
@@ -421,7 +421,7 @@ def test_rigid_mount_without_an_original_scheme_is_warned(tmp_path: Path, mount:
         assert design is not None
         write_design(data_dir, design.model_copy(update={"original_scheme_id": original}), _scheme())
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
     assert (detail["baseline_warning"] == RIGID_BASELINE_WARNING) is warned
     assert (detail["baseline_warning"] is None) is not warned
@@ -443,7 +443,7 @@ def _renamed() -> tuple[library.LibraryEntry, ...]:
 
 def _tried_job(data_dir: Path, launcher: FakeLauncher, targets: tuple[str, ...]) -> str:
     """一場搜尋（開跑時使用者材料庫是空的，替身閘門才過得了）加一輪換樣板帳本：x0@r0_c0 各試一次 ``targets``。"""
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view, None)
     rows: list[Record] = [{"ledger_version": "v3"}]
     rows.extend({"phase": "quick_score", "round": 0, "candidate": f"x0@r0_c0->{target}", "value": 3.0 + index}
@@ -509,7 +509,7 @@ def test_baseline_warning_before_adoption_matches_the_library_snapshot_of_that_r
     改了阻抗改了名，逐位比不到，那一句就默默不見（那一區照樣會被當成沒動）。照那一場的材料庫快照比、印當時的名字。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_dir = data_dir / "gradient" / str(view["job_id"])
     document = json.loads((job_dir / "scheme.json").read_text(encoding="utf-8"))
     zone = next(item for item in document["scene"]["surface_zones_by_wall"]["x0"] if item["id"] == "r0_c1")
@@ -577,7 +577,7 @@ def _done_rigid_job_with_changed_source(data_dir: Path, launcher: FakeLauncher) 
     from aosr.materials.construction_models import ConstantImpedance
 
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest.model_validate({"mount": "rigid"}))
+    view = jobs.start(NAME, GradientRequest.model_validate({"mount": "rigid"}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     folder = _folder(data_dir, view, None)
     _finish(data_dir, launcher, view, 0)
@@ -779,7 +779,7 @@ def test_adopt_unchanged_source_without_axis_does_not_trigger_original_moved_not
 
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest.model_validate({"mount": "rigid"}))
+    view = jobs.start(NAME, GradientRequest.model_validate({"mount": "rigid"}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     folder = _folder(data_dir, view, None)
     _finish(data_dir, launcher, view, 0)

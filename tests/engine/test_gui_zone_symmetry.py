@@ -728,7 +728,7 @@ def test_starting_from_the_page_sends_one_tie_per_pair(tmp_path: Path) -> None:
     (data_dir / "designs" / f"{NAME}.json").write_text(OLD_DESIGN, encoding="utf-8")
     _place_surrogate(data_dir, scheme)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = launcher.launched[-1][1]
     assert [argv[index + 1] for index, word in enumerate(argv) if word == "--tie"] == ["x0@b=x0@a", "y0@s=yL@s"]
     stored = json.loads((data_dir / "gradient" / str(view["job_id"]) / "job.json").read_text(encoding="utf-8"))
@@ -770,7 +770,7 @@ def test_resuming_a_search_started_before_ties_sends_no_tie(tmp_path: Path) -> N
     _place_surrogate(data_dir, scheme)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_file = data_dir / "gradient" / str(view["job_id"]) / "job.json"
     stored = job_file.read_text(encoding="utf-8")
     assert "--tie" not in launcher.launched[-1][1] and "ties" not in json.loads(stored)["plan"]

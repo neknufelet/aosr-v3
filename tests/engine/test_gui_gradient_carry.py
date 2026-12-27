@@ -121,7 +121,7 @@ def _recalculated(data_dir: Path, job_id: str, exported: Record | None = None) -
 
 def _started(data_dir: Path, chain: Chain) -> tuple[GradientJobs, str]:
     jobs = _manager(data_dir, chain)
-    return jobs, str(jobs.start(NAME, GradientRequest(), carry_on=True)["job_id"])
+    return jobs, str(jobs.start(NAME, GradientRequest(), carry_on=True)["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def _adopted(data_dir: Path, job_id: str) -> Record | None:
@@ -218,7 +218,7 @@ def test_the_next_step_is_exactly_what_pressing_the_button_opens(tmp_path: Path,
     for how in ("auto", "hand"):
         data_dir, launcher = _data(tmp_path / how), chain if how == "auto" else FakeLauncher()
         jobs = _manager(data_dir, launcher, 2)
-        view = jobs.start(NAME, GradientRequest(gpu_index=card), carry_on=how == "auto")
+        view = jobs.start(NAME, GradientRequest(gpu_index=card), carry_on=how == "auto")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         job_id = str(view["job_id"])
         _searched(data_dir, job_id)
         if how == "auto":
@@ -400,7 +400,7 @@ def test_switched_off_nothing_changes(tmp_path: Path, chain: Chain) -> None:
     """沒開：命令列沒有接續那一段、資料夾沒有記號、畫面拿到的沒有多一格；做完就停著等人按。"""
     data_dir = _data(tmp_path)
     jobs = _manager(data_dir, chain)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     _searched(data_dir, job_id)
     chain.ends(job_id)

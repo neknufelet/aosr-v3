@@ -22,7 +22,7 @@ import pytest
 from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ, LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings, with_max_steps
 from aosr.config.paths import config_path
-from aosr.gradient import cli, endpoint_run, folder_files, run
+from aosr.gradient import cli, endpoint_run, folder_files, result_documents, run
 from tests.engine.test_material_gradient_cli import OTHER_STEPS, PRESETS, _current_identity, _schemes
 from tests.engine.test_material_gradient_mount import _project
 
@@ -46,7 +46,7 @@ def _resume_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: st
     (folder / folder_files.PROJECT_FILE).write_text(DIRECT_PROJECT, encoding="utf-8")
     (folder / folder_files.STOP_FILE).write_text("old-stop\n", encoding="utf-8")
     project = SimpleNamespace(physics_identity=identity, capabilities_path=config_path("capabilities.toml"), device="cpu")
-    monkeypatch.setattr(run, "read_project", lambda _: project)
+    monkeypatch.setattr(result_documents, "read_direct_project", lambda _: project)
     monkeypatch.setattr(cli, "_spawn_and_wait", _not_reached)
     return folder
 
@@ -68,7 +68,7 @@ def test_resume_refused_by_the_input_check_leaves_the_folder_as_it_was(
 
     def refuse(_project: object) -> NoReturn:
         raise ValueError("替身的頻率軸蓋不住計分範圍")
-    monkeypatch.setattr(run, "check_inputs", refuse)
+    monkeypatch.setattr(cli, "_check_inputs", refuse)
     before = _entries(folder)
     with pytest.raises(ValueError, match="頻率軸"):
         cli._resume(argparse.Namespace(folder=folder, compute_check=False))
@@ -81,7 +81,7 @@ def test_stop_replaces_the_marker_whole(tmp_path: Path, monkeypatch: pytest.Monk
     folder = tmp_path / "run"
     folder.mkdir()
     (folder / folder_files.PROJECT_FILE).write_text(DIRECT_PROJECT, encoding="utf-8")
-    monkeypatch.setattr(run, "read_project", lambda _: None)
+    monkeypatch.setattr(result_documents, "read_direct_project", lambda _: None)
     marker = folder / folder_files.STOP_FILE
     marker.write_text("old-stop\n", encoding="utf-8")
     old = marker.stat().st_ino
@@ -168,9 +168,22 @@ def test_an_old_folder_is_refused_before_anything_is_read_or_written(
     folder.mkdir()
     (folder / folder_files.PROJECT_FILE).write_text("{}\n", encoding="utf-8")
     (folder / folder_files.STOP_FILE).write_text("old-stop\n", encoding="utf-8")
-    monkeypatch.setattr(run, "read_project", _not_reached)
+    monkeypatch.setattr(result_documents.DirectProject, "model_validate_json", _not_reached)
     monkeypatch.setattr(cli, "_spawn_and_wait", _not_reached)
     before, touched = _entries(folder), folder.stat().st_mtime_ns
     assert cli.main([command, str(folder)]) == cli.EXIT_FAILED
     assert folder_files.LEGACY_TEXT in capsys.readouterr().err
     assert _entries(folder) == before and folder.stat().st_mtime_ns == touched
+
+
+def test_the_old_start_no_longer_opens_anything(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """#2208：舊流程的開跑沒有了：命令列不認得替身與預設樣板那幾格，讀方案、建資料夾之前就講；不留半個資料夾。"""
+    scheme = tmp_path / "scheme.json"
+    scheme.write_text("{}", encoding="utf-8")
+    presets = ",".join(["none"] * 6)
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "gone.npz"), "--presets", presets,
+                  "--purpose", "x", "--input-version", "v", "--root", str(tmp_path / "root")])
+    said = capsys.readouterr().err
+    assert refused.value.code not in (0, None) and "--surrogate" in said and "--presets" in said
+    assert [path.name for path in tmp_path.iterdir()] == ["scheme.json"]

@@ -64,10 +64,11 @@ def _toml(value: object) -> str:
 
 
 def _bare_card() -> Card:
-    """真卡，但三類登記與第四階段入口先拿掉：小樹自己要哪幾條就自己加。"""
+    """真卡，但三類登記、第四階段入口與已切換的網頁先拿掉、階段退回還沒有新檔的那一個：小樹自己要哪幾條就自己加。"""
     card = Card()
-    for key in ("allow", "calculation_targets", "direct_reachable_old", "identity_entries", "surrogate_readers"):
+    for key in ("allow", "calculation_targets", "direct_reachable_old", "direct_static_entries", "identity_entries", "surrogate_readers"):
         card.settings[key] = []
+    card.settings["direct_stage"] = "M0"
     return card
 
 
@@ -1360,6 +1361,10 @@ def test_real_card_borrowers_and_the_two_doors() -> None:
     assert setting_strings(SETTINGS, "identity_entries") == ["aosr.reporting.physics_stage"]
     assert setting_strings(SETTINGS, "direct_solver_public") == ["aosr.physics.direct_api"]
     assert setting_strings(SETTINGS, "direct_empty_stages") == ["M0", "K"]
+    # 路由切到直解之後：階段不准退回「可以還沒有新檔」，兩個切換過的網頁也要一直掃（#2208）。
+    assert setting_text(SETTINGS, "direct_stage") == "M1"
+    assert set(setting_strings(SETTINGS, "direct_static_entries")) == {
+        "src/aosr/gui/static/gradient.html", "src/aosr/gui/static/index.html"}
     assert set(setting_strings(SETTINGS, "boundary_directions")) == {
         "gui -> physics", "gradient -> reporting", "search -> reporting"}
 

@@ -71,7 +71,7 @@ def searched(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
     jobs = GradientJobs(data_dir, launcher=LocalLauncher(directory), engine_commit="test",
                         capabilities=config_path("capabilities.toml"), scheme_lock=threading.RLock(),
                         settings_path=directory / "settings.toml")
-    view = _wait(jobs, str(jobs.start(NAME, GradientRequest(device="cpu"))["job_id"]))
+    view = _wait(jobs, str(jobs.start(NAME, GradientRequest(device="cpu"))["job_id"]))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert view["state"] == "searched", _logs(view)
     return jobs, view, directory
 

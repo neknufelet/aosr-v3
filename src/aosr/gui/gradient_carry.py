@@ -21,14 +21,14 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aosr.gui.gradient_launch import SEARCHED_STATES
 from aosr.gui.gradient_progress import final_score
 from aosr.gui.gradient_records import GradientJob, job_admitted, refuse_read_only, write_text_atomic
-from aosr.gui.gradient_same import SEARCHED_STATES
 from aosr.gui.systemd_launcher import LaunchFailed
 
 if TYPE_CHECKING:
     from aosr.gui.gradient_jobs import GradientJobs
-    from aosr.gui.gradient_start import Groups
+    from aosr.gui.gradient_launch import Groups
 
 _LOG = logging.getLogger(__name__)
 CARRY_FILE: Final = "carry.json"

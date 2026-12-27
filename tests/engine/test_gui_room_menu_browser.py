@@ -6,8 +6,8 @@ from pathlib import Path
 from playwright.sync_api import Browser, Dialog, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._finish_page_case import (OTHER, ROOM, add_rooms, failed, hold, named_result, one_room, recalculated, searched,
-                                            started, two_rooms, wait_held, with_design)
+from tests.engine._direct_page_case import failed, one_room, recalculated, searched, started, two_rooms, with_design
+from tests.engine._finish_page_case import OTHER, ROOM, add_rooms, hold, named_result, wait_held
 from tests.engine._gradient_page_steps import open_options
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
 from tests.engine.test_gui_gradient_browser import _serve

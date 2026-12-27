@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from aosr.geometry.patch_keys import (
-    BoundaryKey as BoundaryKey, WallBoundaryKey as WallBoundaryKey, design_patch_keys as design_patch_keys,
+    BoundaryKey as BoundaryKey, WallBoundaryKey as WallBoundaryKey, boundary_patches as boundary_patches, design_patch_keys as design_patch_keys,
     is_corner_surface as is_corner_surface, material_keys as material_keys, named_materials as named_materials,
     partition_identity as partition_identity, patch_key as patch_key, surface_id as surface_id, surface_ids as surface_ids,
 )

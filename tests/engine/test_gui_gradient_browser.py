@@ -445,9 +445,9 @@ def test_a_refused_stop_never_speaks_again_after_the_next_action(browser: Browse
 
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    older = jobs.start(NAME, GradientRequest())
+    older = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _finish(data_dir, launcher, older, EXIT_STOPPED)
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
     folder.mkdir(parents=True)
     (folder / folder_files.PROJECT_FILE).write_text("{}", encoding="utf-8")
@@ -492,7 +492,7 @@ def test_a_refused_surrogate_offers_a_rebuild_that_replaces_it(browser: Browser,
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
@@ -565,7 +565,7 @@ def test_every_time_on_the_page_is_shown_in_the_browser_time_zone(browser: Brows
     「開始」「第 1 步」同樣照瀏覽器時區；沒寫時區的字串照原文印、標明沒寫時區，不替它猜。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
     folder.mkdir(parents=True)
@@ -646,7 +646,7 @@ def test_a_start_refused_for_untrained_materials_says_so_and_offers_a_rebuild(br
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOT_TRAINED + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
@@ -838,7 +838,7 @@ def test_template_tries_table_keeps_quick_and_retuned_apart_and_says_why_a_round
     同一把尺）、固定候選寫在外面、沒有候選的那一輪寫它停的理由（不說成「沒換」）。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
     folder.mkdir(parents=True)
@@ -891,7 +891,7 @@ def test_template_tries_say_when_a_name_comes_from_todays_library(browser: Brows
     畫面要把伺服器那一句印在「換樣板試過什麼」裡（拿掉那一行就看不出名字可能不是當時的）；名字都對得上的那一場不印。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(view["job_id"])
     folder = data_dir / "gradient" / job_id / "root" / ("f" * 32)
     folder.mkdir(parents=True)

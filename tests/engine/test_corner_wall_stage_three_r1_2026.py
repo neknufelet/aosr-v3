@@ -110,7 +110,7 @@ def _start(item: Scheme, tuned: tuple[str, ...], fixed: tuple[str, ...]) -> tupl
     from aosr.gradient.start_config import presets_table
 
     presets = tuple(WOOL if name in tuned else None for name in _names(item))
-    designs, _ = cli.start_designs(item, _settings(), presets_table(), presets, mount=MOUNT_ON_WALL,
+    designs, _ = cli.start_designs(item, _settings(), presets_table(), presets, mount=MOUNT_ON_WALL,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                    fixed=dict.fromkeys(fixed, SCHEME_MATERIAL), caps={}, allowed={},
                                    capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     return tuple(designs)

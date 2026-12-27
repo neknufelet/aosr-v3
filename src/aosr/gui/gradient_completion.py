@@ -1,15 +1,16 @@
-"""完成核對的內容快照、單次核對與快取；網頁行程只讀位元組，不載入 JAX。"""
+"""完成核對的內容快照、單次核對與快取；只讀檔、核摘要，不載入 JAX。"""
 from __future__ import annotations
 
 import hashlib
-import json
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from aosr.gradient.folder_files import EXPORTED_SCHEME_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE
+from aosr.gradient.folder_files import EXPORTED_SCHEME_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE, folder_standing
+from aosr.gradient.legacy_documents import finished
+from aosr.gradient.result_documents import direct_finished
 from aosr.gui.gpu_status import PROBE_TIMEOUT_S
 from aosr.runtime import child_process_env, configure_jax
 
@@ -24,7 +25,6 @@ class FolderSnapshot:
 @dataclass(frozen=True)
 class FolderCheck:
     completed: bool = False
-    reason: str | None = None
     unavailable: bool = False
 
 
@@ -41,29 +41,20 @@ def folder_snapshot(folder: Path | None, *, endpoint: bool) -> FolderSnapshot:
 
 
 def _checked_folder(snapshot: FolderSnapshot) -> FolderCheck:
-    """正式讀檔只在 CPU 子行程裡做；失敗與逾時是核不出來，不冒充資料被擋。"""
-    source = ("import json, sys; from pathlib import Path; "
-              "from aosr.gradient.endpoint_run import completed_files, export_retry_reason; "
-              "folder = Path(sys.argv[1]); "
-              "print(json.dumps([completed_files(folder, endpoint=sys.argv[2] == 'endpoint'), export_retry_reason(folder)]))")
-    env = child_process_env()
-    configure_jax(platforms='cpu', enable_x64=True, env=env)
-    env.update(CUDA_VISIBLE_DEVICES='', XLA_PYTHON_CLIENT_PREALLOCATE='false')
-    try:
-        done = subprocess.run((sys.executable, '-c', source, str(snapshot.folder), 'endpoint' if snapshot.endpoint else 'search'),
-                              env=env, capture_output=True, text=True, check=True, timeout=PROBE_TIMEOUT_S)
-        completed, reason = json.loads(done.stdout)
-        if not isinstance(completed, bool) or reason is not None and not isinstance(reason, str):
-            raise ValueError('讀檔核對回覆格式不對')
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return FolderCheck(unavailable=True)
-    return FolderCheck(completed, reason)
+    """照這一份是哪一版，用它自己的格式讀完、核摘要；混在一起或認不出的一律不算做完。"""
+    folder = snapshot.folder
+    if folder is None:
+        return FolderCheck()
+    standing = folder_standing(folder)
+    if standing == "direct":
+        return FolderCheck(direct_finished(folder, endpoint=snapshot.endpoint))
+    return FolderCheck(standing == "legacy" and finished(folder, endpoint=snapshot.endpoint))
 
 
 def rebuilt_scheme(folder: Path) -> bytes:
     """舊搜尋選定的那一份方案，照它自己的紀錄重建（#2208 另算 04）；只在 CPU 子行程裡讀檔重建，不求解、不寫檔。
     重建不出同一份時照講原因，不拿別的頂替。"""
-    source = ("import sys; from pathlib import Path; from aosr.gradient.endpoint_run import rebuilt_choice\n"
+    source = ("import sys; from pathlib import Path; from aosr.gradient.job_actions import rebuilt_choice\n"
               "try:\n    text = rebuilt_choice(Path(sys.argv[1])).model_dump_json()\n"
               "except (OSError, ValueError) as error:\n    sys.stderr.write(f'重建失敗：{error}'); raise SystemExit(4)\n"
               "sys.stdout.write(text)")
@@ -82,7 +73,7 @@ def rebuilt_scheme(folder: Path) -> bytes:
 
 
 class FolderChecks:
-    """工作鎖只用來取快取與登記核對；子行程在鎖外，回鎖內核快照仍相同才存結果。"""
+    """工作鎖只用來取快取與登記核對；讀檔核對在鎖外，回鎖內核快照仍相同才存結果。"""
 
     # 延續原本程序共用的快取；即使有兩個工作管理器，同一內容也只會開一個核對。
     _cache_lock = threading.Lock()
@@ -122,8 +113,3 @@ _CHECKS = FolderChecks(threading.RLock())
 def _completed_files(folder: Path | None, *, endpoint: bool) -> bool:
     """給既有的獨立讀檔入口沿用同一套核對；工作 API 用工作鎖協調這份共用快取。"""
     return _CHECKS.check(folder_snapshot(folder, endpoint=endpoint)).completed
-
-
-def export_retry_reason(folder: Path) -> str | None:
-    """保留原本的獨立入口；核不出來沒有改名理由。"""
-    return _CHECKS.check(folder_snapshot(folder, endpoint=True)).reason

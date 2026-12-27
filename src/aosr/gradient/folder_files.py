@@ -115,6 +115,9 @@ LEGACY_TEXT: Final = "舊流程停下，請重新開始"
 MIXED_TEXT: Final = "這一次的紀錄新舊版本混在一起，先不動它，請重新開始"
 UNKNOWN_TEXT: Final = "認不出這一次的紀錄是哪一版，先不動它，請重新開始"
 MISSING_TEXT: Final = "找不到這一次的紀錄，沒有東西可以動"
+# 舊帳本、舊結果讀得到但不能接續時講的那一句（帳本與結果檔共用）。
+OLD_RULER_RERUN_TEXT: Final = "這一次是用舊的低頻分數搜的；現在搜尋改用跟 02、04 同一把低頻分數，兩把的分數不能接著比，要重新開始搜尋"
+PROXY_RERUN_TEXT: Final = "評分常數指紋不同：梯度目標換成六類（舊版曾加大峰代理項），要重跑"
 OLD_WRITER_TEXT: Final = "舊的搜尋流程已經停用，不再寫新的舊版紀錄"
 _REFUSALS: Final[Mapping[Standing, str]] = {"legacy": LEGACY_TEXT, "mixed": MIXED_TEXT, "unknown": UNKNOWN_TEXT, "missing": MISSING_TEXT}
 

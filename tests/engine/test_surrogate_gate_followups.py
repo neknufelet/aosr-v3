@@ -77,7 +77,7 @@ def test_gate_refusal_in_job_response_uses_plain_language(tmp_path: Path) -> Non
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    started = jobs.start(NAME, GradientRequest())
+    started = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_id = str(started["job_id"])
     internal = SurrogateNotTrainedOn.__name__
     reason = f"{NOT_TRAINED_TEXT}：這一場准用的家族沒訓練過"

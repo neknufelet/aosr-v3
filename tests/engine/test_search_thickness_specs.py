@@ -357,7 +357,7 @@ def _start(settings: MaterialGradientSettings, preset: str, cap: float | None, g
     placed, where = control_scheme(), FRONT[0]
     names = [surface_id(key) for key in scheme_patch_keys(placed)]
     ranges = {where: {WOOL: given}}
-    designs, _ = cli.start_designs(
+    designs, _ = cli.start_designs(  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         placed, settings, run.presets_table(), tuple(preset if name == where else None for name in names), mount=MOUNT_ON_WALL,
         fixed={}, caps={} if cap is None else {where: cap}, allowed={}, capabilities=load_capabilities(config_path("capabilities.toml")),
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ranges=ranges)
