@@ -303,7 +303,8 @@ def _input_of(name: str) -> SlabRoomInput:
 def test_model_answers_like_stage_four_and_its_adjoint_matches_a_difference() -> None:
     """兩組流阻率真的解：跟正式 04 那一路（同一間房、同一張網格設定）逐點比，伴隨梯度跟獨立中央差分比。
 
-    側邊先分裂、用 1e-3 Pa·s/m 接回去（W0 定案），跟 04 的共用節點差在這一點；沒有分裂時是同一張矩陣。"""
+    側邊先分裂、用 1e-3 Pa·s/m 接回去（W0 定案），跟 04 的共用節點只差在這一點，差距跟接縫成正比（實量 3.1e-8 與 1.5e-8）。
+    所以兩條都考：照產品的接縫在 5e-8 內；同一個模型只把接縫收緊十萬倍，就要回到 1e-10 內——別的地方有錯，收緊接縫也救不回來。"""
     small = _small()
     others = _named(case.materials())
 
@@ -311,12 +312,17 @@ def test_model_answers_like_stage_four_and_its_adjoint_matches_a_difference() ->
         given = small.materials(others, {"x0.a": (SIGMA,)}).evaluate((sigma,), derivative=derivative)
         return given, small.solve(given.coefficients, derivative=derivative)
 
-    (slopes, base), (_, alt) = at(case.BASE_SIGMA, derivative=True), at(case.ALT_SIGMA)
+    (slopes, base), (other, alt) = at(case.BASE_SIGMA, derivative=True), at(case.ALT_SIGMA)
+    seams = [column for column, key in enumerate(small.fixed.coefficient_keys) if key.startswith("side:")]
+    assert seams
     step = case.BASE_SIGMA * 1e-4
     wanted = (at(case.BASE_SIGMA + step)[1].pressure - at(case.BASE_SIGMA - step)[1].pressure) / (2.0 * step)
-    for sigma, found in ((case.BASE_SIGMA, base), (case.ALT_SIGMA, alt)):
+    for sigma, given, found in ((case.BASE_SIGMA, slopes, base), (case.ALT_SIGMA, other, alt)):
         reference = _stage_four(sigma, np.array(SOLVED))
-        assert np.abs(found.pressure - reference).max() <= 2e-7 * np.abs(reference).max()
+        assert np.abs(found.pressure - reference).max() <= 5e-8 * np.abs(reference).max()
+        tight = given.coefficients.copy()
+        tight[:, seams] *= 1e5
+        assert np.abs(small.solve(tight).pressure - reference).max() <= 1e-10 * np.abs(reference).max()
     assert np.abs(base.pressure - alt.pressure).max() > 1e-3 * np.abs(base.pressure).max()  # 換流阻率真的換了答案
     assert base.dp_dc is not None
     adjoint = np.einsum("fsrk,fkp->fsr", base.dp_dc, slopes.dc_dtheta())
