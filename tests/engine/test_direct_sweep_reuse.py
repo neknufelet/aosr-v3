@@ -160,11 +160,11 @@ def _scripted(factor: _Scripted, *, limit: float = LIMIT, target: float = TARGET
 
 @pytest.mark.parametrize(("off", "steps"), [(-(2.0**-24), 1), (0.0, 1), (2.0**-24, 2)], ids=["內一點", "剛好", "外一點"])
 def test_the_refinement_target_is_still_two_to_the_minus_forty(off: float, steps: int) -> None:
-    """初解差 2^-20、第一步補掉其中的 1 − (2^-20＋off)：剩下的殘差是 2^-40 內一點、剛好、外一點（差 6%）。外一點就要再修一步。"""
-    factor = _Scripted(1.0 - 2.0**-20, 1.0 - 2.0**-20 - off, 1.0)
+    """初解差 2^-24、第一步補掉其中的 1 − (2^-16＋off)：剩下的殘差是 2^-40 內一點、剛好、外一點（只差 0.4%）。外一點就要再修一步。"""
+    factor = _Scripted(1.0 - 2.0**-24, 1.0 - 2.0**-16 - off, 1.0)
     found = _scripted(factor)
     assert found.refinement_steps == steps and factor.calls == steps + 1
-    assert found.residuals == ((2.0**-20 * (2.0**-20 + off),) if steps == 1 else (0.0,))
+    assert found.residuals == ((2.0**-24 * (2.0**-16 + off),) if steps == 1 else (0.0,))
 
 
 @pytest.mark.parametrize(("factor", "accepted"), [(0.99, True), (1.01, False)])
@@ -211,11 +211,12 @@ def test_the_reused_matrix_equals_a_fresh_one_bit_for_bit(material: str) -> None
     air = neutral.astype(np.complex128)
     lossless = air + rng.normal(size=count)  # 只有實部
     sparse = np.where(rng.random(count) < 0.6, air, case.coefficients[2])
+    barely = air + 1e-9 * (1.0 + 1.0j)  # 倍率很小、但不是零：不准當成零跳過
     only_last, only_first = air.copy(), air.copy()
     only_last[-1], only_first[0] = 2.0 - 1.0j, 0.5 + 3.0j
     first = None
     for row, frequency in ((case.coefficients[0], 31.5), (air, 63.0), (sparse, 125.0), (lossless, 31.5), (only_last, 63.0), (only_first, 63.0),
-                           (case.coefficients[1], 125.0)):
+                           (barely, 63.0), (case.coefficients[1], 125.0)):
         matrix = reused.at(row, frequency)
         assert _bits(matrix.data) == _bits(_assembled(case, row, frequency)) == _bits(_slab_system(case).system(row, frequency).data)
         first = matrix if first is None else first
