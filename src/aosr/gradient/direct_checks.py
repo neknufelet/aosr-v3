@@ -40,8 +40,8 @@ from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_objective import SWEEP_VERSION, DirectObjective, FourRoutes, MaterialState
 from aosr.gradient.gpu import (
-    Device, DirectSweepComparison, PrecisionComparison, PrecisionReading, direct_sweep_comparison, require_direct_rulers,
-    require_precision, six_category_precision_comparison,
+    Device, DirectSweepComparison, PrecisionComparison, PrecisionReading, direct_sweep_comparison, raw_coefficients,
+    require_direct_rulers, require_precision, six_category_precision_comparison,
 )
 from aosr.gradient.impedance_angles import four_route_impedances, route_evaluator
 from aosr.gradient.direct_reach import MaterialReach, ReachRefused, passive_reading
@@ -364,18 +364,11 @@ class _Opened:
             coefficient_units=fixed.coefficient_units, coefficients=self.coefficients[list(rows)], need_derivative=need, backend=backend))
 
 
-def _coefficient_note(gradient: Vector, keys: Sequence[str], frequencies_hz: Sequence[float]) -> Values:
-    """逐個係數的讀數，只留底、不判：最差的那一格，與「處理器剛好是零、顯卡不是」有幾格（那種沒有相對差）。"""
-    finite = np.where(np.isfinite(gradient), gradient, -1.0)
-    row, column = (int(place) for place in np.unravel_index(int(np.argmax(finite)), finite.shape))
-    return {"largest": float(finite[row, column]) if finite[row, column] >= 0.0 else None, "key": keys[column],
-            "frequency_hz": frequencies_hz[row], "nonzero_against_zero": int(np.sum(~np.isfinite(gradient)))}
-
-
 def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
     """聲壓逐頻比；伴隨梯度比每個能連續調的尺寸、往大往小各一次（Florian 2026-12-28 核准）。
 
-    起點沒有這種尺寸、或兩側斜率全是零，就沒有東西可比：退回逐個係數比，不當成過了。回這一項過了的那句話。"""
+    對哪個尺寸都沒有份的固定係數不進比對也不擋，但格數、最大的原始誤差與它在哪裡照列（報告透明，不在核准原話裡）。
+    起點沒有能調的尺寸、或兩側斜率全是零，就沒有東西可比：退回逐個係數比，不當成過了。回這一項過了的那句話。"""
     rows = sample_frequencies(opened.job.room.frequencies_hz)
     values["frequencies_hz"] = [opened.job.room.frequencies_hz[row] for row in rows]
     slopes = opened.job.slopes(opened.fixed, rows)
@@ -389,15 +382,20 @@ def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
     if moves.any():
         names = [f"{name}（{way}）" for way in ("往大調", "往小調") for name in slopes.names]
         values["sizes_without_slope"] = [name for name, moving in zip(names, moves.tolist(), strict=True) if not moving]
-        if found.gradient is not None:
-            values["coefficients_not_judged"] = _coefficient_note(found.gradient, reference.coefficient_keys, hz)
+        gradient, fixed = compare_along_sizes(candidate, reference, both), ~np.any(both, axis=(0, 2))
+        groups = {name: raw_coefficients(frequencies_hz=hz, coefficient_keys=reference.coefficient_keys, chosen=chosen,
+                                         gradient=cast(Vector, found.gradient))
+                  for name, chosen in (("fixed_coefficients", fixed), ("coefficients_inside_sizes", ~fixed))}
+        values.update({name: group.model_dump(mode="json") for name, group in groups.items()})
         comparison = direct_sweep_comparison(
-            frequencies_hz=hz, gradient_keys=names, pressure=found.pressure, gradient=compare_along_sizes(candidate, reference, both),
-            gradient_of="sizes")
+            frequencies_hz=hz, gradient_keys=names, pressure=found.pressure, gradient=gradient, gradient_of="sizes")
         compared = int(np.sum(np.any(moves.reshape(2, -1), axis=0)))
         passed = f"同 8 頻的聲壓，與 {compared} 個能連續調的尺寸往大往小的伴隨梯度，都在登記尺內"
         if compared < len(slopes.names):
             passed += f"；另 {len(slopes.names) - compared} 個在起點沒有斜率，沒得比"
+        if (left := groups["fixed_coefficients"]).cells:
+            passed += (f"；另有 {left.cells} 格是動不到任何尺寸的固定係數，不進比對、只列不擋，超過上限的 {left.over_limit} 格"
+                       + ("" if left.largest is None else f"，最大原始誤差 {left.largest:.3g}（{left.frequency_hz:g} Hz）"))
     else:
         comparison = direct_sweep_comparison(frequencies_hz=hz, gradient_keys=reference.coefficient_keys, pressure=found.pressure,
                                              gradient=found.gradient, gradient_of="coefficients")

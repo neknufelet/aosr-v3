@@ -78,6 +78,7 @@ FAMILY = "glass_wool_48k"
 CAP = 0.3
 LINED = "x0@b"
 WOOL, CAVITY = "x 起點牆（b 區）的棉厚", "x 起點牆（b 區）的空腔"  # 這一場能調的兩個尺寸，錯了要這樣點名
+SEAM, SEAM_KEY = 4, "between:x0.a|x0.b:0"  # 最後一組牆面掛接縫那種鍵名：材料導數裡誰都動不到它
 RULES = SlabMeshRules()
 CPU = BackendSettings(backend=SolverBackend.CPU_PYDISO, max_relative_residual=LIMIT, cpu_threads=1)
 
@@ -167,7 +168,7 @@ def _model(room: SlabRoomInput, scheme: Scheme, *, points: Real | None = None, c
         input_digest=slab_build_digest(room, RULES), mesh_points=own_points if points is None else points,
         mesh_cells=own_cells if cells is None else cells, dof_points=own_points,
         stiffness=_sum(size, whole["K"]), mass=_sum(size, whole["M"]),
-        bases=[BasisMatrix(f"{LINED}/{name}", kind, _sum(size, whole[name])) for name, kind in kinds.items()],
+        bases=[BasisMatrix(SEAM_KEY if name == "rest" else f"{LINED}/{name}", kind, _sum(size, whole[name])) for name, kind in kinds.items()],
         loads={name: _weights(own_points, own_cells, place.as_tuple()).astype(np.complex128) for name, place in room.sources},
         samples={name: _weights(own_points, own_cells, place.as_tuple()) for name, place in room.receivers},
         sound_speed_m_s=scheme.scene.sound_speed_m_s, density_kg_m3=scheme.scene.density_kg_m3)
@@ -1088,18 +1089,24 @@ def test_check_four_over_the_ruler_is_refused_without_falling_back(
     assert _run(world, scores, inside).check.gpu_verified
 
 
-SEAM = 4  # 對哪個尺寸都沒有份的那個係數
 EMPTY = np.zeros((5, 0), dtype=np.complex128)
 
 
 def test_check_four_does_not_judge_a_coefficient_no_size_can_move(world: World, scores: Scores) -> None:
-    """Florian 2026-12-28 核准（e5657）：只比真的能調的尺寸。接縫那種係數再怎麼差，搜尋用的梯度一點都不變；讀數照記、不判。"""
+    """Florian 2026-12-28 核准（e5657）：只比真的能調的尺寸。接縫係數再怎麼差，搜尋用的梯度一點都不變；不擋，但格數、最大誤差與位置照列。"""
     solver = Nudged()
     solver.which, solver.gradient = SEAM, 1000.0 * TWO_POWER
     fourth = _run(world, scores, solver).check.checks[3]
     assert fourth.status == "passed" and 0.0 < cast(float, fourth.values["largest_gradient"]) <= TWO_POWER
-    noted = cast(dict[str, object], fourth.values["coefficients_not_judged"])
-    assert noted["key"] == f"{LINED}/rest" and cast(float, noted["largest"]) == pytest.approx(1000.0 * TWO_POWER, rel=1e-3)
+    noted, hz = cast(dict[str, object], fourth.values["fixed_coefficients"]), cast(list[float], fourth.values["frequencies_hz"])[2]
+    assert (noted["key"], noted["frequency_hz"], noted["cells"], noted["over_limit"], noted["zero_reference"]) == (SEAM_KEY, hz, 8, 1, 0)
+    assert cast(float, noted["largest"]) == pytest.approx(1000.0 * TWO_POWER, rel=1e-3)
+    assert "8 格" in fourth.detail and "只列不擋" in fourth.detail and f"{hz:g} Hz" in fourth.detail
+    inside = cast(dict[str, object], fourth.values["coefficients_inside_sizes"])
+    assert (inside["cells"], inside["over_limit"]) == (32, 0)
+    solver.gradient, solver.plant = 0.0, lambda on_gpu, slope: slope[1, ..., SEAM].fill(1.0 if on_gpu else 0.0)
+    noted = cast(dict[str, object], _run(world, scores, solver).check.checks[3].values["fixed_coefficients"])  # 沒有相對差的那一格另外數
+    assert (noted["cells"], noted["over_limit"], noted["zero_reference"]) == (8, 1, 1) and cast(float, noted["largest"]) <= TWO_POWER
 
 
 @pytest.mark.parametrize("name", [WOOL, CAVITY])
@@ -1115,6 +1122,7 @@ def test_check_four_names_the_size_the_side_and_the_frequency(world: World, scor
     text, check = _refused(4, lambda: _run(world, scores, solver, slopes=_slopes(*pair)))
     axis = cast(list[float], check.checks[3].values["frequencies_hz"])
     assert f"{name}（{way}）" in text and f"{axis[2]:g} Hz" in text and _plain(text)
+    assert cast(dict[str, object], check.checks[3].values["fixed_coefficients"])["cells"] == 24  # 只在一側有份的不算固定的：剩三個係數
 
 
 PLANTS: dict[str, Callable[[bool, Complex], object]] = {

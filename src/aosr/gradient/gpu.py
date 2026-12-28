@@ -194,6 +194,33 @@ def direct_sweep_comparison(*, frequencies_hz: Sequence[float], gradient_keys: S
         gradient_keys=tuple(gradient_keys[int(at)] for at in worst), gradient_of=gradient_of)
 
 
+class RawCoefficients(BaseModel):
+    """一群係數自己的顯卡對處理器相對差，只列出來供檢視、不判：幾格（係數×頻點）、超過梯度那把尺的幾格、最差的那一格在哪裡。
+
+    ``zero_reference`` 是處理器剛好是零、顯卡不是的格數，那種沒有相對差可列；它也算在 ``over_limit`` 裡。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    cells: int
+    over_limit: int | None
+    zero_reference: int
+    largest: float | None
+    key: str | None
+    frequency_hz: float | None
+
+
+def raw_coefficients(*, frequencies_hz: Sequence[float], coefficient_keys: Sequence[str], gradient: NDArray[np.float64],
+                     chosen: NDArray[np.bool_]) -> RawCoefficients:
+    """``gradient`` 是 [頻, 係數] 的相對差，``chosen`` 挑出要列的那幾個係數。登記簿沒有那把尺就數不出超過幾格，留 None。"""
+    contract = load_precision_contracts(default_precision_contracts_path()).get(DIRECT_GRADIENT_CONTRACT)
+    keys, own = [key for key, wanted in zip(coefficient_keys, chosen.tolist(), strict=True) if wanted], gradient[:, chosen]
+    real = np.isfinite(own)
+    row, column = np.unravel_index(int(np.argmax(np.where(real, own, -1.0))), own.shape) if real.any() else (0, 0)
+    return RawCoefficients(
+        cells=own.size, over_limit=None if contract is None else int(np.sum(~(own <= contract.value))), zero_reference=int(np.sum(~real)),
+        largest=float(own[row, column]) if real.any() else None, key=keys[int(column)] if real.any() else None,
+        frequency_hz=float(frequencies_hz[int(row)]) if real.any() else None)
+
+
 def require_direct_rulers(comparison: DirectSweepComparison) -> None:
     """兩把都過才放行；超界就拒跑並點名頻率（梯度另點名哪一個尺寸、往大還是往小），不改用別的裝置。"""
     contracts = load_precision_contracts(default_precision_contracts_path())

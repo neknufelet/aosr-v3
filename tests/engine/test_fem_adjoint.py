@@ -1149,8 +1149,8 @@ def test_gradient_along_sizes_mutant_beyond_tolerance_is_red() -> None:
     answer = _room_answer("volume")
     shape, slopes = (2, 1, 2, 3), np.zeros((2, 3, 2), dtype=np.complex128)
     reference = np.zeros(shape, dtype=np.complex128)
-    reference[..., 0, 0], reference[..., 0, 1], reference[..., 2] = 0.5, 0.25, 7.0
-    slopes[:, 0, 0], slopes[:, 1, 0], slopes[:, 1, 1] = 1.0, 2.0, 4.0  # 兩個尺寸的參考長度都是 1，第三個係數全零
+    reference[..., 0, 0], reference[..., 0, 1], reference[..., 2] = 0.5, 0.25j, 7.0
+    slopes[:, 0, 0], slopes[:, 1, 0], slopes[:, 1, 1] = 1.0, -2j, 4.0  # 兩個尺寸的參考長度都是 1（取了共軛第一個會剛好相消），第三個係數全零
 
     def measured(row: int, change: complex) -> list[list[float]]:
         moved = reference.copy()
