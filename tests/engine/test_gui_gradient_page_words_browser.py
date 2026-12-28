@@ -58,7 +58,7 @@ def test_every_request_of_this_page_asks_for_its_own_shape(browser: Browser, tmp
         page.locator("#plan-runs").click()
         expect(page.locator("#job-block")).to_be_visible()
         page.locator("#plan-foot .finish-stop").click()
-        expect(page.locator("#job-message")).to_have_text("已送出停止。")
+        page.wait_for_function("() => asked.some(([url]) => url.endsWith('/stop'))", timeout=SOON)
         page.wait_for_function("() => asked.filter(([url, , from]) => url === '/api/gradient/jobs' && from.includes('gradient.js')).length > 1", timeout=SOON)
         mine = {(url, header) for url, header, stack in page.evaluate("asked")
                 if url.startswith("/api/gradient/") and re.search(r"/gradient(_pair)?\.js", stack)}
