@@ -156,7 +156,8 @@ def refuse_unsettled(jobs: GradientJobs, card: int | None) -> None:
 class Groups:
     """現在有哪幾次。``dead``：沒開始、也沒有搜尋資料的那幾份 → 清單上由哪一份代表它（同一次的另一份；兩份都沒開始的，
     是這份方案後來再開的那一次；都沒有是 None）。
-    ``notes``：每一份該不該講「另一份沒開起來」。``joined``：有伴、但自己沒記起點的舊紀錄。"""
+    ``notes``：每一份該不該講「另一份沒開起來」。``joined``：有伴、但自己沒記起點的舊紀錄。
+    ``alive``：每一次真的在的那幾份；只收准動的，配對、份數與正式比較都從這裡拿。"""
 
     dead: dict[str, GradientJob | None]
     notes: dict[str, NotOpened | None]
@@ -199,19 +200,22 @@ def _note(jobs: GradientJobs, job: GradientJob) -> NotOpened:
 
 
 def read_groups(jobs: GradientJobs, found: Sequence[GradientJob]) -> Groups:
-    """只讀不改：``found`` 裡哪幾份是同一次、哪幾份沒真的開始。真的有另一份在，記在紀錄裡的「沒開起來」就不算數。"""
+    """只讀不改：``found`` 裡哪幾份是同一次、哪幾份沒真的開始。真的有另一份在，記在紀錄裡的「沒開起來」就不算數。
+    只准看的（舊版、新舊混在一起）跟直解的分開算：它記的 ``batch`` 不管指到誰，都不算同一次（#2208）。"""
     dead: dict[str, GradientJob | None] = {}
     notes: dict[str, NotOpened | None] = {}
     joined: set[str] = set()
-    groups: dict[str, list[GradientJob]] = {}
+    groups: dict[tuple[bool, str], list[GradientJob]] = {}
     newest: dict[str, GradientJob] = {}  # 每份方案最近開的那一份（``found`` 是新的在前）
     for job in found:
-        groups.setdefault(job.group, []).append(job)
+        groups.setdefault((job_admitted(jobs._dir(job.job_id)), job.group), []).append(job)
         newest.setdefault(job.scheme_id, job)
     alive: dict[str, list[GradientJob]] = {}
-    for group, members in groups.items():
+    for (admitted, group), members in groups.items():
         gone = [job for job in members if never_started(jobs, job)]
-        alive[group] = left = [job for job in members if job not in gone]
+        left = [job for job in members if job not in gone]
+        if admitted:
+            alive[group] = left
         later = newest[members[0].scheme_id]
         dead.update((job.job_id, left[0] if left else later if later.group != group else None) for job in gone)
         lone = len(left) == 1

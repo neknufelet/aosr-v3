@@ -522,8 +522,9 @@ class GradientJobs:
                 **job_extras(self, job, folder, progress, state, groups), **carry_extras(self, job, state, text, actions, groups)}
         if job_admitted(directory := self._dir(job.job_id)):
             return found
-        # 只准看的：每個動作都關掉、不講「可以接續」，也不留自動接續那一格（畫面會照它畫下一步）。放在最後才蓋得過上面每一格。
-        found.pop("carry", None)
+        # 只准看的：每個動作都關掉、不講「可以接續」，也不留自動接續那一格（畫面會照它畫下一步）、不自稱跟誰同一次。放在最後才蓋得過上面每一格。
+        for name in ("carry", "group"):
+            found.pop(name, None)
         return {**found, "actions": dict.fromkeys(actions, False), "read_only": True,
                 "state_text": str(folder_files.ReadOnlyFolder(folder_files.job_standing(directory)))}
 

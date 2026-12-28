@@ -170,3 +170,38 @@ def test_one_press_on_the_real_page_ends_with_the_better_one_in_04(tmp_path: Pat
         assert [cast(Record, items[job_id]["scores"])["stage_four"] for job_id in ids] == [total.total for total in totals if total is not None]
         assert [items[job_id]["comparison"] for job_id in ids] == [{"state": "decided", "winner": ids[1]}] * 2
         assert _placed(page.data_dir) == [ids[1]]
+
+
+@pytest.mark.parametrize("mixed", (False, True))
+def test_a_read_only_job_claiming_the_batch_takes_nothing_from_the_pair(tmp_path: Path, searches: dict[float, Path], monkeypatch: pytest.MonkeyPatch,
+                                                                        mixed: bool) -> None:
+    """磁碟上多一份只准看的、自稱跟這兩份同一次：比完的兩份逐欄不變，較好的還是那一份、還在 04；舊的那一份不寫一個字、自己也不算哪一次的。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.result_documents import read_direct_project
+    from tests.engine.test_gui_gradient_direct import OLD, _items, _placed, _served
+
+    chain, store = page_case.Chain(monkeypatch), formal_04.FormalStore(tmp_path / "shared")
+    with _served(page_case.one_room(tmp_path), chain, cards=2) as page:
+        assert page.start(page.shown(), parameters={"carry_on": True}).status_code == 200
+        ids, folders = [unit.split("-")[2] for unit, *_ in chain.launched], {}
+        for job_id, best in zip(ids, BEST, strict=True):
+            name = read_direct_project(searches[best]).gradient_id
+            folders[job_id] = Path(shutil.copytree(searches[best], page.data_dir / "gradient" / job_id / "root" / name))
+            chain.ends(job_id)
+        for job_id, run in zip(ids, (StageFour(sounds=_bumpy), StageFour()), strict=True):
+            run_direct_endpoint(folders[job_id], store=store, run=run)
+            chain.ends(job_id)
+
+        def seen() -> dict[str, Record]:
+            items = _items(page)
+            for item in items.values():
+                cast(Record, item["run"]).pop("elapsed_s")  # 只有「到現在幾秒」會自己變
+            return items
+        before = seen()
+        assert [before[job_id]["comparison"] for job_id in ids] == [{"state": "decided", "winner": ids[1]}] * 2
+        page_case.read_only_claim(page.data_dir, OLD, ids[0], mixed=mixed)
+        with nothing_written(page.data_dir):
+            after = seen()
+        old = after.pop(OLD)
+        assert after == before and _placed(page.data_dir) == [ids[1]]
+        assert old["read_only"] is True and "comparison" not in old and "group" not in cast(Record, old["run"])

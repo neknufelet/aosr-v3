@@ -375,7 +375,8 @@ def _joins(jobs: GradientJobs, runs: Sequence[PlannedRun], starts: Sequence[Plan
     if len(runs) != 1:
         return None
     mine, alive = {run.presets for run in starts}, read_groups(jobs, jobs._jobs()).alive
-    alone = [job for job in (*before.going, *before.finished) if job.plan.presets != runs[0].presets and len(alive.get(job.group, ())) == 1]
+    alone = [job for job in (*before.going, *before.finished) if job.plan.presets != runs[0].presets
+             and [one.job_id for one in alive.get(job.group, ())] == [job.job_id]]
     return min(alone, key=lambda job: (job.plan.presets not in mine, -job.created_at)).job_id if alone else None
 
 

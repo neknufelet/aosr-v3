@@ -18,8 +18,8 @@ from aosr.gui.systemd_launcher import LaunchFailed
 from tests.engine import _direct_page_case as case
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
-from tests.engine._old_job_case import Record
-from tests.engine.test_gui_gradient_direct import VIEW, JOBS, Page, _error, _items, _placed, _served, _zone
+from tests.engine._old_job_case import Record, snapshot
+from tests.engine.test_gui_gradient_direct import VIEW, JOBS, OLD, Page, _error, _items, _placed, _served, _zone
 
 WOOL_48, WOOL_24, WOOL_96 = "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"
 FIRST, SECOND = {"x0@a": "48K 玻璃棉（可調厚度與空腔）"}, {"x0@a": "24K 玻璃棉（可調厚度與空腔）"}
@@ -190,6 +190,20 @@ def test_two_starts_one_after_another_can_be_compared(one: Page) -> None:
     one.finish(second)
     third = str(one.start(one.shown(family=WOOL_96)).json()["job_id"])  # 那一次已經有兩份了：第三種自己一次
     assert sorted(map(len, _groups(one))) == [1, 2] and {third} in _groups(one)
+
+
+@pytest.mark.parametrize("mixed", (False, True))
+def test_a_read_only_job_claiming_the_batch_does_not_take_the_partner_seat(one: Page, mixed: bool) -> None:
+    """第一份做完之後，磁碟上多一份只准看的、自稱跟它同一次：第一份還是沒有伴，換一種起點再開照樣跟它算同一次、比得起來。"""
+    first = str(one.start(one.shown()).json()["job_id"])
+    one.finish(first)
+    kept = snapshot(case.read_only_claim(one.data_dir, OLD, first, mixed=mixed))
+    assert "comparison" not in _items(one)[first]
+    second = str(one.start(one.shown(family=WOOL_24)).json()["job_id"])
+    items = _items(one)
+    assert _groups(one) == [{first, second}] and next(job for job in _records(one) if job["job_id"] == second)["batch"] == first
+    assert [items[job_id]["comparison"] for job_id in (first, second)] == [{"state": "incomplete", "winner": None}] * 2
+    assert "comparison" not in items[OLD] and snapshot(one.data_dir / "gradient" / OLD) == kept
 
 
 def test_a_different_question_is_never_joined(one: Page) -> None:

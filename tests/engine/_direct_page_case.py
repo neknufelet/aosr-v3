@@ -34,7 +34,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._direct_case import scheme_document
 from tests.engine._finish_page_case import OTHER, ROOM, current_program
-from tests.engine._old_job_case import Record, compact, direct_job
+from tests.engine._old_job_case import Record, compact, direct_job, write_job, write_search
 from tests.engine.test_gui_gradient_jobs import _finish
 
 
@@ -186,6 +186,19 @@ def pair(data_dir: Path, launcher: FakeLauncher, *, carry_on: bool = False) -> t
         _open(jobs, job_id, record | {"plan": plan.model_dump(mode="json"), "batch": batch, "start_from": start_from, "dispatch": dispatch},
               card=card, carry_on=carry_on)
     return jobs, ids
+
+
+def read_only_claim(data_dir: Path, job_id: str, partner: str, *, mixed: bool) -> Path:
+    """一份只准看的工作，自稱跟直解的 ``partner`` 同一次：舊版的紀錄；``mixed`` 是直解那一版的紀錄、底下卻是舊流程的搜尋資料夾。"""
+    directory = write_job(data_dir, job_id, ROOM, job={"batch": partner})
+    write_search(directory)
+    if mixed:
+        steps = json.loads((directory / "job.json").read_bytes())["steps"]
+        record = json.loads((data_dir / "gradient" / partner / "job.json").read_bytes()) | {"job_id": job_id, "batch": partner, "steps": steps}
+        record["dispatch"] = dispatch_fingerprint(input_version=record["input_version"], scheme_id=record["scheme_id"], batch=partner,
+                                                  plan=DirectPlan.model_validate_json(compact(record["plan"])), start_from=record["start_from"])
+        (directory / "job.json").write_text(compact(record), encoding="utf-8")
+    return directory
 
 
 def write_result(data_dir: Path, job_id: str, score: float) -> None:
