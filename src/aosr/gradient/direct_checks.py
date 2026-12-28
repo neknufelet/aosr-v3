@@ -412,6 +412,7 @@ class _Opened:
 
 def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
     """聲壓逐頻比；伴隨梯度只比實際可調的尺寸，尺不變（Florian 2026-12-28 核准）。回這一項過了的那句話。
+    兩邊都算齊全部係數，不走搜尋那條「只算會動的」：少算一個，下面固定係數的格數與最大誤差就列不全。
 
     以下三項是實作細則，不在核准原話裡，見 ``docs/decisions/stage-three-direct-adjoint-rulers.md``：往大往小各比一次；沒有能調的尺寸、
     或兩側導數全是零時退回逐個係數比，不當成過了；動不到可調尺寸的固定係數不進比對也不擋，但格數、最大的原始誤差與位置照列。"""
@@ -477,6 +478,7 @@ class SharedScoreInput:
     version: str = SWEEP_VERSION
     model_id: str = "shared"
     dp_dc: NDArray[np.complex128] | None = field(default=None)
+    computed_coefficients: NDArray[np.bool_] | None = field(default=None)
 
 
 def shared_score_input(job: StartJob, sweep: SweepResult) -> SharedScoreInput:

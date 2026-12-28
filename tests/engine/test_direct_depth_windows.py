@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 from aosr.gradient import descent as search
 from aosr.gradient import extra_depth
 from aosr.gradient.direct_start import DirectChainObjective, DirectMaterials, search_plan
-from aosr.gradient.direct_objective import DirectScore
+from aosr.gradient.direct_objective import DirectScore, FourRoutes, ScorePartials
 from aosr.gradient.ties import Cells
 from aosr.materials.slab_coefficients import SlabCoefficients, SweepCoefficients
 from tests.engine import test_slab_coefficients as slabs
@@ -38,7 +38,8 @@ def double_precision() -> Iterator[None]:
 
 def _only_direct(coefficients: SweepCoefficients, columns: tuple[int, ...], still: Sequence[bool], pull: Sequence[float]) -> extra_depth.KinkedGradient:
     """走產品自己那一支把斜率與總深範圍組起來；聲壓那一份給零，只剩 ``pull`` 這一格一個的直接項。"""
-    score = SimpleNamespace(partials=SimpleNamespace(d_routes=(), d_coefficient=np.zeros_like(coefficients.coefficients)))
+    nothing, every = np.zeros_like(coefficients.coefficients), np.ones(coefficients.coefficients.shape, dtype=np.bool_)
+    score = SimpleNamespace(partials=ScorePartials(coefficients.frequencies_hz, coefficients.coefficient_keys, nothing, every, cast(FourRoutes, ())))
     owner = SimpleNamespace(_still=np.asarray(still, dtype=bool))
     return DirectChainObjective._slope(cast(DirectChainObjective, owner), cast(DirectScore, score), coefficients, columns, lambda _: np.asarray(pull))
 

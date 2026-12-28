@@ -1,6 +1,6 @@
 """外部求解的複數聲壓 → 六類分項、總分與 θ 梯度：求解結果進評分的唯一轉接點（3.1）。
 
-**收什麼**　求解那一側交「頻率、聲源、座位」``[F,S,R]`` 的聲壓與選用的 ``dp/dc [F,S,R,K]``，每個軸都帶有序的鍵；材料那一側交
+**收什麼**　求解那一側交「頻率、聲源、座位」``[F,S,R]`` 的聲壓與選用的 ``dp/dc [F,S,R,算過的係數]``，每個軸都帶有序的鍵；材料那一側交
 四路阻抗、散射、實測遮罩。求解結果只看欄位（:class:`PressureSweep`），不匯入求解器；外部稀疏求解留在 JAX 編譯之外。
 
 **換軸只有一個地方**　:func:`to_scoring_axes` 把 ``[F,S,R]`` 換成評分要的 ``[S,R,F]``，導數走同一支、保留最後的 K。
@@ -10,6 +10,9 @@
 **梯度**　偏導一律 ``dJ = Re(Σ g·dz)``、不取共軛（同 ``jax.grad`` 對複數輸入）。總梯度是兩項相加：四路阻抗直接進幾何、
 反射與晚期那幾類的**直達阻抗項**，以及係數改聲壓、聲壓改分數的**聲壓連鎖項**。有限元素那一路阻抗在評分裡只作資格檢查、
 偏導恆零，它對聲壓的影響要由求解那一側的係數帶。折點左右兩側只換 :class:`ParameterMap` 再縮約一次，不重新評分。
+
+**沒算的係數不是零**　求解可以只算會隨參數動的那幾個係數，並標明算了哪幾個。沒算的在這裡記成非數字；材料導數要接上來時先過
+:meth:`ScorePartials.for_slopes`，會動卻沒算的一律拒收，不默默當成零。
 
 **精度與編譯**　材料阻抗可以是單精度，評分前升 ``complex128``；聲壓與導數一定要交 ``complex128``，不收降過精度的。
 阻抗、聲壓、散射、遮罩與評分陣列都是動態入參，換材料家族、軸形狀沒變就不重編。
@@ -59,6 +62,8 @@ class PressureSweep(Protocol):
     def pressure(self) -> NDArray[np.complex128]: ...
     @property
     def dp_dc(self) -> NDArray[np.complex128] | None: ...
+    @property
+    def computed_coefficients(self) -> NDArray[np.bool_] | None: ...
 
 
 class FourRoutes(NamedTuple):
@@ -114,12 +119,25 @@ class ThetaGradient(NamedTuple):
 
 @dataclass(frozen=True)
 class ScorePartials:
-    """一次評分的偏導：對係數 ``[F,K]``（已把聲壓那一段縮約掉）與對四路阻抗。"""
+    """一次評分的偏導：對係數 ``[F,K]``（已把聲壓那一段縮約掉）與對四路阻抗。
+
+    ``computed [F,K]`` 是哪幾格真的算過；沒算的那幾格在 ``d_coefficient`` 裡是非數字，直接拿去乘就會露餡。"""
 
     frequencies_hz: tuple[float, ...]
     coefficient_keys: tuple[str, ...]
     d_coefficient: NDArray[np.complex128]
+    computed: NDArray[np.bool_]
     d_routes: FourRoutes
+
+    def for_slopes(self, moving: NDArray[np.bool_]) -> NDArray[np.complex128]:
+        """交給材料導數去乘的 ``d_coefficient``。``moving`` 標出材料導數不是零的格（``[F,K]``，或整條頻軸共用的 ``[K]``）：有一格會動
+        卻沒算就拒收。剩下沒算的格乘的是恰好零的材料導數，貢獻恰好是零，這時才換成 0。"""
+        if moving.dtype != np.bool_ or moving.shape not in (self.computed.shape, self.computed.shape[1:]):
+            raise DirectInputError(f"會動的係數要是 {self.computed.shape} 或 {self.computed.shape[1:]} 的布林，收到 {moving.dtype} {moving.shape}")
+        if missing := np.flatnonzero(np.any(moving & ~self.computed, axis=0)).tolist():
+            raise DirectInputError(f"有 {len(missing)} 個係數會隨參數動、求解結果卻沒算它們的聲壓導數，不當成零："
+                                   f"{[self.coefficient_keys[index] for index in missing[:8]]}")
+        return np.where(self.computed, self.d_coefficient, 0.0)
 
     def gradient(self, mapping: ParameterMap) -> ThetaGradient:
         """接上參數映射，回直達阻抗項、聲壓連鎖項與合計。"""
@@ -127,7 +145,8 @@ class ScorePartials:
         _same_keys("參數映射的係數鍵", tuple(mapping.coefficient_keys), self.coefficient_keys)
         _unique("參數名", mapping.names)
         slope = _complex_double("∂c/∂θ", mapping.dc_dtheta, (*self.d_coefficient.shape, len(mapping.names)))
-        chain = np.sum((self.d_coefficient[..., None]*slope).reshape(self.d_coefficient.size, len(mapping.names)), axis=0).real
+        weights = self.for_slopes(np.any(slope != 0, axis=2))
+        chain = np.sum((weights[..., None]*slope).reshape(weights.size, len(mapping.names)), axis=0).real
         direct = np.asarray(mapping.impedance_pullback(self.d_routes), dtype=np.float64)
         if direct.shape != chain.shape:
             raise DirectInputError(f"四路阻抗的反傳要回 {chain.shape} 的 θ 偏導，收到 {direct.shape}")
@@ -206,10 +225,11 @@ def _complex_double(what: str, values: ArrayLike, shape: tuple[int, ...]) -> NDA
 
 
 class _Chunk(NamedTuple):
-    """一段頻率在完整頻軸上的位置與它的導數（已換軸；只在同一次評分裡用，不留到結果）。"""
+    """一段頻率在完整頻軸上的位置、它的導數（已換軸；只在同一次評分裡用，不留到結果）與哪幾個係數算過 ``[K]``。"""
 
     rows: tuple[int, ...]
     slope: NDArray[np.complex128]
+    computed: NDArray[np.bool_]
 
 
 class _Assembled(NamedTuple):
@@ -272,7 +292,7 @@ class DirectObjective:
             return self._score(aux, None)
         _, partials = self._gradient(numeric, mask, arrays)
         *d_routes, d_pressure = (np.asarray(x) for x in partials)
-        return self._score(aux, ScorePartials(self._frequencies, assembled.coefficient_keys, _contract(d_pressure, assembled), FourRoutes(*d_routes)))
+        return self._score(aux, ScorePartials(self._frequencies, assembled.coefficient_keys, *_contract(d_pressure, assembled), FourRoutes(*d_routes)))
 
     def _score(self, aux: SixCategoryChainAux, partials: ScorePartials | None) -> DirectScore:
         return DirectScore(aux, float(aux.objective_total), float(aux.product_total), _estimable(aux), partials)
@@ -309,8 +329,9 @@ class DirectObjective:
                 slope = part.dp_dc
                 if slope is None:
                     raise DirectInputError("要梯度，但求解結果沒有導數（dp_dc 是 None）")
-                checked = _complex_double("聲壓導數", slope, (len(rows), *seats, len(coefficient_keys)))
-                chunks.append(_Chunk(rows, to_scoring_axes(checked)))
+                computed = _computed(part.computed_coefficients, coefficient_keys)
+                checked = _complex_double("聲壓導數", slope, (len(rows), *seats, int(np.sum(computed))))
+                chunks.append(_Chunk(rows, to_scoring_axes(checked), computed))
         if missing := [f for f in self._frequencies if f not in set(seen)]:
             raise DirectInputError(f"漏了 {len(missing)} 個頻率：{missing[:8]}")
         return _Assembled(pressure, coefficient_keys, tuple(chunks))
@@ -353,15 +374,30 @@ def _by_frequency(what: str, values: np.ndarray | None, patches: int, frequencie
     return array
 
 
+def _computed(values: NDArray[np.bool_] | None, coefficient_keys: tuple[str, ...]) -> NDArray[np.bool_]:
+    """求解結果要標明哪幾個係數真的算過；沒標明就不收，不猜。"""
+    if values is None:
+        raise DirectInputError("求解結果有導數，卻沒標明算了哪幾個係數（computed_coefficients 是 None）")
+    mask = np.asarray(values)
+    if mask.dtype != np.bool_ or mask.shape != (len(coefficient_keys),):
+        raise DirectInputError(f"算了哪幾個係數要是 {(len(coefficient_keys),)} 的布林，收到 {mask.dtype} {mask.shape}")
+    return mask
+
+
 def _estimable(aux: SixCategoryChainAux) -> bool:
     return bool(jnp.isfinite(aux.objective_total)) and all(bool(x) for x in aux.categories[6:12])
 
 
-def _contract(d_pressure: NDArray[np.complex128], assembled: _Assembled) -> NDArray[np.complex128]:
-    """``Σ_{S,R} g·∂p/∂c`` → ``[F,K]``。係數只管自己那一頻，所以逐頻縮約：分幾段、怎麼切都逐位相同。"""
-    result = np.empty((d_pressure.shape[2], len(assembled.coefficient_keys)), dtype=np.complex128)
-    for rows, slope in assembled.chunks:
+def _contract(d_pressure: NDArray[np.complex128], assembled: _Assembled) -> tuple[NDArray[np.complex128], NDArray[np.bool_]]:
+    """``Σ_{S,R} g·∂p/∂c`` → ``[F,K]`` 與哪幾格算過；沒算的是非數字。係數只管自己那一頻，所以逐頻縮約，分幾段、怎麼切都逐位相同；
+    沒算的先擺成非數字、照整排係數的形狀加，numpy 走的加總次序就跟全部都算時同一種，算過的那幾格也逐位相同。"""
+    shape = d_pressure.shape[2], len(assembled.coefficient_keys)
+    result, computed = np.empty(shape, dtype=np.complex128), np.zeros(shape, dtype=np.bool_)
+    for rows, slope, own in assembled.chunks:
         for local, row in enumerate(rows):
             weights = d_pressure[:, :, row].reshape(-1, 1)
-            result[row] = np.sum(weights*slope[:, :, local, :].reshape(weights.size, result.shape[1]), axis=0)
-    return result
+            every = np.full((weights.size, shape[1]), np.nan, dtype=np.complex128)
+            every[:, own] = slope[:, :, local, :].reshape(weights.size, slope.shape[3])
+            result[row] = np.sum(weights*every, axis=0)
+            computed[row] = own
+    return result, computed

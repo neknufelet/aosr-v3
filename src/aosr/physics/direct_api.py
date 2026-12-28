@@ -6,9 +6,9 @@
   座位取樣 ``R``。不可變；摘要只看內容，換行程、存檔再讀回都一樣。:func:`save_fixed_model`／:func:`load_fixed_model`
   是快取共用的格式（一個目錄：``arrays.npz`` 加 ``manifest.json``，不收物件陣列）。
 - :class:`SweepInput`（``SweepInput.v1``）　模型識別、有序頻率 F、聲源 S、座位 R、係數鍵 K、複數係數 [F, K]、要不要導數、
-  用哪一套求解。
-- :class:`SweepResult`（``SweepResult.v1``）　聲壓 [F, S, R]、選用的 ``∂p/∂c`` [F, S, R, K]、逐頻逐具名右側的殘差 [F, Q]、
-  修正步數與沒到修正目標的頻點。
+  只算哪幾個係數的導數（不給就是全部）、用哪一套求解。
+- :class:`SweepResult`（``SweepResult.v1``）　聲壓 [F, S, R]、選用的 ``∂p/∂c`` [F, S, R, 算過的係數] 與「哪幾個係數算過」[K]、
+  逐頻逐具名右側的殘差 [F, Q]、修正步數與沒到修正目標的頻點。
 - :class:`DirectSolver`　開模型回一個不透明識別，矩陣與分解資源都留在裡面，由它釋放。
 
 **識別什麼時候失效。** 關掉模型、關掉整個物件，或求解途中出任何事（殘差超界、裝置壞掉、被中斷），那個模型的資源就放掉、
@@ -50,7 +50,7 @@ from aosr.physics.fem_shell import assemble_shell_operators, facets_of, field_pr
 from aosr.physics.fem_slabs import BackendSettings as BackendSettings
 from aosr.physics.fem_slabs import BackendUnavailable as BackendUnavailable
 from aosr.physics.fem_slabs import CoefficientKind as CoefficientKind
-from aosr.physics.fem_slabs import ColumnSweep, SlabSystem, require_supported
+from aosr.physics.fem_slabs import ColumnSweep, ReusedSystem, SlabSystem, require_supported
 from aosr.physics.fem_slabs import DirectSolveError as DirectSolveError
 from aosr.physics.fem_slabs import SolverBackend as SolverBackend
 from aosr.physics.fem_sweep import FactorFactory
@@ -512,7 +512,9 @@ def load_fixed_model(directory: Path) -> FixedModel:
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class SweepInput:
-    """一次求值的完整輸入。軸要跟模型的一模一樣（鍵與次序），單位要明寫；係數已經是複數雙精度，不替呼叫端升精度。"""
+    """一次求值的完整輸入。軸要跟模型的一模一樣（鍵與次序），單位要明寫；係數已經是複數雙精度，不替呼叫端升精度。
+
+    ``active_coefficients`` 是逐係數的布林 [係數]：只算這幾個的導數；不給就全部都算。沒算的在結果裡沒有格子，不補零。"""
 
     model_id: str
     frequencies_hz: tuple[float, ...]
@@ -524,6 +526,7 @@ class SweepInput:
     coefficients: NDArray[np.complex128]
     need_derivative: bool
     backend: BackendSettings
+    active_coefficients: NDArray[np.bool_] | None = None
     version: str = SWEEP_INPUT_VERSION
 
     def __post_init__(self) -> None:
@@ -548,11 +551,22 @@ class SweepInput:
         object.__setattr__(self, "coefficients", _frozen(values))
         if not isinstance(self.need_derivative, bool) or not isinstance(self.backend, BackendSettings):
             raise DirectContractError("要不要導數是布林，求解設定要用 BackendSettings")
+        active = self.active_coefficients
+        if active is None:
+            return
+        if not self.need_derivative:
+            raise DirectContractError("沒有要導數，不能指定只算哪幾個係數")
+        if not isinstance(active, np.ndarray) or active.dtype != np.bool_ or active.shape != shape[1:]:
+            raise DirectContractError(f"只算哪幾個係數要是 [係數] ＝ {shape[1:]} 的布林陣列")
+        object.__setattr__(self, "active_coefficients", _frozen(active))
 
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class SweepResult:
     """一次求值的完整結果，陣列全部不可寫。
+
+    ``dp_dc`` 的最後一軸只有真的算過的係數，次序照 ``coefficient_keys``；哪幾個算過寫在 ``computed_coefficients`` [係數]，兩個一起有、
+    一起沒有。沒算的係數沒有格子可讀，也不補零；裝置對照（:func:`compare_sweeps`、:func:`compare_along_sizes`）只收全部都算過的。
 
     ``residual[f, q]`` 是第 f 頻第 q 個右側的 ``‖b−Au‖₂/‖b‖₂``，右側的名字在 ``residual_names``：先聲源，要導數時再接座位
     （伴隨那幾欄）。``refinement_target`` 是 ``None`` 代表這一套求解沒有修正目標，那時 ``short_of_target_hz`` 空著是
@@ -570,6 +584,7 @@ class SweepResult:
     coefficient_keys: tuple[str, ...]
     pressure: NDArray[np.complex128]
     dp_dc: NDArray[np.complex128] | None
+    computed_coefficients: NDArray[np.bool_] | None
     residual: NDArray[np.float64]
     residual_names: tuple[str, ...]
     refinement_steps: tuple[int, ...]
@@ -581,6 +596,11 @@ class SweepResult:
     def worst_residual(self) -> float:
         """全部頻點、全部右側裡最大的那一個。"""
         return float(np.max(self.residual))
+
+    @property
+    def every_coefficient(self) -> bool:
+        """有導數，而且每一個係數都算過。"""
+        return self.computed_coefficients is not None and bool(np.all(self.computed_coefficients))
 
 
 @dataclass(frozen=True, eq=False)
@@ -600,6 +620,8 @@ def _require_same_question(candidate: SweepResult, reference: SweepResult) -> No
             raise DirectContractError(f"兩邊的{what}不同，不能比")
     if (candidate.dp_dc is None) != (reference.dp_dc is None):
         raise DirectContractError("一邊有導數、一邊沒有，不能比")
+    if reference.dp_dc is not None and not (candidate.every_coefficient and reference.every_coefficient):
+        raise DirectContractError("有一邊只算了一部分係數的導數，不能比：裝置對照要逐個係數都算過")
 
 
 def compare_sweeps(candidate: SweepResult, reference: SweepResult) -> SweepDifference:
@@ -630,17 +652,20 @@ def compare_along_sizes(candidate: SweepResult, reference: SweepResult, dc_dsize
 # ---- 求解 ----
 
 class _OpenModel:
-    """開著的模型：組裝器、右側與這一套求解的分解資源。右側另存可寫的一份，分解器的介面不收唯讀陣列。"""
+    """開著的模型：組裝器、右側與這一套求解的分解資源。右側另存可寫的一份，分解器的介面不收唯讀陣列。
+
+    逐頻的矩陣整場重用同一張，跟分解資源一起放掉。"""
 
     def __init__(self, fixed: FixedModel) -> None:
         self.fixed = fixed
         self._system = slab_system(fixed)
         self._loads = [row.copy() for row in fixed.loads]
-        self._samples = [row.astype(np.complex128) for row in fixed.samples]
+        self._sampling = fixed.samples.astype(np.complex128)  # 取樣每頻都要乘複數的解；先換一次，不讓每一頻各換一份
+        self._matrix: ReusedSystem | None = None
         self._sweep: ColumnSweep | None = None
 
     def close(self) -> None:
-        sweep, self._sweep = self._sweep, None
+        sweep, self._sweep, self._matrix = self._sweep, None, None
         if sweep is not None:
             sweep.close()
 
@@ -656,23 +681,29 @@ class _OpenModel:
         frequencies, count = request.frequencies_hz, len(fixed.source_keys)
         shape = len(frequencies), count, len(fixed.receiver_keys)
         names, columns = tuple(f"source:{key}" for key in fixed.source_keys), list(self._loads)
-        dp_dc = None
+        dp_dc, computed, wanted, blocks = None, None, np.zeros(0, dtype=np.int64), []
         if request.need_derivative:
             names += tuple(f"receiver:{key}" for key in fixed.receiver_keys)
-            columns += self._samples
-            dp_dc = np.empty((*shape, len(fixed.coefficient_keys)), dtype=np.complex128)
+            columns += list(self._sampling)
+            active = request.active_coefficients
+            computed = np.ones(len(fixed.coefficient_keys), dtype=np.bool_) if active is None else active
+            wanted = np.flatnonzero(computed)
+            whole = self._system.blocks()
+            blocks = [whole[index] for index in wanted.tolist()]
+            dp_dc = np.empty((*shape, len(blocks)), dtype=np.complex128)
+        if self._matrix is None:
+            self._matrix = ReusedSystem(self._system)
         pressure, residual = np.empty(shape, dtype=np.complex128), np.empty((len(frequencies), len(names)))
         steps = []
         for index, frequency in enumerate(frequencies):
-            system = self._system.system(request.coefficients[index], frequency)
+            system = self._matrix.at(request.coefficients[index], frequency)
             solved = sweep.solve(system, columns, names=names, frequency_hz=frequency)
             forward, adjoint = solved.solutions[:, :count], solved.solutions[:, count:]
-            pressure[index] = (fixed.samples @ forward).T
+            pressure[index] = (self._sampling @ forward).T
             residual[index] = solved.residuals
             steps.append(solved.refinement_steps)
             if dp_dc is not None:
-                dp_dc[index] = coefficient_sensitivity(forward, adjoint, self._system.blocks(),
-                                                       self._system.scales(frequency))
+                dp_dc[index] = coefficient_sensitivity(forward, adjoint, blocks, self._system.scales(frequency)[wanted])
             if not np.all(np.isfinite(pressure[index])) or (dp_dc is not None and not np.all(np.isfinite(dp_dc[index]))):
                 raise DirectSolveError(f"直解出現非有限數：{frequency} Hz 的聲壓或導數")
         target = request.backend.refinement_target
@@ -685,7 +716,8 @@ class _OpenModel:
             coefficient_digest=f"coefficients-v1:{_array_digest(request.coefficients)}", backend=request.backend.backend,
             frequencies_hz=frequencies, sources=fixed.source_keys, receivers=fixed.receiver_keys,
             coefficient_keys=fixed.coefficient_keys, pressure=_frozen(pressure),
-            dp_dc=None if dp_dc is None else _frozen(dp_dc), residual=_frozen(residual), residual_names=names,
+            dp_dc=None if dp_dc is None else _frozen(dp_dc), computed_coefficients=None if computed is None else _frozen(computed),
+            residual=_frozen(residual), residual_names=names,
             refinement_steps=tuple(steps), refinement_target=target, short_of_target_hz=short)
 
 

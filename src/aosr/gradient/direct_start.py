@@ -224,13 +224,13 @@ class DirectEngine:
         self._solver.close()
         self._held.close()
 
-    def sweep(self, coefficients: NDArray[np.complex128], *, need_derivative: bool) -> SweepResult:
-        """整條頻軸的聲壓；要斜率時連伴隨導數一起解。"""
+    def sweep(self, coefficients: NDArray[np.complex128], *, need_derivative: bool, active: NDArray[np.bool_] | None = None) -> SweepResult:
+        """整條頻軸的聲壓；要斜率時連伴隨導數一起解，``active`` 是只算哪幾個係數的導數（不給就是全部）。"""
         fixed = self.fixed
         return self._solver.solve(SweepInput(
             model_id=self._model_id, frequencies_hz=self.frequencies_hz, frequency_unit="Hz", sources=fixed.source_keys,
             receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys, coefficient_units=fixed.coefficient_units,
-            coefficients=coefficients, need_derivative=need_derivative, backend=self.compute.backend))
+            coefficients=coefficients, need_derivative=need_derivative, backend=self.compute.backend, active_coefficients=active))
 
 
 def slab_layout(plan: SearchPlan, fixed: FixedModel) -> SlabLayout:
@@ -404,7 +404,8 @@ class DirectChainObjective:
     def _solve(self, theta: NDArray[np.float64], *, need: bool) -> _Solved:
         engine = self.engine
         coefficients, columns = self.materials.evaluate(theta, derivative=need)
-        found = engine.sweep(coefficients.coefficients, need_derivative=need)
+        # 只算這一點真的會動的係數；每一點重看一次，換樣板、換材料之後會動的就不同，不沿用起點那一份。
+        found = engine.sweep(coefficients.coefficients, need_derivative=need, active=coefficients.moving_coefficients if need else None)
         self.solves += 1
         with jax.default_matmul_precision("highest"):
             routes, pullback = self._routes(jnp.asarray(theta, dtype=jnp.float32 if self._single else jnp.float64))
@@ -424,7 +425,7 @@ class DirectChainObjective:
         if score.partials is None:
             return KinkedGradient(np.full(size, np.nan))
         direct = np.asarray(pullback([np.asarray(part) for part in score.partials.d_routes]), dtype=np.float64).copy()
-        parts = coefficients.contributions(score.partials.d_coefficient)
+        parts = coefficients.contributions(score.partials.for_slopes(coefficients.moving_coefficients))
         np.add.at(direct, np.asarray(columns, dtype=np.int64), parts.direct)
         held = {column for column, name in zip(columns, coefficients.parameter_keys, strict=True) if name in coefficients.held_parameters}
         direct[self._still | np.isin(np.arange(size), sorted(held))] = 0.0
