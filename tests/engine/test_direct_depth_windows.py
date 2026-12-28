@@ -22,7 +22,7 @@ from aosr.gradient.direct_objective import DirectScore
 from aosr.gradient.ties import Cells
 from aosr.materials.slab_coefficients import SlabCoefficients, SweepCoefficients
 from tests.engine import test_slab_coefficients as slabs
-from tests.engine.test_direct_plan import _request, _scheme
+from tests.engine.test_direct_plan import START, _request, _scheme
 from tests.engine.test_direct_search_kink import DESCENT, _Direct, _values
 
 type Vector = NDArray[np.floating]
@@ -148,6 +148,46 @@ def test_a_built_in_wool_with_a_cavity_keeps_to_the_verified_depth(start: tuple[
     found = search.projected_descent(direct.objective(), np.asarray(start), bounds, DESCENT.model_copy(update={"initial_step": 0.03}), limits=limits)
     assert float(found.theta.sum()) == pytest.approx(total, abs=1e-12) and (len(direct.full) > 1) is free
     assert all(float(theta.sum()) <= total + 1e-12 for theta in direct.full)
+
+
+def test_the_start_check_gets_every_adjustable_size_on_both_sides() -> None:
+    """開跑前那把梯度尺收到的材料導數（#2208，e5657）：每個能連續調的尺寸往大、往小各一份，名字給人看；兩區的接縫對哪個尺寸都沒有份。"""
+    from aosr.gradient.direct_start import start_theta
+
+    scheme = _scheme()
+    plan = search_plan(scheme, _request(scheme, searched={"x0@a": START, "x0@b": START}), source_version="probe")
+    seams = tuple(f"between:x0.a|x0.b:{place}" for place in range(len(FULL_CUTS)))
+    layout = slabs._layout({zone: FULL_CUTS if key.startswith("x0@") else () for key, zone in plan.zones.items()}, cloth=False, extra=seams)
+    theta, rows = start_theta(plan.setup), (0, 7, 11)
+    materials = DirectMaterials(plan, layout, plan.designs)
+    found, whole = materials.slopes(theta, rows), materials.evaluate(theta, derivative=True)[0]
+    assert found.names == tuple(f"x 起點牆（{zone} 區）的{size}" for zone in "ba" for size in ("棉厚", "空腔"))
+    assert found.larger.tobytes() == whole.dc_dtheta("right")[list(rows)].tobytes()
+    assert found.smaller.tobytes() == whole.dc_dtheta("left")[list(rows)].tobytes()
+    assert np.any(found.larger != found.smaller, axis=(0, 1)).all()  # 起點總深 100 mm 正好在刀上：兩側走進不同的兩片
+    seam = [layout.coefficient_keys.index(key) for key in seams]
+    assert not found.larger[:, seam].any() and not found.smaller[:, seam].any() and whole.coefficients[:, seam].any()
+    stuck = DirectMaterials(plan, layout, plan.designs)
+    stuck.frozen = {1: "考卷：這一格不能連續調"}
+    assert stuck.slopes(theta, rows).names == (found.names[0], *found.names[2:])
+
+
+def test_sizes_are_named_in_plain_words() -> None:
+    """每一種可調的格都講得出是哪一面、哪一區、哪一個尺寸；牆的叫法跟方案輸入頁、斜牆分區同一套。"""
+    from aosr.config.material_gradient import EXTRA_LABELS, WOOL_FIELDS
+    from aosr.gradient.direct_start import _WALL_WORDS, size_words
+    from aosr.gradient.surface_design import SurfaceDesign
+    from aosr.gui.labels import WALLS
+    from aosr.gui.wall_words import CORNER_WORDS
+
+    assert _WALL_WORDS == WALLS | CORNER_WORDS
+    fields = (*EXTRA_LABELS, *WOOL_FIELDS)
+    design = SimpleNamespace(surface_id="back_left@z2", thickness_variable="layer3.thickness_m", cavity_variable="layer4.thickness_m",
+                             variables=("layer3.thickness_m", "layer4.thickness_m", *(f"layer1.{field}" for field in fields)))
+    floor = SimpleNamespace(surface_id="floor", thickness_variable="layer1.thickness_m", cavity_variable=None, variables=("layer1.thickness_m",))
+    words = size_words(cast("list[SurfaceDesign]", [design, floor]))
+    assert words[:4] == tuple(f"左後斜牆（z2 區）的{size}" for size in ("棉厚", "空腔", "第 1 層的板厚", "第 1 層的縫寬"))
+    assert words[-2:] == ("左後斜牆（z2 區）的棉的流阻率", "地板的棉厚") and len(set(words)) == len(words)
 
 
 # ---- 投影自己 ----

@@ -591,8 +591,8 @@ class SweepDifference:
     gradient: NDArray[np.float64] | None
 
 
-def compare_sweeps(candidate: SweepResult, reference: SweepResult) -> SweepDifference:
-    """顯卡那一份對處理器那一份。模型、軸、係數都要是同一題，參考一定是處理器雙精度，不然比出來的不是裝置差。"""
+def _require_same_question(candidate: SweepResult, reference: SweepResult) -> None:
+    """模型、軸、係數都要是同一題，參考一定是處理器雙精度，不然比出來的不是裝置差。"""
     if reference.backend is not SolverBackend.CPU_PYDISO:
         raise DirectContractError(f"參考那一邊要是處理器雙精度，收到 {reference.backend.value}")
     for name, what in (("model_digest", "固定模型"), ("axis_digest", "軸"), ("coefficient_digest", "係數")):
@@ -600,10 +600,29 @@ def compare_sweeps(candidate: SweepResult, reference: SweepResult) -> SweepDiffe
             raise DirectContractError(f"兩邊的{what}不同，不能比")
     if (candidate.dp_dc is None) != (reference.dp_dc is None):
         raise DirectContractError("一邊有導數、一邊沒有，不能比")
+
+
+def compare_sweeps(candidate: SweepResult, reference: SweepResult) -> SweepDifference:
+    """顯卡那一份對處理器那一份；梯度逐個係數比。"""
+    _require_same_question(candidate, reference)
     gradient = None
     if candidate.dp_dc is not None and reference.dp_dc is not None:
         gradient = gradient_differences(candidate.dp_dc, reference.dp_dc)
     return SweepDifference(pressure_differences(candidate.pressure, reference.pressure), gradient)
+
+
+def compare_along_sizes(candidate: SweepResult, reference: SweepResult, dc_dsize: NDArray[np.complex128]) -> NDArray[np.float64]:
+    """伴隨梯度改沿著尺寸比，回 [頻, 尺寸]：兩邊各自的 ``dp_dc`` 乘同一份材料導數 ``dc_dsize`` [頻, 係數, 尺寸]，照乘不取共軛。
+
+    量法跟逐個係數那一把是同一支，零參考照樣只收恰零。對哪個尺寸都沒有份的係數（那幾列全零）錯了，這裡看不到。
+    """
+    _require_same_question(candidate, reference)
+    ours, theirs = candidate.dp_dc, reference.dp_dc
+    if ours is None or theirs is None:
+        raise DirectContractError("沒有伴隨導數，不能沿著尺寸比")
+    if dc_dsize.ndim != 3 or dc_dsize.shape[:2] != (theirs.shape[0], theirs.shape[-1]):
+        raise DirectContractError(f"材料導數的形狀 {dc_dsize.shape} 對不上，前兩格要是 [頻, 係數] ＝ {(theirs.shape[0], theirs.shape[-1])}")
+    return gradient_differences(np.einsum("fsrk,fkp->fsrp", ours, dc_dsize), np.einsum("fsrk,fkp->fsrp", theirs, dc_dsize))
 
 
 # ---- 求解 ----

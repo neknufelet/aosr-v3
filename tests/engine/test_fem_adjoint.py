@@ -1144,6 +1144,33 @@ def test_direct_gradient_mutant_beyond_tolerance_is_red() -> None:
     assert _worst(gradient_differences(exact, reference)) <= GRADIENT_RULER < _worst(gradient_differences(beyond, reference))
 
 
+def test_gradient_along_sizes_mutant_beyond_tolerance_is_red() -> None:
+    """沿可調尺寸比（e5657）：兩邊的導數乘同一份材料導數再比，差剛好是尺收、多一點紅；對尺寸沒有份的係數不影響。"""
+    answer = _room_answer("volume")
+    shape, slopes = (2, 1, 2, 3), np.zeros((2, 3, 2), dtype=np.complex128)
+    reference = np.zeros(shape, dtype=np.complex128)
+    reference[..., 0, 0], reference[..., 0, 1], reference[..., 2] = 0.5, 0.25, 7.0
+    slopes[:, 0, 0], slopes[:, 1, 0], slopes[:, 1, 1] = 1.0, 2.0, 4.0  # 兩個尺寸的參考長度都是 1，第三個係數全零
+
+    def measured(row: int, change: complex) -> list[list[float]]:
+        moved = reference.copy()
+        moved[1, 0, 1, row] += change
+        found: list[list[float]] = direct_api.compare_along_sizes(
+            dataclasses.replace(answer, dp_dc=moved), dataclasses.replace(answer, dp_dc=reference), slopes).tolist()
+        return found
+
+    assert measured(1, GRADIENT_RULER * 0.25j) == [[0.0, 0.0], [GRADIENT_RULER * 0.5, GRADIENT_RULER]]
+    assert max(measured(1, GRADIENT_RULER * 0.25 * (1.0 + MUTANT_MARGIN))[1]) > GRADIENT_RULER
+    assert measured(2, 1e6) == [[0.0, 0.0], [0.0, 0.0]]
+    for wrong in (slopes[:, :2], np.swapaxes(slopes, 1, 2), slopes[:1], slopes[..., 0], np.where(slopes == 4.0, np.nan, slopes)):
+        with pytest.raises(DirectContractError):
+            direct_api.compare_along_sizes(dataclasses.replace(answer, dp_dc=reference), dataclasses.replace(answer, dp_dc=reference), wrong)
+    with pytest.raises(DirectContractError, match="處理器"):
+        direct_api.compare_along_sizes(answer, dataclasses.replace(answer, backend=SolverBackend.GPU_CUDSS), slopes)
+    with pytest.raises(DirectContractError, match="導數"):
+        direct_api.compare_along_sizes(dataclasses.replace(answer, dp_dc=None), dataclasses.replace(answer, dp_dc=None), slopes)
+
+
 def test_zero_reference_accepts_only_zero_and_nothing_nonfinite_passes() -> None:
     reference = np.zeros((1, 1, 2, 2), dtype=np.complex128)
     reference[..., 0] = 1.0

@@ -16,9 +16,10 @@ import json
 import math
 import multiprocessing
 import os
+import re
 import shutil
 import zipfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
@@ -61,10 +62,11 @@ from tests.engine._precision_contracts import CONTRACTS, contract_value
 
 if TYPE_CHECKING:
     from aosr.gradient.direct_cache import CacheKey, ManagedRoot
-    from aosr.gradient.direct_checks import ScoreReading, SharedScoreInput, StartCheck, StartJob, StartReport
+    from aosr.gradient.direct_checks import ScoreReading, SharedScoreInput, SizeSlopes, StartCheck, StartJob, StartReport
     from aosr.gradient.direct_reach import MaterialReach, ReachablePoint
 
 Real = NDArray[np.float64]
+Complex = NDArray[np.complex128]
 SOURCE = Path(__file__).resolve().parents[2] / "src"
 LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
 TARGET = contract_value("fem_gpu_refinement_target")
@@ -75,6 +77,7 @@ PROGRAM = "calc-v1:" + "a" * 64
 FAMILY = "glass_wool_48k"
 CAP = 0.3
 LINED = "x0@b"
+WOOL, CAVITY = "x 起點牆（b 區）的棉厚", "x 起點牆（b 區）的空腔"  # 這一場能調的兩個尺寸，錯了要這樣點名
 RULES = SlabMeshRules()
 CPU = BackendSettings(backend=SolverBackend.CPU_PYDISO, max_relative_residual=LIMIT, cpu_threads=1)
 
@@ -214,6 +217,26 @@ def _coefficients(count: int) -> NDArray[np.complex128]:
     return np.asarray(row[None, :] * (1.0 + 0.001 * np.arange(count))[:, None], dtype=np.complex128)
 
 
+def _side(**sizes: dict[int, complex]) -> Complex:
+    """手寫的一側材料導數 [係數, 尺寸]。係數次序是法向、切向、質量、貼材導納、其餘的牆；最後一個誰都動不到，就像兩區接縫那種係數。"""
+    found = np.zeros((5, 2), dtype=np.complex128)
+    for column, name in enumerate(("wool", "cavity")):
+        for row, value in sizes.get(name, {}).items():
+            found[row, column] = value
+    return found
+
+
+LARGER = _side(wool={0: 8 + 2j, 1: 10 - 3j, 2: 1 + 0.5j, 3: 1e-3 - 1e-3j}, cavity={1: 12 + 5j})
+SMALLER = _side(wool={0: 5 - 1j, 1: 14 + 2j, 2: 0.5 - 1j, 3: 2e-3 + 1e-3j}, cavity={1: 7 - 6j})
+
+
+def _slopes(larger: Complex = LARGER, smaller: Complex = SMALLER) -> Callable[[FixedModel, Sequence[int]], SizeSlopes]:
+    from aosr.gradient.direct_checks import SizeSlopes
+
+    names = (WOOL, CAVITY)[:larger.shape[1]]
+    return lambda fixed, rows: SizeSlopes(names, np.array([larger] * len(rows)), np.array([smaller] * len(rows)))
+
+
 @pytest.fixture(scope="module")
 def world() -> World:
     from aosr.gradient.direct_checks import StartJob
@@ -234,7 +257,7 @@ def world() -> World:
         job = StartJob(
             device="gpu", room=room, rules=RULES, reach=reach, density_kg_m3=scheme.scene.density_kg_m3, program_fingerprint=PROGRAM,
             settings=(("material_gradient", materials.settings.full_fingerprint),), constants=constants, designs=designs,
-            theta=(0.06, 0.04), coefficients=lambda fixed: _coefficients(len(axis)), scattering=constants.scattering_by_patch,
+            theta=(0.06, 0.04), coefficients=lambda fixed: _coefficients(len(axis)), slopes=_slopes(), scattering=constants.scattering_by_patch,
             constant_material=np.array([design.material is None and str(design.surface_id) != "x0@b" for design in designs]),
             cpu=CPU, gpu=_gpu())
         return World(scheme, kept, room, _model(room, scheme), reach, job)
@@ -891,10 +914,14 @@ def _scorer(scores: Mapping[str, tuple[float, float, tuple[float, ...]]], device
 
 
 class Nudged(DirectSolver):
-    """顯卡那一份答案偏掉一點的求解器；處理器那一份不動。也記下每一次用了哪個裝置、幾個頻點。"""
+    """顯卡那一份答案偏掉一點的求解器；處理器那一份不動。也記下每一次用了哪個裝置、幾個頻點。
+
+    ``gradient`` 偏的是第三個頻點、第 ``which`` 個係數；``plant`` 收（是不是顯卡, 可以改的導數），任意植錯用。"""
 
     pressure = 0.0
     gradient = 0.0
+    which = 1
+    plant: Callable[[bool, Complex], object] | None = None
     fails = False
     calls: list[tuple[SolverBackend, int, bool]]
 
@@ -904,15 +931,17 @@ class Nudged(DirectSolver):
 
     def solve(self, request: SweepInput) -> SweepResult:
         self.calls.append((request.backend.backend, len(request.frequencies_hz), request.need_derivative))
-        if request.backend.backend is not SolverBackend.GPU_CUDSS:
-            return super().solve(request)
-        if self.fails:
+        on_gpu = request.backend.backend is SolverBackend.GPU_CUDSS
+        if on_gpu and self.fails:
             raise RuntimeError("顯卡壞掉")
         found = super().solve(request)
-        slope = found.dp_dc
-        if slope is not None and self.gradient:
-            slope = slope.copy()
-            slope[2, ..., 1] *= 1.0 + self.gradient
+        slope = None if found.dp_dc is None else found.dp_dc.copy()
+        if slope is not None and self.plant is not None:
+            self.plant(on_gpu, slope)
+        if not on_gpu:
+            return dataclasses.replace(found, dp_dc=slope)
+        if slope is not None:
+            slope[2, ..., self.which] *= 1.0 + self.gradient
         pressure = found.pressure.copy()
         if self.pressure and slope is not None:
             pressure[5] *= 1.0 + self.pressure
@@ -969,6 +998,13 @@ def test_six_checks_pass_and_leave_readable_evidence(world: World, scores: Score
         gate: Callable[..., None] = require_start_check
         with pytest.raises(ValueError):
             gate(again, **{**keys, **stale})
+    for change in ({"gradient": [1.1 * TWO_POWER] * 8}, {"gradient_of": None}):  # 存下的讀數照現在的尺重判；沒寫比哪一種的舊讀數不收
+        forged = json.loads(check.model_dump_json())
+        forged["checks"][3]["values"]["comparison"] = {
+            key: value for key, value in (forged["checks"][3]["values"]["comparison"] | change).items() if value is not None}
+        with pytest.raises(ValueError):
+            require_start_check(StartCheck.model_validate(forged), room_digest=slab_build_digest(world.room, RULES),
+                                model_digest=world.model.digest, device="gpu")
 
 
 # 第 1 項
@@ -1032,19 +1068,93 @@ def test_check_three_stops_the_start(world: World, scores: Scores, monkeypatch: 
 
 # 第 4 項
 
-@pytest.mark.parametrize("field,ruler,words", [("pressure", PRESSURE_RULER, "聲壓"), ("gradient", GRADIENT_RULER, "梯度")])
+def _plain(text: str) -> bool:
+    """說明裡沒有代號：面片代號、係數鍵、變數名與登記簿的名字都不准出現。"""
+    return not re.search(r"[A-Za-z_]{3,}|[@/:]", text.replace("Hz", ""))
+
+
+@pytest.mark.parametrize("field,words", [("pressure", (PRESSURE_RULER, "聲壓")), ("gradient", (f"{CAVITY}（往大調）", "梯度"))])
 def test_check_four_over_the_ruler_is_refused_without_falling_back(
-        world: World, scores: Scores, field: str, ruler: str, words: str) -> None:
+        world: World, scores: Scores, field: str, words: tuple[str, ...]) -> None:
     solver = Nudged()
     setattr(solver, field, 4.0 * TWO_POWER)
     text, check = _refused(4, lambda: _run(world, scores, solver))
     axis = cast(list[float], check.checks[3].values["frequencies_hz"])
-    assert words in text and ruler in text and f"{axis[5 if field == 'pressure' else 2]:g} Hz" in text
-    assert (f"{LINED}/tangent" in text) is (field == "gradient")
+    assert all(word in text for word in words) and f"{axis[5 if field == 'pressure' else 2]:g} Hz" in text
+    assert field == "pressure" or _plain(text)
     assert solver.calls == [(SolverBackend.CPU_PYDISO, 8, True), (SolverBackend.GPU_CUDSS, 8, True)]  # 沒有拿處理器補算
     inside = Nudged()
     setattr(inside, field, 0.5 * TWO_POWER)
     assert _run(world, scores, inside).check.gpu_verified
+
+
+SEAM = 4  # 對哪個尺寸都沒有份的那個係數
+EMPTY = np.zeros((5, 0), dtype=np.complex128)
+
+
+def test_check_four_does_not_judge_a_coefficient_no_size_can_move(world: World, scores: Scores) -> None:
+    """Florian 2026-12-28 核准（e5657）：只比真的能調的尺寸。接縫那種係數再怎麼差，搜尋用的梯度一點都不變；讀數照記、不判。"""
+    solver = Nudged()
+    solver.which, solver.gradient = SEAM, 1000.0 * TWO_POWER
+    fourth = _run(world, scores, solver).check.checks[3]
+    assert fourth.status == "passed" and 0.0 < cast(float, fourth.values["largest_gradient"]) <= TWO_POWER
+    noted = cast(dict[str, object], fourth.values["coefficients_not_judged"])
+    assert noted["key"] == f"{LINED}/rest" and cast(float, noted["largest"]) == pytest.approx(1000.0 * TWO_POWER, rel=1e-3)
+
+
+@pytest.mark.parametrize("name", [WOOL, CAVITY])
+@pytest.mark.parametrize("way", ["往大調", "往小調"])
+def test_check_four_names_the_size_the_side_and_the_frequency(world: World, scores: Scores, name: str, way: str) -> None:
+    """質量那個係數只在一個尺寸的一側有份：另一側、另一個尺寸全對也照拒，而且點名的就是那一側。"""
+    both = {"wool": {1: 10 - 3j}, "cavity": {1: 12 + 5j}}
+    touched = _side(**{key: both[key] | ({2: 1 + 1j} if (key == "wool") is (name == WOOL) else {}) for key in both})
+    untouched = _side(**both)
+    solver = Nudged()
+    solver.which, solver.gradient = 2, 100.0 * TWO_POWER
+    pair = (touched, untouched) if way == "往大調" else (untouched, touched)
+    text, check = _refused(4, lambda: _run(world, scores, solver, slopes=_slopes(*pair)))
+    axis = cast(list[float], check.checks[3].values["frequencies_hz"])
+    assert f"{name}（{way}）" in text and f"{axis[2]:g} Hz" in text and _plain(text)
+
+
+PLANTS: dict[str, Callable[[bool, Complex], object]] = {
+    "取了共軛": lambda on_gpu, slope: np.conjugate(slope, out=slope) if on_gpu else None,
+    "漏了負號": lambda on_gpu, slope: np.negative(slope, out=slope) if on_gpu else None,
+    "漏掉一個係數": lambda on_gpu, slope: slope[..., 1].fill(0.0) if on_gpu else None,
+    "處理器是零、顯卡不是": lambda on_gpu, slope: slope[..., 1].fill(1e-300 if on_gpu else 0.0)}
+
+
+@pytest.mark.parametrize("name", list(PLANTS))
+def test_check_four_still_catches_a_wrong_adjoint(world: World, scores: Scores, name: str) -> None:
+    solver = Nudged()
+    solver.plant = PLANTS[name]
+    text, _ = _refused(4, lambda: _run(world, scores, solver))
+    assert (CAVITY if "零" in name else "x 起點牆（b 區）的") in text and "Hz" in text and _plain(text)
+    assert ("零" in text) is ("零" in name)
+
+
+def test_check_four_accepts_a_size_both_devices_say_is_zero(world: World, scores: Scores) -> None:
+    solver = Nudged()
+    solver.plant = lambda on_gpu, slope: slope[..., 1].fill(0.0)
+    fourth = _run(world, scores, solver).check.checks[3]
+    assert fourth.status == "passed" and "2 個能連續調的尺寸" in fourth.detail and fourth.values["sizes_without_slope"] == []
+    only_wool = _side(wool={1: 10 - 3j})
+    fourth = _run(world, scores, slopes=_slopes(only_wool, only_wool)).check.checks[3]  # 沒有斜率的尺寸講明沒比，不算進過了的個數
+    assert "1 個能連續調的尺寸" in fourth.detail and "另 1 個在起點沒有斜率" in fourth.detail
+    assert fourth.values["sizes_without_slope"] == [f"{CAVITY}（往大調）", f"{CAVITY}（往小調）"]
+
+
+@pytest.mark.parametrize("still", [EMPTY, np.zeros((5, 2), dtype=np.complex128)], ids=["沒有可調的格", "兩側斜率全是零"])
+def test_check_four_without_an_adjustable_size_judges_every_coefficient(world: World, scores: Scores, still: Complex) -> None:
+    """沒有尺寸可比不等於過：退回逐個係數比，證據與說明都講明比的是哪一種。"""
+    slopes, solver = _slopes(still, still), Nudged()
+    fourth = _run(world, scores, slopes=slopes).check.checks[3]
+    assert fourth.status == "passed" and "沒有能連續調的尺寸" in fourth.detail
+    assert cast(dict[str, object], fourth.values["comparison"])["gradient_of"] == "coefficients"
+    solver.which, solver.gradient = SEAM, 4.0 * TWO_POWER
+    text, check = _refused(4, lambda: _run(world, scores, solver, slopes=slopes))
+    axis = cast(list[float], check.checks[3].values["frequencies_hz"])
+    assert "沒有能連續調的尺寸" in text and f"{axis[2]:g} Hz" in text and _plain(text)
 
 
 def test_check_four_broken_card_is_refused_without_falling_back(world: World, scores: Scores) -> None:

@@ -5,7 +5,7 @@
 :func:`run_start_checks` 照便宜到貴做完六項，任何一項不過就丟 :class:`StartRefused`，後面的不做、也不換裝置重試：
 
 1. 網格品質、體積、每一片的面積跟房間殼相符；2. 喇叭與座位都在每一片最深貼材之外；3. 每一種可達材料的端點與修正後 ``Z′``
-不生能量；4. 起點同 8 頻，顯卡與處理器各自真解的聲壓與伴隨梯度過兩把尺；5. 顯卡自己算的**全頻**複數雙精度聲壓原封不動交給
+不生能量；4. 起點同 8 頻，顯卡與處理器各自真解，聲壓與每個能連續調的尺寸的伴隨梯度過兩把尺；5. 顯卡自己算的**全頻**複數雙精度聲壓原封不動交給
 顯卡單精度鏈與處理器雙精度，兩邊先回報收到什麼、逐位相同才比六類搜尋目標；6. 頻率軸跟評分要的逐點相同。
 
 明選處理器的工作第 4、5 項寫「裝置對照不適用」，另外在處理器上真解 8 頻驗收解殘差；那一份證據不能拿去當顯卡已驗。
@@ -24,7 +24,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
-from typing import Final, Literal, Self, cast
+from typing import Final, Literal, NamedTuple, Self, cast
 
 import jax
 import jax.numpy as jnp
@@ -47,7 +47,7 @@ from aosr.gradient.impedance_angles import four_route_impedances, route_evaluato
 from aosr.gradient.direct_reach import MaterialReach, ReachRefused, passive_reading
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.physics.direct_api import (
-    BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, compare_sweeps,
+    BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, compare_along_sizes, compare_sweeps,
 )
 from aosr.scoring.six_category_jax import SixCategoryConstants
 
@@ -64,10 +64,18 @@ type Vector = NDArray[np.float64]
 
 # ---- 開跑快照 ----
 
+class SizeSlopes(NamedTuple):
+    """起點每一個能連續調的尺寸：給人看的名字，與係數對它往大、往小兩側的導數 [頻, 係數, 尺寸]。兩種裝置乘同一份。"""
+
+    names: tuple[str, ...]
+    larger: NDArray[np.complex128]
+    smaller: NDArray[np.complex128]
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class StartJob:
     """一場搜尋起點的全部輸入。``coefficients`` 拿開好的固定模型算起點的複數係數 [頻, 係數]，係數有哪幾格要切完網格才知道；
-    ``settings`` 是（設定名, 指紋），兩邊裝置要收到同一份。"""
+    ``slopes`` 給同一個起點、指定那幾個頻點的材料導數。``settings`` 是（設定名, 指紋），兩邊裝置要收到同一份。"""
 
     device: Device
     room: SlabRoomInput
@@ -80,6 +88,7 @@ class StartJob:
     designs: tuple[SurfaceDesign, ...]
     theta: tuple[float, ...]
     coefficients: Callable[[FixedModel], NDArray[np.complex128]]
+    slopes: Callable[[FixedModel, Sequence[int]], SizeSlopes]
     scattering: NDArray[np.float64]
     constant_material: NDArray[np.bool_]
     cpu: BackendSettings
@@ -355,18 +364,48 @@ class _Opened:
             coefficient_units=fixed.coefficient_units, coefficients=self.coefficients[list(rows)], need_derivative=need, backend=backend))
 
 
-def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> None:
+def _coefficient_note(gradient: Vector, keys: Sequence[str], frequencies_hz: Sequence[float]) -> Values:
+    """逐個係數的讀數，只留底、不判：最差的那一格，與「處理器剛好是零、顯卡不是」有幾格（那種沒有相對差）。"""
+    finite = np.where(np.isfinite(gradient), gradient, -1.0)
+    row, column = (int(place) for place in np.unravel_index(int(np.argmax(finite)), finite.shape))
+    return {"largest": float(finite[row, column]) if finite[row, column] >= 0.0 else None, "key": keys[column],
+            "frequency_hz": frequencies_hz[row], "nonzero_against_zero": int(np.sum(~np.isfinite(gradient)))}
+
+
+def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
+    """聲壓逐頻比；伴隨梯度比每個能連續調的尺寸、往大往小各一次（Florian 2026-12-28 核准）。
+
+    起點沒有這種尺寸、或兩側斜率全是零，就沒有東西可比：退回逐個係數比，不當成過了。回這一項過了的那句話。"""
     rows = sample_frequencies(opened.job.room.frequencies_hz)
     values["frequencies_hz"] = [opened.job.room.frequencies_hz[row] for row in rows]
+    slopes = opened.job.slopes(opened.fixed, rows)
     reference = opened.solve(rows, opened.job.cpu, need=True)
     candidate = opened.solve(rows, gpu, need=True)
-    found = compare_sweeps(candidate, reference)
-    comparison = direct_sweep_comparison(frequencies_hz=reference.frequencies_hz, coefficient_keys=reference.coefficient_keys,
-                                         pressure=found.pressure, gradient=found.gradient)
+    values.update(cpu_worst_residual=reference.worst_residual, gpu_worst_residual=candidate.worst_residual,
+                  refinement_steps=max(candidate.refinement_steps))
+    found, hz = compare_sweeps(candidate, reference), reference.frequencies_hz
+    both = np.concatenate([slopes.larger, slopes.smaller], axis=2)
+    moves = np.any(both, axis=(0, 1))
+    if moves.any():
+        names = [f"{name}（{way}）" for way in ("往大調", "往小調") for name in slopes.names]
+        values["sizes_without_slope"] = [name for name, moving in zip(names, moves.tolist(), strict=True) if not moving]
+        if found.gradient is not None:
+            values["coefficients_not_judged"] = _coefficient_note(found.gradient, reference.coefficient_keys, hz)
+        comparison = direct_sweep_comparison(
+            frequencies_hz=hz, gradient_keys=names, pressure=found.pressure, gradient=compare_along_sizes(candidate, reference, both),
+            gradient_of="sizes")
+        compared = int(np.sum(np.any(moves.reshape(2, -1), axis=0)))
+        passed = f"同 8 頻的聲壓，與 {compared} 個能連續調的尺寸往大往小的伴隨梯度，都在登記尺內"
+        if compared < len(slopes.names):
+            passed += f"；另 {len(slopes.names) - compared} 個在起點沒有斜率，沒得比"
+    else:
+        comparison = direct_sweep_comparison(frequencies_hz=hz, gradient_keys=reference.coefficient_keys, pressure=found.pressure,
+                                             gradient=found.gradient, gradient_of="coefficients")
+        passed = "同 8 頻的聲壓與伴隨梯度都在登記尺內；起點沒有能連續調的尺寸，梯度改逐個材料係數比"
     values.update(comparison=comparison.model_dump(mode="json"), largest_pressure=max(comparison.pressure),
-                  largest_gradient=max(comparison.gradient), cpu_worst_residual=reference.worst_residual,
-                  gpu_worst_residual=candidate.worst_residual, refinement_steps=max(candidate.refinement_steps))
+                  largest_gradient=max(comparison.gradient))
     require_direct_rulers(comparison)
+    return passed
 
 
 # ---- 第 5 項：同一份全頻聲壓，兩種裝置各評一次 ----
@@ -602,18 +641,18 @@ class _Recorder:
     def note(self, number: int, status: Literal["passed", "failed", "not_applicable"], detail: str, values: Values) -> None:
         self.records[number] = CheckRecord(number=number, name=CHECK_NAMES[number], status=status, detail=detail, values=values)
 
-    def step(self, number: int, action: Callable[[Values], object], passed: str) -> None:
-        """``action`` 把讀數寫進交給它的那一格；丟出來的任何錯都是這一項不過，不重試、不換裝置。"""
+    def step(self, number: int, action: Callable[[Values], object], passed: str = "") -> None:
+        """``action`` 把讀數寫進交給它的那一格，過了的說明要看讀數才講得出來的由它回；丟出來的任何錯都是這一項不過，不重試、不換裝置。"""
         self.begin()
         values: Values = {}
         try:
-            action(values)
+            said = action(values)
         except Exception as exc:
             detail = str(exc) or type(exc).__name__
             self.note(number, "failed", detail, values)
             surfaces = exc.surfaces if isinstance(exc, CheckFailed | ReachRefused) else ()
             raise StartRefused(f"開跑前第 {number} 項「{CHECK_NAMES[number]}」不過：{detail}", self.check(), number, surfaces) from exc
-        self.note(number, "passed", passed, values)
+        self.note(number, "passed", said if isinstance(said, str) else passed, values)
 
 
 def _cpu_values(opened: _Opened) -> Values:
@@ -635,7 +674,7 @@ def _device_steps(recorder: _Recorder, opened: _Opened, scorers: tuple[Scorer, S
         except Exception as exc:
             raise StartRefused(f"明選 CPU 的正確性驗證不過：{exc}", recorder.check(), 4) from exc
         return
-    recorder.step(4, lambda values: _solve_values(opened, gpu, values), "同 8 頻的聲壓與伴隨梯度都在登記尺內")
+    recorder.step(4, lambda values: _solve_values(opened, gpu, values))
     recorder.step(5, lambda values: _score_values(opened, gpu, scorers, values), "同一份全頻聲壓的六類搜尋目標在登記尺內")
 
 

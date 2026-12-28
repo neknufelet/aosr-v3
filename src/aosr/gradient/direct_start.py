@@ -29,18 +29,19 @@ from numpy.typing import NDArray
 
 from aosr.config.construction_environment import construction_environment
 from aosr.config.full_solve import load_full_solve_settings
+from aosr.config.material_gradient import EXTRA_LABELS, WOOL_FIELDS
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.config.quality_targets import load_quality_targets
-from aosr.geometry.patch_keys import SlabRoomInput, named_materials, partition_identity, points_hex, surface_id
+from aosr.geometry.patch_keys import SlabRoomInput, named_materials, partition_identity, patch_key, points_hex, surface_id
 from aosr.geometry.slab_room_mesh import SlabMeshRules, build_slab_room_topology, zone_cuts, zone_key
 from aosr.gradient.descent import (
     KinkedObjective, SearchStopped, SolvedAux, SolveNote, StopCheck, baseline_theta, depth_limits, descent_start, design_bounds, design_names,
 )
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_checks import StartCheck as FullStartCheck
-from aosr.gradient.direct_checks import StartJob, require_start_check, run_start_checks
+from aosr.gradient.direct_checks import SizeSlopes, StartJob, require_start_check, run_start_checks
 from aosr.gradient.direct_cuts import layers_at, wall_cuts
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
 from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
@@ -79,6 +80,10 @@ from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants,
 
 # 不能連續調的格換一組值就是另一份材料；同一組設計留最近幾份，來回換規格時不必重編導數。
 _KEPT_MATERIALS: Final = 4
+# 牆的名字照方案輸入頁那一排；這一側不知道哪一面是前牆，不改叫前後左右。
+_WALL_WORDS: Final = {
+    "floor": "地板", "ceiling": "天花", "x0": "x 起點牆", "xL": "x 終點牆", "y0": "y 起點牆", "yL": "y 終點牆",
+    "front_left": "左前斜牆", "front_right": "右前斜牆", "back_left": "左後斜牆", "back_right": "右後斜牆"}
 
 type Lease = Callable[[], AbstractContextManager[None]]
 
@@ -239,12 +244,26 @@ class _Zones(NamedTuple):
     columns: tuple[int, ...]
 
 
+def size_words(designs: Sequence[SurfaceDesign]) -> tuple[str, ...]:
+    """θ 每一格給人看的名字，次序同 :func:`~aosr.gradient.descent.design_names`：哪一面、哪一區、哪一個尺寸，不寫代號。"""
+    found = []
+    for design in designs:
+        surface, zone = patch_key(design.surface_id)
+        where = _WALL_WORDS[surface.wall_name()] + (f"（{zone} 區）" if zone else "")
+        for name in design.variables:
+            layer, _, field = name.removeprefix("layer").partition(".")
+            what = ("棉厚" if name == design.thickness_variable else "空腔" if name == design.cavity_variable
+                    else "棉的流阻率" if field in WOOL_FIELDS else f"第 {layer} 層的{EXTRA_LABELS[field]}")
+            found.append(f"{where}的{what}")
+    return tuple(found)
+
+
 class DirectMaterials:
     """一組設計：θ → 薄層係數。不能連續調的那幾格先把值寫進材料，剩下的才是參數。"""
 
     def __init__(self, plan: SearchPlan, layout: SlabLayout, designs: tuple[SurfaceDesign, ...]) -> None:
         self._plan, self._layout, self._designs = plan, layout, designs
-        self.names = design_names(designs)
+        self.names, self.words = design_names(designs), size_words(designs)
         self.frozen: dict[int, str] = {}
         offset = 0
         self._offsets = []
@@ -261,6 +280,12 @@ class DirectMaterials:
         """這一點的係數，與係數那一支每一格參數在 θ 的位置。"""
         zones = self._zones(theta)
         return zones.coefficients.evaluate([float(theta[column]) for column in zones.columns], derivative=derivative), zones.columns
+
+    def slopes(self, theta: NDArray[np.float64], rows: Sequence[int]) -> SizeSlopes:
+        """這一點、這幾個頻點上每一個能連續調的尺寸，往大往小兩側都給；不能連續調的格不在裡面。"""
+        found, columns = self.evaluate(theta, derivative=True)
+        kept = list(rows)
+        return SizeSlopes(tuple(self.words[column] for column in columns), found.dc_dtheta("right")[kept], found.dc_dtheta("left")[kept])
 
     def _zones(self, theta: NDArray[np.float64]) -> _Zones:
         key = tuple(float(theta[column]) for column in self.frozen)
@@ -468,14 +493,20 @@ def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Ca
     plan = search_plan(scheme_from_document(json.loads(content)), request, source_version=source)
     theta, solver, looks = start_theta(plan.setup), DirectSolver(), _looks(plan, plan.designs)
 
+    def materials(fixed: FixedModel) -> DirectMaterials:
+        return DirectMaterials(plan, slab_layout(plan, fixed), plan.designs)
+
     def coefficients(fixed: FixedModel) -> NDArray[np.complex128]:
-        return DirectMaterials(plan, slab_layout(plan, fixed), plan.designs).evaluate(theta, derivative=False)[0].coefficients
+        return materials(fixed).evaluate(theta, derivative=False)[0].coefficients
+
+    def slopes(fixed: FixedModel, rows: Sequence[int]) -> SizeSlopes:
+        return materials(fixed).slopes(theta, rows)
 
     job = StartJob(
         device=compute.device, room=plan.geometry, rules=plan.rules, reach=plan.reach(), density_kg_m3=plan.air.air_density_kg_m3,
         program_fingerprint=program, settings=_settings_seen(plan.setup, request.purpose), constants=plan.six, designs=plan.designs,
-        theta=tuple(theta.tolist()), coefficients=coefficients, scattering=looks.scattering, constant_material=looks.constant_material,
-        cpu=compute.cpu, gpu=compute.gpu)
+        theta=tuple(theta.tolist()), coefficients=coefficients, slopes=slopes, scattering=looks.scattering,
+        constant_material=looks.constant_material, cpu=compute.cpu, gpu=compute.gpu)
     cache = None if request.model_cache is None else ManagedRoot(Path(request.model_cache), request.may_clean_cache)
     try:
         found = run_start_checks(job, build=lambda: _build(plan), root=cache, solver=solver, lease=compute.lease, on_step=on_step)
