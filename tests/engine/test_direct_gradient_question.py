@@ -201,19 +201,19 @@ def _set(name: str, value: object, at: int | None = None) -> Callable[[Record], 
     return change
 
 
-# 審查席 saved.py 的十種竄改：讀數自己就說不通，或寫的不是那一種該有的名字。
+# 審查席 saved.py 的十種竄改，另加三種：讀數自己就說不通，或寫的不是那一種該有的名字。理由要對，不能是後面那一關碰巧擋下。
 TAMPERED: dict[str, tuple[Callable[[Record], object], str]] = {
     "缺了比哪一種": (lambda record: record.pop("gradient_of"), "gradient_of"),
     "不認得的種類": (_set("gradient_of", "legacy"), "gradient_of"),
-    "尺寸讀數改標成係數": (_set("gradient_of", "coefficients"), "名字"),
-    "名字是空的": (_set("gradient_keys", "", 0), "名字"),
-    "尺寸讀數放係數鍵": (_set("gradient_keys", ["x0@b/tangent"] * 8), "名字"),
+    "尺寸讀數改標成係數": (_set("gradient_of", "coefficients"), "名字空白，或跟"),
+    "名字是空的": (_set("gradient_keys", "", 0), "名字空白，或跟"),
+    "尺寸讀數放係數鍵": (_set("gradient_keys", ["x0@b/tangent"] * 8), "名字空白，或跟"),
     "負的差": (_set("gradient", -1.0, 0), "負的"),
     "不是數": (_set("gradient", float("nan"), 0), "finite"),
     "無限大": (_set("gradient", float("inf"), 0), "finite"),
     "少一格": (lambda record: cast("list[float]", record["gradient"]).pop(), "逐頻各一格"),
     "布林當零": (_set("gradient", False, 0), "要是數字"),
-    "名字全是空白": (_set("gradient_keys", "  （往大調）", 0), "名字"),
+    "名字全是空白": (_set("gradient_keys", "  （往大調）", 0), "名字空白，或跟"),
     "聲壓那一格放布林": (_set("pressure", False, 3), "要是數字"),
     "文字當數字": (_set("gradient", "0", 0), "要是數字"),
 }
