@@ -24,7 +24,7 @@ from aosr.gradient import cli, endpoint_run, folder_files, result_documents, wor
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
-from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_prepare, gradient_start
+from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_launch, gradient_prepare
 from aosr.gui.gradient_follow import GradientFollow
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import GradientRequest
@@ -167,10 +167,10 @@ def test_cleaning_up_for_a_new_start_skips_what_old_jobs_point_at(two_old_jobs: 
     """開新的一份之前那三支清理：舊工作記著的半成品不刪、殘留記號不清、原因不改寫。直解的開跑接上之後，這三道是唯一的防線。"""
     jobs = _jobs(two_old_jobs, FakeLauncher())
     with nothing_written(two_old_jobs):
-        gradient_start._clear_unsent(jobs, NAME)
-        gradient_start._clear_sent_notes(jobs)
+        gradient_launch.clear_unsent(jobs, NAME)
+        gradient_launch.clear_sent_notes(jobs)
         for job_id in (FIRST, SECOND):
-            gradient_start._write_note(jobs, job_id, None)
+            gradient_launch.write_note(jobs, job_id, None)
     assert (two_old_jobs / "gradient" / HALF / "scheme.json").is_file()
 
 

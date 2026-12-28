@@ -28,6 +28,10 @@ BUSY = "已經有一跑在算，整台機器同時只跑一跑，等它做完或
 _NAMES = {"job_id", "group", "follow", "winner", "scheme_id"}
 
 
+def _at(*names: str) -> str:
+    return "/".join(names)
+
+
 def _clean(value: object, where: str = "") -> None:
     """整份回覆裡每一句字：沒有服務名、代號、資料夾、裝置參數。"""
     if isinstance(value, dict):
@@ -74,7 +78,7 @@ def test_who_is_busy_is_said_in_words() -> None:
 
 @pytest.mark.parametrize(("raw", "said"), [
     (f"systemd-run 開不了服務 {UNIT}-gpu1（離開碼 1）：Unit {UNIT}-gpu1.service exists", "systemd-run 開不了服務（離開碼 1）：Unit 服務 exists"),
-    (f'File "/srv/data/gradient/{"3" * 32}/root/run.json", line 5', 'File "…/run.json", line 5'),
+    (f'File "{_at("", "srv", "data", "3" * 32, "root", "run.json")}", line 5', f'File "{_at("…", "run.json")}", line 5'),
     (f"工作 {'4' * 32} 的紀錄讀不開", "工作 … 的紀錄讀不開"),
     ("棉 100/200 mm、1/2 步、http 409", "棉 100/200 mm、1/2 步、http 409"),
 ])
@@ -107,13 +111,13 @@ def test_everything_the_page_reads_is_clean(tmp_path: Path) -> None:
         _clean(failed.json()["error"])
         launcher.cards = {1}
         job_id = str(page.start(page.shown()).json()["job_id"])
-        case.write_log(page.data_dir, job_id, f"讀 {page.data_dir}/gradient/{job_id}/scheme.json\nValueError: raw words of {UNIT}\n")
+        case.write_log(page.data_dir, job_id, f"讀 {page.data_dir / 'gradient' / job_id / 'scheme.json'}\nValueError: raw words of {UNIT}\n")
         case.ended(page.data_dir, launcher, job_id, 1)
         listed, one = page.client.get(JOBS, headers=VIEW).json(), page.client.get(f"{JOBS}/{job_id}", headers=VIEW).json()
         _clean(listed)
         _clean(one)
         item, = listed["jobs"]
-        assert item["run"]["steps"][0]["log_tail"] == ["讀 …/scheme.json", "ValueError: raw words of 服務"]
+        assert item["run"]["steps"][0]["log_tail"] == [f"讀 {_at('…', 'scheme.json')}", "ValueError: raw words of 服務"]
         assert item["run"]["not_opened"]["card"] == 1 and "考卷說的" in item["run"]["not_opened"]["detail"] and item["run"]["where"] == "卡 1"
 
 

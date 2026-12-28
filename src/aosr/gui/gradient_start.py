@@ -31,8 +31,7 @@ from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_launch import (
-    Groups, Presets, clear_sent_notes as _clear_sent_notes, clear_unsent as _clear_unsent, launch_runs, read_groups, refuse_busy,
-    refuse_unsettled, start_names, write_note as _write_note,
+    Groups, Presets, clear_sent_notes, clear_unsent, launch_runs, read_groups, refuse_busy, refuse_unsettled, start_names,
 )
 from aosr.gui.gradient_plan import (
     SearchPlan, start_arguments,
@@ -303,7 +302,7 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
     它不讓開就什麼都不留。``carry_on``：做完自動接著做（#2114），記在每一份自己的資料夾。"""
     refuse_old_writer(JOB_VERSION)
     refuse_unsettled(jobs, opening.plan.request.gpu_index)
-    _clear_sent_notes(jobs)
+    clear_sent_notes(jobs)
     same = opening.same(jobs)
     chosen = _choose(jobs, opening, auto, asked, same)
     ids = [uuid.uuid4().hex for _run in chosen.runs]
@@ -319,5 +318,5 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
         for job_id in ids:
             shutil.rmtree(jobs._dir(job_id), ignore_errors=True)
         raise
-    _clear_unsent(jobs, opening.scheme_id)
+    clear_unsent(jobs, opening.scheme_id)
     return jobs.view(launch_runs(jobs, written, chosen.partner))

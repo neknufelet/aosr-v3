@@ -41,7 +41,7 @@ def one(tmp_path: Path) -> Iterator[Page]:
 
 def _records(page: Page) -> list[Record]:
     """每一份工作紀錄，照開的順序。"""
-    found = [json.loads(path.read_bytes()) for path in (page.data_dir / "gradient").glob("*/job.json")]
+    found = [json.loads((folder / "job.json").read_bytes()) for folder in (page.data_dir / "gradient").iterdir() if (folder / "job.json").is_file()]
     return sorted(found, key=lambda job: cast(float, job["created_at"]))
 
 

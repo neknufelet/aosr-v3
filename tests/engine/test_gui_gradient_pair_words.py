@@ -26,7 +26,7 @@ const node = (tag, given = {}, ...children) => ({tag, ...given, children: childr
 const nodes = {};
 Object.assign(globalThis, {el: node, byId: id => nodes[id] ??= node("div"), say() {}, jobLost: () => false, brief: String, plainWords: String,
   durationWords: seconds => `${seconds} 秒`, document: {activeElement: null, body: null, addEventListener() {}}});
-vm.runInThisContext(/^function pageJob\(item\) .*$/m.exec(read("gradient.js"))[0]);
+vm.runInThisContext(new RegExp("^function pageJob.*$", "m").exec(read("gradient.js"))[0]);
 globalThis.given = JSON.parse(fs.readFileSync(0, "utf8"));
 vm.runInThisContext("var knownJobs = given.jobs.map(pageJob), selectedJob = given.jobs[0].job_id, look = {runs: false};");
 vm.runInThisContext(read("gradient_pair.js"));
