@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple, cast
@@ -18,11 +19,15 @@ from typing import NamedTuple, cast
 import pytest
 
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, PorousLayer
+from aosr.physics import fem_sweep
+from aosr.physics.direct_api import BackendSettings, SolverBackend
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _direct_case as case
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_start_probe import HANDED, coarse_rooms, staged
+from tests.engine._full_gpu_fake import SingleFactor
 from tests.engine._old_job_case import Record, nothing_written
+from tests.engine._precision_contracts import contract_value
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 
@@ -191,6 +196,34 @@ def test_a_failed_check_names_the_zone_and_leaves_no_folder(
     assert [item.number for item in evidence.checks if item.status == "failed"] == [number]
     (trouble,) = trouble_of("failed", seen, capsys.readouterr().err.splitlines(), {})
     assert trouble.surfaces == (surface,) and trouble.said == words
+
+
+def test_the_gradient_ruler_gets_the_real_sizes_of_this_start(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """真的切網格、真的材料導數、處理器真解；「顯卡」是假的單精度分解器，所以只證明接線。第 4 項比的就是這一場能調的兩個尺寸，
+    動不到的固定係數照列；第 5 項看不到顯卡才停，證據檔裡第 4 項的讀數都在（Florian 2026-12-28 核准，e5657）。"""
+    from aosr.gradient import worker
+    from aosr.gradient.direct_checks import StartCheck
+    from aosr.gradient.direct_start import Compute, cpu_compute
+
+    for name in ("factory", "max_relative_residual", "refinement_target", "lock_path"):  # 同一個考卷行程裡別題登記過的不算數
+        monkeypatch.setattr(fem_sweep._GpuFactory, name, None)
+    monkeypatch.setattr(fem_sweep._GpuFactory, "short_of_target", [])
+    cpu = cpu_compute(1).cpu
+    gpu = BackendSettings(backend=SolverBackend.GPU_CUDSS, max_relative_residual=cpu.max_relative_residual, factor_factory=SingleFactor,
+                          refinement_target=contract_value("fem_gpu_refinement_target"))
+    monkeypatch.setattr(worker, "_compute", lambda device, stopping: Compute(device, cpu, gpu, nullcontext))
+    staging = staged(tmp_path / "root", case.scheme_document(bare=True), device="gpu")
+    assert worker.run_worker(staging, "start") == worker.EXIT_FAILED and "看不到顯卡" in capsys.readouterr().err
+    evidence = StartCheck.model_validate_json((tmp_path / "root" / "start-refused.json").read_bytes())
+    assert [item.status for item in evidence.checks] == ["passed"] * 4 + ["failed", "passed"]
+    fourth = evidence.checks[3]
+    comparison, fixed = (cast(Record, fourth.values[name]) for name in ("comparison", "fixed_coefficients"))
+    assert comparison["gradient_of"] == "sizes" and "2 個能連續調的尺寸" in fourth.detail and "只列不擋" in fourth.detail
+    sizes = {f"x 起點牆（a 區）的{size}（{way}）" for size in ("棉厚", "空腔") for way in ("往大調", "往小調")}
+    assert set(cast("list[str]", comparison["gradient_keys"])) <= sizes and fourth.values["sizes_without_slope"] == []
+    assert 0.0 < cast(float, fourth.values["largest_gradient"]) <= contract_value("stage_three_direct_gpu_gradient_vs_cpu")
+    assert cast(int, fixed["cells"]) > 0 and str(fixed["key"]).split(":")[0] in ("wall", "side", "slab", "cover")
 
 
 def test_an_interrupted_check_leaves_nothing_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
