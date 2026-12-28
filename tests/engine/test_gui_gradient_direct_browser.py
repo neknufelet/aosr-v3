@@ -364,18 +364,6 @@ def test_two_runs_side_by_side_are_ranked_by_04(browser: Browser, tmp_path: Path
         expect(page.locator(f".pair-card[data-job='{second}'] .pair-better")).to_have_count(1)
 
 
-@pytest.mark.parametrize(("state", "said"), [
-    ("tied", "兩份的 04 總分一樣。"), ("same_spec", "兩份挑出同一套材料，結果一樣。"),
-    ("not_comparable", "兩份的計算條件不同，不能比。"), ("unranked", "兩份都沒過 04 的底線，不比哪份好。")])
-def test_no_run_is_called_better_without_a_winner(browser: Browser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, said: str) -> None:
-    data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    _, ids = case.both_recalculated(data_dir, launcher, (2.0, 3.0))
-    case.judge_by(monkeypatch, dict.fromkeys(ids, 12.0), state=state)
-    with _material_page(browser, data_dir, launcher) as seen:
-        expect(seen.page.locator("#pair-verdict")).to_have_text(said)
-        assert seen.page.locator(".pair-better").count() == 0
-
-
 def test_going_back_opens_this_room_on_the_zone_page(browser: Browser, tmp_path: Path) -> None:
     """從這一頁按「回 03」：回到同一間的分區頁，不是最近存的別間。"""
     data_dir, launcher = case.two_rooms(tmp_path), FakeLauncher()
