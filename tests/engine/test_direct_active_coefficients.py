@@ -12,7 +12,7 @@ import dataclasses
 import functools
 from collections.abc import Callable, Iterator, Sequence
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import jax
 import numpy as np
@@ -61,10 +61,10 @@ def _masks(count: int) -> dict[str, Mask]:
             "空集": _only(count), "整排": np.ones(count, dtype=np.bool_)}
 
 
-def _solved(material: str, **asked: Any) -> SweepResult:
+def _solved(material: str, active: Mask | None = None) -> SweepResult:
     room = adjoint._room(material)
     with DirectSolver() as solver:
-        return solver.solve(dataclasses.replace(adjoint._request(room, solver.open_model(room.fixed), need=True), **asked))
+        return solver.solve(dataclasses.replace(adjoint._request(room, solver.open_model(room.fixed), need=True), active_coefficients=active))
 
 
 @pytest.mark.parametrize("backend", list(BACKENDS))
@@ -109,12 +109,12 @@ def test_a_result_without_derivatives_has_neither_kind() -> None:
 @pytest.mark.parametrize("places", [(22,), (3, 9, 22), (0,), (), tuple(range(24))], ids=["只選第 22 號", "不相連", "只選第 0 號", "空集", "整排都選"])
 def test_old_style_readers_of_a_partial_result_fail_loudly(places: tuple[int, ...]) -> None:
     """照舊寫法取第 0 欄、照原鍵號取欄、乘整排權重、收縮、沿尺寸合起來：每一種都當場出錯，沒有一種拿得到數字。"""
-    found: Any = _solved("cloth", active_coefficients=_only(24, *places))
-    weights = np.eye(24)[0]
+    found, weights = _solved("cloth", _only(24, *places)), np.eye(24)[0]
+    whole, held = cast(adjoint.Complex, found.dp_dc), cast(adjoint.Complex, found.active_derivatives)  # 舊寫法就是把它們當成整排的陣列
     readers: dict[str, Callable[[], object]] = {
-        "取第 0 欄": lambda: found.dp_dc[..., 0], "照原鍵號取": lambda: found.dp_dc[0, 0, 0, 22], "乘整排權重": lambda: found.dp_dc * weights,
-        "權重乘它": lambda: weights * found.dp_dc, "矩陣乘": lambda: found.dp_dc @ weights, "收縮": lambda: np.einsum("fsrk,k->fsr", found.dp_dc, weights),
-        "看形狀": lambda: found.dp_dc.shape, "整個物件乘": lambda: found.active_derivatives * weights, "整個物件取欄": lambda: found.active_derivatives[..., 0]}
+        "取第 0 欄": lambda: whole[..., 0], "照原鍵號取": lambda: whole[0, 0, 0, 22], "乘整排權重": lambda: whole * weights,
+        "權重乘它": lambda: weights * whole, "矩陣乘": lambda: whole @ weights, "收縮": lambda: np.einsum("fsrk,k->fsr", whole, weights),
+        "看形狀": lambda: whole.shape, "整個物件乘": lambda: held * weights, "整個物件取欄": lambda: held[..., 0]}
     for name, read in readers.items():
         with pytest.raises((TypeError, ValueError, AttributeError)):
             pytest.fail(f"{name}：拿到了 {read()!r}")
@@ -123,7 +123,7 @@ def test_old_style_readers_of_a_partial_result_fail_loudly(places: tuple[int, ..
 def test_columns_are_taken_by_name_and_a_missing_one_is_refused() -> None:
     """拿欄要報名字：次序照問的，值逐位同全算；問到沒算的、不認得的、重複的都拒，點名是哪一個。"""
     whole, room = _solved("cloth"), adjoint._room("cloth")
-    part = _solved("cloth", active_coefficients=_only(24, 3, 9, 22)).active_derivatives
+    part = _solved("cloth", _only(24, 3, 9, 22)).active_derivatives
     assert part is not None and whole.dp_dc is not None
     for places in ((3, 9, 22), (22, 3), (9,), ()):
         assert bits(part.columns(tuple(room.keys[place] for place in places))) == bits(whole.dp_dc[..., list(places)])
@@ -134,7 +134,7 @@ def test_columns_are_taken_by_name_and_a_missing_one_is_refused() -> None:
 
 def test_the_first_version_never_carries_a_shortened_derivative() -> None:
     """``dp_dc`` 只收整排或沒有：少幾欄、只剩一欄、多一欄、少一軸都進不了結果；兩種一起帶、鍵不同名或不同序、形狀不合也拒。"""
-    whole, part = _solved("cloth"), _solved("cloth", active_coefficients=_only(24, 3, 9, 22))
+    whole, part = _solved("cloth"), _solved("cloth", _only(24, 3, 9, 22))
     held, full = part.active_derivatives, whole.dp_dc
     assert held is not None and full is not None
     short = (full[..., [3, 9, 22]], full[..., :1], full[..., :0], np.concatenate((full, full[..., :1]), axis=-1), full[..., 0], full[:, :, :1], full[:1])
