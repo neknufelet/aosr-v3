@@ -166,9 +166,7 @@ class _Rows:
     def of(cls, system: csr_matrix[np.complex128]) -> _Rows:
         if not isinstance(system, csr_matrix):
             raise DirectContractError(f"矩陣要是 csr_matrix，收到 {type(system).__name__}")
-        rows = cls(system.indptr, system.indices, system.shape)
-        rows.check_values(system)
-        return rows
+        return cls(system.indptr, system.indices, system.shape)
 
     def kept(self) -> _Rows:
         copied = self.indptr.copy(), self.indices.copy()
@@ -197,7 +195,6 @@ class SlabSystem:
                  basis_values: NDArray[np.float64], kinds: Sequence[CoefficientKind], sound_speed_m_s: float,
                  density_kg_m3: float) -> None:
         size, held = np.size(indptr) - 1, np.size(indices)
-        _require("非零位置的段界", indptr, np.int32, (size + 1,))
         _Rows(indptr, indices, (size, size))  # 只借它從頭核一次；逐頻那一份由掃頻自己留
         for what, values in (("剛度", stiffness), ("質量", mass)):
             _require(what, values, np.float64, (held,))
@@ -479,12 +476,14 @@ class ColumnSweep:
 
     def _checked_rows(self, system: csr_matrix[np.complex128]) -> _Rows:
         """第一次把非零位置從頭核一次、自己留一份，後來每一頻都跟它比：pydiso 只比非零格數，顯卡那一支重建之後也不記得前一個。"""
-        if self._rows is None:
-            self._rows = _Rows.of(system).kept()
-        elif not self._rows.same_as(system):
+        rows = self._rows
+        if rows is None:
+            rows = _Rows.of(system).kept()
+        elif not rows.same_as(system):
             raise DirectContractError("矩陣的非零位置跟這個模型第一次解的不同")
-        self._rows.check_values(system)
-        return self._rows
+        rows.check_values(system)
+        self._rows = rows
+        return rows
 
     def _sweep_for(self, rows: _Rows, system: csr_matrix[np.complex128], columns: int) -> CpuSweep | _ReusingGpuSweep:
         settings = self.settings

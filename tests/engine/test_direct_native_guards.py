@@ -255,6 +255,13 @@ def test_a_scratch_inside_the_inputs_is_refused(native: Mock) -> None:
     for coefficients, scratch in ((GOOD, matrix.data.view(np.float64)[1:4]), (room[:2], inside), (GOOD, held["stiffness"]), (GOOD, held["mass"]),
                                   (GOOD, slabs._table.data[1:4])):
         _refused(native, lambda c=coefficients, s=scratch: slabs.fill(matrix, s, c, 50.0), _arrays(matrix, scratch, coefficients), "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
+    for part in ("indices", "indptr"):  # 位置那兩塊是整數，也可能跟暫存疊在一起
+        shelf, positions = np.zeros(8), getattr(slabs._table, part)
+        inside_shelf = shelf.view(positions.dtype)[:positions.size]
+        inside_shelf[:] = positions
+        setattr(slabs._table, part, inside_shelf)
+        _refused(native, lambda s=shelf[:3]: slabs.fill(matrix, s, GOOD, 50.0), _arrays(matrix, shelf), "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
+        setattr(slabs._table, part, positions)
     weights = np.ones(4)
     for given, scratch in ((weights[:2], weights[1:4]), (np.ones(2), slabs._table.data[1:4])):
         _refused(native, lambda w=given, s=scratch: slabs._weighted(w, s), [given, scratch], "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
@@ -387,6 +394,23 @@ def test_a_malformed_system_is_refused_by_the_sweep_before_the_factor(native: Mo
             sweep.solve(bad, loads, names=("q",), frequency_hz=63.0)
         assert (len(made), native.csr_matvecs.call_count) == before == ((1, before[1]) if later else (0, 0))
         assert sweep.solve(good, loads, names=("q",), frequency_hz=63.0).refinement_steps >= 1
+    finally:
+        sweep.close()
+
+
+def test_a_matrix_of_another_width_is_not_the_same_model() -> None:
+    """段界與欄號都一樣、只有欄數不同，也不是同一個模型：不碰分解器，用第一次那一張照樣解得下去。"""
+    made, factory = _factory()
+    sweep, good, loads = ColumnSweep(_gpu(factory)), csr_matrix(np.diag(_numbers(3))), [np.ones(3, dtype=np.complex128)]
+    wider = csr_matrix((good.data, good.indices, good.indptr), shape=(3, 4))
+    try:
+        for system in (good, wider, good):
+            if system is not wider:
+                sweep.solve(system, loads, names=("q",), frequency_hz=50.0)
+                continue
+            with pytest.raises(DirectContractError, match="非零位置"):
+                sweep.solve(system, loads, names=("q",), frequency_hz=50.0)
+        assert len(made) == 1
     finally:
         sweep.close()
 
