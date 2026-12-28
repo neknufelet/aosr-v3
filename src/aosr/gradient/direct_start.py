@@ -41,7 +41,9 @@ from aosr.gradient.descent import (
 )
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_checks import StartCheck as FullStartCheck
-from aosr.gradient.direct_checks import SizeSlopes, StartJob, require_start_check, run_start_checks
+from aosr.gradient.direct_checks import (
+    GradientQuestion, SizeSlopes, StartJob, gradient_question, require_start_check, run_start_checks, sample_frequencies,
+)
 from aosr.gradient.direct_cuts import layers_at, wall_cuts
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
 from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
@@ -258,12 +260,17 @@ def size_words(designs: Sequence[SurfaceDesign]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _locked(designs: Sequence[SurfaceDesign]) -> NDArray[np.bool_]:
+    """θ 每一格的上下界是不是設成相同：那幾格這一場不准動，搜尋的斜率當零，開跑前的梯度也不比它。"""
+    return np.concatenate([np.asarray(design.lower) == np.asarray(design.upper) for design in designs] or [np.zeros(0, dtype=bool)])
+
+
 class DirectMaterials:
     """一組設計：θ → 薄層係數。不能連續調的那幾格先把值寫進材料，剩下的才是參數。"""
 
     def __init__(self, plan: SearchPlan, layout: SlabLayout, designs: tuple[SurfaceDesign, ...]) -> None:
         self._plan, self._layout, self._designs = plan, layout, designs
-        self.names, self.words = design_names(designs), size_words(designs)
+        self.names, self.words, self._locked = design_names(designs), size_words(designs), _locked(designs)
         self.frozen: dict[int, str] = {}
         offset = 0
         self._offsets = []
@@ -282,10 +289,11 @@ class DirectMaterials:
         return zones.coefficients.evaluate([float(theta[column]) for column in zones.columns], derivative=derivative), zones.columns
 
     def slopes(self, theta: NDArray[np.float64], rows: Sequence[int]) -> SizeSlopes:
-        """這一點、這幾個頻點上每一個能連續調的尺寸，往大往小兩側都給；不能連續調的格不在裡面。"""
+        """這一點、這幾個頻點上每一個能連續調的尺寸，往大往小兩側都給；不能連續調的、上下界相同的格不在裡面。"""
         found, columns = self.evaluate(theta, derivative=True)
-        kept = list(rows)
-        return SizeSlopes(tuple(self.words[column] for column in columns), found.dc_dtheta("right")[kept], found.dc_dtheta("left")[kept])
+        moving = [place for place, column in enumerate(columns) if not self._locked[column]]
+        larger, smaller = (found.dc_dtheta(side)[list(rows)][:, :, moving] for side in ("right", "left"))
+        return SizeSlopes(tuple(self.words[columns[place]] for place in moving), larger, smaller)
 
     def _zones(self, theta: NDArray[np.float64]) -> _Zones:
         key = tuple(float(theta[column]) for column in self.frozen)
@@ -363,7 +371,7 @@ class DirectChainObjective:
     def __init__(self, engine: DirectEngine, designs: tuple[SurfaceDesign, ...]) -> None:
         plan, self.engine, self.designs = engine.plan, engine, designs
         self.materials = DirectMaterials(plan, engine.layout, designs)
-        self._still = np.concatenate([np.asarray(design.lower) == np.asarray(design.upper) for design in designs] or [np.zeros(0, dtype=bool)])
+        self._still = _locked(designs)
         self._still[list(self.materials.frozen)] = True
         self._single = engine.compute.device == "gpu"
         self._routes = route_evaluator(
@@ -564,6 +572,14 @@ def check_inputs(project: DirectProject) -> SearchPlan:
     return plan
 
 
+def _gradient_asked(plan: SearchPlan, engine: DirectEngine) -> GradientQuestion:
+    """開跑前第 4 項的梯度在這個起點該怎麼比：從重建的計畫重推，跟開跑時走同一支。"""
+    axis, materials = plan.geometry.frequencies_hz, DirectMaterials(plan, engine.layout, plan.designs)
+    rows = sample_frequencies(axis)
+    return gradient_question(materials.slopes(start_theta(plan.setup), rows), frequencies_hz=[axis[row] for row in rows],
+                             coefficient_keys=engine.fixed.coefficient_keys)
+
+
 @contextmanager
 def reopened(folder: Path, project: DirectProject, compute: Compute, *, cache: ManagedRoot | None) -> Iterator[DirectEngine]:
     """核過輸入、把固定模型開回來（快取有就用快取的）；模型或開跑前檢的證據對不上就拒收。"""
@@ -576,7 +592,8 @@ def reopened(folder: Path, project: DirectProject, compute: Compute, *, cache: M
         record = project.model_dump()
         if changed := [name for name, value in _engine_record(plan, engine).items() if record[name] != value]:
             raise ValueError(f"固定模型跟開始時不同（{'、'.join(changed)}），不接續")
-        require_start_check(check, room_digest=held.model.input_digest, model_digest=held.model.digest, device=compute.device)
+        require_start_check(check, room_digest=held.model.input_digest, model_digest=held.model.digest, device=compute.device,
+                            asked=_gradient_asked(plan, engine) if compute.device == "gpu" else None)
         yield engine
     finally:
         engine.close()

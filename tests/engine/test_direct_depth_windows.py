@@ -172,6 +172,26 @@ def test_the_start_check_gets_every_adjustable_size_on_both_sides() -> None:
     assert stuck.slopes(theta, rows).names == (found.names[0], *found.names[2:])
 
 
+@pytest.mark.parametrize("locked", [(1,), (0, 2), (0, 1, 2, 3)], ids=["一個空腔", "兩個棉厚", "全部"])
+def test_a_size_with_equal_bounds_is_left_out_of_the_start_check(locked: tuple[int, ...]) -> None:
+    """上下界設成相同的尺寸這一場不准動：名字與兩側導數一起拿掉，其餘的逐位不動；材料值與搜尋用的那一份導數照舊。"""
+    from aosr.gradient.direct_start import start_theta
+
+    scheme, cells = _scheme(), [(zone, size) for zone in ("x0@b", "x0@a") for size in ("porous_m", "cavity_m")]
+    at = {cell: (0.05, 0.05) if index in locked else (0.05, 0.1) for index, cell in enumerate(cells)}
+    ranges = {zone: {"glass_wool_48k": {size: at[zone, size] for size in ("porous_m", "cavity_m")}} for zone in ("x0@a", "x0@b")}
+    plan = search_plan(scheme, _request(scheme, searched={"x0@a": START, "x0@b": START}, ranges=ranges), source_version="probe")
+    layout = slabs._layout({zone: FULL_CUTS if key.startswith("x0@") else () for key, zone in plan.zones.items()}, cloth=False)
+    theta, rows, materials = start_theta(plan.setup), (0, 7, 11), DirectMaterials(plan, layout, plan.designs)
+    (whole, columns), found = materials.evaluate(theta, derivative=True), materials.slopes(theta, rows)
+    moving = [place for place in range(4) if place not in locked]
+    assert columns == (0, 1, 2, 3) and np.any(whole.dc_dtheta("left"), axis=(0, 1)).all()  # 鎖死的格照樣算得出非零導數
+    assert found.names == tuple(materials.words[place] for place in moving)
+    assert found.larger.tobytes() == whole.dc_dtheta("right")[list(rows)][:, :, moving].tobytes()
+    assert found.smaller.tobytes() == whole.dc_dtheta("left")[list(rows)][:, :, moving].tobytes()
+    assert found.larger.shape == found.smaller.shape == (3, len(layout.coefficient_keys), len(moving))
+
+
 def test_sizes_are_named_in_plain_words() -> None:
     """每一種可調的格都講得出是哪一面、哪一區、哪一個尺寸；牆的叫法跟方案輸入頁、斜牆分區同一套。"""
     from aosr.config.material_gradient import EXTRA_LABELS, WOOL_FIELDS

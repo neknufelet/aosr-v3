@@ -977,7 +977,7 @@ Scores = Mapping[str, tuple[float, float, tuple[float, ...]]]
 
 
 def test_six_checks_pass_and_leave_readable_evidence(world: World, scores: Scores, tmp_path: Path) -> None:
-    from aosr.gradient.direct_checks import StartCheck, require_start_check
+    from aosr.gradient.direct_checks import StartCheck, gradient_question, require_start_check
 
     solver = Nudged()
     report = _run(world, scores, solver, root=_root(tmp_path))
@@ -993,19 +993,21 @@ def test_six_checks_pass_and_leave_readable_evidence(world: World, scores: Score
     assert (check.room_digest, check.model_digest, check.cache) == (slab_build_digest(world.room, RULES), world.model.digest, report.held.reason)
     again = StartCheck.model_validate_json(check.model_dump_json())
     assert again == check
-    require_start_check(again, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu")
+    hz = cast(list[float], fourth["frequencies_hz"])
+    asked = gradient_question(_slopes()(world.model, range(8)), frequencies_hz=hz, coefficient_keys=world.model.coefficient_keys)
+    require_start_check(again, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu", asked=asked)
     for stale in ({"room_digest": "0"}, {"model_digest": "0"}, {"device": "cpu"}):
         keys: dict[str, str] = {"room_digest": slab_build_digest(world.room, RULES), "model_digest": world.model.digest, "device": "gpu"}
         gate: Callable[..., None] = require_start_check
         with pytest.raises(ValueError):
-            gate(again, **{**keys, **stale})
+            gate(again, **{**keys, **stale}, asked=asked)
     for change in ({"gradient": [1.1 * TWO_POWER] * 8}, {"gradient_of": None}):  # 存下的讀數照現在的尺重判；沒寫比哪一種的舊讀數不收
         forged = json.loads(check.model_dump_json())
         forged["checks"][3]["values"]["comparison"] = {
             key: value for key, value in (forged["checks"][3]["values"]["comparison"] | change).items() if value is not None}
         with pytest.raises(ValueError):
             require_start_check(StartCheck.model_validate(forged), room_digest=slab_build_digest(world.room, RULES),
-                                model_digest=world.model.digest, device="gpu")
+                                model_digest=world.model.digest, device="gpu", asked=asked)
 
 
 # 第 1 項
@@ -1336,9 +1338,9 @@ def test_chosen_cpu_marks_device_checks_not_applicable(world: World, scores: Sco
     assert {check.checks[i].detail for i in (3, 4)} == {"裝置對照不適用（明選 CPU）"} and not check.gpu_verified
     assert {call[0] for call in solver.calls} == {SolverBackend.CPU_PYDISO} and check.cpu_verification is not None
     assert cast(float, check.cpu_verification["worst_residual"]) <= LIMIT
-    require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="cpu")
+    require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="cpu", asked=None)
     with pytest.raises(ValueError, match="裝置"):
-        require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu")
+        require_start_check(check, room_digest=slab_build_digest(world.room, RULES), model_digest=world.model.digest, device="gpu", asked=None)
     forged = check.model_dump(mode="json")
     forged["device"] = "gpu"
     with pytest.raises(ValueError):

@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
 from aosr.gradient.six_category_gpu import SolverConstants, single_precision_tree
@@ -148,6 +148,18 @@ def _require_six_category_precision(comparison: PrecisionComparison) -> None:
 
 # 梯度比的是哪一種：每個能連續調的尺寸（往大、往小各一），或起點沒有這種尺寸時退回的每個係數。
 GradientOf = Literal["sizes", "coefficients"]
+SIZE_WAYS: Final = ("往大調", "往小調")
+
+
+def size_key(name: str, way: str) -> str:
+    """一個尺寸往一邊調的那一格在讀數裡的名字；材料係數的鍵沒有這種尾巴。"""
+    return f"{name}（{way}）"
+
+
+def _key_fits(key: str, gradient_of: GradientOf) -> bool:
+    """名字跟比的那一種是不是同一類：尺寸的一定寫往哪邊調，材料係數的鍵沒有那個尾巴；空白的兩種都不算。"""
+    tail = next((end for end in (size_key("", way) for way in SIZE_WAYS) if key.endswith(end)), "")
+    return bool(key.removesuffix(tail).strip()) and bool(tail) == (gradient_of == "sizes")
 
 
 class DirectSweepComparison(BaseModel):
@@ -162,12 +174,22 @@ class DirectSweepComparison(BaseModel):
     gradient_keys: tuple[str, ...]
     gradient_of: GradientOf
 
+    @field_validator("frequencies_hz", "pressure", "gradient", mode="before")
+    @classmethod
+    def _only_numbers(cls, row: object) -> object:
+        """寬鬆轉型會把 ``false`` 與文字 ``"0"`` 當成零差，轉型前先拒收；整數 ``0`` 照收。"""
+        if isinstance(row, list | tuple) and any(isinstance(value, bool | str) for value in row):
+            raise ValueError("直解兩把尺的讀數要是數字，不能是「是」、「否」或文字")
+        return row
+
     @model_validator(mode="after")
     def _same_length(self) -> Self:
         if not self.frequencies_hz or len({len(row) for row in (self.frequencies_hz, self.pressure, self.gradient, self.gradient_keys)}) != 1:
             raise ValueError("直解兩把尺的讀數要逐頻各一格，而且不能是空的")
         if min(*self.pressure, *self.gradient) < 0.0:
             raise ValueError("直解兩把尺的相對差不能是負的")
+        if not all(_key_fits(key, self.gradient_of) for key in self.gradient_keys):
+            raise ValueError("直解梯度讀數的名字空白，或跟寫明的那一種對不上：尺寸要寫往大調還是往小調，材料係數沒有這種寫法")
         return self
 
 
@@ -181,6 +203,8 @@ def direct_sweep_comparison(*, frequencies_hz: Sequence[float], gradient_keys: S
     """``pressure`` 是 [頻]、``gradient`` 是 [頻, 尺寸或係數] 的相對差；沒有梯度或有一格非有限就停，不當作零。"""
     if gradient is None or gradient.shape != (len(frequencies_hz), len(gradient_keys)) or not gradient_keys:
         raise ValueError("直解的兩把尺都要量：少了伴隨梯度，或形狀對不上")
+    if any(raw.dtype.kind != "f" or np.any(raw < 0.0) for raw in (pressure, gradient)):  # 取最大值之後就看不到了
+        raise ValueError("直解兩把尺的相對差要是不為負的數字；拒絕搜尋")
     for index, frequency in enumerate(frequencies_hz):
         if not np.isfinite(pressure[index]):
             raise ValueError(f"直解顯卡對處理器的差在 {frequency:g} Hz 不是有限數；拒絕搜尋")

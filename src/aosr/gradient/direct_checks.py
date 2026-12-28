@@ -40,8 +40,8 @@ from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_objective import SWEEP_VERSION, DirectObjective, FourRoutes, MaterialState
 from aosr.gradient.gpu import (
-    Device, DirectSweepComparison, PrecisionComparison, PrecisionReading, direct_sweep_comparison, raw_coefficients,
-    require_direct_rulers, require_precision, six_category_precision_comparison,
+    SIZE_WAYS, Device, DirectSweepComparison, GradientOf, PrecisionComparison, PrecisionReading, direct_sweep_comparison, raw_coefficients,
+    require_direct_rulers, require_precision, six_category_precision_comparison, size_key,
 )
 from aosr.gradient.impedance_angles import four_route_impedances, route_evaluator
 from aosr.gradient.direct_reach import MaterialReach, ReachRefused, passive_reading
@@ -167,8 +167,10 @@ class StartRefused(ValueError):
         self.check, self.number, self.surfaces = check, number, surfaces
 
 
-def require_start_check(check: StartCheck, *, room_digest: str, model_digest: str, device: Device) -> None:
-    """接續前重核：同一間房、同一份模型、同一種裝置，全部過了；顯卡那兩項拿存下的讀數照現在的登記尺再判一次。"""
+def require_start_check(check: StartCheck, *, room_digest: str, model_digest: str, device: Device, asked: GradientQuestion | None) -> None:
+    """接續前重核：同一間房、同一份模型、同一種裝置，全部過了；顯卡那兩項拿存下的讀數照現在的登記尺再判一次。
+
+    ``asked`` 是重建的起點在第 4 項該怎麼比，顯卡工作一定要給：讀數自己說得通還不夠，要是同一題。明選處理器的沒有這一題。"""
     if check.device != device:
         raise ValueError(f"開跑前檢是{_DEVICE_WORDS[check.device]}工作的，裝置跟現在這一場的{_DEVICE_WORDS[device]}不同；要重新前檢")
     if (check.room_digest, check.model_digest) != (room_digest, model_digest):
@@ -176,7 +178,9 @@ def require_start_check(check: StartCheck, *, room_digest: str, model_digest: st
     if not check.accepted:
         raise ValueError("開跑前檢沒有全過，不能開跑或接續")
     if device == "gpu":
-        require_direct_rulers(DirectSweepComparison.model_validate(check.checks[3].values["comparison"]))
+        comparison = DirectSweepComparison.model_validate(check.checks[3].values["comparison"])
+        _require_same_question(comparison, asked)
+        require_direct_rulers(comparison)
         require_precision(PrecisionComparison.model_validate(check.checks[4].values["comparison"]))
 
 
@@ -340,6 +344,48 @@ def axis_reading(room: SlabRoomInput, constants: SixCategoryConstants) -> Values
 
 # ---- 第 4 項：同 8 頻各自真解 ----
 
+class GradientQuestion(NamedTuple):
+    """第 4 項的梯度這一場該怎麼比：比尺寸還是逐個係數、哪幾個頻點、讀數裡只准出現哪些名字。
+
+    開跑時照它比；接續時由重建的起點再推一次，存下的讀數要是同一題。兩邊都只走 :func:`gradient_question`。"""
+
+    gradient_of: GradientOf
+    frequencies_hz: tuple[float, ...]
+    keys: tuple[str, ...]
+
+
+def _both_sides(slopes: SizeSlopes, frequencies: int, coefficients: int) -> NDArray[np.complex128]:
+    """往大、往小兩側接成一排 [頻, 係數, 尺寸 × 2]。接之前逐側核形狀：形狀錯的零會被當成沒有斜率，兩側的欄數也可能湊起來才對。"""
+    wanted = frequencies, coefficients, len(slopes.names)
+    for way, side in zip(SIZE_WAYS, (slopes.larger, slopes.smaller), strict=True):
+        if side.shape != wanted:
+            raise ValueError(f"{way}那一側材料導數的形狀 {side.shape} 對不上，要是 [頻, 係數, 尺寸] ＝ {wanted}")
+    return np.concatenate([slopes.larger, slopes.smaller], axis=2)
+
+
+def gradient_question(slopes: SizeSlopes, *, frequencies_hz: Sequence[float], coefficient_keys: Sequence[str]) -> GradientQuestion:
+    """起點的材料導數 → 這一場該怎麼比。沒有能調的尺寸、或兩側導數全是零，就逐個係數比。"""
+    if np.any(_both_sides(slopes, len(frequencies_hz), len(coefficient_keys))):
+        return GradientQuestion("sizes", tuple(frequencies_hz), tuple(size_key(name, way) for way in SIZE_WAYS for name in slopes.names))
+    return GradientQuestion("coefficients", tuple(frequencies_hz), tuple(coefficient_keys))
+
+
+_GRADIENT_WORDS: Final = {"sizes": "能連續調的尺寸", "coefficients": "逐個材料係數"}
+
+
+def _require_same_question(comparison: DirectSweepComparison, asked: GradientQuestion | None) -> None:
+    """存下的讀數要是這個起點該比的那一題：同一種、同 8 頻、名字都在裡面。"""
+    if asked is None:
+        raise ValueError("顯卡工作接續時要交出這個起點第 4 項該比什麼，沒交就不收")
+    if comparison.gradient_of != asked.gradient_of:
+        raise ValueError(f"開跑前檢第 4 項的梯度比的是{_GRADIENT_WORDS[comparison.gradient_of]}，"
+                         f"這個起點該比的是{_GRADIENT_WORDS[asked.gradient_of]}；要重新前檢")
+    if comparison.frequencies_hz != asked.frequencies_hz:
+        raise ValueError("開跑前檢第 4 項的頻率不是這一場該抽的那幾個；要重新前檢")
+    if strange := set(comparison.gradient_keys) - set(asked.keys):
+        raise ValueError(f"開跑前檢第 4 項的梯度讀數有 {len(strange)} 個名字不屬於這個起點；要重新前檢")
+
+
 def sample_frequencies(axis: Sequence[float]) -> tuple[int, ...]:
     """起點對照用的頻點在軸上的位置：頭尾都要、中間照位置平均分；軸比 8 點短就全部。"""
     count = min(SAMPLE_COUNT, len(axis))
@@ -365,10 +411,10 @@ class _Opened:
 
 
 def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
-    """聲壓逐頻比；伴隨梯度比每個能連續調的尺寸、往大往小各一次（Florian 2026-12-28 核准）。
+    """聲壓逐頻比；伴隨梯度只比實際可調的尺寸，尺不變（Florian 2026-12-28 核准）。回這一項過了的那句話。
 
-    對哪個尺寸都沒有份的固定係數不進比對也不擋，但格數、最大的原始誤差與它在哪裡照列（報告透明，不在核准原話裡）。
-    起點沒有能調的尺寸、或兩側斜率全是零，就沒有東西可比：退回逐個係數比，不當成過了。回這一項過了的那句話。"""
+    以下三項是實作細則，不在核准原話裡，見 ``docs/decisions/stage-three-direct-adjoint-rulers.md``：往大往小各比一次；沒有能調的尺寸、
+    或兩側導數全是零時退回逐個係數比，不當成過了；動不到可調尺寸的固定係數不進比對也不擋，但格數、最大的原始誤差與位置照列。"""
     rows = sample_frequencies(opened.job.room.frequencies_hz)
     values["frequencies_hz"] = [opened.job.room.frequencies_hz[row] for row in rows]
     slopes = opened.job.slopes(opened.fixed, rows)
@@ -377,27 +423,27 @@ def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
     values.update(cpu_worst_residual=reference.worst_residual, gpu_worst_residual=candidate.worst_residual,
                   refinement_steps=max(candidate.refinement_steps))
     found, hz = compare_sweeps(candidate, reference), reference.frequencies_hz
-    both = np.concatenate([slopes.larger, slopes.smaller], axis=2)
-    moves = np.any(both, axis=(0, 1))
-    if moves.any():
-        names = [f"{name}（{way}）" for way in ("往大調", "往小調") for name in slopes.names]
-        values["sizes_without_slope"] = [name for name, moving in zip(names, moves.tolist(), strict=True) if not moving]
+    asked = gradient_question(slopes, frequencies_hz=hz, coefficient_keys=reference.coefficient_keys)
+    if asked.gradient_of == "sizes":
+        both = _both_sides(slopes, len(hz), len(reference.coefficient_keys))
+        moves = np.any(both, axis=(0, 1))
+        values["sizes_without_slope"] = [name for name, moving in zip(asked.keys, moves.tolist(), strict=True) if not moving]
         gradient, fixed = compare_along_sizes(candidate, reference, both), ~np.any(both, axis=(0, 2))
         groups = {name: raw_coefficients(frequencies_hz=hz, coefficient_keys=reference.coefficient_keys, chosen=chosen,
                                          gradient=cast(Vector, found.gradient))
                   for name, chosen in (("fixed_coefficients", fixed), ("coefficients_inside_sizes", ~fixed))}
         values.update({name: group.model_dump(mode="json") for name, group in groups.items()})
         comparison = direct_sweep_comparison(
-            frequencies_hz=hz, gradient_keys=names, pressure=found.pressure, gradient=gradient, gradient_of="sizes")
+            frequencies_hz=hz, gradient_keys=asked.keys, pressure=found.pressure, gradient=gradient, gradient_of="sizes")
         compared = int(np.sum(np.any(moves.reshape(2, -1), axis=0)))
         passed = f"同 8 頻的聲壓，與 {compared} 個能連續調的尺寸往大往小的伴隨梯度，都在登記尺內"
         if compared < len(slopes.names):
             passed += f"；另 {len(slopes.names) - compared} 個在起點沒有斜率，沒得比"
         if (left := groups["fixed_coefficients"]).cells:
-            passed += (f"；另有 {left.cells} 格是動不到任何尺寸的固定係數，不進比對、只列不擋，超過上限的 {left.over_limit} 格"
+            passed += (f"；另有 {left.cells} 格是動不到任何可調尺寸的固定係數，不進比對、只列不擋，超過上限的 {left.over_limit} 格"
                        + ("" if left.largest is None else f"，最大原始誤差 {left.largest:.3g}（{left.frequency_hz:g} Hz）"))
     else:
-        comparison = direct_sweep_comparison(frequencies_hz=hz, gradient_keys=reference.coefficient_keys, pressure=found.pressure,
+        comparison = direct_sweep_comparison(frequencies_hz=hz, gradient_keys=asked.keys, pressure=found.pressure,
                                              gradient=found.gradient, gradient_of="coefficients")
         passed = "同 8 頻的聲壓與伴隨梯度都在登記尺內；起點沒有能連續調的尺寸，梯度改逐個材料係數比"
     values.update(comparison=comparison.model_dump(mode="json"), largest_pressure=max(comparison.pressure),
