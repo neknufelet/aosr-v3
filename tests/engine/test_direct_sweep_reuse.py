@@ -69,15 +69,15 @@ def _columns(case: Case, count: int) -> tuple[list[Complex], tuple[str, ...]]:
 @pytest.mark.parametrize("kind", list(FACTORS))
 @pytest.mark.parametrize("material", list(ROOMS))
 def test_solutions_steps_and_residuals_equal_the_untouched_sweep(material: str, kind: str, columns: int) -> None:
-    """同一個分解器各走一次：每一頻的解、步數、逐欄殘差、沒到目標的頻點都逐位相同。"""
+    """同一個分解器各走一次：每一頻的解、步數、逐欄殘差、沒到目標的頻點都逐位相同。右側每一頻都換過，不能沿用上一頻的。"""
     case = _room(material)
-    loads, names = _columns(case, columns)
+    given, names = _columns(case, columns)
     slabs, (_, factory) = _slab_system(case), _factory(FACTORS[kind])
     old, new = GpuSweep(max_relative_residual=LIMIT, factor_factory=factory, refinement_target=TARGET), ColumnSweep(_gpu(factory))
     short: list[float] = []
     try:
-        for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True):
-            system = slabs.system(row, frequency)
+        for place, (row, frequency) in enumerate(zip(case.coefficients, FREQUENCIES, strict=True)):
+            system, loads = slabs.system(row, frequency), [load * (1.0 + place + 0.3j * column) for column, load in enumerate(given)]
             expected = old.solve(system, loads, frequency)
             found = new.solve(system, loads, names=names, frequency_hz=frequency)
             assert _bits(found.solutions) == _bits(np.stack(expected, axis=1))

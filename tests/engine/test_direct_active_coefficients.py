@@ -22,6 +22,7 @@ from aosr.gradient.folder_files import REQUEST_FILE
 from aosr.gradient.result_documents import StartRequest
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.template_rounds import swap
+from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.slab_coefficients import SweepCoefficients
 from aosr.physics import direct_api
 from aosr.physics.direct_api import (
@@ -31,6 +32,7 @@ from aosr.physics.fem_adjoint import BasisBlock, coefficient_sensitivity
 from tests.engine import _direct_case as case
 from tests.engine import test_direct_objective as scoring
 from tests.engine import test_fem_adjoint as adjoint
+from tests.engine import test_slab_coefficients as slabs
 from tests.engine._direct_start_probe import START, coarse_rooms, staged
 from tests.engine._old_job_case import Record
 from tests.engine.test_direct_gradient_question import FREE, _compute, _same_score
@@ -168,6 +170,39 @@ def test_a_malformed_moving_mask_is_refused(scored_room: scoring.Case, moving: M
         score.partials.for_slopes(moving)
 
 
+# ---- 哪幾個係數會動 ----
+
+def _moving(coefficients: SweepCoefficients) -> Mask:
+    """考卷自己數：直接項，或任何一個材料面的任何一段，有一格不是零。"""
+    direct = coefficients.direct_derivatives
+    assert direct is not None
+    found = np.any(direct != 0, axis=(0, 2))
+    for item in coefficients.interfaces:
+        for columns, values in item.segments:
+            for place, column in enumerate(columns):
+                found[column] |= bool(np.any(values[:, place] != 0))
+    return np.asarray(found)
+
+
+KINDS: dict[str, tuple[SurfaceMaterial, tuple[str, ...]]] = {
+    "棉厚": (slabs._mounted(slabs._wool(0.075)), ("layer1.thickness_m",)),
+    "孔徑": (slabs._perforated(0.125), ("layer1.hole_diameter_m",)),
+    "空腔與孔徑": (slabs._perforated(0.125), ("layer3.thickness_m", "layer1.hole_diameter_m")),
+}
+
+
+def test_moving_coefficients_cover_both_kinds_of_slope() -> None:
+    """會動的係數兩種來源都算：棉厚只走材料面那一份（而且每一段都算），板材的孔徑只走直接項。"""
+    found = {name: slabs._model(*kind).evaluate(slabs._model(*kind).baseline, derivative=True) for name, kind in KINDS.items()}
+    for name, item in found.items():
+        assert item.moving_coefficients.tolist() == _moving(item).tolist() and item.moving_coefficients.any(), name
+        assert not item.moving_coefficients.all(), name
+    assert not np.any(found["棉厚"].direct_derivatives) and len(found["棉厚"].interfaces[0].segments) > 1
+    assert not found["孔徑"].interfaces
+    with pytest.raises(ValueError, match="沒有導數"):
+        _ = slabs._model(*KINDS["棉厚"]).evaluate([0.075], derivative=False).moving_coefficients
+
+
 # ---- 產品鏈：前牆兩區都在找 ----
 
 FAMILIES = ("glass_wool_48k", "glass_wool_24k", "none")
@@ -237,18 +272,6 @@ def _evaluated(objective: DirectChainObjective, theta: Real, *, every: bool = Fa
     (result,) = solved
     values = (value, aux.product_total, *aux.categories[:6])
     return _Point(tuple(float(item) for item in values), slope, result, objective.materials.evaluate(theta, derivative=True)[0])
-
-
-def _moving(coefficients: SweepCoefficients) -> Mask:
-    """考卷自己數：直接項，或任何一個材料面的任何一段，有一格不是零。"""
-    direct = coefficients.direct_derivatives
-    assert direct is not None
-    found = np.any(direct != 0, axis=(0, 2))
-    for item in coefficients.interfaces:
-        for columns, values in item.segments:
-            for place, column in enumerate(columns):
-                found[column] |= bool(np.any(values[:, place] != 0))
-    return np.asarray(found)
 
 
 def _same_answer(objective: DirectChainObjective, theta: Real) -> _Point:
