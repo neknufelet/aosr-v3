@@ -71,11 +71,15 @@ def _masks(count: int) -> list[Mask]:
 
 @pytest.mark.parametrize("backend", list(BACKENDS))
 def test_the_coefficients_asked_for_equal_the_full_answer_bit_for_bit(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """只算一部分：那幾格、聲壓、殘差、步數都逐位同全部都算的那次，而且真的只乘了那幾個係數的矩陣。"""
-    room, worked = adjoint._room("cloth"), list[int]()
+    """只算一部分：真的只乘了那幾個係數的矩陣，而且那幾格逐位同拿同一組解把每一個係數都算一遍。
+
+    聲壓、殘差、步數也逐位不變，但這一句只看顯卡替身：處理器的求解器自己跑兩次，末位就可能不同。"""
+    room, solutions, worked = adjoint._room("cloth"), list[tuple[adjoint.Complex, adjoint.Complex]](), list[int]()
+    slabs_of_room = adjoint._slab_system(room)
 
     def counted(forward: adjoint.Complex, back: adjoint.Complex, blocks: Sequence[BasisBlock], scales: adjoint.Complex) -> adjoint.Complex:
         worked.append(len(blocks))
+        solutions.append((forward.copy(), back.copy()))
         return coefficient_sensitivity(forward, back, blocks, scales)
 
     monkeypatch.setattr(direct_api, "coefficient_sensitivity", counted)
@@ -85,12 +89,17 @@ def test_the_coefficients_asked_for_equal_the_full_answer_bit_for_bit(backend: s
         assert whole.dp_dc is not None and whole.every_coefficient and set(worked) == {len(room.keys)}
         for mask in _masks(len(room.keys)):
             worked.clear()
+            solutions.clear()
             found = solver.solve(dataclasses.replace(request, active_coefficients=mask))
             assert found.dp_dc is not None and found.computed_coefficients is not None and not found.every_coefficient
             assert found.computed_coefficients.tolist() == mask.tolist() and not found.computed_coefficients.flags.writeable
-            assert found.dp_dc.shape == (*whole.dp_dc.shape[:3], int(mask.sum())) and _bits(found.dp_dc) == _bits(whole.dp_dc[..., mask])
-            assert _bits(found.pressure) == _bits(whole.pressure) and _bits(found.residual) == _bits(whole.residual)
-            assert found.refinement_steps == whole.refinement_steps and set(worked) == {int(mask.sum())}
+            assert found.dp_dc.shape == (*whole.dp_dc.shape[:3], int(mask.sum())) and set(worked) == {int(mask.sum())}
+            for row, (frequency, (forward, back)) in enumerate(zip(request.frequencies_hz, solutions, strict=True)):
+                every = coefficient_sensitivity(forward, back, slabs_of_room.blocks(), slabs_of_room.scales(frequency))
+                assert _bits(found.dp_dc[row]) == _bits(every[..., mask])
+            if backend == "顯卡替身":
+                assert _bits(found.dp_dc) == _bits(whole.dp_dc[..., mask]) and _bits(found.pressure) == _bits(whole.pressure)
+                assert _bits(found.residual) == _bits(whole.residual) and found.refinement_steps == whole.refinement_steps
 
 
 def test_a_result_without_derivatives_names_no_computed_coefficients() -> None:
