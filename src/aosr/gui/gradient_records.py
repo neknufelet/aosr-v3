@@ -87,10 +87,10 @@ class JobStep(BaseModel):
 
 class NotOpened(BaseModel):
     """同一次的兩份裡沒開起來的那一份（#2081），記在另一份上。``job_id`` 只有「還沒送出」才有：送第一份之前先記下
-    第二份準備好的資料夾，送出後就拿掉；中途關站時留著，重開看得出第二份還沒送出。"""
+    第二份準備好的資料夾，送出後就拿掉；中途關站時留著，重開看得出第二份還沒送出。``card``：沒指定卡的是 None。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    card: int = Field(ge=0)
+    card: int | None = Field(ge=0)
     start_from: dict[str, str]
     detail: str
     job_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda value: value is None)

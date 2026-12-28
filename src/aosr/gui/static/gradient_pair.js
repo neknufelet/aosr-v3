@@ -11,8 +11,21 @@ const PAIR_BAD = new Set(["failed", "surrogate_refused", "interrupted", "endpoin
 
 function groupOf(job) { return job.group || job.job_id; }
 function cardOf(job) { return job.plan.request.gpu_index ?? null; }
-// 沒指定卡就開的舊紀錄沒有卡號。
+// 沒指定卡就開的沒有卡號。
 function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
+// 同一次的那幾份怎麼排、怎麼叫：各在一張卡上就照卡號排、叫「卡 1」「卡 2」；沒指定卡、或先後開在同一張卡上的照開的順序叫「第 1 份」「第 2 份」。
+function onOwnCards(members) {
+  const cards = [...members.map(cardOf), ...(members.length === 1 && members[0].not_opened ? [members[0].not_opened.card ?? null] : [])];
+  return !cards.includes(null) && new Set(cards).size === cards.length;
+}
+function inOrder(members) {
+  const own = onOwnCards(members);
+  return [...members].sort((a, b) => (own ? cardOf(a) - cardOf(b) : 0) || a.created_at - b.created_at);
+}
+function runName(job, members) {
+  return onOwnCards(members) ? cardText(cardOf(job)) : `第 ${inOrder(members).findIndex((one) => one.job_id === job.job_id) + 1} 份`;
+}
+function missingName(missing, other) { return onOwnCards([other]) ? cardText(missing.card) : "第 2 份"; }
 // 這一份用哪個算；用顯卡、沒指定哪一張的只說顯卡。
 function whereText(job) { return job.plan.request.device === "cpu" ? "處理器" : cardOf(job) === null ? "顯卡" : cardText(cardOf(job)); }
 
@@ -23,8 +36,7 @@ function pairOf(jobId) {
   for (const job of knownJobs) groupSeen.set(job.job_id, groupOf(job));
   const chosen = knownJobs.find((job) => job.job_id === jobId) || knownJobs.find((job) => groupOf(job) === groupSeen.get(jobId));
   if (!chosen) return [];
-  const members = knownJobs.filter((job) => groupOf(job) === groupOf(chosen))
-    .sort((a, b) => (cardOf(a) ?? -1) - (cardOf(b) ?? -1) || a.created_at - b.created_at);
+  const members = inOrder(knownJobs.filter((job) => groupOf(job) === groupOf(chosen)));
   return members.length > 1 || chosen.not_opened ? members : [];
 }
 
@@ -37,6 +49,8 @@ function namesText(names) {
 function startFromText(from) { return namesText(Object.values(from || {}).map(brief)); }
 // 每一面從哪種材料開始；舊紀錄算不出來的照講。
 function startLine(from) { return Object.keys(from || {}).length ? `從 ${startFromText(from)} 開始` : "起點未記錄"; }
+// 會開的那幾份：「卡 1 從 48K 玻璃棉、卡 2 從 24K 玻璃棉 開始」；沒有卡號的不寫卡。
+function runsLine(runs) { return `${runs.map((run) => `${run.card ? `${run.card} ` : ""}從 ${startFromText(run.start_from)}`).join("、")} 開始`; }
 
 // 給人看的分數：伺服器給了就照它（跑完的是結果檔裡的最終分數，讀不到就是沒有）；一張卡的電腦沒有那一格，照舊用進度裡的。
 function lastValue(job) {
@@ -84,7 +98,7 @@ function ranFor(job) {
   return Number.isFinite(seconds) ? `跑了 ${window.durationWords(Math.max(0, Math.round(seconds)))}` : null;
 }
 
-function pairCard(job, better) {
+function pairCard(job, better, name) {
   // 這一份自己讀不到（不管現在看的是哪一份）：清單上的舊狀態不能拿來按，跟頁底、jobAction 同一個讀取結果。
   const lost = jobLost(job.job_id), actions = lost ? {} : job.actions;
   const rounds = job.progress && Number.isFinite(job.progress.rounds_done) ? `做完 ${job.progress.rounds_done} 輪` : null;
@@ -92,7 +106,7 @@ function pairCard(job, better) {
     ? el("button", {type: "button", class: css, "data-action": id, text, on: {click: action}}) : null;
   const scores = scoresOf(job), wall = versusWall(scores);
   return el("div", {class: "pair-card" + (better === job.job_id ? " better" : ""), "data-job": job.job_id},
-    el("h3", {text: cardText(cardOf(job))}),
+    el("h3", {text: name}),
     el("p", {class: "pair-score"}, el("span", {text: "04 總分 "}), el("b", {text: scores.total === null ? "還沒有" : scores.total.toFixed(2)}),
       better === job.job_id ? el("span", {class: "pair-better", text: "較好（總分較低）"}) : null),
     el("p", {class: "pair-wall", text: wall || ""}),
@@ -120,7 +134,7 @@ function missingText(missing) { return missing.job_id ? "還沒送出" : "沒開
 function missingCard(missing, other) {
   const running = ["checking", "searching", "stopping"].includes(other.state);
   return el("div", {class: "pair-card missing", "data-job": `missing:${other.job_id}`},
-    el("h3", {text: cardText(missing.card)}),
+    el("h3", {text: missingName(missing, other)}),
     el("p", {class: "pair-from", text: startLine(missing.start_from)}),
     el("p", {class: "pair-state bad-word", text: missingText(missing) + (running ? "，另一份照跑" : "")}),
     running || SEARCHED.has(other.state) ? el("p", {class: "hint", text: "按「另開一次最佳化材料…」再開始，可以補開這一份。"}) : null,
@@ -165,7 +179,7 @@ function showPair() {
   const spot = pairSpot();
   // 點開看原因的那一格不要被每 5 秒的更新關掉。
   const open = Boolean(byId("pair-cards").querySelector(".missing details[open]"));
-  byId("pair-cards").replaceChildren(...members.map((job) => pairCard(job, better)), ...(missing ? [missingCard(missing, members[0])] : []));
+  byId("pair-cards").replaceChildren(...members.map((job) => pairCard(job, better, runName(job, members))), ...(missing ? [missingCard(missing, members[0])] : []));
   if (open && missing) byId("pair-cards").querySelector(".missing details").open = true;
   restoreSpot(changed ? null : spot);
 }
@@ -229,13 +243,12 @@ function spentText(seconds) { return seconds < 60 ? "不到 1 分" : window.dura
 // 放進 04 的是另一份時，這一份不算在等人，照放進去的那一份排。
 function arrangeRecords(found) {
   const order = RECORD_GROUPS.map(([key]) => key), rows = found.map((group) => {
-    const kept = group.members.map((job, index) => ({job, one: group.seen[index]})).sort((a, b) => (cardOf(a.job) ?? -1) - (cardOf(b.job) ?? -1));
-    const members = kept.map(({job}) => job), seen = kept.map(({one}) => one);
+    const members = inOrder(group.members), seen = members.map((job) => group.seen[group.members.indexOf(job)]);
     const placed = seen.some((one) => one.kind === "done");
     const ranks = seen.map((one) => { const at = order.indexOf(one.kind); return at < 0 ? order.length - 1 : one.kind === "wait" && placed ? order.length : at; });
     const lead = ranks.indexOf(Math.min(...ranks)), missing = members.length === 1 ? members[0].not_opened : null, alone = members.length === 1 && !missing;
-    const words = members.map((job, index) => ({text: `${alone ? "" : `${cardText(cardOf(job))}：`}${recordWords(seen[index])}`, bad: seen[index].kind === "bad"}));
-    if (missing) words.push({text: `${cardText(missing.card)}：${missingText(missing)}`, bad: true});
+    const words = members.map((job, index) => ({text: `${alone ? "" : `${runName(job, members)}：`}${recordWords(seen[index])}`, bad: seen[index].kind === "bad"}));
+    if (missing) words.push({text: `${missingName(missing, members[0])}：${missingText(missing)}`, bad: true});
     return {members, lead, key: order[ranks[lead]] || "wait", words, at: members[0].created_at, time: dayWords(members[0].created_at), spent: spentWords(members[lead])};
   }).sort((a, b) => b.at - a.at);
   return RECORD_GROUPS.map(([key, title]) => ({key, title, rows: rows.filter((row) => row.key === key)})).filter((group) => group.rows.length);
@@ -245,11 +258,13 @@ function arrangeRecords(found) {
 
 function hideRepeat() { byId("repeat-ask").hidden = true; }
 
-// action：伺服器給的「照樣再跑一次」（要問的那一句與鈕上的字）；按了才送。
-function askRerun(action) {
+// actions：伺服器給的那幾個選法（要問的那一句、鈕上的字、各會開哪幾份）；按了哪一個才送哪一個。只有一個、又只開一份時不必再寫會開什麼。
+function askRerun(actions) {
   const choice = (id, text, css, run) => el("button", {type: "button", id, class: css, text, on: {click: run}});
-  byId("repeat-ask").replaceChildren(el("p", {text: action.confirm}),
-    el("p", {class: "actions"}, choice("repeat-all", action.label, null, () => start(true)), choice("repeat-cancel", "不跑了", "quiet", hideRepeat)));
+  const ids = {fresh: "repeat-new", rerun: "repeat-all"}, plain = actions.length === 1 && actions[0].runs.length === 1;
+  byId("repeat-ask").replaceChildren(el("p", {text: actions[0].confirm}), ...actions.map((action) => el("p", {class: "actions"},
+    choice(ids[action.id], action.label, null, () => start(action)), plain ? choice("repeat-cancel", "不跑了", "quiet", hideRepeat) : el("span", {class: "hint", text: runsLine(action.runs)}))),
+    ...(plain ? [] : [el("p", {class: "actions"}, choice("repeat-cancel", "不跑了", "quiet", hideRepeat))]));
   byId("repeat-ask").hidden = false;
   byId("repeat-cancel").focus({preventScroll: true});
 }

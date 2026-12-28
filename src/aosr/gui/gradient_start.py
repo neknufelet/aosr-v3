@@ -31,8 +31,8 @@ from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_launch import (
-    NOT_SENT_TEXT, Groups, Presets, has_data, not_opened, read_groups, refuse_busy, refuse_unsettled,
-    start_names,
+    Groups, Presets, clear_sent_notes as _clear_sent_notes, clear_unsent as _clear_unsent, launch_runs, read_groups, refuse_busy,
+    refuse_unsettled, start_names, write_note as _write_note,
 )
 from aosr.gui.gradient_plan import (
     SearchPlan, start_arguments,
@@ -210,58 +210,6 @@ def _repeat(opening: Opening, same: SameRuns, starts: Mapping[Which, Presets], c
 # ---- 同一次的兩份 ----
 
 
-def _drop(jobs: GradientJobs, job_id: str) -> None:
-    """清掉只準備到一半的資料夾。有 ``job.json`` 的一律不碰：送出前就會寫，那個服務可能晚一點才起來。
-    呼叫端要有持有證明：剛才自己開的，或直解工作的紀錄上記著它（舊工作記的不算，由呼叫端擋）。"""
-    directory = jobs._dir(job_id)
-    if directory.is_dir() and not (directory / "job.json").is_file() and not has_data(directory):
-        shutil.rmtree(directory, ignore_errors=True)
-
-
-def _write_note(jobs: GradientJobs, job_id: str, note: NotOpened | None) -> None:
-    """改這一份記的「另一份沒開起來」。寫不進去只留記錄：服務已經開了，殘留的記號遇到真的在的另一份就不算數。"""
-    try:
-        job = jobs._job(job_id)
-        if job.not_opened != note and job_admitted(jobs._dir(job_id)):
-            jobs._save(job.model_copy(update={"not_opened": note}))
-    except OSError:
-        _LOG.warning("同一次的另一份沒開起來，原因寫不進 %s", job_id, exc_info=True)
-
-
-def _was_sent(jobs: GradientJobs, job_id: str) -> bool:
-    """確定這一份的服務真的開了：寫過東西（一起來就開輸出檔）、還在跑或有離開碼。查不到、或只是準備好還沒開的都不算。"""
-    try:
-        job = jobs._job(job_id)
-        if not job.steps:
-            return False
-        if has_data(jobs._dir(job_id)):
-            return True
-        state, record = jobs._step_state(job, 0)
-    except (LaunchFailed, OSError, ValueError, subprocess.TimeoutExpired):
-        return False
-    return state == "running" or (record is not None and record.exit_code is not None)
-
-
-def _not_sent_is_stale(jobs: GradientJobs, job: GradientJob) -> bool:
-    """這一份還記著「另一份還沒送出」，其實另一份已經送出了：兩份送完、網頁在回寫之前中斷才會這樣（#2095）。"""
-    return job.not_opened is not None and job.not_opened.job_id is not None and _was_sent(jobs, job.not_opened.job_id)
-
-
-def _clear_sent_notes(jobs: GradientJobs) -> None:
-    """清掉上面那種殘留的記號。呼叫端拿著開跑鎖與工作鎖；只在真的要開跑時叫，看清單不清（:func:`read_groups` 本來就不算它）。"""
-    for job in jobs._jobs():
-        if job_admitted(jobs._dir(job.job_id)) and _not_sent_is_stale(jobs, job):
-            _write_note(jobs, job.job_id, None)
-
-
-def _clear_unsent(jobs: GradientJobs, scheme_id: str) -> None:
-    """真的要開之前（兩把鎖都在手上）收掉這份方案上次準備好、還沒送出網頁就中斷的資料夾。"""
-    for job in jobs._jobs():
-        if (job.scheme_id == scheme_id and job.not_opened is not None and job.not_opened.job_id is not None
-                and job_admitted(jobs._dir(job.job_id))):
-            _drop(jobs, job.not_opened.job_id)
-
-
 def _joined(same: SameRuns, opening: Opening, which: Which, groups: Groups) -> GradientJob | None:
     """只補開一份時，跟同樣輸入、另一種起點的那一份算同一次；它已經有伴就不併。"""
     other = next((presets for key, presets in _starts(opening.plan, opening.settings).items() if key != which), None)
@@ -372,67 +320,4 @@ def open_searches(jobs: GradientJobs, opening: Opening, *, auto: bool, asked: As
             shutil.rmtree(jobs._dir(job_id), ignore_errors=True)
         raise
     _clear_unsent(jobs, opening.scheme_id)
-    if len(written) == 2:
-        return jobs.view(_launch_both(jobs, written[0], written[1]))
-    return jobs.view(_launch_one(jobs, written[0], chosen.partner))
-
-
-Written = tuple[GradientJob, list[str]]
-
-
-def _did_not_open(jobs: GradientJobs, job: GradientJob, error: Exception) -> bool:
-    """有離開碼、或還沒走到開服務就寫檔失敗＝確定沒開；逾時又查不出來的回假，可能真的在跑。"""
-    if isinstance(error, OSError):
-        return True
-    try:
-        return jobs._exit(job.job_id, 0) is not None
-    except (OSError, ValueError):
-        return False
-
-
-def _launch_one(jobs: GradientJobs, written: Written, partner: GradientJob | None) -> GradientJob:
-    """只開一份。補進 ``partner`` 那一次的，確定沒開就把原因記在 ``partner``；沒有伴的照舊留一筆失敗的紀錄。"""
-    job, arguments = written
-    if partner is not None:
-        _write_note(jobs, partner.job_id, not_opened(job, NOT_SENT_TEXT, sent=False))
-    try:
-        opened = jobs._launch(job, "start", arguments, card=job.plan.request.gpu_index)
-    except (LaunchFailed, OSError) as error:
-        if partner is not None:
-            missed = _did_not_open(jobs, job, error)
-            _write_note(jobs, partner.job_id, not_opened(job, str(error)) if missed else None)
-            if missed:
-                _drop(jobs, job.job_id)
-        raise
-    if partner is not None:
-        _write_note(jobs, partner.job_id, None)
-    return opened
-
-
-def _launch_both(jobs: GradientJobs, first: Written, second: Written) -> GradientJob:
-    """兩份各開一次，回開成的第一份；都開不起來才丟錯。送第一份之前先在它的紀錄記「第二份還沒送出」。"""
-    opened: list[GradientJob] = []
-    errors: list[Exception] = []
-    missed: list[GradientJob] = []
-    sent: list[str] = []
-    for (job, arguments), waiting in ((first, second[0]), (second, None)):
-        note = None if waiting is None else not_opened(waiting, NOT_SENT_TEXT, sent=False)
-        if missed:  # 第一份確定沒開：原因先寫進第二份自己的紀錄，再送
-            note = not_opened(missed[0], str(errors[0]))
-        job = job.model_copy(update={"not_opened": note})
-        try:
-            opened.append(jobs._launch(job, "start", arguments, card=job.plan.request.gpu_index))
-        except (LaunchFailed, OSError) as error:
-            _LOG.warning("同一次的兩份裡有一份沒開起來：%s", error)
-            errors.append(error)
-            if _did_not_open(jobs, job, error):
-                missed.append(job)
-                continue
-        sent.append(job.job_id)
-    if sent and not (missed and missed[0].job_id == first[0].job_id):  # 第一份送出了：換成第二份的結果
-        _write_note(jobs, first[0].job_id, not_opened(missed[0], str(errors[-1])) if missed else None)
-    for job in missed:
-        _drop(jobs, job.job_id)
-    if not opened:
-        raise errors[0]
-    return jobs._job(opened[0].job_id)
+    return jobs.view(launch_runs(jobs, written, chosen.partner))

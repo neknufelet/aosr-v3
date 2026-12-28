@@ -7,6 +7,8 @@
 - ``carry.json`` 在工作資料夾裡就是開著（開跑時寫）；沒有這個檔的（關掉的、舊紀錄）一切照舊。裡面另記沒接下去的原因。
 - 同一次的兩份：搜尋都結束了，一份一份把完整的 04 算出來；都算完才照正式判定（:data:`formal_judge`，只看 04 總分，搜尋分數不參與）
   把較好的那一份放進 04，畫面標「較好」用的也是同一個判定（:func:`comparison`）。一份沒算成就放算成的那一份。
+- 後來才補開的那一份（一張卡一次一份、或只開沒跑過的）：同一次的另一份早就放進 04 了，它照樣自動算完自己的 04 再比；比較好才放進去，
+  不然就留著原來那一份。兩份一起開、人自己先挑了一份放進去的，另一份照舊不再往下接。
 - 停止：被停的那一步不接下一步。剛好在兩步之間按停止，記在正要接下去的那一份上（:func:`stop_target`，跟畫面同一個判斷）；
   停掉還在跑的那一份，已經做完、在等它的另一份也記下不接（:func:`hold_waiting`）。接續那一支在開跑鎖裡重讀，看到就不開。
 - 舊流程的工作只准看（#2208）：記號照讀，但不替它寫任何一格，也不接下一步。
@@ -14,7 +16,9 @@
 """
 from __future__ import annotations
 
+import json
 import logging
+import math
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -191,13 +195,14 @@ _STOPPED_STATES: Final = frozenset(("stopped", "stopping", "interrupted", "endpo
 
 
 def chosen_of(jobs: GradientJobs, members: Sequence[GradientJob], states: Mapping[str, str]) -> GradientJob | None:
-    """04 都算完之後放哪一份：正式判定較好的；總分一樣或挑出同一套材料就放最近開的；只有一份算成就是那一份。分不出來是 None。"""
+    """04 都算完之後放哪一份：正式判定較好的；總分一樣或挑出同一套材料就留著已經在 04 的、
+    都還沒放就放最近開的；只有一份算成就是那一份。分不出來是 None。"""
     done = [one for one in members if states[one.job_id] == "done"]
     if len(done) < 2:
         return done[0] if done else None
     found = comparison(jobs, done, states)
     if found.state in ("tied", "same_spec"):
-        return max(done, key=lambda one: one.created_at)
+        return max(done, key=lambda one: (_adopted(jobs, one), one.created_at))
     return next((one for one in done if one.job_id == found.winner), None)
 
 
@@ -255,16 +260,33 @@ def _adopted(jobs: GradientJobs, job: GradientJob) -> bool:
     return (jobs._dir(job.job_id) / ADOPTED_FILE).is_file()
 
 
+def _placed(jobs: GradientJobs, members: Sequence[GradientJob]) -> GradientJob | None:
+    """這一次已經放進 04、之後也沒有再補開別份的那一份；補開過就回 None，新的那一份照樣往下接。"""
+    placed = [one for one in members if _adopted(jobs, one)]
+    if not placed or any(one.created_at > _adopted_at(jobs, placed[0]) for one in members if one not in placed):
+        return None
+    return placed[0]
+
+
+def _adopted_at(jobs: GradientJobs, job: GradientJob) -> float:
+    """什麼時候放進 04 的；讀不到就當成最晚，不再自動往下接。"""
+    try:
+        found = json.loads((jobs._dir(job.job_id) / ADOPTED_FILE).read_text(encoding="utf-8"))
+        return float(found["created_at"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return math.inf
+
+
 def next_step(jobs: GradientJobs, members: Sequence[GradientJob], states: Mapping[str, str]) -> NextStep | None:
     """同一次的都沒在跑時接哪一步：搜尋做完的先一份一份算 04（整台一次一件，照卡的順序），都算完才挑一份放進 04。
-    還有一份在跑、已經有一份放進 04、那一步試過或取消過，都是 None。"""
-    if any(is_running(jobs, one) or _adopted(jobs, one) for one in members):
+    還有一份在跑、已經有一份放進 04（之後沒再補開別份）、較好的那一份早就在 04、那一步試過或取消過，都是 None。"""
+    if any(is_running(jobs, one) for one in members) or _placed(jobs, members) is not None:
         return None
     left = [one for one in members if states[one.job_id] == "searched" and ended_well(jobs, one)]
     if left:
         return NextStep(left[0], "endpoint") if still_wanted(jobs, left[0], members) else None
     chosen = chosen_of(jobs, members, states)
-    return NextStep(chosen, "adopt") if chosen is not None and still_wanted(jobs, chosen) else None
+    return NextStep(chosen, "adopt") if chosen is not None and not _adopted(jobs, chosen) and still_wanted(jobs, chosen) else None
 
 
 def _going(jobs: GradientJobs, members: Sequence[GradientJob], states: Mapping[str, str]) -> NextStep | None:
@@ -336,9 +358,11 @@ def standing(jobs: GradientJobs, job: GradientJob, state: str, groups: Groups) -
     members = carried_members(jobs, job, groups)
     states = member_states(jobs, members)
     running = next((one for one in members if is_running(jobs, one)), None)
-    placed = next((one for one in members if _adopted(jobs, one)), None)
-    step = _going(jobs, members, states)
-    follow = running or placed or (None if step is None else step.job) or chosen_of(jobs, members, states) or next(
+    step, chosen = _going(jobs, members, states), chosen_of(jobs, members, states)
+    placed = _placed(jobs, members)
+    if placed is None and running is None and step is None and chosen is not None and _adopted(jobs, chosen):
+        placed = chosen  # 補開的那一份算完、比輸了：放進 04 的還是原來那一份
+    follow = running or placed or (None if step is None else step.job) or chosen or next(
         (one for kind in ("done", "searched") for one in members if states[one.job_id] == kind), None)
     seen = None if follow is None else follow.job_id
     if state not in ("searched", "done"):

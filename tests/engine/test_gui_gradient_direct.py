@@ -47,9 +47,9 @@ class Page(NamedTuple):
         assert answer.status_code == 200, answer.text
         return cast(Record, answer.json())
 
-    def start(self, shown: Record, **changes: object) -> httpx.Response:
-        """照畫面給的那一份送：預覽代號、第一個動作與它的確認碼。"""
-        action, = cast(list[Record], shown["actions"])
+    def start(self, shown: Record, pick: str | None = None, /, **changes: object) -> httpx.Response:
+        """照畫面給的那一份送：預覽代號、那個動作與它的確認碼。給了兩個動作時 ``pick`` 要講按哪一個。"""
+        action, = (one for one in cast(list[Record], shown["actions"]) if pick in (None, one["id"]))
         order = {"plan_id": shown["plan_id"], "action": action["id"], "parameters": {"carry_on": False}, "confirmation_id": action["confirmation_id"]}
         return cast(httpx.Response, self.client.post(f"{START}?checked={shown['input_version']}", json=order | changes, headers=VIEW))
 

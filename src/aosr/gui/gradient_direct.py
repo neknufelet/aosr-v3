@@ -3,15 +3,21 @@
 分區頁上的每一種設定（准用清單、可調範圍、深度上限、背後換材料、左右對稱、固定區）都照單交給計算；直接求解排不出來的
 （:class:`aosr.gradient.direct_plan.UnsupportedDirectScheme`）當場講明，不默默丟掉、也不改走別的算法。
 
-**預覽**　讀現在的方案、設計設定與材料庫，排出搜尋計畫、連每一片切在哪都排一次，把整份內容（快照、參數、設定與程式指紋、起點、分派、
+**預覽**　讀現在的方案、設計設定與材料庫，排出搜尋計畫、連每一片切在哪都排一次，把整份內容（快照、參數、設定與程式指紋、會開哪幾份、
 已經跑完的同一份、確認碼）存成 ``gradient-plans/<plan_id>.json`` 才回覆；``plan_id`` 就是那份內容的雜湊，內容一樣就是同一份。
+
+**會開哪幾份**　有兩張以上的卡、又沒指定用哪一張：空著的卡各開一份，第 2 份從別種材料開始（:mod:`aosr.gui.second_start`），兩份算同一次
+（``batch`` 相同）。指定了卡、用處理器、只有一張卡：一次一份。只開一份時，同一題（除了從哪種材料開始、用哪張卡，其餘都一樣）
+已經有一份從別種材料開始、還沒有伴的，就跟它算同一次，畫面才比得到兩份的 04。裡面有跑完過的先問：「只開沒跑過的」照樣併進那一次，
+「全部重跑」是新的一次。沒有開得了的就一個動作都不給。
 
 **開跑**　只收預覽的代號、選哪個動作、要不要自動接到 04、確認碼。整段拿著整台共用的開跑鎖：
 
 1. 這一份預覽已經送出過就回原來那個工作（連按、回覆遺失重送都一樣），不再開；
-2. 照現在的內容重新預覽一次，跟按下的那一份不同就不開，附新的預覽；
+2. 照現在的內容重新預覽一次，跟按下的那一份不同（空著的卡變了也算）就不開，附新的預覽；
 3. 別份預覽開的同一個搜尋正在跑，也回那一個；已經跑完的要先確認；別的計算在跑就不開；
-4. 先記「這份預覽送出的是哪個工作」再開服務。中途當掉的，下次按只有確定那個服務沒跑過、也不會再跑，才補開。
+4. 先記「這份預覽送出的是哪幾個工作」再開服務。中途當掉的，下次按只有確定那幾個服務都沒跑過、也不會再跑，才重開；
+   兩份只送出一份的，再預覽一次補得開另一份。
 """
 from __future__ import annotations
 
@@ -23,10 +29,10 @@ import shutil
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Final, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -41,10 +47,12 @@ from aosr.gradient.direct_cuts import wall_cuts
 from aosr.gradient.direct_plan import UnsupportedDirectScheme, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
-from aosr.gui.gradient_cards import ActionRefused, selectable
+from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
 from aosr.gui.gradient_carry import write_carry
 from aosr.gui.gradient_exec import LostExit
-from aosr.gui.gradient_launch import SEARCHED_STATES, plan_view, refuse_busy, refuse_unsettled
+from aosr.gui.gradient_launch import (
+    SEARCHED_STATES, clear_sent_notes, clear_unsent, launch_runs, plan_view, read_groups, refuse_busy, refuse_unsettled,
+)
 from aosr.gui.gradient_plan import (
     DEFAULT_MOUNT, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
 )
@@ -56,6 +64,7 @@ from aosr.gui.gradient_records import (
 from aosr.gui.gradient_resumable import CannotResume, program_now
 from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.own_files import managed_cache_root
+from aosr.gui.second_start import no_second_reason, second_start
 from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_construction import OriginalReader
@@ -72,11 +81,13 @@ _LOG = logging.getLogger(__name__)
 PLANS_DIR: Final = "gradient-plans"
 PLAN_VERSION: Final = "aosr.gui.gradient_plan.v1"
 _SHA256: Final = r"^[0-9a-f]{64}$"
-ActionId = Literal["start", "rerun"]
+# fresh＝只開還沒跑過的起點；rerun＝這幾份都重跑。
+ActionId = Literal["start", "fresh", "rerun"]
 Execution = Literal["gpu", "local"]
 # 計算裝置，第一個是預設（``local`` 是這台電腦的處理器）。顯卡用不了時照講，不會自己改用處理器。
 SOLVED_ON: tuple[Execution, ...] = ("gpu", "local")
 _FROZEN: Final = ConfigDict(frozen=True, extra="forbid", strict=True, allow_inf_nan=False)
+_STORED: Final = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 CPU_TEXT: Final = "用處理器算，可能要好幾天。"
 SETTINGS_COPY: Final = "search-settings.toml"
@@ -84,7 +95,11 @@ _SECONDS_PER_HOUR: Final = 3600
 _MOST_TEMPLATE_HOURS: Final = 8760  # 一年；只擋填錯的（再大換成秒會溢位），不是建議值
 _TEMPLATE_LIMIT: Final = re.compile(r"(?ms)(^\[templates\][^\n]*\n(?:(?!^\[).)*?^max_seconds[ \t]*=[ \t]*)\d[\d_]*")
 CHANGED_TEXT: Final = "預覽之後有東西改過了，這次沒有開跑；已照現在的內容重新預覽，看過再按一次"
+MOVED_TEXT: Final = "能用的卡剛變了，這次沒有開跑；已照現在的重新預覽，看過再按一次"
+ALL_TAKEN_TEXT: Final = "每張卡都有搜尋在跑，等其中一份做完或先停掉"
+SAME_GOING_TEXT: Final = "同樣的搜尋正在跑，不用再開"
 REPEAT_TEXT: Final = "同樣的搜尋已經跑完，再跑會得到一樣的結果"
+HALF_REPEAT_TEXT: Final = "其中一份已經跑完，再跑會得到一樣的結果"
 _LOOK_AGAIN: Final = "看過新的預覽再按一次"
 
 
@@ -126,10 +141,40 @@ class StartOrder(BaseModel):
 
 # ---- 存下來的 ----
 
-class PlanContent(BaseModel):
-    """一份預覽的全部內容；``plan_id`` 就是它的雜湊。"""
+class PlannedRun(BaseModel):
+    """會開的一份：整份搜尋參數（起點與哪張卡都在裡面），與每一片從哪種材料開始（顯示名）。"""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    model_config = _STORED
+    plan: DirectPlan
+    start_from: dict[str, str]
+
+    @property
+    def card(self) -> int | None:
+        return self.plan.request.gpu_index
+
+    @property
+    def presets(self) -> tuple[str | None, ...]:
+        return self.plan.presets
+
+    def on(self, card: int | None) -> PlannedRun:
+        request = self.plan.request.model_copy(update={"gpu_index": card})
+        return self.model_copy(update={"plan": self.plan.model_copy(update={"request": request})})
+
+
+class Offer(BaseModel):
+    """一個按得下去的動作：會開哪幾份、跟哪一份工作算同一次（沒有是 None）；裡面有跑完過的才有確認碼。"""
+
+    model_config = _STORED
+    id: ActionId
+    runs: tuple[PlannedRun, ...]
+    joins: str | None
+    confirmation_id: str | None
+
+
+class PlanContent(BaseModel):
+    """一份預覽的全部內容；``plan_id`` 就是它的雜湊。``plan``、``start_from`` 是照人選的那一種起點排的；真的會開的在 ``offers``。"""
+
+    model_config = _STORED
     schema_version: Literal["aosr.gui.gradient_plan.v1"] = PLAN_VERSION
     scheme_id: str
     input_version: str
@@ -140,7 +185,8 @@ class PlanContent(BaseModel):
     started_with: StartedWith
     finished: tuple[str, ...]
     ended: tuple[str, ...]  # 同一個搜尋跑過、沒搜完就停了的那幾個：多一個就是新的一份預覽，按下去才會另開
-    confirmation_id: str | None
+    offers: tuple[Offer, ...]
+    fewer_reason: str | None  # 兩張卡卻只開一份、或一份都開不了的原因
     scheme: str
     design: str | None
     library: str | None
@@ -151,11 +197,11 @@ class PlanContent(BaseModel):
 
 
 class SentRecord(BaseModel):
-    """這份預覽送出的是哪個工作；寫好才開服務。"""
+    """這份預覽送出的是哪幾個工作；寫好才開服務。"""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _STORED
     plan_id: str = Field(pattern=_SHA256)
-    job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    job_ids: tuple[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")], ...] = Field(min_length=1)
 
 
 def _digest(document: object) -> str:
@@ -165,8 +211,8 @@ def _digest(document: object) -> str:
 class PlanChanged(ActionRefused):
     """現在的內容跟按下的那一份預覽不同；``parameters`` 照原本選的重新預覽。"""
 
-    def __init__(self, parameters: PlanParameters | None) -> None:
-        super().__init__(CHANGED_TEXT)
+    def __init__(self, parameters: PlanParameters | None, text: str = CHANGED_TEXT) -> None:
+        super().__init__(text)
         self.parameters = parameters
 
 
@@ -174,8 +220,7 @@ class NeedsConfirmation(PlanChanged):
     """同樣的搜尋已經跑完，要帶確認碼才再跑一次。"""
 
     def __init__(self, parameters: PlanParameters) -> None:
-        super().__init__(parameters)
-        self.args = (REPEAT_TEXT,)
+        super().__init__(parameters, REPEAT_TEXT)
 
 
 # ---- 預覽 ----
@@ -264,6 +309,120 @@ def _start_names(plan: SearchPlan, settings: MaterialGradientSettings, labels: M
     return found
 
 
+class _Before(NamedTuple):
+    """同一題以前開過的工作（新的在前），照現在的樣子分三種；從來沒真的跑起來的都不算。"""
+
+    going: tuple[GradientJob, ...]
+    finished: tuple[GradientJob, ...]
+    ended: tuple[GradientJob, ...]
+
+
+def _question(plan: DirectPlan) -> str:
+    """同一題：除了從哪種材料開始、用哪張卡，其餘搜尋參數都一樣。步數比真的會跑的那個數字：沒填跟明寫預設值是同一題。"""
+    request = plan.request.model_copy(update={"gpu_index": None, "family": None, "max_steps": None})
+    return _digest(plan.model_copy(update={"presets": (), "family": "", "request": request}).model_dump(mode="json"))
+
+
+def _before(jobs: GradientJobs, scheme_id: str, version: str, started: StartedWith, plan: DirectPlan) -> _Before:
+    """同樣的輸入、設定與程式開過的同一題。呼叫端拿著工作鎖。"""
+    question, kinds = _question(plan), dict[str, list[GradientJob]](going=[], finished=[], ended=[])
+    for job in jobs._jobs():
+        if (not job.steps or not isinstance(job.plan, DirectPlan) or job.started_with != started
+                or (job.scheme_id, job.input_version) != (scheme_id, version) or _question(job.plan) != question):
+            continue
+        if jobs._state(job, jobs.folder(job), probe=False) in SEARCHED_STATES:
+            kinds["finished"].append(job)
+        elif jobs._step_state(job, len(job.steps) - 1)[0] == "running":
+            kinds["going"].append(job)
+        elif _ran(jobs, job):
+            kinds["ended"].append(job)
+    return _Before(**{kind: tuple(found) for kind, found in kinds.items()})
+
+
+def _presets(jobs: Iterable[GradientJob]) -> frozenset[tuple[str | None, ...]]:
+    return frozenset(job.plan.presets for job in jobs)
+
+
+def _ids(jobs: Iterable[GradientJob], runs: Sequence[PlannedRun]) -> tuple[str, ...]:
+    """這幾種起點開過的那幾份的代號。"""
+    wanted = {run.presets for run in runs}
+    return tuple(sorted(job.job_id for job in jobs if job.plan.presets in wanted))
+
+
+def _second(jobs: GradientJobs, found: tuple[Scheme, DirectPlan, SearchMaterials, tuple[LibraryEntry, ...]], labels: Mapping[str, str],
+            places: Mapping[str, str]) -> tuple[PlannedRun | None, str]:
+    """第 2 種起點，或沒有的原因。它是程式挑的：排不出來就只開第 1 種，不把整間擋掉。"""
+    scheme, plan, materials, entries = found
+    presets = second_start(plan, materials.settings)
+    if presets is None:
+        return None, no_second_reason(plan)
+    other = plan.model_copy(update={"presets": presets})
+    try:
+        _check_direct(jobs, scheme, other, materials, entries, places)
+    except UnsupportedDirectScheme as error:
+        return None, f"另一種起點排不出來：{error}"
+    return PlannedRun(plan=other, start_from=_start_names(other, materials.settings, labels)), ""
+
+
+def _deal(runs: Iterable[PlannedRun], cards: Iterable[int | None]) -> tuple[PlannedRun, ...]:
+    """照順序一份配一張卡；卡不夠的不開。"""
+    return tuple(run.on(card) for run, card in zip(runs, cards, strict=False))
+
+
+def _joins(jobs: GradientJobs, runs: Sequence[PlannedRun], starts: Sequence[PlannedRun], before: _Before) -> str | None:
+    """只開一份時跟哪一份工作算同一次：同一題、從別種材料開始、在跑或跑完了、還沒有伴的；這次的另一種起點優先，其次最近開的。"""
+    if len(runs) != 1:
+        return None
+    mine, alive = {run.presets for run in starts}, read_groups(jobs, jobs._jobs()).alive
+    alone = [job for job in (*before.going, *before.finished) if job.plan.presets != runs[0].presets and len(alive.get(job.group, ())) == 1]
+    return min(alone, key=lambda job: (job.plan.presets not in mine, -job.created_at)).job_id if alone else None
+
+
+def _running(jobs: GradientJobs) -> Running:
+    """查不到服務清單時當成沒有：預覽照講原因、不給按，真的要開時照舊丟錯。"""
+    try:
+        return jobs._running_cards()
+    except LaunchFailed:
+        return ()
+
+
+class _Choice(NamedTuple):
+    """這一刻按得下去的動作，與兩張卡卻只開一份、或一份都開不了的原因。"""
+
+    offers: tuple[Offer, ...]
+    fewer_reason: str | None
+
+
+def _choose(jobs: GradientJobs, starts: Sequence[PlannedRun], cards: tuple[int, ...], why: str, before: _Before, bound: object) -> _Choice:
+    """``cards``：要自動分的那幾張；空的是照指定的（或整台）只開一份。``bound``：確認碼另外要綁的內容。呼叫端拿著工作鎖。"""
+    going, done = _presets(before.going), _presets(before.finished)
+    running = _running(jobs) if cards else ()
+    free = [card for card in cards if blocker(running, card) is None] if cards else [starts[0].card]
+    idle = [run for run in starts if not cards or run.presets not in going]
+    planned, fresh = _deal(idle, free), _deal([run for run in idle if run.presets not in done], free)
+    if not planned:
+        return _Choice((), SAME_GOING_TEXT if free else ALL_TAKEN_TEXT)
+    reason = None
+    if cards and len(planned) == 1:
+        other = next((job for job in before.going if job.plan.presets in {run.presets for run in starts}), None)
+        taken = next((card for card in cards if card not in free), None)
+        reason = (why if len(starts) == 1 else f"{_card_label(other.plan.request.gpu_index) or ''} 正在跑另一個起點".strip() if other is not None
+                  else f"{_card_label(taken)} 在用" if taken is not None else None)
+    if not any(run.presets in done for run in planned):
+        return _Choice((Offer(id="start", runs=planned, joins=_joins(jobs, planned, starts, before), confirmation_id=None),), reason)
+
+    def confirmed(action: ActionId, runs: tuple[PlannedRun, ...], joins: str | None) -> Offer:
+        code = _digest([bound, action, [run.model_dump(mode="json") for run in runs], joins, _ids(before.finished, starts)])
+        return Offer(id=action, runs=runs, joins=joins, confirmation_id=code)
+
+    left = (confirmed("fresh", fresh, _joins(jobs, fresh, starts, before)),) if fresh else ()
+    return _Choice((*left, confirmed("rerun", planned, None)), reason)
+
+
+def _card_label(card: int | None) -> str | None:
+    return None if card is None else f"卡 {card + 1}"
+
+
 def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepared:
     """讀現在的輸入排一份計畫；收不下就丟原因。不寫檔、不切網格、不求解。"""
     text, scheme, design = jobs.inputs(scheme_id)
@@ -274,7 +433,8 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
     base, materials, entries = jobs.plan(scheme, design, request, settings=settings, read_original=reader, material_warnings=notes)
     plan = DirectPlan.model_validate(dict(base))
     names = wall_words(scheme) | CORNER_WORDS
-    _check_direct(jobs, scheme, plan, materials, entries, {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces})
+    places = {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces}
+    _check_direct(jobs, scheme, plan, materials, entries, places)
     managed_cache_root(jobs.data_dir)  # 快取要放的位置不是自己的就先講，不等開跑
     jobs.cards.check(plan.request)
     program = program_now(jobs.capabilities)
@@ -285,31 +445,19 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
     start_from = _start_names(plan, materials.settings, targets.labels)
     dispatch = dispatch_fingerprint(input_version=version, scheme_id=scheme_id, plan=plan, batch=None, start_from=start_from)
     started = StartedWith(surrogate=None, program=program.fingerprint, settings=settings.full_fingerprint)
+    starts, why, cards = [PlannedRun(plan=plan, start_from=start_from)], "", jobs.cards.refresh() if execution == "gpu" and asked.card is None else None
+    if selectable(cards):
+        second, why = _second(jobs, (scheme, plan, materials, entries), targets.labels, places)
+        starts += [] if second is None else [second]
     with jobs.lock:
-        finished, ended = _before(jobs, dispatch, started)
-    confirmation = None if not finished else _digest([dispatch, started.model_dump(mode="json"), finished])
+        before = _before(jobs, scheme_id, version, started, plan)
+        choice = _choose(jobs, starts, cards if selectable(cards) else (), why, before, [dispatch, started.model_dump(mode="json")])
     content = PlanContent(
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
-        started_with=started, finished=finished, ended=ended, confirmation_id=confirmation, scheme=text,
+        started_with=started, finished=_ids(before.finished, starts), ended=_ids(before.ended, starts), offers=choice.offers,
+        fewer_reason=choice.fewer_reason, scheme=text,
         design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
     return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
-
-
-def _alike(jobs: GradientJobs, dispatch: str, started: StartedWith) -> list[GradientJob]:
-    """同樣的輸入、參數、起點、設定與程式開的那幾個工作（新的在前）。"""
-    return [job for job in jobs._jobs() if job.steps and job.dispatch == dispatch and job.started_with == started]
-
-
-def _before(jobs: GradientJobs, dispatch: str, started: StartedWith) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """同一個搜尋以前開過的：（搜完了的, 跑過但沒搜完就停了的）。還在跑的、從來沒真的跑起來的都不算。"""
-    finished: list[str] = []
-    ended: list[str] = []
-    for job in _alike(jobs, dispatch, started):
-        if jobs._state(job, jobs.folder(job), probe=False) in SEARCHED_STATES:
-            finished.append(job.job_id)
-        elif jobs._step_state(job, len(job.steps) - 1)[0] != "running" and _ran(jobs, job):
-            ended.append(job.job_id)
-    return tuple(sorted(finished)), tuple(sorted(ended))
 
 
 def _plan_path(jobs: GradientJobs, plan_id: str) -> Path:
@@ -328,17 +476,19 @@ def preview(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> dict[s
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(path, content.model_dump_json())
+    planned = content.offers[-1].runs if content.offers else ()  # 全部的那一個動作排在最後
     try:
         with jobs.lock:
-            busy, problem = jobs.cards.conflicting(content.plan.request.gpu_index), None
+            busy, problem = not planned or any(jobs.cards.conflicting(run.card) is not None for run in planned), None
     except LaunchFailed as error:
-        busy, problem = None, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
+        busy, problem = False, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
     labels, plan, families = found.targets.labels, content.plan, [family.id for family in found.materials.settings.family]
     return {"version": 1, "scheme_id": scheme_id, "plan_id": plan_id, "input_version": content.input_version,
             "starts": [{"surface": surface, "start": text,
                         "choices": [_short(labels.get(code, code)) for code in plan.allowed.get(surface, (*families, NONE_TARGET))]}
                        for surface, text in content.start_from.items()],
-            "actions": _actions(content), "warnings": list(found.notes), "busy": busy is not None, "busy_problem": problem,
+            "runs": _shown_runs(planned), "fewer_reason": content.fewer_reason,
+            "actions": _actions(content), "warnings": list(found.notes), "busy": busy, "busy_problem": problem,
             "defaults": {"family": plan.family, "families": families, "family_names": {code: _short(labels.get(code, code)) for code in families},
                          "mount": DEFAULT_MOUNT, "max_steps": plan.max_steps,
                          "template_hours": jobs.search_settings().templates.max_seconds / _SECONDS_PER_HOUR,
@@ -347,11 +497,21 @@ def preview(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> dict[s
             **plan_view(found.scheme, found.design, plan, found.entries, found.targets, labels, found.reader)}
 
 
+def _shown_runs(runs: Sequence[PlannedRun]) -> list[dict[str, object]]:
+    """會開哪幾份給人看的寫法：哪張卡（沒指定是 None）、每一片從哪種材料開始。"""
+    return [{"card": _card_label(run.card), "start_from": run.start_from} for run in runs]
+
+
 def _actions(content: PlanContent) -> list[dict[str, object]]:
-    """現在按得下去的動作；同一份已經跑完的，只給要確認的那一個。"""
-    if content.confirmation_id is None:
-        return [{"id": "start", "label": "開始搜尋", "confirmation_id": None, "confirm": None}]
-    return [{"id": "rerun", "label": "照樣再跑一次", "confirmation_id": content.confirmation_id, "confirm": f"{REPEAT_TEXT}。還要再跑一次嗎？"}]
+    """現在按得下去的動作，各會開哪幾份；裡面有跑完過的，每一個都要確認。"""
+    ran = len(content.offers) > 1
+    said = f"{HALF_REPEAT_TEXT if ran else REPEAT_TEXT}。" + ("要開哪幾份？" if ran else "還要再跑一次嗎？")
+    found: list[dict[str, object]] = []
+    for offer in content.offers:
+        label = {"start": "開始搜尋", "fresh": "只開沒跑過的", "rerun": "全部重跑" if len(offer.runs) > 1 or ran else "照樣再跑一次"}[offer.id]
+        found.append({"id": offer.id, "label": label, "confirmation_id": offer.confirmation_id,
+                      "confirm": None if offer.confirmation_id is None else said, "runs": _shown_runs(offer.runs)})
+    return found
 
 
 # ---- 開跑 ----
@@ -368,17 +528,16 @@ def _read_plan(jobs: GradientJobs, plan_id: str) -> PlanContent:
 
 
 def _sent(jobs: GradientJobs, plan_id: str) -> str | None:
-    """這份預覽已經送出的工作；沒送過、或確定送出去的那個服務沒跑過也不會再跑，回 None。
+    """這份預覽已經送出的工作（真的跑過的第一份）；沒送過、或確定送出去的服務都沒跑過也不會再跑，回 None。
 
     呼叫端先叫過 :func:`~aosr.gui.gradient_launch.refuse_unsettled`：沒起來的服務，准跑記號都撤了，晚到也會自己退出。"""
     try:
         record = SentRecord.model_validate_json(_sent_path(jobs, plan_id).read_bytes())
     except FileNotFoundError:
         return None
-    if not (jobs._dir(record.job_id) / "job.json").is_file():  # 還沒寫下工作紀錄就中斷：服務一定還沒送
-        return None
-    job = jobs._job(record.job_id)
-    return record.job_id if _ran(jobs, job) else None
+    # 還沒寫下工作紀錄就中斷的那一份：它的服務一定還沒送。
+    written = [job_id for job_id in record.job_ids if (jobs._dir(job_id) / "job.json").is_file()]
+    return next((job_id for job_id in written if _ran(jobs, jobs._job(job_id))), None)
 
 
 def _ran(jobs: GradientJobs, job: GradientJob) -> bool:
@@ -390,33 +549,56 @@ def _ran(jobs: GradientJobs, job: GradientJob) -> bool:
 
 
 def start(jobs: GradientJobs, scheme_id: str, order: StartOrder, checked: str) -> str:
-    """照 ``order`` 開一個工作，回它的代號；已經送出過、或同一個搜尋正在跑就回原來那一個。"""
+    """照 ``order`` 開一份或兩份，回第一份的代號；已經送出過、或同一個搜尋正在跑就回原來那一個。"""
     # 讀方案要拿存方案那把鎖，所以不能包在工作鎖裡（「放進 04」是先拿存方案的鎖再拿工作鎖，倒過來會互等）。
     with jobs.launcher.starting():
         with jobs.lock:
             refuse_unsettled(jobs, None)
+            clear_sent_notes(jobs)
             already = _sent(jobs, order.plan_id)
             if already is not None and jobs._job(already).scheme_id == scheme_id:
                 return already
         asked = _read_plan(jobs, order.plan_id)
         if asked.scheme_id != scheme_id:
             raise PlanChanged(None)
+        jobs.cards.now()  # 真的要開：現數一次有哪幾張卡，不沿用畫面那一份
         found = _prepare_again(jobs, asked, checked)
         with jobs.lock:
-            if (going := _going(jobs, asked)) is not None:
+            wanted = next((offer for offer in asked.offers if offer.id == order.action), None)
+            if wanted is not None and (going := _going(jobs, asked, wanted)) is not None:
                 return going
             if found.plan_id != order.plan_id:
-                raise PlanChanged(asked.parameters)
-            if (order.action == "rerun", order.confirmation_id) != (found.confirmation_id is not None, found.confirmation_id):
-                raise NeedsConfirmation(asked.parameters) if found.confirmation_id is not None else PlanChanged(asked.parameters)
-            refuse_busy(jobs, found.plan.request.gpu_index)
-            return _open(jobs, found, order.parameters.carry_on)
+                raise _moved(jobs, asked, found)
+            if wanted is None or wanted.confirmation_id != order.confirmation_id:
+                repeated = any(offer.confirmation_id is not None for offer in found.offers)
+                raise NeedsConfirmation(asked.parameters) if repeated else PlanChanged(asked.parameters)
+            for run in wanted.runs:
+                refuse_busy(jobs, run.card)
+            return _open(jobs, found, wanted, order.parameters.carry_on)
 
 
-def _going(jobs: GradientJobs, asked: PlanContent) -> str | None:
-    """別份預覽開的同一個搜尋正在跑（不算它的終點）；沒有是 None。"""
-    return next((job.job_id for job in _alike(jobs, asked.dispatch, asked.started_with)
-                 if job.steps[-1].kind != "endpoint" and jobs._step_state(job, len(job.steps) - 1)[0] == "running"), None)
+def _going(jobs: GradientJobs, asked: PlanContent, wanted: Offer) -> str | None:
+    """別份預覽開的同樣那幾份都正在跑（不算它的終點）：回第一份；有一份沒在跑就是 None。"""
+    before = _before(jobs, asked.scheme_id, asked.input_version, asked.started_with, asked.plan)
+    found = [next((job.job_id for job in before.going if job.plan.presets == run.presets), None) for run in wanted.runs]
+    return found[0] if all(found) else None
+
+
+def _cards_of(content: PlanContent) -> set[int | None]:
+    return {run.card for offer in content.offers for run in offer.runs}
+
+
+def _moved(jobs: GradientJobs, asked: PlanContent, found: PlanContent) -> Exception:
+    """現在排出來的跟按下的那一份不同：數不到卡、整台沒有空的卡照原因講；只差在哪張卡空著就說卡變了，其餘是內容改過。"""
+    if asked.parameters.card is None and _cards_of(asked) - {None}:
+        if jobs.cards.refresh() is None:
+            return CardRefused(UNCOUNTED_TEXT)
+        if not found.offers and (running := jobs._running_cards()):
+            whole = next((who for who, card in running if card is None), None)
+            return JobBusy(whole or running[0][0], text=None if whole else ALL_TAKEN_TEXT)
+        if _cards_of(found) != _cards_of(asked):
+            return PlanChanged(asked.parameters, MOVED_TEXT)
+    return PlanChanged(asked.parameters)
 
 
 def _prepare_again(jobs: GradientJobs, asked: PlanContent, checked: str) -> PlanContent:
@@ -434,30 +616,39 @@ def _prepare_again(jobs: GradientJobs, asked: PlanContent, checked: str) -> Plan
     return found
 
 
-def _open(jobs: GradientJobs, content: PlanContent, carry_on: bool) -> str:
-    """寫好快照、記下送出的是哪個工作，再開服務。開服務之前出錯就把剛建的資料夾清掉。"""
-    job_id = uuid.uuid4().hex
-    directory = jobs._dir(job_id)
+def _open(jobs: GradientJobs, content: PlanContent, offer: Offer, carry_on: bool) -> str:
+    """每一份的快照都寫好、記下送出的是哪幾個工作，再開服務。開服務之前出錯就把剛建的資料夾清掉。"""
+    ids = [uuid.uuid4().hex for _run in offer.runs]
+    partner = None if offer.joins is None else jobs._job(offer.joins)
+    batch = ids[0] if len(ids) > 1 else None if partner is None else partner.group
     try:
-        (directory / "root").mkdir(parents=True)
-        (directory / "steps").mkdir()
-        write_snapshot_atomic(directory / "scheme.json", content.scheme)
-        for name, text in (("design.json", content.design), (USER_LIBRARY_NAME, content.library)):
-            if text is not None:
-                write_text_atomic(directory / name, text)
-        settings_path = _settings_file(jobs, content, directory)
-        if carry_on:
-            write_carry(directory)
-        plan_id = content.plan_id
-        write_text_atomic(_sent_path(jobs, plan_id), SentRecord(plan_id=plan_id, job_id=job_id).model_dump_json())
+        written = [_write_inputs(jobs, content, run, job_id, batch) for run, job_id in zip(offer.runs, ids, strict=True)]
+        for job_id in ids if carry_on else ():
+            write_carry(jobs._dir(job_id))
+        write_text_atomic(_sent_path(jobs, content.plan_id), SentRecord(plan_id=content.plan_id, job_ids=tuple(ids)).model_dump_json())
     except BaseException:
-        shutil.rmtree(directory, ignore_errors=True)  # 這一次剛建的，還沒有工作紀錄
+        for job_id in ids:
+            shutil.rmtree(jobs._dir(job_id), ignore_errors=True)  # 這一次剛建的，還沒有工作紀錄
         raise
-    job = GradientJob(schema_version=DIRECT_JOB_VERSION, job_id=job_id, scheme_id=content.scheme_id, created_at=time.time(), plan=content.plan,
-                      input_version=content.input_version, dispatch=content.dispatch, start_from=content.start_from,
+    clear_unsent(jobs, content.scheme_id)  # 上次兩份只送出一份、網頁就中斷的：留下的半個資料夾收掉
+    return launch_runs(jobs, written, partner).job_id
+
+
+def _write_inputs(jobs: GradientJobs, content: PlanContent, run: PlannedRun, job_id: str, batch: str | None) -> tuple[GradientJob, list[str]]:
+    """開一份的資料夾：方案、設計設定、材料庫與搜尋設定的快照；回工作紀錄（還沒寫檔，開服務那一步才寫）與命令列參數。"""
+    directory = jobs._dir(job_id)
+    (directory / "root").mkdir(parents=True)
+    (directory / "steps").mkdir()
+    write_snapshot_atomic(directory / "scheme.json", content.scheme)
+    for name, text in (("design.json", content.design), (USER_LIBRARY_NAME, content.library)):
+        if text is not None:
+            write_text_atomic(directory / name, text)
+    dispatch = dispatch_fingerprint(input_version=content.input_version, scheme_id=content.scheme_id, plan=run.plan, batch=batch,
+                                    start_from=run.start_from)
+    job = GradientJob(schema_version=DIRECT_JOB_VERSION, job_id=job_id, scheme_id=content.scheme_id, created_at=time.time(), plan=run.plan,
+                      input_version=content.input_version, dispatch=dispatch, batch=batch, start_from=run.start_from,
                       started_with=content.started_with)
-    jobs._launch(job, "start", _command(jobs, content, directory, settings_path), card=content.plan.request.gpu_index)
-    return job_id
+    return job, _command(jobs, content, run, directory, _settings_file(jobs, content, directory))
 
 
 def _settings_file(jobs: GradientJobs, content: PlanContent, directory: Path) -> Path | None:
@@ -475,7 +666,7 @@ def _settings_file(jobs: GradientJobs, content: PlanContent, directory: Path) ->
     return path
 
 
-def _command(jobs: GradientJobs, content: PlanContent, directory: Path, settings_path: Path | None) -> list[str]:
+def _command(jobs: GradientJobs, content: PlanContent, run: PlannedRun, directory: Path, settings_path: Path | None) -> list[str]:
     """命令列：方案快照、設定（連指紋，讀到的不同就不跑）、材料庫快照、能力表、提交與輸入版本，加上計畫那幾格與快取。"""
     purpose = Scheme.model_validate_json(content.scheme).purpose
     arguments = ["start", "--scheme", str(directory / "scheme.json"), "--purpose", purpose, "--root", str(directory / "root"),
@@ -487,7 +678,7 @@ def _command(jobs: GradientJobs, content: PlanContent, directory: Path, settings
         arguments.extend(("--settings", str(settings_path)))
     if content.library is not None:
         arguments.extend(("--materials", str(directory / USER_LIBRARY_NAME)))
-    return [*arguments, *start_arguments(content.plan), *cache_arguments(managed_cache_root(jobs.data_dir))]
+    return [*arguments, *start_arguments(run.plan), *cache_arguments(managed_cache_root(jobs.data_dir))]
 
 
 # ---- 回覆 ----
@@ -505,7 +696,7 @@ class Problem(NamedTuple):
 _PROBLEMS: Final[tuple[tuple[type[Exception], Problem], ...]] = (
     (FileNotFoundError, Problem(404, "not_found", False, "重新整理這一頁")),
     (ReadOnlyJob, Problem(409, "read_only", False, None)),
-    (NeedsConfirmation, Problem(409, "needs_confirmation", False, "要再跑一次就按「照樣再跑一次」")),
+    (NeedsConfirmation, Problem(409, "needs_confirmation", False, "要再跑就按「開始」，再選一次")),
     (PlanChanged, Problem(409, "plan_changed", False, _LOOK_AGAIN)),
     (StopAsks, Problem(409, "needs_confirmation", False, "確定要停就再按一次")),
     (CannotResume, Problem(409, "cannot_resume", False, "另開一次")),

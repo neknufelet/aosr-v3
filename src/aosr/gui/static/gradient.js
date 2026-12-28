@@ -141,11 +141,11 @@ function busyText(body) {
   return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
 }
 
-// 會開哪幾份：這一版一次只開一份。用處理器算很久，那一句放在這裡，進階設定折起來也看得到。
+// 會開哪幾份：哪張卡從哪種材料開始，由伺服器排好；兩張卡只開一份時講原因。用處理器算很久，那一句放在這裡，進階設定折起來也看得到。
 function showStarts() {
-  const line = byId("one-run-line"), starts = previewHolds() ? lastPreview.starts || [] : [];
-  line.hidden = !starts.length;
-  line.textContent = starts.length ? `只開一份：從 ${namesText(starts.map((item) => brief(item.start)))} 開始` : "";
+  const line = byId("one-run-line"), runs = previewHolds() ? lastPreview.runs || [] : [], why = runs.length ? lastPreview.fewer_reason : null;
+  line.hidden = !runs.length;
+  line.textContent = !runs.length ? "" : runs.length > 1 ? runsLine(runs) : `只開一份：${runsLine(runs)}${why ? `（${why}）` : ""}`;
   byId("slow-hint").textContent = execution()?.warning || "";
   byId("start-notes").replaceChildren(...(previewHolds() ? lastPreview.warnings || [] : []).map((text) => el("p", {class: "hint", text})));
 }
@@ -323,19 +323,23 @@ async function preview() {
   return true;
 }
 
-// 擋住這一次的那一件：選了卡就只看那張卡，其餘整台一次一件。
+// 擋住這一次的那一件：選了卡就只看那張卡；自動分卡時有一張空著就不擋；其餘整台一次一件。
 let cardBusy = null;
 function busyFor() {
   const card = byId("card").value;
-  return card !== "" && cardBusy ? cardBusy[Number(card)] ?? null : machineBusy;
+  if (!cardBusy || !execution()?.cards?.length) return machineBusy;
+  if (card !== "") return cardBusy[Number(card)] ?? null;
+  return cardBusy.every(Boolean) ? machineBusy || cardBusy[0] : null;
 }
+// 伺服器這一刻沒有給按得下去的動作（例如同樣的正在跑、又沒有別種起點）：回原因，頁底不給按。
+function nothingToStart() { return previewHolds() && !(lastPreview.actions || []).length ? `${lastPreview.fewer_reason || "現在沒有可以開的"}。` : ""; }
 function refreshStart() {
   const busy = busyFor(), blocked = Boolean(busy) || Boolean(busyProblem);
   showBusy(busy);
   showStarts();
   if (!previewHolds()) { startFoot.off = true; paintPage(); return; }
-  // 只在別的在算、或畫面上的預覽跟表單對不上時灰。
-  startFoot.off = JSON.stringify(request()) !== previewedRequest || blocked;
+  // 只在別的在算、沒有可以開的、或畫面上的預覽跟表單對不上時灰。
+  startFoot.off = JSON.stringify(request()) !== previewedRequest || blocked || Boolean(nothingToStart());
   paintPage();
 }
 
@@ -621,7 +625,7 @@ function readySeen() {
   const head = planTrouble ? "這一間還不能最佳化材料" : count === null ? (schemeId ? "讀取中…" : "先選一間") :
     count === 0 && lastPreview.zone_map ? "沒有要最佳化材料的地方" : lastPreview.zone_map && !earlierHere() ? seen.head : `${count || ""} 區要最佳化材料`.trim();
   const note = planTrouble ? "原因在右邊。" : count === null ? "" : busyProblem ? "一時查不到機器忙不忙，等一下再按。" :
-    busy ? `${who}，做完才能開始。` : seen.note;
+    busy ? `${who}，做完才能開始。` : nothingToStart() || seen.note;
   return {...seen, head, note, where: "none", button: {...seen.button, disabled: startFoot.off || startFoot.sending === schemeId}};
 }
 function footSeen() {
@@ -647,7 +651,7 @@ function jobSeen(id) {
   const note = sendingJob === id ? "送出中…" : problem ? `${problem}　可以再按一次。` :
     going && !seen.running ? `03 後來改過，這次照當時的貼法收尾。${blockedBy(job) ? seen.note : ""}` : seen.note;
   // 兩份一起開的：下一步接的是哪一份要講明。
-  const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${cardText(cardOf(job))}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
+  const pair = pairOf(id), which = pair.length && seen.button && !seen.button.disabled && !seen.running ? `${runName(job, pair)}${betterOf(pair) === id ? "（較好的那份）" : ""}：` : "";
   const back = seen.button?.act === "zones" && sendingJob !== id && !problem ? "　核對完回來就能重新開始。" : "";
   const wall = seen.kind === "done" ? wallWords(id) : "", [broke] = seen.bad && !problem && !job.cannot_resume && sendingJob !== id ? reasonsOf(job) : [];
   const said = broke ? `${broke.said}${seen.button?.act !== "zones" && blockedBy(job) ? "　等正在跑的那一次做完，才能接這一次。" : ""}` : note;
@@ -674,9 +678,8 @@ function paintFoot() {
     if (OLD_IDS[act] && !(act === "start" ? startFoot.busy && previewHolds() : paired)) go.id = OLD_IDS[act]; else go.id = "foot-go";
   }
   if (stop) {
-    const card = paired ? cardOf(viewOf(seen.job)) : null;
     stop.id = paired ? "foot-stop" : "job-stop";
-    stop.textContent = card === null ? "停止" : `停止${cardText(card)}`;
+    stop.textContent = paired ? `停止${runName(viewOf(seen.job), pairOf(seen.job))}` : "停止";
     stop.onclick = () => jobAction("stop", seen.job);
   }
   if (seen.old) oldLinks(foot.querySelector(".finish-say small"), oldOf(seen.job));
@@ -912,15 +915,15 @@ function drawRecords() {
 
 // ---- 4. 開跑 ----
 
-// 伺服器給了哪個動作就送哪個（actions）；「照樣再跑一次」先問，按了才帶確認碼送。整個計畫由伺服器存著，這裡只送它的代號。
+// 伺服器給了哪個動作就送哪個（actions）；有跑完過的先問要開哪幾份，按了哪一個（chosen）才帶它的確認碼送。整個計畫由伺服器存著，這裡只送它的代號。
 // 預覽過期（409）時伺服器一起回現在的預覽：換上去、講原因，不自己再送。
-async function start(agreed = false) {
+async function start(chosen = null) {
   hideRepeat();
   if (startFoot.sending === schemeId) return;  // 這一間的上一次還在路上：同一瞬間連按只送一次
   if (!previewHolds() || JSON.stringify(request()) !== previewedRequest) { markStale(); return; }
-  const action = (lastPreview.actions || [])[0];
+  const actions = lastPreview.actions || [], action = chosen || actions[0];
   if (!action) return;
-  if (action.confirm && !agreed) { askRerun(action); return; }
+  if (action.confirm && !chosen) { askRerun(actions); return; }
   const target = schemeId, seq = selectionSeq, plan = planSeq, sent = JSON.parse(previewedRequest);
   const wanted = () => target === schemeId && seq === selectionSeq;
   ++stateEpoch;
@@ -969,13 +972,16 @@ async function refreshJobs() {
   }
   say("connection", "");
   listingState = "ok"; listingMisses = 0;
-  const jobs = reply.body.jobs, was = knownJobs;
+  const jobs = reply.body.jobs, was = knownJobs, cards = reply.body.gpu_cards?.busy || null;
+  // 這一間有一次剛結束（手上的預覽還是它開跑時的那一份，送出去只會回到它）、或哪張卡空著變了（會開哪幾份跟著變）：
+  // 重新預覽好之前不給按。
+  const ended = was.some((job) => job.scheme_id === schemeId && GOING.includes(job.state) && !GOING.includes(jobs.find((now) => now.job_id === job.job_id)?.state));
+  const moved = JSON.stringify(cards?.map(Boolean) ?? null) !== JSON.stringify(cardBusy?.map(Boolean) ?? null);
   knownJobs = jobs;
-  // 這一間有一次剛結束：手上的預覽還是它開跑時的那一份，送出去只會回到它；重新預覽好之前不給按。
-  if (was.some((job) => job.scheme_id === schemeId && GOING.includes(job.state) && !GOING.includes(jobs.find((now) => now.job_id === job.job_id)?.state)) && previewHolds()) { previewedRequest = ""; markStale(); }
+  cardBusy = cards;
+  if ((ended || moved) && previewHolds()) { previewedRequest = ""; markStale(); }
   rememberJobOwner(jobOwner(selectedJob));
   machineBusy = reply.body.busy || null;
-  cardBusy = reply.body.gpu_cards?.busy || null;
   busyProblem = reply.body.busy_problem || null;
   ++busyEpoch;
   refreshStart();
