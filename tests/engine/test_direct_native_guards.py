@@ -18,7 +18,7 @@ from aosr.physics import direct_api, fem_slabs
 from aosr.physics.fem_adjoint import DirectContractError
 from aosr.physics.fem_slabs import ColumnSweep, CoefficientKind, ReusedSystem, SlabSystem
 from tests.engine._old_job_case import Record
-from tests.engine.test_fem_adjoint import FREQUENCIES, _factory, _gpu, _room, _slab_system
+from tests.engine.test_fem_adjoint import FREQUENCIES, StrictFactor, _factory, _gpu, _room, _slab_system
 from tests.engine.test_fem_adjoint import clean_process as clean_process
 
 type Array = NDArray[np.generic]
@@ -370,11 +370,21 @@ def test_the_places_are_read_through_only_once_per_sweep(steps_of: list[str]) ->
         sweep.close()
 
 
+class _Careful(StrictFactor):
+    """壞矩陣要是漏到分解器，報錯就好、不真的分解：那也是自己不核的底層，會寫壞這個行程的記憶體。"""
+
+    def factorize(self) -> None:
+        a = self.a
+        if a.indices.min() < 0 or a.indices.max() >= a.shape[1] or np.any(np.diff(a.indptr) < 0) or a.indptr[-1] != a.indices.size:
+            raise AssertionError("壞矩陣走到了分解器")
+        super().factorize()
+
+
 @pytest.mark.parametrize("name", ["不是 CSR", "數值單精度", "數值少一格", "欄號超出", "段界倒退"])
 @pytest.mark.parametrize("later", [False, True], ids=["第一頻", "後來那一頻"])
 def test_a_malformed_system_is_refused_by_the_sweep_before_the_factor(native: Mock, name: str, later: bool) -> None:
     """掃頻收到壞矩陣：在碰分解器之前就用「輸入不合約定」拒掉，不算成顯卡壞掉；資源留著，換好的那一張照解。"""
-    made, factory = _factory()
+    made, factory = _factory(_Careful)
     sweep, loads = ColumnSweep(_gpu(factory)), [np.ones(3, dtype=np.complex128)]
     dense = np.diag(_numbers(3)) + np.eye(3)
     good = csr_matrix(dense)
