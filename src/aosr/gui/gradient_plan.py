@@ -58,6 +58,7 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
+from aosr.gui.depth_refusal import refused_words
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
 from aosr.gui.params_view import advanced_text
@@ -68,7 +69,7 @@ from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, corner_zone_cells, effective_modes, mismatches
 from aosr.gui.zone_limit_context import effective_zones, expanded_zones, has_effective_area
 from aosr.gui.zone_limits import (
-    CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
+    CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
 from aosr.gui.zone_result import BaselineRefused
@@ -95,6 +96,10 @@ _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 
 class PlanRefused(ValueError):
     """這份設計設定開不了搜尋；訊息是給畫面的白話。"""
+
+
+class DepthTooShallow(PlanRefused):
+    """只因為深度上限太淺、有區一種材料都貼不上：回 03 放寬就好，沒有別的要改。"""
 
 
 class GradientRequest(BaseModel):
@@ -570,9 +575,11 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     _refuse_reference_only(document, checked_design, targets_for_depth, names)
     _refuse_catalog_candidates(checked_design, targets_for_depth, names)
     _refuse_wrong_face(checked_design, targets_for_depth, names)
-    refusals = saved_refusals(document, checked_design, range_check, targets_for_depth)
+    refusals, shallow = refused_words(document, checked_design, range_check, targets_for_depth)
     if refusals:
-        raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))
+        raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join([*refusals, *filter(None, [shallow])]))
+    if shallow:
+        raise DepthTooShallow(shallow)
     modes = effective_modes(design, scheme)
     surfaces = surface_ids(scheme_patch_keys(scheme))
     pairs = [zone_of(surface) for surface in surfaces]

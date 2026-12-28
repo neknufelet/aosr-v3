@@ -867,11 +867,13 @@ def test_zone_settings_reach_the_command_line(page: Page, settings: Record, sent
 
 
 def test_a_zone_too_thin_for_every_material_is_refused_not_dropped(page: Page) -> None:
-    """最多做 3 公分：清單裡沒有一種放得下，講明是哪一區，不默默放寬。"""
+    """最多做 3 公分：沒有一種放得下，一句講明哪一區、現在多少、至少要多少、去哪裡改，不默默放寬；照著改就開得了。"""
     _zone(page, max_depth_m=0.03)
-    answer = page.plan()
-    assert answer.status_code == 400 and "x0@a" not in answer.text and "前牆" in answer.text, answer.text
-    assert page.launcher.launched == []
+    error = _error(page.plan(), 400, "refused_input")
+    assert error["message"] == "前牆「a」深度上限 0.03 公尺太淺，至少要 0.05 公尺才貼得上材料"
+    assert error["next_step"] == "請回 03 放寬深度上限再重新預覽" and page.launcher.launched == []
+    _zone(page, max_depth_m=0.05)
+    assert page.start(page.shown()).status_code == 200
 
 
 def test_every_zone_may_be_searched(page: Page) -> None:

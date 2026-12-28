@@ -348,7 +348,7 @@ def test_a_fixed_zone_over_its_cap_refuses_the_search() -> None:
 
 def test_caps_deeper_than_the_family_take_the_stricter_and_too_shallow_caps_are_red() -> None:
     """#1082 段 2-4（取代 1-4 那一題現況釘）：個案上限比家族自己的上限大，引擎取較嚴的那一個、不拒收；
-    比每一組最淺排法都淺，頁面標紅、開跑擋，同一句講是哪一條擋住。"""
+    比每一組最淺排法都淺，頁面標紅、逐組講是哪一條擋住；開跑擋同一區，收成一句（#2208）。"""
     scheme = _scheme(_cut(PRESET))
     kept = scene_wall_materials(scheme, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     designs = designs_for((None,) * len(kept), SETTINGS, kept=kept)
@@ -362,7 +362,7 @@ def test_caps_deeper_than_the_family_take_the_stricter_and_too_shallow_caps_are_
     refusal = cast(list[str], result["refusals"])[0]
     assert refusal.startswith("前牆「自動 auto1」：程式能選的材料沒有一種放得進深度上限")
     assert "0.025 公尺（這一塊的上限）比這一組最淺排法 0.05 公尺還淺（個案上限擋住）" in refusal
-    with pytest.raises(PlanRefused, match="沒有一種放得進深度上限"):
+    with pytest.raises(PlanRefused, match="^前牆「自動 auto1」深度上限 0.025 公尺太淺，至少要 0.05 公尺才貼得上材料$"):
         plan_search(scheme, design, GradientRequest(), SETTINGS)
 
 
@@ -421,7 +421,7 @@ def test_plan_drops_groups_that_do_not_fit_and_skips_them_as_start() -> None:
     assert plan.presets[plan.surfaces.index("x0@auto1")] == "glass_wool_48k_50mm_gap50" and plan.allowed == {}
     # 清單只剩不貼：不貼不算救，紅
     only = _design(zones={"x0": {"auto1": {"mode": "search", "max_depth_m": 0.06, "allowed": ["deep_rock_wool", "none"]}}})
-    with pytest.raises(PlanRefused, match="前牆「自動 auto1」：程式能選的材料沒有一種放得進"):
+    with pytest.raises(PlanRefused, match="^前牆「自動 auto1」深度上限 0.06 公尺太淺，至少要 0.08 公尺才貼得上材料$"):
         plan_search(scheme, only, GradientRequest(), targets.settings, fixed_ids, depth_targets=targets)
 
 

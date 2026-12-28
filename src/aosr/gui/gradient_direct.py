@@ -55,7 +55,7 @@ from aosr.gui.gradient_launch import (
 )
 from aosr.gui.gradient_page import without_codes
 from aosr.gui.gradient_plan import (
-    DEFAULT_MOUNT, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
+    DEFAULT_MOUNT, DepthTooShallow, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
 )
 from aosr.gui.gradient_progress import StopAsks
 from aosr.gui.gradient_records import (
@@ -706,6 +706,7 @@ _PROBLEMS: Final[tuple[tuple[type[Exception], Problem], ...]] = (
     (LaunchFailed, Problem(503, "service_unavailable", True, "等一下再試")),
     (subprocess.TimeoutExpired, Problem(503, "service_unavailable", True, "等一下再試")),
     (UnsupportedDirectScheme, Problem(400, "unsupported", False, "照上面講的改好再預覽")),
+    (DepthTooShallow, Problem(400, "refused_input", False, "請回 03 放寬深度上限再重新預覽")),
     (PlanRefused, Problem(400, "refused_input", False, "照上面講的改好再預覽")),
     (ValueError, Problem(400, "bad_request", False, None)),
 )
