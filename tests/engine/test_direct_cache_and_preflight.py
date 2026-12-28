@@ -1082,7 +1082,7 @@ def test_check_four_over_the_ruler_is_refused_without_falling_back(
     text, check = _refused(4, lambda: _run(world, scores, solver))
     axis = cast(list[float], check.checks[3].values["frequencies_hz"])
     assert all(word in text for word in words) and f"{axis[5 if field == 'pressure' else 2]:g} Hz" in text
-    assert field == "pressure" or _plain(text)
+    assert f"{LINED}/tangent" not in text and (field == "pressure" or _plain(text))
     assert solver.calls == [(SolverBackend.CPU_PYDISO, 8, True), (SolverBackend.GPU_CUDSS, 8, True)]  # 沒有拿處理器補算
     inside = Nudged()
     setattr(inside, field, 0.5 * TWO_POWER)
