@@ -44,9 +44,9 @@ def _whole(array: Array) -> Array:
 
 def _refused(native: Mock, call: Callable[[], object], arrays: list[Array], words: str | None = None) -> None:
     before = [_whole(array).tobytes() for array in arrays]
-    with pytest.raises(ValueError, match=words):
+    with pytest.raises(DirectContractError, match=words) as refused:  # 是我們自己先擋的，不是寫到一半由別人報錯
         call()
-    assert native.mock_calls == [] and [_whole(array).tobytes() for array in arrays] == before
+    assert isinstance(refused.value, ValueError) and native.mock_calls == [] and [_whole(array).tobytes() for array in arrays] == before
 
 
 # ---- 矩陣乘很多欄 ----
@@ -398,14 +398,17 @@ def test_a_malformed_system_is_refused_by_the_sweep_before_the_factor(native: Mo
         sweep.close()
 
 
-def test_a_matrix_of_another_width_is_not_the_same_model() -> None:
-    """段界與欄號都一樣、只有欄數不同，也不是同一個模型：不碰分解器，用第一次那一張照樣解得下去。"""
+@pytest.mark.parametrize("change", ["只有欄數不同", "只有欄號不同"])
+def test_a_matrix_that_differs_in_one_way_is_not_the_same_model(change: str) -> None:
+    """段界一樣、欄數或欄號不同，都不是同一個模型：不碰分解器，用第一次那一張照樣解得下去。"""
     made, factory = _factory()
     sweep, good, loads = ColumnSweep(_gpu(factory)), csr_matrix(np.diag(_numbers(3))), [np.ones(3, dtype=np.complex128)]
-    wider = csr_matrix((good.data, good.indices, good.indptr), shape=(3, 4))
+    wide = change == "只有欄數不同"
+    places = good.indices if wide else np.array([1, 0, 2], dtype=np.int32)
+    other: Matrix = csr_matrix((good.data, places, good.indptr), shape=(3, 4 if wide else 3))
     try:
-        for system in (good, wider, good):
-            if system is not wider:
+        for system in (good, other, good):
+            if system is not other:
                 sweep.solve(system, loads, names=("q",), frequency_hz=50.0)
                 continue
             with pytest.raises(DirectContractError, match="非零位置"):

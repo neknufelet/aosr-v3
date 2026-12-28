@@ -151,7 +151,7 @@ def test_the_first_version_never_carries_a_shortened_derivative() -> None:
         with pytest.raises(DirectContractError, match="係數"):
             dataclasses.replace(part, coefficient_keys=other)
     changes: tuple[Record, ...] = (
-        {"mask": np.ones(3, dtype=np.bool_)}, {"mask": np.ones(24, dtype=np.int64)}, {"mask": _only(24, 3, 9)}, {"values": held.values[..., :2]},
+        {"mask": np.ones(3, dtype=np.bool_)}, {"mask": held.mask.astype(np.int64)}, {"mask": _only(24, 3, 9)}, {"values": held.values[..., :2]},
         {"values": np.asarray(held.values, dtype=np.complex64)}, {"values": held.values[0]}, {"coefficient_keys": (*keys[:-1], keys[0])})
     for change in changes:
         with pytest.raises(DirectContractError):
