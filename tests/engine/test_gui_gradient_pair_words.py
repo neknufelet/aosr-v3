@@ -32,8 +32,9 @@ vm.runInThisContext("var knownJobs = given.jobs.map(pageJob), selectedJob = give
 vm.runInThisContext(read("gradient_pair.js"));
 vm.runInThisContext("showPair()");
 const all = item => [item, ...(item.children || []).flatMap(all)], cards = nodes["pair-cards"].children;
-process.stdout.write(JSON.stringify({verdict: nodes["pair-verdict"].textContent, cards: cards.map(card => ({job: card["data-job"], marked: card.class.split(" ").includes("better"),
-  better: all(card).filter(item => item.class === "pair-better").map(item => item.text), total: all(card).find(item => item.tag === "b").text}))}));
+const has = (item, name) => String(item.class ?? "").split(/\s+/).includes(name), better = items => items.filter(item => has(item, "pair-better")).map(item => item.text);
+process.stdout.write(JSON.stringify({verdict: nodes["pair-verdict"].textContent, better: better(Object.values(nodes).flatMap(all)), cards: cards.map(card => ({
+  job: card["data-job"], marked: has(card, "better"), better: better(all(card)), total: all(card).find(item => item.tag === "b").text}))}));
 """
 
 
@@ -49,6 +50,7 @@ def _shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, totals: tuple[float,
     assert done.returncode == 0, done.stderr[-600:]
     found = json.loads(done.stdout)
     assert [card["job"] for card in found["cards"]] == ids
+    assert found["better"] == [text for card in found["cards"] for text in card["better"]]  # 卡片外面也不准有
     return found["verdict"], found["cards"]
 
 
