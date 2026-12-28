@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -73,11 +73,11 @@ def _same_score(shared: SharedScoreInput, device: Device) -> ScoreReading:
                         score=PrecisionReading(objective_total=1.0, product_total=1.0, categories=(1.0,) * 6))
 
 
-def _compute() -> Compute:
+def _compute(lease: direct_start.Lease = nullcontext) -> Compute:
     cpu = cpu_compute(1).cpu
     gpu = BackendSettings(backend=SolverBackend.GPU_CUDSS, max_relative_residual=cpu.max_relative_residual, factor_factory=SingleFactor,
                           refinement_target=contract_value("fem_gpu_refinement_target"))
-    return Compute("gpu", cpu, gpu, nullcontext)
+    return Compute("gpu", cpu, gpu, lease)
 
 
 def _solver(wrong: str | None) -> type[DirectSolver]:
@@ -118,13 +118,13 @@ class _Kept(NamedTuple):
     def comparison(self) -> Record:
         return cast(Record, json.loads(json.dumps(self.check.checks[3].values["comparison"])))
 
-    def reopen(self, comparison: Record | None = None) -> None:
+    def reopen(self, comparison: Record | None = None, lease: direct_start.Lease = nullcontext) -> None:
         """照產品的接續入口重核；給了 ``comparison`` 就先把存檔裡第 4 項的讀數換掉。"""
         record = json.loads(self.check.model_dump_json())
         if comparison is not None:
             record["checks"][3]["values"]["comparison"] = comparison
         (self.folder / PREFLIGHT_FILE).write_text(json.dumps(record), encoding="utf-8")
-        with reopened(self.folder, self.project, _compute(), cache=None):
+        with reopened(self.folder, self.project, _compute(lease), cache=None):
             pass
 
 
@@ -251,6 +251,25 @@ def test_resume_accepts_the_evidence_the_start_left(free: _Kept, wool_only: _Kep
     assert [kept.comparison()["gradient_of"] for kept in (free, wool_only, locked)] == ["sizes", "sizes", "coefficients"]
     for kept in (free, wool_only, locked):
         kept.reopen()
+
+
+def test_the_card_is_held_while_the_question_is_rebuilt(free: _Kept, monkeypatch: pytest.MonkeyPatch) -> None:
+    """顯卡工作的材料導數也在卡上算：接續重推那一題時要拿著整張卡的外鎖，算完就放。"""
+    events, given = list[str](), DirectMaterials.slopes
+
+    @contextmanager
+    def lease() -> Iterator[None]:
+        events.append("拿鎖")
+        yield
+        events.append("放鎖")
+
+    def watched(self: DirectMaterials, theta: NDArray[np.float64], rows: Sequence[int]) -> SizeSlopes:
+        events.append("算")
+        return given(self, theta, rows)
+
+    monkeypatch.setattr(DirectMaterials, "slopes", watched)
+    free.reopen(lease=lease)
+    assert events == ["拿鎖", "算", "放鎖"]
 
 
 def test_a_card_job_cannot_skip_the_question(free: _Kept) -> None:

@@ -572,12 +572,17 @@ def check_inputs(project: DirectProject) -> SearchPlan:
     return plan
 
 
-def _gradient_asked(plan: SearchPlan, engine: DirectEngine) -> GradientQuestion:
-    """開跑前第 4 項的梯度在這個起點該怎麼比：從重建的計畫重推，跟開跑時走同一支。"""
+def _gradient_asked(plan: SearchPlan, engine: DirectEngine) -> GradientQuestion | None:
+    """開跑前第 4 項的梯度在這個起點該怎麼比：從重建的計畫重推，跟開跑時走同一支。明選處理器的沒有這一項。
+
+    顯卡工作的材料導數也在卡上算，所以跟開跑時一樣拿著整張卡的外鎖。"""
+    if engine.compute.device == "cpu":
+        return None
     axis, materials = plan.geometry.frequencies_hz, DirectMaterials(plan, engine.layout, plan.designs)
     rows = sample_frequencies(axis)
-    return gradient_question(materials.slopes(start_theta(plan.setup), rows), frequencies_hz=[axis[row] for row in rows],
-                             coefficient_keys=engine.fixed.coefficient_keys)
+    with engine.compute.lease():
+        slopes = materials.slopes(start_theta(plan.setup), rows)
+    return gradient_question(slopes, frequencies_hz=[axis[row] for row in rows], coefficient_keys=engine.fixed.coefficient_keys)
 
 
 @contextmanager
@@ -593,7 +598,7 @@ def reopened(folder: Path, project: DirectProject, compute: Compute, *, cache: M
         if changed := [name for name, value in _engine_record(plan, engine).items() if record[name] != value]:
             raise ValueError(f"固定模型跟開始時不同（{'、'.join(changed)}），不接續")
         require_start_check(check, room_digest=held.model.input_digest, model_digest=held.model.digest, device=compute.device,
-                            asked=_gradient_asked(plan, engine) if compute.device == "gpu" else None)
+                            asked=_gradient_asked(plan, engine))
         yield engine
     finally:
         engine.close()
