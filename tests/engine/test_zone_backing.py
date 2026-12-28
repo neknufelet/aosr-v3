@@ -255,7 +255,7 @@ def test_depth_shallower_than_the_backing_is_refused_with_one_sentence(backed: B
     gui.design(0.08, got)
     error = gui.refused()
     assert "沒有比背後的「VPR" in error and "前面放不了東西" in error
-    assert "沒有一種放得進深度上限" not in error
+    assert "沒有一種放得進深度上限" not in error and "太淺" not in error  # 只講那一句，不另外說這一區放不下材料
 
 
 def test_depth_equal_to_the_backing_is_refused_not_sent_as_a_zero_cap(backed: Backed) -> None:
