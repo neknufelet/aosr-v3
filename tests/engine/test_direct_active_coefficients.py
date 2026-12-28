@@ -156,8 +156,45 @@ def test_the_first_version_never_carries_a_shortened_derivative() -> None:
     for change in changes:
         with pytest.raises(DirectContractError):
             dataclasses.replace(held, **change)  # type: ignore[arg-type]  # expires=2027-12-31 reason=故意給壞的一格
-    with pytest.raises(DirectContractError, match="子集"):
-        dataclasses.replace(part, active_derivatives=dataclasses.replace(held, values=held.values[:1]))
+    for cut in (held.values[:1], held.values[:, :1], held.values[:, :, :1], np.swapaxes(held.values, 0, 1)):  # 聲壓齊全，只有子集導數少一塊
+        with pytest.raises(DirectContractError, match="子集"):
+            dataclasses.replace(part, active_derivatives=dataclasses.replace(held, values=cut))
+
+
+CUTS: dict[str, Callable[[adjoint.Complex], adjoint.Complex]] = {
+    "少兩頻": lambda array: array[:1], "少一支聲源": lambda array: array[:, :1], "少六個座位": lambda array: array[:, :, :1], "少一軸": lambda array: array[0],
+    "多一軸": lambda array: array[None], "沒有頻率": lambda array: array[:0], "多一頻": lambda array: np.concatenate((array, array[:1])),
+    "頻率與聲源對調": lambda array: np.swapaxes(array, 0, 1),
+}
+
+
+@pytest.mark.parametrize("kind", ["整排", "子集", "只有聲壓"])
+@pytest.mark.parametrize("name", list(CUTS))
+def test_a_result_that_does_not_fill_its_own_axes_is_refused(name: str, kind: str) -> None:
+    """三份名單說了算：聲壓與導數一起少頻、少聲源、少座位或少一軸也建不起來，不會有缺一塊的結果拿去比出零差。"""
+    cut, found = CUTS[name], _solved("cloth", _only(24, 3, 9, 22) if kind == "子集" else None)
+    whole, held = found.dp_dc, found.active_derivatives
+    assert found.pressure.shape == (3, 2, 7) == tuple(map(len, (found.frequencies_hz, found.sources, found.receivers)))
+    changed: Record = {"pressure": cut(found.pressure)}
+    if held is not None and cut(held.values).ndim == 4:  # 軸數不對的子集自己就建不起來；那時留著原本那一塊，看聲壓擋不擋
+        changed["active_derivatives"] = dataclasses.replace(held, values=cut(held.values))
+    elif whole is not None:
+        changed["dp_dc"] = cut(whole) if kind == "整排" else None
+
+    def built() -> SweepResult:
+        return dataclasses.replace(found, **changed)  # type: ignore[arg-type]  # expires=2027-12-31 reason=故意給壞的一格
+
+    with pytest.raises(DirectContractError, match="聲壓要照"):
+        pytest.fail(f"建起來了，還能拿去比：{compare_sweeps(built(), built())}")
+
+
+@pytest.mark.parametrize("axis", ["frequencies_hz", "sources", "receivers"])
+def test_shortening_one_list_of_names_is_refused_too(axis: str) -> None:
+    """反過來也一樣：陣列齊全、名單少一個，不知道哪一格是誰的。"""
+    for active in (None, _only(24, 22)):
+        found = _solved("cloth", active)
+        with pytest.raises(DirectContractError, match="聲壓要照"):
+            dataclasses.replace(found, **{axis: getattr(found, axis)[:-1]})
 
 
 def test_callers_that_never_heard_of_the_new_field_still_build_results() -> None:

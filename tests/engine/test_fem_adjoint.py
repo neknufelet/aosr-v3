@@ -1148,7 +1148,8 @@ def test_direct_gradient_mutant_beyond_tolerance_is_red() -> None:
 def _small_answer(count: int) -> SweepResult:
     """2 頻、1 支聲源、2 個座位、``count`` 個係數：量尺的考題換上自己的導數。版本一的導數一定是每一個係數一欄，軸要先對好才建得起來。"""
     answer = _room_answer("volume")
-    return dataclasses.replace(answer, pressure=np.ones((2, 1, 2), dtype=np.complex128), coefficient_keys=answer.coefficient_keys[:count],
+    return dataclasses.replace(answer, frequencies_hz=answer.frequencies_hz[:2], sources=answer.sources[:1], receivers=answer.receivers[:2],
+                               coefficient_keys=answer.coefficient_keys[:count], pressure=np.ones((2, 1, 2), dtype=np.complex128),
                                dp_dc=np.ones((2, 1, 2, count), dtype=np.complex128))
 
 

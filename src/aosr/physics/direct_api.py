@@ -605,6 +605,8 @@ class ActiveDerivatives:
 class SweepResult:
     """一次求值的完整結果，陣列全部不可寫。
 
+    頻率、聲源、座位三份名單說了算：``pressure`` 與導數的前三軸都要剛好照它們的長度，一起少一塊也建不出來。
+
     ``dp_dc`` 只有兩種：``None``，或每一個係數一欄的 ``[頻率, 聲源, 座位, 係數]``，建不出縮短的。只算一部分的（``SweepInput`` 有給
     ``active_coefficients``）``dp_dc`` 是 ``None``，導數在 ``active_derivatives``；裝置對照（:func:`compare_sweeps`、
     :func:`compare_along_sizes`）不收這一種。
@@ -634,7 +636,11 @@ class SweepResult:
     version: str = SWEEP_RESULT_VERSION
 
     def __post_init__(self) -> None:
-        whole, part, shape = self.dp_dc, self.active_derivatives, (*self.pressure.shape, len(self.coefficient_keys))
+        whole, part = self.dp_dc, self.active_derivatives
+        axes = len(self.frequencies_hz), len(self.sources), len(self.receivers)
+        if self.pressure.shape != axes:
+            raise DirectContractError(f"聲壓要照三份名單 [頻率, 聲源, 座位] ＝ {axes}，收到 {self.pressure.shape}")
+        shape = *axes, len(self.coefficient_keys)
         if whole is not None and whole.shape != shape:
             raise DirectContractError(f"dp_dc 要每一個係數一欄，形狀是 {shape}，收到 {whole.shape}；只算一部分的放 active_derivatives")
         if part is None:
@@ -643,8 +649,8 @@ class SweepResult:
             raise DirectContractError("整排的 dp_dc 與只算一部分的 active_derivatives 不能一起帶")
         if part.coefficient_keys != self.coefficient_keys:
             raise DirectContractError("子集導數的係數名字或次序跟這一份結果的不同")
-        if part.values.shape[:3] != self.pressure.shape:
-            raise DirectContractError(f"子集導數的 [頻率, 聲源, 座位] 是 {part.values.shape[:3]}，聲壓是 {self.pressure.shape}")
+        if part.values.shape != (*axes, len(part.keys)):
+            raise DirectContractError(f"子集導數要是 [頻率, 聲源, 座位, 算過的係數] ＝ {(*axes, len(part.keys))}，收到 {part.values.shape}")
 
     @property
     def worst_residual(self) -> float:

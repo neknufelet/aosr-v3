@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import pickle
 from collections.abc import Callable, Iterator
 from typing import cast
 from unittest.mock import Mock
@@ -245,26 +246,60 @@ def test_a_malformed_scratch_is_refused_before_assembly(native: Mock, name: str)
     _refused(native, lambda: slabs._weighted(np.ones(2), scratch), [scratch], "暫存")
 
 
-def test_a_scratch_inside_the_inputs_is_refused(native: Mock) -> None:
-    """暫存住在矩陣數值、係數、固定矩陣或疊表裡面都拒：寫暫存就把還沒讀的輸入蓋掉。"""
-    room = _numbers(3)
-    held = {"stiffness": np.array([2.0, 3.0, 4.0]), "mass": np.ones(3), "basis_values": np.array([1.0, 2.0, 3.0, 4.0])}
-    slabs, matrix = _slabs(**held), _slabs().blank()
+def _moved_in(holder: object, name: str, shelf: Array) -> None:
+    """把 ``holder`` 的那一塊搬進 ``shelf`` 的開頭：內容一樣，只是跟別人住同一塊記憶體。"""
+    held = getattr(holder, name)
+    inside = shelf.view(held.dtype)[:held.size]
+    inside[:] = held
+    setattr(holder, name, inside)
+
+
+# 填一頻的時候還要讀的每一塊：組裝器自己留的五塊（正常拿不到，這裡硬換）、矩陣自己的位置、這一頻的係數。
+STILL_READ = ["剛度", "質量", "疊表數值", "疊表位置", "疊表段界", "矩陣欄號", "矩陣段界", "係數"]
+
+
+@pytest.mark.parametrize("written", ["矩陣的數值", "暫存"])
+@pytest.mark.parametrize("source", STILL_READ)
+def test_an_output_inside_anything_still_needed_is_refused(native: Mock, source: str, written: str) -> None:
+    """兩塊要寫的都不准疊到任何一塊還要讀的：寫第一格就把還沒讀的輸入、甚至已經核過的位置蓋掉。"""
+    slabs, shelf, coefficients = _slabs(), np.zeros(8, dtype=np.complex128), GOOD.copy()
+    matrix, scratch = slabs.blank(), np.full(3, 7.0)
     matrix.data[:] = 5.0
-    inside = room.view(np.float64)[2:5]
-    for coefficients, scratch in ((GOOD, matrix.data.view(np.float64)[1:4]), (room[:2], inside), (GOOD, held["stiffness"]), (GOOD, held["mass"]),
-                                  (GOOD, slabs._table.data[1:4])):
-        _refused(native, lambda c=coefficients, s=scratch: slabs.fill(matrix, s, c, 50.0), _arrays(matrix, scratch, coefficients), "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
-    for part in ("indices", "indptr"):  # 位置那兩塊是整數，也可能跟暫存疊在一起
-        shelf, positions = np.zeros(8), getattr(slabs._table, part)
-        inside_shelf = shelf.view(positions.dtype)[:positions.size]
-        inside_shelf[:] = positions
-        setattr(slabs._table, part, inside_shelf)
-        _refused(native, lambda s=shelf[:3]: slabs.fill(matrix, s, GOOD, 50.0), _arrays(matrix, shelf), "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
-        setattr(slabs._table, part, positions)
-    weights = np.ones(4)
-    for given, scratch in ((weights[:2], weights[1:4]), (np.ones(2), slabs._table.data[1:4])):
-        _refused(native, lambda w=given, s=scratch: slabs._weighted(w, s), [given, scratch], "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
+    holders: dict[str, tuple[object, str]] = {
+        "剛度": (slabs, "_stiffness"), "質量": (slabs, "_mass"), "疊表數值": (slabs._table, "data"), "疊表位置": (slabs._table, "indices"),
+        "疊表段界": (slabs._table, "indptr"), "矩陣欄號": (matrix, "indices"), "矩陣段界": (matrix, "indptr")}
+    if source == "係數":
+        coefficients = shelf[:2]
+        coefficients[:] = GOOD
+    else:
+        _moved_in(*holders[source], shelf)
+    if written == "矩陣的數值":
+        matrix.data = shelf[:3]
+    else:
+        scratch = shelf.view(np.float64)[:3]
+    _refused(native, lambda: slabs.fill(matrix, scratch, coefficients, 50.0), [*_arrays(matrix, scratch, coefficients), shelf], f"^{written}.*同一塊記憶體")
+
+
+@pytest.mark.parametrize("first", [0, 1, 5], ids=["開頭", "中間", "只疊到最後一格"])
+def test_the_two_outputs_may_not_share_memory(native: Mock, first: int) -> None:
+    """暫存住在矩陣數值裡面：第一步把暫存抄進矩陣，抄到一半自己就變了。"""
+    slabs, shelf = _slabs(), _numbers(5)
+    matrix = slabs.blank()
+    matrix.data = shelf[:3]
+    _refused(native, lambda: slabs.fill(matrix, shelf.view(np.float64)[first:first + 3], GOOD, 50.0), [shelf], "同一塊記憶體")
+
+
+def test_a_scratch_inside_the_inputs_is_refused(native: Mock) -> None:
+    """只疊到一部分也拒：暫存住在係數的後半；單獨乘疊表的那一步，暫存住在倍率或疊表裡面也一樣。"""
+    slabs, room = _slabs(), _numbers(3)
+    matrix, inside = slabs.blank(), room.view(np.float64)[2:5]
+    _refused(native, lambda: slabs.fill(matrix, inside, room[:2], 50.0), _arrays(matrix, room), "同一塊記憶體")
+    weights, shelf = np.ones(4), np.zeros(8)
+    _refused(native, lambda: slabs._weighted(weights[:2], weights[1:4]), [weights], "同一塊記憶體")
+    for part in ("data", "indices", "indptr"):
+        slabs = _slabs()
+        _moved_in(slabs._table, part, shelf)
+        _refused(native, lambda s=slabs: s._weighted(np.ones(2), shelf[:3]), [shelf], "同一塊記憶體")  # type: ignore[misc]  # expires=2027-12-31 reason=迴圈變數要當場綁住
 
 
 @pytest.mark.parametrize("weights", [np.ones((2, 1)), np.ones(3), np.ones(1), np.ones(2, dtype=np.float32), np.ones(4)[::2], np.ones(2, dtype=np.complex128)],
@@ -320,6 +355,103 @@ def test_the_table_cannot_be_changed_behind_the_check() -> None:
     fixed = _room("volume").fixed
     held = direct_api.slab_system(fixed)._table
     assert np.shares_memory(held.data, fixed.basis_values) and np.shares_memory(held.indices, fixed.basis_slots)
+
+
+HANDED_IN = ["indptr", "indices", "stiffness", "mass", "basis_offsets", "basis_slots", "basis_values"]
+
+
+def _lent(good: Array, style: str) -> tuple[Array, Array]:
+    """（外面還改得動的那一把, 交給組裝器的陣列）。除了第一種，交出去的那一把自己都是「不可寫」。"""
+    if style == "本來就可寫":
+        return good, good
+    if style == "唯讀檢視，母陣列可寫":
+        owner, given = good, good.view()
+    elif style == "自己的記憶體，先前開過可寫檢視":
+        owner, given = good.view(), good
+    else:
+        raw = bytearray(good.tobytes())
+        owner, given = np.frombuffer(raw, dtype=good.dtype), np.frombuffer(raw, dtype=good.dtype)
+    given.flags.writeable = False
+    return owner, given
+
+
+def _made_of(native: Mock, slabs: SlabSystem) -> list[bytes]:
+    """組裝與導數讀到的全部內容：交給底層的每一塊、填出來的矩陣、每個係數的小矩陣。"""
+    native.reset_mock()
+    system = slabs.system(GOOD, 50.0)
+    handed = [cast(Array, given).tobytes() for call in native.csc_matvec.call_args_list for given in call.args[2:6]]
+    assert handed
+    blocks = [array for block in slabs.blocks() for array in (block.nodes, block.matrix.data, block.matrix.indices, block.matrix.indptr)]
+    return handed + [array.tobytes() for array in (system.data, system.indices, system.indptr, *blocks)]
+
+
+@pytest.mark.parametrize("style", ["本來就可寫", "唯讀檢視，母陣列可寫", "自己的記憶體，先前開過可寫檢視", "底下是可寫的位元組"])
+@pytest.mark.parametrize("part", HANDED_IN)
+def test_nothing_handed_in_can_be_changed_afterwards(native: Mock, part: str, style: str) -> None:
+    """「不可寫」只管那一把檢視，底下那一塊可能還有人寫得到。建完再改，交給底層的位置、組出來的矩陣與導數都還是建立當下那一份。"""
+    lent = {name: _lent(cast(Array, _parts()[name]).copy(), style) for name in HANDED_IN}  # 七塊都用同一種方式交
+    slabs, (owner, given) = _slabs(**{name: pair[1] for name, pair in lent.items()}), lent[part]
+    owner[:] = 99
+    assert given.tolist() == [99] * given.size  # 真的改到了交出去的那一把
+    assert _made_of(native, slabs) == _made_of(native, _slabs())
+
+
+def test_bytes_that_somebody_can_still_write_are_not_shared() -> None:
+    """底下是位元組還不夠：讀回來的大陣列借用那塊位元組、自己卻可寫。中間有一層可寫就另存；每一層都不可寫的才直接用。"""
+    owner = pickle.loads(pickle.dumps(np.arange(1000.0), protocol=4))
+    assert owner.flags.writeable and isinstance(owner.base, bytes)
+    given = owner.view()
+    given.flags.writeable = False
+    kept = fem_slabs._immutable_1d("數值", given, np.float64)
+    owner[:] = 99.0
+    assert kept.tolist() == list(range(1000)) and not kept.flags.writeable
+    locked = np.frombuffer(np.arange(1000.0).tobytes())
+    for same in (locked, locked.reshape(-1), locked[3:7]):
+        assert fem_slabs._immutable_1d("數值", same, np.float64) is same
+
+
+def test_positions_that_came_from_the_matrix_values_stay_what_was_checked(native: Mock) -> None:
+    """位置原本借住在矩陣數值那一塊：填第一格就把外面那一份蓋掉，交給底層的仍是建立時核過的。"""
+    room = np.zeros(3, dtype=np.complex128)
+    borrowed = room.view(np.int32)[:4]
+    borrowed[:] = [0, 2, 1, 2]
+    borrowed.flags.writeable = False
+    locked = {name: _lent(cast(Array, _parts()[name]).copy(), "唯讀檢視，母陣列可寫")[1] for name in ("basis_offsets", "basis_values")}
+    slabs = _slabs(basis_slots=borrowed, **locked)
+    matrix = slabs.blank()
+    matrix.data = room
+    slabs.fill(matrix, np.empty(3), GOOD, 50.0)
+    assert borrowed.tolist() != [0, 2, 1, 2]
+    assert {tuple(call.args[3].tolist()) for call in native.csc_matvec.call_args_list} == {(0, 2, 1, 2)}
+
+
+def test_the_system_and_its_derivative_read_the_same_values() -> None:
+    """建完才改疊表數值、再第一次要導數：矩陣對係數的差分還是等於那個係數的小矩陣，兩邊都是建立當下那一份。"""
+    values = np.array([1.0, 2.0, 3.0, 4.0])
+    slabs = _slabs(basis_values=values, mass=np.zeros(3))  # 沒有質量，每一格都是整數與一半，差分沒有捨入
+    before = slabs.system(GOOD, 50.0)
+    values[:] = 9.0
+    after = slabs.system(GOOD, 50.0)
+    assert after.data.tobytes() == before.data.tobytes()
+    for place, block in enumerate(slabs.blocks()):
+        moved = slabs.system(GOOD + np.eye(2)[place], 50.0)
+        slope, whole = np.zeros((2, 2)), np.ix_(block.nodes, block.nodes)
+        slope[whole] = block.matrix.toarray()
+        assert (moved - before).toarray().tolist() == slope.tolist() and slope.sum() == [3.0, 7.0][place]
+
+
+def test_the_kept_copy_is_one_and_cannot_be_written() -> None:
+    """組裝用的疊表與導數讀的是同一份，全部不可寫；固定模型交來的底下是不可變的位元組，直接用、不多佔記憶體。"""
+    fixed = _room("volume").fixed
+    for slabs in (_slabs(), direct_api.slab_system(fixed)):
+        table = slabs._table
+        for used, read in ((table.data, slabs._values), (table.indices, slabs._slots), (table.indptr, slabs._offsets)):
+            assert np.shares_memory(used, read) and used.size == read.size
+        for array in (table.data, table.indices, table.indptr, slabs._indptr, slabs._indices, slabs._stiffness, slabs._mass):
+            assert not array.flags.writeable
+    for name in ("indptr", "indices", "stiffness", "mass"):  # 疊表的數值與位置在上面那一題
+        assert np.shares_memory(getattr(slabs, f"_{name}"), getattr(fixed, name)), name
+    assert table.indptr.tolist() == fixed.basis_offsets.tolist()  # 段界是 64 位元，稀疏表要跟位置同一種整數，scipy 一定另存
 
 
 def test_a_well_formed_small_model_assembles_the_hand_answer() -> None:

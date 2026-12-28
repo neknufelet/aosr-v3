@@ -152,13 +152,32 @@ def _check_places(what: str, bounds: _Places, places: _Places, limit: int) -> No
         raise DirectContractError(f"{what}的位置要在 0 到 {limit - 1} 之間")
 
 
+def _immutable_1d[Scalar: np.generic](what: str, array: NDArray[Scalar], dtype: type[np.generic]) -> NDArray[Scalar]:
+    """交來的那一排數字，之後誰都改不到的一份。型別、軸數或排法不對先拒，不順手修好。
+
+    一路往回找，每一層都不可寫、最底下是 ``bytes`` 的（固定模型交來的就是）直接用；其餘一律另存。只看手上這一把「不可寫」不夠：
+    那只管這一把檢視，同一塊記憶體可能還有別把寫得到。"""
+    _require(what, array, dtype, (np.size(array),))
+    owner: object = array
+    while isinstance(owner, np.ndarray) and not owner.flags.writeable:
+        owner = owner.base
+    if isinstance(owner, bytes):
+        return array
+    kept = np.array(array)
+    kept.setflags(write=False)
+    return kept
+
+
+def _index_type(bounds: _Places) -> type[np.int32 | np.int64]:
+    return np.int64 if isinstance(bounds, np.ndarray) and bounds.dtype == np.int64 else np.int32
+
+
 class _Rows:
     """一份核過的非零位置（CSR）。建的時候從頭看一次，之後就不重看；要留著重用的用 :meth:`kept`，自己一份、不可寫，外面改不到。"""
 
     def __init__(self, indptr: _Places, indices: _Places, shape: tuple[int, int]) -> None:
-        kind = np.int64 if isinstance(indptr, np.ndarray) and indptr.dtype == np.int64 else np.int32
-        _require("矩陣的段界", indptr, kind, (shape[0] + 1,))
-        _require("矩陣的欄號", indices, kind, (np.size(indices),))
+        _require("矩陣的段界", indptr, _index_type(indptr), (shape[0] + 1,))
+        _require("矩陣的欄號", indices, _index_type(indptr), (np.size(indices),))
         _check_places("矩陣", indptr, indices, shape[1])
         self.indptr, self.indices, self.shape = indptr, indices, shape
 
@@ -188,29 +207,34 @@ class SlabSystem:
 
     ``basis_offsets``／``basis_slots``／``basis_values`` 是全部固定矩陣疊成的稀疏表：第 k 個係數佔
     ``offsets[k]:offsets[k+1]`` 那一段，``slots`` 是它在非零格裡排第幾格。
+
+    建立時全部收成改不動的一份（:func:`_immutable_1d`）再核；組裝與導數（:meth:`blocks`）讀的是同一份，外面之後怎麼改都碰不到。
     """
 
     def __init__(self, *, indptr: NDArray[np.int32], indices: NDArray[np.int32], stiffness: NDArray[np.float64],
                  mass: NDArray[np.float64], basis_offsets: NDArray[np.int64], basis_slots: NDArray[np.int32],
                  basis_values: NDArray[np.float64], kinds: Sequence[CoefficientKind], sound_speed_m_s: float,
                  density_kg_m3: float) -> None:
-        size, held = np.size(indptr) - 1, np.size(indices)
-        _Rows(indptr, indices, (size, size))  # 只借它從頭核一次；逐頻那一份由掃頻自己留
-        for what, values in (("剛度", stiffness), ("質量", mass)):
+        self._indptr = _immutable_1d("矩陣的段界", indptr, _index_type(indptr))
+        self._indices = _immutable_1d("矩陣的欄號", indices, _index_type(indptr))
+        size, held = self._indptr.size - 1, self._indices.size
+        _Rows(self._indptr, self._indices, (size, size))  # 只借它從頭核一次；逐頻那一份由掃頻自己留
+        self._stiffness, self._mass = _immutable_1d("剛度", stiffness, np.float64), _immutable_1d("質量", mass, np.float64)
+        for what, values in (("剛度", self._stiffness), ("質量", self._mass)):
             _require(what, values, np.float64, (held,))
-        _require("疊表的段界", basis_offsets, np.int64, (len(kinds) + 1,))
-        _require("疊表的位置", basis_slots, np.int32, (np.size(basis_slots),))
-        _require("疊表的數值", basis_values, np.float64, (np.size(basis_slots),))
-        _check_places("疊表", basis_offsets, basis_slots, held)
-        self._indptr, self._indices = indptr, indices
-        self._stiffness, self._mass = stiffness, mass
-        self._offsets, self._slots, self._values = basis_offsets, basis_slots, basis_values
         self._kinds = tuple(kinds)
         self._neutral = np.array([kind.neutral for kind in self._kinds], dtype=np.float64)
         self._sound_speed, self._density = sound_speed_m_s, density_kg_m3
-        # 只核這一次，所以核過就不准再變：固定模型交來的本來就不可寫，直接用；可寫的另存一份。
-        loose = any(array.flags.writeable for array in (basis_offsets, basis_slots, basis_values))
-        self._table = csc_matrix((basis_values, basis_slots, basis_offsets), shape=(len(indices), len(self._kinds)), copy=loose)
+        offsets, slots = _immutable_1d("疊表的段界", basis_offsets, np.int64), _immutable_1d("疊表的位置", basis_slots, np.int32)
+        entries = _immutable_1d("疊表的數值", basis_values, np.float64)
+        _require("疊表的段界", offsets, np.int64, (len(self._kinds) + 1,))
+        _require("疊表的數值", entries, np.float64, (slots.size,))
+        _check_places("疊表", offsets, slots, held)
+        self._table = csc_matrix((entries, slots, offsets), shape=(held, len(self._kinds)), copy=False)
+        # 導數讀的就是表裡那三塊。段界一定是另存的：稀疏表的兩排位置要同一種整數，scipy 把它換成 32 位元，所以這裡再鎖一次。
+        self._values, self._slots, self._offsets = self._table.data, self._table.indices, self._table.indptr
+        for array in (self._values, self._slots, self._offsets):
+            array.setflags(write=False)
         self._blocks: tuple[BasisBlock, ...] | None = None
 
     def scales(self, frequency_hz: float) -> NDArray[np.complex128]:
@@ -236,11 +260,12 @@ class SlabSystem:
         _require("係數", coefficients, np.complex128, (len(self._kinds),))
         if not isinstance(matrix, csr_matrix):
             raise DirectContractError(f"矩陣要是 csr_matrix，收到 {type(matrix).__name__}")
-        _require("矩陣的數值", matrix.data, np.complex128, (len(self._indices),), written=True)
-        self._check_scratch(scratch, matrix.data, coefficients, self._stiffness, self._mass)
+        data, needed = matrix.data, (coefficients, matrix.indices, matrix.indptr)
+        _require("矩陣的數值", data, np.complex128, (len(self._indices),), written=True)
+        self._check_written("矩陣的數值", data, *needed)
+        self._check_scratch(scratch, data, *needed)
         wave_number = 2.0 * math.pi * frequency_hz / self._sound_speed
         weights = self.scales(frequency_hz) * (coefficients - self._neutral)
-        data = matrix.data
         np.multiply(self._mass, wave_number**2, out=scratch)
         np.subtract(self._stiffness, scratch, out=scratch)
         data[:] = scratch  # 實數寫進複數：虛部一起歸零
@@ -250,7 +275,11 @@ class SlabSystem:
 
     def _check_scratch(self, scratch: NDArray[np.float64], *sources: NDArray[np.generic]) -> None:
         _require("暫存", scratch, np.float64, (len(self._indices),), written=True)
-        _apart("暫存", scratch, *sources, self._table.data, self._table.indices, self._table.indptr)
+        self._check_written("暫存", scratch, *sources)
+
+    def _check_written(self, what: str, out: NDArray[np.generic], *sources: NDArray[np.generic]) -> None:
+        """要寫的那一塊不能疊到 ``sources``，也不能疊到自己留的固定矩陣與疊表。"""
+        _apart(what, out, *sources, self._stiffness, self._mass, self._table.data, self._table.indices, self._table.indptr)
 
     def _weighted(self, weights: NDArray[np.float64], out: NDArray[np.float64]) -> None:
         """``out = 疊表 @ weights``，原地寫。倍率剛好是零的係數（那一片是空氣，或這一部沒有份）整段跳過：加零不改任何一格，
