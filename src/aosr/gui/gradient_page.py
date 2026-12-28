@@ -20,6 +20,8 @@ _STEP: Final = ("kind", "launched_at", "finished_at")
 
 _UNIT: Final = re.compile(rf"(?:服務 )?(?:{re.escape(UNIT_PREFIX)}|{re.escape(SEARCH_UNIT_PREFIX)})[\w.-]*")
 _FOLDERS: Final = re.compile(r"(?<![\w.…])/(?:[^\s/，。；：（）「」\"']+/)+")
+# 引號裡的整個位置：資料夾名字可以有空格，收到檔名前面為止。
+_QUOTED: Final = re.compile("|".join(rf"(?<={left})/(?:[^/{right}\n]*/)+(?=[^/{right}\n]*{right})" for left, right in ('""', "''", "「」")))
 _CODE: Final = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{32,64}(?![0-9a-zA-Z])")
 # 物理身分（``phys-v1:…``）不是工作代號：接不起來時兩邊差在哪，出錯紀錄裡要看得到整串（#2132）。
 _CODE_IN_LOG: Final = re.compile(rf"(?<!phys-v1:){_CODE.pattern}")
@@ -28,7 +30,7 @@ _JOB: Final = re.compile(r"[0-9a-f]{32}")
 
 def without_codes(text: str, code: re.Pattern[str] = _CODE) -> str:
     """給人看的一句話：服務名、資料夾位置（留檔名）與工作代號拿掉，其餘原文照留。完整的原文還在那一步自己的輸出檔裡。"""
-    return code.sub("…", _FOLDERS.sub("…/", _UNIT.sub("服務", text)))
+    return code.sub("…", _FOLDERS.sub("…/", _QUOTED.sub("…/", _UNIT.sub("服務", text))))
 
 
 def _said(value: object) -> str | None:

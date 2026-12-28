@@ -46,6 +46,9 @@ def _clean(value: object, where: str = "") -> None:
         assert not re.search(r"aosr-|-gpu\d|[0-9a-f]{32}|/\w+/", value), f"{where}：{value}"
 
 
+SPACED = _at("", "srv", "audio room", "private", "project", "run.json")
+
+
 @pytest.mark.parametrize("card", (None, 0))
 def test_busy_says_so_without_naming_the_service(tmp_path: Path, card: int | None) -> None:
     """看過預覽之後別處開了一個：不開跑，講整台（或那張卡）有別的在跑；共用頁收的那一句也一樣乾淨。"""
@@ -81,6 +84,11 @@ def test_who_is_busy_is_said_in_words() -> None:
     (f'File "{_at("", "srv", "data", "3" * 32, "root", "run.json")}", line 5', f'File "{_at("…", "run.json")}", line 5'),
     (f"工作 {'4' * 32} 的紀錄讀不開", "工作 … 的紀錄讀不開"),
     ("棉 100/200 mm、1/2 步、http 409", "棉 100/200 mm、1/2 步、http 409"),
+    # 引號裡的位置可以有空格：從頭收到檔名前面，檔名自己的空格留著；引號外的分數、進度不動。
+    (f'File "{SPACED}", line 42', f'File "{_at("…", "run.json")}", line 42'),
+    (f"1/6 找不到：'{SPACED}'，總分 12.5／「{_at('', 'srv', '我的 房間（甲）', 'my run.json')}」 2/6",
+     f"1/6 找不到：'{_at('…', 'run.json')}'，總分 12.5／「{_at('…', 'my run.json')}」 2/6"),
+    ('進度 "1/6"、比例 "3/4 1/2"', '進度 "1/6"、比例 "3/4 1/2"'),
 ])
 def test_codes_are_taken_out_and_the_rest_is_kept(raw: str, said: str) -> None:
     from aosr.gui.gradient_page import without_codes
@@ -134,6 +142,18 @@ def test_the_step_record_still_shows_why_it_cannot_go_on(tmp_path: Path) -> None
         item, = page.client.get(JOBS, headers=VIEW).json()["jobs"]
         assert item["run"]["steps"][0]["log_tail"] == [f"工作 …：物理身分跟開始時不同（開始時 {old}，現在 {new}）"]
     assert old not in without_codes(f"開始時 {old}")
+
+
+def test_folders_with_spaces_stay_out_of_the_step_record(tmp_path: Path) -> None:
+    """每一步的紀錄：引號裡的位置有沒有空格都只剩檔名；同一份裡的物理身分、分數與進度一個字都不動。"""
+    launcher, kept = FakeLauncher(), f"phys-v1:{'c' * 64} 6/6 12.50"
+    with _served(case.one_room(tmp_path), launcher) as page:
+        job_id = str(page.start(page.shown()).json()["job_id"])
+        case.write_log(page.data_dir, job_id, f'File "{SPACED}", line 42\n{kept}\nFile "{_at("", "srv", "data", job_id, "root", "run.json")}"\n')
+        case.ended(page.data_dir, launcher, job_id, 1)
+        item, = page.client.get(JOBS, headers=VIEW).json()["jobs"]
+        said = f'File "{_at("…", "run.json")}"'
+        assert item["run"]["steps"][0]["log_tail"] == [f"{said}, line 42", kept, said]
 
 
 def _half_way(folder: Path) -> None:
