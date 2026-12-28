@@ -103,9 +103,9 @@ def test_page_sample_follows_the_written_shape() -> None:
     pair = cast("dict[str, dict[str, Record]]", cast(Record, sample("page_replies")["expected"])["replies"])
     new, shared = (cast(Record, pair[shape]["GET jobs"]["body"]) for shape in ("page", "shared"))
     fields = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url",
-              "created_at", "spent_s"}
+              "created_at", "spent_s", "run"}
     listed = cast(list[Record], new["jobs"])
-    assert set(new) == {"version", "jobs", "busy", "busy_problem"} and all(set(item) == fields for item in listed)
+    assert set(new) == {"version", "jobs", "busy", "busy_by", "busy_problem", "cards"} and all(set(item) == fields for item in listed)
     assert [item["job_id"] for item in listed] == ["<running>", "<searched>", "<failed>", "<old>", "<strange>"]
     assert [item["read_only"] for item in listed] == [False, False, False, True, True]
     assert [item["job_id"] for item in cast(list[Record], shared["jobs"])] == ["<running>", "<searched>", "<failed>"]

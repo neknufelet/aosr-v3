@@ -63,11 +63,12 @@ class NeedsSurrogate(ValueError):
 
 class JobBusy(ValueError):
     """有別的在算，這一件開不了。``card``：擋住的那一件就在要用的那張卡上才有，是那張卡的編號（0 起算）；
-    沒有就是它佔了整台。``text``：照代號翻不出來的整句原因（例如每張卡都有人用），畫面照原文講。"""
+    沒有就是它佔了整台。``text``：另外寫好的整句原因（例如每張卡都有人用）。那一句會印在畫面上，不寫工作代號與服務名；
+    是哪一件另外放在 ``job_id``。"""
 
     def __init__(self, job_id: str, card: int | None = None, text: str | None = None) -> None:
-        whole = f"已經有一跑在算（{job_id}）：整台機器同時只跑一跑，等它做完或先停掉"
-        super().__init__(text or (whole if card is None else f"卡 {card + 1} 正在跑別的搜尋（{job_id}），等它做完或先停掉"))
+        whole = "已經有一跑在算，整台機器同時只跑一跑，等它做完或先停掉"
+        super().__init__(text or (whole if card is None else f"卡 {card + 1} 正在跑別的搜尋，等它做完或先停掉"))
         self.job_id, self.card, self.text = job_id, card, text
 
     def extra(self) -> dict[str, object]:

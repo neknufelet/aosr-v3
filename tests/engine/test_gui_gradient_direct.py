@@ -82,6 +82,13 @@ def page(tmp_path: Path) -> Iterator[Page]:
         yield found
 
 
+def _single(answer: httpx.Response) -> Record:
+    """單筆回的就是清單那一筆，只多一格：開跑之後 03 改過沒有（不知道是 None）。"""
+    found = cast(Record, answer.json())
+    assert found.pop("edited_since") in (True, False, None)
+    return found
+
+
 def _items(page: Page) -> dict[str, Record]:
     return {str(item["job_id"]): item for item in page.client.get(JOBS, headers=VIEW).json()["jobs"]}
 
@@ -611,7 +618,7 @@ def test_one_damaged_record_closes_only_itself(page: Page, version: str, kind: s
         assert not any(item["actions"].values()) and item["scores"] is None and item["result_url"] is None
         assert shared.json()["jobs"] == [] and all(body["busy_problem"] is None for body in (listed.json(), shared.json()))
         one = page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
-        assert one.status_code == 200 and one.json() == {"version": 1, **item}
+        assert one.status_code == 200 and _single(one) == {"version": 1, **item}
         asked = [page.client.post(f"{JOBS}/{OLD}/{name}", json={}, headers=VIEW) for name in ("stop", "resume", "endpoint")]
         asked += [page.client.post(f"/api/gradient/runs/{OLD}/{name}", json={}, headers=VIEW) for name in ("adopt", "recompute")]
         asked += [page.client.get(f"{JOBS}/{OLD}"), page.client.get(f"/api/gradient/runs/{OLD}/detail")]
@@ -650,7 +657,7 @@ def test_a_broken_companion_closes_only_its_own_job(page: Page, version: str, br
         ended = "searched" if version == "舊" else "failed"
         assert item["state"] == (ended if broken == "離開碼檔" else "unknown") and item["result_url"] is None
         one = page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
-        assert one.status_code == 200 and one.json() == {"version": 1, **item} and str(page.data_dir) not in one.text
+        assert one.status_code == 200 and _single(one) == {"version": 1, **item} and str(page.data_dir) not in one.text
         assert page.start(page.shown()).status_code == 200 and len(page.launcher.launched) == 1
 
 
@@ -772,7 +779,7 @@ def test_impossible_finish_times_leave_the_time_out(page: Page, version: str) ->
         listed, shared, one = page.client.get(JOBS, headers=VIEW), page.client.get(JOBS), page.client.get(f"{JOBS}/{OLD}", headers=VIEW)
         assert (listed.status_code, shared.status_code, one.status_code) == (200, 200, 200), (listed.text, shared.text, one.text)
         item, = listed.json()["jobs"]
-        assert item["job_id"] == OLD and item["spent_s"] is None and one.json() == {"version": 1, **item}
+        assert item["job_id"] == OLD and item["spent_s"] is None and _single(one) == {"version": 1, **item}
         assert page.start(page.shown()).status_code == 200
 
 

@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -273,8 +274,13 @@ def ask_before_stop(step: JobStep | None, folder: Path | None, status: Mapping[s
     asks = None if step is None else _would_lose(step, folder, status)
     if asks is not None and asks.stop_for != confirmed:
         raise asks
-    if confirmed is not None and (step is None or confirmed.partition("/")[0] != step.unit):
+    if confirmed is not None and (step is None or confirmed.partition("/")[0] != _which(step)):
         raise ActionRefused(_ENDED_TEXT)
+
+
+def _which(step: JobStep) -> str:
+    """這一步的記號：``stop_for`` 會送到網頁再帶回來，不直接寫服務名。"""
+    return hashlib.sha256(step.unit.encode("utf-8")).hexdigest()[:16]
 
 
 def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> StopAsks | None:
@@ -287,9 +293,9 @@ def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object]
     if progress.evaluations == 0 and progress.phase != "retune" and lost < _LATE_AT_LEAST_S:
         return None
     if progress.round_number is None:  # 往下走與收尾是同一個單位，同一句、同一格
-        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{step.unit}/first")
+        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{_which(step)}/first")
     return StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。",
-                    f"{step.unit}/{progress.phase}/{progress.round_number}")
+                    f"{_which(step)}/{progress.phase}/{progress.round_number}")
 
 
 # ---- 開跑前的檢查：檢到第幾項、哪裡沒過（#2208） ----

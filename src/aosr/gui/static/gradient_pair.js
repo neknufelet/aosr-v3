@@ -10,7 +10,7 @@ const SEARCHED = new Set(["searched", "endpoint_running", "endpoint_stopping", "
 const PAIR_BAD = new Set(["failed", "surrogate_refused", "interrupted", "endpoint_failed", "endpoint_interrupted", "endpoint_blocked", "unknown"]);
 
 function groupOf(job) { return job.group || job.job_id; }
-function cardOf(job) { return job.plan.request.gpu_index ?? null; }
+function cardOf(job) { return job.card ?? null; }
 // 沒指定卡就開的沒有卡號。
 function cardText(card) { return card === null ? "卡未指定" : `卡 ${card + 1}`; }
 // 同一次的那幾份怎麼排、怎麼叫：各在一張卡上就照卡號排、叫「卡 1」「卡 2」；沒指定卡、或先後開在同一張卡上的照開的順序叫「第 1 份」「第 2 份」。
@@ -26,8 +26,8 @@ function runName(job, members) {
   return onOwnCards(members) ? cardText(cardOf(job)) : `第 ${inOrder(members).findIndex((one) => one.job_id === job.job_id) + 1} 份`;
 }
 function missingName(missing, other) { return onOwnCards([other]) ? cardText(missing.card) : "第 2 份"; }
-// 這一份用哪個算；用顯卡、沒指定哪一張的只說顯卡。
-function whereText(job) { return job.plan.request.device === "cpu" ? "處理器" : cardOf(job) === null ? "顯卡" : cardText(cardOf(job)); }
+// 這一份用哪個算；用顯卡、沒指定哪一張的只說顯卡。伺服器給的叫法。
+function whereText(job) { return job.where; }
 
 // 這一跑所在的那一次：兩份、或一份加上沒開起來的那一份；只有自己一份時是空的（畫面照舊）。
 // 看著的那一份查明沒開起來、從清單收掉了，照樣找得到同一次。
@@ -60,7 +60,7 @@ function lastValue(job) {
 
 // 04 總分、原牆的 04 總分、搜尋自己的分數，都由伺服器給；沒有的不猜。
 function scoresOf(job) {
-  const given = pageJobs.get(job.job_id)?.scores || {}, search = given.search ?? lastValue(job);
+  const given = job.scores || {}, search = given.search ?? lastValue(job);
   return {total: given.stage_four ?? null, original: given.original ?? null, search: search ?? null};
 }
 function versusWall({total, original}) {
@@ -81,7 +81,7 @@ const VERDICT_WORDS = {
   not_comparable: "兩份的計算條件不同，不能比。",
   unranked: "兩份都沒過 04 的底線，不比哪份好。",
 };
-function comparisonOf(members) { return members.length < 2 ? null : pageJobs.get(members[0].job_id)?.comparison ?? null; }
+function comparisonOf(members) { return members.length < 2 ? null : members[0].comparison ?? null; }
 function betterOf(members) { return comparisonOf(members)?.winner ?? null; }
 function verdictWords(members) {
   const found = comparisonOf(members);
@@ -129,7 +129,7 @@ function openDetail(jobId) {
 }
 
 // 沒真的開始的那一份：開不起來、或還沒送出網頁就中斷。另一份還在跑、或跑完了，再按一次才補得進同一次。
-function missingText(missing) { return missing.job_id ? "還沒送出" : "沒開起來"; }
+function missingText(missing) { return missing.unsent ? "還沒送出" : "沒開起來"; }
 
 function missingCard(missing, other) {
   const running = ["checking", "searching", "stopping"].includes(other.state);
@@ -204,7 +204,7 @@ async function pairAction(jobId, action, stopFor = "", from = null) {
   }
   if (reply.ok) { ++stateEpoch; ++busyEpoch; }
   const late = !reply.ok && stale();  // 同一份後來又送了一個：這一次沒做成的原因不寫，只收掉自己那句「送出中…」
-  if (here() && (!late || line === pairLine)) say("pair-message", late ? "" : reply.ok ? {stop: window.finishSteps.stopSaid(reply.body), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
+  if (here() && (!late || line === pairLine)) say("pair-message", late ? "" : reply.ok ? {stop: window.finishSteps.stopSaid(pageJob(reply.body)), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]
     : errorText(reply), !reply.ok);
   await refreshJobs();
   showPair();  // 清單沒讀到時也要把按鈕放回來

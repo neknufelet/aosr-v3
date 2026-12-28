@@ -53,6 +53,7 @@ from aosr.gui.gradient_exec import LostExit
 from aosr.gui.gradient_launch import (
     SEARCHED_STATES, clear_sent_notes, clear_unsent, launch_runs, plan_view, read_groups, refuse_busy, refuse_unsettled,
 )
+from aosr.gui.gradient_page import without_codes
 from aosr.gui.gradient_plan import (
     DEFAULT_MOUNT, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
 )
@@ -481,7 +482,7 @@ def preview(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> dict[s
         with jobs.lock:
             busy, problem = not planned or any(jobs.cards.conflicting(run.card) is not None for run in planned), None
     except LaunchFailed as error:
-        busy, problem = False, f"查不到整台機器現在忙不忙，先不開新的一跑：{error}"
+        busy, problem = False, without_codes(f"查不到整台機器現在忙不忙，先不開新的一跑：{error}")
     labels, plan, families = found.targets.labels, content.plan, [family.id for family in found.materials.settings.family]
     return {"version": 1, "scheme_id": scheme_id, "plan_id": plan_id, "input_version": content.input_version,
             "starts": [{"surface": surface, "start": text,
@@ -700,7 +701,7 @@ _PROBLEMS: Final[tuple[tuple[type[Exception], Problem], ...]] = (
     (PlanChanged, Problem(409, "plan_changed", False, _LOOK_AGAIN)),
     (StopAsks, Problem(409, "needs_confirmation", False, "確定要停就再按一次")),
     (CannotResume, Problem(409, "cannot_resume", False, "另開一次")),
-    (JobBusy, Problem(409, "busy", True, "等它做完，或先停掉")),
+    (JobBusy, Problem(409, "busy", True, None)),
     (ActionRefused, Problem(409, "refused", False, None)),
     (LaunchFailed, Problem(503, "service_unavailable", True, "等一下再試")),
     (subprocess.TimeoutExpired, Problem(503, "service_unavailable", True, "等一下再試")),
@@ -715,9 +716,11 @@ def problem_of(error: Exception) -> Problem | None:
 
 
 def problem_body(error: Exception, problem: Problem) -> dict[str, object]:
-    """新頁看的錯誤：代號、白話、可不可以重試、下一步。"""
-    message = "服務指令逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else str(error)
-    return {"version": 1, "error": {"code": problem.code, "message": message, "retryable": problem.retryable, "next_step": problem.next_step}}
+    """新頁看的錯誤：代號、白話（不含服務名與工作代號）、可不可以重試、下一步。停止要先問的另附要問的那一句，接不起來的另附原因，
+    名字跟共用頁的一樣。"""
+    message = "服務指令逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else without_codes(str(error))
+    more = error.extra() if isinstance(error, StopAsks) else error.dead.fields() if isinstance(error, CannotResume) else {}
+    return {"version": 1, "error": {"code": problem.code, "message": message, "retryable": problem.retryable, "next_step": problem.next_step}, **more}
 
 
 def answered(call: Callable[[], dict[str, object]], again: Callable[[PlanParameters], dict[str, object]] | None = None) -> JSONResponse:

@@ -222,7 +222,38 @@
         "error": null,
         "result_url": null,
         "created_at": "<時間>",
-        "spent_s": "<時間>"
+        "spent_s": "<時間>",
+        "run": {
+         "elapsed_s": "<時間>",
+         "max_steps": 5,
+         "progress_note": null,
+         "wall_names": {
+          "floor": "地板",
+          "ceiling": "天花",
+          "x0": "前牆",
+          "xL": "後牆",
+          "y0": "左牆",
+          "yL": "右牆"
+         },
+         "card": null,
+         "where": "處理器",
+         "began": false,
+         "search": null,
+         "steps": [
+          {
+           "kind": "start",
+           "launched_at": "<時間>",
+           "finished_at": null,
+           "error": null,
+           "log_tail": []
+          }
+         ],
+         "depths": {
+          "max_depths": {},
+          "depth_sources": {},
+          "depth_targets": {}
+         }
+        }
        },
        {
         "scheme_id": "zoned",
@@ -244,7 +275,38 @@
         "error": null,
         "result_url": null,
         "created_at": "<時間>",
-        "spent_s": "<時間>"
+        "spent_s": "<時間>",
+        "run": {
+         "elapsed_s": "<時間>",
+         "max_steps": 5,
+         "progress_note": null,
+         "wall_names": {
+          "floor": "地板",
+          "ceiling": "天花",
+          "x0": "前牆",
+          "xL": "後牆",
+          "y0": "左牆",
+          "yL": "右牆"
+         },
+         "card": null,
+         "where": "處理器",
+         "began": true,
+         "search": null,
+         "steps": [
+          {
+           "kind": "start",
+           "launched_at": "<時間>",
+           "finished_at": "<時間>",
+           "error": null,
+           "log_tail": []
+          }
+         ],
+         "depths": {
+          "max_depths": {},
+          "depth_sources": {},
+          "depth_targets": {}
+         }
+        }
        },
        {
         "scheme_id": "zoned",
@@ -274,7 +336,38 @@
         },
         "result_url": null,
         "created_at": "<時間>",
-        "spent_s": "<時間>"
+        "spent_s": "<時間>",
+        "run": {
+         "elapsed_s": "<時間>",
+         "max_steps": 5,
+         "progress_note": null,
+         "wall_names": {
+          "floor": "地板",
+          "ceiling": "天花",
+          "x0": "前牆",
+          "xL": "後牆",
+          "y0": "左牆",
+          "yL": "右牆"
+         },
+         "card": null,
+         "where": "處理器",
+         "began": false,
+         "search": null,
+         "steps": [
+          {
+           "kind": "start",
+           "launched_at": "<時間>",
+           "finished_at": "<時間>",
+           "error": null,
+           "log_tail": []
+          }
+         ],
+         "depths": {
+          "max_depths": {},
+          "depth_sources": {},
+          "depth_targets": {}
+         }
+        }
        },
        {
         "scheme_id": "zoned",
@@ -300,7 +393,49 @@
         "error": null,
         "result_url": null,
         "created_at": "<時間>",
-        "spent_s": "<時間>"
+        "spent_s": "<時間>",
+        "run": {
+         "elapsed_s": "<時間>",
+         "max_steps": 5,
+         "progress_note": null,
+         "wall_names": {
+          "floor": "地板",
+          "ceiling": "天花",
+          "x0": "前牆",
+          "xL": "後牆",
+          "y0": "左牆",
+          "yL": "右牆"
+         },
+         "card": null,
+         "where": "處理器",
+         "began": true,
+         "search": null,
+         "steps": [
+          {
+           "kind": "start",
+           "launched_at": "<時間>",
+           "finished_at": "<時間>",
+           "error": null,
+           "log_tail": [
+            "舊的輸出"
+           ]
+          },
+          {
+           "kind": "endpoint",
+           "launched_at": "<時間>",
+           "finished_at": "<時間>",
+           "error": null,
+           "log_tail": [
+            "舊的輸出"
+           ]
+          }
+         ],
+         "depths": {
+          "max_depths": {},
+          "depth_sources": {},
+          "depth_targets": {}
+         }
+        }
        },
        {
         "scheme_id": null,
@@ -320,11 +455,17 @@
         "error": null,
         "result_url": null,
         "created_at": null,
-        "spent_s": null
+        "spent_s": null,
+        "run": null
        }
       ],
       "busy": true,
-      "busy_problem": null
+      "busy_by": {
+       "job_id": "<running>",
+       "text": "有一次最佳化材料正在跑"
+      },
+      "busy_problem": null,
+      "cards": null
      }
     },
     "GET jobs/running": {
@@ -333,6 +474,7 @@
      "cache": "no-store",
      "body": {
       "version": 1,
+      "edited_since": false,
       "scheme_id": "zoned",
       "job_id": "<running>",
       "state": "checking",
@@ -352,7 +494,38 @@
       "error": null,
       "result_url": null,
       "created_at": "<時間>",
-      "spent_s": "<時間>"
+      "spent_s": "<時間>",
+      "run": {
+       "elapsed_s": "<時間>",
+       "max_steps": 5,
+       "progress_note": null,
+       "wall_names": {
+        "floor": "地板",
+        "ceiling": "天花",
+        "x0": "前牆",
+        "xL": "後牆",
+        "y0": "左牆",
+        "yL": "右牆"
+       },
+       "card": null,
+       "where": "處理器",
+       "began": false,
+       "search": null,
+       "steps": [
+        {
+         "kind": "start",
+         "launched_at": "<時間>",
+         "finished_at": null,
+         "error": null,
+         "log_tail": []
+        }
+       ],
+       "depths": {
+        "max_depths": {},
+        "depth_sources": {},
+        "depth_targets": {}
+       }
+      }
      }
     },
     "GET jobs/searched": {
@@ -361,6 +534,7 @@
      "cache": "no-store",
      "body": {
       "version": 1,
+      "edited_since": false,
       "scheme_id": "zoned",
       "job_id": "<searched>",
       "state": "searched",
@@ -380,7 +554,38 @@
       "error": null,
       "result_url": null,
       "created_at": "<時間>",
-      "spent_s": "<時間>"
+      "spent_s": "<時間>",
+      "run": {
+       "elapsed_s": "<時間>",
+       "max_steps": 5,
+       "progress_note": null,
+       "wall_names": {
+        "floor": "地板",
+        "ceiling": "天花",
+        "x0": "前牆",
+        "xL": "後牆",
+        "y0": "左牆",
+        "yL": "右牆"
+       },
+       "card": null,
+       "where": "處理器",
+       "began": true,
+       "search": null,
+       "steps": [
+        {
+         "kind": "start",
+         "launched_at": "<時間>",
+         "finished_at": "<時間>",
+         "error": null,
+         "log_tail": []
+        }
+       ],
+       "depths": {
+        "max_depths": {},
+        "depth_sources": {},
+        "depth_targets": {}
+       }
+      }
      }
     },
     "GET jobs/failed": {
@@ -389,6 +594,7 @@
      "cache": "no-store",
      "body": {
       "version": 1,
+      "edited_since": false,
       "scheme_id": "zoned",
       "job_id": "<failed>",
       "state": "failed",
@@ -416,7 +622,38 @@
       },
       "result_url": null,
       "created_at": "<時間>",
-      "spent_s": "<時間>"
+      "spent_s": "<時間>",
+      "run": {
+       "elapsed_s": "<時間>",
+       "max_steps": 5,
+       "progress_note": null,
+       "wall_names": {
+        "floor": "地板",
+        "ceiling": "天花",
+        "x0": "前牆",
+        "xL": "後牆",
+        "y0": "左牆",
+        "yL": "右牆"
+       },
+       "card": null,
+       "where": "處理器",
+       "began": false,
+       "search": null,
+       "steps": [
+        {
+         "kind": "start",
+         "launched_at": "<時間>",
+         "finished_at": "<時間>",
+         "error": null,
+         "log_tail": []
+        }
+       ],
+       "depths": {
+        "max_depths": {},
+        "depth_sources": {},
+        "depth_targets": {}
+       }
+      }
      }
     },
     "GET jobs/old": {
@@ -425,6 +662,7 @@
      "cache": "no-store",
      "body": {
       "version": 1,
+      "edited_since": false,
       "scheme_id": "zoned",
       "job_id": "<old>",
       "state": "done",
@@ -448,7 +686,49 @@
       "error": null,
       "result_url": null,
       "created_at": "<時間>",
-      "spent_s": "<時間>"
+      "spent_s": "<時間>",
+      "run": {
+       "elapsed_s": "<時間>",
+       "max_steps": 5,
+       "progress_note": null,
+       "wall_names": {
+        "floor": "地板",
+        "ceiling": "天花",
+        "x0": "前牆",
+        "xL": "後牆",
+        "y0": "左牆",
+        "yL": "右牆"
+       },
+       "card": null,
+       "where": "處理器",
+       "began": true,
+       "search": null,
+       "steps": [
+        {
+         "kind": "start",
+         "launched_at": "<時間>",
+         "finished_at": "<時間>",
+         "error": null,
+         "log_tail": [
+          "舊的輸出"
+         ]
+        },
+        {
+         "kind": "endpoint",
+         "launched_at": "<時間>",
+         "finished_at": "<時間>",
+         "error": null,
+         "log_tail": [
+          "舊的輸出"
+         ]
+        }
+       ],
+       "depths": {
+        "max_depths": {},
+        "depth_sources": {},
+        "depth_targets": {}
+       }
+      }
      }
     },
     "GET jobs/strange": {
@@ -457,6 +737,7 @@
      "cache": "no-store",
      "body": {
       "version": 1,
+      "edited_since": null,
       "scheme_id": null,
       "job_id": "<strange>",
       "state": "unknown",
@@ -474,7 +755,8 @@
       "error": null,
       "result_url": null,
       "created_at": null,
-      "spent_s": null
+      "spent_s": null,
+      "run": null
      }
     },
     "POST jobs/old/stop": {

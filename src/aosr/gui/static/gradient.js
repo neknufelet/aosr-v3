@@ -9,7 +9,10 @@ const SLOW_MS = 15000;
 // 牆名先用座標名，讀到方案後換成伺服器依喇叭與主位排的前後左右（#1134，預覽回話的 wall_names）。
 const WALLS = {floor: "地板", ceiling: "天花", x0: "x 起點牆", xL: "x 終點牆", y0: "y 起點牆", yL: "y 終點牆"};
 const WHOLE_WALL = "whole_wall";
-const PAGE_VIEW = {"X-AOSR-View": "1"};  // 這一頁專用的格式：開跑選項、開跑、舊紀錄
+const PAGE_VIEW = {"X-AOSR-View": "1"};  // 這一頁專用的格式：開跑選項、開跑、清單、單筆與動作都用這一種
+// 收尾那張表（finish_steps.js）是各頁共用的，認的是共用格式的名字：這一頁的工作只在這裡換一次名字，內容照伺服器給的。
+// check 是檢到第幾項，progress 是搜尋算到哪，folder 只剩「搜尋本體開始了沒」。
+function pageJob(item) { return {...item, ...item.run, check: item.progress, progress: item.run?.search ?? null, folder: item.run?.began === true}; }
 const PLAN_BLOCKS = ["form-block", "plan-block", "start-block"];
 const RUN_WORDS = {running: "正在整理結果", done: "結果整理好了", failed: "整理結果沒做完", stopped: "整理結果停了",
   interrupted: "整理結果中斷了", unknown: "整理到哪讀不到"};
@@ -35,7 +38,7 @@ let previewedRequest = null;
 let planSeq = 0;
 let previewSeq = 0;
 let previewedFor = null;
-// 伺服器最後一次說的整機忙碌（一跑代號或服務名）。
+// 伺服器最後一次說的整機忙碌：{job_id: 這一頁清單裡的那一次（沒有就是別處的）, text: 給人看的那一句}。
 let machineBusy = null;
 let busyProblem = null;
 let jobsReqSeq = 0;
@@ -43,7 +46,6 @@ let stateEpoch = 0;
 let busyEpoch = 0;
 let knownJobs = [];
 let oldJobs = [];  // 舊流程留下的：只能看，能另算一份 04
-const pageJobs = new Map();  // 這一頁專用格式的每一筆：檢到第幾項、哪裡沒算成、兩份的 04 比到哪
 let polling = false;
 let pollAgain = false;
 
@@ -98,7 +100,8 @@ function say(id, text, bad = false) {
 }
 
 // 伺服器回的錯誤一律照原文；不是 JSON（例如 500）時說狀態碼。等太久先說在等什麼（開跑鎖沒有逾時）。
-async function api(path, body = undefined, messageId = null, wanted = () => true, headers = {}) {
+async function api(path, body = undefined, messageId = null, wanted = () => true) {
+  const headers = path.startsWith("/api/gradient/") ? PAGE_VIEW : {};
   const options = body === undefined ? {headers} :
     {method: "POST", headers: {"content-type": "application/json", ...headers}, body: JSON.stringify(body)};
   const slow = messageId ? setTimeout(() => {
@@ -121,24 +124,11 @@ async function api(path, body = undefined, messageId = null, wanted = () => true
 // 一行裡只留狀態本身，括號裡的細節在那一次的紀錄。
 function brief(text) { return String(text).replace(/（[^（）]*）$/, ""); }
 
-// 忙碌時伺服器只給代號（一跑的代號，或別處開的服務名）：照清單翻成白話，不把英文服務代號印上畫面。
+// 忙的是這一頁清單裡的那一次就講哪一間、算到哪，點得過去看；別處的照伺服器那一句。
+const BUSY_ELSEWHERE = {job_id: null, text: "別處的計算正在跑"};
 function busyWho(busy) {
-  const job = knownJobs.find((item) => item.job_id === busy);
-  const where = (owner) => owner === schemeId ? "" : `「${owner}」`;
-  if (job) return {text: `「${job.scheme_id}」的最佳化材料（${plainWords(job.state_text)}）`, job: job.job_id,
-    short: `${where(job.scheme_id)}正在跑・${plainWords(brief(job.state_text))}`};
-  if (busy.startsWith("aosr-gradient-")) return {text: "別處的最佳化材料", short: "別處正在最佳化材料"};
-  if (busy.startsWith("aosr-search-")) return {text: "網頁開的擺位搜尋", short: "喇叭座位搜尋正在跑"};
-  if (busy.startsWith("搜尋 ")) return {text: "命令列開的擺位搜尋（資料夾正被計算行程拿著）", short: "命令列的擺位搜尋正在跑"};
-  return {text: "別處的計算", short: "別處的計算正在跑"};
-}
-
-function busyText(body) {
-  if (!body.busy) return plainWords(body.error);
-  if (body.busy_text) return plainWords(body.busy_text);
-  // 擋住的那一件在哪張卡由伺服器講：接續用的是原來那張，不是現在下拉選的那張（#2081）。
-  const where = Number.isInteger(body.busy_card) ? `卡 ${body.busy_card + 1} 同時只跑一件` : "整台機器同時只跑一件";
-  return `${where}：${busyWho(body.busy).text}正在算，等它做完或先停掉`;
+  const job = knownJobs.find((item) => item.job_id === busy.job_id);
+  return job ? {job: job.job_id, short: `${job.scheme_id === schemeId ? "" : `「${job.scheme_id}」`}正在跑・${plainWords(brief(job.state_text))}`} : {short: busy.text};
 }
 
 // 會開哪幾份：哪張卡從哪種材料開始，由伺服器排好；兩張卡只開一份時講原因。用處理器算很久，那一句放在這裡，進階設定折起來也看得到。
@@ -180,7 +170,6 @@ function errorText(reply) {
   if (said && typeof said === "object") {  // 這一頁專用的格式：原因，再加一句下一步
     return [said.message, said.next_step].filter(Boolean).map((text) => plainWords(text).replace(/。$/, "")).join("；") || `失敗（狀態 ${reply.status}）`;
   }
-  if (reply.status === 409 && reply.body.busy) return busyText(reply.body);
   return plainWords(said) || `失敗（狀態 ${reply.status}）`;
 }
 
@@ -266,7 +255,7 @@ async function readPlan() {
   say("scheme-message", "");
   paintPage();
   const bEpoch = busyEpoch;
-  const reply = await api(planPath(), {}, "scheme-message", () => seq === planSeq, PAGE_VIEW);
+  const reply = await api(planPath(), {}, "scheme-message", () => seq === planSeq);
   if (seq !== planSeq) return false;
   if (!reply.ok) {
     planTrouble = true;
@@ -314,7 +303,7 @@ async function preview() {
   const body = request();
   const read = planSeq, seq = ++previewSeq, bEpoch = busyEpoch;
   const wanted = () => read === planSeq && seq === previewSeq;
-  const reply = await api(planPath(), {parameters: body}, "form-message", wanted, PAGE_VIEW);
+  const reply = await api(planPath(), {parameters: body}, "form-message", wanted);
   if (!wanted()) return false;
   if (!reply.ok) { say("form-message", errorText(reply), true); return false; }
   say("form-message", "");
@@ -357,7 +346,7 @@ function showPreview(data, sent, bEpoch = busyEpoch) {
   previewedRequest = JSON.stringify(sent);
   previewedFor = {scheme: schemeId, seq: planSeq};
   // 預覽只說忙不忙；是誰在忙由清單說，已經知道就留著。
-  if (bEpoch === busyEpoch) { machineBusy = data.busy ? machineBusy || "?" : null; busyProblem = data.busy_problem || null; }
+  if (bEpoch === busyEpoch) { machineBusy = data.busy ? machineBusy || BUSY_ELSEWHERE : null; busyProblem = data.busy_problem || null; }
   hideRepeat();
   say("start-message", "");
   if (byId("plan-reference")) byId("plan-reference").remove();
@@ -580,8 +569,7 @@ window.addEventListener("resize", () => requestAnimationFrame(() => { if (previe
 
 // 這一次會不會被別的在算擋住：整台一次只算一件。
 function blockedBy(job) {
-  const other = (busy) => Boolean(busy) && busy !== job.job_id && !String(busy).includes(job.job_id);
-  return other(machineBusy);
+  return Boolean(machineBusy) && machineBusy.job_id !== job.job_id;
 }
 function judgeJob(job) {
   const facts = jobFacts.get(job.job_id);
@@ -932,7 +920,7 @@ async function start(chosen = null) {
   paintFoot();
   const reply = await api(`/api/gradient/schemes/${encodeURIComponent(target)}/start?checked=${encodeURIComponent(lastPreview.input_version)}`,
     {plan_id: lastPreview.plan_id, action: action.id, parameters: {carry_on: byId("carry-on").checked}, confirmation_id: action.confirmation_id},
-    "start-message", wanted, PAGE_VIEW);
+    "start-message", wanted);
   if (startFoot.sending === target) startFoot.sending = null;
   paintFoot();  // 等回覆時換了別間：那一間的開始鈕也要跟著恢復，不等下一次更新
   if (!reply.ok) {
@@ -957,13 +945,8 @@ const GOING = ["checking", "searching", "stopping"];
 async function refreshJobs() {
   const epoch = stateEpoch;
   const req = ++jobsReqSeq;
-  const [reply, page] = await Promise.all([api("/api/gradient/jobs"), api("/api/gradient/jobs", undefined, null, undefined, PAGE_VIEW)]);
+  const reply = await api("/api/gradient/jobs");
   if (req !== jobsReqSeq || epoch !== stateEpoch) return;
-  if (page.ok) {
-    oldJobs = page.body.jobs.filter((job) => job.read_only);
-    pageJobs.clear();
-    for (const job of page.body.jobs) pageJobs.set(job.job_id, job);
-  }
   if (!reply.ok) {
     say("connection", `讀不到紀錄清單：${errorText(reply)}`, true);
     if ((listingMisses += 1) >= 2 || listingState !== "ok") listingState = "failed";
@@ -972,7 +955,8 @@ async function refreshJobs() {
   }
   say("connection", "");
   listingState = "ok"; listingMisses = 0;
-  const jobs = reply.body.jobs, was = knownJobs, cards = reply.body.gpu_cards?.busy || null;
+  const all = reply.body.jobs.map(pageJob), jobs = all.filter((job) => !job.read_only), was = knownJobs, cards = reply.body.cards;
+  oldJobs = all.filter((job) => job.read_only);
   // 這一間有一次剛結束（手上的預覽還是它開跑時的那一份，送出去只會回到它）、或哪張卡空著變了（會開哪幾份跟著變）：
   // 重新預覽好之前不給按。
   const ended = was.some((job) => job.scheme_id === schemeId && GOING.includes(job.state) && !GOING.includes(jobs.find((now) => now.job_id === job.job_id)?.state));
@@ -981,7 +965,7 @@ async function refreshJobs() {
   cardBusy = cards;
   if ((ended || moved) && previewHolds()) { previewedRequest = ""; markStale(); }
   rememberJobOwner(jobOwner(selectedJob));
-  machineBusy = reply.body.busy || null;
+  machineBusy = reply.body.busy ? reply.body.busy_by || BUSY_ELSEWHERE : null;
   busyProblem = reply.body.busy_problem || null;
   ++busyEpoch;
   refreshStart();
@@ -1070,14 +1054,14 @@ async function refreshJob() {
   const detailRequest = api(`/api/gradient/runs/${job}/detail`);
   // 換看別份了，或同一份比較晚送出的那一趟已經先回來：這一趟晚到的不寫上畫面（#2125）。
   const late = () => job !== selectedJob || lastReads.get(job).at > at;
-  const view = await viewRequest;
+  const reply = await viewRequest, view = {...reply, body: reply.ok ? pageJob(reply.body) : reply.body};
   noteRead(job, at, view.ok);
   if (late()) return false;
   if (view.ok) rememberJobOwner(view.body.scheme_id);
   const detail = await detailRequest;
   if (late()) return false;
   byId("job-block").hidden = false;
-  if (!view.ok) {
+  if (!view.ok || !view.body.run) {
     clearJobView();
     if (oldOf(job)) {  // 認不出版本的舊紀錄讀不出細節，清單上有的照樣講
       byId("job-head").textContent = oldWords(oldOf(job)).text;
@@ -1087,7 +1071,7 @@ async function refreshJob() {
     }
     shownJob = {id: job, failed: true};
     byId("job-head").textContent = "還沒取得進度";
-    say("job-state", `讀不到這一次：${errorText(view)}`, true);
+    say("job-state", `讀不到這一次：${view.ok ? plainWords(view.body.state_text) : errorText(view)}`, true);
     if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
     paintPage();
     return true;
@@ -1106,7 +1090,7 @@ function reasonsOf(job) {
   if (!FAILED_STATES.includes(job.state)) return [];
   if (job.cannot_resume) return [{said: `${job.cannot_resume}。`, todo: job.completion_unknown ? "先別重開，等一下再看。" : "按右下角另開一次。"}];
   const names = (surfaces) => [...new Set(surfaces.map((surface) => job.scheme_id === schemeId ? zoneName(surface) : placeName(surface, job.wall_names)))];
-  return (pageJobs.get(job.job_id)?.error?.reasons || NO_REASON).map(({surfaces, said, todo}) => ({said: [names(surfaces).join("、"), said].filter(Boolean).join(" "), todo}));
+  return (job.error?.reasons || NO_REASON).map(({surfaces, said, todo}) => ({said: [names(surfaces).join("、"), said].filter(Boolean).join(" "), todo}));
 }
 function placeName(surface, names) {
   const {wall, zone} = surfaceParts(surface), said = (names || WALLS)[wall] || wall;
@@ -1114,7 +1098,7 @@ function placeName(surface, names) {
 }
 // 檢查中：伺服器知道檢到第幾項才寫幾分之幾，不猜。
 function checkWords(job) {
-  const step = pageJobs.get(job.job_id), at = step?.state === "checking" ? step.progress : null;
+  const at = job.state === "checking" ? job.check : null;
   return at?.total ? `檢查中 ${at.done}／${at.total}` : "檢查中";
 }
 const AFTER_CHECK = "沒問題就會自動開始算。";
@@ -1257,7 +1241,7 @@ function showJob(job, detail) {
     ...(job.start_from ? [["用哪個算", whereText(job)]] : [])].flatMap(([term, value]) => [el("dt", {text: term}), el("dd", {text: value})]));
   paintJobWords();
   showJobNotes(detail ? detail.notes : [], detail ? detail.reference_only : null);
-  showJobDepths(job.plan, job.wall_names);
+  showJobDepths(job.depths, job.wall_names);
   const adopted = detail ? detail.adopted : null;
   showTemplateTries(detail ? (detail.template_tries || []) : [], job.wall_names, detail ? detail.template_names_note : null,
     detail ? (job.read_only && detail.template_ruler === "current" ? "estimated" : detail.template_ruler) : null);
@@ -1340,7 +1324,7 @@ async function sendJob(id, path, waiting, done, stopFor = "", from = null) {
 
 function jobAction(action, id = selectedJob) {
   return sendJob(id, `/api/gradient/jobs/${id}/${action}`, "送出中…",
-    {stop: window.finishSteps.stopSaid, resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
+    {stop: (body) => window.finishSteps.stopSaid(pageJob(body)), resume: "接著跑了。", endpoint: "開始計算完整數據了。"}[action]);
 }
 
 function adopt(id = selectedJob) {

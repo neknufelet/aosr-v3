@@ -69,6 +69,7 @@ from aosr.gui.gradient_launch import (
     UNSETTLED_TEXT, Groups, grant, job_extras, plan_reachable, read_groups, refuse_busy, refuse_unsettled, turned_out_running,
 )
 from aosr.gui.gradient_exec import LostExit, StepExit
+from aosr.gui.gradient_page import page_busy, page_run
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
@@ -707,22 +708,24 @@ class GradientJobs:
             groups = read_groups(self, readable)
             jobs, failed = _each({str(view["job_id"]): partial(self._page_item, view, receipts, groups) for view in views})
         jobs += [self._unknown_item(job_id) for job_id in sorted({*broken, *lost, *failed})]
-        return {"version": 1, "jobs": jobs, "busy": listed["busy"] is not None, "busy_problem": listed["busy_problem"]}
+        return {"version": 1, "jobs": jobs, **page_busy(listed, {job.job_id for job in readable})}
 
     def page_item(self, job_id: str) -> dict[str, object]:
-        """新頁的單筆。"""
+        """新頁的單筆：清單那一筆，另加開跑之後 03 改過沒有（不知道是 None）。"""
+        unknown: dict[str, object] = {"version": 1, "edited_since": None, **self._unknown_item(job_id)}
         try:
             self._job(job_id)
         except ReadOnlyJob:
-            return {"version": 1, **self._unknown_item(job_id)}
+            return unknown
 
         def item() -> dict[str, object]:
             view = self.get(job_id)
             with self.lock:
-                return self._page_item(view, folder_files.read_receipts(self.recompute_store), read_groups(self, self._jobs()))
+                return {"version": 1, "edited_since": view["edited_since"],
+                        **self._page_item(view, folder_files.read_receipts(self.recompute_store), read_groups(self, self._jobs()))}
 
         found, _ = _each({job_id: item})
-        return {"version": 1, **(found[0] if found else self._unknown_item(job_id))}
+        return found[0] if found else unknown
 
     @property
     def recompute_store(self) -> Path:
@@ -732,11 +735,12 @@ class GradientJobs:
     def _unknown_item(self, job_id: str) -> dict[str, object]:
         return {"scheme_id": None, "job_id": job_id, "state": "unknown", "state_text": folder_files.UNKNOWN_TEXT, "read_only": True,
                 "progress": None, "scores": None, "actions": dict.fromkeys(_ACTION_LABELS, False), "action_labels": {}, "error": None,
-                "result_url": None, "created_at": None, "spent_s": None}
+                "result_url": None, "created_at": None, "spent_s": None, "run": None}
 
     def _page_item(self, view: Mapping[str, object], receipts: Mapping[str, folder_files.RecomputeReceipt], groups: Groups) -> dict[str, object]:
         """從同一份工作檢視轉出新頁要的那幾格：不送資料夾、內部路徑、命令列與裝置。不知道的寫 None，不用 0 頂替。
-        檢查中的 ``progress`` 是檢到第幾項；同一次開了兩份的多一格 ``comparison``（04 比到哪、哪一份較好）。"""
+        檢查中的 ``progress`` 是檢到第幾項；``run`` 是這一次怎麼跑、跑到哪（:func:`~aosr.gui.gradient_page.page_run`）；
+        同一次開了兩份的多一格 ``comparison``（04 比到哪、哪一份較好）。"""
         job_id, state = str(view["job_id"]), str(view["state"])
         directory, read_only = self._dir(job_id), bool(view.get("read_only"))
         given, progress, folder = view["actions"], view["progress"], view["folder"]
@@ -759,7 +763,7 @@ class GradientJobs:
                 "error": None if state not in _BROKEN_STATES else {"code": state, "message": view["state_text"], "reasons": [
                     one._asdict() for one in trouble_of(state, check, self._last_lines(view), actions)]},
                 "result_url": None if run_id is None else f"/results/{run_id}",
-                "created_at": view["created_at"], "spent_s": _spent(view), **({} if pair is None else {"comparison": pair})}
+                "created_at": view["created_at"], "spent_s": _spent(view), "run": page_run(view), **({} if pair is None else {"comparison": pair})}
 
     @staticmethod
     def _last_lines(view: Mapping[str, object]) -> list[str]:

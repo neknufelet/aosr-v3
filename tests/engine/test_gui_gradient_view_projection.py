@@ -22,7 +22,7 @@ from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
 OLD, SHORT, STRANGE = "1" * 32, "2" * 32, "3" * 32
 VIEW = {"X-AOSR-View": "1"}
 ITEM = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "scores", "actions", "action_labels", "error", "result_url",
-        "created_at", "spent_s"}
+        "created_at", "spent_s", "run"}
 
 
 @pytest.fixture
@@ -48,7 +48,8 @@ def test_the_new_page_lists_old_jobs_as_read_only(jobs: GradientJobs) -> None:
     with nothing_written(jobs.data_dir):
         answer = _get(jobs, "/api/gradient/jobs", VIEW)
     body: Record = answer.json()
-    assert set(body) == {"version", "jobs", "busy", "busy_problem"} and body["version"] == 1 and body["busy"] is False
+    assert set(body) == {"version", "jobs", "busy", "busy_by", "busy_problem", "cards"} and body["version"] == 1 and body["busy"] is False
+    assert body["busy_by"] is None and body["cards"] is None
     items = {item["job_id"]: item for item in answer.json()["jobs"]}
     assert set(items) == {OLD, SHORT, STRANGE} and all(set(item) == ITEM and item["read_only"] is True for item in items.values())
     assert items[OLD]["state_text"] == OLD_TEXT and items[OLD]["scores"] == {"search": 12.5, "stage_four": None, "original": None}
