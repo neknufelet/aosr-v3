@@ -315,7 +315,7 @@ def _sweep(given: Record, *, move: float = 0.0, slope: bool = True) -> SimpleNam
     along = pressure * (0.3 + 0.4j) * (1.0 + order)
     return SimpleNamespace(version=sample("sweep_result")["version"], model_id="replay", model_digest="replay", frequencies_hz=tuple(cast(list[float], given["frequencies_hz"])),
                            sources=tuple(sources), receivers=tuple(receivers), coefficient_keys=("along",), pressure=pressure + move * along,
-                           dp_dc=along[..., None] if slope else None, computed_coefficients=np.ones(1, dtype=np.bool_) if slope else None)
+                           dp_dc=along[..., None] if slope else None)
 
 
 def _slope(plan: SearchPlan, sweep: SimpleNamespace) -> float:

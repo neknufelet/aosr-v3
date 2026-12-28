@@ -478,7 +478,6 @@ class SharedScoreInput:
     version: str = SWEEP_VERSION
     model_id: str = "shared"
     dp_dc: NDArray[np.complex128] | None = field(default=None)
-    computed_coefficients: NDArray[np.bool_] | None = field(default=None)
 
 
 def shared_score_input(job: StartJob, sweep: SweepResult) -> SharedScoreInput:

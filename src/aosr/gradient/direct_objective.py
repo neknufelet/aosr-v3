@@ -1,6 +1,6 @@
 """外部求解的複數聲壓 → 六類分項、總分與 θ 梯度：求解結果進評分的唯一轉接點（3.1）。
 
-**收什麼**　求解那一側交「頻率、聲源、座位」``[F,S,R]`` 的聲壓與選用的 ``dp/dc [F,S,R,算過的係數]``，每個軸都帶有序的鍵；材料那一側交
+**收什麼**　求解那一側交「頻率、聲源、座位」``[F,S,R]`` 的聲壓與選用的 ``dp/dc [F,S,R,K]``，每個軸都帶有序的鍵；材料那一側交
 四路阻抗、散射、實測遮罩。求解結果只看欄位（:class:`PressureSweep`），不匯入求解器；外部稀疏求解留在 JAX 編譯之外。
 
 **換軸只有一個地方**　:func:`to_scoring_axes` 把 ``[F,S,R]`` 換成評分要的 ``[S,R,F]``，導數走同一支、保留最後的 K。
@@ -11,8 +11,8 @@
 反射與晚期那幾類的**直達阻抗項**，以及係數改聲壓、聲壓改分數的**聲壓連鎖項**。有限元素那一路阻抗在評分裡只作資格檢查、
 偏導恆零，它對聲壓的影響要由求解那一側的係數帶。折點左右兩側只換 :class:`ParameterMap` 再縮約一次，不重新評分。
 
-**沒算的係數不是零**　求解可以只算會隨參數動的那幾個係數，並標明算了哪幾個。沒算的在這裡記成非數字；材料導數要接上來時先過
-:meth:`ScorePartials.for_slopes`，會動卻沒算的一律拒收，不默默當成零。
+**沒算的係數不是零**　求解可以只算會隨參數動的那幾個係數，那時 ``dp_dc`` 空著，導數與鍵一起放在另一格（:class:`PartialSlopes`），這裡
+照名字拿。沒算的在這裡記成非數字；材料導數要接上來時先過 :meth:`ScorePartials.for_slopes`，會動卻沒算的一律拒收，不默默當成零。
 
 **精度與編譯**　材料阻抗可以是單精度，評分前升 ``complex128``；聲壓與導數一定要交 ``complex128``，不收降過精度的。
 阻抗、聲壓、散射、遮罩與評分陣列都是動態入參，換材料家族、軸形狀沒變就不重編。
@@ -41,8 +41,20 @@ class DirectInputError(ValueError):
     """交進來的聲壓、材料或參數映射跟契約不符；訊息點名是哪一格。"""
 
 
+class PartialSlopes(Protocol):
+    """只算了一部分係數的導數，名字照求解那一側的 ``ActiveDerivatives``；欄一律照名字拿，沒算過的由它自己報錯。"""
+
+    @property
+    def coefficient_keys(self) -> tuple[str, ...]: ...
+    @property
+    def mask(self) -> NDArray[np.bool_]: ...
+    def columns(self, keys: Sequence[str]) -> NDArray[np.complex128]: ...
+
+
 class PressureSweep(Protocol):
-    """求解結果要有的欄位（一段頻率），名字照求解那一側的 ``SweepResult``；多帶的殘差、步數與軸摘要這裡不看。"""
+    """求解結果要有的欄位（一段頻率），名字照求解那一側的 ``SweepResult``；多帶的殘差、步數與軸摘要這裡不看。
+
+    只算一部分係數的那一種另外帶 ``active_derivatives``（:class:`PartialSlopes`）；沒有這一格的就是整排都算。"""
 
     @property
     def version(self) -> str: ...
@@ -62,8 +74,6 @@ class PressureSweep(Protocol):
     def pressure(self) -> NDArray[np.complex128]: ...
     @property
     def dp_dc(self) -> NDArray[np.complex128] | None: ...
-    @property
-    def computed_coefficients(self) -> NDArray[np.bool_] | None: ...
 
 
 class FourRoutes(NamedTuple):
@@ -326,10 +336,7 @@ class DirectObjective:
                 raise DirectInputError("頻率鍵的順序跟評分頻軸不同；一段裡要由低到高")
             pressure[:, :, rows] = to_scoring_axes(_complex_double("聲壓", part.pressure, (len(rows), *seats)))
             if need_derivative:
-                slope = part.dp_dc
-                if slope is None:
-                    raise DirectInputError("要梯度，但求解結果沒有導數（dp_dc 是 None）")
-                computed = _computed(part.computed_coefficients, coefficient_keys)
+                slope, computed = _slopes(part, coefficient_keys)
                 checked = _complex_double("聲壓導數", slope, (len(rows), *seats, int(np.sum(computed))))
                 chunks.append(_Chunk(rows, to_scoring_axes(checked), computed))
         if missing := [f for f in self._frequencies if f not in set(seen)]:
@@ -374,14 +381,20 @@ def _by_frequency(what: str, values: np.ndarray | None, patches: int, frequencie
     return array
 
 
-def _computed(values: NDArray[np.bool_] | None, coefficient_keys: tuple[str, ...]) -> NDArray[np.bool_]:
-    """求解結果要標明哪幾個係數真的算過；沒標明就不收，不猜。"""
-    if values is None:
-        raise DirectInputError("求解結果有導數，卻沒標明算了哪幾個係數（computed_coefficients 是 None）")
-    mask = np.asarray(values)
+def _slopes(part: PressureSweep, coefficient_keys: tuple[str, ...]) -> tuple[NDArray[np.complex128], NDArray[np.bool_]]:
+    """這一段的導數與哪幾個係數算過 ``[K]``：整排的原樣；只算一部分的先核鍵與遮罩，再照名字拿欄。"""
+    whole, active = part.dp_dc, cast("PartialSlopes | None", getattr(part, "active_derivatives", None))
+    if active is None:
+        if whole is None:
+            raise DirectInputError("要梯度，但求解結果沒有導數（dp_dc 是 None）")
+        return whole, np.ones(len(coefficient_keys), dtype=np.bool_)
+    if whole is not None:
+        raise DirectInputError("整排的導數與只算一部分的導數不能一起帶，不知道聽哪一個")
+    _same_keys("只算一部分的導數，係數鍵", tuple(active.coefficient_keys), coefficient_keys)
+    mask = np.asarray(active.mask)
     if mask.dtype != np.bool_ or mask.shape != (len(coefficient_keys),):
         raise DirectInputError(f"算了哪幾個係數要是 {(len(coefficient_keys),)} 的布林，收到 {mask.dtype} {mask.shape}")
-    return mask
+    return active.columns(tuple(key for key, computed in zip(coefficient_keys, mask.tolist(), strict=True) if computed)), mask
 
 
 def _estimable(aux: SixCategoryChainAux) -> bool:

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -1144,9 +1145,23 @@ def test_direct_gradient_mutant_beyond_tolerance_is_red() -> None:
     assert _worst(gradient_differences(exact, reference)) <= GRADIENT_RULER < _worst(gradient_differences(beyond, reference))
 
 
+def _small_answer(count: int) -> SweepResult:
+    """2 頻、1 支聲源、2 個座位、``count`` 個係數：量尺的考題換上自己的導數。版本一的導數一定是每一個係數一欄，軸要先對好才建得起來。"""
+    answer = _room_answer("volume")
+    return dataclasses.replace(answer, pressure=np.ones((2, 1, 2), dtype=np.complex128), coefficient_keys=answer.coefficient_keys[:count],
+                               dp_dc=np.ones((2, 1, 2, count), dtype=np.complex128))
+
+
+def _forced(answer: SweepResult, dp_dc: Complex) -> SweepResult:
+    """繞過建構時的檢查，把形狀不合的導數硬塞進去：比較那一支自己也要擋。"""
+    forged = copy.copy(answer)
+    object.__setattr__(forged, "dp_dc", dp_dc)
+    return forged
+
+
 def test_gradient_along_sizes_mutant_beyond_tolerance_is_red() -> None:
     """沿可調尺寸比（e5657）：兩邊的導數乘同一份材料導數再比，差剛好是尺收、多一點紅；對尺寸沒有份的係數不影響。"""
-    answer = _room_answer("volume")
+    answer = _small_answer(3)
     shape, slopes = (2, 1, 2, 3), np.zeros((2, 3, 2), dtype=np.complex128)
     reference = np.zeros(shape, dtype=np.complex128)
     reference[..., 0, 0], reference[..., 0, 1], reference[..., 2] = 0.5, 0.25j, 7.0
@@ -1173,19 +1188,23 @@ def test_gradient_along_sizes_mutant_beyond_tolerance_is_red() -> None:
 
 def test_along_sizes_refuses_a_missing_name_and_a_lone_coefficient() -> None:
     """兩邊的係數名字要一樣；其中一邊只剩一個係數時不准攤成每個係數都一樣（攤開後差會剛好是 0）。"""
-    answer = _room_answer("volume")
+    answer = _small_answer(22)
     whole = np.ones((2, 1, 2, len(answer.coefficient_keys)), dtype=np.complex128)
     slopes = np.ones((2, whole.shape[-1], 1), dtype=np.complex128)
     reference = dataclasses.replace(answer, dp_dc=whole)
     assert whole.shape[-1] > 1 and direct_api.compare_along_sizes(reference, reference, slopes).tolist() == [[0.0], [0.0]]
     for lone in (whole[..., :1], whole[:, :, :1]):
+        with pytest.raises(DirectContractError, match="形狀"):
+            dataclasses.replace(answer, dp_dc=lone)
         for ours, theirs in ((lone, whole), (whole, lone)):
-            with pytest.raises(DirectContractError, match="形狀"):
-                direct_api.compare_along_sizes(dataclasses.replace(answer, dp_dc=ours), dataclasses.replace(answer, dp_dc=theirs), slopes)
-    renamed = dataclasses.replace(reference, coefficient_keys=answer.coefficient_keys[:-1])
-    for compare in (direct_api.compare_sweeps, lambda ours, theirs: direct_api.compare_along_sizes(ours, theirs, slopes)):
-        with pytest.raises(DirectContractError, match="係數名字"):
-            compare(renamed, reference)
+            with pytest.raises(DirectContractError, match="兩邊伴隨導數的形狀不同"):
+                direct_api.compare_along_sizes(_forced(answer, ours), _forced(answer, theirs), slopes)
+    keys = answer.coefficient_keys
+    for names in (keys[:-1], ("someone/else", *keys[1:])):
+        renamed = dataclasses.replace(reference, coefficient_keys=names, dp_dc=whole[..., :len(names)])
+        for compare in (direct_api.compare_sweeps, lambda ours, theirs: direct_api.compare_along_sizes(ours, theirs, slopes)):
+            with pytest.raises(DirectContractError, match="係數名字"):
+                compare(renamed, reference)
 
 
 def test_zero_reference_accepts_only_zero_and_nothing_nonfinite_passes() -> None:

@@ -22,6 +22,7 @@ from aosr.gradient.folder_files import REQUEST_FILE
 from aosr.gradient.result_documents import StartRequest
 from aosr.gradient.template_rounds import swap
 from aosr.materials.slab_coefficients import SweepCoefficients
+from aosr.physics import direct_api
 from aosr.physics.direct_api import DirectSolver, SolverBackend, SweepInput, SweepResult
 from tests.engine import _direct_case as case
 from tests.engine._direct_start_probe import START, coarse_rooms, staged
@@ -79,7 +80,7 @@ def test_the_start_check_still_computes_every_coefficient_on_both_devices(search
     count, fourth = len(search.ready.engine.fixed.coefficient_keys), search.ready.check.checks[3].values
     assert [result.backend for _, result in sloped] == [SolverBackend.CPU_PYDISO, SolverBackend.GPU_CUDSS]
     for request, result in sloped:
-        assert request.active_coefficients is None and result.every_coefficient
+        assert request.active_coefficients is None and result.active_derivatives is None
         assert result.dp_dc is not None and result.dp_dc.shape[::3] == (8, count)
     fixed, inside = cast(Record, fourth["fixed_coefficients"]), cast(Record, fourth["coefficients_inside_sizes"])
     assert cast(int, fixed["cells"]) + cast(int, inside["cells"]) == 8 * count and cast(int, fixed["cells"]) > 0
@@ -122,8 +123,10 @@ def _same_answer(objective: DirectChainObjective, theta: Real) -> _Point:
         [number.hex() for number in item.slopes] for item in whole.slope.interfaces]
     assert part.slope[1:] == whole.slope[1:]
     moving = moving_by_hand(part.coefficients)
-    assert part.solved.computed_coefficients is not None and part.solved.computed_coefficients.tolist() == moving.tolist()
-    assert whole.solved.every_coefficient and not moving.all()
+    held = part.solved.active_derivatives
+    assert part.solved.dp_dc is None and held is not None and held.mask.tolist() == moving.tolist()
+    assert whole.solved.active_derivatives is None and whole.solved.dp_dc is not None and not moving.all()
+    assert bits(held.values) == bits(whole.solved.dp_dc[..., moving])
     return part
 
 
@@ -167,7 +170,8 @@ def test_the_moving_set_follows_the_materials_of_each_evaluation(search: _Search
     only_a = swap(here, start, "x0@b", "none", context)
     nothing, other = swap(*only_a, "x0@a", "none", context), swap(here, start, "x0@a", "glass_wool_24k", context)
     bare = _evaluated(DirectChainObjective(engine, nothing[0]), np.asarray(nothing[1], dtype=np.float64))
-    assert np.isfinite(bare.score).all() and bare.solved.dp_dc is not None and bare.solved.dp_dc.shape[-1] == 0  # 沒有東西可調，照樣算得完
+    held = bare.solved.active_derivatives
+    assert np.isfinite(bare.score).all() and bare.solved.dp_dc is None and held is not None and held.values.shape[-1] == 0  # 沒有東西可調，照樣算得完
     _same_answer(DirectChainObjective(engine, here), np.asarray((0.062, 0.031, 0.093, 0.0)))
     sets = list[set[str]]()
     for designs, theta in (nothing, only_a, (here, start), other):
@@ -188,7 +192,8 @@ def test_one_moving_coefficient_left_out_stops_the_search(search: _Search, monke
     assert whole.dp_dc is not None
     for gone in np.flatnonzero(moving)[[0, moving.sum() // 2, -1]].tolist():
         mask = moving & (np.arange(moving.size) != gone)
-        short = dataclasses.replace(whole, dp_dc=whole.dp_dc[..., mask], computed_coefficients=mask)
+        left = direct_api.ActiveDerivatives(coefficient_keys=whole.coefficient_keys, mask=mask, values=whole.dp_dc[..., mask])
+        short = dataclasses.replace(whole, dp_dc=None, active_derivatives=left)
         monkeypatch.setattr(DirectEngine, "sweep", lambda self, values, short=short, **asked: short)
         engine.solved.clear()
         with pytest.raises(DirectInputError, match="不當成零"):
@@ -207,4 +212,3 @@ def test_only_scoring_a_point_asks_for_no_coefficient(search: _Search, monkeypat
     engine.solved.clear()
     DirectChainObjective(engine, engine.plan.designs).value(start_theta(engine.plan.setup))
     assert [(request.need_derivative, request.active_coefficients) for request in seen] == [(False, None)]
-

@@ -48,7 +48,6 @@ class Sweep:
     coefficient_keys: tuple[str, ...]
     pressure: NDArray[np.complex128]
     dp_dc: NDArray[np.complex128] | None
-    computed_coefficients: NDArray[np.bool_] | None
     model_id: str = "room-1"
     model_digest: str = "digest-1"
     version: str = "SweepResult.v1"
@@ -68,10 +67,6 @@ class ValueOnlySweep(NamedTuple):
 
     @property
     def dp_dc(self) -> NDArray[np.complex128] | None:
-        raise AssertionError("只求值不准讀導數")
-
-    @property
-    def computed_coefficients(self) -> NDArray[np.bool_] | None:
         raise AssertionError("只求值不准讀導數")
 
 
@@ -155,8 +150,7 @@ def fem_axes(pressure: NDArray[np.complex128]) -> NDArray[np.complex128]:
 def sweep_at(case: Case, theta: NDArray[np.float64] = THETA, *, derivative: bool = True) -> Sweep:
     axis = tuple(case.constants.fem_frequencies_hz.tolist())
     values, slope = pressure_and_derivative(coefficients(theta, len(axis)), fem_axes(case.base[4]))
-    return Sweep(axis, tuple(str(x) for x in case.constants.source_ids), RECEIVERS, COEFFICIENTS, values, slope if derivative else None,
-                 np.ones(len(COEFFICIENTS), dtype=np.bool_) if derivative else None)
+    return Sweep(axis, tuple(str(x) for x in case.constants.source_ids), RECEIVERS, COEFFICIENTS, values, slope if derivative else None)
 
 
 def material_at(case: Case, theta: NDArray[np.float64] = THETA) -> direct.MaterialState:
@@ -410,8 +404,7 @@ def test_interleaved_chunks_keep_their_keys(case: Case) -> None:
 def test_state_without_coefficients_or_parameters_still_scores(case: Case) -> None:
     """整間保留原牆：沒有係數、沒有參數，照樣有分數與空的梯度。"""
     sweep = sweep_at(case)
-    bare = replace(sweep, coefficient_keys=(), dp_dc=np.empty((*sweep.pressure.shape, 0), dtype=np.complex128),
-                   computed_coefficients=np.empty(0, dtype=np.bool_))
+    bare = replace(sweep, coefficient_keys=(), dp_dc=np.empty((*sweep.pressure.shape, 0), dtype=np.complex128))
     score = case.objective.evaluate(bare, material_at(case), need_derivative=True)
     assert score.partials is not None and score.partials.d_coefficient.shape == (len(sweep.frequencies_hz), 0)
     axis = sweep.frequencies_hz

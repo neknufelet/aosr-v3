@@ -312,11 +312,12 @@ class SweepCoefficients:
         """哪幾個係數會隨參數動 [係數]：直接項、或任何一個材料面的任何一段，只要有一格不是零就算。
 
         要看全部分段，不能只看目前位置的左右兩側：:meth:`contributions` 每一段都給斜率，找法試走一步可能跨過好幾刀，每一段都用得到。"""
-        moving = np.any(self._direct() != 0, axis=(0, 2))
+        moving: NDArray[np.bool_] = np.any(self._direct() != 0, axis=(0, 2))
         for item in self.interfaces:
             for part in item.segments:
                 moving[list(part.columns)] |= np.any(part.values != 0, axis=0)
-        return np.asarray(moving, dtype=np.bool_)
+        moving.setflags(write=False)  # 請求與事後的檢查共用這一份，改得動就會兩邊一起漏
+        return moving
 
     def contributions(self, d_objective: ComplexArray) -> Contributions:
         """目標對係數的偏導 [頻率, 係數]（``dJ＝Re Σ g·dc``，不取共軛）縮成直接項與每個材料面的分段斜率。"""

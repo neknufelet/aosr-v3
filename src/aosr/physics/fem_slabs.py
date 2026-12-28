@@ -25,6 +25,10 @@
 - 「量殘差」與「算修正量」要的是同一個 ``b − A u``，每一個解只乘一次：初解一次、每修一步一次。收下的那個解，殘差一定是拿它自己
   重算的，不沿用上一步的。
 
+**直接叫 scipy 底層的只有兩處**（:func:`_product`、:meth:`SlabSystem._weighted`）：原地寫、不另外配置，``@`` 做不到。底層自己什麼都
+不核，長短差一點就讀寫到別人的記憶體，輸入輸出是同一塊就默默算成零；所以寫第一格之前全部核完，不合就報錯、一格都不動。每次都核的是
+型別、形狀、連續、可不可寫、有沒有疊在一起，都不必看內容；非零位置要從頭看到尾，只在建立時看一次（:class:`_Rows`、:class:`SlabSystem`）。
+
 只求值跟求值加伴隨的欄數不同。處理器一欄一欄解，同一個分解器撐得住；顯卡分解器換右側時形狀要跟原來相同
 （nvmath 1.0.0 的 ``reset_operands`` 會核），所以欄數一變就先放掉舊的、照同一個結構重建。兩種都是每頻只分解一次。
 
@@ -120,6 +124,67 @@ class CoefficientKind(StrEnum):
         return 0.0 if self is CoefficientKind.ADMITTANCE else 1.0
 
 
+# ---- 進底層之前：先核完，再寫第一格 ----
+
+type _Places = NDArray[np.int32 | np.int64]
+
+
+def _require(what: str, array: object, dtype: type[np.generic], shape: tuple[int, ...], *, written: bool = False) -> None:
+    """型別與形狀剛好、C 連續，要寫的還要可寫；不轉型、不複製、不攤開。"""
+    if not isinstance(array, np.ndarray):
+        raise DirectContractError(f"{what}要是 numpy 陣列，收到 {type(array).__name__}")
+    if array.dtype != dtype or array.shape != shape or not array.flags.c_contiguous or not (array.flags.writeable or not written):
+        raise DirectContractError(f"{what}要是 {shape} 的 {dtype.__name__}、C 連續{'、可寫' if written else ''}；收到 {array.shape} 的 "
+                                  f"{array.dtype}、{'' if array.flags.c_contiguous else '不'}連續、{'' if array.flags.writeable else '不'}可寫")
+
+
+def _apart(what: str, out: NDArray[np.generic], *sources: NDArray[np.generic]) -> None:
+    """要寫的那一塊不能疊到還要讀的任何一塊。"""
+    if any(np.shares_memory(out, source) for source in sources):
+        raise DirectContractError(f"{what}跟輸入是同一塊記憶體：一寫就蓋掉還沒讀的輸入")
+
+
+def _check_places(what: str, bounds: _Places, places: _Places, limit: int) -> None:
+    """壓縮稀疏格式的位置從頭看到尾：段界從 0 起、不減、停在總數，位置都在 ``[0, limit)``。"""
+    if not bounds.size or bounds[0] != 0 or bounds[-1] != places.size or np.any(bounds[1:] < bounds[:-1]):
+        raise DirectContractError(f"{what}的段界要從 0 起、不減、停在總數 {places.size}")
+    if places.size and not (places.min() >= 0 and places.max() < limit):
+        raise DirectContractError(f"{what}的位置要在 0 到 {limit - 1} 之間")
+
+
+class _Rows:
+    """一份核過的非零位置（CSR）。建的時候從頭看一次，之後就不重看；要留著重用的用 :meth:`kept`，自己一份、不可寫，外面改不到。"""
+
+    def __init__(self, indptr: _Places, indices: _Places, shape: tuple[int, int]) -> None:
+        kind = np.int64 if isinstance(indptr, np.ndarray) and indptr.dtype == np.int64 else np.int32
+        _require("矩陣的段界", indptr, kind, (shape[0] + 1,))
+        _require("矩陣的欄號", indices, kind, (np.size(indices),))
+        _check_places("矩陣", indptr, indices, shape[1])
+        self.indptr, self.indices, self.shape = indptr, indices, shape
+
+    @classmethod
+    def of(cls, system: csr_matrix[np.complex128]) -> _Rows:
+        if not isinstance(system, csr_matrix):
+            raise DirectContractError(f"矩陣要是 csr_matrix，收到 {type(system).__name__}")
+        rows = cls(system.indptr, system.indices, system.shape)
+        rows.check_values(system)
+        return rows
+
+    def kept(self) -> _Rows:
+        copied = self.indptr.copy(), self.indices.copy()
+        for array in copied:
+            array.flags.writeable = False
+        self.indptr, self.indices = copied
+        return self
+
+    def check_values(self, system: csr_matrix[np.complex128]) -> None:
+        """矩陣的數值跟這份位置一格對一格。"""
+        _require("矩陣的數值", system.data, np.complex128, (self.indices.size,))
+
+    def same_as(self, system: csr_matrix[np.complex128]) -> bool:
+        return isinstance(system, csr_matrix) and system.shape == self.shape and _same(system.indptr, self.indptr) and _same(system.indices, self.indices)
+
+
 class SlabSystem:
     """一個固定模型的逐頻矩陣。非零位置只有一份，每頻只填數值。
 
@@ -131,13 +196,24 @@ class SlabSystem:
                  mass: NDArray[np.float64], basis_offsets: NDArray[np.int64], basis_slots: NDArray[np.int32],
                  basis_values: NDArray[np.float64], kinds: Sequence[CoefficientKind], sound_speed_m_s: float,
                  density_kg_m3: float) -> None:
+        size, held = np.size(indptr) - 1, np.size(indices)
+        _require("非零位置的段界", indptr, np.int32, (size + 1,))
+        _Rows(indptr, indices, (size, size))  # 只借它從頭核一次；逐頻那一份由掃頻自己留
+        for what, values in (("剛度", stiffness), ("質量", mass)):
+            _require(what, values, np.float64, (held,))
+        _require("疊表的段界", basis_offsets, np.int64, (len(kinds) + 1,))
+        _require("疊表的位置", basis_slots, np.int32, (np.size(basis_slots),))
+        _require("疊表的數值", basis_values, np.float64, (np.size(basis_slots),))
+        _check_places("疊表", basis_offsets, basis_slots, held)
         self._indptr, self._indices = indptr, indices
         self._stiffness, self._mass = stiffness, mass
         self._offsets, self._slots, self._values = basis_offsets, basis_slots, basis_values
         self._kinds = tuple(kinds)
         self._neutral = np.array([kind.neutral for kind in self._kinds], dtype=np.float64)
         self._sound_speed, self._density = sound_speed_m_s, density_kg_m3
-        self._table = csc_matrix((basis_values, basis_slots, basis_offsets), shape=(len(indices), len(self._kinds)))
+        # 只核這一次，所以核過就不准再變：固定模型交來的本來就不可寫，直接用；可寫的另存一份。
+        loose = any(array.flags.writeable for array in (basis_offsets, basis_slots, basis_values))
+        self._table = csc_matrix((basis_values, basis_slots, basis_offsets), shape=(len(indices), len(self._kinds)), copy=loose)
         self._blocks: tuple[BasisBlock, ...] | None = None
 
     def scales(self, frequency_hz: float) -> NDArray[np.complex128]:
@@ -160,6 +236,11 @@ class SlabSystem:
     def fill(self, matrix: csr_matrix[np.complex128], scratch: NDArray[np.float64], coefficients: NDArray[np.complex128],
              frequency_hz: float) -> None:
         """把一個頻點的數值原地寫進 ``matrix``；``scratch`` 是跟非零格一樣長的暫存。"""
+        _require("係數", coefficients, np.complex128, (len(self._kinds),))
+        if not isinstance(matrix, csr_matrix):
+            raise DirectContractError(f"矩陣要是 csr_matrix，收到 {type(matrix).__name__}")
+        _require("矩陣的數值", matrix.data, np.complex128, (len(self._indices),), written=True)
+        self._check_scratch(scratch, matrix.data, coefficients, self._stiffness, self._mass)
         wave_number = 2.0 * math.pi * frequency_hz / self._sound_speed
         weights = self.scales(frequency_hz) * (coefficients - self._neutral)
         data = matrix.data
@@ -170,9 +251,15 @@ class SlabSystem:
             self._weighted(weight, scratch)
             np.add(part, scratch, out=part)
 
+    def _check_scratch(self, scratch: NDArray[np.float64], *sources: NDArray[np.generic]) -> None:
+        _require("暫存", scratch, np.float64, (len(self._indices),), written=True)
+        _apart("暫存", scratch, *sources, self._table.data, self._table.indices, self._table.indptr)
+
     def _weighted(self, weights: NDArray[np.float64], out: NDArray[np.float64]) -> None:
         """``out = 疊表 @ weights``，原地寫。倍率剛好是零的係數（那一片是空氣，或這一部沒有份）整段跳過：加零不改任何一格，
         其餘的累加次序沒變，所以跟整張表一起乘逐位相同。"""
+        _require("倍率", weights, np.float64, (len(self._kinds),))
+        self._check_scratch(out, weights)
         table, moving = self._table, np.flatnonzero(weights)
         out.fill(0.0)
         for run in np.split(moving, np.flatnonzero(np.diff(moving) != 1) + 1):
@@ -221,11 +308,22 @@ class SolvedColumns:
 def multiply_into(system: csr_matrix[np.complex128], vectors: NDArray[np.complex128], out: NDArray[np.complex128]) -> None:
     """``out = system @ vectors``，原地寫、不另外配置。兩塊都是 (自由度, 右側)、一列一個自由度地連著放；不是就報錯，不偷偷複製。
 
-    跟 scipy 的 ``@`` 叫同一支內部程式，逐位相同；``@`` 自己每次都要配一塊新的結果。"""
-    rows, columns = system.shape
+    跟 scipy 的 ``@`` 叫同一支內部程式，逐位相同；``@`` 自己每次都要配一塊新的結果。非零位置每叫一次就從頭核一次；逐頻的掃頻
+    自己留著核過的那一份，直接走 :func:`_product`。"""
+    _product(_Rows.of(system), system, vectors, out)
+
+
+def _product(rows: _Rows, system: csr_matrix[np.complex128], vectors: NDArray[np.complex128], out: NDArray[np.complex128]) -> None:
+    """:func:`multiply_into` 的後半：位置照 ``rows`` 那份核過的，``system`` 只拿數值；其餘的每次都核，全部過了才寫第一格。"""
+    rows.check_values(system)
+    if not isinstance(vectors, np.ndarray) or vectors.ndim != 2:
+        raise DirectContractError("要乘的那一塊要是 (自由度, 右側) 的二維陣列")
+    columns = vectors.shape[1]
+    _require("要乘的那一塊", vectors, np.complex128, (rows.shape[1], columns))
+    _require("乘出來的那一塊", out, np.complex128, (rows.shape[0], columns), written=True)
+    _apart("乘出來的那一塊", out, vectors, system.data, rows.indices, rows.indptr)
     out.fill(0.0)
-    _sparsetools.csr_matvecs(rows, columns, vectors.shape[1], system.indptr, system.indices, system.data,
-                             vectors.reshape(-1, copy=False), out.reshape(-1, copy=False))
+    _sparsetools.csr_matvecs(*rows.shape, columns, rows.indptr, rows.indices, system.data, vectors.reshape(-1, copy=False), out.reshape(-1, copy=False))
 
 
 class _ColumnBuffers:
@@ -234,8 +332,9 @@ class _ColumnBuffers:
     單精度的矩陣與右側交給分解器（自己的一份位置，它改到也不會弄髒別人）；雙精度的右側、解、乘積與殘差是修正要的。右側與殘差一欄一欄
     連著放（分解器要的次序，算長度也不必複製），解與乘積一列一列連著放（乘矩陣要的次序）。"""
 
-    def __init__(self, system: csr_matrix[np.complex128], columns: int) -> None:
+    def __init__(self, rows: _Rows, system: csr_matrix[np.complex128], columns: int) -> None:
         shape = system.shape[0], columns
+        self._rows = rows
         self.single = csr_matrix((np.empty(system.nnz, dtype=np.complex64), system.indices.copy(), system.indptr.copy()), shape=system.shape)
         self.right = np.empty(shape, dtype=np.complex64, order="F")
         self.loads = np.empty(shape, dtype=np.complex128, order="F")
@@ -255,7 +354,7 @@ class _ColumnBuffers:
 
     def measure(self, system: csr_matrix[np.complex128]) -> tuple[float, ...]:
         """目前這個解的 ``r = b − A u``（留在 ``residual``）與逐欄 ``‖r‖₂/‖b‖₂``；量法同 ``fem_sweep.relative_residual``。只乘這一次。"""
-        multiply_into(system, self.solution, self.product)
+        _product(self._rows, system, self.solution, self.product)
         np.subtract(self.loads, self.product, out=self.residual)
         return tuple(float(np.linalg.norm(self.residual[:, column]) / length) for column, length in enumerate(self._lengths))
 
@@ -275,9 +374,9 @@ class _ColumnBuffers:
 class _ReusingGpuSweep(GpuSweep):
     """直解自己的顯卡求解：分解器怎麼開、怎麼放、沒到目標的頻點怎麼記，都是 ``GpuSweep`` 那一份；修正迴圈與記憶體是這裡的。"""
 
-    def __init__(self, *, max_relative_residual: float, factor_factory: FactorFactory, refinement_target: float) -> None:
+    def __init__(self, rows: _Rows, *, max_relative_residual: float, factor_factory: FactorFactory, refinement_target: float) -> None:
         super().__init__(max_relative_residual=max_relative_residual, factor_factory=factor_factory, refinement_target=refinement_target)
-        self._make, self._goal = factor_factory, refinement_target
+        self._rows, self._make, self._goal = rows, factor_factory, refinement_target
         self._buffers: _ColumnBuffers | None = None
 
     def solve_columns(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]], *, names: Sequence[str],
@@ -285,7 +384,7 @@ class _ReusingGpuSweep(GpuSweep):
         """每一欄的解與它自己的殘差。欄數與非零位置整場固定，由 :class:`ColumnSweep` 保證。"""
         try:
             if self._buffers is None:
-                self._buffers = _ColumnBuffers(system, len(loads))
+                self._buffers = _ColumnBuffers(self._rows, system, len(loads))
             buffers = self._buffers
             buffers.take(system, loads)
             residuals, steps = self._refined(system, self._factorized_from(buffers), buffers, names, frequency_hz)
@@ -349,7 +448,7 @@ class ColumnSweep:
         self.settings = settings
         self._sweep: CpuSweep | _ReusingGpuSweep | None = None
         self._columns = 0
-        self._anchor: tuple[NDArray[np.int32], NDArray[np.int32]] | None = None
+        self._rows: _Rows | None = None
         self._closed = False
 
     def solve(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]], *,
@@ -359,9 +458,11 @@ class ColumnSweep:
             raise DirectSolveError("求解資源已關閉")
         if not loads or len(loads) != len(names):
             raise DirectContractError(f"右側 {len(loads)} 個、名字 {len(names)} 個，要一樣多而且不是空的")
-        self._check_pattern(system)
+        rows = self._checked_rows(system)
+        if any(np.shape(load) != rows.shape[:1] for load in loads):  # 只有一格的右側會被攤成整條一樣
+            raise DirectContractError(f"每一個右側都要是 {rows.shape[:1]} 的一條，收到 {[np.shape(load) for load in loads]}")
         try:
-            return self._solve(system, loads, names, frequency_hz)
+            return self._solve(rows, system, loads, names, frequency_hz)
         except BaseException:
             self.close()
             raise
@@ -376,14 +477,16 @@ class ColumnSweep:
         if sweep is not None:
             sweep.close()
 
-    def _check_pattern(self, system: csr_matrix[np.complex128]) -> None:
-        """自己留第一次的結構來比：pydiso 只比非零格數，顯卡那一支重建之後也不記得前一個。"""
-        if self._anchor is None:
-            self._anchor = system.indptr.copy(), system.indices.copy()
-        elif not (_same(system.indptr, self._anchor[0]) and _same(system.indices, self._anchor[1])):
+    def _checked_rows(self, system: csr_matrix[np.complex128]) -> _Rows:
+        """第一次把非零位置從頭核一次、自己留一份，後來每一頻都跟它比：pydiso 只比非零格數，顯卡那一支重建之後也不記得前一個。"""
+        if self._rows is None:
+            self._rows = _Rows.of(system).kept()
+        elif not self._rows.same_as(system):
             raise DirectContractError("矩陣的非零位置跟這個模型第一次解的不同")
+        self._rows.check_values(system)
+        return self._rows
 
-    def _sweep_for(self, system: csr_matrix[np.complex128], columns: int) -> CpuSweep | _ReusingGpuSweep:
+    def _sweep_for(self, rows: _Rows, system: csr_matrix[np.complex128], columns: int) -> CpuSweep | _ReusingGpuSweep:
         settings = self.settings
         if settings.cpu_threads is not None:
             if self._sweep is None:
@@ -395,14 +498,14 @@ class ColumnSweep:
             raise BackendUnavailable("這個行程已經替 04 登記過顯卡分解器；直解要在獨立的乾淨行程裡跑，不能兩層拿卡鎖")
         if self._sweep is None or columns != self._columns:
             self._release()  # 先放掉再建，兩份分解不同時佔顯存
-            self._sweep = _ReusingGpuSweep(max_relative_residual=settings.max_relative_residual,
+            self._sweep = _ReusingGpuSweep(rows, max_relative_residual=settings.max_relative_residual,
                                            factor_factory=settings.factor_factory, refinement_target=settings.refinement_target)
             self._columns = columns
         return self._sweep
 
-    def _solve(self, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]], names: Sequence[str],
+    def _solve(self, rows: _Rows, system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.complex128]], names: Sequence[str],
                frequency_hz: float) -> SolvedColumns:
-        sweep = self._sweep_for(system, len(loads))
+        sweep = self._sweep_for(rows, system, len(loads))
         try:
             found = (sweep.solve_columns(system, loads, names=names, frequency_hz=frequency_hz) if isinstance(sweep, _ReusingGpuSweep)
                      else sweep.solve(system, loads, frequency_hz))
@@ -426,6 +529,6 @@ def _measured(system: csr_matrix[np.complex128], loads: Sequence[NDArray[np.comp
     return SolvedColumns(np.stack(columns, axis=1), residuals, 0)
 
 
-def _same(one: NDArray[np.int32], other: NDArray[np.int32]) -> bool:
+def _same(one: _Places, other: _Places) -> bool:
     return len(one) == len(other) and all(np.array_equal(one[at:at + _COMPARED_AT_ONCE], other[at:at + _COMPARED_AT_ONCE])
                                           for at in range(0, len(one), _COMPARED_AT_ONCE))

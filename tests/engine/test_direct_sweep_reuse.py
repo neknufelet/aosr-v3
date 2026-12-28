@@ -189,6 +189,15 @@ def test_the_first_single_precision_answer_is_never_taken_as_it_is() -> None:
     assert (_scripted(exact).refinement_steps, exact.calls) == (1, 1)
 
 
+def test_an_exact_first_answer_counts_one_step_but_meets_the_matrix_once(multiplied: list[int]) -> None:
+    """初解剛好就是答案：步數記一、只解一次、矩陣也只乘一次——解沒動過，殘差不必重算；要修的那種才是「步數加一」次。"""
+    exact, rough = _Scripted(1.0), _Scripted(1.0 - 2.0**-20, 1.0)
+    found = _scripted(exact)
+    assert (found.refinement_steps, exact.calls, multiplied, found.residuals, found.solutions.tolist()) == (1, 1, [1], (0.0,), [[1.0]])
+    multiplied.clear()
+    assert (_scripted(rough).refinement_steps, rough.calls, multiplied) == (1, 2, [1, 1])
+
+
 # ---- 逐頻矩陣：原地換數值，跟每次重組逐位相同 ----
 
 def _assembled(case: Case, row: Complex, frequency: float) -> Complex:
