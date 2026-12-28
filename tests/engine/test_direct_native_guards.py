@@ -312,7 +312,9 @@ def test_the_table_cannot_be_changed_behind_the_check() -> None:
     """位置只在建立時核一次，所以交來的陣列事後再改也不准影響底層：可寫的另存一份，本來就不可寫的不多佔記憶體。"""
     parts = {"basis_offsets": _index(0, 2, 4, kind=np.int64), "basis_slots": _index(0, 2, 1, 2), "basis_values": np.array([1.0, 2.0, 3.0, 4.0])}
     slabs, expected = _slabs(**parts), _slabs().system(GOOD, 50.0).data.tobytes()
-    for array in parts.values():
+    table = slabs._table
+    for array in parts.values():  # 先看有沒有共用，再真的改、真的叫底層：共用著就去叫，壞的是這個行程自己的記憶體
+        assert not any(np.shares_memory(array, held) for held in (table.data, table.indices, table.indptr))
         array[:] = 99
     assert slabs.system(GOOD, 50.0).data.tobytes() == expected
     fixed = _room("volume").fixed
