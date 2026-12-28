@@ -10,13 +10,15 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple, cast
 
+import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, PorousLayer
 from aosr.physics import fem_sweep
@@ -203,9 +205,16 @@ def test_the_gradient_ruler_gets_the_real_sizes_of_this_start(
     """真的切網格、真的材料導數、處理器真解；「顯卡」是假的單精度分解器，所以只證明接線。第 4 項比的就是這一場能調的兩個尺寸，
     動不到的固定係數照列；第 5 項看不到顯卡才停，證據檔裡第 4 項的讀數都在（Florian 2026-12-28 核准，e5657）。"""
     from aosr.gradient import worker
-    from aosr.gradient.direct_checks import StartCheck
-    from aosr.gradient.direct_start import Compute, cpu_compute
+    from aosr.gradient.direct_checks import SizeSlopes, StartCheck
+    from aosr.gradient.direct_start import Compute, DirectMaterials, cpu_compute
 
+    asked, given = list[tuple[tuple[str, ...], list[float]]](), DirectMaterials.slopes
+
+    def watched(self: DirectMaterials, theta: NDArray[np.float64], rows: Sequence[int]) -> SizeSlopes:
+        asked.append((tuple(float(value).hex() for value in theta), [self._plan.geometry.frequencies_hz[row] for row in rows]))
+        return given(self, theta, rows)
+
+    monkeypatch.setattr(DirectMaterials, "slopes", watched)
     for name in ("factory", "max_relative_residual", "refinement_target", "lock_path"):  # 同一個考卷行程裡別題登記過的不算數
         monkeypatch.setattr(fem_sweep._GpuFactory, name, None)
     monkeypatch.setattr(fem_sweep._GpuFactory, "short_of_target", [])
@@ -218,6 +227,7 @@ def test_the_gradient_ruler_gets_the_real_sizes_of_this_start(
     evidence = StartCheck.model_validate_json((tmp_path / "root" / "start-refused.json").read_bytes())
     assert [item.status for item in evidence.checks] == ["passed"] * 4 + ["failed", "passed"]
     fourth = evidence.checks[3]
+    assert asked == [(evidence.theta_hex, fourth.values["frequencies_hz"])]  # 材料導數是同一個起點、同 8 頻的
     comparison, fixed = (cast(Record, fourth.values[name]) for name in ("comparison", "fixed_coefficients"))
     assert comparison["gradient_of"] == "sizes" and "2 個能連續調的尺寸" in fourth.detail and "只列不擋" in fourth.detail
     sizes = {f"x 起點牆（a 區）的{size}（{way}）" for size in ("棉厚", "空腔") for way in ("往大調", "往小調")}
