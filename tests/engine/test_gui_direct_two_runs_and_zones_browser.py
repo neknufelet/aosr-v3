@@ -528,7 +528,9 @@ def _open_03(page: Page, base: str, name: str) -> None:
     """用網址直接開那一份（已經在這一頁就在頁上換過去，走的是同一支）、進 03 的圖；每一區的判決可以還沒回來。"""
     if page.evaluate("() => document.body.dataset.inputReady === 'true'"):
         page.wait_for_function("() => !inputBusy && !autosaving")
+        asked = page.evaluate("() => zoneLimitsGeneration")
         assert page.evaluate("name => openScheme(name)", name) is True
+        assert page.evaluate("() => Math.min(zoneLimitsGeneration, zoneLimitsFloor)") > asked  # 重問過了，上一間的判決不算數
     else:
         page.goto(f"{base}/?scheme={name}", wait_until="domcontentloaded")
     page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=name)
