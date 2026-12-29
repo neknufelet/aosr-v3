@@ -25,9 +25,9 @@ from aosr.physics.late_decay import ART_WLS_LOG_FLOOR_DB, ART_WLS_MIN_WEIGHT
 from aosr.physics.late_energy_jax import late_energy_geometry
 
 _HIGHEST = jax.lax.Precision.HIGHEST
-SOLVER_TOLERANCE_EPS: Final = 64.0
+LANCZOS_RESIDUAL_TOL: Final = 64.0
 """最大根疊代解的收斂線，單位是工作精度的 eps（雙精度 64 eps ＝ 2^-46，約 1.4e-14）。
-這是演算法什麼時候停、什麼時候退回保底，不是裁判：答案對不對照舊由 ``precision_contracts.toml`` 的 2^-38 判。"""
+這是演算法什麼時候停、什麼時候退回保底，不是裁判的尺：答案對不對照舊由 ``precision_contracts.toml`` 的 2^-38 判。"""
 LANCZOS_STEPS: Final = 32
 """一輪 Lanczos 疊幾步（格數不到這麼多就疊到格數）；一輪的暫存是「步數＋1」份 ``(P,F)``。"""
 LANCZOS_CYCLES: Final = 4
@@ -78,7 +78,7 @@ def _symmetric_exchange(form: jax.Array, areas: jax.Array) -> jax.Array:
 
 def _tolerance(like: jax.Array) -> float:
     """``like`` 那個工作精度下的收斂線。"""
-    return SOLVER_TOLERANCE_EPS * float(np.finfo(like.dtype).eps)
+    return LANCZOS_RESIDUAL_TOL * float(np.finfo(like.dtype).eps)
 
 
 class _Perron(NamedTuple):
