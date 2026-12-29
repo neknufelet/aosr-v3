@@ -75,7 +75,7 @@ from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search,
 )
-from aosr.gui.own_files import formal_store_dir, managed_cache_root
+from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
@@ -302,6 +302,7 @@ class GradientJobs:
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
         with self.scheme_lock:
+            own_files(self.data_dir, scheme_files(self.data_dir, scheme_id))  # 讀之前先核沒有往外連（#2216）
             path = self.data_dir / "schemes" / f"{scheme_id}.json"
             if not path.is_file():
                 raise FileNotFoundError(f"沒有方案「{scheme_id}」")

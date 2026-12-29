@@ -7,9 +7,13 @@
 方案、物理身分跟開跑時相同、每一對每一個低頻點都是 04 自己解的（:func:`aosr.gradient.formal_04.low_frequency_problem`）→ 最後才寫
 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``；算好的那一份留在共用夾（:class:`aosr.gradient.formal_04.FormalStore`），重跑不重算，
 兩份工作指到同一個共用夾時同一份原牆也只算一次。
+
+匯出的方案檔（``scheme-endpoint.json``）使用者可能打開來改：寫之前先把要寫的內容摘要記在 ``scheme-endpoint-written.json``，重試時
+那個檔的內容跟收據、跟這次要寫的都不同，就停下來請人改名保留，不蓋掉（#2216）。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import signal
 import subprocess
@@ -18,6 +22,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from aosr import runtime
 from aosr.gradient.direct_start import FinalSchemes, final_schemes
@@ -41,6 +47,10 @@ ORIGINAL_REPORT_FILE: Final = "stage-four-original.json"
 # 沒有指定共用夾時，算好的那一份放在搜尋資料夾裡：斷掉重試照樣沿用。
 FORMAL_DIR: Final = "formal-04"
 EXISTING_TEXT: Final = "這一份的終點已經算過；要重算請先把 endpoint.json 改名保留"
+# 匯出的方案寫出去之前記的收據；跟舊流程（``endpoint_run``）同名同格式。
+EXPORT_RECEIPT_FILE: Final = "scheme-endpoint-written.json"
+# 第一行是畫面上給人看的那一句，不放檔名（帶英文代號的整句會被畫面換成通用句）；檔名在第二行，留在每一步的紀錄裡。
+EDITED_EXPORT_TEXT: Final = f"匯出的方案跟程式寫出的內容不同，可能被改過，沒有蓋掉它；請先把那個檔改名保留，再重試終點\n要改名的檔：{EXPORTED_SCHEME_FILE}"
 # 引擎提交沒交進來時報告上寫的字；正式網頁開的都有。
 UNKNOWN_COMMIT: Final = "unknown"
 # 04 命令列上「低頻聲壓、房間預備由別人算好交來」的那兩格；終點一格都不准給，04 要自己算。
@@ -53,6 +63,17 @@ Which = Literal["chosen", "original"]
 _Part = Mapping[str, object]
 # 跑一份 04 的那一步：收 04 命令列的參數，回離開碼與標準錯誤的尾巴。
 RunStageFour = Callable[[Sequence[str]], tuple[int, str]]
+
+
+class EditedExport(FormalRunFailed, ValueError):
+    """匯出的方案檔被改過、或認不出是不是程式寫的：不蓋掉它，等人改名保留。"""
+
+
+class _ExportReceipt(BaseModel):
+    """最後一次寫出（或正要寫出）的匯出方案整份的 SHA-256。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class _Place(NamedTuple):
@@ -116,12 +137,43 @@ def _enter(folder: Path, phase: EndpointPhaseName) -> None:
     write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
 
 
+def _refuse_edited_export(folder: Path, scheme: Scheme) -> None:
+    """已經有匯出的方案時，只有程式自己寫的（跟收據一字不差）、或內容就是這次要寫的 ``scheme``（只差空白排版也算）才准換掉。
+    沒有收據的舊資料夾照後面那一條核。"""
+    try:
+        content = (folder / EXPORTED_SCHEME_FILE).read_bytes()
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise EditedExport(EDITED_EXPORT_TEXT) from error
+    try:
+        if json.loads(content) == scheme.model_dump(mode="json"):
+            return
+    except ValueError:
+        pass  # 讀不懂的不是這次要寫的；還可能是收據記的那一份
+    try:
+        receipt = _ExportReceipt.model_validate_json((folder / EXPORT_RECEIPT_FILE).read_bytes())
+    except (OSError, ValueError):
+        receipt = None
+    if receipt is None or receipt.sha256 != hashlib.sha256(content).hexdigest():
+        raise EditedExport(EDITED_EXPORT_TEXT)
+
+
+def _write_scheme(folder: Path, place: _Place, scheme: Scheme) -> None:
+    """寫這一份的方案檔。匯出的那一份先核沒被改過、先記收據再寫：寫到一半斷掉，下次也認得出是不是程式寫的。"""
+    if place.scheme_file == EXPORTED_SCHEME_FILE:
+        _refuse_edited_export(folder, scheme)
+        content = json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n"  # 同 write_json_atomic 寫的
+        write_json_atomic(folder / EXPORT_RECEIPT_FILE, _ExportReceipt(sha256=hashlib.sha256(content.encode("utf-8")).hexdigest()))
+    write_json_atomic(folder / place.scheme_file, scheme)
+
+
 def _computing(folder: Path, place: _Place, found: FinalSchemes, run: RunStageFour, device: runtime.FemDevice) -> Compute:
     """在搜尋資料夾裡算這一份：寫方案檔、另開行程跑 04、讀回報告核過才交出來。"""
     def compute(scheme: Scheme, context: FormalContext) -> SchemeResult:
         project = found.project
         scheme_path, report_path = folder / place.scheme_file, folder / place.report_file
-        write_json_atomic(scheme_path, scheme)
+        _write_scheme(folder, place, scheme)
         given = file_sha256(scheme_path)
         report_path.unlink(missing_ok=True)  # 上一次沒跑完留下的那一份，不能被當成這一次的
         arguments = stage_four_arguments(scheme_path, report_path, capabilities=Path(project.capabilities_path),
@@ -153,7 +205,7 @@ def _formal(folder: Path, place: _Place, scheme: Scheme, outcome: FormalOutcome)
     if outcome.result is None:
         raise FormalRunFailed(outcome.error or f"{place.scheme_file} 的正式 04 還沒算就停了")
     if outcome.reused:
-        write_json_atomic(folder / place.scheme_file, scheme)
+        _write_scheme(folder, place, scheme)
         save_result(outcome.result, folder / place.report_file)
     return FormalRun(scheme_file=place.scheme_file, scheme_sha256=file_sha256(folder / place.scheme_file), report_file=place.report_file,
                      report_sha256=file_sha256(folder / place.report_file), key=outcome.key, scores=formal_scores(outcome.result),
@@ -163,7 +215,7 @@ def _formal(folder: Path, place: _Place, scheme: Scheme, outcome: FormalOutcome)
 def run_direct_endpoint(folder: Path, *, device: runtime.FemDevice = "cpu", gpu_index: int | None = None, store: FormalStore | None = None,
                         reuse: Reuse | None = None, search_pressure: SearchPressure | None = None,
                         run: RunStageFour | None = None) -> DirectEndpointRecord:
-    """終點一次；做完才寫 ``endpoint.json``，算過就不覆寫。
+    """終點一次；做完才寫 ``endpoint.json``，算過就不覆寫，匯出的方案被改過也不覆寫（:class:`EditedExport`）。
 
     ``store`` 給好幾份工作共用（同一份原牆只算一次），沒給就放在搜尋資料夾裡。``reuse`` 讓呼叫端交出別處（04 結果頁）算好的同一份。
     ``search_pressure`` 是搜尋最後一點的複數聲壓，只拿來列差多少，不進 04。``run`` 是跑一份 04 的那一步，考卷換它。"""
@@ -176,6 +228,7 @@ def run_direct_endpoint(folder: Path, *, device: runtime.FemDevice = "cpu", gpu_
         _enter(folder, "export")
         found, result_sha256 = final_schemes(folder), file_sha256(folder / RESULT_FILE)
         project, result = found.project, found.result
+        _refuse_edited_export(folder, found.chosen)  # 先核一次，不等 04 那一段；真的要寫的那一刻再核一次
         context = formal_context(project.purpose, capabilities_path=Path(project.capabilities_path), engine_commit=project.engine_commit,
                                  device=device)
         if context.version.physics_identity != project.physics_identity:
