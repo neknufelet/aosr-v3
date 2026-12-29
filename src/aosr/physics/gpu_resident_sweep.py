@@ -1,0 +1,850 @@
+"""固定薄層直解全程留在顯存的掃頻（#2221）：組裝、單精度分解與回代、雙精度殘差修正都在卡上原地做完，只把收下的解拉回主機。
+
+:mod:`aosr.physics.fem_slabs` 那一條每頻都把矩陣、右側、殘差在主機與顯卡之間搬來搬去，修正也在處理器算；大房的時間大半花在那裡。
+這一支只換「在哪裡算」，規則一條都沒改，而且跟它共用同一份：
+
+- 矩陣　倍率與 ``k²`` 由 :meth:`~aosr.physics.fem_slabs.SlabSystem.numbers` 在處理器算好才送上卡，核心照同一個次序加，跟
+  :class:`~aosr.physics.fem_slabs.ReusedSystem` 逐位相同。前提是編譯時不准把乘加併成一步（``fma=False``），也不開快速數學。
+- 收不收　:func:`~aosr.physics.fem_slabs.refine`：至少修一步、修到目標、最多幾步、超過上限就拒。
+- 縮放　全部右側共用同一個最大值，跟原來一樣；分解照樣吃完整的對稱矩陣（不是只給上三角）。
+
+**交出去的殘差一定是拿交出去的那個解、用雙精度重算的。** 矩陣乘解用 cuSPARSE 的 ``CSR_ALG3``、一列一個自由度：官方文件只對這一種保證
+重跑逐位相同。長度分兩層固定段落相加，重跑也相同。cuDSS 自己不保證逐位重現，所以整條的解每次可以差在末位，殘差照樣過得了同一把尺。
+
+**顯卡的程式庫只收裸位址，長短、型別、排法錯了都不會講，只會讀寫到別人的記憶體。** 所以位址不單獨在外面流動：每一塊都是
+:class:`DeviceArray`，每次要交出去都先過 :meth:`Card.places`，核它還活著、是這張卡的、型別形狀排法剛好、要寫的不疊到要讀的。
+固定模型裡的非零位置更是程式庫照著去讀寫的，所以第一次上卡之前從頭核過一次（:meth:`~aosr.physics.fem_slabs.FixedParts.check`）。
+
+**拿到的東西全部登記在 :class:`Scope`**，照相反次序放掉，一個放不掉不擋其他的；建到一半出事也走同一條，往外丟的是原本那個錯
+（:func:`_given_back`）。登記的那一格先備好才去拿（:meth:`Scope.take`），收的時候也不再臨時排：主機記憶體不夠，正是要收的時候。
+分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份分解不同時佔顯存）。
+
+顯卡的套件是選用依賴、雲端不裝：全部等到真的要解第一題才載入。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+
+from aosr.physics.fem_adjoint import DirectContractError
+from aosr.physics.fem_slabs import (
+    BackendSettings, DirectSolveError, FixedParts, SlabSystem, SolvedColumns, SolverBackend, named_failure, record_steps, refine,
+    require_unregistered, require_within,
+)
+from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep
+
+# ---- 卡上跑的核心 ----
+
+# 兩層固定段落：第一層幾列一段、第二層幾段一組。段界不看卡、不看緒數，所以重跑逐位相同；剩下的幾十個數字由處理器收尾。
+_SPAN, _GROUP = 64, 96
+_BLOCK = 256
+_KERNEL_NAMES = ("assemble", "lower_matrix", "lower_columns", "raise_columns", "residual_parts", "gather_parts")
+
+# 雙精度的向量一列一個自由度：第 (i, c) 格在 i*columns + c。單精度那兩塊給 cuDSS，一欄一欄放：在 c*size + i。
+_KERNELS = f"#define SPAN {_SPAN}\n#define GROUP {_GROUP}\n" + r"""
+typedef long long i64;
+#define EACH(n) const i64 t = (i64)blockIdx.x * blockDim.x + threadIdx.x; if (t >= (n)) return
+
+// A = K - k2*M + sum_k w_k*S_k。每個非零格只加自己的，係數由小到大；倍率的那一部剛好是零就跳過，跟處理器那一支相同。
+extern "C" __global__ void assemble(i64 held, const double* stiffness, const double* mass, const int* offsets, const int* owners,
+                                    const double* entries, const double2* weights, double k2, double2* out) {
+    EACH(held);
+    const double base = stiffness[t] - mass[t] * k2;
+    double re = 0.0, im = 0.0;
+    for (int p = offsets[t]; p < offsets[t + 1]; ++p) {
+        const double2 w = weights[owners[p]];
+        if (w.x != 0.0) re += entries[p] * w.x;
+        if (w.y != 0.0) im += entries[p] * w.y;
+    }
+    out[t] = make_double2(base + re, 0.0 + im);
+}
+
+extern "C" __global__ void lower_matrix(i64 held, const double2* values, float2* out) {
+    EACH(held);
+    out[t] = make_float2((float)values[t].x, (float)values[t].y);
+}
+
+// 雙精度的右側或殘差乘上 factor、轉成單精度，順便換成一欄一欄放。
+extern "C" __global__ void lower_columns(i64 size, i64 columns, const double2* from, double factor, float2* out) {
+    EACH(size * columns);
+    const i64 c = t / size, i = t - c * size;
+    const double2 v = from[i * columns + c];
+    out[t] = make_float2((float)(v.x * factor), (float)(v.y * factor));
+}
+
+// fresh：u = scale*x；不然 u += scale*x。
+extern "C" __global__ void raise_columns(i64 size, i64 columns, const float2* from, double scale, i64 fresh, double2* u) {
+    EACH(size * columns);
+    const i64 c = t / size, i = t - c * size;
+    double2* at = u + i * columns + c;
+    const double x = (double)from[t].x * scale, y = (double)from[t].y * scale;
+    *at = fresh ? make_double2(x, y) : make_double2(at->x + x, at->y + y);
+}
+
+// r = b - A u，順便逐欄加平方和（x）、找最大的模平方（y）。非有限數由平方和帶出去：最大值那一格留不住非數字。
+extern "C" __global__ void residual_parts(i64 size, i64 columns, const double2* loads, const double2* product, double2* residual, double2* parts) {
+    const i64 chunks = (size + SPAN - 1) / SPAN;
+    EACH(chunks * columns);
+    const i64 chunk = t / columns, c = t - chunk * columns, stop = (chunk + 1) * SPAN < size ? (chunk + 1) * SPAN : size;
+    double sum = 0.0, most = 0.0;
+    for (i64 i = chunk * SPAN; i < stop; ++i) {
+        const i64 at = i * columns + c;
+        const double x = loads[at].x - product[at].x, y = loads[at].y - product[at].y, square = x * x + y * y;
+        residual[at] = make_double2(x, y);
+        sum += square;
+        if (square > most) most = square;
+    }
+    parts[t] = make_double2(sum, most);
+}
+
+extern "C" __global__ void gather_parts(i64 chunks, i64 columns, const double2* parts, double2* out) {
+    const i64 groups = (chunks + GROUP - 1) / GROUP;
+    EACH(groups * columns);
+    const i64 group = t / columns, c = t - group * columns, stop = (group + 1) * GROUP < chunks ? (group + 1) * GROUP : chunks;
+    double sum = 0.0, most = 0.0;
+    for (i64 chunk = group * GROUP; chunk < stop; ++chunk) {
+        const double2 v = parts[chunk * columns + c];
+        sum += v.x;
+        if (v.y > most) most = v.y;
+    }
+    out[t] = make_double2(sum, most);
+}
+"""
+
+# ---- 程式庫的常數：綁定沒給名字的才寫在這裡 ----
+
+_INDEX_32I = 2  # cusparseIndexType_t：32 位元整數
+_COMPLEX_DOUBLE = 5  # cudaDataType_t：複數雙精度
+_BY_ROW = 2  # cusparseOrder_t：1 一欄一欄放、2 一列一列放
+_AS_IS = 0  # cusparseOperation_t：不轉置
+
+# 平方和直接相加，右側太小時殘差的平方會掉成零、看起來像解對了；離真的右側（約 1）差一百個數量級才拒。
+_SMALLEST_LOAD = 1e-100
+
+
+# ---- 選用套件：只描述用到的那幾支 ----
+
+type _Order = Literal["C", "F"]
+
+
+class _Address(Protocol):
+    def __int__(self) -> int: ...
+
+
+class _Stream(Protocol):
+    @property
+    def handle(self) -> _Address: ...
+    def sync(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class _Device(Protocol):
+    @property
+    def arch(self) -> str: ...
+    def set_current(self) -> object: ...
+    def create_stream(self) -> _Stream: ...
+
+
+class _Module(Protocol):
+    def get_kernel(self, name: str) -> object: ...
+
+
+class _Program(Protocol):
+    def compile(self, target_type: str) -> _Module: ...
+    def close(self) -> None: ...
+
+
+class _Core(Protocol):
+    """cuda-core：拿卡、開工作序列、編譯與發射核心。"""
+
+    def Device(self, device_id: int) -> _Device: ...
+    def ProgramOptions(self, *, std: str, arch: str, fma: bool, ftz: bool, prec_div: bool, prec_sqrt: bool) -> object: ...
+    def Program(self, code: str, code_type: str, options: object) -> _Program: ...
+    def LaunchConfig(self, *, grid: int, block: int) -> object: ...
+    def launch(self, stream: _Stream, config: object, kernel: object, *arguments: int | float) -> None: ...
+
+
+class _ErrorCodes(Protocol):
+    cudaSuccess: int
+    cudaErrorMemoryAllocation: int
+
+
+class _CopyKinds(Protocol):
+    cudaMemcpyHostToDevice: int
+    cudaMemcpyDeviceToHost: int
+
+
+class _Runtime(Protocol):
+    """cuda-bindings 的 runtime：每一支都回（錯誤碼, 值…）。"""
+
+    cudaError_t: _ErrorCodes
+    cudaMemcpyKind: _CopyKinds
+
+    def cudaMalloc(self, size: int) -> tuple[int, int]: ...
+    def cudaFree(self, address: int) -> tuple[int]: ...
+    def cudaMemcpyAsync(self, to: int, source: int, count: int, kind: int, stream: int) -> tuple[int]: ...
+
+
+class _Phases(Protocol):
+    ANALYSIS: int
+    FACTORIZATION: int
+    SOLVE: int
+
+
+class _DataTypes(Protocol):
+    R_32I: int
+    C_32F: int
+
+
+class _MatrixTypes(Protocol):
+    SYMMETRIC: int
+
+
+class _Views(Protocol):
+    FULL: int
+
+
+class _Bases(Protocol):
+    ZERO: int
+
+
+class _Layouts(Protocol):
+    COL_MAJOR: int
+
+
+class _Cudss(Protocol):
+    """nvmath.bindings.cudss：稀疏直接解的底層。失敗時綁定自己丟錯。"""
+
+    Phase: _Phases
+    DataType: _DataTypes
+    MatrixType: _MatrixTypes
+    MatrixViewType: _Views
+    IndexBase: _Bases
+    Layout: _Layouts
+
+    def create(self) -> int: ...
+    def destroy(self, handle: int) -> None: ...
+    def set_stream(self, handle: int, stream: int) -> None: ...
+    def config_create(self) -> int: ...
+    def config_destroy(self, config: int) -> None: ...
+    def data_create(self, handle: int) -> int: ...
+    def data_destroy(self, handle: int, data: int) -> None: ...
+    def matrix_create_csr(self, nrows: int, ncols: int, nnz: int, row_start: int, row_end: int, col_indices: int, values: int, offset_type: int,
+                          index_type: int, value_type: int, mtype: int, mview: int, index_base: int) -> int: ...
+    def matrix_create_dn(self, nrows: int, ncols: int, ld: int, values: int, value_type: int, layout: int) -> int: ...
+    def matrix_destroy(self, matrix: int) -> None: ...
+    def execute(self, handle: int, phase: int, config: int, data: int, matrix: int, solution: int, rhs: int) -> None: ...
+
+
+class _Algorithms(Protocol):
+    CSR_ALG3: int
+
+
+class _Cusparse(Protocol):
+    """nvmath.bindings.cusparse：稀疏矩陣乘一整塊向量。失敗時綁定自己丟錯。"""
+
+    SpMMAlg: _Algorithms
+
+    def create(self) -> int: ...
+    def destroy(self, handle: int) -> None: ...
+    def set_stream(self, handle: int, stream: int) -> None: ...
+    def create_csr(self, rows: int, cols: int, nnz: int, row_offsets: int, col_ind: int, values: int, offsets_type: int, ind_type: int,
+                   idx_base: int, value_type: int) -> int: ...
+    def destroy_sp_mat(self, matrix: int) -> None: ...
+    def create_dn_mat(self, rows: int, cols: int, ld: int, values: int, value_type: int, order: int) -> int: ...
+    def destroy_dn_mat(self, matrix: int) -> None: ...
+    def sp_mm_buffer_size(self, *arguments: int) -> int: ...
+    def sp_mm_preprocess(self, *arguments: int) -> None: ...
+    def sp_mm(self, *arguments: int) -> None: ...
+
+
+class _Tools(NamedTuple):
+    core: _Core
+    runtime: _Runtime
+    cudss: _Cudss
+    cusparse: _Cusparse
+
+
+def _tools() -> _Tools:
+    """真的要上卡才載入；少了哪一個，錯誤照原樣往外丟，由建立那一步講成「顯卡不能用」。"""
+    if TYPE_CHECKING:
+        core: _Core
+        runtime: _Runtime
+        cudss: _Cudss
+        cusparse: _Cusparse
+    else:
+        from cuda import core
+        from cuda.bindings import runtime
+        from nvmath.bindings import cudss, cusparse
+
+    return _Tools(core, runtime, cudss, cusparse)
+
+
+# ---- 拿了要還 ----
+
+class DeviceError(RuntimeError):
+    """顯卡回報失敗，或有一塊顯存、一把 handle 用錯了：錯在這一支，不是輸入，也不是卡壞了。"""
+
+
+@dataclass(slots=True, eq=False)
+class _Entry[Thing]:
+    """登記的一格：怎麼放先寫好，拿到了才填 ``thing``。叫它就放掉，只放一次；沒拿成或放過的，再叫什麼都不做。"""
+
+    release: Callable[[Thing], object]
+    thing: Thing | None = None
+
+    def __call__(self) -> None:
+        thing, self.thing = self.thing, None
+        if thing is not None:
+            self.release(thing)
+
+
+class Scope:
+    """一段壽命：在這裡拿到的東西照相反次序放掉。可以重複收；收掉之後不能再放新的進來。"""
+
+    def __init__(self) -> None:
+        self._held: list[Callable[[], object]] = []
+        self._closed = False
+
+    def take[Thing, **Given](self, release: Callable[[Thing], object], acquire: Callable[Given, Thing], *given: Given.args,
+                             **named: Given.kwargs) -> Thing:
+        """拿一樣東西：``acquire(…)``，放的時候 ``release(它)``。先登記好才去拿，拿到之後只剩填進那一格，中間沒有會出錯的步驟。"""
+        if self._closed:
+            raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
+        entry = _Entry(release)
+        self._held.append(entry)
+        entry.thing = acquire(*given, **named)
+        return entry.thing
+
+    def own[Thing](self, thing: Thing, release: Callable[[Thing], object]) -> Thing:
+        """登記已經在手上的 ``thing`` 怎麼放，原樣交回；登記不成就當場放掉，往外丟的仍是登記不成的那個錯。"""
+        entry = _Entry(release, thing)
+        with _given_back(entry):
+            if self._closed:
+                raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
+            self._held.append(entry)
+        return thing
+
+    def close(self) -> None:
+        """全部都放過一次才報第一個錯：前面放不掉、或放到一半被按中斷，後面的照樣要還。中斷優先於一般的錯。"""
+        self._closed = True
+        failure: BaseException | None = None
+        while self._held:
+            try:
+                self._held.pop()()
+            except BaseException as exc:
+                if failure is None or (isinstance(failure, Exception) and not isinstance(exc, Exception)):
+                    failure = exc
+        if failure is not None:
+            raise failure
+
+
+@contextmanager
+def _given_back(close: Callable[[], object]) -> Iterator[None]:
+    """裡面出了事就先 ``close``，再把原本那個錯原樣往外丟；收拾時又有東西放不掉，只附註在它後面，不蓋掉它。"""
+    try:
+        yield
+    except BaseException as failure:
+        try:
+            close()
+        except Exception as extra:
+            failure.add_note(f"收拾時又有東西放不掉（{type(extra).__name__}: {extra}）")
+        raise
+
+
+# ---- 顯存裡的一塊，與要用它之前的檢查 ----
+
+@dataclass(frozen=True, eq=False)
+class DeviceArray:
+    """顯存裡連著放的一塊。``order`` 是 C（一列一列放）或 F（一欄一欄放）。位址只從 :meth:`Card.places` 拿。"""
+
+    what: str
+    address: int
+    dtype: np.dtype[np.generic]
+    shape: tuple[int, ...]
+    order: _Order
+
+    @property
+    def count(self) -> int:
+        return math.prod(self.shape)
+
+    @property
+    def nbytes(self) -> int:
+        return self.count * self.dtype.itemsize
+
+    @property
+    def lead(self) -> int:
+        """跨到下一列（C）或下一欄（F）要走幾格；二維才有。"""
+        if len(self.shape) != 2:
+            raise DeviceError(f"{self.what}不是二維的，沒有步距")
+        return self.shape[1] if self.order == "C" else self.shape[0]
+
+
+class Use(NamedTuple):
+    """這一次要怎麼用哪一塊：用的人照自己的算式寫型別、形狀與排法，不是把那一塊自己記的再抄一次。"""
+
+    array: DeviceArray
+    dtype: type[np.generic]
+    shape: tuple[int, ...]
+    order: _Order = "C"
+    written: bool = False
+
+
+def _host_address(what: str, array: NDArray[np.generic], like: DeviceArray, *, written: bool) -> int:
+    """主機那一頭也要型別、形狀、排法一格不差，才能整塊搬。"""
+    if not isinstance(array, np.ndarray) or array.dtype != like.dtype or array.shape != like.shape:
+        found = f"{array.shape} 的 {array.dtype}" if isinstance(array, np.ndarray) else type(array).__name__
+        raise DeviceError(f"{what}要跟主機的 {like.shape} {like.dtype} 對搬，收到 {found}")
+    if not (array.flags.c_contiguous if like.order == "C" else array.flags.f_contiguous) or (written and not array.flags.writeable):
+        raise DeviceError(f"{what}在主機那一頭要照 {like.order} 排法連著放{'、可寫' if written else ''}")
+    return array.ctypes.data
+
+
+class Card:
+    """一張卡、一條自己的工作序列、編好的核心，與這條掃頻配出去的每一塊顯存。
+
+    工作序列是自己開的，不用行程預設那一條：同一個行程裡 JAX 也在用卡，各排各的。"""
+
+    def __init__(self) -> None:
+        self.tools = _tools()
+        self._scope = Scope()
+        self._live: dict[int, DeviceArray] = {}
+        core = self.tools.core
+        self._device = core.Device(0)
+        self.enter()
+        with _given_back(self._scope.close):
+            self._stream = self._scope.take(lambda stream: stream.close(), self._device.create_stream)
+            self.stream = int(self._stream.handle)
+            self._kernels = self._compiled(core)
+
+    def _compiled(self, core: _Core) -> dict[str, object]:
+        """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。"""
+        options = core.ProgramOptions(std="c++17", arch=f"sm_{self._device.arch}", fma=False, ftz=False, prec_div=True, prec_sqrt=True)
+        building = Scope()
+        with _given_back(building.close):
+            program = building.take(lambda held: held.close(), core.Program, _KERNELS, "c++", options)
+            module = program.compile("cubin")
+            building.close()  # 編好了才輪到它報自己放不掉；編不過或被按中斷，往外丟的是那一個
+        return {name: module.get_kernel(name) for name in _KERNEL_NAMES}
+
+    def enter(self) -> None:
+        """把這條執行緒切回這張卡：同一個行程裡別的程式庫可能換過。"""
+        self._device.set_current()
+
+    def sync(self) -> None:
+        self._stream.sync()
+
+    def close(self) -> None:
+        """放掉核心與工作序列；顯存由各自的 :class:`Scope` 先放掉，還有沒還的就是漏了，照實報。"""
+        self._kernels = {}
+        self._scope.close()
+        if self._live:
+            raise DeviceError(f"還有 {len(self._live)} 塊顯存沒放掉：{[array.what for array in self._live.values()]}")
+
+    # ---- 顯存 ----
+    def _must(self, code: int, what: str) -> None:
+        codes = self.tools.runtime.cudaError_t
+        if code == codes.cudaErrorMemoryAllocation:
+            raise MemoryError(f"顯存不夠：{what}")
+        if code != codes.cudaSuccess:
+            raise DeviceError(f"{what}失敗：CUDA 回 {code!r}")
+
+    def empty(self, scope: Scope, what: str, dtype: type[np.generic], shape: tuple[int, ...], order: _Order = "C") -> DeviceArray:
+        """配一塊、登記到 ``scope``；內容還沒寫。"""
+        if not shape or any(length < 1 for length in shape):
+            raise DeviceError(f"{what}是空的（{shape}），不配")
+        return scope.take(self._free, self._allocated, what, np.dtype(dtype), shape, order)
+
+    def _allocated(self, what: str, dtype: np.dtype[np.generic], shape: tuple[int, ...], order: _Order) -> DeviceArray:
+        """配一塊、記進 ``_live``。拿到位址之後哪一步出事都當場還掉那一塊、撤掉記錄；交出去之後才歸登記它的那一段放。"""
+        size, address = math.prod(shape) * dtype.itemsize, 0
+
+        def back() -> None:
+            if address:
+                self._live.pop(address, None)
+                self._must(self.tools.runtime.cudaFree(address)[0], f"放掉{what}")
+
+        with _given_back(back):
+            code, address = self.tools.runtime.cudaMalloc(size)
+            self._must(code, f"{what}要 {size} 位元組")
+            array = DeviceArray(what, int(address), dtype, shape, order)
+            self._live[array.address] = array
+            return array
+
+    def _free(self, array: DeviceArray) -> None:
+        if self._live.pop(array.address, None) is not array:
+            raise DeviceError(f"{array.what}放了兩次，或不是這張卡配的")
+        self._must(self.tools.runtime.cudaFree(array.address)[0], f"放掉{array.what}")
+
+    def places(self, *uses: Use) -> list[int]:
+        """要交給程式庫的裸位址；一塊不合就全部不給。"""
+        for array, dtype, shape, order, _ in uses:
+            if not array.address or self._live.get(array.address) is not array:
+                raise DeviceError(f"{array.what}已經放掉、是空位址，或不是這張卡配的")
+            if array.dtype != dtype or array.shape != shape or array.order != order or not array.count:
+                raise DeviceError(f"{array.what}要當成 {shape} 的 {dtype.__name__}、{order} 排法用，它是 {array.shape} 的 {array.dtype}、{array.order} 排法")
+        for one, use in enumerate(uses):
+            start, stop = use.array.address, use.array.address + use.array.nbytes
+            for other, against in enumerate(uses):
+                if use.written and one != other and start < against.array.address + against.array.nbytes and against.array.address < stop:
+                    raise DeviceError(f"要寫的{use.array.what}疊到{against.array.what}：一寫就蓋掉還沒讀的")
+        return [use.array.address for use in uses]
+
+    def _copy(self, what: str, to: int, source: int, count: int, kind: int) -> None:
+        self._must(self.tools.runtime.cudaMemcpyAsync(to, source, count, kind, self.stream)[0], what)
+        self.sync()  # 等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉
+
+    def write(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
+        """主機 → 顯存，整塊。"""
+        place, = self.places(Use(array, array.dtype.type, array.shape, array.order, written=True))
+        source = _host_address(array.what, host, array, written=False)
+        self._copy(f"寫進{array.what}", place, source, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyHostToDevice)
+
+    def read(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
+        """顯存 → 主機，整塊。"""
+        place, = self.places(Use(array, array.dtype.type, array.shape, array.order))
+        to = _host_address(array.what, host, array, written=True)
+        self._copy(f"讀回{array.what}", to, place, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyDeviceToHost)
+
+    def upload(self, scope: Scope, what: str, host: NDArray[np.generic]) -> DeviceArray:
+        """照主機那一塊配一塊一樣的、搬上去。"""
+        array = self.empty(scope, what, host.dtype.type, host.shape)
+        self.write(array, host)
+        return array
+
+    def run(self, kernel: str, count: int, *arguments: int | float | Use) -> None:
+        """發射一支核心，``count`` 個元素各跑一次；要用到的每一塊顯存先核過。"""
+        places = iter(self.places(*(argument for argument in arguments if isinstance(argument, Use))))
+        numbers = [next(places) if isinstance(argument, Use) else argument for argument in arguments]
+        config = self.tools.core.LaunchConfig(grid=-(-count // _BLOCK), block=_BLOCK)
+        self.tools.core.launch(self._stream, config, self._kernels[kernel], *numbers)
+
+
+# ---- 固定模型與逐頻的矩陣 ----
+
+class _Matrix:
+    """顯存裡的固定模型，與每頻原地重寫的那一張雙精度矩陣、給分解器的單精度矩陣。跟整條掃頻同壽命。"""
+
+    def __init__(self, card: Card, scope: Scope, parts: FixedParts, coefficients: int) -> None:
+        parts.check(coefficients)  # 搬第一塊之前；不管這一份是誰交來的
+        self._card = card
+        self.size, self.held, self._stacked, self._coefficients = len(parts.indptr) - 1, len(parts.indices), len(parts.entries), coefficients
+        self.indptr, self.indices = card.upload(scope, "矩陣的段界", parts.indptr), card.upload(scope, "矩陣的欄號", parts.indices)
+        self._stiffness, self._mass = card.upload(scope, "剛度", parts.stiffness), card.upload(scope, "質量", parts.mass)
+        # 一個係數都沒有（整間都是硬牆）時疊表是空的：核心一格都不會讀，但空位址不准交出去，所以留一格零。
+        owners, entries = (parts.owners, parts.entries) if self._stacked else (np.zeros(1, dtype=np.int32), np.zeros(1))
+        self._offsets, self._owners, self._entries = (
+            card.upload(scope, what, array) for what, array in (("疊表的段界", parts.offsets), ("疊表的係數", owners), ("疊表的數值", entries)))
+        self._weights = card.empty(scope, "係數的倍率", np.complex128, (max(1, coefficients),))
+        self.values = card.empty(scope, "雙精度矩陣", np.complex128, (self.held,))
+        self.single = card.empty(scope, "單精度矩陣", np.complex64, (self.held,))
+
+    def fill(self, wave_number_squared: float, weights: NDArray[np.complex128]) -> None:
+        """一個頻點：雙精度組好，再轉一份單精度給分解器。"""
+        card, held, stacked = self._card, self.held, max(1, self._stacked)
+        card.write(self._weights, weights if self._coefficients else np.zeros(1, dtype=np.complex128))
+        card.run("assemble", held, held, Use(self._stiffness, np.float64, (held,)), Use(self._mass, np.float64, (held,)),
+                 Use(self._offsets, np.int32, (held + 1,)), Use(self._owners, np.int32, (stacked,)), Use(self._entries, np.float64, (stacked,)),
+                 Use(self._weights, np.complex128, (max(1, self._coefficients),)), float(wave_number_squared),
+                 Use(self.values, np.complex128, (held,), written=True))
+        card.run("lower_matrix", held, held, Use(self.values, np.complex128, (held,)), Use(self.single, np.complex64, (held,), written=True))
+
+
+# ---- 跟欄數同壽命：右側、解、分解與雙精度乘積 ----
+
+class _Product:
+    """``p = A u``：雙精度、一列一個自由度、``CSR_ALG3``。
+
+    前處理只做一次。它把整理好的東西放在自己那塊暫存裡，之後每次乘都要交同一塊、內容沒被動過，所以那塊暫存跟這個物件同生共死；
+    矩陣的數值與兩塊向量每頻換內容沒關係，換位址就要重建。"""
+
+    def __init__(self, card: Card, scope: Scope, matrix: _Matrix, source: DeviceArray, out: DeviceArray) -> None:
+        self._card, self._sparse = card, card.tools.cusparse
+        sparse, shape = self._sparse, (matrix.size, source.shape[1])
+        self._uses = (Use(matrix.indptr, np.int32, (matrix.size + 1,)), Use(matrix.indices, np.int32, (matrix.held,)),
+                      Use(matrix.values, np.complex128, (matrix.held,)), Use(source, np.complex128, shape), Use(out, np.complex128, shape, written=True))
+        indptr, indices, values, u, p = card.places(*self._uses)
+        handle = scope.take(sparse.destroy, sparse.create)
+        sparse.set_stream(handle, card.stream)
+        system = scope.take(sparse.destroy_sp_mat, sparse.create_csr, matrix.size, matrix.size, matrix.held, indptr, indices, values,
+                            _INDEX_32I, _INDEX_32I, 0, _COMPLEX_DOUBLE)
+        given, taken = (scope.take(sparse.destroy_dn_mat, sparse.create_dn_mat, *shape, array.lead, place, _COMPLEX_DOUBLE, _BY_ROW)
+                        for array, place in ((source, u), (out, p)))
+        self._one, self._zero = np.array([1.0 + 0.0j]), np.array([0.0 + 0.0j])  # 程式庫每次都來讀，要跟這個物件一樣久
+        self._arguments = (handle, _AS_IS, _AS_IS, self._one.ctypes.data, system, given, self._zero.ctypes.data, taken, _COMPLEX_DOUBLE,
+                           int(sparse.SpMMAlg.CSR_ALG3))
+        self._length = max(1, int(sparse.sp_mm_buffer_size(*self._arguments)))
+        self._buffer = card.empty(scope, "矩陣乘法的暫存", np.uint8, (self._length,))
+        sparse.sp_mm_preprocess(*self._arguments, self._work())
+        card.sync()
+
+    def _work(self) -> int:
+        """乘之前全部再核一次：描述裡記的是裸位址，哪一塊先被放掉都要在這裡擋下。"""
+        return self._card.places(*self._uses, Use(self._buffer, np.uint8, (self._length,), written=True))[-1]
+
+    def __call__(self) -> None:
+        self._sparse.sp_mm(*self._arguments, self._work())
+
+
+class _Factor:
+    """cuDSS 的單精度對稱分解：排程一次，之後每頻換數值重新分解；設定全用預設，跟 nvmath 高階那一層交給它的一樣。"""
+
+    def __init__(self, card: Card, scope: Scope, matrix: _Matrix, right: DeviceArray, left: DeviceArray) -> None:
+        self._card, self._direct = card, card.tools.cudss
+        direct, kinds, shape = self._direct, card.tools.cudss.DataType, (matrix.size, right.shape[1])
+        self._uses = (Use(matrix.indptr, np.int32, (matrix.size + 1,)), Use(matrix.indices, np.int32, (matrix.held,)),
+                      Use(matrix.single, np.complex64, (matrix.held,)), Use(right, np.complex64, shape, "F"), Use(left, np.complex64, shape, "F", written=True))
+        indptr, indices, values, b, x = card.places(*self._uses)
+        handle = scope.take(direct.destroy, direct.create)
+        direct.set_stream(handle, card.stream)
+        config = scope.take(direct.config_destroy, direct.config_create)
+        data = scope.take(lambda held: direct.data_destroy(handle, held), direct.data_create, handle)
+        system = scope.take(
+            direct.matrix_destroy, direct.matrix_create_csr, matrix.size, matrix.size, matrix.held, indptr, 0, indices, values, kinds.R_32I,
+            kinds.R_32I, kinds.C_32F, direct.MatrixType.SYMMETRIC, direct.MatrixViewType.FULL, direct.IndexBase.ZERO)
+        rhs, solution = (scope.take(direct.matrix_destroy, direct.matrix_create_dn, *shape, array.lead, place, kinds.C_32F, direct.Layout.COL_MAJOR)
+                         for array, place in ((right, b), (left, x)))
+        self._head, self._tail = handle, (config, data, system, solution, rhs)
+        self._planned = False
+
+    def _phase(self, phase: int) -> None:
+        self._card.places(*self._uses)  # 描述裡記的是裸位址：哪一塊先被放掉都要在這裡擋下
+        self._direct.execute(self._head, phase, *self._tail)
+
+    def factorize(self) -> None:
+        """第一次先排程；每一頻都從頭分解，不沿用上一頻的換軸。"""
+        if not self._planned:
+            self._phase(self._direct.Phase.ANALYSIS)
+            self._planned = True
+        self._phase(self._direct.Phase.FACTORIZATION)
+
+    def solve(self) -> None:
+        self._phase(self._direct.Phase.SOLVE)
+
+
+class _Columns:
+    """一種欄數的右側、解、殘差與分解；欄數一變就整份換掉。``solutions`` 是目前的解，一直在顯存裡，要不要拉回主機由外面決定。"""
+
+    def __init__(self, card: Card, matrix: _Matrix, columns: int) -> None:
+        self._card, self._matrix, self.columns = card, matrix, columns
+        self._scope = Scope()
+        self._chunks = -(-matrix.size // _SPAN)
+        self._groups = -(-self._chunks // _GROUP)
+        # 主機那一塊先配：還沒拿卡上任何東西，配不到就沒有東西要還。
+        self._found = np.empty((self._groups, columns), dtype=np.complex128)
+        self._lengths: list[np.floating] = []
+        shape = matrix.size, columns
+        with _given_back(self.close):
+            self._loads = card.empty(self._scope, "右側", np.complex128, shape)
+            self.solutions = card.empty(self._scope, "解", np.complex128, shape)
+            self._multiplied = card.empty(self._scope, "矩陣乘解", np.complex128, shape)
+            self._residual = card.empty(self._scope, "殘差", np.complex128, shape)
+            self._right = card.empty(self._scope, "單精度右側", np.complex64, shape, "F")
+            self._left = card.empty(self._scope, "單精度解", np.complex64, shape, "F")
+            self._parts = card.empty(self._scope, "殘差的分段", np.complex128, (self._chunks, columns))
+            self._sums = card.empty(self._scope, "殘差的分組", np.complex128, (self._groups, columns))
+            self._product = _Product(card, self._scope, matrix, self.solutions, self._multiplied)
+            self._factor = _Factor(card, self._scope, matrix, self._right, self._left)
+
+    def take(self, loads: NDArray[np.complex128]) -> None:
+        """換一批右側（欄數一樣）。"""
+        self._card.write(self._loads, loads)
+        self._lengths = [np.linalg.norm(loads[:, column]) for column in range(self.columns)]
+
+    def first(self) -> None:
+        """分解目前這一頻的矩陣，單精度解一次，當作初解。"""
+        self._factor.factorize()
+        self._again(self._loads, 1.0, fresh=True)
+
+    def _again(self, source: DeviceArray, scale: float, *, fresh: bool) -> None:
+        """``source`` 除以 ``scale`` 轉單精度、解一次，乘回 ``scale`` 放進（或加到）目前的解。"""
+        size, columns = shape = self._matrix.size, self.columns
+        self._card.run("lower_columns", size * columns, size, columns, Use(source, np.complex128, shape), 1.0 / scale,
+                       Use(self._right, np.complex64, shape, "F", written=True))
+        self._factor.solve()
+        self._card.run("raise_columns", size * columns, size, columns, Use(self._left, np.complex64, shape, "F"), scale, int(fresh),
+                       Use(self.solutions, np.complex128, shape, written=True))
+
+    def measure(self) -> tuple[float, ...]:
+        """拿目前的解重算 ``r = b − A u``，回逐欄 ``‖r‖₂/‖b‖₂``；殘差留在顯存給 :meth:`correct` 用。"""
+        size, columns = shape = self._matrix.size, self.columns
+        chunks, groups = (self._chunks, columns), (self._groups, columns)
+        self._product()
+        self._card.run("residual_parts", self._chunks * columns, size, columns, Use(self._loads, np.complex128, shape),
+                       Use(self._multiplied, np.complex128, shape), Use(self._residual, np.complex128, shape, written=True),
+                       Use(self._parts, np.complex128, chunks, written=True))
+        self._card.run("gather_parts", self._groups * columns, self._chunks, columns, Use(self._parts, np.complex128, chunks),
+                       Use(self._sums, np.complex128, groups, written=True))
+        self._card.read(self._sums, self._found)
+        return tuple(math.sqrt(total) / float(length) for total, length in zip(self._found.real.sum(axis=0).tolist(), self._lengths, strict=True))
+
+    def correct(self) -> bool:
+        """拿剛量的殘差再解一次、加回目前的解；殘差剛好全是零就不解（不除零），回 False：解沒動。"""
+        scale = math.sqrt(float(np.max(self._found.imag)))
+        if scale <= 0.0:
+            return False
+        self._again(self._residual, scale, fresh=False)
+        return True
+
+    def close(self) -> None:
+        """先等卡做完再放：還排在工作序列裡的那幾步要用到這幾塊。等的時候出錯或被按中斷，照樣全部放掉，往外丟的是那一個。"""
+        with _given_back(self._scope.close):
+            self._card.sync()
+            self._scope.close()
+
+
+# ---- 對外的那一個 ----
+
+@dataclass(frozen=True, eq=False)
+class CardSolution:
+    """解完一頻、還留在顯存裡的解與它的逐欄殘差。解下一頻、換右側或關掉就失效；要在卡上接著算的人從這裡接。"""
+
+    solutions: DeviceArray
+    residuals: tuple[float, ...]
+    refinement_steps: int
+
+
+class ResidentSweep:
+    """一個固定模型在一張卡上的全部資源。先 :meth:`load` 右側，再逐頻 :meth:`solve`；出任何事就自己放掉、不再收題。
+
+    ``solve`` 交回的 ``solutions`` 是整場重用的那一塊主機記憶體，解下一頻就被蓋掉；要留的人自己複製。"""
+
+    def __init__(self, slabs: SlabSystem, settings: BackendSettings) -> None:
+        if settings.backend is not SolverBackend.GPU_CUDSS or settings.factor_factory is None or settings.refinement_target is None:
+            raise DirectContractError("留在顯存的求解只給 gpu_cudss，而且要有分解器工廠與修正目標")
+        self.settings, self._goal = settings, settings.refinement_target
+        self._slabs = slabs
+        # 沒到目標的頻點記在哪、收掉時怎麼講，用 04 那一支同一份；它不解題，也不碰卡。
+        self._ledger = GpuSweep(max_relative_residual=settings.max_relative_residual, factor_factory=settings.factor_factory,
+                                refinement_target=settings.refinement_target)
+        self._card: Card | None = None
+        self._scope = Scope()  # 照相反次序放：右側那一段、固定模型、那張卡，最後才把沒到目標的頻點講出來
+        self._scope.own(self._ledger, lambda ledger: ledger.close())
+        self._matrix: _Matrix | None = None
+        self._columns: _Columns | None = None
+        self._names: tuple[str, ...] = ()
+        self._loads: NDArray[np.complex128] | None = None
+        self._fresh = False
+        self._host: NDArray[np.complex128] | None = None
+        self._closed = False
+
+    def __enter__(self) -> ResidentSweep:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    @property
+    def refinement_steps(self) -> list[int]:
+        return self._ledger.refinement_steps
+
+    @property
+    def short_of_target(self) -> list[float]:
+        return self._ledger.short_of_target
+
+    def load(self, loads: Sequence[NDArray[np.complex128]], *, names: Sequence[str]) -> None:
+        """換上一批具名右側，之後每一頻都解這幾個。只核、只在主機排好，下一次 :meth:`solve` 才上卡。"""
+        if self._closed:
+            raise DirectSolveError("求解資源已關閉")
+        if not loads or len(loads) != len(names):
+            raise DirectContractError(f"右側 {len(loads)} 個、名字 {len(names)} 個，要一樣多而且不是空的")
+        size = self._slabs.size
+        if any(np.shape(load) != (size,) for load in loads):  # 只有一格的右側會被攤成整條一樣
+            raise DirectContractError(f"每一個右側都要是 {(size,)} 的一條，收到 {[np.shape(load) for load in loads]}")
+        block = np.stack([np.asarray(load, dtype=np.complex128) for load in loads], axis=1)
+        for name, length in zip(names, np.linalg.norm(block, axis=0).tolist(), strict=True):
+            if not (math.isfinite(length) and length > _SMALLEST_LOAD):
+                raise DirectContractError(f"右側 {name} 的長度是 {length}，算不出相對殘差")
+        self._loads, self._names, self._fresh = block, tuple(names), True
+
+    def solve(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> SolvedColumns:
+        """一個頻點全部右側的解（已經拉回主機）、逐欄殘差與修正步數。"""
+        if self._closed:
+            raise DirectSolveError("求解資源已關閉")
+        if self._loads is None:
+            raise DirectContractError("還沒交右側")
+        wave_number_squared, weights = self._slabs.numbers(coefficients, frequency_hz)
+        with _given_back(self.close):
+            require_unregistered()
+            with named_failure(frequency_hz):
+                found = self._solved(wave_number_squared, weights, frequency_hz)
+                solved = SolvedColumns(self._fetched(found), found.residuals, found.refinement_steps)
+            require_within(solved, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
+        return solved
+
+    def _solved(self, wave_number_squared: float, weights: NDArray[np.complex128], frequency_hz: float) -> CardSolution:
+        """在卡上從組裝做到修好；解留在顯存。"""
+        matrix, columns = self._ready()
+        try:
+            matrix.fill(wave_number_squared, weights)
+            columns.first()
+            residuals, steps = refine(columns.measure, columns.correct, names=self._names, frequency_hz=frequency_hz, goal=self._goal,
+                                      limit=self.settings.max_relative_residual)
+        except (ValueError, OSError, MemoryError) as exc:
+            raise FemDeviceUnavailable(f"顯卡計算失敗：{frequency_hz} Hz（{type(exc).__name__}: {exc}）") from exc
+        record_steps(self._ledger, steps, residuals, goal=self._goal, frequency_hz=frequency_hz)
+        return CardSolution(columns.solutions, residuals, steps)
+
+    def _ready(self) -> tuple[_Matrix, _Columns]:
+        """這一題要的東西都在卡上：第一次才拿卡、搬固定模型，欄數變了才換掉右側那一段。
+
+        固定模型在碰卡之前就攤開、核過；那裡不對是輸入壞了，照原樣丟，不報成「顯卡不能用」。"""
+        loads = self._loads
+        if loads is None:
+            raise DirectContractError("還沒交右側")
+        try:
+            card, matrix = self._card, self._matrix
+            if card is None or matrix is None:
+                parts = self._slabs.parts()
+                card = self._card = self._scope.take(lambda held: held.close(), Card)
+                matrix = self._matrix = _Matrix(card, self._scope, parts, self._slabs.coefficients)
+                self._scope.own(self, lambda sweep: sweep._drop_columns())
+            card.enter()
+            if self._columns is not None and self._columns.columns != loads.shape[1]:
+                self._drop_columns()  # 先放掉再建，兩份分解不同時佔顯存
+            columns = self._columns
+            if columns is None:
+                columns = self._columns = _Columns(card, matrix, loads.shape[1])
+                self._fresh = True
+            if self._fresh:
+                columns.take(loads)
+                self._fresh = False
+        except DirectContractError:
+            raise
+        except Exception as exc:
+            raise FemDeviceUnavailable(f"顯卡不能用：建顯存裡的求解器失敗（{type(exc).__name__}: {exc}）") from exc
+        return matrix, columns
+
+    def _fetched(self, found: CardSolution) -> NDArray[np.complex128]:
+        """把顯存裡的解拉回主機那一塊，交出不可寫的一份檢視。"""
+        card = self._card
+        if card is None:
+            raise DirectSolveError("求解資源已關閉")
+        if self._host is None or self._host.shape != found.solutions.shape:
+            self._host = np.empty(found.solutions.shape, dtype=np.complex128)
+        card.read(found.solutions, self._host)
+        view = self._host.view()
+        view.flags.writeable = False
+        return view
+
+    def _drop_columns(self) -> None:
+        """放掉右側那一段；沒有就沒事。放完才忘掉它：放到一半出事，收掉的時候還找得到。"""
+        if self._columns is not None:
+            self._columns.close()
+            self._columns = None
+
+    def close(self) -> None:
+        """全部還給顯卡；可以重複叫。一樣放不掉不擋其他的，最後才報第一個錯。要放什麼、什麼次序，拿到的時候就登記好了。"""
+        self._closed = True
+        self._loads = self._host = None
+        card, self._card, self._matrix = self._card, None, None
+        with _given_back(self._scope.close):
+            if card is not None:
+                card.enter()
+            self._scope.close()

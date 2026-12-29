@@ -98,6 +98,8 @@ dependencies = [
 
 [package.optional-dependencies]
 gpu = [
+    { name = "cuda-bindings" },
+    { name = "cuda-core" },
     { name = "jax", extra = ["cuda12"] },
     { name = "nvmath-python", extra = ["cu12"] },
 ]
@@ -116,6 +118,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cuda-bindings", marker = "extra == 'gpu'", specifier = "==12.9.10" },
+    { name = "cuda-core", marker = "extra == 'gpu'", specifier = "==1.2.2" },
     { name = "cython", specifier = ">=3.1" },
     { name = "flax", specifier = "==0.12.7" },
     { name = "gmsh", specifier = "==4.15.2" },

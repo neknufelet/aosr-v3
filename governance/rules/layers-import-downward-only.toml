@@ -230,6 +230,7 @@ direct_new_modules = [
   "aosr.physics.fem_slabs",
   "aosr.physics.fem_adjoint",
   "aosr.physics.gpu_factor",
+  "aosr.physics.gpu_resident_sweep",
   "aosr.physics.patch_impedance",
   "aosr.physics.full_operators",
   "aosr.config.full_solve",
@@ -377,6 +378,7 @@ direct_core_modules = [
   "aosr.physics.fem_slabs",
   "aosr.physics.fem_adjoint",
   "aosr.physics.gpu_factor",
+  "aosr.physics.gpu_resident_sweep",
   "aosr.physics.patch_impedance",
   "aosr.physics.full_operators",
   "aosr.config.full_solve",
@@ -456,7 +458,7 @@ direct_outer_modules = [
   "aosr.gui.gradient_jobs",
 ]
 direct_solver_public = ["aosr.physics.direct_api"]
-direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"]
+direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor", "aosr.physics.gpu_resident_sweep"]
 # 直解那一側只有這七支准借方案的型別與讀檔（M2 加三支：終點的 formal_04、direct_finish 要把整份方案交給正式 04，direct_reach 要逐片讀方案寫的材料），而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
 scheme_borrowers = [
   "aosr.gradient.direct_plan",
