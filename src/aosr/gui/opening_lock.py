@@ -38,7 +38,7 @@ from aosr.materials.library import (
 )
 from aosr.physics.report_plan import RoomPlan
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import wall_size_m
+from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
 _ABSORBING = ("porous", "perforated", "micro_perforated", "slotted")

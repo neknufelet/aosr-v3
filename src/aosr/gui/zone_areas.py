@@ -17,7 +17,7 @@ from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
-from aosr.physics.zone_fill import wall_size_m
+from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
 Triangle = tuple[Vec3, Vec3, Vec3]

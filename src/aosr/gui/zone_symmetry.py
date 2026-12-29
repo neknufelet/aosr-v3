@@ -43,7 +43,7 @@ from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_plan import ordered_corner_zones
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import is_fill_id
+from aosr.geometry.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
 
 # 配對規則本身（#1206 規格定的「差在 1 公分內才算一對」），不是計算之間的精度契約；同 zone_edit 的 MIN_SIDE_M 那一類。

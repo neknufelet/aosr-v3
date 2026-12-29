@@ -32,7 +32,7 @@ from aosr.materials.construction_models import Layer, MountedOnWall, SurfaceMate
 from aosr.materials.library import LibraryEntry
 from aosr.physics.report_plan import corner_widths
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
-from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.geometry.zone_fill import FILL_PREFIX
 from aosr.reporting.display import listening_point_label, speaker_label
 from aosr.reporting.scheme import Scheme
 

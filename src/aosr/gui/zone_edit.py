@@ -28,7 +28,7 @@ from aosr.gui.zone_design import DEFAULT_MODE
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import Scheme
-from aosr.physics.zone_fill import FILL_PREFIX, Box, FillResult, fill_wall, is_fill_id, wall_size_m
+from aosr.geometry.zone_fill import FILL_PREFIX, Box, FillResult, fill_wall, is_fill_id, wall_size_m
 
 if TYPE_CHECKING:
     from aosr.gui.zone_symmetry import Frame, ZoneFrame

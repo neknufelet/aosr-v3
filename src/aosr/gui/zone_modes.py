@@ -64,7 +64,7 @@ from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
 from aosr.physics.report_plan import CornerName
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
-from aosr.physics.zone_fill import wall_size_m
+from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.scheme import Scheme
 
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)

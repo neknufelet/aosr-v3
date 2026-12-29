@@ -22,7 +22,7 @@ from aosr.gui.zone_edit import EDGE_MERGE_TOL, ZoneCutError, draft_room
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
-from aosr.physics.zone_fill import is_fill_id
+from aosr.geometry.zone_fill import is_fill_id
 from aosr.reporting.scheme import RoomPlan, plan_limits
 
 

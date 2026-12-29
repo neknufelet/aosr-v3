@@ -50,7 +50,7 @@ from aosr.physics.report_io import solver_inputs
 from aosr.geometry.plan_walls import CORNERS
 from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits, plan_zone_text
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
-from aosr.physics.zone_fill import wall_size_m
+from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
