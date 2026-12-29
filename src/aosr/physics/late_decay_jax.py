@@ -29,7 +29,12 @@ LANCZOS_STEPS: Final = 32
 """一輪 Lanczos 疊幾步（格數不到這麼多就疊到格數）；一輪的暫存是「步數＋1」份 ``(P,F)``。"""
 LANCZOS_CYCLES: Final = 4
 """最多幾輪，每輪從上一輪找到的向量重開；大房七種吸音擺法實量最多 3 輪。跑滿還沒進收斂線的頻點退回 ``eigh``。
-另外固定多疊一輪找第二大的根（:func:`_direction_is_settled`），不算在裡面。"""
+另外找第二大的根那幾輪（:data:`SECOND_ROOT_CYCLES`）不算在裡面。"""
+SECOND_ROOT_CYCLES: Final = 12
+"""找第二大的根最多幾輪（:func:`_direction_is_settled`）；大房七種吸音擺法一到兩輪，細長的房間兩個根靠得近才要多疊幾輪。"""
+SECOND_ROOT_REACH: Final = 10.0
+"""疊 n 步分得清「相對距離 (10/n)² 以上」的兩個根：32 步 10%、64 步 2.4%、384 步 0.07%。量到的距離比這個小，就是步數還不夠下結論。
+實量：貼著最大根藏一個、後面又緊跟一長串根時，一輪就認 4% 的話每二十萬案漏十幾案，認 10% 起一案都沒漏。"""
 
 
 class LateDecayGeometry(NamedTuple):
@@ -82,6 +87,12 @@ class _Restart(NamedTuple):
     root: jax.Array
     seen: jax.Array
     residual: jax.Array
+    cycle: jax.Array
+
+
+class _Second(NamedTuple):
+    vector: jax.Array
+    settled: jax.Array
     cycle: jax.Array
 
 
@@ -140,35 +151,56 @@ def _perron(exchange: jax.Array, weight: jax.Array) -> _Perron:
     def unfinished(state: _Restart) -> jax.Array:
         return jnp.any(~(state.residual <= limit)) & (state.cycle < LANCZOS_CYCLES)
 
+    nothing = jnp.zeros_like(start)
+
     def restart(state: _Restart) -> _Restart:
-        vector = _lanczos_cycle(exchange, root_weight, state.vector, jnp.zeros_like(state.vector))
+        vector = _lanczos_cycle(exchange, root_weight, state.vector, nothing, spare=nothing)
         tried = _Restart(vector, *_rayleigh(exchange, root_weight, vector), state.cycle + 1)
         better = tried.residual < state.residual
         return _Restart(jnp.where(better, tried.vector, state.vector), jnp.where(better, tried.root, state.root),
                         jnp.where(better, tried.seen, state.seen), jnp.where(better, tried.residual, state.residual), tried.cycle)
 
     state = jax.lax.while_loop(unfinished, restart, _Restart(start, *_rayleigh(exchange, root_weight, start), jnp.asarray(0)))
-    settled = (state.residual <= limit) & _direction_is_settled(exchange, root_weight, state)  # 非數字也算沒過
+    settled = _direction_is_settled(exchange, root_weight, state)
     return _with_exact(exchange, root_weight, _Perron(state.root, state.seen, state.residual, ~settled))
 
 
 def _direction_is_settled(exchange: jax.Array, root_weight: jax.Array, found: _Restart) -> jax.Array:
-    """逐頻：找到的向量是不是真的是最大根那一個方向，而不是跟旁邊的混在一起。
+    """逐頻：最大根收斂了、而且找到的向量真的是它那一個方向，不是跟旁邊的混在一起。
 
     Davis–Kahan：向量歪掉的角度不超過「殘差÷到第二大根的距離」，要在 ``sqrt(eps)`` 以內（雙精度 1.5e-8，導數最多差它的兩倍）。
-    第二大的根另外找：扣掉找到的向量，從一個跟房間無關的固定亂數方向再疊一輪。不能拿第一次疊代裡的第二名充數——
+    第二大的根另外找：扣掉找到的向量，從亂數方向（:func:`_probes`）再疊一輪。不能拿第一次疊代裡的第二名充數——
     兩區一模一樣時，從等亮起點疊出來的每個向量都兩區對稱，永遠看不見「兩區相反」的那一個。
     這一輪找到的只會比真的第二大根小，所以加上它自己的殘差再比；比最大根還大（漏了更大的）也會在這裡現形。
-    最大根的殘差要加一個最小刻度（它自己的捨入）：兩個根一樣大時殘差常剛好算成 0、距離也是 0，不加就變成「0 ≤ 0」放行。"""
-    other = _lanczos_cycle(exchange, root_weight, jnp.broadcast_to(_probe(found.vector), found.vector.shape), found.vector)
-    root, _seen, residual = _rayleigh(exchange, root_weight, other)
-    distance, eps = found.root - (root + residual * jnp.where(root > 0.0, root, 1.0)), float(np.finfo(found.root.dtype).eps)
-    return (found.residual + eps) * found.root <= math.sqrt(eps) * distance
+    步數還不夠分清楚的距離不准拿來下結論（:data:`SECOND_ROOT_REACH`）：後面緊跟著一大串根時，一輪只看得到那一串，貼著最大根的那一個
+    還沒浮出來。這時從疊到的地方再接一輪；真的靠很近時越疊越近，最後照樣過不了。兩個根一樣大時殘差常剛好算成 0，也是這一條擋下來的。"""
+    first, second = _probes(root_weight)
+    steepest = math.sqrt(float(np.finfo(found.root.dtype).eps))
+
+    def unsure(state: _Second) -> jax.Array:
+        return ~jnp.all(state.settled) & (state.cycle < SECOND_ROOT_CYCLES)
+
+    def search(state: _Second) -> _Second:
+        other = _lanczos_cycle(exchange, root_weight, state.vector, found.vector, spare=second)
+        root, _seen, residual = _rayleigh(exchange, root_weight, other)
+        distance, cycle = found.root - (root + residual * jnp.where(root > 0.0, root, 1.0)), state.cycle + 1
+        reach = (SECOND_ROOT_REACH / (LANCZOS_STEPS * cycle.astype(root.dtype))) ** 2
+        apart = (distance >= reach * found.root) & (found.residual * found.root <= steepest * distance)
+        return _Second(other, state.settled | apart, cycle)
+
+    failed = ~(found.residual <= solver_tolerance(found.root))  # 最大根自己就沒收斂（含非數字）：反正要退保底，不必找
+    return ~failed & jax.lax.while_loop(unsure, search, _Second(first, failed, jnp.asarray(0))).settled
 
 
-def _probe(like: jax.Array) -> jax.Array:
-    """固定種子的亂數欄 ``(P,1)``：跟任何一個特徵向量都不會剛好垂直，每次呼叫都一樣。"""
-    return jnp.asarray(np.random.default_rng(2220).standard_normal((like.shape[0], 1)), dtype=like.dtype)
+def _probes(root_weight: jax.Array) -> jax.Array:
+    """每頻兩個亂數方向 ``(2,P,F)``，種子由那一頻自己的權重位元算出來：同樣的輸入每次都一樣，權重只差一個最小刻度就整組換掉。
+
+    不能用寫死的方向（審查第 2 輪）：它跟「兩區相反」那個向量的內積隨面積比連續變化，總有一組面積比與格序讓內積剛好是 0，
+    那一組就永遠看不見第二個根。種子跟著權重跳，內積就沒有連續的零點；給兩個是因為小矩陣走得完，兩個都要剛好垂直才會漏。"""
+    words = root_weight.T.view(jnp.uint32)
+    odd = np.random.default_rng(2220).integers(0, 2**32, words.shape[1], dtype=np.uint32) | np.uint32(1)
+    seeds = jnp.sum(words * odd, axis=1, dtype=jnp.uint32)
+    return jax.vmap(lambda seed: jax.random.normal(jax.random.key(seed), (2, *root_weight.shape[:1]), root_weight.dtype), out_axes=2)(seeds)
 
 
 def _rayleigh(exchange: jax.Array, root_weight: jax.Array, vector: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -186,10 +218,11 @@ class _Lanczos(NamedTuple):
     beside: jax.Array
 
 
-def _lanczos_cycle(exchange: jax.Array, root_weight: jax.Array, start: jax.Array, locked: jax.Array) -> jax.Array:
+def _lanczos_cycle(exchange: jax.Array, root_weight: jax.Array, start: jax.Array, locked: jax.Array, spare: jax.Array) -> jax.Array:
     """從 ``start`` 疊一輪 Lanczos，回每頻最大那個 Ritz 向量，單位長、``(P,F)``。
 
     ``locked`` 是要避開的單位向量：整輪都只在跟它垂直的空間裡找；不必避開就給零向量。
+    ``spare`` 是備用方向：從 ``start`` 搆得到的空間走完了（例如全面同吸音），剩下的步數從它接著疊；不要就給零向量。
     每步先照三項遞推扣掉前兩個向量，再對前面全部（含 ``locked``）重新正交一次，兩道合起來正交到捨入等級。
     基底排成 ``(F, 步數+2, P)``：重新正交是整輪最花時間的一步，同一頻的向量連著放，處理器上快三倍。"""
     patches, count = start.shape
@@ -199,15 +232,17 @@ def _lanczos_cycle(exchange: jax.Array, root_weight: jax.Array, start: jax.Array
     def step(state: _Lanczos, index: jax.Array) -> tuple[_Lanczos, tuple[jax.Array, jax.Array]]:
         image = root_weight * jnp.matmul(exchange, root_weight * state.current, precision=_HIGHEST)
         along = jnp.sum(state.current * image, axis=0)
-        rest = image - along * state.current - state.beside * state.before
+        rest, size = image - along * state.current - state.beside * state.before, jnp.linalg.norm(image, axis=0)
+        # 剩下的只有捨入雜訊就是走完了：不把雜訊放大成方向，換 ``spare`` 接著疊；它也走完了就補零向量。
+        ended = jnp.linalg.norm(rest, axis=0) <= limit * size
+        rest, size = jnp.where(ended, spare, rest), jnp.where(ended, jnp.linalg.norm(spare, axis=0), size)
         overlap = jnp.einsum("fkp,pf->kf", state.basis, rest, precision=_HIGHEST)
         rest = rest - jnp.einsum("fkp,kf->pf", state.basis, overlap, precision=_HIGHEST)
         length = jnp.linalg.norm(rest, axis=0)
-        # 剩下的只有捨入雜訊時，已經走完這個起點搆得到的空間（例如全面同吸音）：補零向量，不把雜訊放大成方向。
-        alive = length > limit * jnp.linalg.norm(image, axis=0)
-        following, beside = jnp.where(alive, rest / jnp.where(alive, length, 1.0), 0.0), jnp.where(alive, length, 0.0)
+        alive = length > limit * size
+        following, beside = jnp.where(alive, rest / jnp.where(alive, length, 1.0), 0.0), jnp.where(alive & ~ended, length, 0.0)
         return (_Lanczos(state.basis.at[:, index + 1].set(following.T), state.current, following, beside),
-                (along + overlap[index], beside))
+                (along + jnp.where(ended, 0.0, overlap[index]), beside))
 
     first = start
     for _ in range(2):

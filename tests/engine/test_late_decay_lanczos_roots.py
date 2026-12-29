@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from decimal import Decimal, localcontext
-from typing import cast
+from typing import NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -95,8 +95,8 @@ def test_fully_absorbing_band_has_zero_root_and_zero_gradient() -> None:
     patches = len(geometry.patch_areas)
     reflectivity = jnp.asarray(np.column_stack((np.zeros(patches), np.full(patches, 0.7))))
     roots = _roots(geometry)
-    np.testing.assert_allclose(np.asarray(roots(reflectivity)), [0.0, 0.7], rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
-    slope = np.asarray(jax.grad(lambda values: jnp.sum(roots(values)))(reflectivity))
+    np.testing.assert_allclose(np.asarray(jax.jit(roots)(reflectivity)), [0.0, 0.7], rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
+    slope = np.asarray(jax.jit(jax.grad(lambda values: jnp.sum(roots(values))))(reflectivity))
     np.testing.assert_array_equal(slope[:, 0], 0.0)
     np.testing.assert_allclose(np.sum(slope[:, 1]), 1.0, rtol=GRADIENT_REL)
 
@@ -118,7 +118,7 @@ def test_nearly_repeated_top_root_falls_back_to_the_exact_solver() -> None:
     exchange, close = _facing_pairs(np.concatenate(([0.9, 0.9 * (1.0 - 1e-7)], np.linspace(0.02, 0.88, 48))))
     _same, apart = _facing_pairs(np.concatenate(([0.9], np.full(49, 0.1))))
     weight = jnp.concatenate((close, apart), axis=1)
-    found = late_decay_jax._perron(exchange, weight)
+    found = jax.jit(late_decay_jax._perron)(exchange, weight)
     assert np.asarray(found.fallback).tolist() == [True, False]
     np.testing.assert_allclose(np.asarray(found.root), 0.9, rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
     slope = np.asarray(jax.jit(jax.grad(lambda values: jnp.sum(late_decay_jax._largest_roots(exchange, values))))(weight))
@@ -148,7 +148,7 @@ def test_bands_called_converged_are_really_inside_the_line() -> None:
 
     根距 3% 時一輪疊完殘差還有 3e-14 以上、要再疊一輪；收斂線放寬 16 倍就會停在那裡。"""
     exchange, weight = _facing_pairs(np.concatenate(([0.9, 0.9 * 0.97], np.linspace(0.02, 0.9 * 0.94, 48))))
-    found = late_decay_jax._perron(exchange, weight)
+    found = jax.jit(late_decay_jax._perron)(exchange, weight)
     assert np.asarray(found.fallback).tolist() == [False]
     assert float(found.residual[0]) <= 2.0**-46
 
@@ -161,7 +161,7 @@ def test_running_out_of_cycles_falls_back_and_keeps_the_answer(monkeypatch: pyte
     monkeypatch.setattr(late_decay_jax, "LANCZOS_CYCLES", 0)
     areas = jnp.asarray(geometry.patch_areas)
     exchange = late_energy_jax.symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
-    found = late_decay_jax._perron(exchange, jnp.asarray(reflectivity) / areas[:, None])
+    found = jax.jit(lambda values: late_decay_jax._perron(exchange, values))(jnp.asarray(reflectivity) / areas[:, None])  # 換過常數，不能共用編譯結果
     assert np.all(np.asarray(found.fallback))
     np.testing.assert_allclose(np.asarray(found.root), root, rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
     given = jax.jit(jax.grad(lambda values: jnp.sum(_roots(geometry)(values))))(jnp.asarray(reflectivity))
@@ -215,14 +215,22 @@ def test_top_roots_equal_to_the_last_digit_always_fall_back(single: bool) -> Non
     np.testing.assert_allclose(np.sum(slope[:2, 64:], axis=0), 1.0, rtol=2.0**-17 if single else GRADIENT_REL)
 
 
-def _two_pair_t20(form: Floats, first: Decimal, second: Decimal) -> Decimal:
-    """四格兩對、碰撞頻率 100 Hz：兩對的反射率各是 ``first``、``second`` 時的 T20（80 位，照正式定義 512 階加精確根的尾巴）。"""
-    near, far = Decimal(float(form[0, 1])), Decimal(float(form[0, 2]))
-    root = (near * (first + second) + ((near * (first - second)) ** 2 + 4 * far * far * first * second).sqrt()) / 2
+class _Regions(NamedTuple):
+    """兩區、每區內部完全對稱的房間縮成兩個未知數：每一區看自己、看隔壁各佔多少，第二區總面積是第一區的幾倍。"""
+
+    own: tuple[Decimal, Decimal]
+    across: tuple[Decimal, Decimal]
+    ratio: Decimal
+
+
+def _two_region_t20(regions: _Regions, first: Decimal, second: Decimal) -> Decimal:
+    """碰撞頻率 100 Hz，兩區的反射率各是 ``first``、``second`` 時的 T20（80 位，照正式定義 512 階加精確根的尾巴）。"""
+    own, across = tuple(r * f for r, f in zip((first, second), regions.own, strict=True)), regions.across
+    root = (own[0] + own[1] + ((own[0] - own[1]) ** 2 + 4 * across[0] * across[1] * first * second).sqrt()) / 2
     left, right, orders = Decimal(1), Decimal(1), []
     for _ in range(512):
-        left, right = first * (near * left + far * right), second * (near * right + far * left)
-        orders.append((left + right) / 2)
+        left, right = own[0] * left + first * across[0] * right, own[1] * right + second * across[1] * left
+        orders.append((left + regions.ratio * right) / (1 + regions.ratio))
     rest, decay = orders[-1] * root / (1 - root), []
     for energy in reversed(orders):
         rest += energy
@@ -235,6 +243,13 @@ def _two_pair_t20(form: Floats, first: Decimal, second: Decimal) -> Decimal:
     middle, mean = (sum((w * v for w, v in zip(weight, values, strict=True)), none) / whole for values in (time, level))
     spread = sum((w * (t - middle) ** 2 for w, t in zip(weight, time, strict=True)), none)
     return -60 * spread / sum((w * (t - middle) * (v - mean) for w, t, v in zip(weight, time, level, strict=True)), none)
+
+
+def _two_region_slopes(regions: _Regions, first: Decimal, second: Decimal) -> list[float]:
+    """T20 對兩區吸音率的梯度：80 位中央差分。"""
+    step = Decimal("1e-23")
+    return [float((_two_region_t20(regions, first - a * step, second - b * step) - _two_region_t20(regions, first + a * step, second + b * step))
+                  / (2 * step)) for a, b in ((1, 0), (0, 1))]
 
 
 @pytest.mark.parametrize("linked", (False, True), ids=("apart", "linked"))
@@ -252,10 +267,9 @@ def test_two_equal_regions_with_almost_equal_roots_get_their_own_gradients(singl
         jnp.asarray(alpha))
     with localcontext() as context:
         context.prec = 80
+        near, far = (Decimal(float(geometry.form_factors[0, other])) for other in (1, 2))
         first, second = (Decimal(float(dtype(1.0) - value)) for value in alpha)
-        step = Decimal("1e-23")
-        truth = [float((_two_pair_t20(geometry.form_factors, first - a * step, second - b * step)
-                        - _two_pair_t20(geometry.form_factors, first + a * step, second + b * step)) / (2 * step)) for a, b in ((1, 0), (0, 1))]
+        truth = _two_region_slopes(_Regions((near, near), (far, far), Decimal(1)), first, second)
     assert abs(truth[0] / truth[1] - 1.0) > 0.2
     np.testing.assert_allclose(np.asarray(slope), truth, rtol=0.05 if single else 0.005)
 
@@ -289,6 +303,161 @@ def test_twin_rooms_with_almost_equal_roots_get_their_own_gradients(single: bool
     np.testing.assert_allclose(sums, truth, rtol=1e-3 if single else GRADIENT_REL)
     exchange = late_energy_jax.symmetric_exchange(jnp.asarray(twins.form_factors, dtype=dtype), jnp.asarray(twins.patch_areas, dtype=dtype))
     assert np.asarray(jax.jit(late_decay_jax._perron)(exchange, (1.0 - alpha) / jnp.tile(areas, 2)[:, None]).fallback).tolist() == [True]
+
+
+# ---- 找第二大的根用的方向剛好看不見它（審查第 2 輪） ----
+
+BLIND_RATIO = 0.37596461211736265
+"""審查找到的面積比：格序 (4,0,2｜1,5,3) 時，舊版寫死的那一欄亂數跟「兩區相反」的向量剛好垂直，差 1e-14 的第二個根整個看不見。"""
+
+
+def _two_triples(ratio: float, order: tuple[int, ...], link: float) -> late_decay_jax.LateDecayGeometry:
+    """六格兩區、碰撞頻率 100 Hz：``order`` 前三格一區（面積 1）、後三格一區（面積 ``ratio``），區內互看各半、區間以 ``link`` 弱相連。"""
+    whole = _joined(late_decay_jax.LateDecayGeometry((1.0 - np.eye(3)) / 2.0, np.ones(3), 100.0), ratio, link)
+    place = np.argsort(order)
+    return whole._replace(form_factors=whole.form_factors[place][:, place], patch_areas=whole.patch_areas[place])
+
+
+@pytest.mark.parametrize("single", (False, True), ids=("double", "single"))
+def test_two_regions_the_old_probe_could_not_see_get_their_own_gradients(single: bool) -> None:
+    """審查那六格：兩區吸音率只差 1e-14（單精度 1e-6）、斷開或弱相連、兩種格序，都要退保底，T20 對兩區的梯度守千分之五（單精度百分之五，
+    跟等面積那題同一把）；只差一個最小刻度也要退。舊版雙精度給 −697.3、−262.2，真值 −726.7、−232.8。"""
+    dtype, gap = (np.float32, 1e-6) if single else (np.float64, 1e-14)
+    members = np.repeat([0, 1], 3)
+
+    @jax.jit
+    def look(geometry: late_decay_jax.LateDecayGeometry, place: jax.Array, regions: jax.Array) -> tuple[jax.Array, jax.Array]:
+        def t20(values: jax.Array) -> jax.Array:
+            return late_decay_jax.late_decay_arrays(geometry, values[place][:, None]).t20_s[0]
+
+        areas = jnp.asarray(geometry.patch_areas, dtype=dtype)
+        exchange = late_energy_jax.symmetric_exchange(jnp.asarray(geometry.form_factors, dtype=dtype), areas)
+        return jax.grad(t20)(regions), late_decay_jax._perron(exchange, ((1.0 - regions[place]) / areas)[:, None]).fallback
+
+    for order in ((4, 0, 2, 1, 5, 3), (0, 1, 2, 3, 4, 5)):
+        for link in (0.0, gap / 100):
+            geometry, place = _two_triples(BLIND_RATIO, order, link), jnp.asarray(members[np.argsort(order)])
+            geometry = geometry._replace(form_factors=geometry.form_factors.astype(dtype).astype(np.float64),
+                                         patch_areas=geometry.patch_areas.astype(dtype).astype(np.float64))
+            alpha = np.asarray([0.012, 0.012 + gap], dtype=dtype)
+            slope, fallback = look(geometry, place, jnp.asarray(alpha))
+            assert np.asarray(fallback).tolist() == [True], (order, link)
+            one, two = order[:3], order[3:]
+            with localcontext() as context:
+                context.prec = 80
+                form = geometry.form_factors
+                rows = [Decimal(float(form[here[0], there[0 if here != there else 1]])) for here, there in ((one, one), (two, two), (one, two), (two, one))]
+                regions = _Regions((2 * rows[0], 2 * rows[1]), (rows[2], rows[3]), Decimal(float(geometry.patch_areas[two[0]])))
+                truth = _two_region_slopes(regions, *(Decimal(float(dtype(1.0) - value)) for value in alpha))
+            assert abs(truth[0] / truth[1] - 1.0) > 0.2
+            np.testing.assert_allclose(np.asarray(slope), truth, rtol=0.05 if single else 0.005, err_msg=str((order, link)))
+            hair = np.asarray([0.012, 1.0 - np.nextafter(dtype(1.0) - dtype(0.012), dtype(0.0))], dtype=dtype)
+            assert np.asarray(look(geometry, place, jnp.asarray(hair))[1]).tolist() == [True], (order, link)
+
+
+def _forced_probes(monkeypatch: pytest.MonkeyPatch, first: Floats, second: Floats) -> None:
+    pair = np.stack((first, second))[:, :, None]
+    monkeypatch.setattr(late_decay_jax, "_probes", lambda root_weight: jnp.broadcast_to(jnp.asarray(pair), (2, *root_weight.shape)))
+
+
+def test_no_area_ratio_or_patch_order_hides_the_second_root() -> None:
+    """兩區各三格，面積比、格序隨機各換兩千種：差一點點的兩個根一組都不准漏，全部要退保底。
+    抓：探測方向改好了、疊代走完之後接備用方向那一步卻把雜訊加進對角線，換個面積比就又漏。"""
+    rng, form = np.random.default_rng(2240), np.kron(np.eye(2), (1.0 - np.eye(3)) / 2.0)
+    order = np.argsort(rng.random((2000, 6)), axis=1)
+    areas = np.repeat(np.exp(rng.uniform(np.log(0.05), np.log(20.0), (2000, 2))), 3, axis=1)
+    areas = np.take_along_axis(areas, order, axis=1)
+    exchange = areas[:, :, None] * form[order[:, :, None], order[:, None, :]]
+    weight = (np.repeat([0.988, 0.988 - 1e-14], 3)[order] / areas)[:, :, None]
+    check = jax.jit(jax.vmap(lambda one, by: late_decay_jax._perron(one, by).fallback[0]))
+    assert int(np.sum(~np.asarray(check(jnp.asarray((exchange + exchange.transpose(0, 2, 1)) / 2.0), jnp.asarray(weight))))) == 0
+
+
+def test_crowded_roots_below_the_top_do_not_hide_the_second_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    """最大的兩個根幾乎重合，後面不到 1% 處又緊跟著一長串：一輪 32 步只看得到那一串，貼著最大根的那一個還沒浮出來。
+    每種間隔四百頻，一頻都不准漏、全部要退保底。抓：拿一輪量到的距離直接下結論（0.3% 那種會漏一成、兩區導數平分）。"""
+    scale, exchange = 1.0 - np.random.default_rng(2245).uniform(0.0, 1e-3, (1, 400)), _facing_pairs(np.full(50, 0.9))[0]
+    monkeypatch.setattr(late_decay_jax, "_with_exact", lambda _exchange, _root_weight, found: found)  # 只看有沒有要求退，不必真的分解
+    check = jax.jit(lambda weight: late_decay_jax._perron(exchange, weight).fallback)
+    for crowd in (0.003, 0.01):
+        roots = np.concatenate(([0.9, 0.9 * (1.0 - 1e-14)], np.linspace(0.02, 0.9 * (1.0 - crowd), 48)))
+        assert int(np.sum(~np.asarray(check(jnp.asarray(np.repeat(roots, 2)[:, None] * scale))))) == 0, crowd
+
+
+def test_one_round_is_not_enough_to_call_an_eight_percent_distance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """最大的兩個根差 1e-14、後面 8% 處緊跟一長串，探測方向又只帶到藏著那一個的千萬分之一：一輪量到的距離是 8%、殘差也小，看起來離得夠遠，
+    其實是還沒浮出來；再疊一輪就看得到，不准算分得清。抓：一輪就認 4% 的距離（隨機方向每二十萬案會這樣漏幾案到十幾案）。"""
+    exchange, weight = _facing_pairs(np.concatenate(([0.9, 0.9 * (1.0 - 1e-14)], np.linspace(0.02, 0.9 * 0.92, 48))))
+    mixed, hidden, probe = np.zeros((100, 1)), np.zeros(100), np.random.default_rng(2246).standard_normal(100)
+    mixed[:4], hidden[:4] = 0.5, [0.5, 0.5, -0.5, -0.5]
+    first, spare = probe - (1.0 - 1e-7) * (probe @ hidden) * hidden, np.random.default_rng(2247).standard_normal(100)
+    _forced_probes(monkeypatch, first, spare)
+
+    @jax.jit
+    def look(root_weight: jax.Array, top: jax.Array) -> tuple[jax.Array, jax.Array]:
+        found = late_decay_jax._Restart(top, *late_decay_jax._rayleigh(exchange, root_weight, top), jnp.asarray(1))
+        once = late_decay_jax._lanczos_cycle(exchange, root_weight, jnp.asarray(first)[:, None], top, spare=jnp.asarray(spare)[:, None])
+        root, _seen, residual = late_decay_jax._rayleigh(exchange, root_weight, once)
+        return 1.0 - root * (1.0 + residual) / found.root, late_decay_jax._direction_is_settled(exchange, root_weight, found)
+
+    distance, settled = look(jnp.sqrt(weight), jnp.asarray(mixed))
+    assert 0.06 < float(distance[0]) < 0.09  # 一輪真的會被騙，這題才有考到
+    assert np.asarray(settled).tolist() == [False]
+
+
+def test_single_precision_direction_needs_a_small_residual_for_a_small_distance() -> None:
+    """單精度：第二大的根離 0.5%、疊得出來。殘差 5e-6 過得了收斂線，但向量最多歪千分之一，導數不夠準，要退保底；殘差 1e-7 才算數。
+    抓：角度線（殘差÷距離 ≤ sqrt(eps)）放寬。雙精度的距離門檻已經比角度線嚴，只有單精度踩得到。"""
+    exchange, weight = _facing_pairs(np.concatenate(([0.9, 0.9 * 0.995], np.linspace(0.02, 0.6, 8))))
+    top = jnp.asarray(np.r_[[0.5**0.5] * 2, np.zeros(18)][:, None], dtype=jnp.float32)
+
+    def settled(residual: float) -> list[bool]:
+        found = late_decay_jax._Restart(top, jnp.asarray([0.9], dtype=jnp.float32), top, jnp.asarray([residual], dtype=jnp.float32), jnp.asarray(1))
+        answer = late_decay_jax._direction_is_settled(exchange.astype(jnp.float32), jnp.sqrt(weight.astype(jnp.float32)), found)
+        return cast("list[bool]", np.asarray(answer).tolist())
+
+    assert [settled(5e-6), settled(1e-7)] == [[False], [True]]
+
+
+def test_probe_directions_change_completely_with_the_last_digit() -> None:
+    """探測方向由那一頻的權重決定：同樣的權重每次都一樣；任何一格只差一個最小刻度，兩個方向都要整個換掉（相關不到 0.9）。
+    抓：又改回寫死的方向——不管換成哪一欄，總有一組面積比與格序讓它剛好看不見第二個根。"""
+    for dtype in (np.float32, np.float64):
+        weights = np.repeat(np.random.default_rng(2241).uniform(0.1, 1.0, (24, 1)).astype(dtype), 25, axis=1)
+        weights[np.arange(24), np.arange(24)] = np.nextafter(weights[np.arange(24), np.arange(24)], dtype(0.0))
+        probes = jax.jit(late_decay_jax._probes)
+        found = np.asarray(probes(jnp.asarray(weights)))
+        np.testing.assert_array_equal(found, np.asarray(probes(jnp.asarray(weights))))
+        assert found.dtype == dtype and found.shape == (2, 24, 25)
+        unit = found.transpose(0, 2, 1).reshape(50, 24) / np.linalg.norm(found, axis=1).reshape(50, 1)
+        assert np.max(np.abs(unit @ unit.T - np.eye(50))) < 0.9
+
+
+def test_spare_direction_takes_over_when_the_first_one_sees_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """第一個方向跟「兩區相反」的向量剛好垂直、幾步就走完：剩下的步數要換備用方向接著疊，照樣找到第二個根、退保底。"""
+    geometry = _two_triples(BLIND_RATIO, (0, 1, 2, 3, 4, 5), 0.0)
+    exchange = late_energy_jax.symmetric_exchange(jnp.asarray(geometry.form_factors), jnp.asarray(geometry.patch_areas))
+    weight = jnp.asarray(np.repeat([0.988, 0.988 - 1e-14], 3) / geometry.patch_areas)[:, None]
+    blind = np.array([1.0, -1.0, 0.0, 0.5, -0.5, 0.0])  # 每區自己加總是 0：看不到任何一區的均勻向量
+    _forced_probes(monkeypatch, blind, np.random.default_rng(2242).standard_normal(6))
+    apart = jnp.asarray(np.repeat([0.988, 0.9], 3) / geometry.patch_areas)[:, None]  # 真的離得開就不必退
+    fallback = jax.jit(lambda values: late_decay_jax._perron(exchange, values).fallback)(jnp.concatenate((weight, apart), axis=1))
+    assert np.asarray(fallback).tolist() == [True, False]
+
+
+def test_unlucky_probe_gets_one_more_round_before_the_full_decomposition(monkeypatch: pytest.MonkeyPatch) -> None:
+    """探測方向幾乎看不見第二大的根，一輪疊完停在它跟第三名中間、殘差很大，但它其實離得夠遠：要從疊到的地方再接一輪，不准直接付一次
+    完整分解。大房 1,372 格雙精度 9,240 個頻點裡實際碰到一個。真的靠很近的那一頻，接一輪也不准過。"""
+    roots = np.concatenate(([0.9, 0.9 * 0.95], np.linspace(0.02, 0.9 * 0.6, 48)))
+    exchange, apart = _facing_pairs(roots)
+    _same, close = _facing_pairs(np.where(np.arange(50) == 1, 0.9 * (1.0 - 1e-12), roots))
+    probe = np.random.default_rng(2243).standard_normal(100)
+    probe[2:4] *= 4e-13
+    _forced_probes(monkeypatch, probe, np.random.default_rng(2244).standard_normal(100))
+    weight = jnp.concatenate((apart, close), axis=1)
+    assert np.asarray(jax.jit(lambda values: late_decay_jax._perron(exchange, values).fallback)(weight)).tolist() == [False, True]
+    monkeypatch.setattr(late_decay_jax, "SECOND_ROOT_CYCLES", 1)
+    assert np.asarray(jax.jit(lambda values: late_decay_jax._perron(exchange, values).fallback)(weight)).tolist() == [True, True]
 
 
 def _whole_decompositions(expression: jax_core.ClosedJaxpr, patches: int) -> list[tuple[str, ...]]:
