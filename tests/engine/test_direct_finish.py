@@ -437,26 +437,27 @@ def test_an_export_the_program_wrote_itself_may_be_replaced(folder: Path) -> Non
 
 # ---- 匯出前核每一片的構造真的是它寫的那個代號（#2216） ----
 
-@pytest.mark.parametrize(("changes", "said"), [
-    ({"preset_id": None}, "x0@a 有樣板構造但沒有 preset id"), ({"preset_id": "沒有這一種"}, "x0@a 的 preset 沒有這一種 不在"),
-    ({"material": None}, "x0@a 的樣板構造跟 preset hand_wool_on_wall 的構造不同")], ids=["沒有代號", "代號不在清單", "構造被換掉"])
-def test_export_refuses_a_material_unlike_its_name(folder: Path, monkeypatch: pytest.MonkeyPatch, changes: Record, said: str) -> None:
+@pytest.mark.parametrize(("name", "swapped", "said"), [
+    (None, False, "x0@a 有樣板構造但沒有 preset id"), ("沒有這一種", False, "x0@a 的 preset 沒有這一種 不在"),
+    ("hand_wool_on_wall", True, "x0@a 的樣板構造跟 preset hand_wool_on_wall 的構造不同")], ids=["沒有代號", "代號不在清單", "構造被換掉"])
+def test_export_refuses_a_material_unlike_its_name(folder: Path, monkeypatch: pytest.MonkeyPatch, name: str | None, swapped: bool,
+                                                   said: str) -> None:
     """排好的設計跟材料清單對不上就不匯出，講明是哪一片；沒被動過的照常匯出。"""
     from dataclasses import replace
 
-    from aosr.gradient import direct_start
+    from aosr.gradient import direct_start, search_steps
     from aosr.gradient.surface_design import SurfaceDesign
     from aosr.materials.construction_models import AirLayer, Assembly
     from tests.engine._direct_case import CAVITY_M, wool
 
-    real = direct_start.final_designs
-    swapped = Assembly(layers=(wool(9000.0), AirLayer(thickness_m=CAVITY_M)), backing="rigid")
+    real = cast(Callable[..., tuple[SurfaceDesign, ...]], search_steps.final_designs)
+    other = Assembly(layers=(wool(9000.0), AirLayer(thickness_m=CAVITY_M)), backing="rigid")
 
     def tampered(*given: object, **options: object) -> tuple[SurfaceDesign, ...]:
-        made = cast(Callable[..., tuple[SurfaceDesign, ...]], real)(*given, **options)
-        update = {name: swapped if name == "material" else value for name, value in changes.items()}
-        return tuple(replace(one, **cast(dict[str, str], update)) if one.surface_id == "x0@a" else one for one in made)
-    assert direct_start.final_schemes(folder).chosen != direct_start.final_schemes(folder).original
+        return tuple(replace(one, preset_id=name, material=other if swapped else one.material) if one.surface_id == "x0@a" else one
+                     for one in real(*given, **options))
+    found = direct_start.final_schemes(folder)
+    assert found.chosen != found.original
     monkeypatch.setattr(direct_start, "final_designs", tampered)
     with pytest.raises(ValueError, match=said):
         direct_start.final_schemes(folder)
