@@ -15,7 +15,6 @@
   <script src="/static/zone_corners.js" defer></script>
   <script src="/static/zone_3d.js" defer></script>
   <script src="/static/zone_map_view.js" defer></script>
-  <script src="/static/surrogate_reason.js" defer></script>
   <script src="/static/gradient_pair.js" defer></script>
   <script src="/static/gradient.js" defer></script>
 </head>
@@ -41,26 +40,19 @@
       <p id="scheme-message" aria-live="polite"></p>
       <section id="start-block" hidden>
         <p id="busy-line" class="status-line" hidden></p>
-        <div class="g-head"><h3>會開哪幾份</h3><label id="gpu-index-field" hidden>用哪張卡<select id="gpu-index"><option value="auto">自動</option></select></label></div>
-        <p id="two-runs-line" class="runs-line" hidden></p>
+        <div class="g-head"><h3>會開哪幾份</h3><label id="card-field" hidden>用哪張卡<select id="card"></select></label></div>
         <p id="one-run-line" class="runs-line" hidden></p>
+        <p id="slow-hint" class="hint"></p>
+        <p id="check-hint" class="hint">開始後會先檢查，沒問題才開始算。</p>
+        <div id="start-notes"></div>
         <div id="repeat-ask" class="repeat-ask" role="alert" hidden></div>
-        <p id="prepare-hint" class="hint" hidden>這份切法第一次最佳化，會先自己準備資料（要多花一些時間），之後就直接開始。</p>
-        <p id="prepare-progress" class="status-line" hidden></p>
-        <p id="rebuild-note" class="hint" hidden>資料要重新準備，按「開始最佳化材料」就會先準備</p>
-        <div id="start-reason"></div>
         <p id="start-message" aria-live="polite"></p>
-      </section>
-
-      <section id="prepare-failure-block" hidden>
-        <h3>先準備資料沒做成</h3>
-        <p id="prepare-failure-reason" class="notice"></p>
-        <details id="prepare-failure-details"><summary>看出錯紀錄</summary><pre id="prepare-log"></pre></details>
       </section>
 
       <section id="pair-block" hidden>
         <h3 id="pair-title">這一次</h3>
         <div id="pair-cards"></div>
+        <p id="pair-verdict" class="hint"></p>
         <p id="pair-message" aria-live="polite"></p>
       </section>
 
@@ -73,10 +65,9 @@
         <p id="job-message" aria-live="polite"></p>
         <p id="job-verdict" aria-live="polite" hidden></p>
         <p id="job-adopted" hidden></p>
-        <div id="job-failures" hidden><p id="job-failure-summary"></p><details><summary>看出錯紀錄</summary><pre></pre></details></div>
+        <div id="job-failures" hidden></div>
         <ul id="job-progress"></ul>
         <div id="job-notes" hidden><h3>注意</h3><ul></ul></div>
-        <p id="job-endpoint-note" class="hint" hidden></p>
         <details id="job-depths" hidden><summary>每一區最深</summary><div></div></details>
         <div id="job-template-tries" hidden></div>
         <details id="job-log"><summary>每一步的紀錄</summary><p id="job-title" class="hint"></p><div id="job-steps"></div></details>
@@ -91,21 +82,15 @@
       </section>
 
       <details id="run-options"><summary>進階設定</summary>
-        <section id="scheme-block" class="option-grid"><label>哪一間<select id="scheme-pick"></select></label>
-          <label>做完自動接著計算完整數據、放進 04 結果<input id="carry-on" type="checkbox" checked autocomplete="off"></label></section>
+        <section class="option-grid"><label>做完自動接著計算完整數據、放進 04 結果<input id="carry-on" type="checkbox" checked autocomplete="off"></label></section>
         <section id="form-block" hidden>
           <div class="option-grid">
             <label>從哪種材料開始<select id="family"></select></label>
-            <label>背後<select id="mount">
-              <option value="on_wall">原本的牆</option><option value="rigid">硬牆（測試用）</option></select></label>
             <label>最多幾步<input id="max-steps" type="number" min="1" step="1" inputmode="numeric"></label>
-            <label>用哪個算<select id="device"><option value="gpu">顯卡</option><option value="cpu">處理器</option></select></label>
-            <label>每批頻點<input id="frequency-batch" type="number" min="1" step="1" inputmode="numeric" placeholder="自動"></label>
-            <label>準備資料最多算幾次<input id="max-full-solves" type="number" min="1" step="1" inputmode="numeric"></label>
-            <label>停止殘差<input id="stop-residual" type="number" min="0" step="any"></label>
+            <label>換樣板最多幾小時<input id="template-hours" type="number" min="0" step="any" inputmode="decimal"></label>
+            <label>用哪個算<select id="device"></select></label>
           </div>
           <p id="form-message" aria-live="polite"></p>
-          <p class="hint">交給命令列的參數</p><pre id="plan-arguments"></pre>
         </section>
       </details>
     </div>

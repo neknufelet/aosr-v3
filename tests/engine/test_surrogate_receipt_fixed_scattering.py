@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -22,7 +23,7 @@ from aosr.gradient.surrogate_coverage import (
     FixedTarget, SurrogateNotTrainedOn, check_covers, fixed_targets, read_coverage,
 )
 from aosr.gradient.surrogate_files import MODEL_FILE
-from aosr.gui.gradient_jobs import _not_trained
+from aosr.gui.gradient_jobs import _not_trained  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 from aosr.materials.library import FixedEntry
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import SearchMaterials, fixed_candidates, with_user_materials
@@ -44,7 +45,7 @@ def _subprocess_env(directory: Path) -> dict[str, str]:
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     env["TMPDIR"] = str(directory)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(REPO_ROOT)))
     return env
 
 

@@ -11,10 +11,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 def test_nvmath_factory_rejects_invalid_calls_with_mypy(tmp_path: Path) -> None:
     """退回 ModuleType 或把參數放寬時，拼錯與錯型別不再報錯，這題必紅。"""
-    tree = ast.parse((REPO / "src/aosr/physics/fem_full_gpu.py").read_text(encoding="utf-8"))
-    # 保留實際工廠及它的宣告，不執行 import；不帶入無關的完整解修正迴圈。
-    tree.body = [node for node in tree.body
-                 if not isinstance(node, ast.ClassDef) or node.name != "GPUFullSolver"]
+    tree = ast.parse((REPO / "src/aosr/physics/gpu_factor.py").read_text(encoding="utf-8"))
+    # 保留實際工廠及它的宣告，不執行 import。
     correct = ast.unparse(tree)
     probe = tmp_path / "nvmath_probe.py"
     command = ["mypy", "--config-file", str(REPO / "pyproject.toml"),

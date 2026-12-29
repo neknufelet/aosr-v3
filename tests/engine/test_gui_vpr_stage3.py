@@ -90,7 +90,7 @@ def test_the_same_ledger_format_scored_another_way_is_not_the_present_ruler(tmp_
     data_dir = _data(tmp_path)
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view, None)
     for name, header in zip((LEDGER_FILE, TEMPLATES_FILE), books_of(ledger.LEDGER_VERSION, template_ledger.TEMPLATE_LEDGER_VERSION)):
         (folder / name).write_text(json.dumps(header) + "\n", encoding="utf-8")
@@ -113,7 +113,7 @@ def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, ver
     data_dir = _data(tmp_path)
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _follow(data_dir, launcher).detail(str(view["job_id"]))["reference_only"] == _block("前牆")  # 剛開跑，還沒有帳本
     folder = _folder(data_dir, view, None)
     (folder / PROJECT_FILE).write_text(json.dumps(scored_with()), encoding="utf-8")
@@ -158,7 +158,7 @@ def test_the_preview_says_which_faces_keep_such_a_construction_before_the_run(
         tmp_path: Path, wall: str, zone: str, material: Doc, mount: str, walls: str) -> None:
     data_dir = _data(tmp_path)
     _put(data_dir, wall, zone, material)
-    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))
+    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert preview["reference_only"] == _block(walls) and set(preview) == PREVIEW_KEYS | {"reference_only"}
 
 
@@ -185,7 +185,7 @@ SEARCHED = [
 
 @pytest.mark.parametrize(("mount", "allowed"), SEARCHED)
 def test_the_original_wall_of_a_searched_zone_counts_in_the_preview(tmp_path: Path, mount: str, allowed: list[str] | None) -> None:
-    preview = _jobs(_searched_vpr(tmp_path, allowed), FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))
+    preview = _jobs(_searched_vpr(tmp_path, allowed), FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert preview["reference_only"] == _block("前牆")
     arguments = cast("list[str]", preview["arguments"])
     assert arguments[arguments.index("--mount") + 1] == mount
@@ -197,7 +197,7 @@ def test_the_original_wall_of_a_searched_zone_counts_in_the_notes_of_the_run(
         tmp_path: Path, mount: str, allowed: list[str] | None) -> None:
     data_dir = _searched_vpr(tmp_path, allowed)
     launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))["job_id"])
+    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
 
 
@@ -205,7 +205,7 @@ def test_several_faces_are_named_once_each_in_face_order(tmp_path: Path) -> None
     data_dir = _data(tmp_path)
     for wall, zone in (("ceiling", "r0_c0"), ("yL", "r0_c0"), ("yL", "r1_c1"), ("x0", "r0_c1")):
         _put(data_dir, wall, zone, BONDED_VPR)
-    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())
+    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert preview["reference_only"] == _block("前牆、右牆、天花")
 
 
@@ -215,7 +215,7 @@ def test_without_such_a_construction_the_preview_is_the_ordinary_one_and_nothing
     data_dir = _data(tmp_path)
     _put(data_dir, "x0", "r0_c1", LOOSE)
     _no_registry(monkeypatch)
-    assert set(_jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())) == PREVIEW_KEYS
+    assert set(_jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())) == PREVIEW_KEYS  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 # ---- 每一跑的「注意」 ----
@@ -225,7 +225,7 @@ def test_a_run_gets_the_line_from_the_scheme_it_started_with_not_from_the_saved_
     data_dir = _data(tmp_path)
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
+    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     detail = _follow(data_dir, launcher).detail(job_id)
     assert detail["reference_only"] == _block("前牆") and set(detail) == DETAIL_KEYS | {"reference_only"}
     assert detail["notes"] == []
@@ -237,7 +237,7 @@ def test_a_run_started_without_one_stays_silent_when_the_saved_scheme_gets_one_l
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])
+    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     _no_registry(monkeypatch)
     assert set(_follow(data_dir, launcher).detail(job_id)) == DETAIL_KEYS
@@ -266,7 +266,7 @@ def test_a_run_whose_scheme_snapshot_cannot_be_read_has_no_line(tmp_path: Path) 
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (jobs.root / job_id / "scheme.json").write_text("{", encoding="utf-8")
     assert set(_follow(data_dir, launcher).detail(job_id)) == DETAIL_KEYS
 

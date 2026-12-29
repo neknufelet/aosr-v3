@@ -9,8 +9,11 @@
   ``<原方案>-search-<這一跑代號前 8 碼>``，開跑那一刻的設計設定跟著帶過去（區代號不變；有指原方案就照指），再開一般計算；
   結果頁（#1092）的逐區表與「改善多少」照它自己的規則算，這裡不算改善；
 - 查開過沒有：同一跑只開一次，記在這一跑資料夾的 ``adopted.json``，再按就回同一筆；開了計算、紀錄還沒落盤就中斷的，
-  重按時找這份新方案已經開過的那一筆接回來。手動按的在網頁行程、自動接著做的在上一步的服務裡（#2114），兩邊同時來時用
-  這一跑資料夾的 ``adopt.lock`` 排隊，後到的拿到同一筆。
+  重按時找這份新方案已經開過的那一筆接回來。手動按的在網頁行程、自動接著做的在上一步的服務裡（#2114），兩邊同時來時鎖
+  這一跑的資料夾本身排隊（不另建鎖檔），後到的拿到同一筆；
+- 舊流程的工作另外算 04（#2208，:meth:`GradientFollow.recompute`）：舊工作不准採用，也不准在它的資料夾多寫任何東西。有終點的用
+  當時匯出的方案，沒有終點的照選定結果重建一份，存成新方案 ``<原方案>-recalc-<來源識別前 8 碼>`` 再開一般計算；鎖與收據都在
+  新位置（``gradient-04/<來源識別>/``），同一份來源按幾次都是同一筆。資料不全只列缺哪幾樣，不回填舊終點。
 
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
@@ -46,11 +49,14 @@ from aosr.config.material_gradient import MOUNT_RIGID
 from aosr.config.material_gradient import FIXED_TARGET_PREFIX, NONE_TARGET
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
+from aosr.gradient import folder_files, job_actions
 from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
+from aosr.gui.gradient_completion import rebuilt_scheme
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
 from aosr.gui.gradient_plan import PlanRefused
+from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
@@ -81,6 +87,7 @@ TUNABLE_WORDS: Final = "（可調）"
 TUNABLE_MARK: Final = "可調"
 NAME_ROOM: Final = 180  # 方案代號上限 200 字，留給「-search-」與 8 碼
 ADOPTED_WORD: Final = "search"
+RECOMPUTED_WORD: Final = "recalc"
 SNAPSHOT_ABSENT: Final = "沒有存下來"
 SNAPSHOT_UNREADABLE: Final = "存了但讀不進來"
 
@@ -105,6 +112,10 @@ class Adoption(BaseModel):
 
 def adopted_name(scheme_id: str, job_id: str) -> str:
     return f"{scheme_id[:NAME_ROOM]}-{ADOPTED_WORD}-{job_id[:8]}"
+
+
+def recomputed_name(scheme_id: str, digest: str) -> str:
+    return f"{scheme_id[:NAME_ROOM]}-{RECOMPUTED_WORD}-{digest[:8]}"
 
 
 def descent_steps(folder: Path) -> int | None:
@@ -184,10 +195,12 @@ def template_tries(folder: Path, labels: Mapping[str, str]) -> list[dict[str, ob
     return found
 
 
-# 帳本版本 → 那一次搜尋用哪把低頻尺：（主帳本, 換樣板帳本）成對（#2142）。網頁行程不載入帳本模組，版本字寫在這裡，考卷跟正本對過。
-_RULER_VERSIONS: Final[Mapping[reference_only.SearchRuler, tuple[str, str]]] = {
-    "current": ("aosr.material_gradient_ledger.v7", "aosr.material_gradient_templates.v4"),
-    "old": ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")}
+# 帳本版本 → 那一次搜尋用哪把低頻尺：（主帳本, 換樣板帳本）成對（#2142；v8 與 v5 是直解，#2208）。網頁行程不載入帳本模組，
+# 版本字寫在這裡，考卷跟正本對過。
+_RULER_VERSIONS: Final[tuple[tuple[reference_only.SearchRuler, tuple[str, str]], ...]] = (
+    ("current", ("aosr.material_gradient_ledger.v8", "aosr.material_gradient_templates.v5")),
+    ("current", ("aosr.material_gradient_ledger.v7", "aosr.material_gradient_templates.v4")),
+    ("old", ("aosr.material_gradient_ledger.v6", "aosr.material_gradient_templates.v3")))
 
 
 def _ledger_header(path: Path) -> Mapping[str, object]:
@@ -243,8 +256,8 @@ def search_rulers(folder: Path) -> tuple[reference_only.SearchRuler | None, refe
     或兩本帳跟它對不起來，就不說是現在的尺：頻段不寫（舊尺那一段的頻段是更早那一把），換樣板那張表講不能跟總分比。"""
     headers = _ledger_header(folder / LEDGER_FILE), _ledger_header(folder / TEMPLATES_FILE)
     found = headers[0].get("ledger_version"), headers[1].get("ledger_version")
-    main = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions[0] == found[0]), None)
-    templates = next((ruler for ruler, versions in _RULER_VERSIONS.items() if versions == found), None)
+    main = next((ruler for ruler, versions in _RULER_VERSIONS if versions[0] == found[0]), None)
+    templates = next((ruler for ruler, versions in _RULER_VERSIONS if versions == found), None)
     if main != "current":
         return main, templates
     project = _project_document(folder)
@@ -512,13 +525,19 @@ class GradientFollow:
 
     @contextmanager
     def _adopting(self, job_id: str) -> Iterator[None]:
-        """一次只有一個行程在放這一跑；先拿這把再拿存方案的鎖，等別的行程時不卡住整個網頁。"""
+        """一次只有一個行程在放這一跑；先拿這把再拿存方案的鎖，等別的行程時不卡住整個網頁。
+        只准看的工作在拿鎖之前就拒絕，拿到之後再核一次；鎖的是資料夾本身，不留鎖檔。"""
         folder = self._job_dir(job_id)
         if not folder.is_dir():
             raise FileNotFoundError(f"沒有這一跑：{job_id}")
-        with (folder / "adopt.lock").open("a", encoding="utf-8") as handle:
+        refuse_read_only(folder)
+        handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
             fcntl.flock(handle, fcntl.LOCK_EX)
+            refuse_read_only(folder)
             yield
+        finally:
+            os.close(handle)
 
     def adopt(self, job_id: str) -> dict[str, object]:
         """終點做完的這一跑：匯出的方案存成新方案、帶設計設定、開一般計算；開過就回同一筆。"""
@@ -532,50 +551,80 @@ class GradientFollow:
                 raise ActionRefused(f"現在是「{view['state_text']}」：終點做完、方案匯出之後才能拿去算結果頁")
             scheme_id = str(view["scheme_id"])
             name = adopted_name(scheme_id, job_id)
-            document = json.loads(_exported_bytes(endpoint))
-            if not isinstance(document, dict):
-                raise PlanRefused("終點匯出的方案不是一份方案文件")
-            document["scheme_id"] = name
-            problems = self.problems(document)
-            if problems:
-                raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
-            scheme = Scheme.model_validate(document)
-            job_design = self._adopt_design(job_id, name)
-            auto_original = job_design.original_scheme_id is None
-            started_scheme_path = self._job_dir(job_id) / "scheme.json"
-            path = self.gradient.data_dir / "schemes" / f"{name}.json"
-            if not _create_new(path, scheme.model_dump_json()) and \
-                    Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
-                raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
-            # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
-            # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
-            if not (self.gradient.data_dir / design_relative(name)).exists():
-                design = _own_scattering(job_design, scheme, started_scheme_path)
-                updates: dict[str, object] = {"scheme_id": name}
-                if auto_original:
-                    updates["original_scheme_id"] = scheme_id
-                write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
-            run_id = self._started_run(name, job_id)
-            if run_id is None:
-                planned_run_id = uuid.uuid4().hex
-                if auto_original:
-                    # 一般計算啟動前就先把開跑快照落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
-                    self._freeze_start_original(planned_run_id, name, scheme_id, started_scheme_path)
-                try:
-                    run_id = str(self.jobs.start(
-                        path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id}, run_id=planned_run_id,
-                    )["run_id"])
-                except BaseException:
-                    if auto_original and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
-                        for snap in (DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT):
-                            (self.gradient.data_dir / "runs" / planned_run_id / snap).unlink(missing_ok=True)
-                    raise
-            elif auto_original:
-                self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
-            self._start_baseline(scheme, run_id)
+            run_id = self._calculate(job_id, scheme_id, name, _exported_bytes(endpoint))
             adoption = Adoption(job_id=job_id, scheme_id=name, run_id=run_id, created_at=time.time())
             _write_atomic(self._job_dir(job_id) / ADOPTED_FILE, adoption.model_dump_json())
             return self.detail(job_id)
+
+    def _calculate(self, job_id: str, scheme_id: str, name: str, exported: bytes) -> str:
+        """把選定的方案存成 ``name``、帶上開跑時的設計設定、開一般計算（連原牆那一筆），回計算代號；開了一半的接回同一筆。
+        呼叫端拿著存方案的鎖。這一跑自己的資料夾只讀，記在哪裡由呼叫端寫。"""
+        document = json.loads(exported)
+        if not isinstance(document, dict):
+            raise PlanRefused("終點匯出的方案不是一份方案文件")
+        document["scheme_id"] = name
+        problems = self.problems(document)
+        if problems:
+            raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
+        scheme = Scheme.model_validate(document)
+        job_design = self._adopt_design(job_id, name)
+        auto_original = job_design.original_scheme_id is None
+        started_scheme_path = self._job_dir(job_id) / "scheme.json"
+        path = self.gradient.data_dir / "schemes" / f"{name}.json"
+        if not _create_new(path, scheme.model_dump_json()) and \
+                Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
+            raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
+        # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
+        # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
+        if not (self.gradient.data_dir / design_relative(name)).exists():
+            design = _own_scattering(job_design, scheme, started_scheme_path)
+            updates: dict[str, object] = {"scheme_id": name}
+            if auto_original:
+                updates["original_scheme_id"] = scheme_id
+            write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
+        run_id = self._started_run(name, job_id)
+        if run_id is None:
+            planned_run_id = uuid.uuid4().hex
+            if auto_original:
+                # 一般計算啟動前就先把開跑快照落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
+                self._freeze_start_original(planned_run_id, name, scheme_id, started_scheme_path)
+            try:
+                run_id = str(self.jobs.start(
+                    path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id}, run_id=planned_run_id,
+                )["run_id"])
+            except BaseException:
+                if auto_original and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
+                    for snap in (DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT):
+                        (self.gradient.data_dir / "runs" / planned_run_id / snap).unlink(missing_ok=True)
+                raise
+        elif auto_original:
+            self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
+        self._start_baseline(scheme, run_id)
+        return run_id
+
+    def recompute(self, job_id: str) -> dict[str, object]:
+        """舊流程的這一跑另外算 04：讀它、寫在新位置。直解的工作照一般的採用；資料不全只回缺哪幾樣。"""
+        directory = self._job_dir(job_id)
+        if not directory.is_dir():
+            raise FileNotFoundError(f"沒有這一跑：{job_id}")
+        scheme_id = self.gradient._job(job_id).scheme_id
+
+        def launch(source: folder_files.RecomputeSource, place: Path) -> tuple[str, str]:
+            exported = (_exported_bytes({"exported_scheme": source.folder / folder_files.EXPORTED_SCHEME_FILE,
+                                         "file": source.folder / folder_files.ENDPOINT_FILE})
+                        if source.kind == "endpoint" else rebuilt_scheme(source.folder))
+            name = recomputed_name(scheme_id, source.digest)
+            with self.gradient.scheme_lock:
+                return name, self._calculate(job_id, scheme_id, name, exported)
+
+        try:
+            receipt = job_actions.recompute_stage_four(directory, self.gradient.recompute_store, launch)
+        except folder_files.ReadOnlyFolder as refused:
+            raise ReadOnlyJob(str(refused)) from refused
+        except folder_files.MissingParts as short:
+            raise ActionRefused(str(short)) from short
+        return {"version": 1, "job_id": job_id, "source": receipt.source, "scheme_id": receipt.scheme_id, "run_id": receipt.run_id,
+                "created_at": receipt.created_at, "result_url": f"/results/{receipt.run_id}"}
 
 
 def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
@@ -609,7 +658,8 @@ def _exported_bytes(endpoint: Mapping[str, object]) -> bytes:
     存成方案、開一般計算的就是另一份，結果頁卻掛在這一跑底下。只讀一次，核過的那幾個位元組就是拿去存的那幾個。"""
     content = Path(str(endpoint["exported_scheme"])).read_bytes()
     record = json.loads(Path(str(endpoint["file"])).read_bytes())
-    wanted = record.get("exported_scheme_sha256") if isinstance(record, dict) else None
+    chosen = record.get("chosen") if isinstance(record, dict) else None  # 直解的終點記在選定規格那一格（#2208）
+    wanted = chosen.get("scheme_sha256") if isinstance(chosen, dict) else record.get("exported_scheme_sha256") if isinstance(record, dict) else None
     if not isinstance(wanted, str):
         raise ActionRefused("終點檔沒記匯出方案的 SHA-256（舊版或壞掉的終點檔）：重跑終點再拿去算結果頁")
     if hashlib.sha256(content).hexdigest() != wanted:
@@ -677,5 +727,10 @@ def gradient_follow_routes(follow: GradientFollow) -> list[Route]:
         job_id = request.path_params["job_id"]
         return await respond(lambda: follow.adopt(job_id))
 
+    async def recompute(request: Request) -> Response:
+        job_id = request.path_params["job_id"]
+        return await respond(lambda: follow.recompute(job_id))
+
     return [Route("/gradient", page), Route("/api/gradient/runs/{job_id}/detail", detail),
-            Route("/api/gradient/runs/{job_id}/adopt", adopt, methods=["POST"])]
+            Route("/api/gradient/runs/{job_id}/adopt", adopt, methods=["POST"]),
+            Route("/api/gradient/runs/{job_id}/recompute", recompute, methods=["POST"])]

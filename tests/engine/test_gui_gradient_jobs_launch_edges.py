@@ -111,7 +111,7 @@ def _ready(tmp_path: Path, action: str) -> tuple[GradientJobs, FakeLauncher, str
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, view)
     _finish(data_dir, launcher, view, 1 if action == "resume" else 0)
     return jobs, launcher, str(view["job_id"]), data_dir
@@ -379,7 +379,7 @@ def test_a_single_run_keeps_its_exit_record_as_before(tmp_path: Path, card: int 
     data_dir, launcher = _data(tmp_path), StepLauncher("-0" if card is None else "-0-gpu0", "gone")
     jobs = _card_jobs(data_dir, launcher, Cards(2))
     with pytest.raises(LaunchFailed, match="逾時"):
-        jobs.start(NAME, GradientRequest(gpu_index=card))
+        jobs.start(NAME, GradientRequest(gpu_index=card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     path, = (data_dir / "gradient").rglob("0.exit.json")
     document = json.loads(path.read_text(encoding="utf-8"))
     assert set(document) == {"exit_code", "error", "signals", "finished_at"} and document["exit_code"] is None
@@ -499,7 +499,7 @@ def _change(page: Page, what: str, choice: Choice = "ask") -> None:
     elif what in ("gone", "gap", "uncounted"):  # 少一張、中間缺號、一時數不到
         cards.answer = 1 if what == "gone" else (0, 2) if what == "gap" else None
     elif what in ("taken", "finished"):  # 別頁先開了其中一種起點（還在跑、已經跑完）
-        view = jobs.start(NAME, GradientRequest(gpu_index=0)) if choice == "ask" else _auto(jobs, "new")
+        view = jobs.start(NAME, GradientRequest(gpu_index=0)) if choice == "ask" else _auto(jobs, "new")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         if what == "finished":
             _done(data_dir, launcher, view)
     elif what == "design":
@@ -531,7 +531,7 @@ def test_what_opens_is_what_the_page_listed(page: Page, choice: Choice, when: st
     不一樣就一份都不開、一個檔都不多；照新列的再按一次，開的就是新列的。``same``、``one``（只列一份）是照開的控制組，``flicker`` 是變忙又恢復原狀。"""
     data_dir, launcher, jobs, prepare, _ = page
     if choice != "ask":  # 第 1 種起點跑過了，才有「只跑沒跑過的」「照樣再跑」
-        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
+        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     if change in ("one", "freed"):
         launcher.active.add(OTHER)
     seen, version = _listed(prepare, choice), prepare._current_input_version(NAME)
@@ -574,7 +574,7 @@ def test_a_surrogate_that_must_be_rebuilt_is_built_only_for_the_listed_runs(page
     data_dir, launcher, jobs, prepare, _ = page
     choices: tuple[Choice, ...] = ("ask",) if first_press else ("new", "all")
     if not first_press:
-        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))
+        _done(data_dir, launcher, jobs.start(NAME, GradientRequest(gpu_index=0)))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     if change == "freed":
         launcher.active.add(OTHER)
     listed = {choice: _listed(prepare, choice) for choice in choices}
@@ -687,7 +687,7 @@ def test_a_start_that_lists_nothing_or_something_else_opens_nothing(page: Page, 
             _press(prepare, choice, seen)
         if surrogate == "ready" and seen in (None, ()):  # 不先建的那一條路
             with pytest.raises(ActionRefused):
-                jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
+                jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == [] and _files(data_dir) == before
 
 
@@ -698,7 +698,7 @@ def test_a_card_that_disappeared_opens_nothing(page: Page, cards: int | tuple[in
     seen = _line(prepare)
     counted.answer, before = cards, _files(data_dir)
     with pytest.raises(CardRefused, match="能用的卡剛變了"):
-        jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=seen)
+        jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=seen)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == [] and _files(data_dir) == before
 
 

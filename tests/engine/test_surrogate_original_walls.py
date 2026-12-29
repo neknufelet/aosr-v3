@@ -132,7 +132,7 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
     _slot_with_training(data_dir, jobs.inputs(NAME)[1], base)
 
     def surrogate() -> dict[str, object]:
-        found = jobs.preview(NAME, GradientRequest())["surrogate"]
+        found = jobs.preview(NAME, GradientRequest())["surrogate"]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert isinstance(found, dict)
         return found
 
@@ -141,7 +141,7 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
     changed = surrogate()
     assert changed["found"] is False and "原牆換過" in str(changed["message"]), changed
     with pytest.raises(NeedsSurrogate, match="原牆換過"):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     mounted = _mounted_scheme()
     (data_dir / "schemes" / f"{NAME}.json").write_text(mounted.model_dump_json(), encoding="utf-8")
     # 右區交給搜尋（``_data`` 的設計，沒寫准用清單＝走得到不貼）：選到不貼保留存的構造，那是 48K 家族換樣板的層、厚度與空腔
@@ -152,7 +152,7 @@ def test_web_preview_and_start_say_rebuild_when_only_the_original_walls_changed(
     held = surrogate()
     assert held["found"] is False and "固定的片存的材料換過" in str(held["message"]), held
     with pytest.raises(NeedsSurrogate, match="固定的片存的材料換過"):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(tmp_path: Path) -> None:
@@ -176,7 +176,7 @@ def test_command_line_start_refuses_a_surrogate_trained_on_other_original_walls(
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
 
     def check(case: Scheme, fixed: dict[str, str] | None = None, allowed: dict[str, tuple[str, ...]] | None = None) -> None:
-        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed or {}, designs,
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed or {}, designs,  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                    fixed or {}, CAPABILITIES, DIRECTIVITY)
 
     check(base)
@@ -250,7 +250,7 @@ def _search_check(tmp_path: Path) -> Callable[[Scheme, dict[str, tuple[str, ...]
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
 
     def check(case: Scheme, allowed: dict[str, tuple[str, ...]]) -> None:
-        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed, designs, {},
+        cli._check_start_materials(materials, model, case, tmp_path / MODEL_FILE, allowed, designs, {},  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                    CAPABILITIES, DIRECTIVITY)
     return check
 
@@ -279,7 +279,7 @@ def _web_refusal(tmp_path: Path, case: Scheme) -> str:
     jobs, _ = _managers(data_dir, FakeLauncher())
     _slot_with_training(data_dir, jobs.inputs(NAME)[1], base)
     (data_dir / "schemes" / f"{NAME}.json").write_text(case.model_dump_json(), encoding="utf-8")
-    found = jobs.preview(NAME, GradientRequest())["surrogate"]
+    found = jobs.preview(NAME, GradientRequest())["surrogate"]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert isinstance(found, dict)
     return "" if found["found"] is True else str(found["message"])
 
@@ -437,7 +437,7 @@ def test_a_family_panel_exported_at_a_trained_thickness_is_still_the_same_family
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(50.0,)))
     refused = None
     try:
-        cli._check_start_materials(materials, model, case, training.parent / "surrogate.npz",
+        cli._check_start_materials(materials, model, case, training.parent / "surrogate.npz",  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                    {RIGHT: ("panel_family", "none")}, designs, {}, CAPABILITIES, DIRECTIVITY)
     except SurrogateNotTrainedOn as error:
         refused = str(error)

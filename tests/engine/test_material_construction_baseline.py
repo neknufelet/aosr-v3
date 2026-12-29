@@ -27,6 +27,7 @@ from tests.engine._construction_preset_answers import FITTED_VPR_IDS, NEW_ROWS
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_legacy import before_150mm_settings
+from tests.engine._start_designs import start_designs
 from tests.engine._zone_symmetry_room import NAME, symmetry_document
 from tests.engine.test_gui_app import _app
 
@@ -188,7 +189,6 @@ def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> Non
 def test_whole_wall_fitted_vpr_backs_only_the_searchable_front_layers(tmp_path: Path) -> None:
     """自編房間前牆由輸入頁設原牆，再交給程式挑玻璃棉或不貼。只建候選配置。"""
     from aosr.gradient.boundary import named_materials
-    from aosr.gradient.cli import start_designs
     from aosr.gradient.material_gradient import baseline_theta, design_names
     from aosr.gradient.start_config import presets_table, scene_wall_materials
     from aosr.gradient.surface_design import design_template_material

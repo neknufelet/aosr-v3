@@ -89,7 +89,7 @@ def _preview_with_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, s
         return answer
 
     monkeypatch.setattr(gradient_jobs, "read_original", counted)
-    preview = _jobs(tmp_path, FakeLauncher()).preview("room109", GradientRequest())
+    preview = _jobs(tmp_path, FakeLauncher()).preview("room109", GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return preview, len(reads)
 
 
@@ -154,9 +154,9 @@ def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_
     _put(data_dir, "x0", "r0_c1", BONDED_VPR)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])
+    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _unregistered(data_dir / "schemes" / f"{NAME}.json", data_dir / gradient_jobs.JOBS_DIR / job_id / "scheme.json")
-    refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
+    refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert isinstance(refused, JSONResponse) and refused.status_code == 400
     message = json.loads(bytes(refused.body))["error"]
     assert message == _UNREGISTERED_PURPOSE, message
@@ -185,8 +185,8 @@ def test_start_refuses_an_unregistered_purpose_like_the_preview_and_launches_not
     _unregistered(data_dir / "schemes" / f"{NAME}.json")
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    preview = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))
-    started = gradient_jobs._answer(lambda: jobs.start(NAME, GradientRequest()))
+    preview = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    started = gradient_jobs._answer(lambda: jobs.start(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert isinstance(preview, JSONResponse) and isinstance(started, JSONResponse), started
     assert (preview.status_code, started.status_code) == (400, 400)
     assert json.loads(bytes(started.body)) == json.loads(bytes(preview.body)) == {"error": _UNREGISTERED_PURPOSE}

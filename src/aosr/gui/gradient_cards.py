@@ -94,12 +94,12 @@ class CardRules:
     （沒指定卡時照它，跟以前一樣）。"""
 
     def __init__(self, numbers: GpuCards | None, running: Callable[[], Running], whole: Callable[[], str | None]) -> None:
-        self._numbers, self._running, self._whole = numbers, running, whole
+        self.numbers, self._running, self._whole = numbers, running, whole
         self._seen: tuple[float, tuple[int, ...] | None] | None = None  # 上次什麼時候問的、答案
 
     def now(self) -> tuple[int, ...] | None:
         """現在就問一次有哪幾號卡（不沿用），順手留給畫面用。"""
-        found = None if self._numbers is None else self._numbers()
+        found = None if self.numbers is None else self.numbers()
         cards = tuple(range(found)) if isinstance(found, int) else found
         self._seen = (time.monotonic(), cards)
         return cards
@@ -123,7 +123,7 @@ class CardRules:
         card = request.gpu_index
         if card is None:
             return
-        problem = refusal(card, self.now(), known=self._numbers is not None)
+        problem = refusal(card, self.now(), known=self.numbers is not None)
         if problem is not None:
             raise CardRefused(problem)
 

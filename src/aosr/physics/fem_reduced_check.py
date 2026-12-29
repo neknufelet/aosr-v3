@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 
 from aosr.physics.fem_full_batch import FullSolveBatch, checked_workers, collect_refinement_steps
 from aosr.physics.dense_threads import checked_dense_threads, dense_blas_threads
-from aosr.geometry.shoebox import Point
+from aosr.geometry.patch_keys import PointHex as PointHex, points_hex as points_hex
 from aosr.physics.fem_reduced_boundary import FrequencyBoundaryImpedances
 from aosr.physics.fem_reduced import (
     FullOperators, ImpedanceRows, ReducedModel, checked_axis, evaluate_reduced, fixed_fields, impedance_rows,
@@ -33,7 +33,6 @@ from aosr.physics.fem_reduced import (
 from aosr.physics.fem_reduced_store import computation_digest, matrices_digest
 
 THIRD_OCTAVE_REFERENCE_HZ = 1000.0
-PointHex = tuple[str, str, str]
 HoldoutStatus = Literal["算得出", "略過", "判不過"]
 HOLDOUT_STATUSES = ("算得出", "略過", "判不過")
 PRESSURE_SCORE_CATEGORIES = ("timbre_balance", "listening_area_stability", "channel_matching", "low_frequency_response")
@@ -78,11 +77,6 @@ def holdout_record_valid(row: HoldoutScore) -> bool:
         return (math.isfinite(row.error) and math.copysign(1.0, row.error) > 0.0
                 and row.probe_failed_categories is None and row.skip_reason is None)
     return row.error == math.inf and (bool(row.skip_reason) if row.status == "略過" else row.skip_reason is None)
-
-
-def points_hex(points: Mapping[str, Point]) -> dict[str, PointHex]:
-    """名字 → 三個座標的 ``float.hex()``（逐位，不經十進位）。"""
-    return {name: (float(point.x).hex(), float(point.y).hex(), float(point.z).hex()) for name, point in points.items()}
 
 
 @dataclass(frozen=True)

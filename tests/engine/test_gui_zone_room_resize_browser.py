@@ -15,11 +15,8 @@ from tests.engine._input_page_steps import LIMITS_RED_WORDS, no_autosave, open_f
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 from tests.engine.test_gui_browser import RUN_ID, _open, _save, _serve, browser as browser, result as result
-from tests.engine.test_gui_gradient_browser import _serve as _serve_gradient
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
 from tests.engine.test_gui_zone_elevation_browser import _open_scheme, _write, _zones
 from tests.engine.test_gui_zone_overview_browser import SAMPLE, SAMPLE_DESIGN
-from tests.engine.test_gui_zone_overview_tasks_browser import _open_overview, _send_to_search
 from tests.engine._input_step import in_step
 
 
@@ -189,24 +186,6 @@ def _returned(page: Page, name: str = SAMPLE, *, step: str = "01") -> None:
     for axis, value in (("Lx", "5.2"), ("Ly", "5.5"), ("Lz", "3.15")):
         expect(page.locator("#room-" + axis)).to_have_value(value)
     expect(page.locator("#scheme-menu-button")).to_be_in_viewport()
-
-
-def test_return_from_gradient_opens_saved_input(tmp_path: Path, browser: Browser) -> None:
-    _, design = _files(tmp_path)
-    # 範例設計把幾區交給搜尋，範例方案那幾區卻還是貼在原牆上的構造，引擎建起跑配置時拒收（不能再貼一層）。逐塊審主線第五步
-    # agy 5B-05 起左右對稱開著時開跑計畫照實拒（修前默默拆掉綁定、開到搜尋頁）。這一題要的是從搜尋頁回輸入頁那條路，
-    # 不核綁定：對稱關掉（範例本身的不一致轉中低風險那一串）。
-    settings = json.loads(design.read_text(encoding="utf-8"))
-    settings["left_right_symmetry"] = "off"
-    design.write_text(json.dumps(settings), encoding="utf-8")
-    with _serve_gradient(tmp_path, FakeLauncher()) as base, _open(browser, base) as watched:
-        page = watched.page
-        _open_overview(page)
-        _send_to_search(page)
-        expect(page.locator("#start-block")).to_be_visible()  # 這一間的開跑預覽回來了（參數那幾格收在「進階設定」裡）
-        _write_newer_scheme(tmp_path, SAMPLE)
-        _returned(page, step="03")
-        page.screenshot(path=tmp_path / "returned-input.png")
 
 
 def test_return_from_result_opens_saved_input(tmp_path: Path, browser: Browser, result: SchemeResult) -> None:

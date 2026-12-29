@@ -2,7 +2,8 @@
 
 路徑必給（``docs/decisions/config-loaders-keep-path-required.md``）；正式檔是
 ``config_path("fem_reduced.toml")``。這裡只有建模的選點與截斷設定，替身準不準的尺住精度契約登記簿。
-非長方形（切角）房間的預設停止殘差另住 ``[plan_room]`` 一節（#1503），只准比 ``[build]`` 那一格嚴。
+完整解的收解上限（``full_solve_max_relative_residual``）正本在 ``full_solve.toml``（#2208），讀的時候補進同一個欄位，
+舊讀者與已存的建模帳欄位不變。非長方形（切角）房間的預設停止殘差另住 ``[plan_room]`` 一節（#1503），只准比 ``[build]`` 那一格嚴。
 """
 from __future__ import annotations
 
@@ -10,6 +11,11 @@ import tomllib
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from aosr.config.full_solve import load_full_solve_settings
+from aosr.config.paths import config_path
+
+FULL_SOLVE_KEY = "full_solve_max_relative_residual"
 
 
 class ReducedModelSettings(BaseModel):
@@ -55,7 +61,10 @@ def load_reduced_model_settings(path: str | Path, *, plan_room: bool = False) ->
         section = data["build"]
     except KeyError as exc:
         raise ValueError(f"{resolved} 必須有 [build] 一節") from exc
-    settings = ReducedModelSettings(**section)
+    if FULL_SOLVE_KEY in section:
+        raise ValueError(f"{resolved} 的 [build] 不准再寫 {FULL_SOLVE_KEY}：正本搬到 full_solve.toml，兩處都寫會各走各的")
+    limit = load_full_solve_settings(config_path("full_solve.toml")).full_solve_max_relative_residual
+    settings = ReducedModelSettings(**section, full_solve_max_relative_residual=limit)
     if not plan_room:
         return settings
     try:

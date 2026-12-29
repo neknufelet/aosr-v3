@@ -53,11 +53,12 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
-    NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target,
+    MOUNT_ON_WALL, NONE_TARGET, SCHEME_MATERIAL, FamilySettings, MaterialGradientSettings, Mount, fixed_target,
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
+from aosr.gui.depth_refusal import refused_words
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
 from aosr.gui.params_view import advanced_text
@@ -68,7 +69,7 @@ from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, ZoneMode, corner_zone_cells, effective_modes, mismatches
 from aosr.gui.zone_limit_context import effective_zones, expanded_zones, has_effective_area
 from aosr.gui.zone_limits import (
-    CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, saved_refusals, target_fits,
+    CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
 from aosr.gui.zone_result import BaselineRefused
@@ -82,11 +83,12 @@ from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
 if TYPE_CHECKING:
-    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surface_design import SurfaceDesign
 
 Device = Literal["cpu", "gpu"]
-# 網頁開跑的裝法與裝置預設住進階參數清單（#1343）；清單寫了這裡不認得的值，開機就炸。
-DEFAULT_MOUNT: Mount = TypeAdapter(Mount).validate_python(advanced_text("gradient.mount"))
+# 網頁開跑一律貼在 01／03 的原牆上（2026-12-27 拿掉「背後」那一格，#2208）；舊紀錄寫的別種裝法照樣讀得到。
+DEFAULT_MOUNT: Mount = MOUNT_ON_WALL
+# 用哪個算的預設住進階參數清單（#1343）；清單寫了這裡不認得的值，開機就炸。
 DEFAULT_DEVICE: Device = TypeAdapter(Device).validate_python(advanced_text("gradient.device"))
 _LOG = logging.getLogger(__name__)
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
@@ -94,6 +96,10 @@ _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 
 class PlanRefused(ValueError):
     """這份設計設定開不了搜尋；訊息是給畫面的白話。"""
+
+
+class DepthTooShallow(PlanRefused):
+    """只因為深度上限太淺、有區一種材料都貼不上：回 03 放寬就好，沒有別的要改。"""
 
 
 class GradientRequest(BaseModel):
@@ -151,6 +157,25 @@ class SearchPlan(BaseModel):
     ties: tuple[tuple[str, str], ...] = Field(default=(), exclude_if=lambda value: not value)
     # 面片代號 → 家族代號 → 這一區自己的可調範圍（#1199，命令列 --range 的寫法）；沒有就不寫這一格（舊計畫逐位不變）。
     ranges: dict[str, dict[str, ZoneRange]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+
+class DirectRequest(GradientRequest):
+    """直解的開跑請求（#2208）：沒有替身那幾格。舊請求的鍵（每批頻點、完整解次數、停止殘差…）只要出現就拒收，不默默丟掉。"""
+
+    frequency_batch: None = Field(default=None, exclude=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_surrogate_keys(cls, value: object) -> object:
+        if isinstance(value, dict) and "frequency_batch" in value:
+            raise ValueError("直解的請求沒有 frequency_batch（那是舊流程的格子）")
+        return value
+
+
+class DirectPlan(SearchPlan):
+    """直解的搜尋參數：形狀同 :class:`SearchPlan`，請求只收 :class:`DirectRequest`。"""
+
+    request: DirectRequest
 
 
 class TargetLine(BaseModel):
@@ -421,7 +446,7 @@ _TIE_WORDS = {"准用清單": "兩區讓程式選的材料不一樣", "家族": 
 def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSettings, inputs: TieInputs) -> SettingsCheck:
     """位置對上或只差一點的兩區設定是否相同，交給引擎的開跑前檢查 ``aosr.gradient.ties.check_ties_against_start``。
 
-    起跑配置用命令列開跑同一支（``cli.start_designs``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
+    起跑配置用命令列開跑同一支（``start_config.start_configuration``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
     沒有位置對上或只差一點的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
     （不是這一對設定不一樣；例外原文只進伺服器記錄）。"""
     built: list[tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]], dict[str, dict[str, ZoneRange]]] | Unchecked] = []
@@ -430,9 +455,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.config.capabilities import load_capabilities
         from aosr.config.directivity_defaults import load_directivity_defaults
         from aosr.config.material_gradient import fixed_target_id
-        from aosr.gradient.cli import start_designs
         from aosr.gradient.fixed_surfaces import expanded_ranges, fixed_targets_of
-        from aosr.gradient.start_config import presets_table
+        from aosr.gradient.start_config import presets_table, scene_wall_materials, start_configuration
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
@@ -443,11 +467,12 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
                 if targets:
                     listed = user_fixed_entries([fixed_target_id(target) for target in targets], inputs.entries)
                     table = (*table, *fixed_candidates(targets, table, listed))
-                designs, expanded = start_designs(
-                    scheme, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
-                    caps=dict(plan.max_depths), allowed=dict(plan.allowed),
-                    capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
-                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ranges=plan.ranges)
+                original = scene_wall_materials(
+                    scheme, capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
+                    directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+                designs, expanded = start_configuration(
+                    original, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
+                    caps=dict(plan.max_depths), allowed=dict(plan.allowed), ranges=plan.ranges)
                 built.append((designs, expanded, expanded_ranges(plan.ranges, [design.surface_id for design in designs])))
             except (ValueError, OSError) as error:  # 引擎拒收，或檢查要的檔讀不到：都不讓分區頁的限制檢查整支倒掉
                 # 原文是程式的話（代號、路徑），只進伺服器記錄，不上畫面。
@@ -550,9 +575,11 @@ def _plan_without_ties(scheme: Scheme, design: DesignSettings | None, request: G
     _refuse_reference_only(document, checked_design, targets_for_depth, names)
     _refuse_catalog_candidates(checked_design, targets_for_depth, names)
     _refuse_wrong_face(checked_design, targets_for_depth, names)
-    refusals = saved_refusals(document, checked_design, range_check, targets_for_depth)
+    refusals, shallow = refused_words(document, checked_design, range_check, targets_for_depth)
     if refusals:
-        raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join(refusals))
+        raise PlanRefused("有超過限制的區（立面圖上標紅的），先改好再開：" + "；".join([*refusals, *filter(None, [shallow])]))
+    if shallow:
+        raise DepthTooShallow(shallow)
     modes = effective_modes(design, scheme)
     surfaces = surface_ids(scheme_patch_keys(scheme))
     pairs = [zone_of(surface) for surface in surfaces]
@@ -636,14 +663,14 @@ def range_arguments(plan: SearchPlan) -> list[str]:
             for item in ("--range", range_argument(surface, code, given))]
 
 
-def endpoint_arguments(folder: Path, device: Device) -> list[str]:
-    """算終點的命令列：每一跑都比對規定表；人選了退回處理器時照規定表開多核（老闆 12-04：不准單核）。"""
-    from aosr.config.compute_devices import stage_cpu_cores
+def endpoint_arguments(folder: Path, request: GradientRequest, store: Path) -> list[str]:
+    """算終點的命令列：兩份正式 04 用跟搜尋同一種裝置、同一張卡，各自照規定表；``store`` 是幾份搜尋共用的那個夾。"""
+    return ["endpoint", str(folder), "--device", request.device, *gpu_arguments(request.gpu_index), "--formal-store", str(store), "--compute-check"]
 
-    arguments = ["endpoint", str(folder), "--device", device, "--compute-check"]
-    if device == "cpu":
-        arguments.extend(("--workers", str(stage_cpu_cores("endpoint"))))
-    return arguments
+
+def cache_arguments(root: Path) -> list[str]:
+    """固定模型的快取放哪；網頁資料夾是這個程式自己的，放不下時准它清掉沒人在用的。開始與接續共用。"""
+    return ["--model-cache", str(root), "--clean-model-cache"]
 
 
 def gpu_arguments(gpu_index: int | None) -> list[str]:

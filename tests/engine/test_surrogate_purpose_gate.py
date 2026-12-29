@@ -266,14 +266,14 @@ def test_a_slot_that_was_never_built_is_not_called_a_purpose_change(tmp_path: Pa
     """控制組：哪個用途都沒建過，照舊講「要先建替身」，不說是用途換了。"""
     data_dir = _data(tmp_path, surrogate=False)
     (data_dir / "schemes" / f"{NAME}.json").write_text(_with_purpose(CONTROL_ROOM).model_dump_json(), encoding="utf-8")
-    surrogate = cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["surrogate"])
+    surrogate = cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["surrogate"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert surrogate["message"] == "要先建替身" and "needs_rebuild" not in surrogate
 
 
 def _refused_state(tmp_path: Path, line: str) -> Record:
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (data_dir / "gradient" / str(view["job_id"]) / "steps" / "0.log").write_text(line + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
     return jobs.get(str(view["job_id"]))
@@ -364,7 +364,7 @@ def _must_rebuild(surrogate: Record) -> str:
 def _starts_a_build(prepare: GradientPrepare, launcher: FakeLauncher, *, replace: bool) -> None:
     """按開始是先建替身，不是拿不能用的替身開跑搜尋；直接叫開跑那一層也一樣拒。"""
     with pytest.raises(NeedsSurrogate, match="重建"):
-        prepare.jobs.start(NAME, GradientRequest())
+        prepare.jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == []
     assert prepare.start(NAME, GradientRequest())["preparing"] is True
     (unit, argv, _, _), = launcher.launched

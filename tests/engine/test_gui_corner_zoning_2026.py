@@ -46,6 +46,7 @@ from aosr.reporting.stage_three_plan import checked_corner_ties
 from tests.engine._bonded_backing_cases import MELAMINE_BONDED, STEEL_2_5MM
 from tests.engine._corner_zoning_2026_room import (LOW_BOX, SIDE_BOX, WHOLE, ZONED, Ends, Front, corner_design, document,
                                                    treated_document, wool, write_demo, zoned_document)
+from tests.engine._plan_page import plan_page
 from tests.engine.test_corner_zone_measured_report_2026 import _constant, _corner_zoned, _second_table
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 from tests.engine.test_measured_impedance import measured
@@ -194,7 +195,7 @@ def test_stage_three_preview_names_the_corner_walls(tmp_path: Path) -> None:
     (tmp_path / "designs").mkdir()
     scheme = Scheme.model_validate_json((tmp_path / "schemes" / f"{ZONED}.json").read_text(encoding="utf-8"))
     write_design(tmp_path, _design(), scheme)
-    names = cast(dict[str, str], _jobs(tmp_path, FakeLauncher()).preview(ZONED, GradientRequest())["wall_names"])
+    names = cast(dict[str, str], plan_page(_jobs(tmp_path, FakeLauncher()), ZONED)["wall_names"])
     assert (names["front_left"], names["front_right"]) == ("左前斜牆", "右前斜牆")
     from aosr.gui.wall_words import face_words
 

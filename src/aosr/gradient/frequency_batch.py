@@ -9,13 +9,17 @@
 跟沒有這支之前逐位一樣。顯卡上另有每批上限（#1503：公式沒算六類評分那一塊），頻點多於上限就照上限分；
 這一條上線前開跑、上線後接續的顯卡搜尋，可能從一次全部換成分批（數學一樣，單精度末位可能不同）。
 使用者自己填了批量就照填的，不改。
+
+直解不解那些稠密小系統（分解在外部稀疏求解器裡），一批要放的是六類評分陣列與這一批的聲壓、偏導：走
+:func:`direct_score_batch`，記憶體上限與顯卡每批上限照用同一份，不看階數與面片數（#2208 B3）。
 """
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
 import jax
 
@@ -167,3 +171,31 @@ def frequency_batch_for(requested: int | None, model: ReducedModel, *, single_pr
     return automatic_frequency_batch(rank=model.matrices.stiffness.shape[0], patches=stored if patches is None else patches,
                                      frequencies=len(model.frequencies_hz), complex_bytes=8 if single_precision else 16,
                                      budget_bytes=device_memory_budget(), max_batch=device_frequency_cap())
+
+
+# ---- 直解：照六類評分陣列分批 ----
+
+class SizedArray(Protocol):
+    """知道自己佔多少位元組的陣列（numpy 或裝置陣列）。"""
+
+    @property
+    def nbytes(self) -> int: ...
+
+
+# 評分前一律升複數雙精度，一格 16 位元組。
+_COMPLEX_DOUBLE_BYTES: Final = 16
+
+
+def direct_score_batch(score_arrays: Iterable[SizedArray], *, frequencies: int, sources: int, receivers: int, coefficients: int,
+                       budget_bytes: int, max_batch: int | None) -> int | None:
+    """直解每批幾個頻點：評分陣列是常駐的，每多一頻多一份聲壓與它的偏導、聲壓對每個係數的導數與縮約用的那一份。
+
+    放得下一次全部回 None，至少一批一點。``budget_bytes``、``max_batch`` 由呼叫端拿 :func:`device_memory_budget`、
+    :func:`device_frequency_cap`；純算數，不讀裝置。"""
+    if min(frequencies, sources, receivers, coefficients, budget_bytes) <= 0 or (max_batch is not None and max_batch <= 0):
+        raise ValueError("頻點、喇叭、座位、係數的數目，記憶體與每批上限都必須是正數")
+    each = _COMPLEX_DOUBLE_BYTES * sources * receivers * (2 + 2 * coefficients)
+    batch = max(1, (budget_bytes - sum(int(array.nbytes) for array in score_arrays)) // each)
+    if max_batch is not None:
+        batch = min(batch, max_batch)
+    return None if batch >= frequencies else batch

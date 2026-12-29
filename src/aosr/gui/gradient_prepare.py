@@ -13,13 +13,14 @@
 from __future__ import annotations
 
 import fcntl
+import functools
 import json
 import logging
 import os
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -32,18 +33,38 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from aosr.config.material_gradient import Mount
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.material_gradient import Mount, fixed_target_id, is_fixed_target
+from aosr.config.paths import config_path
 from aosr.gradient.start_config import SETTINGS_CHANGED_TEXT
+from aosr.gradient.surrogate_coverage import (
+    FixedTarget, SurrogateNotTrainedOn, check_covers, check_original_walls, fixed_targets, held_walls, kept_walls, original_walls_of,
+    scheme_saved_walls,
+)
+from aosr.gradient.surrogate_files import TRAINING_FILE
+from aosr.gradient.surrogate_fixed_checks import configuration_document
 from aosr.gui import reference_only
 from aosr.gui.gradient_cards import CardRefused
 from aosr.gui.gradient_jobs import (
     ActionRefused, GradientJobs, JobBusy, LaunchFailed, NeedsSurrogate, input_version, write_text_atomic,
 )
-from aosr.gui.gradient_plan import DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused
-from aosr.gui.gradient_records import only_settings_changed
-from aosr.gui.gradient_start import Repeat, RepeatFound, SeenRun, refuse_changed_input, seen_before_build
+from aosr.gui.gradient_plan import (
+    DEFAULT_DEVICE, DEFAULT_MOUNT, Device, GradientRequest, PlanRefused, SearchPlan, library_depth_targets, start_arguments, used_ranges,
+)
+from aosr.gui.gradient_records import JOB_VERSION, only_settings_changed, refuse_old_writer
+from aosr.gui.gradient_launch import plan_reachable, plan_view, refuse_changed_input
+from aosr.gui.gradient_start import Asked, Opening, Repeat, RepeatFound, SeenRun, auto_view, open_searches, seen_before_build
+from aosr.gui.material_names import family_display_name
 from aosr.gui.surrogate_builds import RUNNING_STATES, SurrogateBuilds, SurrogateRequest
-from aosr.gui.surrogate_slots import SURROGATE_FILE, slot_dir
+from aosr.gui.surrogate_slots import SURROGATE_FILE, missing_parts, rebuild_reason, slot_dir, surrogate_path, unchecked
+from aosr.gui.wall_words import face_words
+from aosr.gui.zone_design import WHOLE_WALL_KEY
+from aosr.gui.zone_limits import zone_words
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.library import LibraryEntry, builtin_entries
+from aosr.materials.search_library import MaterialsRefused, SearchMaterials, fixed_candidates, user_fixed_entries
+from aosr.reporting.scheme import Scheme
 
 _LOG = logging.getLogger(__name__)
 
@@ -402,7 +423,7 @@ class GradientPrepare:
 
     def preview(self, scheme_id: str, request: GradientRequest) -> dict[str, object]:
         """開跑預覽：若該切法最近一次曾被閘門拒收且尚未重建，標明需要重建。"""
-        result = self.jobs.preview(scheme_id, request)
+        result = old_preview(self.jobs, scheme_id, request)
         surrogate = result.get("surrogate")
         if isinstance(surrogate, dict) and surrogate.get("found") is True:
             slot = Path(str(surrogate["slot"]))
@@ -563,7 +584,7 @@ class GradientPrepare:
         try:
             try:
                 # 沒開自動接著做的，開跑的叫法跟以前一樣。
-                opening = partial(self.jobs.start, carry_on=True) if record.carry_on else self.jobs.start
+                opening = partial(old_start, self.jobs, carry_on=record.carry_on)
                 job_view = opening(
                     record.scheme_id, record.request, checked=record.input_version,
                     before_launch=before_launch, after_job_lock=after_job_lock, auto=record.auto_cards, seen=record.seen,
@@ -766,7 +787,7 @@ class GradientPrepare:
         if not self.slot_refused(slot):
             try:
                 # 沒帶預覽版本的也用這裡剛讀的那一版核：兩次讀檔之間改過就不開（#2102）
-                started = self.jobs.start(scheme_id, request, checked=current_version, auto=auto, repeat=repeat, seen=seen, carry_on=carry_on)
+                started = old_start(self.jobs, scheme_id, request, checked=current_version, auto=auto, repeat=repeat, seen=seen, carry_on=carry_on)
                 with self._lock:
                     if self.path.is_file() or self._committed is not None:
                         with self._file_lock():
@@ -946,7 +967,7 @@ class GradientPrepareHandlers:
                 max_full_solves=body.max_full_solves, stop_residual=body.stop_residual,
                 auto=body.auto_cards, repeat=body.repeat, seen=body.seen, carry_on=body.carry_on,
             ))
-        return await self._respond(lambda: self.prepare.jobs.start(
+        return await self._respond(lambda: old_start(self.prepare.jobs,
             name, grad_request, checked, auto=body.auto_cards, repeat=body.repeat, seen=body.seen, carry_on=body.carry_on))
 
 
@@ -959,3 +980,149 @@ def gradient_prepare_routes(prepare: GradientPrepare) -> list[Route]:
         Route("/api/gradient/schemes/{name}/plan", handlers.preview, methods=["POST"]),
         Route("/api/gradient/schemes/{name}/start", handlers.start, methods=["POST"]),
     ]
+
+
+# ---- 舊流程的預覽與開跑（#2208 M1 從 ``GradientJobs`` 搬出；網頁不再走到這裡，波 3B 跟舊替身一起撤） ----
+
+def plan_fixed(plan: SearchPlan, materials: SearchMaterials, entries: tuple[LibraryEntry, ...]) -> tuple[FixedTarget, ...]:
+    """計畫准用清單裡的固定材料候選（材料照命令列開跑同一條 ``fixed_candidates`` 取；網頁的清單本來就是逐片）。"""
+    targets = sorted({target for targets in plan.allowed.values() for target in targets if is_fixed_target(target)})
+    try:
+        user = user_fixed_entries([fixed_target_id(target) for target in targets], entries)
+        return fixed_targets(plan.allowed, fixed_candidates(targets, materials.presets, user))
+    except MaterialsRefused as error:
+        raise PlanRefused(str(error)) from error
+
+
+def _not_trained(surrogate: Path, materials: SearchMaterials, fixed: tuple[FixedTarget, ...],
+                 reachable: frozenset[str], fixed_surfaces: Mapping[str, str] | None = None,
+                 saved: Mapping[str, SurfaceMaterial | MountedOnWall] | None = None, plan: SearchPlan | None = None,
+                 scheme: Scheme | None = None) -> str | None:
+    """這一場走得到的家族（``reachable``）或固定材料候選超出替身訓練過的就回拒收原因（跟命令列開跑同一支 ``check_covers``；
+    網頁先講，不等背景開跑才失敗）。``saved`` 是這一次方案每一片存的材料：原牆、固定區存的換過就照「要重建」講（#1100，同一支 ``check_original_walls``）；
+    給了 ``plan`` 再核它交給搜尋、走得到不貼的片存的貼面構造（3a 替-03，同命令列）；給了 ``scheme`` 那幾句的片名照分區頁的
+    牆名區名（``wall_words``、``zone_words``）、材料照材料庫顯示名，不露代號（協調方 12-04）。"""
+    try:
+        check_covers(surrogate.parent / TRAINING_FILE, materials, fixed, reachable=reachable, fixed_surfaces=fixed_surfaces,
+                     model=surrogate)
+        if saved is not None:
+            search = [] if plan is None else [name for name, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search"]
+            walls = {} if scheme is None else face_words(scheme)
+            names = {name: zone_words(name.partition("@")[0], name.partition("@")[2] or WHOLE_WALL_KEY, walls) for name in saved}
+            labels = {entry.id: family_display_name(entry.label) for entry in (*builtin_entries(), *materials.entries)}
+            check_original_walls(surrogate.parent / TRAINING_FILE, original_walls_of(saved),
+                                 held_walls(saved, fixed_surfaces or {}), kept_walls(saved, search, {} if plan is None else plan.allowed),
+                                 materials, names if scheme is not None else None, labels, model=surrogate)
+    except SurrogateNotTrainedOn as error:
+        return str(error)
+    return None
+
+
+def plan_configuration(plan: SearchPlan, scheme: Scheme) -> dict[str, object]:
+    """這一份搜尋計畫交給開跑的那一組起跑配置（正規寫法，跟建替身寫進核對紀錄的同一支 ``configuration_document``）。"""
+    return configuration_document(presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces,
+                                  max_depths=plan.max_depths, allowed=plan.allowed, scene_json=scheme.scene.model_dump_json(),
+                                  ranges=plan.ranges)
+
+
+def _saved(jobs: GradientJobs, scheme: Scheme) -> dict[str, SurfaceMaterial | MountedOnWall]:
+    """這一次方案（快照）每一片存的材料，原牆與固定區的跟替身訓練時的比（#1100）。"""
+    return scheme_saved_walls(scheme, capabilities=load_capabilities(jobs.capabilities),
+                              directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
+
+
+def _surrogate(jobs: GradientJobs, scheme: Scheme) -> Path:
+    path = surrogate_path(jobs.data_dir, scheme)
+    rebuild = rebuild_reason(jobs.data_dir, scheme)
+    if rebuild is not None:
+        raise NeedsSurrogate(rebuild, path.parent)
+    missing = missing_parts(path)
+    if missing:
+        raise NeedsSurrogate(f"要先建替身：這一份切法還沒有替身（缺{'、'.join(missing)}），"
+                             "不拿別份切法的替身頂替；建好的替身放在這一格", path.parent)
+    return path
+
+
+def old_preview(jobs: GradientJobs, scheme_id: str, request: GradientRequest) -> dict[str, object]:
+    """不開跑：轉好的參數、替身在不在、預設值、現在有沒有一跑在算。"""
+    text, scheme, design = jobs.inputs(scheme_id)
+    # 一次預覽只讀一份原方案（#1285-3）：計畫、固定區深度明細、房間圖共用這一份，兩讀之間原方案被存回別的內容也不會前後矛盾。
+    reader = functools.cache(jobs._read_original)
+    warnings: list[str] = []
+    on_file = jobs.search_settings()
+    plan, materials, entries = jobs.plan(scheme, design, request, read_original=reader, settings=on_file, material_warnings=warnings)
+    settings = materials.settings
+    path = surrogate_path(jobs.data_dir, scheme)
+    missing = missing_parts(path)
+    fixed = plan_fixed(plan, materials, entries)
+    rebuild = rebuild_reason(jobs.data_dir, scheme)
+    refused = rebuild if missing or rebuild is not None else (
+        _not_trained(path, materials, fixed, plan_reachable(plan, materials.settings), plan.fixed_surfaces, _saved(jobs, scheme), plan, scheme)
+        or unchecked(path, plan_configuration(plan, scheme), fixed, plan.ties))
+    jobs.cards.refresh()  # 要問 nvidia-smi 就在鎖外問
+    opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries, surrogate=path,
+                      settings=settings, settings_fingerprint=on_file.full_fingerprint)
+    with jobs.lock:
+        busy, cards = jobs.active_job(), jobs.cards.view()
+        auto = auto_view(jobs, opening, built=not missing and refused is None) if cards else {}  # 兩張卡才有（#2081）
+    # 代號 → 材料庫顯示名（內建構造預設、家族、使用者材料），只給預覽表看；計畫本身照舊只存代號（#1119）。
+    targets = library_depth_targets(settings, entries, read_original=reader)
+    # 方案裡有「鋼板直接貼在棉上」的構造才多這一格（#1208 第 3 支；沒命中時回覆逐位不變）。
+    reference = reference_only.scheme_stage_three_block(scheme)
+    # 有一區寫了自己的可調範圍才多這一格（#1199，給分區頁畫實際用的範圍；沒有時回覆逐位不變）。
+    ranges = {"ranges": used_ranges(plan, settings)} if plan.ranges else {}
+    return {**({} if reference is None else {"reference_only": reference}), **ranges,
+            **({"material_warnings": warnings} if warnings else {}),
+            **auto,
+            "plan": plan.model_dump(mode="json"), "arguments": start_arguments(plan),
+            **plan_view(scheme, design, plan, entries, targets, targets.labels, reader),
+            "surrogate": {"found": not missing and refused is None, "slot": str(path.parent), "missing": missing,
+                          "message": "要先建替身" if missing and rebuild is None else refused,
+                          **({} if rebuild is None else {"needs_rebuild": True})},
+            "defaults": {"max_steps": settings.descent.max_steps, "family": settings.family[0].id,
+                         "families": [family.id for family in settings.family], "mount": GradientRequest().mount,
+                         "device": GradientRequest().device},
+            # 預覽的是方案、設計設定與搜尋設定的哪一版：開跑時帶回來核（:func:`old_start` 的 ``checked``）。
+            "input_version": input_version(text, design, entries, on_file),
+            "busy": busy, **cards}
+
+
+def old_start(jobs: GradientJobs, scheme_id: str, request: GradientRequest, checked: str | None = None, *, auto: bool = False,
+              repeat: Repeat = "all", seen: Sequence[SeenRun] | None = None, carry_on: bool = False,
+              before_launch: Callable[[], None] | None = None, after_job_lock: Callable[[], None] | None = None) -> dict[str, object]:
+    """``auto``：系統照空著的卡開一份或兩份起點不同的（#2081）；``repeat``：同樣的搜尋已經跑完時怎麼辦（:data:`Repeat`）；
+    ``seen``：畫面當時列給人看的那幾份，跟這一刻分到的不一樣就不開、照現在的再問；``carry_on``：做完自動接著做（#2114）。
+
+    搜尋設定檔只在這裡讀一次，之後（排隊、送出之前、引擎讀檔時）跟這一份不同就不跑（#2102）。
+    ``checked``：網頁預覽時拿到的輸入版本（``preview`` 的 ``input_version``）。給了而方案或設計設定已經不是那一版
+    （別的分頁改存了搜尋區）就不開跑（Astra 補審第十一批 #1108 r1-2：預覽只搜天花，開跑的快照卻是地板）；沒給的照舊。"""
+    refuse_old_writer(JOB_VERSION)  # 這一支開的是舊流程：已經停用，一開始就拒絕
+    text, scheme, design = jobs.inputs(scheme_id)
+    jobs.cards.check(request)
+    settings = jobs.search_settings()
+
+    def stale(entries: tuple[LibraryEntry, ...]) -> None:
+        refuse_changed_input(checked, input_version(text, design, entries, settings), auto)
+    # 先核一次：別的分頁改的東西讓組搜尋參數本身被拒時，也照「改過了」回（網頁才會重新預覽）；組好再用那一份核一次。
+    stale(jobs._library_entries())
+    warnings: list[str] = []
+    plan, materials, entries = jobs.plan(scheme, design, request, settings=settings, material_warnings=warnings)
+    stale(entries)
+    # 用途沒登記的 VPR 方案：跟預覽同一支、同一句拒收（#1468 結果頁線審查第 2 條），排在要不要先建替身之前，
+    # 不讓人建完替身才知道開不了；什麼都還沒寫。
+    reference_only.scheme_stage_three_block(scheme)
+    surrogate = _surrogate(jobs, scheme)
+    fixed = plan_fixed(plan, materials, entries)
+    refused = (_not_trained(surrogate, materials, fixed, plan_reachable(plan, materials.settings), plan.fixed_surfaces, _saved(jobs, scheme),
+                            plan, scheme)
+               or unchecked(surrogate, plan_configuration(plan, scheme), fixed, plan.ties))
+    if refused is not None:
+        raise NeedsSurrogate(refused, surrogate.parent)
+    opening = Opening(scheme_id=scheme_id, text=text, scheme=scheme, design=design, plan=plan, entries=entries,
+                      surrogate=surrogate, settings=materials.settings, settings_fingerprint=settings.full_fingerprint)
+    with jobs.launcher.starting():
+        if before_launch is not None:
+            before_launch()
+        with jobs.lock:  # 數卡、查忙、分卡、寫工作、開服務都在這兩把鎖裡（:mod:`aosr.gui.gradient_start`）
+            return {**open_searches(jobs, opening, auto=auto, asked=Asked(repeat, seen), after_job_lock=after_job_lock, carry_on=carry_on),
+                    **({"material_warnings": warnings} if warnings else {})}

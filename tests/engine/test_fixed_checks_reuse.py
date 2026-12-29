@@ -346,7 +346,7 @@ def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, record: FixedChec
     model = SimpleNamespace(frequencies_hz=AXIS)
     scheme = SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0))
     stderr = io.StringIO()
-    gate: Callable[..., tuple[FixedCandidateCheck, ...]] = cli._fixed_candidate_checks  # 替身、完整模型、方案是樁
+    gate: Callable[..., tuple[FixedCandidateCheck, ...]] = cli._fixed_candidate_checks  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退；替身、完整模型、方案是樁
     started = manifest_digest(manifest_path(surrogate))  # 開跑開頭讀到的那一份
     if swap_slot:
         manifest_path(surrogate).write_text('{"manifest": 2}\n', encoding="utf-8")

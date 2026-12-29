@@ -235,7 +235,7 @@ def _invoke(directory: Path, part: str) -> None:
     configure_jax(platforms="cpu", enable_x64=True, env=env)
     from tests.engine.test_wall_surfaces import _CPU_PIN_VARS
     env.update({name: os.environ[name] for name in _CPU_PIN_VARS if name in os.environ})
-    env["PYTHONPATH"] = os.pathsep.join((str(Path(__file__).resolve().parents[2]), "src"))
+    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
     probe = Path(__file__).with_name("_material_gradient_fixed_probe.py")
     process = subprocess.run([sys.executable, str(probe), str(directory), part], env=env,
                              capture_output=True, text=True, timeout=60)

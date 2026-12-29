@@ -112,11 +112,11 @@ def _put_records(site: Site) -> None:
     jobs = _jobs(site.folder, site.launcher)
 
     def run(name: str, code: int, **status: object) -> Record:
-        view = jobs.start(name, GradientRequest(gpu_index=0))
+        view = jobs.start(name, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         site.work(view, **status)
         _finish(site.folder, site.launcher, view, code)
         site.jobs[name] = str(view["job_id"])
-        return view
+        return view  # type: ignore[no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     def recalculate(view: Record, name: str) -> None:
         step = jobs.endpoint(str(view["job_id"]))

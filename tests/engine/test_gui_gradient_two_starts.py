@@ -127,19 +127,19 @@ def _views(jobs: GradientJobs) -> list[Record]:
 def _listed_now(jobs: GradientJobs, repeat: Repeat = "all", request: GradientRequest = AUTO) -> tuple[SeenRun, ...]:
     """按那一顆時畫面現在列的：上面那一行，「只跑沒跑過的」是提醒那一格；畫面列不出來就是空的。"""
     jobs.cards.now()  # 剛更新過的畫面
-    auto = cast(Record, jobs.preview(NAME, request).get("auto", {"runs": []}))
+    auto = cast(Record, jobs.preview(NAME, request).get("auto", {"runs": []}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     line = tuple(SeenRun.model_validate(run) for run in cast(list[Record], auto["runs"]))
     if repeat != "new":
         return line
     with pytest.raises(RepeatFound) as asked:
-        jobs.start(NAME, request, auto=True, repeat="ask", seen=line)
+        jobs.start(NAME, request, auto=True, repeat="ask", seen=line)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     offered = cast(dict[str, list[Record]], cast(Record, asked.value.extra()["repeat"])["runs"])
     return tuple(SeenRun.model_validate(run) for run in offered["new"])
 
 
 def _auto(jobs: GradientJobs, repeat: Repeat = "all", request: GradientRequest = AUTO) -> Record:
     """看著畫面現在列的按「自動」。"""
-    return jobs.start(NAME, request, auto=True, repeat=repeat, seen=_listed_now(jobs, repeat, request))
+    return jobs.start(NAME, request, auto=True, repeat=repeat, seen=_listed_now(jobs, repeat, request))  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 # ---- 分卡 ----
@@ -166,7 +166,7 @@ def test_the_preview_says_what_auto_will_open(tmp_path: Path) -> None:
     """抓畫面寫的「哪張卡從哪種材料開始」跟真的開出去的不一樣。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(2))
-    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
+    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     said = [(run["card"], {family for family in cast(list[str | None], run["start"]) if family is not None})
             for run in cast(list[Record], auto["runs"])]
     assert said == [(0, {FAMILIES[0]}), (1, {FAMILIES[1]})] and auto["why"] is None
@@ -178,7 +178,7 @@ def test_one_free_card_is_really_used(tmp_path: Path, taken: int) -> None:
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     launcher.active.add(f"aosr-gradient-{'a' * 32}-0-gpu{taken}")  # 別的資料夾開的搜尋
     jobs = _jobs(data_dir, launcher, Cards(2))
-    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
+    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert auto["why"] == f"卡 {taken + 1} 在用" and [run["card"] for run in cast(list[Record], auto["runs"])] == [1 - taken]
     _auto(jobs)
     assert _cards_used(launcher) == [1 - taken] and _presets(launcher, 0) == {FIRST}
@@ -191,13 +191,13 @@ def test_the_free_card_takes_the_start_that_is_not_running(tmp_path: Path, taken
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(2))
     second = GradientRequest(family=FAMILIES[1]) if running == 2 else AUTO
-    held = jobs.start(NAME, second.model_copy(update={"gpu_index": taken}))
+    held = jobs.start(NAME, second.model_copy(update={"gpu_index": taken}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     if running == 2:  # 第 2 種起點單獨在跑：把另一份停掉的樣子，直接把紀錄的起點家族換成使用者設定的那種
         path = data_dir / "gradient" / str(held["job_id"]) / "job.json"
         document = json.loads(path.read_text(encoding="utf-8"))
         document["plan"]["request"]["family"], document["plan"]["family"] = None, FAMILIES[0]
         path.write_text(json.dumps(document), encoding="utf-8")
-    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
+    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert auto["why"] == f"卡 {taken + 1} 正在跑另一個起點"
     _auto(jobs)
     assert _cards_used(launcher) == [taken, 1 - taken]
@@ -209,7 +209,7 @@ def test_the_free_card_takes_the_start_that_is_not_running(tmp_path: Path, taken
 def test_a_chosen_card_runs_one_with_the_users_start(tmp_path: Path, card: int) -> None:
     """抓選了「卡 1」「卡 2」還開兩份，或改掉使用者設定的起點。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
-    view = _jobs(data_dir, launcher, Cards(2)).start(NAME, GradientRequest(gpu_index=card))
+    view = _jobs(data_dir, launcher, Cards(2)).start(NAME, GradientRequest(gpu_index=card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert _cards_used(launcher) == [card] and _presets(launcher, 0) == {FIRST}
     assert "not_opened" not in view and _folders(data_dir) == 1
 
@@ -244,8 +244,8 @@ def test_one_card_machine_is_unchanged(tmp_path: Path) -> None:
     """控制組：一張卡時預覽沒有多的格子，開跑不帶卡號、紀錄檔不多一格。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(1))
-    assert "auto" not in jobs.preview(NAME, AUTO)
-    view = jobs.start(NAME, AUTO)
+    assert "auto" not in jobs.preview(NAME, AUTO)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    view = jobs.start(NAME, AUTO)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (unit, argv, _, _), = launcher.launched
     assert unit == f"aosr-gradient-{view['job_id']}-0" and "--gpu-index" not in argv
     document = json.loads((data_dir / "gradient" / str(view["job_id"]) / "job.json").read_text(encoding="utf-8"))
@@ -267,14 +267,14 @@ def test_a_ticked_finished_product_means_one_run_and_a_reason(tmp_path: Path, mo
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _allow(data_dir, FAMILIES[1], FAMILIES[2], FIRST)  # 第一種材料沒勾，它的那一款才算指定成品（勾了就併進那一種）
     jobs = _jobs(data_dir, launcher, Cards(2))
-    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])
+    auto = cast(Record, jobs.preview(NAME, AUTO)["auto"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert auto["why"] == "可用清單有指定成品" and len(cast(list[Record], auto["runs"])) == 1
     _auto(jobs)
     assert _cards_used(launcher) == [0] and _presets(launcher, 0) == {SECOND}
     with pytest.raises(JobBusy, match="正在跑同樣的搜尋，可用清單有指定成品"):  # 連按不會在另一張卡再開一份一樣的
         _auto(jobs)
     assert len(launcher.launched) == 1 and _folders(data_dir) == 1
-    assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["runs"] == []
+    assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["runs"] == []  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_adjustable_materials_only_still_open_two(tmp_path: Path) -> None:
@@ -311,7 +311,7 @@ def test_nothing_to_swap_means_one_run(tmp_path: Path) -> None:
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _allow(data_dir, FAMILIES[0])
     jobs = _jobs(data_dir, launcher, Cards(2))
-    assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["why"] == "沒有別的材料可換"
+    assert cast(Record, jobs.preview(NAME, AUTO)["auto"])["why"] == "沒有別的材料可換"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _auto(jobs)
     assert _cards_used(launcher) == [0]
 
@@ -386,7 +386,7 @@ def test_pressing_twice_at_once_opens_two_in_total(tmp_path: Path) -> None:
 
     def press() -> None:
         try:
-            jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=listed)
+            jobs.start(NAME, AUTO, auto=True, repeat="ask", seen=listed)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         except JobBusy as error:
             refused.append(error)
 
@@ -451,13 +451,13 @@ def test_a_single_run_is_asked_about_too(tmp_path: Path, cards: int) -> None:
     _known_surrogate(data_dir)
     jobs = _jobs(data_dir, launcher, Cards(cards))
     request = AUTO if cards == 1 else GradientRequest(gpu_index=1)
-    _done(data_dir, launcher, jobs.start(NAME, request, repeat="ask"))
+    _done(data_dir, launcher, jobs.start(NAME, request, repeat="ask"))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(RepeatFound, match="這一份跑過了，再跑會得到一樣的結果"):
-        jobs.start(NAME, request, repeat="ask")
+        jobs.start(NAME, request, repeat="ask")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     if cards == 2:  # 換一張卡也是同一份
         with pytest.raises(RepeatFound):
-            jobs.start(NAME, GradientRequest(gpu_index=0), repeat="ask")
-    jobs.start(NAME, request, repeat="all")
+            jobs.start(NAME, GradientRequest(gpu_index=0), repeat="ask")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    jobs.start(NAME, request, repeat="all")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.launched) == 2
 
 
@@ -467,7 +467,7 @@ def test_only_the_very_same_search_counts(tmp_path: Path, changed: str) -> None:
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known_surrogate(data_dir)
     jobs = _jobs(data_dir, launcher, Cards(1))
-    view = jobs.start(NAME, AUTO)
+    view = jobs.start(NAME, AUTO)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     request = AUTO
     if changed == "unfinished":
         launcher.active.clear()
@@ -492,7 +492,7 @@ def test_only_the_very_same_search_counts(tmp_path: Path, changed: str) -> None:
         path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     elif changed == "design":
         _allow(data_dir, FAMILIES[0], FAMILIES[1])
-    jobs.start(NAME, request, repeat="ask")
+    jobs.start(NAME, request, repeat="ask")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert len(launcher.launched) == 2
 
 
@@ -501,9 +501,9 @@ def test_writing_the_default_step_count_is_still_the_same_search(tmp_path: Path)
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known_surrogate(data_dir)
     jobs = _jobs(data_dir, launcher, Cards(1))
-    _done(data_dir, launcher, jobs.start(NAME, AUTO))
+    _done(data_dir, launcher, jobs.start(NAME, AUTO))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(RepeatFound):
-        jobs.start(NAME, GradientRequest(max_steps=SETTINGS.descent.max_steps), repeat="ask")
+        jobs.start(NAME, GradientRequest(max_steps=SETTINGS.descent.max_steps), repeat="ask")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 # ---- 先建替身、建好自動開 ----
@@ -584,7 +584,7 @@ def test_old_records_still_read(tmp_path: Path) -> None:
     """抓舊的工作紀錄、準備紀錄（沒有這次加的幾格）讀不進來。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(2))
-    view = jobs.start(NAME, GradientRequest(gpu_index=0))
+    view = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     path = data_dir / "gradient" / str(view["job_id"]) / "job.json"
     old = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("batch", "start_from")}
     path.write_text(json.dumps(old), encoding="utf-8")
@@ -599,12 +599,12 @@ def test_a_blocked_resume_names_its_own_card(tmp_path: Path) -> None:
     """#2081 留言第 1 點：舊的一跑在 0 號卡，接續被擋時要講是那張卡上有別的在跑，不是整台、也不是現在選的那張。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher, Cards(2))
-    old = jobs.start(NAME, GradientRequest(gpu_index=0))
+    old = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = data_dir / "gradient" / str(old["job_id"]) / "root" / ("f" * 32)
     folder.mkdir(parents=True)
     (folder / folder_files.PROJECT_FILE).write_text("{}", encoding="utf-8")
     launcher.active.clear()
-    jobs.start(NAME, GradientRequest(gpu_index=0))
+    jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(JobBusy, match="卡 1 正在跑別的搜尋") as busy:
         jobs.resume(str(old["job_id"]))
     assert busy.value.extra()["busy_card"] == 0
@@ -622,7 +622,7 @@ def test_an_old_run_in_the_pair_shows_its_own_result(tmp_path: Path, card: int |
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     _known_surrogate(data_dir)
     jobs = _jobs(data_dir, launcher, Cards(2))
-    old = jobs.start(NAME, GradientRequest(gpu_index=card))
+    old = jobs.start(NAME, GradientRequest(gpu_index=card))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _done(data_dir, launcher, old, value=3.1)
     path = data_dir / "gradient" / str(old["job_id"]) / "job.json"
     kept = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items() if key not in ("start_from", "started_with")}
@@ -661,7 +661,7 @@ def _confirm(jobs: GradientJobs, choice: Literal["all", "new"], asked: RepeatFou
     """按提醒裡的一顆，帶著提醒當時列出來的那幾份。"""
     listed = cast(Record, asked.extra()["repeat"])["runs"]
     seen = [SeenRun.model_validate(run) for run in cast(dict[str, list[Record]], listed)[choice]]
-    return jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)
+    return jobs.start(NAME, AUTO, auto=True, repeat=choice, seen=seen)  # type: ignore[attr-defined, no-any-return]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def _ask(jobs: GradientJobs) -> RepeatFound:
@@ -726,7 +726,7 @@ def test_a_run_with_other_settings_is_another_search(tmp_path: Path, state: str)
     _known_surrogate(data_dir)
     old_page, fingerprint = _with_settings(data_dir, launcher, SETTINGS.retune.steps + 1)
     assert fingerprint != SETTINGS.full_fingerprint
-    old = old_page.start(NAME, GradientRequest(gpu_index=0))
+    old = old_page.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     if state == "done":
         _done(data_dir, launcher, old, settings=fingerprint)
     jobs = _jobs(data_dir, launcher, Cards(2))
@@ -739,7 +739,7 @@ def test_a_run_with_other_settings_is_another_search(tmp_path: Path, state: str)
 @pytest.mark.parametrize("steps", [None, 7])
 def test_the_page_computes_the_same_settings_fingerprint_as_the_search(tmp_path: Path, allowed: tuple[str, ...], steps: int | None) -> None:
     """R7：網頁算的設定指紋要跟命令列記的同一個：有使用者材料（用得到、用不到）、改過步數都一樣，不然同樣的搜尋永遠不提醒。"""
-    from aosr.gui.gradient_same import engine_settings
+    from aosr.gui.gradient_same import engine_settings  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     entry = _optimizable(id="my_rock")
@@ -751,7 +751,7 @@ def test_the_page_computes_the_same_settings_fingerprint_as_the_search(tmp_path:
     _text, scheme, design = jobs.inputs(NAME)
     plan, _materials, entries = jobs.plan(scheme, design, GradientRequest(max_steps=steps))
     args = argparse.Namespace(materials=user_library_path(data_dir), presets=list(plan.presets), max_steps=steps, settings_fingerprint=None)
-    _found, settings, _snapshot, _digest = cli._start_materials(args, config_path("material_gradient.toml"), dict(plan.allowed),
+    _found, settings, _snapshot, _digest = cli._start_materials(args, config_path("material_gradient.toml"), dict(plan.allowed),  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                                                 names=plan.surfaces, fixed=plan.fixed_surfaces)
     assert engine_settings(jobs.search_settings(), plan, plan.presets, entries).full_fingerprint == settings.full_fingerprint
 

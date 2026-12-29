@@ -3,8 +3,8 @@
 拒收的規矩只住命令列（``aosr.gradient.cli`` 的接續與 ``aosr.gradient.run.check_inputs``），這裡一條都不改，只讀檔先看出來。
 讀得到、而且確定不同（或那個檔不見了）才說接不起來；紀錄缺格、讀不懂、一時讀不到的都不猜，照舊給接續，由命令列自己核。
 
-先看得出來的：物理身分、計算程式指紋（設定檔、構造預設、評分目標都在套件裡，改了指紋就變）、舊版沒記全、方案快照、材料快照、
-替身摘要、替身的驗證收據。看不出來的（要載入替身或 JAX：替身閘門、訓練涵蓋、搜尋身分重算、帳本矛盾，還有放在套件外的設定檔）照舊給接續，
+先看得出來的：物理身分、計算程式指紋（設定檔、構造預設、評分目標都在套件裡，改了指紋就變）、舊版沒記全、方案快照、材料快照。
+舊流程的工作（#2208）不看這些，一律接不起來。看不出來的（要載入 JAX：固定模型重建、搜尋身分重算、帳本矛盾，還有放在套件外的設定檔）照舊給接續，
 按了由命令列拒收。只看現在的檔案，不看以前被拒過沒有：程式或檔案換回來了就又接得起來。
 
 物理身分不能只用網頁啟動時那一份（``aosr.gui.__main__``）：接續那一刻命令列量的是磁碟上現在的程式，網頁開著時主線更新過、
@@ -28,12 +28,9 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.gradient.folder_files import PROJECT_FILE
-from aosr.gradient.surrogate_retired import located_surrogate
 from aosr.gui.gradient_cards import ActionRefused
 from aosr.gui.gradient_completion import FolderChecks, folder_snapshot
-from aosr.gui.gradient_records import GradientJob
-from aosr.physics.fem_reduced_receipt import receipt_path
-from aosr.physics.fem_reduced_store import manifest_path
+from aosr.gui.gradient_records import GradientJob, refuse_read_only
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.physics_identity import physics_identity
 
@@ -43,7 +40,6 @@ _TAIL: Final = "這一次接不下去，要另開一次"
 PROGRAM_TEXT: Final = f"程式更新過，{_TAIL}"
 OLD_TEXT: Final = f"當時的舊版程式沒有記全，{_TAIL}"
 INPUT_TEXT: Final = f"當時留下的房間或材料檔變了，{_TAIL}"
-SURROGATE_TEXT: Final = f"先準備的資料重做過，{_TAIL}"
 CAN_RESUME_TAIL: Final = "，可以接續"
 UNCHECKED_TEXT: Final = "完成狀態一時核不出來"
 
@@ -152,18 +148,6 @@ def _changed(path: object, digest: object) -> bool:
         return False
 
 
-def _surrogate_changed(project: dict[str, object]) -> bool:
-    """替身或它的驗證收據換過。重建時搬走的舊替身照命令列同一支找回來，找得到就不算換過。"""
-    recorded, digest = project.get("surrogate_path"), project.get("surrogate_manifest_sha256")
-    if not isinstance(recorded, str) or not isinstance(digest, str):
-        return False
-    surrogate = located_surrogate(Path(recorded), digest)
-    if not manifest_path(surrogate).exists():
-        return True
-    found = _document(manifest_path(surrogate)).get("manifest_sha256")
-    return isinstance(found, str) and (found != digest or _changed(receipt_path(surrogate), project.get("receipt_sha256")))
-
-
 def _program_reason(project: dict[str, object]) -> str | None:
     physics, table = project.get("physics_identity"), project.get("capabilities_path")
     if not isinstance(physics, str) or not isinstance(table, str):
@@ -182,7 +166,7 @@ def _reason(project: dict[str, object]) -> str | None:
     if any(_changed(project.get(path), project.get(digest)) for path, digest in (
             ("scheme_path", "scheme_sha256"), ("materials_path", "materials_sha256"))):
         return INPUT_TEXT
-    return SURROGATE_TEXT if _surrogate_changed(project) else None
+    return None
 
 
 def dead_end(job: GradientJob, state: str, folder: Path | None, checks: FolderChecks) -> DeadEnd | None:
@@ -190,6 +174,10 @@ def dead_end(job: GradientJob, state: str, folder: Path | None, checks: FolderCh
     結果檔已經在、算完了沒卻一時核不出來時（``unsure``）說不定早就算完了：照樣不給接續，但不叫人另開一次。"""
     if folder is None or state not in RESUMABLE_STATES or not job.steps:
         return None
+    try:
+        refuse_read_only(folder.parent.parent)
+    except ActionRefused as refused:
+        return DeadEnd(str(refused))
     reason = _reason(_document(folder / PROJECT_FILE))
     if reason is None:
         return None

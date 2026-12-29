@@ -55,9 +55,9 @@ def test_command_line_start_refuses_a_clash_with_the_web_words_and_runs_without_
     或句子跟網頁不一樣。控制組：同一份材料庫配內建搜尋設定（不撞名）照接成家族、照寫材料快照。"""
     args = argparse.Namespace(materials=_clash_library(tmp_path), presets=(None,), max_steps=None, settings_fingerprint=None)
     with pytest.raises(MaterialsRefused) as refused:
-        cli._start_materials(args, _clash_settings_path(tmp_path), {})
+        cli._start_materials(args, _clash_settings_path(tmp_path), {})  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert str(refused.value) == WEB_WORDS
-    materials, _, snapshot, _ = cli._start_materials(args, config_path("material_gradient.toml"), {})
+    materials, _, snapshot, _ = cli._start_materials(args, config_path("material_gradient.toml"), {})  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert [entry.id for entry in materials.entries] == [CLASH_ID] and snapshot is not None
 
 

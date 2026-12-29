@@ -10,15 +10,22 @@ import pytest
 from pathlib import Path
 
 from aosr.gradient import cli
-from aosr.physics.fem_reduced_receipt import receipt_path
-from aosr.physics.fem_reduced_store import manifest_path
+
+
+def _manifest(surrogate: Path) -> Path:
+    """舊替身旁邊那兩件的檔名，照當年的寫法。"""
+    return surrogate.with_name(f"{surrogate.stem}.manifest.json")
+
+
+def _receipt(surrogate: Path) -> Path:
+    return surrogate.with_name(f"{surrogate.stem}.validation.json")
 
 
 def _slot(tmp_path: Path, name: str) -> Path:
     surrogate = tmp_path / "slot" / "surrogate.npz"
     surrogate.parent.mkdir(exist_ok=True)
-    manifest_path(surrogate).write_text(json.dumps({"manifest_sha256": name * 64}), encoding="utf-8")
-    receipt_path(surrogate).write_text(json.dumps({"receipt": name}), encoding="utf-8")
+    _manifest(surrogate).write_text(json.dumps({"manifest_sha256": name * 64}), encoding="utf-8")
+    _receipt(surrogate).write_text(json.dumps({"receipt": name}), encoding="utf-8")
     return surrogate
 
 
@@ -26,10 +33,10 @@ def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_
     scheme = tmp_path / "scheme.json"
     scheme.write_text('{"scheme": "A"}', encoding="utf-8")
     surrogate = _slot(tmp_path, "a")
-    inputs = cli.StartInputs.read(scheme, surrogate)
+    inputs = cli.StartInputs.read(scheme, surrogate)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert inputs.scheme_bytes == b'{"scheme": "A"}' and inputs.manifest_sha256 == "a" * 64
     assert inputs.scheme_sha256 == hashlib.sha256(b'{"scheme": "A"}').hexdigest()
-    assert inputs.manifest_file_sha256 == hashlib.sha256(manifest_path(surrogate).read_bytes()).hexdigest()
+    assert inputs.manifest_file_sha256 == hashlib.sha256(_manifest(surrogate).read_bytes()).hexdigest()
     inputs.require_unchanged(scheme, surrogate)
     scheme.write_text('{"scheme": "B"}', encoding="utf-8")
     with pytest.raises(ValueError, match="方案檔 .* 在開跑途中被改過"):
@@ -39,7 +46,7 @@ def test_start_inputs_are_read_once_and_a_swap_before_the_project_is_written_is_
     with pytest.raises(ValueError, match="替身格子 .* 在開跑途中換過"):
         inputs.require_unchanged(scheme, surrogate)
     _slot(tmp_path, "a")
-    receipt_path(surrogate).write_text(json.dumps({"receipt": "other"}), encoding="utf-8")
+    _receipt(surrogate).write_text(json.dumps({"receipt": "other"}), encoding="utf-8")
     with pytest.raises(ValueError, match="替身格子"):
         inputs.require_unchanged(scheme, surrogate)
 
@@ -49,7 +56,7 @@ def test_a_slot_unreadable_at_the_start_never_passes_the_last_check(tmp_path: Pa
     scheme = tmp_path / "scheme.json"
     scheme.write_text("{}", encoding="utf-8")
     surrogate = tmp_path / "slot" / "surrogate.npz"
-    inputs = cli.StartInputs.read(scheme, surrogate)
+    inputs = cli.StartInputs.read(scheme, surrogate)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert inputs.manifest_sha256 == ""
     _slot(tmp_path, "a")
     with pytest.raises(ValueError, match="替身格子"):
@@ -61,7 +68,7 @@ def test_scheme_bytes_are_parsed_as_strict_utf8_like_the_worker_reads_them(tmp_p
     scheme = tmp_path / "scheme.json"
     scheme.write_bytes(b"\xef\xbb\xbf{}")
     with pytest.raises(ValueError, match="BOM"):
-        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())
+        cli._start_scheme(tmp_path / "root", scheme, scheme.read_bytes())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_check_surrogate_axis_rejects_point_missing_outside_scored_range() -> None:

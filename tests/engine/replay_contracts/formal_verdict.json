@@ -1,0 +1,82 @@
+{
+ "contract": "兩份規格的正式 04 → 哪一份比較好",
+ "version": "FormalVerdict（#2208 M2）",
+ "producer": "整合席手寫（#2208 M2）",
+ "basis": "手算",
+ "command": "uv run pytest tests/engine/test_replay_start_and_verdict.py -k formal_verdict",
+ "compare": "狀態與勝者逐字相等；分出高下時，勝者的正式總分真的比較低。搜尋分數一律故意寫反，照它判就會錯",
+ "input": {
+  "how": "同一間切角小房、同一份原牆。spec 是棉厚與空腔（公尺）；聲壓是自由場公式，ripple 是另外加的低頻起伏（越大越差），left 是左聲道放大幾倍（六倍踩到左右聲道的硬底線）；fate 是沒有結果的那一份怎麼了",
+  "cases": {
+   "甲的起伏小": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.6, "left": 1.0, "search": 1.0}],
+   "乙的起伏小": [{"spec": [0.05, 0.05], "ripple": 0.6, "left": 1.0, "search": 1.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 9.0}],
+   "總分一樣": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 1.0}],
+   "同一份規格": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 1.0}],
+   "甲踩到底線": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 6.0, "search": 1.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 9.0}],
+   "兩份都踩到底線": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 6.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 6.0, "search": 1.0}],
+   "乙還沒算完": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 1.0, "fate": "waiting"}],
+   "乙沒算成": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 1.0, "fate": "failed"}],
+   "乙被停掉": [{"spec": [0.05, 0.05], "ripple": 0.0, "left": 1.0, "search": 9.0}, {"spec": [0.05, 0.08], "ripple": 0.0, "left": 1.0, "search": 1.0, "fate": "stopped"}]
+  }
+ },
+ "expected": {
+  "甲的起伏小": [
+   "decided",
+   "甲"
+  ],
+  "乙的起伏小": [
+   "decided",
+   "乙"
+  ],
+  "總分一樣": [
+   "tied",
+   null
+  ],
+  "同一份規格": [
+   "same_spec",
+   null
+  ],
+  "甲踩到底線": [
+   "decided",
+   "乙"
+  ],
+  "兩份都踩到底線": [
+   "unranked",
+   null
+  ],
+  "乙還沒算完": [
+   "incomplete",
+   null
+  ],
+  "乙沒算成": [
+   "failed",
+   null
+  ],
+  "乙被停掉": [
+   "stopped",
+   null
+  ]
+ },
+ "rejects": [
+  {
+   "name": "乙是另一版程式算的",
+   "change": "program",
+   "says": "不是同一版 04"
+  },
+  {
+   "name": "乙的原牆是另一份",
+   "change": "wall",
+   "says": "原牆不是同一份"
+  },
+  {
+   "name": "乙的低頻是別處塞進來的",
+   "change": "injected",
+   "says": "不是 04 自己逐頻解的"
+  },
+  {
+   "name": "沒分出高下卻寫勝者",
+   "change": "winner",
+   "says": "分出高下才有勝者"
+  }
+ ]
+}

@@ -26,9 +26,9 @@ import pytest
 from aosr.config.material_gradient import SCHEME_MATERIAL, load_material_gradient_settings
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
-from aosr.gradient import folder_files
+from aosr.gradient import cli, folder_files
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.cli import EXIT_STOPPED, _start_scheme
+from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui import gradient_exec
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import (
@@ -293,10 +293,10 @@ def test_start_without_surrogate_says_build_one_first_and_leaves_nothing(tmp_pat
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
     with pytest.raises(NeedsSurrogate, match="要先建替身") as refused:
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert refused.value.slot == surrogate_path(data_dir, _scheme()).parent
     assert launcher.launched == [] and list((data_dir / "gradient").iterdir()) == []
-    assert jobs.preview(NAME, GradientRequest())["surrogate"] == {
+    assert jobs.preview(NAME, GradientRequest())["surrogate"] == {  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         "found": False, "slot": str(refused.value.slot), "missing": ["替身模型", "替身說明檔（manifest）", "留出驗證收據"],
         "message": "要先建替身"}
 
@@ -309,7 +309,7 @@ def test_start_snapshots_inputs_and_launches_the_cli_through_the_wrapper(
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest(max_steps=5))
+    view = jobs.start(NAME, GradientRequest(max_steps=5))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     job_dir = data_dir / "gradient" / str(view["job_id"])
     assert view["state"] == "checking" and view["actions"] == {"stop": True, "resume": False, "endpoint": False}
     assert (job_dir / "scheme.json").read_bytes() == (data_dir / "schemes" / f"{NAME}.json").read_bytes()
@@ -341,7 +341,7 @@ def test_paths_handed_to_the_service_are_absolute(tmp_path: Path, monkeypatch: p
     jobs = GradientJobs(Path("data"), launcher=launcher, engine_commit="c" * 40,
                         capabilities=Path(os.path.relpath(config_path("capabilities.toml"), tmp_path)),
                         scheme_lock=threading.RLock(), settings_path=Path("settings.toml"))
-    jobs.start(NAME, GradientRequest())
+    jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _, argv, _, _ = launcher.launched[0]
     for flag in ("--scheme", "--surrogate", "--root", "--capabilities", "--settings"):
         assert Path(argv[argv.index(flag) + 1]).is_absolute(), flag
@@ -354,7 +354,7 @@ def test_a_job_started_from_another_data_folder_also_blocks(tmp_path: Path) -> N
     launcher = FakeLauncher()
     launcher.active.add("aosr-gradient-" + "e" * 32 + "-0")
     with pytest.raises(JobBusy):
-        _jobs(data_dir, launcher).start(NAME, GradientRequest())
+        _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == []
 
 
@@ -378,7 +378,7 @@ def test_two_web_processes_cannot_both_start(tmp_path: Path, folders: str) -> No
 
     def start(jobs: GradientJobs) -> None:
         try:
-            jobs.start(NAME, GradientRequest())
+            jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
             outcomes.append("started")
         except JobBusy:
             outcomes.append("busy")
@@ -396,11 +396,11 @@ def test_one_job_at_a_time_on_the_whole_machine(tmp_path: Path) -> None:
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    first = jobs.start(NAME, GradientRequest())
+    first = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(JobBusy) as busy:
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert busy.value.job_id == first["job_id"] and len(launcher.launched) == 1
-    assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]
+    assert jobs.preview(NAME, GradientRequest())["busy"] == first["job_id"]  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_a_launch_timeout_whose_exit_record_cannot_be_read_still_answers_plainly(
@@ -421,7 +421,7 @@ def test_a_launch_timeout_whose_exit_record_cannot_be_read_still_answers_plainly
     jobs = _jobs(_data(tmp_path), launcher)
     monkeypatch.setattr(jobs, "_exit", unreadable)
     with pytest.raises(LaunchFailed) as refused:
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert "逾時" in str(refused.value), str(refused.value)
 
     builds = SurrogateBuilds(_jobs(_data(tmp_path / "build", surrogate=False), launcher))
@@ -476,7 +476,7 @@ def test_stop_marker_then_resume_then_endpoint_then_done(tmp_path: Path, monkeyp
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view, STATUS)
     view = jobs.get(str(view["job_id"]))
     assert view["state"] == "searching" and view["folder"] == str(folder)
@@ -523,7 +523,7 @@ def test_stop_right_after_resume_stops_the_service_until_the_worker_is_up(tmp_pa
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view, STATUS)  # 上一步的狀態檔：開始時間在接續之前
     _finish(data_dir, launcher, view, EXIT_STOPPED)
     view = jobs.resume(str(view["job_id"]))
@@ -546,7 +546,7 @@ def test_a_surrogate_the_gate_refuses_has_its_own_state(tmp_path: Path, line: st
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (data_dir / "gradient" / str(view["job_id"]) / "steps" / "0.log").write_text(line + "\n", encoding="utf-8")
     _finish(data_dir, launcher, view, 1)
     view = jobs.get(str(view["job_id"]))
@@ -558,7 +558,7 @@ def test_stop_before_the_folder_exists_or_during_endpoint_stops_the_service(tmp_
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.stop(str(jobs.start(NAME, GradientRequest())["job_id"]))
+    view = jobs.stop(str(jobs.start(NAME, GradientRequest())["job_id"]))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.stopped == [f"aosr-gradient-{view['job_id']}-0"] and view["state"] == "stopping"
     _finish(data_dir, launcher, view, EXIT_STOPPED)
     view = jobs.get(str(view["job_id"]))
@@ -571,7 +571,7 @@ def test_service_gone_without_exit_record(tmp_path: Path, stop_first: bool, stat
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, view)
     if stop_first:
         jobs.stop(str(view["job_id"]))
@@ -584,7 +584,7 @@ def test_restarted_web_server_reattaches_from_files(tmp_path: Path) -> None:
     """抓狀態只記在記憶體：換一個新的工作管理器（網頁重開）還看得到在算、停得了。"""
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view)
     again = _jobs(data_dir, launcher)
     listed = cast(list[Record], again.listing()["jobs"])
@@ -613,12 +613,12 @@ def test_a_scheme_without_an_axis_previews_and_starts_on_the_formal_search_axis(
     before = _without_axis(data_dir)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    assert cast(Record, jobs.preview(NAME, GradientRequest())["surrogate"])["found"] is True
-    view = jobs.start(NAME, GradientRequest())
+    assert cast(Record, jobs.preview(NAME, GradientRequest())["surrogate"])["found"] is True  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = launcher.launched[0][1]
     snapshot = Path(argv[argv.index("--scheme") + 1])
     assert snapshot == data_dir / "gradient" / str(view["job_id"]) / "scheme.json"
-    accepted = _start_scheme(data_dir / "gradient" / str(view["job_id"]) / "root", snapshot)
+    accepted = cli._start_scheme(data_dir / "gradient" / str(view["job_id"]) / "root", snapshot)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert accepted.scene.low_frequency_axis is LowFrequencyAxis.SEARCH_48 and accepted == _scheme(kind)
     assert argv[argv.index("--surrogate") + 1] == str(surrogate_path(data_dir, _scheme(kind)))
     assert (data_dir / "schemes" / f"{NAME}.json").read_bytes() == before
@@ -637,14 +637,14 @@ def test_snapshot_keeps_the_saved_bytes(tmp_path: Path) -> None:
     saved = data_dir / "schemes" / f"{NAME}.json"
     raw = mixed_newlines(json.loads(saved.read_text(encoding="utf-8")))
     saved.write_bytes(raw)
-    view = _jobs(data_dir, FakeLauncher()).start(NAME, GradientRequest())
+    view = _jobs(data_dir, FakeLauncher()).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert (data_dir / "gradient" / str(view["job_id"]) / "scheme.json").read_bytes() == raw
 
 
 def test_saved_scheme_changes_do_not_touch_the_running_snapshot(tmp_path: Path) -> None:
     data_dir = _data(tmp_path)
     jobs = _jobs(data_dir, FakeLauncher())
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     snapshot = data_dir / "gradient" / str(view["job_id"]) / "scheme.json"
     before = snapshot.read_bytes()
     (data_dir / "schemes" / f"{NAME}.json").write_text(_scheme("whole").model_dump_json(), encoding="utf-8")
@@ -657,7 +657,7 @@ def test_launch_failure_is_recorded_as_a_failed_step(tmp_path: Path) -> None:
     launcher.fail = "systemd-run 開不了服務"
     jobs = _jobs(data_dir, launcher)
     with pytest.raises(LaunchFailed, match="開不了"):
-        jobs.start(NAME, GradientRequest())
+        jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     view, = cast(list[Record], jobs.listing()["jobs"])
     step, = cast(list[Record], view["steps"])
     assert view["state"] == "failed" and step["exit_code"] is None and "開不了" in str(step["error"])
@@ -668,7 +668,7 @@ def test_failed_search_can_resume_and_running_job_refuses_follow_ups(tmp_path: P
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, view)
     with pytest.raises(ActionRefused, match="不能接續"):
         jobs.resume(str(view["job_id"]))
@@ -906,18 +906,18 @@ def test_a_library_family_no_search_zone_may_use_keeps_the_old_surrogate(tmp_pat
     write_design(data_dir, zones(("glass_wool_24k", "none")), scheme)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    preview = jobs.preview(NAME, GradientRequest())
+    preview = jobs.preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert cast(Record, preview["surrogate"])["found"] is True, preview["surrogate"]
-    jobs.start(NAME, GradientRequest())
+    jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     argv = launcher.launched[0][1]
     assert "--materials" in argv and "x0@r1_c1=glass_wool_24k,none" in argv
     launcher.active.clear()
     write_design(data_dir, zones(None), scheme)
-    surrogate = cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["surrogate"])
+    surrogate = cast(Record, _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())["surrogate"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert surrogate["found"] is False and f"家族 {USER} 沒訓練過" in str(surrogate["message"])
     refused = FakeLauncher()
     with pytest.raises(NeedsSurrogate, match=f"家族 {USER} 沒訓練過"):
-        _jobs(data_dir, refused).start(NAME, GradientRequest())
+        _jobs(data_dir, refused).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert refused.launched == []
 
 
@@ -943,7 +943,7 @@ def test_original_scheme_is_read_under_the_scheme_lock(tmp_path: Path, monkeypat
 def test_hidden_unpublished_search_folder_is_not_resumable(tmp_path: Path) -> None:
     data_dir = _data(tmp_path)
     jobs = _jobs(data_dir, FakeLauncher())
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     root = data_dir / 'gradient' / str(view['job_id']) / 'root'
     temporary = root / '.abcd-xyz'
     temporary.mkdir(parents=True)
@@ -957,7 +957,7 @@ def test_completed_endpoint_without_exit_receipt_does_not_offer_an_impossible_re
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view)
     completed_folder(folder)
     _finish(data_dir, launcher, view, 0)
@@ -978,7 +978,7 @@ def test_completed_search_with_abnormal_exit_still_unlocks_endpoint(tmp_path: Pa
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data_dir, view)
     completed_folder(folder)
     # 搜尋寫完結果、尚未做終點。

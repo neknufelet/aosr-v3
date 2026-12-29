@@ -37,7 +37,7 @@ def main() -> None:
     found: dict[str, object] = {"changed": narrowed != text}
     for name, settings in (("built", load_material_gradient_settings(config_path("material_gradient.toml"))),
                            ("now", load_material_gradient_settings(path))):
-        designs, expanded = cli.start_designs(scheme, settings, _table(), (None, GAP50, GAP50, GAP50, None, None),
+        designs, expanded = cli.start_designs(scheme, settings, _table(), (None, GAP50, GAP50, GAP50, None, None),  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                               mount=MOUNT_RIGID, fixed={}, caps={}, allowed=allowed,
                                               capabilities=capabilities, directivity=directivity)
         rows = fixed_candidates.candidate_configurations(designs, expanded, _table(), AXIS,

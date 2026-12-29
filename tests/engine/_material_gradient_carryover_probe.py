@@ -66,7 +66,7 @@ def projected_start(directory: Path) -> int:
     kept = {wall: ConstantImpedance(impedance_pa_s_m=12348.0) for wall in Wall.all()}
     designs = run.designs_for(("glass_wool_48k_50mm_gap50",) * 6, settings, kept=kept, max_depths={"x0": 0.08})
     axis = (20.0, 40.0)
-    rows = cli._starting_impedances(designs, axis, scheme)
+    rows = cli._starting_impedances(designs, axis, scheme)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     material = next(design.material for design in designs if design.surface_id == "x0")
     assert material is not None
     # 手算投影：棉厚下界50mm，總深度80mm，故空腔必須30mm；不走下降或匯出建立參考。

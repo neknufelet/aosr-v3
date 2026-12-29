@@ -167,11 +167,8 @@ dynamic_import_origins = [
 # 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
 # 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
 # 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
-# 今天真的還沒有東西的名單：純型別檔要到 K 階段才抽，直解新檔也還沒有一支在樹上。
+# 今天真的還沒有東西的名單：看不出目的的啟動列。
 declared_empty = [
-  "direct_type_modules",
-  "direct_reachable_old",
-  "direct_static_entries",
   "launch_declared",
   "identity_additions",
 ]
@@ -181,7 +178,7 @@ boundary_directions = [
   "gradient -> reporting",
   "search -> reporting",
 ]
-# 第三類：合法的計算下行，20 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
+# 第三類：合法的計算下行，21 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
 # 沒有人拿了就同批撤掉。
 calculation_targets = [
   "gradient -> aosr.reporting.fem_reduced_scheme",
@@ -192,7 +189,11 @@ calculation_targets = [
   "gradient -> aosr.reporting.import_closure",
   "gradient -> aosr.reporting.pipeline",
   "gradient -> aosr.reporting.compare",
+  "gradient -> aosr.reporting.fem_devices",
+  "gradient -> aosr.reporting.result",
   "gradient -> aosr.reporting.closure_code",
+  "gradient -> aosr.reporting.gpu_lease",
+  "gradient -> aosr.reporting.scheme_coordinates",
   "search -> aosr.reporting.stage_one_result",
   "search -> aosr.reporting.result",
   "search -> aosr.reporting.validation",
@@ -212,9 +213,9 @@ calculation_targets = [
 
 # ── 直解名冊 ──
 # 階段：M0（這張票）與 K（骨架前）准許樹上還沒有新檔，每一跑會印出「實樹新檔 0 支」。
-# 改成 M1 之後，direct_required_modules 少一支就紅。
-direct_stage = "M0"
-direct_stages = ["M0", "K", "M1"]
+# 改成 M1 之後，direct_required_modules 少一支就紅；M2 起開跑前檢、快取、切面與正式 04 那幾支也都要在。
+direct_stage = "M2"
+direct_stages = ["M0", "K", "M1", "M2"]
 direct_empty_stages = ["M0", "K"]
 # 唯一准具名借用的共用資料，以及「每一支都要先分組」的那個資料夾。
 scheme_module = "aosr.reporting.scheme"
@@ -234,8 +235,16 @@ direct_new_modules = [
   "aosr.config.full_solve",
   "aosr.gradient.direct_objective",
   "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_checks",
+  "aosr.gradient.direct_reach",
   "aosr.gradient.direct_start",
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_finish",
+  "aosr.gradient.direct_report",
+  "aosr.gradient.formal_04",
+  "aosr.gradient.formal_records",
+  "aosr.gradient.formal_verdict",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.legacy_documents",
   "aosr.gradient.job_actions",
   "aosr.reporting.gpu_lease",
@@ -270,6 +279,16 @@ direct_required_modules = [
   "aosr.physics.fem_slabs",
   "aosr.physics.fem_adjoint",
   "aosr.gradient.direct_objective",
+  "aosr.gradient.direct_plan",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_reach",
+  "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_checks",
+  "aosr.gradient.direct_start",
+  "aosr.gradient.direct_finish",
+  "aosr.gradient.formal_04",
+  "aosr.gradient.formal_records",
+  "aosr.gradient.formal_verdict",
 ]
 # 使用者或子行程進得來的入口：追到底碰得到新檔，就從這裡也追一次第一道門。
 direct_entries = [
@@ -280,9 +299,71 @@ direct_entries = [
 ]
 # 直解那條鏈可以接的舊檔（沒有分組的那些）：新檔直接接的、鏈上的舊檔這次新接的，都要先核再寫進來。
 # 沒有人在用的不准先登記。
-direct_reachable_old = []
+# K1（#2208）：面片鍵、面片阻抗、完整算子與喇叭座位座標四支新檔，只往下拿既有的幾何型別與有限元素組裝。
+# K2（#2208）：分解器接修正掃頻的工廠型別；整張卡的鎖讀裝置名單。
+# B2（#2208）：外部聲壓的唯一轉接點接既有的六類評分核。
+# M1（#2208）：骨架的材料係數取材料層的正本與物理常數；房間模型用正式 04 那一支有限元素組裝；
+# 方案翻面片與材料的取法搬進 scheme_coordinates，照舊走報表的驗證與輸入型別。
+# M1（#2208）：開跑、找法與終點要的設定檔、材料庫快照、程式指紋與物理身分照既有那幾支拿，都不帶替身。
+# M2（#2208）：係數與面片的接法沿用既有的片狀算子；切了角卻沒給材料的斜牆照網頁存方案那一支補。
+# M2（#2208）：可達材料那一支照搜尋用的變數命名規則拆構造。終點直接拿正式 04 的管線、報告型別與正式六類排名，勝負照那一份既有的評分與登記簿，不另寫一套。
+direct_reachable_old = [
+  "aosr.config.capabilities",
+  "aosr.config.compute_devices",
+  "aosr.config.construction_environment",
+  "aosr.config.directivity_defaults",
+  "aosr.config.fem_lane",
+  "aosr.config.frequency_axis",
+  "aosr.config.material_gradient",
+  "aosr.config.paths",
+  "aosr.config.physics_constants",
+  "aosr.config.porous_model_ranges",
+  "aosr.config.quality_targets",
+  "aosr.config.room_shell_import",
+  "aosr.geometry.plan_walls",
+  "aosr.geometry.plan_zones",
+  "aosr.geometry.room_shell",
+  "aosr.geometry.room_shell_mesh",
+  "aosr.geometry.shoebox",
+  "aosr.geometry.shoebox_mesh",
+  "aosr.materials.construction",
+  "aosr.materials.construction_diff",
+  "aosr.materials.construction_models",
+  "aosr.materials.library",
+  "aosr.materials.scattering",
+  "aosr.materials.scattering_defaults",
+  "aosr.materials.search_library",
+  "aosr.materials.transfer_matrix",
+  "aosr.materials.variable_names",
+  "aosr.materials.volume_coefficients",
+  "aosr.physics.fem_helmholtz",
+  "aosr.physics.fem_sheets",
+  "aosr.physics.fem_shell",
+  "aosr.physics.fem_sweep",
+  "aosr.physics.report_io",
+  "aosr.physics.report_plan",
+  "aosr.physics.report_surfaces",
+  "aosr.reporting.calculation_fingerprint",
+  "aosr.reporting.compare",
+  "aosr.reporting.physics_identity",
+  "aosr.reporting.pipeline",
+  "aosr.reporting.result",
+  "aosr.reporting.scheme_cli",
+  "aosr.reporting.stage_three_plan",
+  "aosr.reporting.validation",
+  "aosr.runtime",
+  "aosr.scoring.category_registry",
+  "aosr.scoring.contract",
+  "aosr.scoring.gradient_objective_jax",
+  "aosr.scoring.gradient_objective_settings",
+  "aosr.scoring.ranking_models",
+  "aosr.scoring.six_category_jax",
+]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
-direct_static_entries = []
+direct_static_entries = [
+  "src/aosr/gui/static/gradient.html",
+  "src/aosr/gui/static/index.html",
+]
 # 看不出目的的啟動列（命令列是別人傳進來的那一種）實際上跑誰，一列一筆「哪支檔 -> 哪支模組」；
 # 不是這個套件的寫「外部程式」。登記了就當成一條真的線往下追，不是放行。
 launch_declared = []
@@ -310,21 +391,38 @@ direct_strategy_modules = [
   "aosr.gradient.material_gradient",
   "aosr.gradient.template_rounds",
   "aosr.gradient.extra_depth",
+  "aosr.gradient.descent",
+  "aosr.gradient.template_rules",
+  "aosr.gradient.export_materials",
+  "aosr.gradient.fixed_surfaces",
+  "aosr.gradient.depth_fit",
+  "aosr.gradient.ties",
 ]
 direct_work_modules = [
   "aosr.gradient.direct_cache",
+  "aosr.gradient.direct_checks",
+  "aosr.gradient.direct_reach",
   "aosr.gradient.direct_start",
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_finish",
+  "aosr.gradient.direct_report",
+  "aosr.gradient.formal_04",
+  "aosr.gradient.formal_records",
+  "aosr.gradient.formal_verdict",
+  "aosr.gradient.direct_cuts",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.legacy_documents",
   "aosr.gradient.job_actions",
+  "aosr.reporting.fem_devices",
   "aosr.reporting.gpu_lease",
   "aosr.reporting.scheme_coordinates",
   "aosr.gradient.material_gradient_loop",
   "aosr.gradient.template_segment",
+  "aosr.gradient.search_steps",
   "aosr.gradient.run",
   "aosr.gradient.cli",
   "aosr.gradient.worker",
   "aosr.gradient.search_documents",
+  "aosr.gradient.result_documents",
   "aosr.gradient.material_gradient_ledger",
   "aosr.gradient.template_ledger",
   "aosr.gradient.folder_files",
@@ -332,6 +430,7 @@ direct_work_modules = [
   "aosr.gradient.start_config",
   "aosr.gradient.boundary",
   "aosr.gradient.gpu",
+  "aosr.gradient.gpu_cards",
   "aosr.gradient.gpu_preflight",
   "aosr.gradient.gpu_reference",
   "aosr.gradient.frequency_batch",
@@ -343,17 +442,28 @@ direct_work_modules = [
   "aosr.gradient.endpoint_run",
   "aosr.gradient.report",
 ]
-direct_type_modules = []
+direct_type_modules = [
+  "aosr.gradient.surface_design",
+  "aosr.gradient.descent_stop",
+  "aosr.gradient.matching_floor",
+]
 direct_outer_modules = [
   "aosr.gui.app",
+  "aosr.gui.gradient_carry",
+  "aosr.gui.gradient_completion",
+  "aosr.gui.gradient_direct",
+  "aosr.gui.gradient_follow",
   "aosr.gui.gradient_jobs",
 ]
 direct_solver_public = ["aosr.physics.direct_api"]
 direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"]
-# 直解那一側只有這四支准借方案的型別與讀檔，而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
+# 直解那一側只有這七支准借方案的型別與讀檔（M2 加三支：終點的 formal_04、direct_finish 要把整份方案交給正式 04，direct_reach 要逐片讀方案寫的材料），而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
 scheme_borrowers = [
-  "aosr.gradient.material_reach",
+  "aosr.gradient.direct_plan",
   "aosr.gradient.direct_start",
+  "aosr.gradient.direct_reach",
+  "aosr.gradient.direct_finish",
+  "aosr.gradient.formal_04",
   "aosr.gradient.legacy_documents",
   "aosr.gradient.job_actions",
 ]
@@ -479,11 +589,9 @@ surrogate_setting_keys = [
 # 舊替身每一支的讀者，寫「舊替身 -> 原讀者=承接檔」。合法的計算下行裡還含舊替身的，讀者要全部寫在這裡，多一支就紅；
 # 其他舊替身平常不用寫，只有拆檔時才寫承接的那一支。原讀者要真的在範圍起點那一版讀過它。
 surrogate_readers = [
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.cli=aosr.gradient.cli",
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.endpoint_run=aosr.gradient.endpoint_run",
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.run=aosr.gradient.run",
   "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_build=aosr.gradient.surrogate_build",
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_guard=aosr.gradient.surrogate_guard",
 ]
 # 降階段的名字與設定鍵：新鏈上任何一支檔（混合檔也算）定義、匯入、點屬性或當鍵去拿都紅，防止換一支檔名再端回來。
 surrogate_symbols = [
@@ -657,10 +765,7 @@ reason = "搜尋報告沿用低頻的顯示文字"
 source = "gui"
 target = "aosr.physics.fem_reduced_store"
 readers = [
-  "aosr.gui.gradient_jobs=aosr.gui.gradient_jobs",
-  "aosr.gui.gradient_resumable=aosr.gui.gradient_resumable",
   "aosr.gui.gradient_same=aosr.gui.gradient_same",
-  "aosr.gui.own_files=aosr.gui.own_files",
   "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
 ]
 reason = "最佳化材料頁讀舊替身的存檔；替身退出網頁時歸零"
@@ -669,9 +774,6 @@ reason = "最佳化材料頁讀舊替身的存檔；替身退出網頁時歸零"
 source = "gui"
 target = "aosr.physics.fem_reduced_receipt"
 readers = [
-  "aosr.gui.gradient_jobs=aosr.gui.gradient_jobs",
-  "aosr.gui.gradient_resumable=aosr.gui.gradient_resumable",
-  "aosr.gui.own_files=aosr.gui.own_files",
   "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
 ]
 reason = "最佳化材料頁讀舊替身的收據；替身退出網頁時歸零"

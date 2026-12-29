@@ -80,18 +80,18 @@ reason = "房型匯入、立體預覽和頁面間共用的房間資料。"
 
 [[map]]
 paths = ["src/aosr/gui/static/gradient.*", "src/aosr/gui/static/gradient_pair.js", "src/aosr/gui/static/zone_map_view.js", "src/aosr/gui/gradient_*.py"]
-tests = ["tests/engine/test_gui_gradient*", "tests/engine/test_gradient_*identity*", "tests/engine/slow_gui_gradient_jobs.py"]
+tests = ["tests/engine/test_gui_gradient*", "tests/engine/test_gui_formal_judge.py", "tests/engine/test_gradient_*identity*", "tests/engine/slow_gui_gradient_jobs.py"]
 source = "人工"
 reason = "梯度頁與工作狀態。"
 
 [[map]]
 paths = ["src/aosr/gradient/*.py", "src/aosr/config/data/material_gradient.toml"]
-tests = ["tests/engine/test_material_gradient*", "tests/engine/slow_material_gradient*", "tests/engine/slow_gradient_endpoint_range_migration.py", "tests/engine/slow_six_category_endpoint.py"]
+tests = ["tests/engine/test_direct_*", "tests/engine/test_formal_04_real_report.py", "tests/engine/test_gui_formal_judge.py", "tests/engine/test_replay_*", "tests/engine/test_material_gradient*", "tests/engine/slow_material_gradient*", "tests/engine/slow_gradient_endpoint_range_migration.py", "tests/engine/slow_six_category_endpoint.py"]
 source = "人工"
 reason = "梯度共用程式與預設資料，由材料梯度命令列考卷及慢速端到端考卷使用。"
 
 [[map]]
-paths = ["src/aosr/physics/fem_*.py", "src/aosr/config/data/fem_reduced.toml"]
+paths = ["src/aosr/physics/fem_*.py", "src/aosr/config/data/fem_reduced.toml", "src/aosr/config/data/full_solve.toml"]
 tests = ["tests/engine/test_fem_reduced*", "tests/engine/slow_fem_gpu_fenics.py"]
 source = "人工"
 reason = "有限元素縮減模型讀寫與全尺寸 GPU 考卷。"

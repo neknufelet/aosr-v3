@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from math import inf, nextafter
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 
@@ -238,6 +238,8 @@ DEPTH_FIELD: Final = "thickness_m"
 # 給人看的名字（報告、網頁）；跟 EXTRA_FIELDS 一一對應。
 EXTRA_LABELS: Final[dict[str, str]] = {"thickness_m": "板厚", "slot_width_m": "縫寬", "slot_spacing_m": "縫距",
                                        "hole_diameter_m": "孔徑", "hole_spacing_m": "孔距"}
+# 棉那一層能調的欄位（#2208）：幾何不動，只換棉的規格。設定檔與材料庫都寫不出來，只有直接求解開跑時在程式裡組。
+WOOL_FIELDS: Final[tuple[str, ...]] = ("flow_resistivity_pa_s_m2",)
 
 
 class ExtraVariableSettings(BaseModel):
@@ -253,6 +255,7 @@ class ExtraVariableSettings(BaseModel):
     range_m: tuple[ExactFloat, ExactFloat]
     choices_m: tuple[ExactFloat, ...] | None = None
     initial_m: ExactFloat
+    fields: ClassVar[tuple[str, ...]] = EXTRA_FIELDS
 
     def words(self) -> str:
         return f"第 {self.layer} 層的 {self.field}"
@@ -264,8 +267,8 @@ class ExtraVariableSettings(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        if self.field not in EXTRA_FIELDS:
-            raise ValueError(f"{self.words()}：搜尋能另外調的只有 {list(EXTRA_FIELDS)}（棉厚與空腔是家族本來那兩格），收到 {self.field}")
+        if self.field not in self.fields:
+            raise ValueError(f"{self.words()}：搜尋能另外調的只有 {list(self.fields)}（棉厚與空腔是家族本來那兩格），收到 {self.field}")
         low, high = self.range_m
         if not 0.0 < low:
             raise ValueError(f"{self.words()}：下限要大於 0，不准到零（最薄的板、最窄的槽、最小的孔），收到 {self.range_m}")
@@ -280,6 +283,13 @@ class ExtraVariableSettings(BaseModel):
         if not low <= self.initial_m <= high or (choices is not None and self.initial_m not in choices):
             raise ValueError(f"{self.words()}：初值 {self.initial_m} 要在範圍 {self.range_m} 內（有規格要是其中一個）")
         return self
+
+
+class WoolVariableSettings(ExtraVariableSettings):
+    """棉那一層的可調參數（#2208）：格子同上，但三個數照那一格自己的單位（流阻率是 Pa·s/m²），不是公尺。
+    從設定檔讀進來的一律是上面那一類、收不到棉的欄位；這一類只由直接求解的開跑程式組。"""
+
+    fields: ClassVar[tuple[str, ...]] = WOOL_FIELDS
 
 
 class StackedBoards(BaseModel):

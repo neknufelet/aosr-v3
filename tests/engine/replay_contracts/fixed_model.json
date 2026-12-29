@@ -1,0 +1,160 @@
+{
+ "contract": "2.1 → 2.2：網格與固定矩陣交給求解的 FixedModel",
+ "version": "FixedModel.v1",
+ "producer": "整合席手寫（#2208 M1）",
+ "basis": "手算",
+ "command": "uv run pytest tests/engine/test_replay_physics.py -k fixed_model",
+ "compare": "聲壓與導數對手算式，相對差 1e-14 以內；摘要在另一個行程重建要逐字相同，只用來發現改版",
+ "input": {
+  "matrix": "[[2+i, 1], [1, 3-i]]",
+  "how": "i 來自牆面導納 y＝1/(ω·密度)；第二格的 −i 來自剛度係數 1−i；第三個係數只乘質量項，值是 1（空氣）",
+  "input_digest": "replay-hand-2x2",
+  "frequencies_hz": [
+   40.0,
+   100.0
+  ],
+  "sound_speed_m_s": 343.0,
+  "density_kg_m3": 1.2,
+  "stiffness": [
+   [
+    2.0,
+    1.0
+   ],
+   [
+    1.0,
+    3.0
+   ]
+  ],
+  "mass": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ]
+  ],
+  "bases": [
+   [
+    "wall",
+    "admittance",
+    [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.0
+     ]
+    ]
+   ],
+   [
+    "plate",
+    "stiffness",
+    [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ]
+   ],
+   [
+    "air",
+    "mass",
+    [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0
+     ]
+    ]
+   ]
+  ],
+  "loads": {
+   "S0": [
+    1.0,
+    0.0
+   ],
+   "S1": [
+    0.0,
+    5.0
+   ]
+  },
+  "samples": {
+   "P0": [
+    0.0,
+    1.0
+   ],
+   "P1": [
+    2.0,
+    0.0
+   ]
+  }
+ },
+ "expected": {
+  "how": "行列式 6+i；S0→P0 是 −1/(6+i)；對第一個對角加實參數的導數是 (3−i)/(6+i)²，再乘導納項的倍率 iω·密度",
+  "determinant": [
+   6.0,
+   1.0
+  ],
+  "pressure_S0": {
+   "P0": [
+    -0.16216216216216217,
+    0.02702702702702703
+   ],
+   "P1": [
+    0.918918918918919,
+    -0.4864864864864865
+   ]
+  },
+  "d_first_diagonal": [
+   0.0679327976625274,
+   -0.05186267348429511
+  ],
+  "digest": "fixed-model-v1:85cac81103d9358151e277149ecf43c0a8b37fff288e84999ebc963f0a5cfcb7"
+ },
+ "rejects": [
+  {
+   "name": "改了版本",
+   "at": [
+    "content",
+    "version"
+   ],
+   "value": "FixedModel.v0",
+   "says": "版本"
+  },
+  {
+   "name": "索引換序",
+   "swap": [
+    "indices",
+    "stiffness",
+    "mass"
+   ],
+   "says": "遞增"
+  },
+  {
+   "name": "陣列截短",
+   "shorten": "stiffness",
+   "says": "形狀"
+  },
+  {
+   "name": "檔案截斷",
+   "truncate": true,
+   "says": "檔案讀不完整"
+  },
+  {
+   "name": "座位換序沒重算摘要",
+   "reorder": "receivers",
+   "says": "摘要"
+  }
+ ]
+}

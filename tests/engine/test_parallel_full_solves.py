@@ -45,6 +45,6 @@ def test_worker_propagates_residual_and_value_errors(tmp_path: Path) -> None:
     _probe("errors", tmp_path)
 
 
-@pytest.mark.parametrize("case", ["invalid", "environment", "cli", "cli_forwarding", "zoned"])
+@pytest.mark.parametrize("case", ["invalid", "environment", "zoned"])  # 命令列那兩條在 test_old_flow_controls.py
 def test_worker_contracts(case: str, tmp_path: Path) -> None:
     _probe(case, tmp_path)

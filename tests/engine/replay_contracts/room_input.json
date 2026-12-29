@@ -1,0 +1,536 @@
+{
+ "contract": "1 → 2.1：外層翻譯交給網格的 SlabRoomInput",
+ "version": "SlabRoomInput.v1",
+ "producer": "整合席手寫（#2208 M1）",
+ "basis": "手算",
+ "command": "uv run pytest tests/engine/test_replay_physics.py -k room_input",
+ "compare": "鍵、次序、圖層、切面逐項相等；法向與體積、面積對手算值，相對差 1e-9 以內；摘要只用來發現改版",
+ "input": {
+  "rectangle": {
+   "source_version": "public-small-room.v1",
+   "length_unit": "m",
+   "frequency_unit": "Hz",
+   "room_m": [
+    4.5,
+    3.5,
+    2.6
+   ],
+   "sources": {
+    "left": [
+     1.0,
+     1.3,
+     1.2
+    ],
+    "right": [
+     1.0,
+     2.5,
+     1.2
+    ]
+   },
+   "receivers": {
+    "main": [
+     3.2,
+     1.9,
+     1.2
+    ],
+    "front": [
+     3.3,
+     1.9,
+     1.2
+    ]
+   },
+   "frequencies_hz": [
+    40.0,
+    90.0
+   ],
+   "mesh": {
+    "max_frequency_hz": 100.0,
+    "elements_per_wavelength": 6,
+    "sound_speed_m_s": 343.0,
+    "random_seed": 1,
+    "weld_m": 0.0001
+   },
+   "corner_cut_m": null,
+   "zones": {
+    "x0": [
+     [
+      "b",
+      [
+       2.3333333333333335,
+       3.5
+      ],
+      [
+       0.0,
+       2.6
+      ]
+     ],
+     [
+      "a",
+      [
+       0.0,
+       2.3333333333333335
+      ],
+      [
+       0.0,
+       2.6
+      ]
+     ]
+    ]
+   },
+   "keys": [
+    [
+     "floor",
+     ""
+    ],
+    [
+     "ceiling",
+     ""
+    ],
+    [
+     "x0",
+     "b"
+    ],
+    [
+     "x0",
+     "a"
+    ],
+    [
+     "xL",
+     ""
+    ],
+    [
+     "y0",
+     ""
+    ],
+    [
+     "yL",
+     ""
+    ]
+   ],
+   "cuts_m": {
+    "a": [
+     0.05,
+     0.1
+    ]
+   }
+  },
+  "slanted": {
+   "source_version": "public-small-room.v1",
+   "length_unit": "m",
+   "frequency_unit": "Hz",
+   "room_m": [
+    4.5,
+    3.5,
+    2.6
+   ],
+   "sources": {
+    "left": [
+     1.0,
+     1.3,
+     1.2
+    ],
+    "right": [
+     1.0,
+     2.5,
+     1.2
+    ]
+   },
+   "receivers": {
+    "main": [
+     3.2,
+     1.9,
+     1.2
+    ],
+    "front": [
+     3.3,
+     1.9,
+     1.2
+    ]
+   },
+   "frequencies_hz": [
+    40.0,
+    90.0
+   ],
+   "mesh": {
+    "max_frequency_hz": 100.0,
+    "elements_per_wavelength": 6,
+    "sound_speed_m_s": 343.0,
+    "random_seed": 1,
+    "weld_m": 0.0001
+   },
+   "corner_cut_m": [
+    0.8,
+    0.6
+   ],
+   "zones": {
+    "front_left": [
+     [
+      "b",
+      [
+       0.5,
+       1.0
+      ],
+      [
+       0.0,
+       2.6
+      ]
+     ],
+     [
+      "a",
+      [
+       0.0,
+       0.5
+      ],
+      [
+       0.0,
+       2.6
+      ]
+     ]
+    ]
+   },
+   "keys": [
+    [
+     "floor",
+     ""
+    ],
+    [
+     "ceiling",
+     ""
+    ],
+    [
+     "x0",
+     ""
+    ],
+    [
+     "xL",
+     ""
+    ],
+    [
+     "y0",
+     ""
+    ],
+    [
+     "yL",
+     ""
+    ],
+    [
+     "front_left",
+     "b"
+    ],
+    [
+     "front_left",
+     "a"
+    ]
+   ],
+   "cuts_m": {
+    "a": [
+     0.05,
+     0.1
+    ]
+   }
+  }
+ },
+ "expected": {
+  "rectangle": {
+   "patches": [
+    [
+     "floor",
+     "",
+     "floor",
+     [
+      0,
+      0,
+      1
+     ]
+    ],
+    [
+     "ceiling",
+     "",
+     "ceiling",
+     [
+      0,
+      0,
+      -1
+     ]
+    ],
+    [
+     "x0",
+     "b",
+     "front.b",
+     [
+      1,
+      0,
+      0
+     ]
+    ],
+    [
+     "x0",
+     "a",
+     "front.a",
+     [
+      1,
+      0,
+      0
+     ]
+    ],
+    [
+     "xL",
+     "",
+     "back",
+     [
+      -1,
+      0,
+      0
+     ]
+    ],
+    [
+     "y0",
+     "",
+     "left",
+     [
+      0,
+      1,
+      0
+     ]
+    ],
+    [
+     "yL",
+     "",
+     "right",
+     [
+      0,
+      -1,
+      0
+     ]
+    ]
+   ],
+   "fixed_layers": [],
+   "mesh": {
+    "how": "空腔與棉各是 7/3 × 2.6 × 0.05；空氣是 4.5 × 3.5 × 2.6 減掉這兩層；a 區原牆 7/3 × 2.6",
+    "cavity_m3": 0.3033333333333334,
+    "wool_m3": 0.3033333333333334,
+    "air_m3": 40.343333333333334,
+    "wall_a_m2": 6.066666666666667,
+    "wall_b_m2": 3.033333333333333
+   }
+  },
+  "slanted": {
+   "how": "沿前牆 0.8、沿側牆 0.6，斜邊由 (0, 0.8) 到 (0.6, 0)、長 1.0，朝房間的法向是 (0.8, 0.6, 0)",
+   "patches": [
+    [
+     "floor",
+     "",
+     "floor",
+     [
+      0,
+      0,
+      1
+     ]
+    ],
+    [
+     "ceiling",
+     "",
+     "ceiling",
+     [
+      0,
+      0,
+      -1
+     ]
+    ],
+    [
+     "x0",
+     "",
+     "front",
+     [
+      1,
+      0,
+      0
+     ]
+    ],
+    [
+     "xL",
+     "",
+     "back",
+     [
+      -1,
+      0,
+      0
+     ]
+    ],
+    [
+     "y0",
+     "",
+     "left",
+     [
+      0,
+      1,
+      0
+     ]
+    ],
+    [
+     "yL",
+     "",
+     "right",
+     [
+      0,
+      -1,
+      0
+     ]
+    ],
+    [
+     "front_left",
+     "b",
+     "front_left.b",
+     [
+      0.8,
+      0.6,
+      0
+     ]
+    ],
+    [
+     "front_left",
+     "a",
+     "front_left.a",
+     [
+      0.8,
+      0.6,
+      0
+     ]
+    ]
+   ],
+   "fixed_layers": [],
+   "mesh": {
+    "how": "a 區在斜邊上寬 0.5，兩層各是 0.5 × 2.6 × 0.05；空氣是 4.5 × 3.5 × 2.6 減掉切角的 0.8 × 0.6 ÷ 2 × 2.6 再減這兩層；a、b 兩區原牆各 0.5 × 2.6",
+    "cavity_m3": 0.065,
+    "wool_m3": 0.065,
+    "air_m3": 40.196,
+    "wall_a_m2": 1.3,
+    "wall_b_m2": 1.3
+   }
+  }
+ },
+ "rejects": [
+  {
+   "name": "長度單位寫成公釐",
+   "at": [
+    "length_unit"
+   ],
+   "value": "mm",
+   "says": "長度只收"
+  },
+  {
+   "name": "頻率單位寫錯",
+   "at": [
+    "frequency_unit"
+   ],
+   "value": "kHz",
+   "says": "頻率只收"
+  },
+  {
+   "name": "交換 b、a 兩區",
+   "at": [
+    "keys"
+   ],
+   "value": [
+    [
+     "floor",
+     ""
+    ],
+    [
+     "ceiling",
+     ""
+    ],
+    [
+     "x0",
+     "a"
+    ],
+    [
+     "x0",
+     "b"
+    ],
+    [
+     "xL",
+     ""
+    ],
+    [
+     "y0",
+     ""
+    ],
+    [
+     "yL",
+     ""
+    ]
+   ],
+   "says": "分區順序"
+  },
+  {
+   "name": "漏一片面",
+   "at": [
+    "keys"
+   ],
+   "value": [
+    [
+     "floor",
+     ""
+    ],
+    [
+     "ceiling",
+     ""
+    ],
+    [
+     "x0",
+     "b"
+    ],
+    [
+     "x0",
+     "a"
+    ],
+    [
+     "xL",
+     ""
+    ],
+    [
+     "y0",
+     ""
+    ]
+   ],
+   "says": "照牆序完整覆蓋"
+  },
+  {
+   "name": "切面由深到淺",
+   "at": [
+    "cuts_m",
+    "a"
+   ],
+   "value": [
+    0.1,
+    0.05
+   ],
+   "says": "切面"
+  },
+  {
+   "name": "座標誤用公釐",
+   "at": [
+    "sources",
+    "left"
+   ],
+   "value": [
+    1000.0,
+    1300.0,
+    1200.0
+   ],
+   "says": "喇叭 left .*單位要用公尺"
+  },
+  {
+   "name": "頻率軸反序",
+   "at": [
+    "frequencies_hz"
+   ],
+   "value": [
+    90.0,
+    40.0
+   ],
+   "says": "遞增"
+  }
+ ]
+}

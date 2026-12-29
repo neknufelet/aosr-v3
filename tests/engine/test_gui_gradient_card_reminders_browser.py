@@ -45,7 +45,7 @@ def test_a_blocked_resume_names_the_card_it_needs(browser: Browser, tmp_path: Pa
     """抓舊的一跑在 0 號卡、下拉選 1 號卡時按接續，畫面說成 1 號卡忙（其實是原來那張忙）。"""
     data_dir, launcher = _data(tmp_path), FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    old = jobs.start(NAME, GradientRequest(gpu_index=0))
+    old = jobs.start(NAME, GradientRequest(gpu_index=0))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, old)
     _finish(data_dir, launcher, old, EXIT_STOPPED)
     launcher.active.add(ELSEWHERE)

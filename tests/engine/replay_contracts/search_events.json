@@ -1,0 +1,114 @@
+{
+ "contract": "3.2 → 3.3：找法交給保存的決策事件",
+ "version": "ledger v8 ＋ templates v5 ＋ result v11",
+ "producer": "整合席手寫（#2208 M1）",
+ "basis": "手算",
+ "command": "uv run pytest tests/engine/test_replay_search.py -k events",
+ "compare": "兩本帳的事件逐項相等；在任一次求值前停下再接，兩本帳與結果檔要跟一口氣跑完的逐位元相同（時鐘固定）",
+ "input": {
+  "how": "流阻率 8000 到 16000 的一條直線，越大分數越低；從 12000 起步；時鐘每看一次走 0.5 秒",
+  "curve": [
+   [
+    8000.0,
+    3.0
+   ],
+   [
+    16000.0,
+    2.0
+   ]
+  ],
+  "start": 12000.0,
+  "tick_s": 0.5,
+  "notes": {
+   "12000.0": [
+    2e-13,
+    2
+   ],
+   "16000.0": [
+    1e-13,
+    1
+   ]
+  }
+ },
+ "expected": {
+  "ledger": [
+   [
+    "descent",
+    12000.0,
+    2.5,
+    null,
+    0.5
+   ],
+   [
+    "descent",
+    16000.0,
+    2.0,
+    "梯度夠小",
+    0.5
+   ],
+   [
+    "snap",
+    16000.0,
+    2.0,
+    null,
+    0.5
+   ],
+   [
+    "retune",
+    16000.0,
+    2.0,
+    "步長到下限",
+    0.5
+   ],
+   [
+    "round_decision",
+    16000.0,
+    2.0,
+    "沒有候選",
+    0.5
+   ]
+  ],
+  "templates": [
+   [
+    "template_decision",
+    16000.0,
+    2.0,
+    "沒有可換的樣板",
+    0.0
+   ]
+  ],
+  "result": {
+   "value": 2.0,
+   "max_residual": 2e-13,
+   "max_refinement_steps": 2,
+   "stop_reason": "沒有可換的樣板"
+  },
+  "evaluations": 5
+ },
+ "rejects": [
+  {
+   "name": "輸入版本不同",
+   "changes": {
+    "input_version": "v-b"
+   },
+   "says": "input_version"
+  },
+  {
+   "name": "固定模型不同",
+   "changes": {
+    "direct_model_digest": "5555555555555555555555555555555555555555555555555555555555555555"
+   },
+   "says": "direct_model_digest"
+  },
+  {
+   "name": "已經有帳本又從頭開",
+   "restart": true,
+   "says": "Errno 17.*ledger\\.jsonl"
+  },
+  {
+   "name": "帳本中間少一列",
+   "drop_row": 1,
+   "says": "第 1 列的步序是 2.*從 0 連號"
+  }
+ ]
+}

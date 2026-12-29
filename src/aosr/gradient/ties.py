@@ -17,12 +17,12 @@ from numpy.typing import ArrayLike
 from pydantic import AfterValidator
 
 from aosr.config.material_gradient import NONE_TARGET, is_fixed_target, target_order
-from aosr.gradient.boundary import patch_key
+from aosr.geometry.patch_keys import patch_key
 from aosr.gradient.depth_fit import ZoneRange, family_fits, fitting_family, narrowed_family
 
 if TYPE_CHECKING:
     from aosr.config.material_gradient import MaterialGradientSettings
-    from aosr.gradient.material_gradient import SurfaceDesign
+    from aosr.gradient.surface_design import SurfaceDesign
 
 TiePairs = tuple[tuple[str, str], ...]
 

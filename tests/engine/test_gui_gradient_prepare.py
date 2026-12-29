@@ -246,7 +246,7 @@ def test_prepare_rebuilds_with_replace_for_untrained_and_gate_refused_slots(tmp_
     second_dir = _data(tmp_path / "refused", surrogate=True)
     second_launcher = FakeLauncher()
     jobs = _jobs(second_dir, second_launcher)
-    refused = jobs.start(NAME, GradientRequest())
+    refused = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     refused_id = str(refused["job_id"])
     (second_dir / "gradient" / refused_id / "steps" / "0.log").write_text(REFUSED + "\n", encoding="utf-8")
     _finish(second_dir, second_launcher, refused, 1)

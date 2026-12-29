@@ -201,10 +201,10 @@ def test_allowed_cpu_cores_is_positive() -> None:
                                                        ("cpu", 9, False)])
 def test_endpoint_check_uses_the_table(device: Literal["cpu", "gpu"], workers: int, ok: bool) -> None:
     if ok:
-        assert cli.checked_endpoint_compute(device, workers).startswith("實際：")
+        assert cli.checked_endpoint_compute(device, workers).startswith("實際：")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     else:
         with pytest.raises(ComputeSpecMismatch):
-            cli.checked_endpoint_compute(device, workers)
+            cli.checked_endpoint_compute(device, workers)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_single_core_endpoint_is_refused_before_any_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,7 +235,7 @@ def test_endpoint_reports_single_process_reflections_before_spawn(
         monkeypatch.setenv(name, "2")
     monkeypatch.setattr(subprocess, "Popen", intercept)
     with pytest.raises(SpawnReached):
-        cli._spawn_and_wait(tmp_path, "endpoint", 0, device="gpu")
+        cli._spawn_and_wait(tmp_path, "endpoint", 0, device="gpu")  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     layout = "實際：處理器 1 核（1 行程 × 1 緒）"
     assert capsys.readouterr().err.splitlines() == [f"算終點 ism_room_run {layout}", f"算終點 art_room_run {layout}"]
 
@@ -250,7 +250,7 @@ def test_endpoint_stops_before_spawn_when_reflection_table_changes(
     change_reflection_table(tmp_path / "compute_devices.toml", monkeypatch, "ism_room_run")
     monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
     with pytest.raises(ComputeSpecMismatch, match="ism_room_run.*不准單核"):
-        cli._spawn_and_wait(tmp_path, "endpoint", 0)
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_endpoint_checks_thread_count_in_child_environment(
@@ -264,7 +264,7 @@ def test_endpoint_checks_thread_count_in_child_environment(
     monkeypatch.setattr(runtime, "child_process_env", wrong_threads)
     monkeypatch.setattr(subprocess, "Popen", forbid_child_spawn)
     with pytest.raises(ComputeSpecMismatch, match="實際是 1 行程 × 2 緒"):
-        cli._spawn_and_wait(tmp_path, "endpoint", 0)
+        cli._spawn_and_wait(tmp_path, "endpoint", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,7 +281,7 @@ def test_gradient_web_cache_reaches_the_worker(tmp_path: Path, monkeypatch: pyte
 
     monkeypatch.setattr(subprocess, "Popen", intercept)
     with pytest.raises(SpawnReached):
-        cli._spawn_and_wait(tmp_path, "start", 0)
+        cli._spawn_and_wait(tmp_path, "start", 0)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert captured[0].get(CACHE_SETTINGS[0]) == str(cache)
 
 
@@ -289,20 +289,20 @@ def test_web_endpoint_arguments_follow_the_table(tmp_path: Path) -> None:
     """網頁開的算終點一定帶比對；人選處理器時照規定表開多核。"""
     from aosr.gui.gradient_jobs import endpoint_arguments
 
-    assert endpoint_arguments(tmp_path, "gpu") == ["endpoint", str(tmp_path), "--device", "gpu", "--compute-check"]
-    assert endpoint_arguments(tmp_path, "cpu") == ["endpoint", str(tmp_path), "--device", "cpu", "--compute-check",
+    assert endpoint_arguments(tmp_path, "gpu") == ["endpoint", str(tmp_path), "--device", "gpu", "--compute-check"]  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert endpoint_arguments(tmp_path, "cpu") == ["endpoint", str(tmp_path), "--device", "cpu", "--compute-check",  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                                    "--workers", str(stage_cpu_cores("endpoint"))]
-    args = cli._parser().parse_args(endpoint_arguments(tmp_path, "cpu"))
-    assert cli.checked_endpoint_compute(args.device, args.workers).startswith("實際：處理器 6 核")
+    args = cli._parser().parse_args(endpoint_arguments(tmp_path, "cpu"))  # type: ignore[arg-type, call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert cli.checked_endpoint_compute(args.device, args.workers).startswith("實際：處理器 6 核")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_search_check_on_cpu_reports_the_allowed_cores(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 16)
-    assert cli.checked_search_compute("cpu") == "實際：處理器 8 核（1 行程 × 8 緒；人選了退回處理器）"
-    assert cli.checked_search_compute("gpu") == "實際：顯卡 1 張"
+    assert cli.checked_search_compute("cpu") == "實際：處理器 8 核（1 行程 × 8 緒；人選了退回處理器）"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert cli.checked_search_compute("gpu") == "實際：顯卡 1 張"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     monkeypatch.setattr(compute_devices, "allowed_cpu_cores", lambda: 1)
     with pytest.raises(ComputeSpecMismatch, match="不准單核"):
-        cli.checked_search_compute("cpu")
+        cli.checked_search_compute("cpu")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def _start_arguments(tmp_path: Path, *extra: str) -> list[str]:
@@ -317,7 +317,7 @@ def test_start_check_stops_before_any_file_is_read(tmp_path: Path, monkeypatch: 
     def forbidden(*args: object, **kwargs: object) -> object:
         pytest.fail("比對沒過就不准讀方案檔與替身")
 
-    monkeypatch.setattr(cli.StartInputs, "read", forbidden)
+    monkeypatch.setattr(cli.StartInputs, "read", forbidden)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(ComputeSpecMismatch, match="第三階段搜材料.*不准單核"):
         cli._start(cli._parser().parse_args(_start_arguments(tmp_path, "--device", "cpu", "--compute-check")))
 
@@ -330,14 +330,14 @@ def test_single_worker_fixed_check_on_cpu_stops_before_any_file_is_read(tmp_path
     def forbidden(*args: object, **kwargs: object) -> object:
         pytest.fail("比對沒過就不准讀方案檔與替身")
 
-    monkeypatch.setattr(cli.StartInputs, "read", forbidden)
+    monkeypatch.setattr(cli.StartInputs, "read", forbidden)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     args = cli._parser().parse_args(_start_arguments(tmp_path, "--device", "cpu", "--allowed", "x0=fixed:a",
                                                      "--compute-check"))
     with pytest.raises(ComputeSpecMismatch, match="開跑前固定材料核對.*不准單核"):
         cli._start(args)
-    assert cli.checked_fixed_compute("cpu", 4).startswith("實際：處理器 4 核")
+    assert cli.checked_fixed_compute("cpu", 4).startswith("實際：處理器 4 核")  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     with pytest.raises(ComputeSpecMismatch, match="不准單核"):
-        cli.checked_fixed_compute("cpu", 1)
+        cli.checked_fixed_compute("cpu", 1)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_resume_check_stops_before_the_lock_and_any_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -397,6 +397,6 @@ def _call_fixed_checks(monkeypatch: pytest.MonkeyPatch, *, device: Literal["cpu"
     monkeypatch.setattr(fixed_surfaces, "ranged_starts", lambda designs, ranges: ())
     model = cast(ReducedModel, SimpleNamespace(frequencies_hz=(20.0,)))
     scheme = cast(Scheme, SimpleNamespace(scene=SimpleNamespace(density_kg_m3=1.2, sound_speed_m_s=343.0)))
-    cli._fixed_candidate_checks(model, cast(FullOperators, object()), (), {}, (), scheme, workers, Path("rom.npz"),
+    cli._fixed_candidate_checks(model, cast(FullOperators, object()), (), {}, (), scheme, workers, Path("rom.npz"),  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                                 configuration={}, carryover=True, device=device, compute_check=True)
 

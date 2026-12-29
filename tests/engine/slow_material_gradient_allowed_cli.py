@@ -122,7 +122,7 @@ def _record_training(directory: Path, user: Path, allowed: tuple[str, ...]) -> N
     """照建模命令列（``surrogate_build._open``）組這一場的材料與固定材料候選，在 good/ 旁寫訓練說明。"""
     from aosr.config.material_gradient import fixed_target_id, load_material_gradient_settings
     from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-    from aosr.gradient.cli import user_entries
+    from aosr.gradient.cli import user_entries  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     from aosr.gradient.fixed_surfaces import expanded_allowed_targets, fixed_targets_of, parse_allowed_targets
     from aosr.gradient.surrogate_coverage import fixed_targets
 

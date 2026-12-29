@@ -1,0 +1,201 @@
+"""直接求解一場搜尋的設定：方案、材料庫與每一片的做法 → 起跑設計與每一片換得到哪些材料（#2208 M2）。
+
+命令列開跑、接續、終點與網頁預覽都走 :func:`search_setup` 這一支，所以四個地方看到的是同一組設定。起跑設計、准用清單、可調範圍、
+深度上限與左右成對照 :func:`aosr.gradient.start_config.start_configuration`，這裡不另寫規則。
+
+網頁行程在預覽時就叫這一支，所以**不准載入 JAX**，也不切網格、不求解。
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final, NamedTuple, Protocol
+
+from aosr.config.capabilities import CapabilityTable, load_capabilities
+from aosr.config.directivity_defaults import DirectivityDefaults, load_directivity_defaults
+from aosr.config.material_gradient import (
+    MOUNT_ON_WALL, NONE_TARGET, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
+)
+from aosr.config.paths import config_path
+from aosr.geometry.patch_keys import BoundaryKey, PatchKey, surface_id
+from aosr.gradient.depth_fit import ZoneRange, family_fit, narrowed_family
+from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, expanded_max_depths, expanded_ranges, fixed_targets_of
+from aosr.gradient.start_config import presets_table, start_configuration
+from aosr.gradient.surface_design import SurfaceDesign, design_template_material
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.library import FixedEntry
+from aosr.materials.search_library import (
+    PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
+)
+from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.reporting.scheme_coordinates import PairInputs, scheme_patch_keys, scheme_points, wall_materials_from_inputs
+from aosr.reporting.stage_three_plan import checked_corner_ties, pinned_corner_materials
+from aosr.reporting.validation import checked_scheme_inputs
+
+MOUNTED_TEXT: Final = "這裡已經貼著材料，不能再貼一層；要搜尋請用還沒貼東西的那一份方案"
+
+
+class UnsupportedDirectScheme(ValueError):
+    """直接求解排不出來的方案或材料；訊息講是哪一樣。``surface`` 是出在哪一片（面片代號），畫面自己換成牆名。"""
+
+    def __init__(self, text: str, surface: str | None = None) -> None:
+        super().__init__(text if surface is None else f"{surface}：{text}")
+        self.text, self.surface = text, surface
+
+
+class SearchInputs(Protocol):
+    """排一場搜尋要的全部輸入；開跑請求與 ``project.json`` 各自都有這幾格。"""
+
+    @property
+    def settings_path(self) -> str: ...
+    @property
+    def capabilities_path(self) -> str: ...
+    @property
+    def purpose(self) -> str: ...
+    @property
+    def presets(self) -> tuple[str | None, ...]: ...
+    @property
+    def mount(self) -> Mount: ...
+    @property
+    def fixed_surfaces(self) -> dict[str, str]: ...
+    @property
+    def max_depths(self) -> dict[str, float]: ...
+    @property
+    def max_steps(self) -> int | None: ...
+    @property
+    def materials_path(self) -> str | None: ...
+    @property
+    def materials_sha256(self) -> str | None: ...
+    @property
+    def allowed_targets(self) -> dict[str, tuple[str, ...]]: ...
+    @property
+    def ties(self) -> tuple[tuple[str, str], ...]: ...
+    @property
+    def ranges(self) -> dict[str, dict[str, ZoneRange]]: ...
+
+
+class SearchRoom(NamedTuple):
+    """照用途核過的方案：每一對喇叭座位的輸入（鍵是「喇叭、座位」）、每一片的代號與它原本的牆。"""
+
+    scheme: Scheme
+    scored: Scheme
+    pairs: PairInputs
+    names: dict[PatchKey, str]
+    kept: dict[BoundaryKey, SurfaceMaterial]
+
+
+class SearchSetup(NamedTuple):
+    """一場搜尋的設定。各表都展開到面片：``fixed`` 是不搜的片、``caps`` 是個案深度上限、``allowed`` 是准用清單。"""
+
+    room: SearchRoom
+    settings: MaterialGradientSettings
+    table: tuple[PresetMaterial, ...]
+    designs: tuple[SurfaceDesign, ...]
+    mount: Mount
+    fixed: dict[str, str]
+    caps: dict[str, float]
+    allowed: dict[str, tuple[str, ...]]
+    ties: tuple[tuple[str, str], ...]
+    ranges: dict[str, dict[str, ZoneRange]]
+
+    @property
+    def materials(self) -> SearchMaterials:
+        return SearchMaterials(self.settings, self.table, ())
+
+    @property
+    def starts(self) -> dict[str, str | None]:
+        """要搜的片 → 起跑的構造；None 是從原本的牆開始。"""
+        return {design.surface_id: design.preset_id for design in self.designs if design.surface_id not in self.fixed}
+
+    @property
+    def placed(self) -> dict[str, SurfaceMaterial]:
+        """不搜的片放的是什麼材料。"""
+        found = {design.surface_id: design_template_material(design) or design.kept_material
+                 for design in self.designs if design.surface_id in self.fixed}
+        return {name: material for name, material in found.items() if material is not None}
+
+
+def product_tables(capabilities_path: Path) -> tuple[CapabilityTable, DirectivityDefaults]:
+    return load_capabilities(capabilities_path), load_directivity_defaults(config_path("directivity_defaults.toml"))
+
+
+def checked_room(scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults, purpose: str) -> SearchRoom:
+    """方案照正式評分的驗證核過，讀出每一片原本的牆。切了角卻沒給材料的斜牆照那一側側牆補上，跟網頁存方案那一支同一條。"""
+    pinned = pinned_corner_materials(scheme, capabilities=capabilities, directivity=directivity)
+    # 求解結果的聲源照方案喇叭的次序，評分要同一個次序。
+    channels = {channel.speaker_id: channel for channel in pinned.channel_group.channels}
+    group = pinned.channel_group.model_copy(update={"channels": tuple(channels[name] for name in scheme_points(pinned)[0])})
+    scored = pinned.model_copy(update={"purpose": purpose, "channel_group": group})
+    _, pairs = checked_scheme_inputs(scored, capabilities=capabilities, directivity=directivity)
+    kept = wall_materials_from_inputs(scored, next(iter(pairs.values()))[1])
+    return SearchRoom(pinned, scored, pairs, {key: surface_id(key) for key in scheme_patch_keys(pinned)}, kept)
+
+
+def scheme_surfaces(path: Path) -> list[str]:
+    """方案檔裡每一片的代號，照面片的順序。"""
+    return [surface_id(key) for key in scheme_patch_keys(load_scheme(path))]
+
+
+def snapshot_materials(inputs: SearchInputs) -> SearchMaterials:
+    """設定檔的家族＋材料快照的家族，步數上限與准用清單的固定材料也照這一場的輸入接好。"""
+    base = load_material_gradient_settings(Path(inputs.settings_path))
+    if (inputs.materials_path is None) != (inputs.materials_sha256 is None):
+        raise ValueError("材料快照的位置與摘要要一起給")
+    user_fixed: tuple[FixedEntry, ...] = ()
+    if inputs.materials_path is None or inputs.materials_sha256 is None:
+        found = SearchMaterials(base, presets_table(), ())
+    else:
+        snapshot = read_snapshot_entries(Path(inputs.materials_path), inputs.materials_sha256)
+        refuse_family_clash(base, snapshot.materials)
+        found, user_fixed = with_user_materials(base, presets_table(), snapshot.materials), snapshot.fixed
+    return this_run(found, inputs, user_fixed)
+
+
+def this_run(found: SearchMaterials, inputs: SearchInputs, user_fixed: Sequence[FixedEntry]) -> SearchMaterials:
+    """這一場另外指定的：步數上限換掉；准用清單裡的固定材料接在構造清單後面。"""
+    if inputs.max_steps is not None:
+        found = found._replace(settings=with_max_steps(found.settings, inputs.max_steps))
+    targets = fixed_targets_of(inputs.allowed_targets)
+    if targets:
+        found = found._replace(presets=(*found.presets, *fixed_candidates(targets, found.presets, user_fixed)))
+    return found
+
+
+def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMaterials) -> SearchSetup:
+    """每一片怎麼開始、換得到什麼；任何一格對不上就拒收，訊息講是哪一片。``materials`` 是 :func:`this_run` 接好的那一份。"""
+    names = tuple(room.names.values())
+    if len(inputs.presets) != len(names):
+        raise ValueError(f"起跑清單要給 {len(names)} 片（{'、'.join(names)}），收到 {len(inputs.presets)} 個")
+    fixed = expanded_fixed_surfaces(inputs.fixed_surfaces, names)
+    if inputs.mount == MOUNT_ON_WALL:
+        for key, wall in room.kept.items():
+            if isinstance(wall, MountedOnWall) and surface_id(key) not in fixed:
+                raise UnsupportedDirectScheme(MOUNTED_TEXT, surface_id(key))
+    designs, allowed = start_configuration(
+        room.kept, materials.settings, materials.presets, inputs.presets, mount=inputs.mount, fixed=inputs.fixed_surfaces,
+        caps=inputs.max_depths, allowed=inputs.allowed_targets, ties=inputs.ties, ranges=inputs.ranges)
+    scene = room.scheme.scene
+    checked_corner_ties(scene.plan, scene.room_m, inputs.ties)  # 斜牆分區只准左右對稱成對
+    return SearchSetup(room, materials.settings, materials.presets, designs, inputs.mount,
+                       fixed, expanded_max_depths(inputs.max_depths, names), allowed,
+                       inputs.ties, expanded_ranges(inputs.ranges, names))
+
+
+def planned(scheme: Scheme, inputs: SearchInputs) -> SearchSetup:
+    """方案＋輸入 → 設定，兩步一次做完。"""
+    capabilities, directivity = product_tables(Path(inputs.capabilities_path))
+    return search_setup(checked_room(scheme, capabilities=capabilities, directivity=directivity, purpose=inputs.purpose), inputs,
+                        snapshot_materials(inputs))
+
+
+def reachable_targets(setup: SearchSetup) -> dict[str, tuple[str, ...]]:
+    """每一片真的換得到的目標。清單寫了就是清單；沒寫是全部家族與不貼，扣掉在深度上限之下放不下的（換樣板那一段也不會試它）。"""
+    found = {}
+    for name in setup.starts:
+        cap, narrowed = setup.caps.get(name, math.inf), setup.ranges.get(name, {})
+        fits = {family.id: family_fit(family if family.id not in narrowed else narrowed_family(family, narrowed[family.id]), cap).usable
+                for family in setup.settings.family}
+        listed: Sequence[str] = setup.allowed.get(name, (*fits, NONE_TARGET))
+        found[name] = tuple(target for target in listed if fits.get(target, True))
+    return found

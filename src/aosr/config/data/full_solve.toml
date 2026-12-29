@@ -1,0 +1,8 @@
+# 完整解（低頻有限元素每頻分解一次、修正到收解上限）的共用設定（#2208）。
+# 第四步正式重算、直解搜尋與舊替身建模讀的都是這一份；只放完整解本身的數字，建模選點的設定不准放進來。
+# 決策紙：docs/decisions/fem-reduced-model-holdout-score-ruler.md。
+# 修正目標（2^-40）不在這裡，住精度契約登記簿 fem_gpu_refinement_target。
+
+[full_solve]
+# 每次完整解的相對殘差 ‖b−Au‖/‖b‖ 超過這個值就報錯，不收這個解。
+full_solve_max_relative_residual = 1.0e-9

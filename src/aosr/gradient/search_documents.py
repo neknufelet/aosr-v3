@@ -1,59 +1,50 @@
-"""牆面材料梯度搜尋的兩份檔長什麼樣：``project.json``（這一次的輸入與身分）與 ``result.json``（交給終點的最後配置）。
+"""舊替身流程的 ``project.json`` v1：這一次的輸入與身分、資料夾名怎麼算（#1628 從 ``aosr.gradient.run`` 拆出來）。
 
-從 ``aosr.gradient.run`` 拆出來（#1628，那一支貼著單檔行數上限）：版本代號、檔案內容的型別、資料夾名怎麼算、讀寫與各種摘要。
-這裡只認資料，不跑搜尋、不開替身；各版本的來歷見 ``run`` 開頭。呼叫端照舊從 ``run`` 拿，那邊明示再匯出。
+#2208 起只准讀，不再寫新的。跟求解方式無關的那幾樣（結果檔、直接求解的專案、讀寫與摘要）正本在 ``result_documents``，
+這裡照原名接出去；呼叫端照舊從 ``run`` 拿。只認資料，不跑搜尋、不開替身；各版本的來歷見 ``run`` 開頭。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import math
-import os
-import tempfile
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, Mount
-from aosr.gradient.boundary import partition_identity, scheme_patch_keys
+from aosr.config.material_gradient import MOUNT_RIGID, Mount
+from aosr.geometry.patch_keys import partition_identity
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_candidates import FixedCandidateCheck
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_fixed_depth_conflicts, check_surface_left,
 )
-from aosr.gradient.folder_files import PROJECT_FILE, RESULT_FILE
+from aosr.gradient.folder_files import PROJECT_FILE
 from aosr.gradient.gpu import Device, LegacyPrecisionComparison, PrecisionComparison
-from aosr.gradient.material_gradient_ledger import OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT
+from aosr.gradient.result_documents import (
+    Components as Components, direct_gradient_id as direct_gradient_id,
+    DIRECT_MOUNTED_RESULT_VERSION as DIRECT_MOUNTED_RESULT_VERSION, DIRECT_PROJECT_VERSION as DIRECT_PROJECT_VERSION,
+    DIRECT_RESULT_VERSION as DIRECT_RESULT_VERSION, DIRECT_RESULT_VERSIONS as DIRECT_RESULT_VERSIONS,
+    DirectProject as DirectProject, file_sha256 as file_sha256, GradientResult as GradientResult,
+    LEGACY_RESULT_VERSION as LEGACY_RESULT_VERSION, LEGACY_RESULT_VERSIONS as LEGACY_RESULT_VERSIONS,
+    LOW_FREQUENCY_MOUNTED_RESULT_VERSION as LOW_FREQUENCY_MOUNTED_RESULT_VERSION,
+    LOW_FREQUENCY_RESULT_VERSION as LOW_FREQUENCY_RESULT_VERSION, MOUNTED_RESULT_VERSION as MOUNTED_RESULT_VERSION,
+    now_text as now_text, OLD_RULER_MOUNTED_RESULT_VERSION as OLD_RULER_MOUNTED_RESULT_VERSION,
+    OLD_RULER_RESULT_VERSION as OLD_RULER_RESULT_VERSION, OLD_RULER_RESULT_VERSIONS as OLD_RULER_RESULT_VERSIONS,
+    parse_result as parse_result, read_direct_project as read_direct_project, RESULT_VERSION as RESULT_VERSION, Sha256 as Sha256,
+    StartCheck as StartCheck, SurfaceSpec as SurfaceSpec, write_json_atomic as write_json_atomic,
+)
 from aosr.gradient.surrogate_fixed_checks import check_units_covered
 from aosr.gradient.ties import Ties, checked_ties
 from aosr.physics.fem_reduced import checked_axis
 from aosr.physics.fem_reduced_boundary import PatchKeys, boundary_patches
 from aosr.physics.fem_reduced_check import PointHex, SurrogateSpotCheck
-from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_coordinates import scheme_patch_keys
 
 PROJECT_VERSION: Final = "aosr.material_gradient_project.v1"
-# 專案外殼仍向後相容、CPU 位元組不變；六類由目標指紋換版，舊顯卡比較另在接續閘門明拒。
-RESULT_VERSION: Final = "aosr.material_gradient_result.v8"
-# 六類、舊低頻尺（#2142 之前，剛背 v6、貼牆 v7）：報告准讀並標明舊尺，終點與接續不收。
-OLD_RULER_RESULT_VERSION: Final = "aosr.material_gradient_result.v6"
-OLD_RULER_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v7"
-OLD_RULER_RESULT_VERSIONS: Final = (OLD_RULER_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION)
-LOW_FREQUENCY_RESULT_VERSION: Final = "aosr.material_gradient_result.v4"
-# 貼在原牆上（#990）的結果：每面帶安裝方式。剛背仍寫 RESULT_VERSION（安裝方式不改剛背的分數，位元組同加這一格之前）。
-MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v9"
-LOW_FREQUENCY_MOUNTED_RESULT_VERSION: Final = "aosr.material_gradient_result.v5"
-LEGACY_RESULT_VERSIONS: Final = (*OLD_RULER_RESULT_VERSIONS, LOW_FREQUENCY_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION, "aosr.material_gradient_result.v3")
-# 上一版（梯度目標還沒有大峰代理項）：報告准讀，終點與接續不收。
-LEGACY_RESULT_VERSION: Final = "aosr.material_gradient_result.v3"
-_ON_WALL_VERSIONS: Final = (MOUNTED_RESULT_VERSION, OLD_RULER_MOUNTED_RESULT_VERSION, LOW_FREQUENCY_MOUNTED_RESULT_VERSION)
-_AXES: Final = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequency_axis_seat")
-_OLD_RULER_COMPONENTS: Final = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db")
-_CATEGORY_COMPONENTS: Final = ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
-                               "low_frequency_cost", "objective_total", "product_total")
 FREQUENCY_RULER: Final = "fem_reduced_holdout_frequency_db"
 BAND_RULER: Final = "fem_reduced_holdout_band_db"
 SCORE_RULER: Final = "fem_reduced_holdout_score"
@@ -141,114 +132,9 @@ class GradientProject(BaseModel):
         return self
 
 
-class SurfaceSpec(BaseModel):
-    """一面的規格：面代號、preset（不貼的面 None）、棉板厚度與空腔（公尺；不貼的面都是 None、沒有空腔層的空腔是 None）、
-    材料摘要（``endpoint.design_digest``：有樣板的面是換 θ 之前的樣板構造的——貼在原牆上是貼牆構造的、不貼的面是保留的
-    原牆材料的；報告只要厚度與空腔時是 None）、安裝方式（只有貼在原牆上的 v5 每面記 ``on_wall``；剛背的 v4 與更舊的沒有
-這一格，是 None、寫出時也不寫）。"""
-
-    model_config = _FROZEN
-    surface_id: str
-    preset_id: str | None
-    thickness_m: float | None
-    cavity_m: float | None
-    material_digest: str | None
-    mount: Mount | None = Field(default=None, exclude_if=lambda value: value is None)
-    fixed_material_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    extras: dict[str, float] | None = Field(default=None, exclude_if=lambda value: value is None)  # #1564 其他參數；舊家族不寫
-
-
-class Components(BaseModel):
-    """分項：v8／v9 是跟正式評分同一把的三項低頻尺（低段、中段、座位三軸代價，相加就是 ``low_frequency_cost``）加六類；
-    舊低頻尺（v7 與更舊）是聲道平均的主位起伏、座位穩健性、大峰代理（v4 起；v3 沒有）。哪一組該有由結果檔版本核。"""
-
-    model_config = _FROZEN
-    own_line_ripple_rms_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    seat_robustness_rms_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    big_peak_proxy_db: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    low_frequency_axis_low: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    low_frequency_axis_mid: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    low_frequency_axis_seat: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    timbre_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    listening_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    reflections_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    reverberation_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    matching_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    low_frequency_cost: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    objective_total: float | None = Field(default=None, exclude_if=lambda value: value is None)
-    product_total: float | None = Field(default=None, exclude_if=lambda value: value is None)
-
-
-class GradientResult(BaseModel):
-    """``result.json``：交給終點的最後整房配置（換樣板帳本最後一列決定），與它出自哪兩本帳本（各自整份 SHA-256）。
-
-    v3（#561 庚三）：``surfaces``／``variable_names``／``theta_hex``／``value``／``components`` 都是**最後配置**的；
-    ``round_stop_reason``、``evaluations``、``rounds`` 是庚二候選確認迴圈的（求值次數照庚二帳本記的）；``stop_reason`` 是
-    換樣板段的（整場的停止原因），``template_rounds``、``template_evaluations`` 是換樣板帳本記的。
-    v4（#561 壬一）：``value`` 是新合分（第一階段兩分項合分＋權重 × 大峰代理），``screening_total`` 是舊合分，
-    ``components`` 多了代理。v3 只准報告讀（:func:`parse_result` 的 ``legacy``），那時沒有舊合分與代理（v3 的值就是舊合分）。
-    v5（#990）：貼在原牆上的搜尋寫這一版，每面多了安裝方式（``surfaces[].mount`` 都是 ``on_wall``），貼樣板的面摘要是
-    貼牆構造的；剛背的搜尋照舊寫 v4（沒有安裝方式那一格就是剛背，終點照收）。v2 與更舊的檔不收。
-    v8（剛背）／v9（貼在原牆上）（#2142）：低頻那一類是跟 02、04 同一把的三項低頻尺，``screening_total`` 就是低頻那一類的
-    代價、``components`` 前三格換成三軸；v6／v7 是舊低頻尺，只准報告讀。
-    """
-
-    model_config = _FROZEN
-    format_version: Literal["aosr.material_gradient_result.v9", "aosr.material_gradient_result.v8", "aosr.material_gradient_result.v7", "aosr.material_gradient_result.v6", "aosr.material_gradient_result.v5", "aosr.material_gradient_result.v4",
-                            "aosr.material_gradient_result.v3"]
-    gradient_id: str
-    surfaces: tuple[SurfaceSpec, ...]
-    variable_names: tuple[str, ...]
-    theta_hex: tuple[str, ...]
-    value: float
-    screening_total: float | None = None
-    components: Components
-    round_stop_reason: str
-    stop_reason: str
-    evaluations: int = Field(ge=0, strict=True)
-    rounds: int = Field(ge=1, strict=True)
-    template_rounds: int = Field(ge=1, strict=True)
-    template_evaluations: int = Field(ge=0, strict=True)
-    ledger_sha256: str = Field(pattern=_SHA256)
-    template_ledger_sha256: str = Field(pattern=_SHA256)
-
-    @model_validator(mode="after")
-    def _version_matches_content(self) -> Self:
-        current = self.format_version in (RESULT_VERSION, MOUNTED_RESULT_VERSION)
-        pre_proxy = self.format_version == LEGACY_RESULT_VERSION
-        wanted = _AXES if current else _OLD_RULER_COMPONENTS[:2] if pre_proxy else _OLD_RULER_COMPONENTS
-        present = tuple(name for name in (*_AXES, *_OLD_RULER_COMPONENTS) if getattr(self.components, name) is not None)
-        if present != wanted or (self.screening_total is None) != pre_proxy:
-            raise ValueError(f"{MOUNTED_RESULT_VERSION} 與 {RESULT_VERSION} 的低頻分項是三項低頻尺的三軸；更舊的是舊低頻尺的分項，"
-                             f"{LEGACY_RESULT_VERSION} 沒有舊合分與大峰代理")
-        expected = MOUNT_ON_WALL if self.format_version in _ON_WALL_VERSIONS else None
-        if any(spec.mount != expected for spec in self.surfaces):
-            raise ValueError(f"{MOUNTED_RESULT_VERSION} 每面要帶安裝方式 {MOUNT_ON_WALL}；"
-                             f"{RESULT_VERSION}（剛背）與更舊的沒有這一格")
-        if current or self.format_version in OLD_RULER_RESULT_VERSIONS:
-            values = tuple(getattr(self.components, name) for name in _CATEGORY_COMPONENTS)
-            if any(x is None for x in values) or self.components.objective_total != self.value:
-                raise ValueError("六類結果缺類別或總分，或 objective_total 與 value 不同")
-        return self
-
-    @property
-    def mount(self) -> Mount:
-        """這份結果的安裝方式：v9（舊的 v7、v5）是貼在原牆上；v8（舊的 v6、v4、v3）沒有這一格，是剛背。"""
-        return MOUNT_ON_WALL if self.format_version in _ON_WALL_VERSIONS else MOUNT_RIGID
-
-
-def now_text() -> str:
-    """UTC 現在時刻的 ISO 8601 文字（秒）。"""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def manifest_sha256(npz_path: Path) -> str:
     """替身 manifest 記的整份摘要（manifest 自己核過才可信；呼叫端先過 :func:`load_validated_reduced`）。"""
-    return manifest_sha256_of(manifest_path(npz_path).read_bytes())
+    return manifest_sha256_of(npz_path.with_name(f"{npz_path.stem}.manifest.json").read_bytes())
 
 
 def manifest_sha256_of(content: bytes) -> str:
@@ -325,33 +211,3 @@ def _project_identity(project: GradientProject, scheme: Scheme) -> str:
 
 def read_project(folder: Path) -> GradientProject:
     return GradientProject.model_validate_json((folder / PROJECT_FILE).read_bytes())
-
-
-def parse_result(content: bytes, *, legacy: bool = False) -> GradientResult:
-    """讀 ``result.json`` 的內容：先看版本，不是這一版就拒收、訊息講明版本。v8（剛背）與 v9（貼在原牆上）都是這一版
-    的正式結果。``legacy=True`` 准讀舊版；交給終點或接續時舊版一律拒收、講明是哪一種舊法要重跑（v6／v7 是舊低頻尺）。"""
-    document = json.loads(content)
-    version = document.get("format_version") if isinstance(document, dict) else None
-    if version in OLD_RULER_RESULT_VERSIONS and not legacy:
-        raise ValueError(f"{RESULT_FILE} 版本是 {version!r}，{OLD_RULER_RERUN_TEXT}")
-    if version in LEGACY_RESULT_VERSIONS and not legacy:
-        raise ValueError(f"{RESULT_FILE} 版本是 {version!r}（六類目標之前），{PROXY_RERUN_TEXT}；"
-                         f"這一版只收 {RESULT_VERSION}（剛背）與 {MOUNTED_RESULT_VERSION}（貼在原牆上）")
-    if version not in (RESULT_VERSION, MOUNTED_RESULT_VERSION, *LEGACY_RESULT_VERSIONS):
-        raise ValueError(f"{RESULT_FILE} 版本是 {version!r}，這一版只收 {RESULT_VERSION}（剛背）與 "
-                         f"{MOUNTED_RESULT_VERSION}（貼在原牆上）；跑 resume 會從帳本重建、覆寫成這一版")
-    return GradientResult.model_validate_json(content)
-
-
-def write_json_atomic(path: Path, value: BaseModel) -> None:
-    """同資料夾暫存檔寫完、flush 與 fsync 後換名：讀的人只會看到完整的舊檔或完整的新檔。"""
-    descriptor, name = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(value.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)

@@ -31,7 +31,7 @@ from typing import Final
 
 from pydantic import BaseModel, ValidationError
 
-from aosr.config.material_gradient import EXTRA_LABELS, MOUNT_ON_WALL, MaterialGradientSettings, fixed_target_id, is_fixed_target
+from aosr.config.material_gradient import EXTRA_LABELS, MOUNT_ON_WALL, WOOL_FIELDS, MaterialGradientSettings, fixed_target_id, is_fixed_target
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.boundary import named_materials
 from aosr.gradient.depth_fit import family_fit, family_shallowest_m, fixed_material_depth_m
@@ -314,11 +314,16 @@ def face_text(texts: Mapping[str, str], face: str, default: str) -> str:
     return texts.get(face, texts.get(_EVERY_FACE, default))
 
 
+def _extra_word(field: str, value: float) -> str:
+    """長度印毫米；棉的流阻率（#2208）照自己的單位印。"""
+    return f"流阻率 {value:g} Pa·s/m²" if field in WOOL_FIELDS else f"{EXTRA_LABELS[field]} {value * _MM:.3f} mm"
+
+
 def _extra_words(extras: Mapping[str, float] | None) -> str:
     """其他可調參數（#1564）那一段：「，板厚 1.000 mm、縫寬 4.000 mm」；沒有是空的。"""
     if not extras:
         return ""
-    return "，" + "、".join(f"{EXTRA_LABELS[name.split('.', 1)[1]]} {value * _MM:.3f} mm" for name, value in extras.items())
+    return "，" + "、".join(_extra_word(name.split(".", 1)[1], value) for name, value in extras.items())
 
 
 def _point_lines(layout: Layout, row: MaterialGradientRow | TemplateRow | None,

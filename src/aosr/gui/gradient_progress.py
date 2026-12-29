@@ -13,13 +13,17 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Self
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, SEARCH_PROGRESS_FILE, TEMPLATES_FILE, SearchProgress
 from aosr.gradient.matching_floor import refused_note
@@ -31,7 +35,7 @@ if TYPE_CHECKING:
 # 比平常久多少才改講「上一次算完是多久前、平常多久一次」；只換講法、不判斷是不是卡住（工程暫定）。
 _LATE_TIMES: Final = 3
 _LATE_AT_LEAST_S: Final = 60.0
-# 次數、輪數大過這個就是壞掉的檔（真房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
+# 次數、輪數大過這個就是壞掉的檔（一般房間一次一分多鐘，一百萬次要兩年）；只決定進度給不給人看，不擋計算（工程暫定）。
 _MOST_COUNTED: Final = 1_000_000
 # 停止的確認對不上現在這一步時講的那一句。
 _ENDED_TEXT: Final = "這一步已算完，沒有停"
@@ -270,8 +274,13 @@ def ask_before_stop(step: JobStep | None, folder: Path | None, status: Mapping[s
     asks = None if step is None else _would_lose(step, folder, status)
     if asks is not None and asks.stop_for != confirmed:
         raise asks
-    if confirmed is not None and (step is None or confirmed.partition("/")[0] != step.unit):
+    if confirmed is not None and (step is None or confirmed.partition("/")[0] != _which(step)):
         raise ActionRefused(_ENDED_TEXT)
+
+
+def _which(step: JobStep) -> str:
+    """這一步的記號：``stop_for`` 會送到網頁再帶回來，不直接寫服務名。"""
+    return hashlib.sha256(step.unit.encode("utf-8")).hexdigest()[:16]
 
 
 def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object] | None) -> StopAsks | None:
@@ -284,6 +293,92 @@ def _would_lose(step: JobStep, folder: Path | None, status: Mapping[str, object]
     if progress.evaluations == 0 and progress.phase != "retune" and lost < _LATE_AT_LEAST_S:
         return None
     if progress.round_number is None:  # 往下走與收尾是同一個單位，同一句、同一格
-        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{step.unit}/first")
+        return StopAsks(f"第一段已經算了{_span(lost)}，還沒算完。現在停，下次要從頭算。", f"{_which(step)}/first")
     return StopAsks(f"{_phase_words(progress)}已經算了{_span(lost)}。現在停，下次會從這一輪開頭重算；前面做完的都還在。",
-                    f"{step.unit}/{progress.phase}/{progress.round_number}")
+                    f"{_which(step)}/{progress.phase}/{progress.round_number}")
+
+
+# ---- 開跑前的檢查：檢到第幾項、哪裡沒過（#2208） ----
+
+CHECK_FILE: Final = "start-check.json"
+CHECK_VERSION: Final = "aosr.gui.start_check.v1"
+
+
+class CheckFailure(BaseModel):
+    """沒過的一種原因，跟它落在哪幾區（面片代號；跟區無關的是空的）。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    kind: str = Field(min_length=1)
+    surfaces: tuple[str, ...] = ()
+
+
+class CheckProgress(BaseModel):
+    """計算行程寫在工作的 ``root`` 資料夾裡、名字是 :data:`CHECK_FILE`：正在檢第 ``done`` 項、共 ``total`` 項；沒過的列在 ``failures``。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    format_version: Literal["aosr.gui.start_check.v1"]
+    done: int = Field(ge=1)
+    total: int = Field(ge=1)
+    failures: tuple[CheckFailure, ...] = ()
+
+    @model_validator(mode="after")
+    def _within(self) -> Self:
+        if self.done > self.total:
+            raise ValueError("檢到第幾項不會超過總共幾項")
+        return self
+
+
+def check_progress(directory: Path) -> CheckProgress | None:
+    """這一份工作的檢查進度；還沒寫、讀不懂都是 None，畫面就只寫「檢查中」，不猜第幾項。"""
+    try:
+        return CheckProgress.model_validate_json((directory / "root" / CHECK_FILE).read_bytes())
+    except (OSError, ValidationError):
+        return None
+
+
+# ---- 沒算成：哪裡不對、怎麼做（各一句） ----
+
+class Trouble(NamedTuple):
+    """``said`` 前面接上 ``surfaces`` 那幾區的名字才是一整句；沒有區的自己就是一句。"""
+
+    surfaces: tuple[str, ...]
+    said: str
+    todo: str
+
+
+_MEMORY_MARKS: Final = ("RESOURCE_EXHAUSTED", "Out of memory", "out of memory", "MemoryError")
+MEMORY_TROUBLE: Final = Trouble((), "記憶體不夠，沒算成。", "先停掉別的計算，再開一次。")
+# 檢查沒過的原因 → 接在區名後面的那半句、沒有區名時的整句、怎麼做。沒列到的照 _UNPASSED。
+_CHECK_WORDS: Final[Mapping[str, tuple[str, str, str]]] = {
+    "too_deep": ("太厚，會碰到喇叭。", "材料太厚，會碰到喇叭。", "回 03 改薄，再重新開始。"),
+    "material": ("的材料在這裡算不準。", "有一種材料在這裡算不準。", "回 03 換一種材料，再重新開始。"),
+}
+_UNPASSED: Final = ("開始前的檢查沒過。", "開始前的檢查沒過。", "回 03 核對分區，再重新開始。")
+_BROKE_TEXT: Final = "計算途中出錯，沒算成。"
+_BAD_FILES_TEXT: Final = "上次留下的檔案核對不過，沒算成。"
+# 給人看的一句裡不該有的：四個字母以上的英文代號、檔名與程式符號。
+_CODE_WORDS: Final = re.compile(r"[A-Za-z_]{4,}|[{}=@/\\<>]")
+_CHINESE: Final = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _readable(line: str) -> str | None:
+    """紀錄裡「…失敗：<例外名>：<原因>」的原因；裡面還有程式代號的不給人看。"""
+    reason = re.sub(r"^.*?失敗：(?:[A-Za-z_][\w.]*：)?", "", line).strip().rstrip("。")
+    return f"{reason}。" if reason != line.strip().rstrip("。") and _CHINESE.search(reason) and not _CODE_WORDS.search(reason) else None
+
+
+def trouble_of(state: str, check: CheckProgress | None, log: Sequence[str], actions: Mapping[str, object]) -> list[Trouble]:
+    """這一次為什麼沒算成；同一個原因的幾區併成一筆。``log`` 是最後一步的輸出，原文留在「每一步的紀錄」。"""
+    if any(mark in line for line in log for mark in _MEMORY_MARKS):
+        return [MEMORY_TROUBLE]
+    if check is not None and check.failures:
+        merged: dict[tuple[str, str, str], list[str]] = {}
+        for failure in check.failures:
+            merged.setdefault(_CHECK_WORDS.get(failure.kind, _UNPASSED), []).extend(failure.surfaces)
+        return [Trouble(tuple(dict.fromkeys(surfaces)), after if surfaces else alone, todo)
+                for (after, alone, todo), surfaces in merged.items()]
+    again = ("按右下角再算一次。" if actions.get("endpoint") else "按右下角接著跑。" if actions.get("resume") else "重新開始一次。")
+    if state == "endpoint_blocked":
+        return [Trouble((), _BAD_FILES_TEXT, "重新開始一次。")]
+    reason = next((said for line in reversed(log) if (said := _readable(line)) is not None), None)
+    return [Trouble((), reason or _BROKE_TEXT, again if reason is None or actions.get("endpoint") else "回 03 改好，再重新開始。")]

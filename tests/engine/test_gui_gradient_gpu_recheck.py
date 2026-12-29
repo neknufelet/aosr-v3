@@ -65,7 +65,7 @@ def test_start_counts_again(tmp_path: Path, now: Answer, message: str) -> None:
     assert jobs.listing()["gpu_cards"] == {"count": 2, "busy": [None, None]}
     before, cards.answer = _files(data_dir), now
     with pytest.raises(ActionRefused, match=message):
-        jobs.start(NAME, GradientRequest(gpu_index=1))
+        jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == [] and _files(data_dir) == before
 
 
@@ -74,7 +74,7 @@ def test_start_counts_once_more_right_before_opening(tmp_path: Path) -> None:
     data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(1, 2)  # 開頭那次還在，之後就剩一張
     before = _files(data_dir)
     with pytest.raises(ActionRefused, match="沒有 1 號"):
-        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=1))
+        _jobs(data_dir, launcher, cards).start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched == [] and _files(data_dir) == before
 
 
@@ -146,7 +146,7 @@ def test_start_counts_after_it_gets_the_job_lock(tmp_path: Path, now: Answer, me
 
     def start() -> None:
         try:
-            jobs.start(NAME, GradientRequest(gpu_index=1))
+            jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         except ActionRefused as error:
             refused.append(str(error))
     queue.armed = True
@@ -158,7 +158,7 @@ def test_start_counts_after_it_gets_the_job_lock(tmp_path: Path, now: Answer, me
     assert launcher.launched == [] and _files(data_dir) == before
     assert len(refused) == 1 and message in refused[0]
     cards.answer = 2  # 卡回來了，再按一次就開
-    jobs.start(NAME, GradientRequest(gpu_index=1))
+    jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched[-1][0].endswith("-0-gpu1")
 
 
@@ -196,9 +196,9 @@ def test_a_card_that_came_back_can_be_used(tmp_path: Path, first: Answer) -> Non
     data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(first)
     jobs = _jobs(data_dir, launcher, cards)
     with pytest.raises(ActionRefused):
-        jobs.start(NAME, GradientRequest(gpu_index=1))
+        jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     cards.answer = 2
-    view = jobs.start(NAME, GradientRequest(gpu_index=1))
+    view = jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert [unit for unit, _, _, _ in launcher.launched] == [f"aosr-gradient-{view['job_id']}-0-gpu1"]
     assert "gpu_cards" in jobs.listing()  # 動作時問到的新答案，畫面馬上看得到
 
@@ -262,7 +262,7 @@ def test_resume_does_not_add_a_step_for_a_card_that_is_gone(tmp_path: Path, now:
     """抓接續沒核卡：原卡不在還是多記一步、開服務、說「搜尋中」，到命令列才失敗。網頁中途重開過也一樣。"""
     data_dir, launcher, cards = _data(tmp_path), FakeLauncher(), Cards(2)
     jobs = _jobs(data_dir, launcher, cards)
-    first = jobs.start(NAME, GradientRequest(gpu_index=1))
+    first = jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, first)
     _finish(data_dir, launcher, first, 3)
     if reopened:
@@ -283,8 +283,8 @@ def test_a_missing_number_in_the_middle(tmp_path: Path) -> None:
     jobs = _jobs(data_dir, launcher, Cards((0, 2)))
     assert "gpu_cards" not in jobs.listing()
     with pytest.raises(ActionRefused, match="沒有 1 號"):
-        jobs.start(NAME, GradientRequest(gpu_index=1))
-    jobs.start(NAME, GradientRequest(gpu_index=2))
+        jobs.start(NAME, GradientRequest(gpu_index=1))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    jobs.start(NAME, GradientRequest(gpu_index=2))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert launcher.launched[-1][0].endswith("-gpu2")
 
 
@@ -296,7 +296,7 @@ def test_polling_does_not_ask_every_time_but_does_not_keep_it_forever(tmp_path: 
     jobs = _jobs(data_dir, FakeLauncher(), cards)
     for _ in range(10):
         assert ("gpu_cards" in jobs.listing()) == (first == 2)
-        jobs.preview(NAME, GradientRequest())
+        jobs.preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert cards.asked == 1
     cards.answer = 1 if first == 2 else 2
     monkeypatch.setattr(gradient_cards, "CARD_VIEW_S", 0.0, raising=False)  # 到期
@@ -307,7 +307,7 @@ def test_no_card_never_asks(tmp_path: Path) -> None:
     """控制組：沒指定卡的開始、接續、建替身不問卡數，數不出來也照開。"""
     data_dir, launcher, cards = _data(tmp_path / "ready"), FakeLauncher(), Cards(None)
     jobs = _jobs(data_dir, launcher, cards)
-    first = jobs.start(NAME, GradientRequest())
+    first = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, first)
     _finish(data_dir, launcher, first, 3)
     resumed = jobs.resume(str(first["job_id"]))

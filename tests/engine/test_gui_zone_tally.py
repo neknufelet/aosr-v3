@@ -13,9 +13,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.zone_areas import draft_zone_areas
 from tests.engine import _zone_tally_room as room
+from tests.engine._plan_page import plan_page
 from tests.engine._zone_tally_room import CASES, NAME, Case, Record, Tally
 from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
 
@@ -31,7 +31,7 @@ def _from_zone_page(folder: Path, case: Case, *, faces: bool = True) -> Record:
 
 
 def _from_material_page(folder: Path) -> Record:
-    return cast(Record, _jobs(folder, FakeLauncher()).preview(NAME, GradientRequest())["zone_map"])
+    return cast(Record, plan_page(_jobs(folder, FakeLauncher()), NAME)["zone_map"])
 
 
 @pytest.mark.parametrize("name", CASES)

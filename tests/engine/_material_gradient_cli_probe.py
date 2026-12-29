@@ -81,7 +81,7 @@ def _reference(directory: Path, source: Path) -> tuple[Record, list[str]]:
         phases.append(_last_phase(folder))
         return check()
 
-    code = run_worker(folder, "start", should_stop=watch)
+    code = run_worker(folder, "start", should_stop=watch)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return {"folder": folder.name, "code": code, "status": _status(folder), "checks": len(phases), "pid": os.getpid()}, phases
 
 
@@ -104,7 +104,7 @@ def _stopper(folder: Path, at: int, record: Record) -> Callable[[], bool]:
 def _stop_and_resume(directory: Path, source: Path, at: int, phase: str) -> Record:
     folder = _folder(directory, f"stop-{at:05d}", source)
     record: Record = {"folder": folder.name, "at": at, "phase": phase, "pid": os.getpid()}
-    record["stopped_code"] = run_worker(folder, "start", should_stop=_stopper(folder, at, record))
+    record["stopped_code"] = run_worker(folder, "start", should_stop=_stopper(folder, at, record))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     record["stopped_status"] = _status(folder)
     record["marker_after_stop"] = (folder / STOP_FILE).exists()
     stopped = directory / f"{folder.name}.stopped.jsonl"
@@ -112,7 +112,7 @@ def _stop_and_resume(directory: Path, source: Path, at: int, phase: str) -> Reco
         shutil.copyfile(folder / LEDGER_FILE, stopped)
     record["stopped_ledger"] = stopped.name if stopped.exists() else None
     (folder / STOP_FILE).unlink()  # 命令列 resume 拿到鎖之後做的同一件事
-    record["resumed_code"] = run_worker(folder, "resume", should_stop=stop_requested(folder))
+    record["resumed_code"] = run_worker(folder, "resume", should_stop=stop_requested(folder))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     record["resumed_status"] = _status(folder)
     return record
 
@@ -122,7 +122,7 @@ def _cut(directory: Path, source: Path, reference: Path, name: str, keep: int) -
     folder = _folder(directory, name, source)
     lines = (reference / LEDGER_FILE).read_bytes().splitlines(keepends=True)
     (folder / LEDGER_FILE).write_bytes(b"".join(lines[:keep + 1]))
-    code = run_worker(folder, "resume", should_stop=stop_requested(folder))
+    code = run_worker(folder, "resume", should_stop=stop_requested(folder))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return {"folder": folder.name, "keep": keep, "code": code, "status": _status(folder), "pid": os.getpid()}
 
 
@@ -135,7 +135,7 @@ def _other_header(directory: Path, source: Path, reference: Path) -> Record:
     cut = [(json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8"), *lines[1:3]]
     (folder / LEDGER_FILE).write_bytes(b"".join(cut))
     before = (folder / LEDGER_FILE).read_bytes()
-    code = run_worker(folder, "resume", should_stop=stop_requested(folder))
+    code = run_worker(folder, "resume", should_stop=stop_requested(folder))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return {"folder": folder.name, "code": code, "status": _status(folder),
             "ledger_unchanged": (folder / LEDGER_FILE).read_bytes() == before}
 

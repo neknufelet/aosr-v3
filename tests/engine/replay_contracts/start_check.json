@@ -1,0 +1,91 @@
+{
+ "contract": "計算行程交給網頁：開跑前檢查的進度與沒過的原因（start-check.json）",
+ "version": "aosr.gui.start_check.v1",
+ "producer": "整合席手寫（#2208 M2）",
+ "basis": "手算",
+ "command": "uv run pytest tests/engine/test_replay_start_and_verdict.py -k start_check",
+ "compare": "計算行程寫出來的檔與網頁讀出來的那幾格、畫面那兩句逐字相等；讀不懂的一律當成沒有進度",
+ "input": {
+  "檢查中第一項": {
+   "done": 1,
+   "failures": []
+  },
+  "六項都過": {
+   "done": 6,
+   "failures": []
+  },
+  "兩區太厚": {
+   "done": 6,
+   "failures": [["too_deep", ["x0@a", "x0@b"]]]
+  },
+  "材料算不準": {
+   "done": 2,
+   "failures": [["material", ["x0@a"]]]
+  },
+  "跟區無關": {
+   "done": 5,
+   "failures": [["other", []]]
+  },
+  "兩種原因": {
+   "done": 6,
+   "failures": [["too_deep", ["x0@a"]], ["material", ["yL"]], ["too_deep", ["y0"]]]
+  }
+ },
+ "expected": {
+  "檢查中第一項": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 1, "total": 6, "failures": []},
+   "said": [[[], "計算途中出錯，沒算成。", "重新開始一次。"]]
+  },
+  "六項都過": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 6, "total": 6, "failures": []},
+   "said": [[[], "計算途中出錯，沒算成。", "重新開始一次。"]]
+  },
+  "兩區太厚": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 6, "total": 6, "failures": [{"kind": "too_deep", "surfaces": ["x0@a", "x0@b"]}]},
+   "said": [[["x0@a", "x0@b"], "太厚，會碰到喇叭。", "回 03 改薄，再重新開始。"]]
+  },
+  "材料算不準": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 2, "total": 6, "failures": [{"kind": "material", "surfaces": ["x0@a"]}]},
+   "said": [[["x0@a"], "的材料在這裡算不準。", "回 03 換一種材料，再重新開始。"]]
+  },
+  "跟區無關": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 5, "total": 6, "failures": [{"kind": "other", "surfaces": []}]},
+   "said": [[[], "開始前的檢查沒過。", "回 03 核對分區，再重新開始。"]]
+  },
+  "兩種原因": {
+   "file": {"format_version": "aosr.gui.start_check.v1", "done": 6, "total": 6, "failures": [{"kind": "too_deep", "surfaces": ["x0@a"]}, {"kind": "material", "surfaces": ["yL"]}, {"kind": "too_deep", "surfaces": ["y0"]}]},
+   "said": [[["x0@a", "y0"], "太厚，會碰到喇叭。", "回 03 改薄，再重新開始。"], [["yL"], "的材料在這裡算不準。", "回 03 換一種材料，再重新開始。"]]
+  }
+ },
+ "rejects": [
+  {
+   "name": "第幾項比總共還多",
+   "at": ["done"],
+   "value": 7
+  },
+  {
+   "name": "第零項",
+   "at": ["done"],
+   "value": 0
+  },
+  {
+   "name": "第幾項寫成字",
+   "at": ["done"],
+   "value": "6"
+  },
+  {
+   "name": "不認得的版本",
+   "at": ["format_version"],
+   "value": "aosr.gui.start_check.v2"
+  },
+  {
+   "name": "多一格",
+   "at": ["note"],
+   "value": "x"
+  },
+  {
+   "name": "檔寫一半",
+   "truncate": true
+  }
+ ]
+}

@@ -264,7 +264,7 @@ def cli_forwarding(directory: Path) -> None:
         assert spawn.call_args.kwargs == {"workers": 2}
     with patch("aosr.gradient.cli.subprocess.Popen") as launch:
         launch.return_value.wait.return_value = 7
-        assert command._spawn_and_wait(directory, "endpoint", 0, workers=2) == 7
+        assert command._spawn_and_wait(directory, "endpoint", 0, workers=2) == 7  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         assert launch.call_args.args[0] == [sys.executable, "-m", "aosr.gradient.worker",
                                           str(directory), "endpoint", "--workers", "2"]
     with patch.object(worker, "run_endpoint") as endpoint_run:

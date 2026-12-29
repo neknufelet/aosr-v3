@@ -348,8 +348,8 @@ def test_gradient_preview_and_each_job_use_their_own_scheme_names(tmp_path: Path
     """第三階段頁：預覽帶選的那份方案的牆名；工作清單跨方案，每一跑用自己那份快照的牆名。"""
     data_dir = _data(tmp_path)
     jobs = _jobs(data_dir, FakeLauncher())
-    assert cast(dict[str, str], jobs.preview(NAME, GradientRequest())["wall_names"])["x0"] == "前牆"
-    view = jobs.start(NAME, GradientRequest())
+    assert cast(dict[str, str], jobs.preview(NAME, GradientRequest())["wall_names"])["x0"] == "前牆"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     assert cast(dict[str, str], view["wall_names"])["x0"] == "前牆"
     # 這一跑的快照換成喇叭靠 xL 的擺法（存著的方案不動）：看這一跑時 xL 是前牆。
     snapshot = data_dir / "gradient" / str(view["job_id"]) / "scheme.json"

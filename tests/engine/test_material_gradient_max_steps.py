@@ -84,9 +84,9 @@ def test_project_settings_reapplies_the_recorded_cap(tmp_path: Path) -> None:
 def test_report_line_names_where_the_cap_came_from(tmp_path: Path) -> None:
     """抓：報告開頭那一行漏印、把開跑時指定的當成設定檔的，或設定讀不到、指紋不同時硬印一個數。"""
     flagged, plain = _recorded(tmp_path, 7), _recorded(tmp_path, None)
-    assert cli._max_steps_line(flagged) == "往下走步數上限：7 步（開跑時指定）\n"
-    assert cli._max_steps_line(plain) == f"往下走步數上限：{_settings().descent.max_steps} 步（設定檔）\n"
+    assert cli._max_steps_line(flagged) == "往下走步數上限：7 步（開跑時指定）\n"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
+    assert cli._max_steps_line(plain) == f"往下走步數上限：{_settings().descent.max_steps} 步（設定檔）\n"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     other = plain.model_copy(update={"settings_fingerprint": "e" * 64})
-    assert cli._max_steps_line(other) == "往下走步數上限：設定指紋不同，無法確認這一跑的上限\n"
+    assert cli._max_steps_line(other) == "往下走步數上限：設定指紋不同，無法確認這一跑的上限\n"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     missing = plain.model_copy(update={"settings_path": str(tmp_path / "missing.toml")})
-    assert cli._max_steps_line(missing) == "往下走步數上限：設定讀不到（FileNotFoundError）\n"
+    assert cli._max_steps_line(missing) == "往下走步數上限：設定讀不到（FileNotFoundError）\n"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退

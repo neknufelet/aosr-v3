@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Annotated
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, TypeAdapter
 
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import (
@@ -21,14 +21,13 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient.boundary import is_corner_surface, patch_key
+from aosr.geometry.patch_keys import is_corner_surface, patch_key
 from aosr.gradient.depth_fit import (
     ZoneRange, family_fit, fit_words, fitting_thicknesses, fixed_fit, narrowed_family, range_problem, range_thicknesses, ranged_misfits, target_fit,
 )
 from aosr.gradient.surface_design import SurfaceDesign, designs_from_presets
 from aosr.materials.search_library import PresetMaterial
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.physics.report_surfaces import WholeWallZone
 
 
 def _check_face_names(value: Mapping[str, str]) -> None:
@@ -104,11 +103,12 @@ def parse_fixed_surfaces(values: Sequence[str], *, surfaces: Sequence[str] | int
 
 
 def fixed_materials(fixed: Mapping[str, str]) -> dict[str, SurfaceMaterial]:
-    """材料庫僅提供填表資料，驗材料與方案原牆相同，交 ``WholeWallZone``；保留字那幾面不在這裡（用方案自己的材料）。
+    """材料庫僅提供填表資料，驗材料與方案原牆相同（同一個構造型別）；保留字那幾面不在這裡（用方案自己的材料）。
     收的是已照面片展開、核過至少留一片可換的表（:func:`expanded_fixed_surfaces`），這裡只核面名與材料。"""
     fixed = saved_fixed_surfaces(fixed)
     table = {preset.id: preset for preset in load_construction_presets(config_path("construction_presets.toml"))}
-    return {face: WholeWallZone.model_validate({"area": "whole_wall", "material": table[material].material}).material
+    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
+    return {face: adapter.validate_python(table[material].material)
             for face, material in fixed.items() if material != SCHEME_MATERIAL}
 
 

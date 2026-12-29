@@ -29,7 +29,7 @@ from aosr.gradient.surrogate_fixed_checks import (
     write_record,
 )
 from aosr.gradient.surrogate_coverage import FixedTarget
-from aosr.gui.gradient_jobs import GradientJobs, NeedsSurrogate, plan_configuration, plan_fixed
+from aosr.gui.gradient_jobs import GradientJobs, NeedsSurrogate, plan_configuration, plan_fixed  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 from aosr.gui.gradient_plan import GradientRequest, SearchPlan
 from aosr.reporting.scheme import Scheme
 from aosr.gui.surrogate_slots import surrogate_path
@@ -300,12 +300,12 @@ def test_preview_never_says_ready_for_a_surrogate_not_checked_on_this_start_conf
     request = GradientRequest(max_steps=5)
 
     def preview(given: GradientRequest = request) -> Record:
-        return cast(Record, jobs.preview(NAME, given)["surrogate"])
+        return cast(Record, jobs.preview(NAME, given)["surrogate"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
     legacy = preview()
     assert legacy["found"] is False and legacy["missing"] == [] and legacy["message"] == NO_RECORD_TEXT
     with pytest.raises(NeedsSurrogate, match="沒有用開跑那一組起跑配置核過"):
-        jobs.start(NAME, request)
+        jobs.start(NAME, request)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     path = fixed_checked_on(surrogate, plan_configuration(plan, scheme), fixed)
     assert preview() == {**legacy, "found": True, "message": None}
     record = read_record(path)
@@ -334,7 +334,7 @@ def test_web_labels_a_start_refused_for_an_inaccurate_candidate_as_needing_a_reb
     data_dir = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     line = ("梯度搜尋開始失敗：FixedCandidateInaccurate：替身對固定材料 panel_measured 沒過留出驗證：替身訓練過這種材料，"
             "但開跑這一組配置在 293.441 Hz 不夠準")
     (data_dir / "gradient" / str(view["job_id"]) / "steps" / "0.log").write_text(line + "\n", encoding="utf-8")

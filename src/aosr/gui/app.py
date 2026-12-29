@@ -7,7 +7,6 @@ import json
 import re
 import sys
 import time
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -35,10 +34,8 @@ from aosr.gui.archive_delete import ArchiveDelete, delete_response
 from aosr.gui.cache_policy import ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GpuCards, GradientJobs, Launcher, SystemdLauncher, gradient_routes
-from aosr.gui.gradient_prepare import GradientPrepare, gradient_prepare_routes
 from aosr.gui.search_job_routes import SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
-from aosr.gui.surrogate_builds import SurrogateBuilds, surrogate_routes
 from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus
 from aosr.gui.modal_jobs import ModalJobs, scheme_snapshot, stop_request_page
 from aosr.gui.compare_view import CompareView, build_compare_view, compare_run_notices, curves_csv, summary_csv
@@ -100,7 +97,7 @@ STANDING_TEXT = {
     ResultStanding.REMEASURED: "評分的量法或設定改過：已用存下的物理結果重新量過再排名，不用再計算完整數據",
     ResultStanding.NEEDS_PHYSICS: "物理計算的程式或設定改過：畫面上是舊的物理結果配現在的評分，要再計算完整數據（約 6 分鐘）才能跟現在算的結果比較",
 }
-STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_corners.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_depth_ruler.js", "zone_frame.js", "zone_cut_flow.js", "zone_mini_plan.js", "zone_openings.js", "zone_opening_panel.js", "surrogate_reason.js", "finish_steps.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
+STATIC_NAMES = {"material-tuning.js", "app.js", "home.js", "room_facts.js", "room3d.js", "room_range.js", "room_search.js", "initial_materials.js", "setup_tabs.js", "custom_mode.js", "seat_rear.js", "speaker_sketch.js", "furniture_edit.js", "opening_elevation.js", "room_shape.js", "plan_shape.js", "input_steps.js", "wall_section.js", "walls.js", "elevation.js", "zone_names.js", "zone_block_names.js", "zone_corners.js", "zone_map_view.js", "zone_modes.js", "zone_limits.js", "check_state.js", "zone_rules.js", "zone_overview.js", "zone_3d.js", "zone_depth_ruler.js", "zone_frame.js", "zone_cut_flow.js", "zone_mini_plan.js", "zone_openings.js", "zone_opening_panel.js", "finish_steps.js", "zone_overview.css", "zone-material-picker.js", "zone-material-picker.css", "material-preferences.js", "measured.js", "results.js", "compare.js", "plan.js",
                 "style.css", "home.css", "result.css", "compare.css",
                 "searches.html", "searches.js", "searches.css", "search_best.js", "capabilities.js", "modal.js",
                 "material-ui.js", "material-designer.js", "material-designer.css", "material-cutaway.js", "material-kind.js", "material-list.js", "material-elements.js", "materials.js", "materials.css", "zone_result.js", "gradient.js", "gradient_pair.js", "gradient.css", "search_start.js", "search_plan.js", "search_source.js", "search_cloud.js", "search_results.js", "placement_view.js", "search_openings.js", "search_tabs.js", "search_start.css", "placement_progress.js", "placement_history.js",
@@ -264,8 +261,6 @@ class GuiHandlers:
         self.gradient = GradientJobs(self.data_dir, launcher=settings.gradient_launcher or SystemdLauncher(),
                                      engine_commit=settings.engine_commit, capabilities=capabilities_path, gpu_cards=settings.gpu_cards,
                                      scheme_lock=self.jobs._lock, settings_path=settings.gradient_settings)
-        self.surrogates = SurrogateBuilds(self.gradient)
-        self.gradient_prepare = GradientPrepare(self.gradient, self.surrogates)
         self.startup_fingerprint = settings.startup_fingerprint or calculation_fingerprint(capabilities_path=capabilities_path)
         search_launcher = settings.search_launcher or settings.gradient_launcher or SystemdLauncher(memory_max=SEARCH_MEMORY_MAX)
         self.search_jobs = SearchJobs(self.data_dir, launcher=search_launcher, engine_commit=settings.engine_commit,
@@ -934,14 +929,7 @@ def create_app(settings: GuiSettings) -> Starlette:
     """建立本機入口；不啟動網路伺服器。"""
     hosts = allowed_hosts(settings.extra_hosts)
     handlers = GuiHandlers(settings)
-    @contextlib.asynccontextmanager
-    async def _lifespan(_app: Starlette) -> AsyncIterator[None]:
-        try:
-            yield
-        finally:
-            handlers.gradient_prepare.close()
-
-    app = Starlette(lifespan=_lifespan, routes=[
+    app = Starlette(routes=[
         Route("/", handlers.index), Route("/static/{name}", handlers.asset),
         Route("/static/vendor/uplot/{name}", handlers.vendor),
         Route("/results/{run_id}", handlers.result_page),
@@ -966,7 +954,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/runs/{run_id}", handlers.run_item),
         Route("/api/runs/{run_id}/stop", handlers.run_item, methods=["POST"]),
         Route("/api/results", handlers.results),
-        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock, handlers._scheme_in_use), *gradient_prepare_routes(handlers.gradient_prepare), *gradient_routes(handlers.gradient, include_managed=False), *search_job_routes(handlers.search_jobs), *surrogate_routes(handlers.surrogates), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
+        *_archive_routes(handlers), *home_routes(handlers), *design_routes(handlers.data_dir, handlers.jobs._lock, handlers._scheme_in_use), *gradient_routes(handlers.gradient), *search_job_routes(handlers.search_jobs), *gradient_follow_routes(handlers.gradient_follow), *_zone_routes(handlers),
         Route("/api/compare/{a}/{b}", handlers.compare_item),
         Route("/api/compare/{a}/{b}/export/{kind}", handlers.compare_item),
         Route("/api/results/{run_id}", handlers.result_item),

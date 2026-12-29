@@ -25,7 +25,7 @@ from tests.engine.test_gui_gradient_switch_browser import ONE_ZONE, SECOND, _add
 
 def _failed_job(data_dir: Path, launcher: FakeLauncher) -> str:
     """開一跑、搜尋失敗收尾：可以接續的那種。"""
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, view)
     _finish(data_dir, launcher, view, 1)
     return str(view["job_id"])
@@ -392,7 +392,7 @@ def _stays(page: Page, message: str, text: str = "") -> None:
 
 def _computing_job(data_dir: Path, launcher: FakeLauncher) -> str:
     """開一跑、算到一半：按停止會先問。"""
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())
+    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _computing(_folder(data_dir, view))
     return str(view["job_id"])
 

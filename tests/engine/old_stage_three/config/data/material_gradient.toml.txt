@@ -1,0 +1,127 @@
+# 第三階段牆面材料梯度搜尋設定（#561）：連續下降、取規格、空腔聯合重調、候選確認迴圈。
+# 決策紙：docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md（「決定」第 3 條是找法）。
+# 這份檔裡每一個數字都是工程暫定、調整走 PR，依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段
+# （「候選數 3、改善門檻、步數、預算都是工程暫定，數字住設定檔、要調走 PR；沒有理論保證」）。
+# 總價、重量這類跨牆限制沒有資料，第一版不做；每面只守「棉板＋空腔」的總深度上限。
+
+[descent]
+# 投影梯度下降最多走幾步；到了停、停止原因記「步數到上限」。開跑時可用 `start --max-steps N` 另外指定（存進搜尋資料夾，接著跑照用）。
+# 2026-11-11（#1073）30 改 60：現行評分 109 分區兩場到第 30 步坡度仍 2.03、2.73（停止值 0.17），跑完那場第 20～30 步還改善 0.28（下降段的 24%）。
+# 改後用 11-11 主線重跑 109 分區（工作區 1073-steps60-rerun/）：前 13 步跟那場幾乎同路、之後分開，第 30→60 步只再改善 0.032（下降段的 3.4%），
+# 坡度最低 0.59、仍是步數先到；多走的步數有沒有用看那一場的路線，兩場還下不了定論，照老闆拍的留 60。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_steps = 60
+# 每一步回溯線搜尋的起始步長（公尺 × 分數⁻¹，乘在梯度上）。
+# 109 號房舊低頻帳本多數步回溯 2～5 次，0.01 對舊目標偏大；六類梯度約剩 1/3、回溯較少，起始步長不放大。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+initial_step = 0.01
+# 線搜尋沒過就把步長乘上這個比例再試。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+backtrack_ratio = 0.5
+# Armijo 充分下降常數：新值要不大於舊值加這個常數乘「梯度 · 實際位移」。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+armijo_constant = 1.0e-4
+# 投影梯度（貼著盒界往外推的分量歸零）的範數小於這個值就停，記「梯度夠小」；單位是合分／公尺，
+# 2026-11-09：109 號房舊低頻下降 30 步，範數最低 0.93，0.5 從未觸發。
+# 六類目標 J 起點範數 17.08、舊目標 51.13，約為 1/3；0.17 保留相同相對位置，避免半路碰巧停；到 2026-11-11 為止仍是 max_steps（最多步數）先到（#1073 因此 30 改 60）。
+# 暖啟動見下面 warm_start（#1050）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+gradient_norm_stop = 0.17
+# 回溯到步長小於這個值仍沒過就停、這一步不走，記「步長到下限」。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+min_step = 1.0e-6
+# 暖啟動（#1050，老闆 2026-11-09 回「好」、下一間房之前做）：true＝每一步第一個試探步長取「上一步接受的步長 ÷ backtrack_ratio」、
+# 以 initial_step 封頂（每一段第一步仍從 initial_step 起），換房時步長自己跟著房間尺度走，不用每間房重挑 initial_step；
+# false＝每一步都從 initial_step 起（#1050 之前的找法）。109 號房舊低頻帳本下降 30 步回溯 95 次、求值 126 次，
+# 前段接受 0.01、後段只接受 0.0003～0.0006，固定起點同時對不上兩段。下降段與空腔重調共用。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+warm_start = true
+
+[retune]
+# 取規格之後，厚度固定、只有空腔是變數，同一個投影下降最多走幾步（不因梯度小提早停；線搜尋退到步長下限就停、原因進帳本）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+steps = 5
+# 單步改善早停（#2176，Florian 2026-12-25 拍板）：某一步走完，目標 J 只降了這麼多分或更少（≤），這一段重調就停在那一步、不再往下走，
+# 停止原因記「單步改善早停」；降得比這多就照走，走到上面的步數上限為止。取規格後的重調、候選確認與換樣板的基準和候選都用同一條；
+# 前半的連續下降不用。這個值進設定指紋：改了，舊的搜尋資料夾不能接續。整行不寫＝沒有這條規則（加這一格之前的找法）。
+# 0.005 是 Florian 拍板的值，要改先問；依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md「找法」第 3 條。
+improvement_stop = 0.005
+
+[candidates]
+# 候選確認迴圈（在可行解用「梯度 × 實際規格跳距」挑候選、各自重調空腔後跟同上限、同早停重調的基準比）。
+# 每一輪最多確認幾個候選（決策紙第 3 條「第一版預設 3 個，沒有理論保證」）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_per_round = 3
+# 改善門檻：基準重調後的目標 J 減候選重調後的目標 J 要「超過」這個值才換（帳本 value，六類目標 objective_total 的絕對差）。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+improvement_threshold = 0.05
+# 最多跑幾輪；到了停、停止原因記「輪數到上限」。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_rounds = 10
+# 求值次數上限（算次數不算秒數；值＋梯度算一次，線搜尋每個試探都算一次）；限的是帳本記的求值次數（不含前段、不含接續時丟掉的半輪與重播）；機器實際算的次數可以更多；下一輪最壞情況會超過就不開、記「求值到上限」。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_evaluations = 2000
+
+[export]
+# 終點把六面規格匯出成材料時，空腔小於這個深度（公尺）就整層拿掉、不放空氣層；等於或大於就照原值放（辛二，2026-10-29）。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段；替身求值用的匯出 θ 走同一條規則。
+min_cavity_m = 0.001
+
+[templates]
+# 庚三（#561）：換樣板的候選確認迴圈（老闆 2026-10-28 回「B 的候選範圍、但把重調次數、輪數和總時間限住」；
+# 2026-10-30 再定「保留原牆」要納入正式候選）。起點是庚二交出的整房方案；每輪把每一面換成別的家族或「不貼」各快速評分一次，
+# 最多 max_per_round 個進空腔重調（基準同預算）、一次只接受一個替換、再以新整房方案開下一輪。改善門檻沿用 [candidates].improvement_threshold。
+# 每個數字都是工程暫定、調整走 PR，依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+# 每輪最多幾個單牆替換進重調。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_per_round = 3
+# 最多幾輪；到了停、停止原因記「換樣板輪數到上限」。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_rounds = 6
+# 換樣板這一段的求值次數上限（算次數不算秒數；快速評分每個一次、重調照 [candidates] 同一種算法）；下一輪最壞情況會超過就不開。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_evaluations = 1500
+# 換樣板這一段的總時間上限（秒），只在一輪結束時看帳本記的各輪秒數加總（不看牆鐘，接續才重現得出同一個決定）；超過就停、記「換樣板總時間到上限」。
+# 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_seconds = 7200
+
+# 樣板家族：同一種材料（同流阻）不同厚度、有沒有空腔；第一版只有玻璃棉三個密度。
+# 棉板合法厚度照 construction_presets.toml 有的產品厚度，加現場疊得出來的 150 mm（#2162）；空腔是連續量。
+# 搜尋的連續厚度最厚走到「那一面深度放得下的最厚合法厚度」，不走到兩格之間買不到的厚度（#2162）。
+
+[[family]]
+id = "glass_wool_48k"
+presets = ["glass_wool_48k_50mm", "glass_wool_48k_50mm_gap50", "glass_wool_48k_50mm_gap100", "glass_wool_48k_100mm"]
+# 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
+# 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+cavity_range_m = [0.0, 0.250]
+# 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_total_depth_m = 0.300
+# 換樣板時這個家族用哪個樣板當構造（要在 presets 清單裡）與合法初值（厚度要是合法厚度、厚度＋空腔不超過總深度上限；樣板沒有空氣層的家族不給空腔初值）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+template_preset = "glass_wool_48k_50mm_gap50"
+initial_thickness_m = 0.050
+initial_cavity_m = 0.050
+
+[[family]]
+id = "glass_wool_24k"
+presets = ["glass_wool_24k_50mm"]
+# 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
+# 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+cavity_range_m = [0.0, 0.250]
+# 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_total_depth_m = 0.300
+# 換樣板時這個家族用哪個樣板當構造（要在 presets 清單裡）與合法初值（厚度要是合法厚度、厚度＋空腔不超過總深度上限；樣板沒有空氣層的家族不給空腔初值）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+template_preset = "glass_wool_24k_50mm"
+initial_thickness_m = 0.050
+
+[[family]]
+id = "glass_wool_96k"
+presets = ["glass_wool_96k_50mm"]
+# 合法棉板厚度（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+thicknesses_m = [0.050, 0.100, 0.150, 0.200]
+# 空腔深度範圍（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+cavity_range_m = [0.0, 0.250]
+# 每面「棉板＋空腔」總深度上限（公尺）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+max_total_depth_m = 0.300
+# 換樣板時這個家族用哪個樣板當構造（要在 presets 清單裡）與合法初值（厚度要是合法厚度、厚度＋空腔不超過總深度上限；樣板沒有空氣層的家族不給空腔初值）。工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
+template_preset = "glass_wool_96k_50mm"
+initial_thickness_m = 0.050
+
+# 沒有單片的厚度在現場怎麼疊（#2162，Florian 2026-12-25 核准）：150 mm ＝ 100＋50 兩層。只給施工清單寫字，計算照單一厚度、不進設定指紋。
+# 依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md「找法」第 3 條。
+[[stacked]]
+families = ["glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
+thickness_m = 0.150
+boards_m = [0.100, 0.050]

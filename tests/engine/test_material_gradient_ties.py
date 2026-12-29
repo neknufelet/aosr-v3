@@ -302,7 +302,7 @@ def test_start_designs_refuses_a_mismatched_tie() -> None:
                                                                       directivity=DIRECTIVITY)))]
     first, second = names[1], names[2]
     presets = tuple(GAP50 if name == first else "glass_wool_24k_50mm" if name == second else None for name in names)
-    start = functools.partial(cli.start_designs, scheme, probe.settings(), run.presets_table(), mount="rigid", fixed={},
+    start = functools.partial(cli.start_designs, scheme, probe.settings(), run.presets_table(), mount="rigid", fixed={},  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
                               caps={}, allowed={}, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     with pytest.raises(ValueError, match=f"綁定 {first}={second}：家族不同"):
         start(presets, ties=((first, second),))

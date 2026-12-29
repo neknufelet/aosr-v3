@@ -1,0 +1,387 @@
+# 網頁上「進階」類參數的一份清單（#1343，老闆 11-28「進階數據要有一份清單，順便兼設定檔」）。
+# 住 gui 底下、不放 aosr/config/data：清單只有網頁在讀，放進 config 會改計算指紋（calc-v1），讓所有舊結果被標成要重算。
+#
+# 一條參數一節 [[param]]：key（代號）、name（中文名）、unit（單位，空字串＝沒有單位）、kind（數字型別或選項）、
+# 範圍（min／max，min_open／max_open 為 true 表示不含那一端；或 choices 可選值；或 range_note 一句話）、
+# blurb（一句白話說明）、page（屬於哪一頁，見 [[page]]）、field（那一頁上那一格的 HTML id）。
+#
+# 預設值只住一個地方，三種寫法擇一：
+# - default：這份清單就是它的家，程式從這裡讀（數字原本只寫在程式或網頁腳本裡的那幾條）。
+# - source：數字的家在引擎設定檔（搜尋命令列也讀那一份），這裡只寫「哪一檔、哪一格」、讀的時候現抓，不抄數字。
+# - 兩者都沒有：沒有固定值（例如空白＝一次全部、種子取今天日期），default_note 寫白話。
+# 精度契約、物理常數、評分門檻各有登記簿，不搬進來；這裡只列網頁上使用者看得到的進階設定。
+# 數字都是工程暫定，調整走 PR。
+
+[[page]]
+id = "input"
+name = "方案輸入頁（牆上切區）"
+path = "/"
+
+[[page]]
+id = "search_start"
+name = "開始擺位搜尋（第一、二階段）"
+path = "/search-start"
+
+[[page]]
+id = "gradient"
+name = "第三階段搜尋（牆面材料）"
+path = "/gradient"
+
+[[page]]
+id = "compute"
+name = "計算裝置（整個網頁一個設定）"
+path = "/params"
+
+# ---- 方案輸入頁：牆上切區 ----
+
+[[param]]
+key = "zone_cut.snap_m"
+page = "input"
+field = "elevation"
+name = "框邊吸附格距"
+unit = "公尺"
+kind = "number"
+default = 0.05
+min = 0
+min_open = true
+blurb = "在牆上拖框時，框邊對齊到這個間距的格線。"
+
+[[param]]
+key = "zone_cut.min_side_m"
+page = "input"
+field = "elevation"
+name = "分區最小邊"
+unit = "公尺"
+kind = "number"
+default = 0.20
+min = 0
+min_open = true
+blurb = "每一區的寬與高都要至少這麼長；太碎的話網格與替身會爆。"
+
+# ---- 方案輸入頁：01「確認，開始搜房型」（第一階段整間房搜，#1342 設計稿 v50 起） ----
+# 一批幾題、工作行程、避開正在算的點跟開始擺位搜尋頁共用下面 search.* 那幾條；這裡只列一鍵開跑另外要的。
+# 起點隨機題數 01 自己一格、48（#1977 老闆 2026-12-16 第 2 波第 2 題）：房型參數多，隨機題太少起點鋪不開；02 擺位照舊 12。
+# 題數上限 150、不設時間上限是老闆 11-30 在設計稿那條線回的（「就先150次」「正式算的話 幾小時都還可以」）。
+# 細算前 5、較遠對照 0.8 m、面積對照 10%／15% 是老闆在 #558 定的數字（決策紙
+# docs/decisions/optimization-stages-room-with-positions-then-layout-then-zoned-materials.md），這裡照抄成一鍵的預設。
+
+[[param]]
+key = "seat_range.rear_wall_min_m"
+page = "search_start"
+field = "seat-rear"
+name = "座位離後牆至少"
+unit = "公尺"
+kind = "number"
+default = 1.0
+min = 0
+blurb = "主位離正後方那面牆最少這麼遠，搜房型（01）和搜喇叭座位（02）都照它找；工作、聆聽模式用內建值，自訂模式可改，空白或 0＝不限（Florian 11-30 定 1 公尺，#1414）。"
+
+[[param]]
+key = "room_search.budget"
+page = "input"
+field = "room-search"
+name = "搜房型題數上限"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "按一次搜房型最多算這麼多題，算完就停、不另設時間上限（老闆 11-30 定先用 150）；正式算要更久就把這格改大。"
+
+[[param]]
+key = "room_search.n_startup_trials"
+page = "input"
+field = "room-search"
+name = "搜房型起點隨機題數"
+unit = "題"
+kind = "integer"
+default = 48
+min = 1
+blurb = "搜房型一開始先隨機出這麼多題，之後才照算過的結果挑下一題；02 搜喇叭座位另有一格。"
+
+[[param]]
+key = "room_search.minutes_per_trial"
+page = "input"
+field = "room-search-eta"
+name = "搜房型每題約幾分鐘"
+unit = "分鐘"
+kind = "number"
+default = 2.9
+min = 0
+min_open = true
+blurb = "按鈕旁邊「約幾小時」用的：10-23 那一場實跑 120 題花了 5 小時 49 分（同時算 6 題）；房間越大越慢，只是估。"
+
+[[param]]
+key = "room_search.convergence_run"
+page = "input"
+field = "room-search"
+name = "連續沒改善就停"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "連續這麼多題第一名都沒換就提早停；跟題數上限一樣大＝不提早停。"
+
+[[param]]
+key = "room_search.min_distance_m"
+page = "input"
+field = "room-search"
+name = "三個距離的下限"
+unit = "公尺"
+kind = "number"
+default = 0.05
+min = 0
+min_open = true
+blurb = "整間房搜時離前牆、間距、聆聽距離從這裡起；撞牆、出房間由搜尋判成不合法。"
+
+[[param]]
+key = "room_search.top_n"
+page = "input"
+field = "room-search"
+name = "細算幾間"
+unit = "間"
+kind = "integer"
+default = 5
+min = 1
+blurb = "搜完照低頻合分取前幾名，每 1 Hz 細算一次，搜房型結果列的就是這幾間。"
+
+[[param]]
+key = "room_search.far_control_m"
+page = "input"
+field = "room-search"
+name = "較遠對照離前牆至少"
+unit = "公尺"
+kind = "number"
+default = 0.8
+min = 0
+min_open = true
+blurb = "另外留一間喇叭離前牆至少這麼遠的對照一起細算，不占前幾名。"
+
+[[param]]
+key = "room_search.area_spread"
+page = "input"
+field = "room-search"
+name = "面積對照：前幾名跨度不超過"
+unit = "比例"
+kind = "number"
+default = 0.10
+min = 0
+min_open = true
+blurb = "前幾名的地板面積都接近（最大減最小再除以最小不超過這個比例）時，多留一間面積明顯不同的對照。"
+
+[[param]]
+key = "room_search.area_difference"
+page = "input"
+field = "room-search"
+name = "面積對照：明顯不同至少差"
+unit = "比例"
+kind = "number"
+default = 0.15
+min = 0
+min_open = true
+max = 1
+max_open = true
+blurb = "面積對照那一間要比最小的小、或比最大的大這麼多。"
+
+# ---- 02「開始搜擺位」一鍵開跑（#1342 設計稿 IA02）：這份方案沒搜過時表單照這幾條填好，按一次就開 ----
+# 題數 150 是老闆 11-30 在設計稿 02 那條線回的（跟 01 一樣先 150）；連續沒改善跟題數一樣大＝不提早停（同 01）。
+# 細算 5 個照第一階段「固定前 5 間做細算」（決策紙 optimization-stages-room-with-positions-then-layout-then-zoned-materials.md）。
+
+[[param]]
+key = "placement_search.budget"
+page = "search_start"
+field = "budget"
+name = "搜擺位題數上限"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "按一次搜擺位最多算這麼多題，算完就停、不另設時間上限（老闆 11-30 定先用 150）。"
+
+[[param]]
+key = "placement_search.convergence_run"
+page = "search_start"
+field = "convergence"
+name = "搜擺位連續沒改善就停"
+unit = "題"
+kind = "integer"
+default = 150
+min = 1
+blurb = "連續這麼多題第一名都沒換就提早停；跟題數上限一樣大＝不提早停。"
+
+[[param]]
+key = "placement_search.refine_budget"
+page = "search_start"
+field = "refine-budget"
+name = "搜擺位細算幾組"
+unit = "組"
+kind = "integer"
+default = 5
+min = 1
+blurb = "搜完拿搜尋前幾名每 1 Hz 細算；結果帶列的前 5 組就是這幾組。"
+
+[[param]]
+key = "placement_search.refine_convergence"
+page = "search_start"
+field = "refine-convergence"
+name = "細算第一名連續幾組沒換就停"
+unit = "組"
+kind = "integer"
+default = 5
+min = 1
+blurb = "跟細算組數一樣大＝每一組都細算完。"
+
+# ---- 開始擺位搜尋：進階（取樣與工作行程） ----
+
+[[param]]
+key = "search.n_startup_trials"
+page = "search_start"
+field = "startup"
+name = "起點隨機題數"
+unit = "題"
+kind = "integer"
+default = 12
+min = 1
+blurb = "02 搜喇叭座位一開始先隨機出這麼多題，之後才照算過的結果挑下一題；01 搜房型另有一格。"
+
+[[param]]
+key = "search.batch_size"
+page = "search_start"
+field = "batch"
+name = "每批題數"
+unit = "題"
+kind = "integer"
+default = 6
+min = 1
+blurb = "一次出幾題一起算。"
+
+[[param]]
+key = "search.max_workers"
+page = "search_start"
+field = "workers"
+name = "同時算幾個"
+unit = "個工作行程"
+kind = "integer"
+default = 6
+min = 1
+blurb = "同一時間開幾支工作行程算題目。"
+
+[[param]]
+key = "search.seed"
+page = "search_start"
+field = "seed"
+name = "亂數種子"
+unit = ""
+kind = "integer"
+default_note = "今天日期（年月日八位數）"
+min = 0
+max = 4294967295
+range_note = "0 到 4294967295（2³²−1）"
+blurb = "同一個種子、同一份設定，出的題目一樣。"
+
+[[param]]
+key = "search.constant_liar"
+page = "search_start"
+field = "liar"
+name = "同一批互相避開"
+unit = ""
+kind = "boolean"
+default = true
+blurb = "同一批還沒算完的題先當成算過了，免得一批裡出幾乎一樣的題。"
+
+# ---- 第三階段搜尋：開跑選項 ----
+
+[[param]]
+key = "gradient.max_steps"
+page = "gradient"
+field = "max-steps"
+name = "往下走步數上限"
+unit = "步"
+kind = "integer"
+source = { file = "material_gradient.toml", key = "descent.max_steps" }
+min = 1
+blurb = "連續下降最多走幾步，到了就停；這一跑改了只換這一跑。"
+
+[[param]]
+key = "gradient.family"
+page = "gradient"
+field = "family"
+name = "材料家族"
+unit = ""
+kind = "text"
+source = { file = "material_gradient.toml", key = "family.0.id" }
+range_note = "設定檔登記的那幾家"
+blurb = "交給搜尋的區從這一家材料開始找。"
+
+[[param]]
+key = "gradient.mount"
+page = "gradient"
+field = "mount"
+name = "裝法"
+unit = ""
+kind = "choice"
+default = "on_wall"
+choices = [{ value = "on_wall", label = "貼在原牆上" }, { value = "rigid", label = "貼在硬底上" }]
+blurb = "材料背後是原本的牆，還是當成硬底。"
+
+[[param]]
+key = "gradient.device"
+page = "gradient"
+field = "device"
+name = "用哪個算"
+unit = ""
+kind = "choice"
+default = "gpu"
+choices = [{ value = "gpu", label = "顯卡" }, { value = "cpu", label = "處理器" }]
+blurb = "顯卡算單精度、快；處理器算雙精度、慢。"
+
+[[param]]
+key = "gradient.frequency_batch"
+page = "gradient"
+field = "frequency-batch"
+name = "替身每批算幾個頻點"
+unit = "個頻點"
+kind = "integer"
+default_note = "空白＝照記憶體自動分"
+min = 1
+blurb = "自動分了還是爆記憶體時才填小。"
+
+# ---- 第三階段搜尋：建替身 ----
+
+[[param]]
+key = "surrogate.max_full_solves"
+page = "gradient"
+field = "max-full-solves"
+name = "完整解預算"
+unit = "次"
+kind = "integer"
+source = { file = "fem_reduced.toml", key = "build.max_full_solves" }
+min = 1
+blurb = "建替身最多做幾次完整求解，用完就停。"
+
+[[param]]
+key = "surrogate.stop_residual"
+page = "gradient"
+field = "stop-residual"
+name = "停止殘差"
+unit = ""
+kind = "number"
+source = { file = "fem_reduced.toml", key = "build.stop_residual" }
+min = 0
+min_open = true
+max = 1
+max_open = true
+blurb = "替身誤差小到這個值就停止加點；非長方形房間沒填時改用設定檔另一格更嚴的預設。"
+
+# ---- 計算裝置（#1639，老闆 12-04：預設顯卡；顯卡不能用就報錯；選處理器要多核心） ----
+# 這一格是預設；「所有參數」頁上可以改成處理器，改了存在資料夾的 fem_device.json，整個網頁一個設定。
+
+[[param]]
+key = "fem.device"
+page = "compute"
+field = "fem-device"
+name = "低頻有限元素用哪個算"
+unit = ""
+kind = "choice"
+default = "gpu"
+choices = [{ value = "gpu", label = "顯卡" }, { value = "cpu", label = "處理器" }]
+blurb = "算這間房、搜房型、找擺位、自訂房間的低頻都照這一格；顯卡不能用時會報錯，不會自己換處理器。"

@@ -1,20 +1,20 @@
 """網頁新入口讀方案與相關檔之前先核「真的在網頁資料夾裡」（#2010 第 1 輪 F6）：網頁資料夾以下每一層都不是連結、解析後也還在裡面。
 
 判法照搬 :func:`aosr.search.stage_one_nearby.own_path`（細算資料夾那一套）；這裡只把拒收換成給畫面的一句白話（不帶本機路徑、
-不帶 Errno），並列出這兩條入口要讀的那幾個位置（含「要不要重建」那一行會碰的計算資料）。檔不在不算拒收：照原本那一條回「不在了」。
+不帶 Errno），並列出存好的方案要讀的那幾個位置。檔不在不算拒收：照原本那一條回「不在了」。
+
+檔尾登記直解固定模型快取與共用正式 04 的位置（#2208）：網頁只負責證明那個根是自己的，再把根交給計算那一側；讀寫與回收全住
+``src/aosr/gradient/direct_cache.py``，這裡不建、不清、不看內容。
 """
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Final
 
-from aosr.config.paths import config_path
-from aosr.config.quality_targets import load_quality_targets
-from aosr.gui.surrogate_slots import surrogate_path
 from aosr.gui.zone_design import NAME, design_relative, places_relative
-from aosr.physics.fem_reduced_receipt import receipt_path
-from aosr.physics.fem_reduced_store import manifest_path
-from aosr.reporting.scheme import Scheme
 from aosr.search.stage_one_nearby import OutsideFolder, own_path
 
 
@@ -29,17 +29,6 @@ def scheme_files(data_dir: Path, scheme_id: str) -> list[Path]:
     return [data_dir / "schemes" / f"{scheme_id}.json", data_dir / design_relative(scheme_id), data_dir / places_relative(scheme_id)]
 
 
-def surrogate_files(data_dir: Path, scheme: Scheme) -> list[Path]:
-    """「要不要重建計算資料」那一行會碰的計算資料（第 2 輪 F6）：這份切法那一格、登記簿別的用途那幾格（這一格缺件時
-    ``surrogate_slots`` 會去找），每格模型、說明檔、驗證收據三件。"""
-    names = [item.name for item in load_quality_targets(config_path("quality_targets.toml")).purposes if item.name != scheme.purpose]
-    files: list[Path] = []
-    for purpose in [scheme.purpose, *names]:
-        path = surrogate_path(data_dir, scheme.model_copy(update={"purpose": purpose}))
-        files += [path, manifest_path(path), receipt_path(path)]
-    return files
-
-
 def own_files(data_dir: Path, paths: Iterable[Path]) -> None:
     """``paths`` 每一個都要在 ``data_dir`` 裡、沿路沒有連結；有一個不是就丟 :class:`LinkedFile`。"""
     for path in paths:
@@ -47,3 +36,43 @@ def own_files(data_dir: Path, paths: Iterable[Path]) -> None:
             own_path(data_dir, path)
         except OutsideFolder as error:
             raise LinkedFile(f"讀檔前核到{error}；請助理檢查網頁資料夾裡的連結") from error
+
+
+# 跟 src/aosr/gradient/direct_cache.py 的 CACHE_PARTS 是同一個位置（考卷核相等）；網頁入口在切換到直解之前不匯入那支檔。
+_DIRECT_CACHE_PARTS: Final = ("cache", "stage3-direct", "v1")
+
+
+# 算好的正式 04：同一份規格、同一種算法只算一次，幾份搜尋共用（兩份搜尋加一份原牆，只有三份要算）。
+_FORMAL_STORE_PARTS: Final = ("cache", "stage3-formal", "v1")
+
+
+def direct_cache_dir(data_dir: Path) -> Path:
+    """直解固定模型快取的位置：在個別搜尋資料夾之外，一個網頁資料夾一處。"""
+    return data_dir.joinpath(*_DIRECT_CACHE_PARTS)
+
+
+def managed_cache_root(data_dir: Path) -> Path:
+    """核過才交給計算那一側的受管根：根與快取的每一層都不是連結、是這個使用者自己的資料夾；不是就丟 :class:`LinkedFile`。
+    還不存在的層不算拒收，也不建。只讀，畫面查狀態時可以叫。"""
+    if data_dir.is_symlink():
+        raise LinkedFile("網頁資料夾本身是連結，不拿來放計算快取")
+    own_files(data_dir, [direct_cache_dir(data_dir)])
+    here = data_dir
+    for part in ("", *_DIRECT_CACHE_PARTS):
+        here = here / part
+        try:
+            status = here.lstat()
+        except FileNotFoundError:
+            break
+        if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
+            raise LinkedFile(f"「{part or '網頁資料夾'}」不是這個使用者自己的資料夾，不拿來放計算快取")
+    return data_dir
+
+
+def formal_store_dir(data_dir: Path) -> Path:
+    """幾份搜尋共用的正式 04 放哪：核過沿路沒有連結才交給計算那一側；不建、不看內容。"""
+    if data_dir.is_symlink():
+        raise LinkedFile("網頁資料夾本身是連結，不拿來放算好的 04")
+    place = data_dir.joinpath(*_FORMAL_STORE_PARTS)
+    own_files(data_dir, [place])
+    return place

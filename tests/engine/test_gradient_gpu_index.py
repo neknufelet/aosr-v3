@@ -62,9 +62,9 @@ def _spawned_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, gpu_index: int
     monkeypatch.setattr(subprocess, "Popen", popen)
     with (tmp_path / "lock").open("w") as handle:
         if gpu_index == "absent":
-            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu") == 0
+            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu") == 0  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
         else:
-            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu", gpu_index=gpu_index) == 0
+            assert cli._spawn_and_wait(tmp_path, "start", handle.fileno(), device="gpu", gpu_index=gpu_index) == 0  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     (env,) = seen
     return env
 

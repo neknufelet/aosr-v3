@@ -50,7 +50,7 @@ def _serve(data_dir: Path, launcher: FakeLauncher, cards: int | Callable[[], int
 def _busy_on_card_zero(data_dir: Path, launcher: FakeLauncher) -> str:
     jobs = GradientJobs(data_dir, launcher=launcher, engine_commit="a" * 40, capabilities=config_path("capabilities.toml"),
                         scheme_lock=threading.RLock(), gpu_cards=lambda: 2)
-    return str(jobs.start(NAME, GradientRequest(gpu_index=0))["job_id"])
+    return str(jobs.start(NAME, GradientRequest(gpu_index=0))["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def test_second_card_starts_while_the_first_is_busy(browser: Browser, tmp_path: Path) -> None:

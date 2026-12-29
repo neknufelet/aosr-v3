@@ -354,7 +354,7 @@ def test_export_interruption_web_state_and_recovery_text(tmp_path: Path, monkeyp
     data = _data(tmp_path)
     launcher = FakeLauncher()
     jobs = _jobs(data, launcher)
-    view = jobs.start(NAME, GradientRequest())
+    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     folder = _folder(data, view)
     _export_ready(folder, monkeypatch)
     _finish(data, launcher, view, 0)

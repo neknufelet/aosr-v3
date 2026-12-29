@@ -161,7 +161,7 @@ def worker_case(directory: Path, phase: str) -> dict[str,object]:
             if phase=='template':
                 stack.enter_context(patch.object(run,'_template_segment',side_effect=g.Unestimable('換樣板基準重調起點不可估')))
             for mode in ('start','resume'):
-                codes.append(worker.run_worker(directory,mode,should_stop=lambda:False))
+                codes.append(worker.run_worker(directory,mode,should_stop=lambda:False))  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     status = run.GradientStatus.model_validate_json((directory/run.STATUS_FILE).read_bytes())
     rows = ledger.read_ledger(directory/run.LEDGER_FILE)[1]
     return dict(codes=codes,state=status.state,reason=status.stop_reason,message=status.message,
@@ -230,7 +230,7 @@ def progress_case(directory: Path, *, blocked: bool=False, stop_at: int | None=N
     output = io.StringIO()
     with (patch.object(run,'load_problem',return_value=problem),patch.object(run,'_template_segment',side_effect=templates),
           patch.object(run,'write_result'),contextlib.redirect_stderr(output)):
-        code = worker.run_worker(directory,'start',should_stop=spy)
+        code = worker.run_worker(directory,'start',should_stop=spy)  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return dict(code=code,seen=seen,stderr=output.getvalue(),left=sorted(p.name for p in directory.iterdir()),
         state=run.GradientStatus.model_validate_json((directory/run.STATUS_FILE).read_bytes()).state,
         ledger=_without_seconds(directory/run.LEDGER_FILE),templates=_without_seconds(directory/run.TEMPLATES_FILE))

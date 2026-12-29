@@ -19,14 +19,18 @@ import pytest
 from pydantic import BaseModel
 
 
+# 舊程式樹那一套模組（_old_base）載入後會改成自己的字首：同名的一份在兩棵樹上算出來，身分不會一樣，不准互拿。
+share_prefix = ""
+
+
 def shared_json(tmp_path_factory: pytest.TempPathFactory, worker_id: str, name: str,
                 produce: Callable[[], str]) -> str:
     """回傳這一次 pytest 裡名叫 name 的那份 JSON；還沒有就由第一個拿到鎖的工人算。"""
     if worker_id == "master":
         return produce()
     root = tmp_path_factory.getbasetemp().parent
-    path = root / f"{name}.json"
-    with (root / f"{name}.lock").open("w") as lock:
+    path = root / f"{share_prefix}{name}.json"
+    with (root / f"{share_prefix}{name}.lock").open("w") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         if path.exists():
             return path.read_text(encoding="utf-8")

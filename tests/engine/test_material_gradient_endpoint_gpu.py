@@ -34,14 +34,14 @@ def _child_env(folder: Path, mode: str, device: Literal["cpu", "gpu"]) -> dict[s
     """攔住真正 worker 的啟動，只取產品組出的環境；不跑搜尋或終點。"""
     with patch.object(subprocess, "Popen") as start:
         start.return_value.wait.return_value = 0
-        assert cli._spawn_and_wait(folder, mode, 4, device=device) == 0
+        assert cli._spawn_and_wait(folder, mode, 4, device=device) == 0  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     return cast(dict[str, str], start.call_args.kwargs["env"])
 
 
 def test_endpoint_gpu_child_receives_device_and_jax_platform(tmp_path: Path) -> None:
     with patch.object(subprocess, "Popen") as start:
         start.return_value.wait.return_value = 0
-        assert cli._spawn_and_wait(tmp_path, "endpoint", 4, device="gpu") == 0
+        assert cli._spawn_and_wait(tmp_path, "endpoint", 4, device="gpu") == 0  # type: ignore[call-arg]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     command = start.call_args.args[0]
     assert command[-2:] == ["--device", "gpu"]
     env = start.call_args.kwargs["env"]

@@ -16,6 +16,8 @@
 ``--permit <准跑記號>``（#2095，排在最前面）：網頁送出服務之前先放好的一個空檔，放在整台共用的執行期資料夾，不在工作資料夾。
 服務一起來先拿走它，拿到才跑命令；網頁開服務沒開成（逾時多半只是晚到）就換網頁拿走，拿到就是撤銷，之後才起來的服務找不到
 記號就自己退出，什麼檔都不寫。刪檔只有一方會成功，中間沒有空檔。建替身的服務沒帶這一格，照舊。
+
+拿准跑記號、開輸出檔之前先判權（#2208）：這一步所屬的工作是舊流程的（或認不出），就原樣退出，記號、輸出檔、離開碼都不碰。
 """
 from __future__ import annotations
 
@@ -33,8 +35,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.gradient.surrogate_files import EXIT_STOPPED
+from aosr.gradient import folder_files
 
+# 命令列回「已停止」的離開碼（同 ``aosr.gradient.cli.EXIT_STOPPED``；那一支載入搜尋本體，這一層不載）。
+EXIT_STOPPED = 3
 FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 _LOG = logging.getLogger(__name__)
 
@@ -49,6 +53,10 @@ class StepExit(BaseModel):
     signals: tuple[int, ...] = ()
     finished_at: float
     unanswered: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+class LostExit(StepExit):
+    """離開碼檔在、內容卻拿不到（讀不懂，或沒有權限讀）：這一步跑過，怎麼結束的不知道。只在記憶體裡，不寫回檔案。"""
 
 
 def write_exit(path: Path, record: StepExit) -> None:
@@ -155,6 +163,13 @@ def run_then(record: Path, log: Path, command: list[str], then: list[str]) -> in
     return code
 
 
+def _refusal(record: Path, *, permitted: bool) -> str | None:
+    """這一步所屬的工作不准動就回原因。帶准跑記號的一定是材料搜尋的工作；沒帶的（建計算資料）只有真的認出別的紀錄才擋。"""
+    standing = folder_files.job_standing(record.resolve().parent.parent)
+    allowed = folder_files.admits(standing) or (standing == "missing" and not permitted)
+    return None if allowed else str(folder_files.ReadOnlyFolder(standing))
+
+
 def main(argv: list[str]) -> int:
     then: list[str] = []
     permit: Path | None = None
@@ -167,6 +182,9 @@ def main(argv: list[str]) -> int:
         sys.stderr.write("用法：python -m aosr.gui.gradient_exec <離開碼檔> <輸出檔> [--permit <准跑記號>] [--then <另一支…>] -- <命令列…>\n")
         return 2
     record, log, command = Path(argv[0]), Path(argv[1]), argv[3:]
+    if (refused := _refusal(record, permitted=permit is not None)) is not None:
+        sys.stderr.write(f"這一步不跑：{refused}\n")
+        return 1
     if permit is not None and not take(permit):
         sys.stderr.write(f"這一步已經撤銷，服務晚到，不跑：{record}\n")
         return EXIT_STOPPED

@@ -73,7 +73,8 @@ max_rounds = 6
 max_evaluations = 1500
 # 換樣板這一段的總時間上限（秒），只在一輪結束時看帳本記的各輪秒數加總（不看牆鐘，接續才重現得出同一個決定）；超過就停、記「換樣板總時間到上限」。
 # 工程暫定、調整走 PR、依據紙 stage-three-gradient-search-objective-findings-and-template-rounds.md 代價段。
-max_seconds = 7200
+# 2026-12-27（#2208，Florian 核准）7200 改 18000；剛好等於不停、超過才停。
+max_seconds = 18000
 
 # 樣板家族：同一種材料（同流阻）不同厚度、有沒有空腔；第一版只有玻璃棉三個密度。
 # 棉板合法厚度照 construction_presets.toml 有的產品厚度，加現場疊得出來的 150 mm（#2162）；空腔是連續量。

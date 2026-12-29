@@ -28,6 +28,8 @@ v4（#2142）：低頻那一類換成跟正式評分同一把的三項低頻尺�
 #2176（版本不升）：標頭抄庚二帳本的單步改善早停門檻與重調步數上限，重調段照它逐步重算（``check_retune_stops``）；沒有不寫、缺了讀成沒有這條規則。
 
 #2146（版本不升）：候選的快速評分列與它的重調首列是同一點，讀回時分數與旗標要一樣，同庚二帳本共用一支核對。
+
+v5（#2208）：直接求解寫的帳本，標頭與每一列多的格子同庚二帳本 v8；v1～v4 是舊替身流程留下的，只准讀。
 """
 from __future__ import annotations
 
@@ -43,18 +45,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from aosr.config.material_gradient import MOUNT_RIGID, NONE_TARGET, MaterialGradientSettings, Mount, is_fixed_target
 from aosr.gradient.descent_stop import STOP_REASONS, RuleSteps, RuleStop, check_retune_stops, check_rule_pair, refuse_null_rule
-from aosr.gradient.material_gradient import Components, DescentResult
+from aosr.gradient.descent import Components, DescentResult, SolveNote
 from aosr.gradient.material_gradient_ledger import (
-    CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, ScoreConstants, check_row_ties, check_same_point, check_scores,
-    neighbours_at_one_point,
+    CONSTANTS_RERUN_TEXT, OLD_RULER_RERUN_TEXT, PROXY_RERUN_TEXT, DirectSolve, ScoreConstants, SolvedRow, check_row_ties, check_same_point,
+    check_scores, check_solved_rows, neighbours_at_one_point, solved_fields,
 )
-from aosr.gradient.folder_files import TEMPLATES_FILE
+from aosr.gradient.folder_files import TEMPLATES_FILE, refuse_write_into, require_direct, require_writable_version
 from aosr.gradient.matching_floor import accepted_index, check_decision_flags, check_flags_recorded
 from aosr.gradient.fixed_surfaces import (
     AllowedTargets, FixedSurfaces, MaxDepths, ZoneRanges, check_surface_left, fixed_targets_of,
 )
 from aosr.gradient.ties import Ties, check_ties_in_surfaces, tie_followers
-from aosr.gradient.template_rounds import (
+from aosr.gradient.template_rules import (
     CANDIDATE_SEPARATOR, TEMPLATE_STOP_MAX_EVALUATIONS, TEMPLATE_STOP_MAX_ROUNDS,
     TEMPLATE_STOP_MAX_SECONDS, TEMPLATE_STOP_NO_ALTERNATIVES, TEMPLATE_STOP_NO_IMPROVEMENT,
     TEMPLATE_STOP_NO_IMPROVEMENT_TIED, TEMPLATE_STOP_REASONS,
@@ -63,6 +65,8 @@ from aosr.gradient.template_rounds import (
 
 
 TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v4"
+# 直接求解寫的（#2208）；上面那一版與更舊的都是舊替身流程，只准讀。
+DIRECT_TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v5"
 # 六類、舊低頻尺（#2142 之前）：唯讀，接續與寫入拒收。
 OLD_RULER_TEMPLATE_LEDGER_VERSION: Final = "aosr.material_gradient_templates.v3"
 # 六類之前的低頻版（已有大峰代理項）：唯讀，接續與寫入拒收。
@@ -82,12 +86,12 @@ def _rerun_text(version: object) -> str:
     return OLD_RULER_RERUN_TEXT if version == OLD_RULER_TEMPLATE_LEDGER_VERSION else f"六類目標之前的帳本；{PROXY_RERUN_TEXT}"
 
 
-class TemplateHeader(BaseModel):
+class TemplateHeader(DirectSolve):
     """帳本第一列：替身身分、完整設定指紋、評分常數指紋、庚二帳本摘要、起點配置、六面原牆材料摘要、安裝方式
     （剛背不寫、缺這一格讀成剛背）。"""
 
     model_config = _FROZEN
-    ledger_version: Literal["aosr.material_gradient_templates.v4", "aosr.material_gradient_templates.v3", "aosr.material_gradient_templates.v2", "aosr.material_gradient_templates.v1"]
+    ledger_version: Literal["aosr.material_gradient_templates.v5", "aosr.material_gradient_templates.v4", "aosr.material_gradient_templates.v3", "aosr.material_gradient_templates.v2", "aosr.material_gradient_templates.v1"]
     input_hash: str = Field(min_length=1)
     mesh_hash: str = Field(min_length=1)
     physics_identity: str = Field(min_length=1)
@@ -127,11 +131,13 @@ class TemplateHeader(BaseModel):
             raise ValueError(f"{TEMPLATE_LEDGER_VERSION} 的標頭要記分數常數（score_constants），上一版沒有")
         if self.ledger_version == LEGACY_TEMPLATE_LEDGER_VERSION and self.score_constants is not None and self.score_constants.category_weights is not None:
             raise ValueError("舊 v2 標頭沒有六類 category_weights")
-        if self.ledger_version in (TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION) and (
+        if self.ledger_version in (DIRECT_TEMPLATE_LEDGER_VERSION, TEMPLATE_LEDGER_VERSION, OLD_RULER_TEMPLATE_LEDGER_VERSION) and (
                 self.score_constants is None or self.score_constants.category_weights is None):
-            raise ValueError("六類 v4／v3 標頭缺 category_weights")
-        if self.score_constants is not None and self.score_constants.same_ruler != (self.ledger_version == TEMPLATE_LEDGER_VERSION):
-            raise ValueError("v4 標頭記三項低頻尺的三軸權重；v3 與更舊的是舊低頻尺")
+            raise ValueError("六類 v5／v4／v3 標頭缺 category_weights")
+        if self.score_constants is not None and self.score_constants.same_ruler != (
+                self.ledger_version in (DIRECT_TEMPLATE_LEDGER_VERSION, TEMPLATE_LEDGER_VERSION)):
+            raise ValueError("v5、v4 標頭記三項低頻尺的三軸權重；v3 與更舊的是舊低頻尺")
+        self.check_direct(self.ledger_version == DIRECT_TEMPLATE_LEDGER_VERSION, self.input_hash, self.program_fingerprint)
         if set(fixed_targets_of(self.allowed_targets)) != set(self.fixed_candidate_digests):
             raise ValueError("標頭的固定材料摘要要恰好是准用清單裡每一個 fixed:<代號> 各一個")
         if any(face not in ids or face in self.fixed_surfaces for face in self.allowed_targets):
@@ -219,7 +225,7 @@ def _canonical_hex(value: tuple[str, ...]) -> tuple[str, ...]:
     return value
 
 
-class TemplateRow(BaseModel):
+class TemplateRow(SolvedRow):
     """一列：全帳本第幾列（從 0 起連號）、階段、第幾輪、哪個候選、這一列的配置與變數名、θ（float.hex）、值（新合分）、
     舊合分與三分項、梯度範數、步長、秒數、停止原因、最後一次試的步長、這段求值次數、決定。
 
@@ -395,7 +401,8 @@ def _check_layout(surfaces: Surfaces, names: Sequence[str]) -> None:
 
 
 class TemplateStart(NamedTuple):
-    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分、三分項與超線旗標（沒記是 None）。"""
+    """換樣板的起點：庚二帳本收尾那一列的配置、θ（float.hex）、值（新合分）、舊合分、三分項與超線旗標（沒記是 None）、
+    直接求解的殘差與修正步數（不是直接求解是 None）。"""
 
     surfaces: Surfaces
     theta_hex: tuple[str, ...]
@@ -403,6 +410,7 @@ class TemplateStart(NamedTuple):
     screening_total: float
     components: Components
     matching_floor_breached: bool | None = None
+    solve: SolveNote | None = None
 
 
 # ---- 造列 ----
@@ -420,7 +428,7 @@ def quick_row(step: int, round: int, score: QuickScore, *,
     return _row(step=step, phase="quick_score", round=round, candidate=score.candidate_id, surfaces=score.surfaces,
                 variable_names=score.variable_names, theta_hex=tuple(float(value).hex() for value in score.theta),
                 value=score.value, screening_total=score.screening_total, components=score.components,
-                seconds=score.seconds, matching_floor_breached=score.matching_floor_breached,
+                seconds=score.seconds, matching_floor_breached=score.matching_floor_breached, **solved_fields(score.solve),
                 swapped_retunable=swapped_retunable(score.candidate_id, score.variable_names, settings=settings))
 
 
@@ -436,18 +444,18 @@ def segment_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
-        matching_floor_breached=item.matching_floor_breached,
+        matching_floor_breached=item.matching_floor_breached, **solved_fields(item.solve),
     ) for offset, item in enumerate(result.steps))
 
 
 def decision_row(step: int, round: int, *, surfaces: Surfaces, variable_names: tuple[str, ...],
                  theta_hex: tuple[str, ...], value: float, screening_total: float, components: Components,
                  seconds: float, decision: TemplateDecision, stop_reason: str | None,
-                 breached: bool | None = None) -> TemplateRow:
+                 breached: bool | None = None, solve: SolveNote | None = None) -> TemplateRow:
     """決定一列：這一輪交出去的配置、θ、值、舊合分與分項、整輪秒數、決定內容；整段停在這一輪時帶換樣板的停止原因。"""
     return _row(step=step, phase="template_decision", round=round, surfaces=surfaces, variable_names=variable_names,
                 theta_hex=theta_hex, value=value, screening_total=screening_total, components=components,
-                seconds=seconds, stop_reason=stop_reason, decision=decision, matching_floor_breached=breached)
+                seconds=seconds, stop_reason=stop_reason, decision=decision, matching_floor_breached=breached, **solved_fields(solve))
 
 
 # ---- 讀回驗證 ----
@@ -697,6 +705,13 @@ def _check_settings(label: str, row: TemplateRow, decision: TemplateDecision, pr
         raise ValueError(f"{label}：記的下一輪最壞求值次數 {decision.next_round_bound} 跟照設定重算的 {bound} 不同")
 
 
+def _check_numbers(header: TemplateHeader, rows: Sequence[TemplateRow]) -> None:
+    """每一列的分數恆等式，與直解才有的殘差、修正步數。"""
+    if header.score_constants is not None:
+        check_scores(header.score_constants, rows)
+    check_solved_rows(header.residual_limit, rows, "換樣板帳本")
+
+
 def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
                         settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None,
                         legacy: bool = False) -> None:
@@ -710,7 +725,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
     ids = [surface_id for surface_id, _ in header.initial_surfaces]
     if start is not None and start.surfaces != header.initial_surfaces:
         raise ValueError("起點配置跟標頭記的不同")
-    component_count = {TEMPLATE_LEDGER_VERSION: 11, OLD_RULER_TEMPLATE_LEDGER_VERSION: 11, LEGACY_TEMPLATE_LEDGER_VERSION: 3, PRE_PROXY_TEMPLATE_LEDGER_VERSION: 2}[header.ledger_version]
+    component_count = {DIRECT_TEMPLATE_LEDGER_VERSION: 11, TEMPLATE_LEDGER_VERSION: 11, OLD_RULER_TEMPLATE_LEDGER_VERSION: 11, LEGACY_TEMPLATE_LEDGER_VERSION: 3, PRE_PROXY_TEMPLATE_LEDGER_VERSION: 2}[header.ledger_version]
     for index, row in enumerate(rows):
         if len(row.components) != component_count:
             raise ValueError(f"第 {index} 列的形狀跟標頭版本 {header.ledger_version} 不同"
@@ -761,8 +776,7 @@ def check_template_rows(header: TemplateHeader, rows: Sequence[TemplateRow], *,
         previous, surfaces, total = parts.decision, parts.decision.surfaces, decision.total_evaluations
     for row in rows if header.ties else ():
         check_row_ties(header.ties, row.variable_names, row.theta_hex, f"換樣板帳本第 {row.step} 列")
-    if header.score_constants is not None:
-        check_scores(header.score_constants, rows)
+    _check_numbers(header, rows)
     check_same_point(twice, "換樣板帳本")
     check_retune_stops(rows, header, "換樣板帳本", settings=settings, legacy=legacy)
 
@@ -784,14 +798,17 @@ def _write_line(handle: BinaryIO, value: BaseModel) -> None:
     os.fsync(handle.fileno())
 
 
-def _current(header: TemplateHeader) -> None:
-    if header.ledger_version != TEMPLATE_LEDGER_VERSION:
+def _current(path: Path, header: TemplateHeader) -> None:
+    """動檔案之前先判權，同庚二帳本（#2208）。"""
+    if header.ledger_version not in (TEMPLATE_LEDGER_VERSION, DIRECT_TEMPLATE_LEDGER_VERSION):
         raise ValueError(f"只寫 {TEMPLATE_LEDGER_VERSION} 的換樣板帳本，收到 {header.ledger_version}；{_rerun_text(header.ledger_version)}")
+    require_writable_version("templates", header.ledger_version)
+    refuse_write_into(path.parent)
 
 
 def create_template_ledger(path: Path, header: TemplateHeader) -> None:
     """獨佔建檔（已有檔案即丟錯），只寫標頭；只寫這一版。"""
-    _current(header)
+    _current(path, header)
     checked = TemplateHeader.model_validate(header.model_dump())
     with path.open("xb") as handle:
         _write_line(handle, checked)
@@ -800,7 +817,7 @@ def create_template_ledger(path: Path, header: TemplateHeader) -> None:
 def append_template_rows(path: Path, header: TemplateHeader, rows: Sequence[TemplateRow], *,
                          settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None) -> None:
     """接在既有帳本後面寫：先讀回整本（標頭要等於 ``header``），連同新列一起驗，再逐列寫、每列 flush 與 fsync。"""
-    _current(header)
+    _current(path, header)
     _, existing = read_template_ledger(path, expected_header=header, settings=settings, start=start)
     checked = tuple(TemplateRow.model_validate(row.model_dump()) for row in rows)
     check_template_rows(header, (*existing, *checked), settings=settings, start=start)
@@ -834,6 +851,8 @@ def _save_partial_tail(path: Path, tail: bytes) -> None:
 def truncate_template_rows(path: Path, header: TemplateHeader, keep: int, *,
                            settings: MaterialGradientSettings | None = None, start: TemplateStart | None = None) -> None:
     """只留標頭與前 ``keep`` 列（接續時丟掉沒寫完的半輪或斷電半列）；破尾先留證據，截完整本再驗一次。"""
+    _current(path, header)
+    require_direct(path.parent)
     lines, tail = _split_complete_lines(path, allow_partial_tail=True)
     _, rows = read_template_ledger(path, expected_header=header, settings=settings, start=start, allow_partial_tail=True)
     if not 0 <= keep <= len(rows):
@@ -864,7 +883,7 @@ def read_template_ledger(path: Path, *, expected_header: TemplateHeader | None =
         legacy_read = False
     if version in LEGACY_TEMPLATE_LEDGER_VERSIONS and not legacy_read:
         raise ValueError(f"換樣板帳本版本是 {version!r}，{_rerun_text(version)}；這一版只收 {TEMPLATE_LEDGER_VERSION}")
-    if version not in (TEMPLATE_LEDGER_VERSION, *LEGACY_TEMPLATE_LEDGER_VERSIONS):
+    if version not in (DIRECT_TEMPLATE_LEDGER_VERSION, TEMPLATE_LEDGER_VERSION, *LEGACY_TEMPLATE_LEDGER_VERSIONS):
         raise ValueError(f"換樣板帳本版本是 {version!r}，這一版只收 {TEMPLATE_LEDGER_VERSION}")
     refuse_null_rule(document, "換樣板帳本")
     header = TemplateHeader.model_validate_json(lines[0])

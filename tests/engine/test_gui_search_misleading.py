@@ -105,7 +105,7 @@ def test_preview_and_job_detail_warn_before_the_run_and_stop_once_the_adopted_de
     _swap_design_zone(data_dir)
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)
-    preview = jobs.preview(NAME, GradientRequest())
+    preview = jobs.preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     warning = cast(str, preview["baseline_warning"])
     assert warning.startswith("設計設定沒有指原方案") and f"「{ENTRY.label}」" in warning and "r0_c1" in warning
     exported = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))

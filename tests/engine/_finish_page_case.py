@@ -47,7 +47,7 @@ def one_room(tmp_path: Path) -> Path:
 def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]:
     """這一間最佳化材料做好了，等著完整重算。"""
     jobs = _jobs(data_dir, launcher)
-    view = jobs.start(ROOM, GradientRequest())
+    view = jobs.start(ROOM, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     _folder(data_dir, view)
     _finish(data_dir, launcher, view, 0)
     return jobs, str(view["job_id"])
@@ -55,12 +55,12 @@ def searched(data_dir: Path, launcher: FakeLauncher) -> tuple[GradientJobs, str]
 
 def started(data_dir: Path, launcher: FakeLauncher) -> None:
     """這一間正在最佳化材料。"""
-    _jobs(data_dir, launcher).start(ROOM, GradientRequest())
+    _jobs(data_dir, launcher).start(ROOM, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 def failed(data_dir: Path, launcher: FakeLauncher) -> None:
     """這一間最佳化材料沒算成（那一支程式自己結束，代號 1）。"""
-    _finish(data_dir, launcher, _jobs(data_dir, launcher).start(ROOM, GradientRequest()), 1)
+    _finish(data_dir, launcher, _jobs(data_dir, launcher).start(ROOM, GradientRequest()), 1)  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
 
 
 @functools.cache
@@ -99,7 +99,7 @@ def write_project(data_dir: Path, view: Record, **changes: object) -> Path:
 
 def halted(data_dir: Path, launcher: FakeLauncher, *, code: int = EXIT_STOPPED, changes: Record | None = None) -> str:
     """這一間最佳化到一半停了（``code`` 1 是沒算成）；``project.json`` 照 :func:`write_project`。"""
-    view = _jobs(data_dir, launcher).start(ROOM, GradientRequest())
+    view = _jobs(data_dir, launcher).start(ROOM, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
     write_project(data_dir, view, **(changes or {}))
     _finish(data_dir, launcher, view, code)
     return str(view["job_id"])
