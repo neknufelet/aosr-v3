@@ -216,20 +216,25 @@ def _paths(expression: jax_core.ClosedJaxpr, primitive: str | None) -> list[tupl
 
 
 def test_late_decay_roots_are_solved_one_frequency_at_a_time_with_recompute() -> None:
-    """抓：最大根又一次吃整個頻率軸（頻點數×P×P 一起分解），或反傳不重算、把每頻特徵向量全留著。"""
-    geometry = late_decay_jax.late_decay_geometry(Room(4.5, 3.5, 2.6), 2, sound_speed_m_s=343.0)
-    patches = geometry.form_factors.shape[0]
-    alpha = jnp.full((patches, 30), 0.1)
+    """抓：最大根又一次吃整個頻率軸（頻點數×P×P 一起分解），或反傳把每頻的 P×P 特徵向量全留著。
+
+    #2220 起最大根走批次 Lanczos，計算圖多了「頻點數×步數×步數」的小矩陣分解（步數上限 32，不隨格數長），反傳也不必靠重算
+    才不存 P×P。所以不再規定每個 ``eigh`` 都長成 P×P、也不規定要有重算標記，改直接守原本要防的事：正算與反傳的計算圖裡，
+    任何一個運算的輸出都不准是「多一維的 P×P」；整個 P×P 的 ``eigh`` 一次只解一頻、住在逐頻迴圈裡。
+    格數挑 54，跟步數 32、頻點數 30 都不同，三種維度才分得開。"""
+    geometry = late_decay_jax.late_decay_geometry(Room(4.5, 3.5, 2.6), 3, sound_speed_m_s=343.0)
+    patches, frequencies = geometry.form_factors.shape[0], 30
+    assert patches == 54
+    alpha = jnp.full((patches, frequencies), 0.1)
 
     def total(values: jax.Array) -> jax.Array:
         return jnp.nansum(late_decay_jax.late_decay_arrays(geometry, values).t20_s)
 
-    forward = _paths(jax.make_jaxpr(lambda values: late_decay_jax.late_decay_arrays(geometry, values).t20_s)(alpha), "eigh")
-    backward = _paths(jax.make_jaxpr(jax.grad(total))(alpha), "eigh")
-    assert forward and backward
-    assert all(shape == (patches, patches) for shape, _ in forward + backward), forward + backward
-    assert all("scan" in inside for _, inside in forward + backward), forward + backward
-    assert any({"remat", "remat2", "checkpoint"} & set(inside) for _, inside in backward), backward
+    for expression in (jax.make_jaxpr(total)(alpha), jax.make_jaxpr(jax.grad(total))(alpha)):
+        stacked = [found for found in _paths(expression, None) if len(found[0]) >= 3 and found[0].count(patches) >= 2]
+        assert stacked == [], stacked
+        whole = [(shape, inside) for shape, inside in _paths(expression, "eigh") if patches in shape]
+        assert whole and all(shape == (patches, patches) and "scan" in inside for shape, inside in whole), whole
 
 
 def test_late_decay_roots_match_all_at_once_values_and_gradients(measured: Record) -> None:

@@ -1,0 +1,212 @@
+"""#2220 晚期衰減最大根的回歸考卷：批次 Lanczos、過不了殘差退回 ``eigh``、導數不除以反射率。
+
+真值在這裡用 numpy 另外算，不走產品的對稱式：拿不對稱的 ``diag(r)F`` 做左右特徵向量。尺讀登記簿與既有梯度尺，不另立門檻。
+小房、同行程、不開子行程。舊寫法（逐頻 ``eigh`` 直接自動微分）會紅的是反射率 0 的梯度與「整個分解只准當保底」那兩題；
+其餘是控制組，守新寫法不准比舊的差。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import cast
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from jax.core import ShapedArray
+from jax.extend import core as jax_core
+from numpy.typing import NDArray
+
+from aosr.geometry.shoebox import Room
+from aosr.physics import late_decay_jax
+from tests.engine._precision_contracts import contract_value
+from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
+
+type Floats = NDArray[np.float64]
+
+ROOM = Room(4.5, 3.5, 2.6)
+
+
+@pytest.fixture(autouse=True)
+def _double_precision() -> Iterator[None]:
+    with jax.enable_x64():
+        yield
+
+
+def _geometry(cells: int = 2) -> late_decay_jax.LateDecayGeometry:
+    return late_decay_jax.late_decay_geometry(ROOM, cells, sound_speed_m_s=343.0)
+
+
+def _roots(geometry: late_decay_jax.LateDecayGeometry) -> Callable[[jax.Array], jax.Array]:
+    form, areas = jnp.asarray(geometry.form_factors), jnp.asarray(geometry.patch_areas)
+    return lambda reflectivity: late_decay_jax._exact_roots(form, areas, reflectivity)
+
+
+def _truth(form: Floats, reflectivity: Floats) -> tuple[Floats, Floats]:
+    """逐頻（不對稱 ``T=diag(r)F`` 的最大實根, 它對 r 的導數 ``u_i (F x)_i/(u·x)``），x、u 是右、左特徵向量。"""
+    tops, slopes = [], []
+    for row in reflectivity.T:
+        transfer = row[:, None] * form
+        values, right = np.linalg.eig(transfer)
+        other, left = np.linalg.eig(transfer.T)
+        x, u = np.real(right[:, np.argmax(values.real)]), np.real(left[:, np.argmax(other.real)])
+        tops.append(float(np.max(values.real)))
+        slopes.append(u * (form @ x) / (u @ x))
+    return np.asarray(tops, dtype=np.float64), np.asarray(slopes, dtype=np.float64).T
+
+
+def _reflectivity(kind: str, patches: int) -> Floats:
+    """逐格反射率（格子照六面排，每面一樣多格）。"""
+    walls, rng = np.repeat(np.arange(6), patches // 6), np.random.default_rng(2224)
+    if kind == "black_patches":  # 每三格一格全吸音
+        return np.where(np.arange(patches)[:, None] % 3 == 0, 0.0, 1.0 - rng.uniform(0.02, 0.9, (patches, 3)))
+    if kind == "facing_hard_walls":  # 只剩一對牆會反射：最小根幾乎等於負的最大根，冪法會來回擺
+        return np.where((walls < 2)[:, None], np.asarray([[0.98, 0.9]]), np.asarray([[1e-4, 1e-3]]))
+    if kind == "low_absorption":
+        return 1.0 - rng.uniform(0.008, 0.02, (patches, 4))
+    return 1.0 - rng.uniform(0.02, 0.9, (patches, 4))
+
+
+@pytest.mark.parametrize("kind", ("black_patches", "facing_hard_walls", "low_absorption", "random"))
+def test_root_and_gradient_match_the_unsymmetric_truth(kind: str) -> None:
+    """最大根守 ``late_decay_t20_jax_vs_numpy``、對反射率的梯度守既有梯度尺，每一格都要有限。
+
+    抓：導數又穿過 ``sqrt(r)`` 或除以反射率（``black_patches`` 整格變 NaN，舊寫法就是這樣）；換成冪法（``facing_hard_walls`` 不收斂）。
+    正式入口會先把含全吸音的頻帶整帶標失效，所以這個 NaN 從 ``late_decay_arrays`` 看不到，要直接考最大根。"""
+    geometry = _geometry()
+    reflectivity = _reflectivity(kind, len(geometry.patch_areas))
+    root, slope = _truth(geometry.form_factors, reflectivity)
+    roots = _roots(geometry)
+    np.testing.assert_allclose(np.asarray(roots(jnp.asarray(reflectivity))), root,
+                               rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
+    found = np.asarray(jax.grad(lambda values: jnp.sum(roots(values)))(jnp.asarray(reflectivity)))
+    assert np.all(np.isfinite(found))
+    np.testing.assert_allclose(found, slope, rtol=GRADIENT_REL, atol=GRADIENT_ABS)
+
+
+def test_fully_absorbing_band_has_zero_root_and_zero_gradient() -> None:
+    """整頻全吸音：根是 0、梯度是 0，不是 NaN；同一批裡的另一頻照常。"""
+    geometry = _geometry()
+    patches = len(geometry.patch_areas)
+    reflectivity = jnp.asarray(np.column_stack((np.zeros(patches), np.full(patches, 0.7))))
+    roots = _roots(geometry)
+    np.testing.assert_allclose(np.asarray(roots(reflectivity)), [0.0, 0.7], rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
+    slope = np.asarray(jax.grad(lambda values: jnp.sum(roots(values)))(reflectivity))
+    np.testing.assert_array_equal(slope[:, 0], 0.0)
+    np.testing.assert_allclose(np.sum(slope[:, 1]), 1.0, rtol=GRADIENT_REL)
+
+
+# ---- 保底 ----
+
+def _facing_pairs(roots: Floats) -> tuple[jax.Array, jax.Array]:
+    """每兩塊只互看的 N 對：第 j 對的根恰為 ``±roots[j]``，最大根的導數恰為第一對兩塊各 0.5。"""
+    count = len(roots)
+    exchange, first = np.zeros((2 * count, 2 * count)), 2 * np.arange(count)
+    exchange[first, first + 1] = exchange[first + 1, first] = 1.0
+    return jnp.asarray(exchange), jnp.asarray(np.repeat(roots, 2)[:, None])
+
+
+def test_nearly_repeated_top_root_falls_back_to_the_exact_solver() -> None:
+    """最大的兩個根只差 1e-7、其餘鋪滿：Lanczos 幾輪之內分不開，要退回 ``eigh``；根與導數都要準，已收斂的頻點不必退。
+
+    抓：保底被拿掉或收斂線放寬。不退回時根差 4.5e-8、導數差 0.25（兩個向量混在一起）。"""
+    exchange, close = _facing_pairs(np.concatenate(([0.9, 0.9 * (1.0 - 1e-7)], np.linspace(0.02, 0.88, 48))))
+    _same, apart = _facing_pairs(np.concatenate(([0.9], np.full(49, 0.1))))
+    weight = jnp.concatenate((close, apart), axis=1)
+    found = late_decay_jax._perron(exchange, weight)
+    assert np.asarray(found.fallback).tolist() == [True, False]
+    np.testing.assert_allclose(np.asarray(late_decay_jax._largest_roots(exchange, weight)), 0.9,
+                               rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
+    slope = np.asarray(jax.grad(lambda values: jnp.sum(late_decay_jax._largest_roots(exchange, values)))(weight))
+    expected = np.zeros(weight.shape)
+    expected[:2] = 0.5
+    np.testing.assert_allclose(slope, expected, rtol=GRADIENT_REL, atol=contract_value("late_decay_t20_jax_vs_numpy"))
+
+
+def test_running_out_of_cycles_falls_back_and_keeps_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """一輪都不准疊：每一頻都過不了殘差，全部退回 ``eigh``，根與梯度照樣守原本的尺。"""
+    geometry = _geometry(1)
+    reflectivity = _reflectivity("random", len(geometry.patch_areas))
+    root, slope = _truth(geometry.form_factors, reflectivity)
+    monkeypatch.setattr(late_decay_jax, "LANCZOS_CYCLES", 0)
+    areas = jnp.asarray(geometry.patch_areas)
+    exchange = late_decay_jax._symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
+    found = late_decay_jax._perron(exchange, jnp.asarray(reflectivity) / areas[:, None])
+    assert np.all(np.asarray(found.fallback))
+    np.testing.assert_allclose(np.asarray(found.root), root, rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
+    given = jax.grad(lambda values: jnp.sum(_roots(geometry)(values)))(jnp.asarray(reflectivity))
+    np.testing.assert_allclose(np.asarray(given), slope, rtol=GRADIENT_REL, atol=GRADIENT_ABS)
+
+
+def _whole_decompositions(expression: jax_core.ClosedJaxpr, patches: int) -> list[tuple[str, ...]]:
+    """計算圖（含子圖）裡每一個吃 P×P 的 ``eigh`` 外面包著哪些運算（由外到內）。"""
+    found: list[tuple[str, ...]] = []
+    pending: list[tuple[object, tuple[str, ...]]] = [(expression.jaxpr, ())]
+    while pending:
+        node, inside = pending.pop()
+        if isinstance(node, jax_core.ClosedJaxpr):
+            pending.append((node.jaxpr, inside))
+        elif isinstance(node, jax_core.Jaxpr):
+            for equation in node.eqns:
+                if equation.primitive.name == "eigh" and cast(ShapedArray, equation.invars[0].aval).shape[-2:] == (patches, patches):
+                    found.append(inside)
+                pending.extend((value, (*inside, equation.primitive.name)) for value in equation.params.values())
+        elif isinstance(node, (tuple, list)):
+            pending.extend((item, inside) for item in node)
+    return found
+
+
+def test_whole_matrix_decomposition_is_only_a_guarded_fallback() -> None:
+    """正式入口 ``late_decay_arrays`` 的值與梯度：整個 P×P 的 ``eigh`` 只准待在條件分支裡當保底，平常一次都不跑。
+
+    抓：又回到每頻無條件做一次完整分解（舊寫法；大房 1,372 格時最慢的就是它），或保底整段被拿掉（一個都找不到）。"""
+    geometry = _geometry(3)
+    patches = len(geometry.patch_areas)
+    alpha = jnp.full((patches, 5), 0.1)
+
+    def t20(values: jax.Array) -> jax.Array:
+        return jnp.nansum(late_decay_jax.late_decay_arrays(geometry, values).t20_s)
+
+    for function in (t20, jax.grad(t20)):
+        found = _whole_decompositions(jax.make_jaxpr(function)(alpha), patches)
+        assert found and all("cond" in inside for inside in found), found
+
+
+# ---- 幾何導數、批次 ----
+
+def test_geometry_gradients_are_real_not_silent_zeros() -> None:
+    """拿形狀因子與面積求導要拿到真的導數，不准默默回 0。
+
+    形狀因子：守互易的擾動，對中央差分。面積：最大根等於 ``diag(r)F`` 的根，跟面積無關，真值是 0；但它是「經過交換矩陣」與
+    「經過權重 r/A」兩半相消來的，單獨一半是 0.1 以上，任何一半默默回 0 這裡就不是 0。"""
+    geometry = _geometry(1)
+    form, areas = jnp.asarray(geometry.form_factors), jnp.asarray(geometry.patch_areas)
+    reflectivity, step = jnp.asarray(_reflectivity("random", len(geometry.patch_areas))), 1e-6
+    noise = np.random.default_rng(2226).uniform(0.1, 1.0, form.shape)
+    towards = jnp.asarray(noise + noise.T) / areas[:, None]
+
+    def by_form(values: jax.Array) -> jax.Array:
+        return jnp.sum(late_decay_jax._exact_roots(values, areas, reflectivity))
+
+    central = float((by_form(form + step * towards) - by_form(form - step * towards)) / (2.0 * step))
+    assert abs(central) > 1e-3
+    np.testing.assert_allclose(float(jnp.sum(jax.grad(by_form)(form) * towards)), central, rtol=GRADIENT_REL, atol=0.0)
+
+    whole = np.asarray(jax.grad(lambda values: jnp.sum(late_decay_jax._exact_roots(form, values, reflectivity)))(areas) * areas)
+    half = np.asarray(jax.grad(lambda values: jnp.sum(late_decay_jax._exact_roots(form * (areas / values)[:, None], values,
+                                                                              reflectivity)))(areas) * areas)
+    assert np.max(np.abs(half)) > 0.1
+    np.testing.assert_allclose(whole, 0.0, atol=GRADIENT_REL * float(np.max(np.abs(half))))
+
+
+def test_batched_calls_match_one_by_one() -> None:
+    """整批向量化（vmap）跟逐份呼叫同一個答案（保底的條件分支在 vmap 下兩邊都算，值不准變）。"""
+    geometry = _geometry(1)
+    alpha = jnp.asarray(np.random.default_rng(2227).uniform(0.05, 0.6, (3, len(geometry.patch_areas), 2)))
+
+    def t20(values: jax.Array) -> jax.Array:
+        return late_decay_jax.late_decay_arrays(geometry, values).t20_s
+
+    singles = np.stack([np.asarray(t20(values)) for values in alpha])
+    assert np.all(np.isfinite(singles))
+    np.testing.assert_allclose(np.asarray(jax.vmap(t20)(alpha)), singles, rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)
