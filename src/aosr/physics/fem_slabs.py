@@ -162,17 +162,25 @@ def _check_places(what: str, bounds: _Places, places: _Places, limit: int) -> No
 def _immutable_1d[Scalar: np.generic](what: str, array: NDArray[Scalar], dtype: type[np.generic]) -> NDArray[Scalar]:
     """交來的那一排數字，之後誰都改不到的一份。型別、軸數或排法不對先拒，不順手修好。
 
-    一路往回找，每一層都不可寫、最底下是 ``bytes`` 的（固定模型交來的就是）直接用；其餘一律另存。只看手上這一把「不可寫」不夠：
-    那只管這一把檢視，同一塊記憶體可能還有別把寫得到。"""
+    一路往回找，每一層都不可寫、最底下是 ``bytes`` 的（固定模型交來的就是）直接用；其餘一律另存，底下同樣是 ``bytes``。只看手上這
+    一把「不可寫」不夠：那只管這一把檢視，同一塊記憶體可能還有別把寫得到；自己配的那種，不可寫的旗標也隨時翻得回來。"""
     _require(what, array, dtype, (np.size(array),))
     owner: object = array
     while isinstance(owner, np.ndarray) and not owner.flags.writeable:
         owner = owner.base
-    if isinstance(owner, bytes):
-        return array
-    kept = np.array(array)
-    kept.setflags(write=False)
-    return kept
+    return array if isinstance(owner, bytes) else np.frombuffer(array.tobytes(), dtype=array.dtype)
+
+
+def _apart_view[Scalar: np.generic](array: NDArray[Scalar]) -> NDArray[Scalar]:
+    """同一塊 ``bytes`` 上另開的一把，不多抄一份。內容改不動的陣列，物件自己的型別與形狀還是改得動；所以自己留的那一把跟別人手上的
+    一定是兩個物件，往回也只找得到 ``bytes``，找不到另一把。"""
+    owner: object = array
+    while isinstance(owner, np.ndarray):
+        owner = owner.base
+    if not isinstance(owner, bytes):
+        raise DirectContractError(f"只有底下是 bytes 的才能另開一把，這一塊底下是 {type(owner).__name__}")
+    start = array.ctypes.data - np.frombuffer(owner, dtype=np.uint8).ctypes.data
+    return np.frombuffer(owner, dtype=array.dtype, count=array.size, offset=start)
 
 
 def _index_type(bounds: _Places) -> type[np.int32 | np.int64]:
@@ -223,6 +231,19 @@ class FixedParts(NamedTuple):
     owners: _Places
     entries: NDArray[np.float64]
 
+    def check(self, coefficients: int) -> None:
+        """搬上卡之前從頭核一次：顯卡的程式庫與核心只收裸位址，位置錯了不會講，只會讀寫到別人的記憶體。"""
+        held = np.size(self.indices)
+        for what, places, count in (("矩陣的段界", self.indptr, np.size(self.indptr)), ("矩陣的欄號", self.indices, held),
+                                    ("疊表的段界", self.offsets, held + 1), ("疊表的係數", self.owners, np.size(self.owners))):
+            if places.dtype != np.int32:
+                raise DirectContractError(f"{what}要是 32 位元整數才能上卡，收到 {places.dtype}")
+            _require(what, places, np.int32, (count,))
+        for what, values, count in (("剛度", self.stiffness, held), ("質量", self.mass, held), ("疊表的數值", self.entries, np.size(self.owners))):
+            _require(what, values, np.float64, (count,))
+        _check_places("矩陣", self.indptr, self.indices, len(self.indptr) - 1)
+        _check_places("疊表", self.offsets, self.owners, coefficients)
+
 
 class SlabSystem:
     """一個固定模型的逐頻矩陣。非零位置只有一份，每頻只填數值。
@@ -230,25 +251,28 @@ class SlabSystem:
     ``basis_offsets``／``basis_slots``／``basis_values`` 是全部固定矩陣疊成的稀疏表：第 k 個係數佔
     ``offsets[k]:offsets[k+1]`` 那一段，``slots`` 是它在非零格裡排第幾格。
 
-    建立時全部收成改不動的一份（:func:`_immutable_1d`）再核；組裝與導數（:meth:`blocks`）讀的是同一份，外面之後怎麼改都碰不到。
+    建立時全部收成改不動的一份（:func:`_immutable_1d`）、另開自己的一把（:func:`_apart_view`）再核；組裝與導數（:meth:`blocks`）讀的
+    是同一份，外面之後怎麼改都碰不到。
     """
 
     def __init__(self, *, indptr: NDArray[np.int32], indices: NDArray[np.int32], stiffness: NDArray[np.float64],
                  mass: NDArray[np.float64], basis_offsets: NDArray[np.int64], basis_slots: NDArray[np.int32],
                  basis_values: NDArray[np.float64], kinds: Sequence[CoefficientKind], sound_speed_m_s: float,
                  density_kg_m3: float) -> None:
-        self._indptr = _immutable_1d("矩陣的段界", indptr, _index_type(indptr))
-        self._indices = _immutable_1d("矩陣的欄號", indices, _index_type(indptr))
+        self._indptr = _apart_view(_immutable_1d("矩陣的段界", indptr, _index_type(indptr)))
+        self._indices = _apart_view(_immutable_1d("矩陣的欄號", indices, _index_type(indptr)))
         size, held = self._indptr.size - 1, self._indices.size
         _Rows(self._indptr, self._indices, (size, size))  # 只借它從頭核一次；逐頻那一份由掃頻自己留
-        self._stiffness, self._mass = _immutable_1d("剛度", stiffness, np.float64), _immutable_1d("質量", mass, np.float64)
+        self._stiffness = _apart_view(_immutable_1d("剛度", stiffness, np.float64))
+        self._mass = _apart_view(_immutable_1d("質量", mass, np.float64))
         for what, values in (("剛度", self._stiffness), ("質量", self._mass)):
             _require(what, values, np.float64, (held,))
         self._kinds = tuple(kinds)
         self._neutral = np.array([kind.neutral for kind in self._kinds], dtype=np.float64)
         self._sound_speed, self._density = sound_speed_m_s, density_kg_m3
-        offsets, slots = _immutable_1d("疊表的段界", basis_offsets, np.int64), _immutable_1d("疊表的位置", basis_slots, np.int32)
-        entries = _immutable_1d("疊表的數值", basis_values, np.float64)
+        offsets = _immutable_1d("疊表的段界", basis_offsets, np.int64)
+        slots = _apart_view(_immutable_1d("疊表的位置", basis_slots, np.int32))
+        entries = _apart_view(_immutable_1d("疊表的數值", basis_values, np.float64))
         _require("疊表的段界", offsets, np.int64, (len(self._kinds) + 1,))
         _require("疊表的數值", entries, np.float64, (slots.size,))
         _check_places("疊表", offsets, slots, held)
@@ -284,9 +308,15 @@ class SlabSystem:
         return wave_number**2, np.asarray(self.scales(frequency_hz) * (coefficients - self._neutral), dtype=np.complex128)
 
     def parts(self) -> FixedParts:
-        """固定矩陣與疊表攤開來；疊表換成照非零格排是現做的一份，搬上卡之後就可以丟。"""
-        by_place = self._table.tocsr()
-        return FixedParts(self._indptr, self._indices, self._stiffness, self._mass, by_place.indptr, by_place.indices, by_place.data)
+        """固定矩陣與疊表攤開來，交出去之前從頭核過。前四塊另開一把、不多抄；疊表換成照非零格排是現做的一份，搬上卡之後就可以丟。"""
+        table = self._table
+        _require("疊表的數值", table.data, np.float64, (table.indices.size,))
+        _check_places("疊表", table.indptr, table.indices, len(self._indices))  # 換排法的是底層程式，位置要先核
+        by_place = table.tocsr()
+        found = FixedParts(_apart_view(self._indptr), _apart_view(self._indices), _apart_view(self._stiffness), _apart_view(self._mass),
+                           by_place.indptr, by_place.indices, by_place.data)
+        found.check(self.coefficients)
+        return found
 
     def system(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> csr_matrix[np.complex128]:
         """一個頻點的系統矩陣；每次都是新的一份，分解器改到也不會回頭弄髒固定模型。逐頻掃的走 :class:`ReusedSystem`。"""

@@ -13,16 +13,19 @@
 
 **顯卡的程式庫只收裸位址，長短、型別、排法錯了都不會講，只會讀寫到別人的記憶體。** 所以位址不單獨在外面流動：每一塊都是
 :class:`DeviceArray`，每次要交出去都先過 :meth:`Card.places`，核它還活著、是這張卡的、型別形狀排法剛好、要寫的不疊到要讀的。
+固定模型裡的非零位置更是程式庫照著去讀寫的，所以第一次上卡之前從頭核過一次（:meth:`~aosr.physics.fem_slabs.FixedParts.check`）。
 
-**拿到的東西全部登記在 :class:`Scope`**，照相反次序放掉，一個放不掉不擋其他的；建到一半出事也走同一條。分兩段壽命：固定模型跟著整個
-掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份分解不同時佔顯存）。
+**拿到的東西全部登記在 :class:`Scope`**，照相反次序放掉，一個放不掉不擋其他的；建到一半出事也走同一條，往外丟的是原本那個錯
+（:func:`_given_back`）。分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份
+分解不同時佔顯存）。
 
 顯卡的套件是選用依賴、雲端不裝：全部等到真的要解第一題才載入。
 """
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
@@ -305,16 +308,30 @@ class Scope:
         return thing
 
     def close(self) -> None:
-        """全部都放過一次才報第一個錯：前面放不掉，後面的照樣要還。"""
+        """全部都放過一次才報第一個錯：前面放不掉、或放到一半被按中斷，後面的照樣要還。中斷優先於一般的錯。"""
         self._closed = True
-        failure: Exception | None = None
+        failure: BaseException | None = None
         while self._held:
             try:
                 self._held.pop()()
-            except Exception as exc:
-                failure = failure or exc
+            except BaseException as exc:
+                if failure is None or (isinstance(failure, Exception) and not isinstance(exc, Exception)):
+                    failure = exc
         if failure is not None:
             raise failure
+
+
+@contextmanager
+def _given_back(close: Callable[[], None]) -> Iterator[None]:
+    """裡面出了事就先 ``close``，再把原本那個錯原樣往外丟；收拾時又有東西放不掉，只附註在它後面，不蓋掉它。"""
+    try:
+        yield
+    except BaseException as failure:
+        try:
+            close()
+        except Exception as extra:
+            failure.add_note(f"收拾時又有東西放不掉（{type(extra).__name__}: {extra}）")
+        raise
 
 
 # ---- 顯存裡的一塊，與要用它之前的檢查 ----
@@ -377,13 +394,10 @@ class Card:
         core = self.tools.core
         self._device = core.Device(0)
         self.enter()
-        try:
+        with _given_back(self._scope.close):
             self._stream = self._scope.own(self._device.create_stream(), lambda stream: stream.close())
             self.stream = int(self._stream.handle)
             self._kernels = self._compiled(core)
-        except BaseException:
-            self._scope.close()
-            raise
 
     def _compiled(self, core: _Core) -> dict[str, object]:
         """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。"""
@@ -483,11 +497,9 @@ class _Matrix:
     """顯存裡的固定模型，與每頻原地重寫的那一張雙精度矩陣、給分解器的單精度矩陣。跟整條掃頻同壽命。"""
 
     def __init__(self, card: Card, scope: Scope, parts: FixedParts, coefficients: int) -> None:
+        parts.check(coefficients)  # 搬第一塊之前；不管這一份是誰交來的
         self._card = card
         self.size, self.held, self._stacked, self._coefficients = len(parts.indptr) - 1, len(parts.indices), len(parts.entries), coefficients
-        for what, places in (("矩陣的段界", parts.indptr), ("矩陣的欄號", parts.indices), ("疊表的段界", parts.offsets), ("疊表的係數", parts.owners)):
-            if places.dtype != np.int32:
-                raise DirectContractError(f"{what}要是 32 位元整數才能上卡，收到 {places.dtype}")
         self.indptr, self.indices = card.upload(scope, "矩陣的段界", parts.indptr), card.upload(scope, "矩陣的欄號", parts.indices)
         self._stiffness, self._mass = card.upload(scope, "剛度", parts.stiffness), card.upload(scope, "質量", parts.mass)
         # 一個係數都沒有（整間都是硬牆）時疊表是空的：核心一格都不會讀，但空位址不准交出去，所以留一格零。
@@ -589,8 +601,11 @@ class _Columns:
         self._scope = Scope()
         self._chunks = -(-matrix.size // _SPAN)
         self._groups = -(-self._chunks // _GROUP)
+        # 主機那一塊先配：還沒拿卡上任何東西，配不到就沒有東西要還。
+        self._found = np.empty((self._groups, columns), dtype=np.complex128)
+        self._lengths: list[np.floating] = []
         shape = matrix.size, columns
-        try:
+        with _given_back(self.close):
             self._loads = card.empty(self._scope, "右側", np.complex128, shape)
             self.solutions = card.empty(self._scope, "解", np.complex128, shape)
             self._multiplied = card.empty(self._scope, "矩陣乘解", np.complex128, shape)
@@ -601,11 +616,6 @@ class _Columns:
             self._sums = card.empty(self._scope, "殘差的分組", np.complex128, (self._groups, columns))
             self._product = _Product(card, self._scope, matrix, self.solutions, self._multiplied)
             self._factor = _Factor(card, self._scope, matrix, self._right, self._left)
-        except BaseException:
-            self.close()
-            raise
-        self._found = np.empty((self._groups, columns), dtype=np.complex128)
-        self._lengths: list[np.floating] = []
 
     def take(self, loads: NDArray[np.complex128]) -> None:
         """換一批右側（欄數一樣）。"""
@@ -725,21 +735,18 @@ class ResidentSweep:
         if self._loads is None:
             raise DirectContractError("還沒交右側")
         wave_number_squared, weights = self._slabs.numbers(coefficients, frequency_hz)
-        try:
+        with _given_back(self.close):
             require_unregistered()
             with named_failure(frequency_hz):
                 found = self._solved(wave_number_squared, weights, frequency_hz)
                 solved = SolvedColumns(self._fetched(found), found.residuals, found.refinement_steps)
             require_within(solved, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
-            return solved
-        except BaseException:
-            self.close()
-            raise
+        return solved
 
     def _solved(self, wave_number_squared: float, weights: NDArray[np.complex128], frequency_hz: float) -> CardSolution:
         """在卡上從組裝做到修好；解留在顯存。"""
+        matrix, columns = self._ready()
         try:
-            matrix, columns = self._ready()
             matrix.fill(wave_number_squared, weights)
             columns.first()
             residuals, steps = refine(columns.measure, columns.correct, names=self._names, frequency_hz=frequency_hz, goal=self._goal,
@@ -750,18 +757,19 @@ class ResidentSweep:
         return CardSolution(columns.solutions, residuals, steps)
 
     def _ready(self) -> tuple[_Matrix, _Columns]:
-        """這一題要的東西都在卡上：第一次才拿卡、搬固定模型，欄數變了才換掉右側那一段。"""
+        """這一題要的東西都在卡上：第一次才拿卡、搬固定模型，欄數變了才換掉右側那一段。
+
+        固定模型在碰卡之前就攤開、核過；那裡不對是輸入壞了，照原樣丟，不報成「顯卡不能用」。"""
         loads = self._loads
         if loads is None:
             raise DirectContractError("還沒交右側")
         try:
-            card = self._card
-            if card is None:
+            card, matrix = self._card, self._matrix
+            if card is None or matrix is None:
+                parts = self._slabs.parts()
                 card = self._card = Card()
+                matrix = self._matrix = _Matrix(card, self._scope, parts, self._slabs.coefficients)
             card.enter()
-            matrix = self._matrix
-            if matrix is None:
-                matrix = self._matrix = _Matrix(card, self._scope, self._slabs.parts(), self._slabs.coefficients)
             columns = self._columns
             if columns is not None and columns.columns != loads.shape[1]:
                 self._columns = None
@@ -773,6 +781,8 @@ class ResidentSweep:
             if self._fresh:
                 columns.take(loads)
                 self._fresh = False
+        except DirectContractError:
+            raise
         except Exception as exc:
             raise FemDeviceUnavailable(f"顯卡不能用：建顯存裡的求解器失敗（{type(exc).__name__}: {exc}）") from exc
         return matrix, columns

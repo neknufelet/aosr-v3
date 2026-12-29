@@ -11,6 +11,7 @@ import contextlib
 import dataclasses
 import sys
 from collections.abc import Callable, Iterator
+from types import CodeType
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -248,6 +249,138 @@ def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCud
             assert same_bits(_read(card, u), expected)
 
 
+# ---- 固定模型：交出去的改不回來，壞的上不了卡 ----
+
+MODEL = ("indptr", "indices", "stiffness", "mass", "basis_offsets", "basis_slots", "basis_values")
+SHARED = ("indptr", "indices", "stiffness", "mass")  # ``parts()`` 直接交出去、沒有另抄的那四塊
+
+
+def _lent(sealed: bool) -> tuple[SlabSystem, dict[str, NDArray[np.generic]]]:
+    """用真房的七塊另抄一份建組裝器（``_room`` 那份整檔共用，不能拿來改），連同交進去的那七塊一起回。
+
+    ``sealed``：固定模型那一種，底下是改不動的 ``bytes``；否則是一般陣列。"""
+    fixed = _room("volume").fixed
+    lent = {name: cast("NDArray[np.generic]", getattr(fixed, name)).copy() for name in MODEL}
+    if sealed:
+        lent = {name: np.frombuffer(array.tobytes(), dtype=array.dtype) for name, array in lent.items()}
+    slabs = SlabSystem(**lent, kinds=fixed.coefficient_kinds,  # type: ignore[arg-type]  # expires=2027-12-31 reason=七塊逐名交
+                       sound_speed_m_s=fixed.sound_speed_m_s, density_kg_m3=fixed.density_kg_m3)
+    return slabs, lent
+
+
+def _kept_inside(slabs: SlabSystem) -> dict[str, tuple[str, tuple[int, ...], bytes]]:
+    """組裝器自己留的每一塊現在的型別、形狀與內容。只看、不拿去算：真的被改到時，一算就是讀寫到別人的記憶體。"""
+    arrays = {name: cast("NDArray[np.generic]", getattr(slabs, f"_{name}")) for name in SHARED}
+    arrays |= {"疊表數值": slabs._table.data, "疊表位置": slabs._table.indices, "疊表段界": slabs._table.indptr}
+    return {name: (str(array.dtype), array.shape, array.tobytes()) for name, array in arrays.items()}
+
+
+@pytest.mark.parametrize("sealed", [True, False], ids=["固定模型那種", "一般陣列"])
+def test_nothing_handed_out_reaches_back_into_the_assembler(fake: FakeCuda, sealed: bool) -> None:
+    """``parts()`` 交出去的每一塊，連同從它往回找得到的每一層：開不回可寫、改型別只改到它自己。之後處理器與顯卡組出來的一格都沒變。"""
+    from aosr.physics.gpu_resident_sweep import _Matrix
+
+    case, (slabs, lent) = _room("volume"), _lent(sealed)
+    row, frequency, before = case.coefficients[0], FREQUENCIES[0], _kept_inside(slabs)
+    expected, parts = slabs.system(row, frequency).data.copy(), slabs.parts()
+    for name in SHARED:
+        layer: object = getattr(parts, name)
+        assert np.shares_memory(getattr(slabs, f"_{name}"), getattr(parts, name))  # 沒有為了隔開而多抄一份
+        assert np.shares_memory(getattr(parts, name), lent[name]) == sealed
+        while isinstance(layer, np.ndarray):
+            with pytest.raises(ValueError, match="WRITEABLE"):
+                layer.setflags(write=True)
+            setattr(layer, "dtype", np.dtype(np.uint8))
+            layer = layer.base
+    for name in ("offsets", "owners", "entries"):  # 這三塊本來就是現做的
+        getattr(parts, name)[:] = 99
+    assert _kept_inside(slabs) == before
+    assert same_bits(slabs.system(row, frequency).data, expected)
+    with _open_card() as (card, scope):
+        matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)
+        matrix.fill(*slabs.numbers(row, frequency))
+        assert same_bits(_read(card, matrix.values), expected)
+
+
+@pytest.mark.parametrize("sealed", [True, False], ids=["固定模型那種", "一般陣列"])
+def test_changing_the_type_of_what_was_handed_in_changes_nothing(sealed: bool) -> None:
+    """內容改不動的陣列，物件自己的型別與形狀還是改得動：建完才改交進來的那一把，組裝器留的不准跟著變。"""
+    case, (slabs, lent) = _room("volume"), _lent(sealed)
+    row, frequency, before = case.coefficients[0], FREQUENCIES[0], _kept_inside(slabs)
+    expected = slabs.system(row, frequency).data.copy()
+    for array in lent.values():
+        setattr(array, "dtype", np.dtype(np.uint8))
+    assert _kept_inside(slabs) == before
+    assert same_bits(slabs.system(row, frequency).data, expected)
+
+
+def _tiny() -> SlabSystem:
+    """三個自由度的對角矩陣、兩個係數。照非零格排的疊表是段界 0、1、2、3，係數 0、1、0。"""
+    return SlabSystem(indptr=np.arange(4, dtype=np.int32), indices=np.arange(3, dtype=np.int32), stiffness=np.full(3, 2.0), mass=np.zeros(3),
+                      basis_offsets=np.array([0, 2, 3], dtype=np.int64), basis_slots=np.array([0, 2, 1], dtype=np.int32),
+                      basis_values=np.ones(3), kinds=(CoefficientKind.STIFFNESS,) * 2, sound_speed_m_s=343.0, density_kg_m3=1.2)
+
+
+def _places(*values: int) -> NDArray[np.int32]:
+    return np.array(values, dtype=np.int32)
+
+
+BAD_UPLOADS: dict[str, tuple[str, dict[str, NDArray[np.generic]]]] = {
+    "段界不從零起": ("矩陣的段界", {"indptr": _places(1, 1, 2, 3)}), "段界不到總數": ("矩陣的段界", {"indptr": _places(0, 1, 2, 2)}),
+    "段界超過總數": ("矩陣的段界", {"indptr": _places(0, 1, 2, 4)}), "段界倒退": ("矩陣的段界", {"indptr": _places(0, 2, 1, 3)}),
+    "欄號超出": ("矩陣的位置", {"indices": _places(0, 1, 3)}), "欄號是負的": ("矩陣的位置", {"indices": _places(0, -1, 2)}),
+    "欄號是 64 位元": ("矩陣的欄號.*32 位元", {"indices": np.arange(3, dtype=np.int64)}),
+    "剛度少一格": ("剛度", {"stiffness": np.ones(2)}), "剛度是單精度": ("剛度", {"stiffness": np.ones(3, dtype=np.float32)}),
+    "質量少一格": ("質量", {"mass": np.ones(2)}),
+    "疊表段界不從零起": ("疊表的段界", {"offsets": _places(1, 1, 2, 3)}), "疊表段界不到總數": ("疊表的段界", {"offsets": _places(0, 1, 2, 2)}),
+    "疊表段界倒退": ("疊表的段界", {"offsets": _places(0, 2, 1, 3)}), "疊表段界少一格": ("疊表的段界", {"offsets": _places(0, 1, 3)}),
+    "疊表的係數超出": ("疊表的位置", {"owners": _places(0, 2, 0)}), "疊表的係數是負的": ("疊表的位置", {"owners": _places(0, -1, 0)}),
+    "疊表數值少一格": ("疊表的數值", {"entries": np.ones(2)}),
+}
+
+
+@pytest.mark.parametrize("name", list(BAD_UPLOADS))
+def test_a_malformed_model_is_refused_before_anything_is_uploaded(fake: FakeCuda, name: str) -> None:
+    """程式庫與核心只收裸位址，位置錯了不會講。所以真的要搬的那一份，搬第一塊之前從頭核一次，講得出是哪一塊。"""
+    from aosr.physics.gpu_resident_sweep import _Matrix
+
+    said, changed = BAD_UPLOADS[name]
+    slabs = _tiny()
+    with _open_card() as (card, scope):
+        _Matrix(card, scope, slabs.parts(), slabs.coefficients)  # 沒動過的是好的：下面被拒不是因為別的
+        seen = len(fake.calls)
+        with pytest.raises(DirectContractError, match=said):
+            _Matrix(card, scope, slabs.parts()._replace(**changed), slabs.coefficients)  # type: ignore[arg-type]  # expires=2027-12-31 reason=逐格換成壞的
+        assert len(fake.calls) == seen
+
+
+@pytest.mark.parametrize(("where", "bad", "said"), [
+    ("_indptr", _places(0, 2, 1, 3), "矩陣的段界"), ("_indptr", _places(0, 1, 2, 4), "矩陣的段界"), ("_indices", _places(2, 1, 3), "矩陣的位置"),
+    ("indptr", _places(1, 2, 3), "疊表的段界"), ("indptr", _places(0, 4, 3), "疊表的段界"), ("indices", _places(0, 2, 3), "疊表的位置"),
+])
+def test_a_broken_assembler_never_reaches_any_library(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, where: str, bad: NDArray[np.int32],
+                                                      said: str) -> None:
+    """萬一組裝器自己留的那一份還是壞了（這裡直接換掉）：第一次上卡之前就停，講得出是哪一塊。壞的疊表連換排法的 scipy 都進不去。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    def reached() -> None:
+        raise AssertionError("壞的位置交給 scipy 了")
+
+    slabs = _tiny()
+    if where.startswith("_"):
+        monkeypatch.setattr(slabs, where, np.frombuffer(bad.tobytes(), dtype=bad.dtype))  # 底下照舊是 bytes，壞的只有內容
+    else:
+        monkeypatch.setattr(slabs._table, where, bad)
+        monkeypatch.setattr(slabs._table, "tocsr", reached)
+    fake.fail_on = "cusparse.create_csr"  # 沒擋下來的話到這裡為止，不讓假的那一套真的拿壞位置去算
+    with ResidentSweep(slabs, _formal()) as sweep:
+        sweep.load([np.ones(3, dtype=np.complex128)], names=("甲",))
+        with pytest.raises(DirectSolveError, match=said) as caught:
+            sweep.solve(np.ones(2, dtype=np.complex128), 40.0)
+    assert not isinstance(caught.value, BackendUnavailable)  # 是模型壞了，不是顯卡不能用
+    assert fake.calls == [] and fake.leaks == []
+
+
 # ---- 收不收：跟原來同一套規則 ----
 
 def _times(factor: float) -> Callable[[Single, int], Single]:
@@ -313,6 +446,49 @@ def test_a_residual_beyond_the_limit_is_refused_by_name(fake: FakeCuda) -> None:
         assert fake.leaks == []
         with pytest.raises(DirectContractError):
             solver.solve(_request(case, model, need=True, backend=_formal()))
+
+
+def test_a_residual_half_again_over_the_limit_is_refused(fake: FakeCuda) -> None:
+    """修滿十步停在上限的一倍半，正是上限被放寬一倍就會漏掉的那一段。先用放寬一倍的上限證明殘差真的停在那裡，再考正式的必拒。"""
+    fake.spoil = _times(0.8423018937318559)  # 每一步剩 0.158，十一次回代後約 1.5e-9
+    case = _hand_case()
+    loose = _solve(case, backend=dataclasses.replace(_formal(), max_relative_residual=2.0 * LIMIT))
+    assert loose.refinement_steps == (MAX_REFINEMENT_STEPS,) * 2 and 1.4 * LIMIT < loose.worst_residual < 1.6 * LIMIT
+    with pytest.raises(DirectSolveError, match=r"40\.0 Hz.*右側 source:L0.*殘差"):
+        _solve(case, backend=_formal())
+
+
+NAMES = ("甲", "乙", "丙")
+JUST_OVER = [float(np.nextafter(LIMIT, 1.0)), 1.5 * LIMIT, 2.0 * LIMIT]
+
+
+@pytest.mark.parametrize("over", JUST_OVER)
+@pytest.mark.parametrize("place", range(3))
+def test_refinement_accepts_the_limit_itself_and_nothing_above_it(place: int, over: float) -> None:
+    """修滿十步：剛好等於上限的收，三欄裡只有一欄多出最後一位也拒，點名那一欄。"""
+    from aosr.physics.fem_slabs import refine
+
+    def stuck(residuals: tuple[float, ...]) -> tuple[tuple[float, ...], int]:
+        return refine(lambda: residuals, lambda: True, names=NAMES, frequency_hz=40.0, goal=TARGET, limit=LIMIT)
+
+    assert stuck((LIMIT,) * 3) == ((LIMIT,) * 3, MAX_REFINEMENT_STEPS)
+    with pytest.raises(RuntimeError, match=f"右側 {NAMES[place]}、"):
+        stuck(tuple(over if column == place else LIMIT for column in range(3)))
+
+
+@pytest.mark.parametrize("over", JUST_OVER)
+@pytest.mark.parametrize("place", range(3))
+def test_the_last_gate_accepts_the_limit_itself_and_nothing_above_it(place: int, over: float) -> None:
+    """交出去之前的最後一關，不靠修正那一關先擋：同一條界線、同樣點名。"""
+    from aosr.physics.fem_slabs import require_within
+
+    def leave(residuals: tuple[float, ...]) -> None:
+        solved = SolvedColumns(np.zeros((1, 3), dtype=np.complex128), residuals, MAX_REFINEMENT_STEPS)
+        require_within(solved, NAMES, frequency_hz=40.0, limit=LIMIT)
+
+    leave((LIMIT,) * 3)
+    with pytest.raises(DirectSolveError, match=f"右側 {NAMES[place]}、"):
+        leave(tuple(over if column == place else LIMIT for column in range(3)))
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
@@ -535,6 +711,130 @@ def test_everything_else_is_returned_when_one_release_keeps_failing(monkeypatch:
         seen = len(fake.calls)
         sweep.close()
         assert len(fake.calls) == seen
+
+
+class _HostMemory:
+    """``gpu_resident_sweep`` 每在主機配一塊就數一次；數到第 ``fail_at`` 次當作配不到。``inside`` 有給就只數那一支函式裡的。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, fail_at: int | None = None, inside: CodeType | None = None) -> None:
+        from aosr.physics import gpu_resident_sweep
+
+        self.count, self.thrown = 0, list[MemoryError]()
+        self._fail_at, self._inside, self._file = fail_at, inside, gpu_resident_sweep.__file__
+        for name in ("empty", "zeros", "array", "stack"):
+            monkeypatch.setattr(np, name, self._counted(getattr(np, name)))
+
+    def _counted(self, original: Callable[..., object]) -> Callable[..., object]:
+        def allocate(*args: object, **kwargs: object) -> object:
+            code = sys._getframe(1).f_code
+            if code.co_filename == self._file and self._inside in (None, code):
+                self.count += 1
+                if self.count == self._fail_at:
+                    self.thrown.append(MemoryError("主機記憶體不夠"))
+                    raise self.thrown[-1]
+            return original(*args, **kwargs)
+
+        return allocate
+
+
+def _reasons(error: BaseException) -> list[BaseException]:
+    """這個錯、它是因為哪個錯才丟的，一路到最底下真正的那一個。"""
+    found = [error]
+    while (cause := found[-1].__cause__) is not None:
+        found.append(cause)
+    return found
+
+
+@pytest.mark.parametrize("before", [0, 2], ids=["第一次建", "2 欄換 9 欄"])
+def test_no_host_memory_while_building_the_columns_returns_everything(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, before: int) -> None:
+    """建右側那一段時主機配不到暫存：報的是這件事，不是後來發現的「還有幾塊沒放掉」；顯存與控制物件一樣都不剩。"""
+    from aosr.physics.gpu_resident_sweep import _Columns
+
+    case = _room("volume")
+    with _loaded(case, before or 9) as sweep:
+        if before:
+            sweep.solve(case.coefficients[0], FREQUENCIES[0])
+            loads, names = _columns(case, 9)
+            sweep.load(loads, names=names)
+        host = _HostMemory(monkeypatch, fail_at=1, inside=_Columns.__init__.__code__)
+        with pytest.raises(BackendUnavailable, match="MemoryError: 主機記憶體不夠") as caught:
+            sweep.solve(case.coefficients[0], FREQUENCIES[0])
+        assert len(host.thrown) == 1 and _reasons(caught.value)[-1] is host.thrown[0]
+        assert (fake.live_bytes, fake.blocks, fake.handles) == (0, {}, {})
+
+
+def test_the_columns_give_back_their_share_when_the_host_runs_out(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    """只看右側那一段自己：配不到就原樣丟 ``MemoryError``，卡上剩的跟建之前一樣多（固定模型那一段不歸它放）。"""
+    from aosr.physics.gpu_resident_sweep import _Columns, _Matrix
+
+    slabs = _tiny()
+    with _open_card() as (card, scope):
+        matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)
+        held = fake.live_bytes, len(fake.blocks), len(fake.handles)
+        host = _HostMemory(monkeypatch, fail_at=1, inside=_Columns.__init__.__code__)
+        with pytest.raises(MemoryError, match="主機記憶體不夠"):
+            _Columns(card, matrix, 2)
+        assert len(host.thrown) == 1 and (fake.live_bytes, len(fake.blocks), len(fake.handles)) == held
+
+
+def test_host_memory_running_out_anywhere_leaves_nothing_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """整場在主機配記憶體的每一次各失敗一次：最底下都是那個 ``MemoryError``，顯卡那一頭一樣都不剩。"""
+    with monkeypatch.context() as patched:
+        FakeCuda().install(patched)
+        host = _HostMemory(patched)
+        _short_run()
+    assert host.count > 5
+    for turn in range(1, host.count + 1):
+        with monkeypatch.context() as patched:
+            fake = FakeCuda()
+            fake.install(patched)
+            failing = _HostMemory(patched, fail_at=turn)
+            with pytest.raises(Exception, match="主機記憶體不夠") as caught:
+                _short_run()
+        assert _reasons(caught.value)[-1] is failing.thrown[0], turn
+        assert (fake.live_bytes, fake.leaks, fake.misuses) == (0, [], []), turn
+
+
+@pytest.mark.parametrize(("first", "then"), [
+    ("compile", "放掉工作序列"), ("cudaMalloc", "放掉工作序列"), ("cusparse.create_csr", "cudaFree"), ("cudss.matrix_create_csr", "放掉cuSPARSE"),
+    ("cudss.FACTORIZATION", "cudaFree"),
+])
+def test_a_failing_cleanup_does_not_hide_why_it_failed(monkeypatch: pytest.MonkeyPatch, first: str, then: str) -> None:
+    """建到一半或算到一半失敗，收拾時又有一樣放不掉：最底下仍是第一個錯，放不掉的附註在後面；其餘照樣還掉。"""
+    with monkeypatch.context() as patched:
+        clean = FakeCuda()
+        clean.install(patched)
+        _short_run()
+    fake = FakeCuda()
+    fake.install(monkeypatch)
+    fake.fail_at, fake.fail_on = clean.calls.index(first) + 1, then
+    with pytest.raises(BackendUnavailable if first != "cudss.FACTORIZATION" else DirectSolveError) as caught:
+        _short_run()
+    reasons = _reasons(caught.value)
+    assert not any("放" in str(reason) for reason in reasons), reasons
+    assert any("放" in note for reason in reasons for note in getattr(reason, "__notes__", ()))
+    assert fake.refused != [] and fake.leaks == [] and fake.misuses == [] and fake.live_bytes == 0
+
+
+def test_an_interruption_while_releasing_still_releases_the_rest() -> None:
+    """放到一半被按中斷：剩下的照放，最後丟的是中斷，不被前面那個一般的錯蓋掉；再關一次不重放。"""
+    from aosr.physics.gpu_resident_sweep import Scope
+
+    released, scope = list[int](), Scope()
+    trouble: dict[int, BaseException] = {4: RuntimeError("放不掉"), 3: KeyboardInterrupt(), 2: RuntimeError("又一個")}
+
+    def release(thing: int) -> None:
+        released.append(thing)
+        if thing in trouble:
+            raise trouble[thing]
+
+    for thing in range(1, 6):
+        scope.own(thing, release)
+    with pytest.raises(KeyboardInterrupt):
+        scope.close()
+    assert released == [5, 4, 3, 2, 1]
+    scope.close()
+    assert len(released) == 5
 
 
 def test_switching_between_two_and_nine_columns_rebuilds_and_never_holds_both(fake: FakeCuda) -> None:
