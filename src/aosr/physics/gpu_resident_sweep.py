@@ -16,8 +16,8 @@
 固定模型裡的非零位置更是程式庫照著去讀寫的，所以第一次上卡之前從頭核過一次（:meth:`~aosr.physics.fem_slabs.FixedParts.check`）。
 
 **拿到的東西全部登記在 :class:`Scope`**，照相反次序放掉，一個放不掉不擋其他的；建到一半出事也走同一條，往外丟的是原本那個錯
-（:func:`_given_back`）。分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份
-分解不同時佔顯存）。
+（:func:`_given_back`）。登記的那一格先備好才去拿（:meth:`Scope.take`），收的時候也不再臨時排：主機記憶體不夠，正是要收的時候。
+分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份分解不同時佔顯存）。
 
 顯卡的套件是選用依賴、雲端不裝：全部等到真的要解第一題才載入。
 """
@@ -292,6 +292,19 @@ class DeviceError(RuntimeError):
     """顯卡回報失敗，或有一塊顯存、一把 handle 用錯了：錯在這一支，不是輸入，也不是卡壞了。"""
 
 
+@dataclass(slots=True, eq=False)
+class _Entry[Thing]:
+    """登記的一格：怎麼放先寫好，拿到了才填 ``thing``。叫它就放掉，只放一次；沒拿成或放過的，再叫什麼都不做。"""
+
+    release: Callable[[Thing], object]
+    thing: Thing | None = None
+
+    def __call__(self) -> None:
+        thing, self.thing = self.thing, None
+        if thing is not None:
+            self.release(thing)
+
+
 class Scope:
     """一段壽命：在這裡拿到的東西照相反次序放掉。可以重複收；收掉之後不能再放新的進來。"""
 
@@ -299,12 +312,23 @@ class Scope:
         self._held: list[Callable[[], object]] = []
         self._closed = False
 
-    def own[Thing](self, thing: Thing, release: Callable[[Thing], object]) -> Thing:
-        """登記 ``thing`` 怎麼放，原樣交回。"""
+    def take[Thing, **Given](self, release: Callable[[Thing], object], acquire: Callable[Given, Thing], *given: Given.args,
+                             **named: Given.kwargs) -> Thing:
+        """拿一樣東西：``acquire(…)``，放的時候 ``release(它)``。先登記好才去拿，拿到之後只剩填進那一格，中間沒有會出錯的步驟。"""
         if self._closed:
-            release(thing)
             raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
-        self._held.append(lambda: release(thing))
+        entry = _Entry(release)
+        self._held.append(entry)
+        entry.thing = acquire(*given, **named)
+        return entry.thing
+
+    def own[Thing](self, thing: Thing, release: Callable[[Thing], object]) -> Thing:
+        """登記已經在手上的 ``thing`` 怎麼放，原樣交回；登記不成就當場放掉，往外丟的仍是登記不成的那個錯。"""
+        entry = _Entry(release, thing)
+        with _given_back(entry):
+            if self._closed:
+                raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
+            self._held.append(entry)
         return thing
 
     def close(self) -> None:
@@ -322,7 +346,7 @@ class Scope:
 
 
 @contextmanager
-def _given_back(close: Callable[[], None]) -> Iterator[None]:
+def _given_back(close: Callable[[], object]) -> Iterator[None]:
     """裡面出了事就先 ``close``，再把原本那個錯原樣往外丟；收拾時又有東西放不掉，只附註在它後面，不蓋掉它。"""
     try:
         yield
@@ -395,18 +419,18 @@ class Card:
         self._device = core.Device(0)
         self.enter()
         with _given_back(self._scope.close):
-            self._stream = self._scope.own(self._device.create_stream(), lambda stream: stream.close())
+            self._stream = self._scope.take(lambda stream: stream.close(), self._device.create_stream)
             self.stream = int(self._stream.handle)
             self._kernels = self._compiled(core)
 
     def _compiled(self, core: _Core) -> dict[str, object]:
         """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。"""
         options = core.ProgramOptions(std="c++17", arch=f"sm_{self._device.arch}", fma=False, ftz=False, prec_div=True, prec_sqrt=True)
-        program = core.Program(_KERNELS, "c++", options)
-        try:
+        building = Scope()
+        with _given_back(building.close):
+            program = building.take(lambda held: held.close(), core.Program, _KERNELS, "c++", options)
             module = program.compile("cubin")
-        finally:
-            program.close()
+            building.close()  # 編好了才輪到它報自己放不掉；編不過或被按中斷，往外丟的是那一個
         return {name: module.get_kernel(name) for name in _KERNEL_NAMES}
 
     def enter(self) -> None:
@@ -435,12 +459,23 @@ class Card:
         """配一塊、登記到 ``scope``；內容還沒寫。"""
         if not shape or any(length < 1 for length in shape):
             raise DeviceError(f"{what}是空的（{shape}），不配")
-        size = math.prod(shape) * np.dtype(dtype).itemsize
-        code, address = self.tools.runtime.cudaMalloc(size)
-        self._must(code, f"{what}要 {size} 位元組")
-        array = DeviceArray(what, int(address), np.dtype(dtype), shape, order)
-        self._live[array.address] = array
-        return scope.own(array, self._free)
+        return scope.take(self._free, self._allocated, what, np.dtype(dtype), shape, order)
+
+    def _allocated(self, what: str, dtype: np.dtype[np.generic], shape: tuple[int, ...], order: _Order) -> DeviceArray:
+        """配一塊、記進 ``_live``。拿到位址之後哪一步出事都當場還掉那一塊、撤掉記錄；交出去之後才歸登記它的那一段放。"""
+        size, address = math.prod(shape) * dtype.itemsize, 0
+
+        def back() -> None:
+            if address:
+                self._live.pop(address, None)
+                self._must(self.tools.runtime.cudaFree(address)[0], f"放掉{what}")
+
+        with _given_back(back):
+            code, address = self.tools.runtime.cudaMalloc(size)
+            self._must(code, f"{what}要 {size} 位元組")
+            array = DeviceArray(what, int(address), dtype, shape, order)
+            self._live[array.address] = array
+            return array
 
     def _free(self, array: DeviceArray) -> None:
         if self._live.pop(array.address, None) is not array:
@@ -535,11 +570,11 @@ class _Product:
         self._uses = (Use(matrix.indptr, np.int32, (matrix.size + 1,)), Use(matrix.indices, np.int32, (matrix.held,)),
                       Use(matrix.values, np.complex128, (matrix.held,)), Use(source, np.complex128, shape), Use(out, np.complex128, shape, written=True))
         indptr, indices, values, u, p = card.places(*self._uses)
-        handle = scope.own(sparse.create(), sparse.destroy)
+        handle = scope.take(sparse.destroy, sparse.create)
         sparse.set_stream(handle, card.stream)
-        system = scope.own(sparse.create_csr(matrix.size, matrix.size, matrix.held, indptr, indices, values, _INDEX_32I, _INDEX_32I, 0,
-                                             _COMPLEX_DOUBLE), sparse.destroy_sp_mat)
-        given, taken = (scope.own(sparse.create_dn_mat(*shape, array.lead, place, _COMPLEX_DOUBLE, _BY_ROW), sparse.destroy_dn_mat)
+        system = scope.take(sparse.destroy_sp_mat, sparse.create_csr, matrix.size, matrix.size, matrix.held, indptr, indices, values,
+                            _INDEX_32I, _INDEX_32I, 0, _COMPLEX_DOUBLE)
+        given, taken = (scope.take(sparse.destroy_dn_mat, sparse.create_dn_mat, *shape, array.lead, place, _COMPLEX_DOUBLE, _BY_ROW)
                         for array, place in ((source, u), (out, p)))
         self._one, self._zero = np.array([1.0 + 0.0j]), np.array([0.0 + 0.0j])  # 程式庫每次都來讀，要跟這個物件一樣久
         self._arguments = (handle, _AS_IS, _AS_IS, self._one.ctypes.data, system, given, self._zero.ctypes.data, taken, _COMPLEX_DOUBLE,
@@ -566,14 +601,14 @@ class _Factor:
         self._uses = (Use(matrix.indptr, np.int32, (matrix.size + 1,)), Use(matrix.indices, np.int32, (matrix.held,)),
                       Use(matrix.single, np.complex64, (matrix.held,)), Use(right, np.complex64, shape, "F"), Use(left, np.complex64, shape, "F", written=True))
         indptr, indices, values, b, x = card.places(*self._uses)
-        handle = scope.own(direct.create(), direct.destroy)
+        handle = scope.take(direct.destroy, direct.create)
         direct.set_stream(handle, card.stream)
-        config = scope.own(direct.config_create(), direct.config_destroy)
-        data = scope.own(direct.data_create(handle), lambda held: direct.data_destroy(handle, held))
-        system = scope.own(direct.matrix_create_csr(
-            matrix.size, matrix.size, matrix.held, indptr, 0, indices, values, kinds.R_32I, kinds.R_32I, kinds.C_32F,
-            direct.MatrixType.SYMMETRIC, direct.MatrixViewType.FULL, direct.IndexBase.ZERO), direct.matrix_destroy)
-        rhs, solution = (scope.own(direct.matrix_create_dn(*shape, array.lead, place, kinds.C_32F, direct.Layout.COL_MAJOR), direct.matrix_destroy)
+        config = scope.take(direct.config_destroy, direct.config_create)
+        data = scope.take(lambda held: direct.data_destroy(handle, held), direct.data_create, handle)
+        system = scope.take(
+            direct.matrix_destroy, direct.matrix_create_csr, matrix.size, matrix.size, matrix.held, indptr, 0, indices, values, kinds.R_32I,
+            kinds.R_32I, kinds.C_32F, direct.MatrixType.SYMMETRIC, direct.MatrixViewType.FULL, direct.IndexBase.ZERO)
+        rhs, solution = (scope.take(direct.matrix_destroy, direct.matrix_create_dn, *shape, array.lead, place, kinds.C_32F, direct.Layout.COL_MAJOR)
                          for array, place in ((right, b), (left, x)))
         self._head, self._tail = handle, (config, data, system, solution, rhs)
         self._planned = False
@@ -658,10 +693,9 @@ class _Columns:
         return True
 
     def close(self) -> None:
-        """先等卡做完再放：還排在工作序列裡的那幾步要用到這幾塊。"""
-        try:
+        """先等卡做完再放：還排在工作序列裡的那幾步要用到這幾塊。等的時候出錯或被按中斷，照樣全部放掉，往外丟的是那一個。"""
+        with _given_back(self._scope.close):
             self._card.sync()
-        finally:
             self._scope.close()
 
 
@@ -690,7 +724,8 @@ class ResidentSweep:
         self._ledger = GpuSweep(max_relative_residual=settings.max_relative_residual, factor_factory=settings.factor_factory,
                                 refinement_target=settings.refinement_target)
         self._card: Card | None = None
-        self._scope = Scope()
+        self._scope = Scope()  # 照相反次序放：右側那一段、固定模型、那張卡，最後才把沒到目標的頻點講出來
+        self._scope.own(self._ledger, lambda ledger: ledger.close())
         self._matrix: _Matrix | None = None
         self._columns: _Columns | None = None
         self._names: tuple[str, ...] = ()
@@ -767,14 +802,13 @@ class ResidentSweep:
             card, matrix = self._card, self._matrix
             if card is None or matrix is None:
                 parts = self._slabs.parts()
-                card = self._card = Card()
+                card = self._card = self._scope.take(lambda held: held.close(), Card)
                 matrix = self._matrix = _Matrix(card, self._scope, parts, self._slabs.coefficients)
+                self._scope.own(self, lambda sweep: sweep._drop_columns())
             card.enter()
+            if self._columns is not None and self._columns.columns != loads.shape[1]:
+                self._drop_columns()  # 先放掉再建，兩份分解不同時佔顯存
             columns = self._columns
-            if columns is not None and columns.columns != loads.shape[1]:
-                self._columns = None
-                columns.close()  # 先放掉再建，兩份分解不同時佔顯存
-                columns = None
             if columns is None:
                 columns = self._columns = _Columns(card, matrix, loads.shape[1])
                 self._fresh = True
@@ -799,17 +833,18 @@ class ResidentSweep:
         view.flags.writeable = False
         return view
 
+    def _drop_columns(self) -> None:
+        """放掉右側那一段；沒有就沒事。放完才忘掉它：放到一半出事，收掉的時候還找得到。"""
+        if self._columns is not None:
+            self._columns.close()
+            self._columns = None
+
     def close(self) -> None:
-        """全部還給顯卡；可以重複叫。一樣放不掉不擋其他的，最後才報第一個錯。"""
+        """全部還給顯卡；可以重複叫。一樣放不掉不擋其他的，最後才報第一個錯。要放什麼、什麼次序，拿到的時候就登記好了。"""
         self._closed = True
         self._loads = self._host = None
-        card, columns, self._card, self._columns, self._matrix = self._card, self._columns, None, None, None
-        ending = Scope()  # 照相反次序放：右側那一段、固定模型、工作序列，最後才把沒到目標的頻點講出來
-        ending.own(self._ledger, lambda ledger: ledger.close())
-        if card is not None:
-            ending.own(card, lambda held: held.close())
-            ending.own(self._scope, lambda held: held.close())
-            if columns is not None:
-                ending.own(columns, lambda held: held.close())
-            ending.own(card, lambda held: held.enter())
-        ending.close()
+        card, self._card, self._matrix = self._card, None, None
+        with _given_back(self._scope.close):
+            if card is not None:
+                card.enter()
+            self._scope.close()

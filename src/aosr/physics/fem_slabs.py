@@ -309,9 +309,14 @@ class SlabSystem:
 
     def parts(self) -> FixedParts:
         """固定矩陣與疊表攤開來，交出去之前從頭核過。前四塊另開一把、不多抄；疊表換成照非零格排是現做的一份，搬上卡之後就可以丟。"""
-        table = self._table
-        _require("疊表的數值", table.data, np.float64, (table.indices.size,))
-        _check_places("疊表", table.indptr, table.indices, len(self._indices))  # 換排法的是底層程式，位置要先核
+        table, held = self._table, len(self._indices)
+        # 換排法的是 scipy 的底層程式：它只照形狀去讀段界與位置，長短、型別、軸數錯了都不會講，所以叫它之前全部先核。
+        if table.shape != (held, self.coefficients):
+            raise DirectContractError(f"疊表的形狀要是 {(held, self.coefficients)}，收到 {table.shape}")
+        _require("疊表的段界", table.indptr, np.int32, (self.coefficients + 1,))
+        _require("疊表的位置", table.indices, np.int32, (np.size(table.indices),))
+        _require("疊表的數值", table.data, np.float64, (np.size(table.indices),))
+        _check_places("疊表", table.indptr, table.indices, held)
         by_place = table.tocsr()
         found = FixedParts(_apart_view(self._indptr), _apart_view(self._indices), _apart_view(self._stiffness), _apart_view(self._mass),
                            by_place.indptr, by_place.indices, by_place.data)

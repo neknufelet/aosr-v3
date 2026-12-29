@@ -25,7 +25,7 @@ from aosr.physics.direct_api import (
 )
 from aosr.physics.fem_slabs import CoefficientKind, ReusedSystem, SlabSystem, SolvedColumns
 from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS, relative_residual
-from tests.engine._fake_cuda import FakeCuda, Single, SpMMAlg
+from tests.engine._fake_cuda import FakeCuda, LibraryFailure, Single, SpMMAlg
 from tests.engine.test_fem_adjoint import (
     ALL_NAMES, FREQUENCIES, GRADIENT_RULER, LIMIT, PRESSURE_RULER, ROOMS, TARGET, Case, Complex, _factory, _gpu, _hand_case, _request, _room,
     _room_answer, _slab_system, _solve,
@@ -387,6 +387,36 @@ def test_a_broken_assembler_never_reaches_any_library(fake: FakeCuda, monkeypatc
             sweep.solve(np.ones(2, dtype=np.complex128), 40.0)
     assert not isinstance(caught.value, BackendUnavailable)  # 是模型壞了，不是顯卡不能用
     assert fake.calls == [] and fake.leaks == []
+
+
+# 原本的疊表照係數排：段界 0、2、3，位置 0、2、1。這裡每一種都是 scipy 自己不核、直接拿去讀寫的。
+BAD_TABLES: dict[str, tuple[str, str, object]] = {
+    "段界少一格": ("疊表的段界", "indptr", _places(0, 3)), "段界多一格": ("疊表的段界", "indptr", _places(0, 1, 2, 3)),
+    "段界是二維": ("疊表的段界", "indptr", _places(0, 2, 3).reshape(3, 1)), "段界是小數": ("疊表的段界", "indptr", np.array([0.0, 2.0, 3.0])),
+    "段界跳著放": ("疊表的段界", "indptr", _places(0, 9, 2, 9, 3, 9)[::2]), "段界是 64 位元": ("疊表的段界", "indptr", np.array([0, 2, 3])),
+    "位置是小數": ("疊表的位置", "indices", np.array([0.0, 2.0, 1.0])), "位置是二維": ("疊表的位置", "indices", _places(0, 2, 1).reshape(3, 1)),
+    "數值是單精度": ("疊表的數值", "data", np.ones(3, dtype=np.float32)), "數值是二維": ("疊表的數值", "data", np.ones((3, 1))),
+    "數值少一格": ("疊表的數值", "data", np.ones(2)),
+    "形狀少一列": ("疊表的形狀", "_shape", (2, 2)), "形狀多一欄": ("疊表的形狀", "_shape", (3, 3)),
+}
+
+
+@pytest.mark.parametrize("name", list(BAD_TABLES))
+def test_a_misshapen_table_is_refused_before_scipy_reorders_it(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """換排法的是 scipy 的底層程式，只照形狀去讀段界與位置：少一格、是小數或不是一維，都要在叫它之前拒，一次都不准叫到。"""
+    said, field, bad = BAD_TABLES[name]
+    slabs, reached = _tiny(), list[str]()
+    slabs.parts()  # 沒動過的是好的：下面被拒不是因為別的
+
+    def reorder() -> None:
+        reached.append(name)
+        raise AssertionError("壞的疊表交給 scipy 了")
+
+    monkeypatch.setattr(slabs._table, field, bad)
+    monkeypatch.setattr(slabs._table, "tocsr", reorder)
+    with pytest.raises(DirectContractError, match=said):
+        slabs.parts()
+    assert reached == []
 
 
 # ---- 收不收：跟原來同一套規則 ----
@@ -804,8 +834,8 @@ def test_host_memory_running_out_anywhere_leaves_nothing_behind(monkeypatch: pyt
 
 
 @pytest.mark.parametrize(("first", "then"), [
-    ("compile", "放掉工作序列"), ("cudaMalloc", "放掉工作序列"), ("cusparse.create_csr", "cudaFree"), ("cudss.matrix_create_csr", "放掉cuSPARSE"),
-    ("cudss.FACTORIZATION", "cudaFree"),
+    ("compile", "放掉編譯"), ("compile", "放掉工作序列"), ("cudaMalloc", "放掉工作序列"), ("cusparse.create_csr", "cudaFree"),
+    ("cudss.matrix_create_csr", "放掉cuSPARSE"), ("cudss.FACTORIZATION", "cudaFree"),
 ])
 def test_a_failing_cleanup_does_not_hide_why_it_failed(monkeypatch: pytest.MonkeyPatch, first: str, then: str) -> None:
     """建到一半或算到一半失敗，收拾時又有一樣放不掉：最底下仍是第一個錯，放不掉的附註在後面；其餘照樣還掉。"""
@@ -822,6 +852,181 @@ def test_a_failing_cleanup_does_not_hide_why_it_failed(monkeypatch: pytest.Monke
     assert not any("放" in str(reason) for reason in reasons), reasons
     assert any("放" in note for reason in reasons for note in getattr(reason, "__notes__", ()))
     assert fake.refused != [] and fake.leaks == [] and fake.misuses == [] and fake.live_bytes == 0
+
+
+def _turn(calls: list[str], where: str) -> int:
+    """乾淨那一場裡，要出事的那一步是第幾次呼叫（由 1 起）。"""
+    if where == "編譯":
+        return calls.index("compile") + 1
+    if where == "換欄之前等卡做完":
+        return calls.index("放掉cuDSS 描述")  # 第一樣要放的東西，前一次呼叫就是等卡
+    return len(calls) - calls[::-1].index("set_current")
+
+
+@pytest.mark.parametrize("interrupted", [False, True], ids=["一般的錯", "按中斷"])
+@pytest.mark.parametrize(("where", "step", "then"), [
+    ("編譯", "compile", "放掉編譯"), ("換欄之前等卡做完", "同步", "放掉cuDSS 描述"), ("收掉之前切回這張卡", "set_current", "cudaFree"),
+])
+def test_what_went_wrong_first_survives_a_failing_cleanup(monkeypatch: pytest.MonkeyPatch, where: str, step: str, then: str,
+                                                          interrupted: bool) -> None:
+    """這三步出錯或被按中斷，接著放東西又失敗：往外丟的仍是第一個（中斷就是中斷，不包成別的），放不掉的只附註，其餘照樣還掉。"""
+    with monkeypatch.context() as patched:
+        clean = FakeCuda()
+        clean.install(patched)
+        _short_run()
+    turn = _turn(clean.calls, where)
+    assert clean.calls[turn - 1] == step
+    fake, first = FakeCuda(), KeyboardInterrupt() if interrupted else LibraryFailure("先出事的")
+    fake.install(monkeypatch)
+    original = fake.broken
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if len(fake.calls) == turn:
+            fake.fail_on = then
+            raise first
+        return failing
+
+    monkeypatch.setattr(fake, "broken", broken)
+    with pytest.raises(BaseException) as caught:
+        _short_run()
+    assert _reasons(caught.value)[-1] is first and (caught.value is first or not interrupted)
+    assert any("放不掉" in note for note in getattr(first, "__notes__", ()))
+    assert fake.refused != [] and (fake.live_bytes, fake.leaks, fake.misuses) == (0, [], [])
+
+
+class _Registry(list[object]):
+    """登記簿：每登記一格就叫一次 ``turn``；``late`` 是已經寫進去了才叫。"""
+
+    def __init__(self, turn: Callable[[], None], *, late: bool = False) -> None:
+        super().__init__()
+        self._turn, self._late = turn, late
+
+    def append(self, thing: object) -> None:
+        if self._late:
+            super().append(thing)
+        self._turn()
+        if not self._late:
+            super().append(thing)
+
+
+class _Live(dict[int, object]):
+    """``Card._live``：已經寫進去了才叫 ``turn``，所以那一筆也要撤掉。"""
+
+    def __init__(self, turn: Callable[[], None]) -> None:
+        super().__init__()
+        self._turn = turn
+
+    def __setitem__(self, address: int, array: object) -> None:
+        super().__setitem__(address, array)
+        self._turn()
+
+
+class _Records:
+    """拿到卡上的東西前後，主機這一頭要記的每一筆，一次只看一種 ``step``；數到第 ``fail_at`` 筆就丟 ``error``，``then`` 有給的話從那時起也放不掉。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, fake: FakeCuda, step: str, *, fail_at: int | None = None,
+                 error: BaseException | None = None, then: str | None = None) -> None:
+        from aosr.physics import gpu_resident_sweep
+        from aosr.physics.gpu_resident_sweep import Card, DeviceArray, Scope
+
+        self.count, self._fake, self._fail_at, self._error, self._then = 0, fake, fail_at, error, then
+        opened, begun = Card.__init__, Scope.__init__
+
+        def built(*args: object) -> DeviceArray:
+            self._turn()
+            return DeviceArray(*args)  # type: ignore[arg-type]  # expires=2027-12-31 reason=原樣轉交
+
+        def card(this: Card) -> None:
+            opened(this)
+            setattr(this, "_live", _Live(self._turn))
+
+        def scope(this: Scope) -> None:
+            begun(this)
+            setattr(this, "_held", _Registry(self._turn))
+
+        where, name, changed = {"建 DeviceArray": (gpu_resident_sweep, "DeviceArray", built), "寫進 _live": (Card, "__init__", card),
+                                "登記到 Scope": (Scope, "__init__", scope)}[step]
+        monkeypatch.setattr(where, name, changed)
+
+    def _turn(self) -> None:
+        self.count += 1
+        if self.count == self._fail_at and self._error is not None:
+            self._fake.fail_on = self._then
+            raise self._error
+
+
+def _widths_run(*widths: int) -> None:
+    """每一種欄數各解一頻，然後關掉。"""
+    case = _room("volume")
+    with _sweep(case) as sweep:
+        for count in widths:
+            loads, names = _columns(case, count)
+            sweep.load(loads, names=names)
+            sweep.solve(case.coefficients[0], FREQUENCIES[0])
+
+
+def _recorded(monkeypatch: pytest.MonkeyPatch, step: str, *widths: int) -> int:
+    """沒出事的那一場要記幾筆。"""
+    with monkeypatch.context() as patched:
+        clean = FakeCuda()
+        clean.install(patched)
+        records = _Records(patched, clean, step)
+        _widths_run(*widths)
+    assert clean.leaks == []
+    return records.count
+
+
+@pytest.mark.parametrize(("interrupted", "then"), [(False, None), (True, None), (False, "cudaFree")], ids=["配不到", "按中斷", "配不到又放不掉"])
+@pytest.mark.parametrize("step", ["建 DeviceArray", "寫進 _live", "登記到 Scope"])
+@pytest.mark.parametrize("before", [(), (2,)], ids=["第一次建", "2 欄換 9 欄"])
+def test_a_resource_that_cannot_be_written_down_is_returned(monkeypatch: pytest.MonkeyPatch, before: tuple[int, ...], step: str,
+                                                            interrupted: bool, then: str | None) -> None:
+    """顯存或控制物件到手、還沒記好怎麼還的那一刻，每一筆各失敗一次：往外丟的就是那個錯，卡上一樣都不剩，配幾塊就剛好放幾次。"""
+    widths = (*before, 9 if before else 2)
+    skipped, count = _recorded(monkeypatch, step, *before) if before else 0, _recorded(monkeypatch, step, *widths)
+    assert count - skipped >= 9  # 右側那一段自己就有九塊
+    for turn in range(skipped + 1, count + 1):
+        error = KeyboardInterrupt() if interrupted else MemoryError("主機記憶體不夠")
+        with monkeypatch.context() as patched:
+            fake = FakeCuda()
+            fake.install(patched)
+            _Records(patched, fake, step, fail_at=turn, error=error, then=then)
+            with pytest.raises(BaseException) as caught:
+                _widths_run(*widths)
+        reasons = _reasons(caught.value)
+        assert reasons[-1] is error and (caught.value is error or not interrupted), turn
+        assert (fake.live_bytes, fake.blocks, fake.handles, fake.misuses) == (0, {}, {}, []), turn
+        assert fake.calls.count("cudaFree") == fake.calls.count("cudaMalloc"), turn
+        assert then or not any(getattr(reason, "__notes__", ()) for reason in reasons), turn  # 都還了，就不准又說有東西沒放掉
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["還沒寫進去", "已經寫進去"])
+def test_a_thing_that_cannot_be_registered_is_released_exactly_once(late: bool) -> None:
+    """登記不成：手上那一樣當場放掉、之後收的時候不再放一次；還沒去拿的就不去拿。已經收掉的那一段也一樣。"""
+    from aosr.physics.gpu_resident_sweep import DeviceError, Scope
+
+    def full() -> None:
+        raise MemoryError("主機記憶體不夠")
+
+    def acquire() -> int:
+        acquired.append(2)
+        return 2
+
+    released, acquired, scope = list[int](), list[int](), Scope()
+    setattr(scope, "_held", _Registry(full, late=late))
+    with pytest.raises(MemoryError, match="主機記憶體不夠"):
+        scope.own(1, released.append)
+    assert released == [1]
+    with pytest.raises(MemoryError, match="主機記憶體不夠"):
+        scope.take(released.append, acquire)
+    scope.close()
+    with pytest.raises(DeviceError, match="已經收掉"):
+        scope.own(3, released.append)
+    with pytest.raises(DeviceError, match="已經收掉"):
+        scope.take(released.append, acquire)
+    scope.close()
+    assert (released, acquired) == ([1, 3], [])
 
 
 def test_an_interruption_while_releasing_still_releases_the_rest() -> None:
