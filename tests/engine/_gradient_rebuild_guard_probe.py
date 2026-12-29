@@ -12,7 +12,7 @@ from aosr.gradient import material_gradient as gradient, run
 from tests.engine import _material_gradient_cli_probe as replay
 from tests.engine._material_gradient_loop_probe import synthetic_header, synthetic_objective
 from tests.engine._scheme_cache import bitwise_equal
-from tests.engine.test_material_gradient import DESCENT_CASE, _designs, _settings
+from tests.engine._material_gradient_cases import DESCENT_CASE, _designs, _settings
 from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_templates import _context
 

@@ -561,7 +561,7 @@ def test_shared_impedances_match_the_chain_and_pull_back(case: Case) -> None:
     from aosr.gradient import direct_objective, impedance_angles, six_category_chain
     from aosr.gradient.surface_design import designs_from_presets
     from aosr.materials.construction_models import ConstantImpedance
-    from tests.engine.test_material_gradient import _presets, _settings
+    from tests.engine._material_gradient_cases import _presets, _settings
 
     air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.)
     names = tuple(str(x) for x in case.constants.patch_ids)

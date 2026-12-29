@@ -30,7 +30,7 @@ from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from tests.engine._opening_cases import CURTAIN
 from tests.engine._six_search_helpers import six_header_for
 from tests.engine._zone_symmetry_room import searching, symmetry_document
-from tests.engine.test_material_gradient import _gradient_settings, _receivers
+from tests.engine._material_gradient_cases import _gradient_settings, _receivers
 from tests.engine.test_material_gradient_mount import _project
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
@@ -112,7 +112,9 @@ def ledger_bytes(plan: SearchPlan) -> bytes:
 def preview_bytes(tmp_path: Path) -> bytes:
     """網頁第三階段頁的預覽回覆（``GradientJobs.preview``）：准用清單、深度上限各一區；暫存路徑換成固定字。"""
     from aosr.gui.zone_design import write_design
-    from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs, _scheme
+    from tests.engine.test_gui_gradient_jobs import _data
+    from tests.engine._gradient_gui_cases import NAME, _jobs, _scheme
+    from tests.engine._fake_launcher import FakeLauncher
 
     data_dir = _data(tmp_path)
     document = {"schema_version": "aosr.zone_design.v1", "scheme_id": NAME, "zones": {

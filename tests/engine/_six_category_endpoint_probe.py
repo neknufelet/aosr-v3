@@ -48,9 +48,8 @@ from aosr.scoring.contract import CategoryEvaluation, EvaluationState, ReasonCod
 from aosr.reporting.validation import checked_inputs
 from tests.engine._six_category_jax_cases import numpy_result, scheme_case
 from tests.engine.test_fem_reduced import _settings
-from tests.engine.test_material_gradient_cli import (
-    BAND_NAME, FREQUENCY_NAME, NARROWED_STEPS, _run, _settings_text, _start_args,
-)
+from tests.engine.test_material_gradient_cli import BAND_NAME, FREQUENCY_NAME, _run, _start_args
+from tests.engine._gradient_input_cases import NARROWED_STEPS, _settings_text
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_six_category_jax import _tolerances
 

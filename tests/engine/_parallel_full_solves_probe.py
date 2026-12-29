@@ -21,7 +21,7 @@ from aosr.config.fem_reduced import ReducedModelSettings
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.porous_model_ranges import load_porous_model_ranges
-from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.geometry.shoebox import Room, Wall
 from aosr.physics import fem_reduced_build as builder
 from aosr.physics.fem_reduced import FullOperators, FullSolver, ReducedModel, export_room_operators
 from aosr.physics.fem_full_batch import FullSolveBatch
@@ -29,23 +29,14 @@ from aosr.physics.fem_reduced_subspace import GrowingSubspace
 from aosr.physics.fem_reduced_check import validate_reduced
 from aosr.physics.fem_reduced_receipt import HoldoutRulers, Ruler, save_validation_receipt
 from aosr.physics.fem_reduced_store import manifest_path, save_reduced
+from tests.engine._full_operator_cases import WALLS as WALLS, _operators as _operators
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_wall_surfaces import _CPU_PIN_VARS
 
 AXIS = (40.0, 50.0, 63.0, 80.0)
-WALLS = [{wall: complex(1400 + i * 300 + j * 20, -100 - i * 60) for j, wall in enumerate(Wall.all())}
-         for i in range(3)]
 SETTINGS = ReducedModelSettings(initial_impedance_count=1, initial_frequency_count=2,
     candidates_per_round=6, batch=2, stop_residual=1e-12, max_full_solves=6,
     full_solve_max_relative_residual=1e-8, svd_relative_cutoff=1e-10, greedy_seed=21)
-
-
-def _operators() -> FullOperators:
-    return export_room_operators(Room(1.6, 1.2, 1.0),
-        {"left": Point(0.3, 0.3, 0.4), "right": Point(0.4, 0.8, 0.5)},
-        {"front": Point(1.2, 0.7, 0.6), "back": Point(1.0, 0.4, 0.3)},
-        density_kg_m3=1.2, sound_speed_m_s=343.0, physics_identity="phys-v1:" + "0" * 64,
-        max_frequency_hz=80.0)
 
 
 def _timed[T](label: str, call: Callable[[], T]) -> T:
@@ -275,7 +266,7 @@ def cli_forwarding(directory: Path) -> None:
 def zoned(directory: Path) -> None:
     from aosr.gradient.endpoint import full_model_pressures
     from aosr.materials.construction_models import ConstantImpedance
-    from tests.engine._zone_rom_case import PARTITIONS
+    from tests.engine._small_room_cases import PARTITIONS
 
     whole = _operators()
     operators = export_room_operators(Room(1.6, 1.2, 1.0), whole.source_points, whole.receiver_points,

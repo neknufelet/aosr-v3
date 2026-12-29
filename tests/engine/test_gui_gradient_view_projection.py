@@ -17,7 +17,8 @@ from aosr.gradient import folder_files
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import OLD_TEXT, Record, compact, nothing_written, write_job, write_search
-from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME, _jobs
 
 OLD, SHORT, STRANGE = "1" * 32, "2" * 32, "3" * 32
 VIEW = {"X-AOSR-View": "1"}

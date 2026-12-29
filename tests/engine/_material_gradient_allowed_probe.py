@@ -112,7 +112,8 @@ def _rows(problem: Record) -> Record:
 
 
 def _gate(problem: Record) -> Record:
-    from tests.engine.test_fem_reduced import AXIS, DENSITY, ROOM, SEATS, SOUND_SPEED, SOURCES, TRAINING, _settings
+    from tests.engine.test_fem_reduced import _settings
+    from tests.engine._small_room_cases import AXIS, DENSITY, ROOM, SEATS, SOUND_SPEED, SOURCES, TRAINING
     from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 
     operators = export_room_operators(ROOM, SOURCES, SEATS, density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED,

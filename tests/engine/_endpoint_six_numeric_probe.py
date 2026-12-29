@@ -40,7 +40,7 @@ from tests.engine._six_category_jax_cases import array_inputs, numpy_result, sch
 from tests.engine._six_category_measured_probe import tables
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_fem_reduced import _settings
-from tests.engine.test_material_gradient import PURPOSE
+from tests.engine._material_gradient_cases import PURPOSE
 
 
 @dataclass(frozen=True)

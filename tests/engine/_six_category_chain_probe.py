@@ -35,7 +35,7 @@ from tests.engine._material_gradient_zones_case import scheme as zone_scheme
 from tests.engine._material_gradient_zones_probe import _build, _problem
 from tests.engine._six_category_jax_probe import reflection_margin
 from tests.engine._zone_rom_case import SETTINGS
-from tests.engine.test_material_gradient import DIFFERENCE_STEP, _presets, _probe_point, _settings
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP, _presets, _probe_point, _settings
 from tests.engine.test_transfer_matrix_reference import IMPEDANCE_ABS, REFERENCE_REL
 
 

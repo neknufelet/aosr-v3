@@ -152,7 +152,7 @@ def test_a_cut_across_the_original_line_answers_without_corner_codes(tmp_path: P
                                                                      variant: str) -> None:
     """原方案斜牆切在 1.2 m，03 把一角改回整面、改成一整塊固定、或原方案那一角切在別的高度：``/api/zone-limits`` 與
     ``/api/gradient/schemes/.../plan`` 都要答（修前兩支 500 ``KeyError: 'front_left'``），給人看的字不露角名代號。"""
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     raw, setup = _cross_folder(tmp_path, front, ends, side, variant)
     settings = GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, gradient_launcher=FakeLauncher())
@@ -252,7 +252,7 @@ def test_the_result_page_says_the_original_cannot_be_laid_instead_of_same(tmp_pa
     from aosr.gui.zone_design import DesignSettings, write_design
     from aosr.reporting.result import SchemeResult
     from aosr.reporting.scheme import Scheme
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     old, new = _reverse_pair()
     result = cast(SchemeResult, _reverse_result())
@@ -306,7 +306,7 @@ def test_numeric_six_walls_with_corner_zones_list_every_corner_zone(tmp_path: Pa
     """``GET /api/results/<id>/zones`` 回 200、列出兩面斜牆四區（尺寸、面積、材料），下面貼棉那兩區算動過、上面兩區沒動；
     六面各一列整面（修前回 400「這一份方案沒有分區」）。給人看的字不露角名代號。"""
     from aosr.reporting.result import SchemeResult
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     doc = _numeric()
     result = cast(SchemeResult, _numeric_result())

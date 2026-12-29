@@ -35,7 +35,7 @@ def _replacement_scheme(layout: str, wall_value: float | None = None) -> tuple[S
 def _replacement_designs(scheme: Scheme, constants: SixCategoryConstants, target: str, kind: str) -> tuple[SurfaceDesign, ...]:
     from aosr.gradient import material_gradient as old
     from aosr.materials.search_library import FixedCandidate
-    from tests.engine.test_material_gradient import _presets, _settings
+    from tests.engine._material_gradient_cases import _presets, _settings
 
     zones = scheme.scene.surface_zones_by_wall or {}
     kept = {str(name): next(zone.material for zone in zones[str(name).partition('@')[0]]
@@ -105,7 +105,7 @@ def _measure_replacement(scheme: Scheme, model: ReducedModel, constants: SixCate
     from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES
-    from tests.engine.test_material_gradient import _settings
+    from tests.engine._material_gradient_cases import _settings
 
     designs = _replacement_designs(scheme, constants, target, kind)
     theta = jnp.asarray(old.baseline_theta(designs))

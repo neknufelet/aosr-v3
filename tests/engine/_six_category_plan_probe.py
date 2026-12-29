@@ -46,7 +46,7 @@ from aosr.scoring.six_category_jax import (
 )
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._directivity import DIRECTIVITY
-from tests.engine.test_material_gradient import DIFFERENCE_STEP, _settings
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP, _settings
 
 CUT = {"along_end_m": 0.8, "along_side_m": 0.8}
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}

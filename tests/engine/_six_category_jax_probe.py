@@ -19,7 +19,7 @@ from aosr.physics.geometric_early_jax import room_scattering
 from aosr.physics.reflection_energy_jax import reflection_path_energy
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from tests.engine import _six_category_jax_cases as cases
-from tests.engine.test_material_gradient import DIFFERENCE_STEP
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP
 
 CompiledRunner = Callable[..., SixCategoryArrays]
 

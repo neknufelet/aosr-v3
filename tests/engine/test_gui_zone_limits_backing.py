@@ -51,7 +51,7 @@ def _picked_against_itself(entry: library.LibraryEntry, material: object) -> dic
 def test_a_picked_table_that_is_also_the_original_wall_adds_no_depth() -> None:
     """5b 5-15：原方案與設計的固定區本來就是同一塊 50 mm 實測板（沒有新增），設 40 mm 上限仍被判超深。
     修前先拿材料庫那一筆量整塊；修後先判原牆：跟原牆一樣就不算新增深度。"""
-    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine._library_entry_cases import _measured
     table = _measured(imaginary=False)
     result = _picked_against_itself(table, _SURFACE.dump_python(table.surface_material(), mode="json"))
     assert "depth_over" not in _codes(result, "x0", "z1"), _lines(result, "x0", "z1")

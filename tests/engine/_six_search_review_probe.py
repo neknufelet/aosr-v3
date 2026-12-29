@@ -24,8 +24,9 @@ from aosr.scoring.gradient_objective_settings import legacy_gradient_objective_s
 from tests.engine._material_gradient_loop_probe import synthetic_header, _start_ledger
 from tests.engine._material_gradient_templates_probe import synthetic_header as template_header
 from tests.engine._six_search_nan_probe import aux
-from tests.engine.test_material_gradient import DESCENT_CASE, _designs, _settings
-from tests.engine.test_material_gradient_cli import _schemes, _start_args
+from tests.engine._material_gradient_cases import DESCENT_CASE, _designs, _settings
+from tests.engine.test_material_gradient_cli import _start_args
+from tests.engine._gradient_input_cases import _schemes
 from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_material_gradient_templates import _context
 

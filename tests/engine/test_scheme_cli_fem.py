@@ -20,7 +20,7 @@ from aosr.reporting.fem_slices import FemShard
 from aosr.reporting.scheme import Scheme
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
-from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table
+from tests.engine._compute_device_cases import THREAD_SETTINGS, change_reflection_table
 from tests.engine.test_scheme_pipeline import _many_fem
 from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
 

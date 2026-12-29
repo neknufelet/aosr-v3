@@ -60,7 +60,7 @@ class Page(NamedTuple):
     def finish(self, job_id: str) -> None:
         """這一個搜尋做完了（假服務結束、離開碼 0、專案檔與結果都在）。"""
         from tests.engine._direct_page_case import write_project
-        from tests.engine.test_gui_gradient_jobs import _finish
+        from tests.engine._gradient_gui_cases import _finish
 
         write_project(self.data_dir, job_id)
         _finish(self.data_dir, self.launcher, self.client.get(f"{JOBS}/{job_id}").json(), 0)

@@ -48,7 +48,8 @@ from tests.engine._corner_zoning_2026_room import (LOW_BOX, SIDE_BOX, WHOLE, ZON
                                                    treated_document, wool, write_demo, zoned_document)
 from tests.engine._plan_page import plan_page
 from tests.engine.test_corner_zone_measured_report_2026 import _constant, _corner_zoned, _second_table
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _jobs
 from tests.engine.test_measured_impedance import measured
 from tests.engine.test_stage_two_plan_room import _run
 

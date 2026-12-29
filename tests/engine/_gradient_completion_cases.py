@@ -13,7 +13,7 @@ from aosr.gui.gpu_status import PROBE_TIMEOUT_S
 from aosr.gui.gradient_jobs import ActionRefused, GradientJob, GradientJobs, JobStep
 from aosr.gui.gradient_plan import GradientRequest, plan_search
 from tests.engine._fake_launcher import FakeLauncher
-from tests.engine.test_gui_gradient_jobs import SETTINGS, _design, _finish, _folder, _jobs, _scheme, SEARCH
+from tests.engine._gradient_gui_cases import SETTINGS, _design, _finish, _folder, _jobs, _scheme, SEARCH
 
 # 沿用 test_gui_gradient_jobs.test_two_web_processes_cannot_both_start 的 thread.join(timeout=60)。
 WAIT_TIMEOUT = 60

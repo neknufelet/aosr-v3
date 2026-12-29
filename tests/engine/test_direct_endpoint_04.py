@@ -34,7 +34,8 @@ from tests.engine._formal_case import (
 )
 from tests.engine._old_job_case import Record, compact, nothing_written, write_job, write_search
 from tests.engine.test_endpoint_six_rulers import SIX as OLD_SIX, _six
-from tests.engine.test_gui_gradient_jobs import NAME, _data
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME
 
 
 @pytest.fixture(autouse=True, scope="module")

@@ -48,10 +48,9 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
 from tests.engine._surrogate_coverage import trained_on
-from tests.engine.test_material_gradient_extras import PLATE, PLATE_EXTRA
-from tests.engine.test_material_gradient_extras import _designs as _extras_designs
-from tests.engine.test_material_gradient_extras import _family as _extras_family
-from tests.engine.test_material_gradient_extras import _settings as _extras_settings
+from tests.engine._extra_family_cases import (
+    PLATE, PLATE_EXTRA, _designs as _extras_designs, _family as _extras_family, _settings as _extras_settings,
+)
 from tests.engine.test_material_gradient_library import _probe
 from tests.engine.test_surrogate_training import SAMPLING, _user_sets
 

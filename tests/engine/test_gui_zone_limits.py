@@ -536,7 +536,7 @@ def _library_targets(*entries: library.LibraryEntry) -> DepthTargets:
 def test_a_fixed_zone_picking_a_library_table_is_judged_by_its_backing_depth() -> None:
     """抓固定區選了材料庫的實測表（底構造 0.05 m 空腔）只寫「比不了」、不標紅、開跑照放；放得進時沒講總深；
     沒傳材料組的舊呼叫端被改了判法。"""
-    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine._library_entry_cases import _measured
 
     table = _measured(imaginary=False)
     targets = _library_targets(table)
@@ -560,8 +560,8 @@ def test_a_fixed_zone_picking_a_library_table_is_judged_by_its_backing_depth() -
 def test_a_fixed_zone_picking_a_library_impedance_is_red_and_original_walls_stay_notes() -> None:
     """抓固定區選了材料庫的固定阻抗（量不出多深）在有上限的區照樣放行；或反過來把方案原本的牆（固定阻抗、整面多層構造，
     不是材料庫那一筆）也當成選上去的標紅——保留原牆那幾區的判決不准變。"""
-    from tests.engine.test_material_gradient_allowed import _measured
-    from tests.engine.test_material_gradient_library import _fixed
+    from tests.engine._library_entry_cases import _measured
+    from tests.engine._library_entry_cases import _fixed
 
     targets = _library_targets(_fixed(), _measured(imaginary=False))
     document = _picked(_fixed())
@@ -720,7 +720,8 @@ def _saved_original_for_comparison(case: str, material: Doc) -> str:
 ])
 def test_saved_construction_verdict_agrees_across_page_launch_preview_and_material_change(
         tmp_path: Path, case: str, state: str, reason: str) -> None:
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+    from tests.engine._fake_launcher import FakeLauncher
+    from tests.engine._gradient_gui_cases import _jobs
 
     doc = construction("air", id="test_panel", label="試作面板")
     material = {"kind": "assembly", "layers": doc["layers"], "backing": "air"}
@@ -770,7 +771,8 @@ def test_saved_construction_verdict_agrees_across_page_launch_preview_and_materi
 
 @pytest.mark.parametrize(("case", "words"), [("invalid_scheme", "方案用途"), ("missing_other_face", "缺少牆面")])
 def test_unreadable_original_has_a_plain_validation_reason(tmp_path: Path, case: str, words: str) -> None:
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+    from tests.engine._fake_launcher import FakeLauncher
+    from tests.engine._gradient_gui_cases import _jobs
     from aosr.gui.zone_construction import OriginalProblem
 
     (tmp_path / "schemes").mkdir()
@@ -809,7 +811,8 @@ def test_design_remembers_only_a_fixed_library_id_and_roundtrips_legacy_bytes() 
 
 @pytest.mark.parametrize("case", ["none", "none_rigid", "gone", "same", "crossed", "resized", "wrong_backing", "deleted", "changed_surface"])
 def test_recorded_pick_across_page_launch_and_preview(tmp_path: Path, case: str) -> None:
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+    from tests.engine._fake_launcher import FakeLauncher
+    from tests.engine._gradient_gui_cases import _jobs
 
     current = _cut(None)
     backing = "rigid" if case == "none_rigid" else "air"
@@ -860,7 +863,8 @@ def test_recorded_pick_across_page_launch_and_preview(tmp_path: Path, case: str)
 
 
 def test_depth_and_material_pick_both_include_builtin_constructions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+    from tests.engine._fake_launcher import FakeLauncher
+    from tests.engine._gradient_gui_cases import _jobs
 
     entry = _ENTRY.validate_python(construction("rigid", id="builtin_sample"))
     builtins = (*library.builtin_entries(), entry)
@@ -876,7 +880,7 @@ def test_a_table_gone_from_the_library_is_still_judged_against_a_different_origi
     """Astra 補審 #1285 第 2 條：固定區選了材料庫的實測表（底構造 0.05 m，上限 0.04 m），正常選不記選料代號；材料庫有那一筆時
     照底構造判超深擋下。只把那一筆從材料庫刪掉，修前就認不出是選上去的，降成「比不了」的提醒、超深的方案放行。
     現在指了原方案、比得出跟原牆不同，就照方案裡存的底構造量深度；跟原牆一樣的照舊不判。"""
-    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine._library_entry_cases import _measured
 
     table = _measured(imaginary=False)
     current = _picked(table)
@@ -906,7 +910,7 @@ def _saved(folder: Path, document: Doc, design: DesignSettings, entry: library.L
 
 def _asked(folder: Path) -> httpx.Response:
     """要一份開跑預覽；預覽不會開工作。"""
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     launcher = FakeLauncher()
     app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=folder, gradient_launcher=launcher))
@@ -958,7 +962,7 @@ def test_the_direct_preview_refuses_an_uncomputable_fixed_material(tmp_path: Pat
 
 def test_the_direct_preview_judges_picks_from_the_web_library(tmp_path: Path) -> None:
     """固定區選的是網頁材料庫的一筆：預覽拿同一份材料庫認，頁面上不可用的這裡也擋。"""
-    from tests.engine.test_material_gradient_allowed import _measured
+    from tests.engine._library_entry_cases import _measured
 
     table = _measured(imaginary=False)
     design = _design(zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.04}, "auto1": {"mode": "search"}}})

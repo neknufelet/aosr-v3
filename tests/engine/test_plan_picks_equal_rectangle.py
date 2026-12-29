@@ -29,8 +29,8 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._material_gradient_zones_case import scheme as zoned_scheme
 from tests.engine._search_run_cases import make_store
 from tests.engine._stage_one_post_check_cases import prepared
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
-from tests.engine.test_gui_surrogate_builds import NAME
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import NAME
 from tests.engine.test_search_report import _ResultCompute
 
 BASE_MAT: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}

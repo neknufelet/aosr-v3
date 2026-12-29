@@ -26,7 +26,7 @@ from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 from aosr.reporting.result import SchemeResult
 from tests.engine._placement_ui_cases import finished_search
 from tests.engine.test_gui_browser import Watched, _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve
+from tests.engine._gradient_browser_cases import _serve
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_results_late_browser import _answer, _job, _placed, _rows, _until
 from tests.engine.test_gui_search_start_ia02_browser import _data

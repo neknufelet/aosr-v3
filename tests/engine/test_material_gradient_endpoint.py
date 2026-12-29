@@ -47,10 +47,10 @@ from aosr.scoring.stage_one_low_frequency_contract import (
 from aosr.scoring.gradient_objective_jax import gradient_objective_constants, proxy_gap_bound_db
 from aosr.scoring.stage_one_objective_jax import objective_constants, rms_floor_factor
 from tests.engine._precision_contracts import contract_value
-from tests.engine.test_fem_reduced import model as model, operators as operators
-from tests.engine.test_material_gradient import (
-    CASES, PURPOSE, _chain_model, _objective, _presets, _receivers, _score, _settings,
-)
+from tests.engine._full_operator_cases import operators as operators
+from tests.engine.test_fem_reduced import model as model
+from tests.engine.test_material_gradient import _chain_model
+from tests.engine._material_gradient_cases import CASES, PURPOSE, _objective, _presets, _receivers, _score, _settings
 from tests.engine.test_scheme_model import _document
 from tests.engine.test_transfer_matrix_reference import IMPEDANCE_ABS, REFERENCE_REL
 from tests.engine.test_wall_surfaces import _CPU_PIN_VARS

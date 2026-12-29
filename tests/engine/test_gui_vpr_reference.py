@@ -39,7 +39,7 @@ from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50, MELAMINE_100, MELAMINE_BONDED, SLOTTED_FRONT, STEEL_1MM, STEEL_2_5MM
 from tests.engine._registry_text import purpose_count
 from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, SIDE, symmetry_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 Doc = dict[str, object]
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)

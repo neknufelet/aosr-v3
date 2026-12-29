@@ -13,8 +13,8 @@ from playwright.sync_api import Browser, Request, Route, expect
 
 from aosr.gui.input_setup import default_furniture
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _clean, _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _clean, _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record, _body
 from tests.engine.test_gui_search_start_browser import _menu, _wait_held
 from tests.engine.test_gui_search_plan_speakers_browser import _asymmetric

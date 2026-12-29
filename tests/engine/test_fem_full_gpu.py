@@ -16,7 +16,7 @@ from aosr.physics.fem_helmholtz import P2Operators
 from aosr.physics.fem_reduced import FullOperators, FullSolver, relative_residual
 from aosr.physics.fem_full_batch import FullSolveBatch
 from tests.engine._full_gpu_fake import SingleFactor
-from tests.engine._parallel_full_solves_probe import WALLS, _operators
+from tests.engine._full_operator_cases import WALLS, _operators
 from tests.engine._precision_contracts import contract_value
 
 if TYPE_CHECKING:

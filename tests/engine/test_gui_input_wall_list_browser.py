@@ -21,7 +21,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser as browser
-from tests.engine.test_gui_wall_words import _arrive, _late_rename
+from tests.engine._wall_name_steps import _arrive, _late_rename
 from tests.engine._zone_symmetry_room import NAME as REFERENCE_ROOM
 from tests.engine.test_gui_vpr_reference import HIT
 from tests.engine.test_gui_vpr_reference_browser import LISTED, _prepare

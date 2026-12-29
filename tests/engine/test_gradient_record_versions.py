@@ -21,7 +21,8 @@ from tests.engine._old_job_case import (
     GRADIENT_ID, Record, book, compact, direct_job, nothing_written, old_endpoint, old_header, old_job, old_plan, old_row, write_job,
     write_search,
 )
-from tests.engine.test_gui_gradient_jobs import NAME, _data
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME
 
 JOB = "1" * 32
 # 規格表（路 D 正本 §6.2 K3 與派工單）：檔名 → （版本格、字首、舊的、直解的）。這裡照規格手抄，不從產品那張表取。

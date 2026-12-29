@@ -31,7 +31,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._six_category_chain_probe import candidate_designs, model_for
 from tests.engine._six_category_measured_probe import _scheme as zoned_scheme
-from tests.engine.test_material_gradient import _settings
+from tests.engine._material_gradient_cases import _settings
 
 ZONE, TARGET = 'x0@a', 'fixed:panel_scatter'
 ORIGINAL = MaterialScattering(value=0.12, source='合成考卷：原方案這一區明填的散射')

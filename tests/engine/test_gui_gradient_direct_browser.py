@@ -21,7 +21,7 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
 from tests.engine._old_job_case import nothing_written, write_job, write_search
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve
+from tests.engine._gradient_browser_cases import _serve
 
 GO = "#plan-foot .finish-go"
 OLD, HALF, BROKE = "1" * 32, "2" * 32, "3" * 32

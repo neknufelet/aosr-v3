@@ -9,16 +9,13 @@ import numpy as np
 
 from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.paths import config_path
-from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.geometry.shoebox_mesh import WallPartitions
+from aosr.geometry.shoebox import Point, Wall
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics import fem_reduced_store as store
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, export_room_operators
+from tests.engine._small_room_cases import PARTITIONS as PARTITIONS, ROOM as ROOM
 
 AXIS = (40.0, 50.0, 63.0, 80.0)
-ROOM = Room(1.6, 1.2, 1.0)
-PARTITIONS: WallPartitions = {Wall.X0: (("right", (0.6, 1.2), (0.0, 1.0)),
-                                        ("left", (0.0, 0.6), (0.0, 1.0)))}
 SETTINGS = load_reduced_model_settings(config_path("fem_reduced.toml")).model_copy(update={
     "initial_impedance_count": 8, "initial_frequency_count": 4, "max_full_solves": 32,
     # 釘值題的輸入雜湊錄在預設 1e-3 的時候；#1603 預設收到 1e-4，這裡釘住原值，雜湊不跟產品預設走。

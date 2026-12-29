@@ -132,8 +132,8 @@ def test_a_changed_zone_is_still_judged_against_the_original_when_identity_is_lo
     """#1472 r1-2：原牆 1646.4、固定區換成 5000 的固定阻抗（正常選不記選料代號），上限 40 mm。只把材料庫那一筆刪掉，
     修前就從紅的「看不出多深」降成提醒、開跑放行。#1472 r2-N3：固定區換成實測表（底構造 50 mm），原方案整面同一個
     阻抗、只多一條切線劃過這一區，修前原牆比對回「看不出」、一樣降成提醒放行。兩條都要照擋。"""
-    from tests.engine.test_material_gradient_allowed import _measured
-    from tests.engine.test_material_gradient_library import _fixed
+    from tests.engine._library_entry_cases import _measured
+    from tests.engine._library_entry_cases import _fixed
     from aosr.gui.zone_construction import comparison_walls
     from dataclasses import replace
 
@@ -179,7 +179,7 @@ def test_a_library_impedance_on_a_whole_wall_is_judged_the_same_once_the_scheme_
     都要同一條判：標紅、開跑擋。"""
     from dataclasses import replace
     from aosr.gui.zone_construction import comparison_walls
-    from tests.engine.test_material_gradient_library import _fixed
+    from tests.engine._library_entry_cases import _fixed
 
     zones: dict[str, dict[str, object]] = {"x0": {"whole_wall": {"mode": "fixed", "max_depth_m": 0.04}},
                                            "y0": {"whole_wall": {"mode": "search"}}}

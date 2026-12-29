@@ -9,7 +9,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_step import in_step, show_setup_tab, show_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_gradient_jobs import _jobs
+from tests.engine._gradient_gui_cases import _jobs
 from tests.engine.test_gui_initial_materials_corners_browser import HARD_SURFACE_LABEL, _mount, _row, _zero_plan
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone

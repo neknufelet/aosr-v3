@@ -24,7 +24,8 @@ from aosr.gui.gradient_plan import GradientRequest, PlanRefused
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.materials import library
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _scheme
 from tests.engine.test_material_library_vpr import VPR, _vpr, _wool, _panel, _table, _fixed_vpr
 
 Doc = dict[str, object]

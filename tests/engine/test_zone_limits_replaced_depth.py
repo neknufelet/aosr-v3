@@ -13,7 +13,7 @@ import pytest
 from aosr.gui.zone_limits import DepthTargets, zone_limits
 from aosr.materials.library import FixedEntry, LibraryEntry
 from tests.engine.test_gui_zone_limits import _codes, _design, _library_targets, _picked, _zones
-from tests.engine.test_material_gradient_allowed import _measured
+from tests.engine._library_entry_cases import _measured
 
 ENTRY = _measured(imaginary=False)
 

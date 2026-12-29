@@ -34,7 +34,7 @@ from aosr.materials import library, search_library
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, PorousLayer
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
-from tests.engine.test_gui_gradient_jobs import _scheme
+from tests.engine._gradient_gui_cases import _scheme
 from tests.engine.test_gui_zone_limits import PRESET, _cut
 from tests.engine.test_material_library_vpr import VPR, _faced, _jobs, _mass, _plan_design, _thickness, _vpr, _write_library
 

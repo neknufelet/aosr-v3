@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from aosr.config.material_gradient import load_material_gradient_settings
-from tests.engine.test_material_gradient_cli import NARROWED_STEPS, _inputs, _settings_text
+from tests.engine._gradient_input_cases import NARROWED_STEPS, _inputs, _settings_text
 
 SETTINGS = "settings-templates.toml"
 STEPS = {**NARROWED_STEPS, "descent.max_steps": 1, "retune.steps": 1, "templates.max_evaluations": 100, "templates.max_rounds": 1,

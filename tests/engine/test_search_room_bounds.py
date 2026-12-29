@@ -42,7 +42,7 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._search_room_loop_cases import layout_for
 from tests.engine._search_room_cases import settings
 from tests.engine._search_store_cases import settings_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_room_search import NAME, _cut_room_with_a_side_door, ready_project
 from tests.engine.test_search_room_plan import _plan_slices
 from aosr.reporting import _fem_slices_core  # 求解器住低頻核心（#2000），替身裝在那一支
