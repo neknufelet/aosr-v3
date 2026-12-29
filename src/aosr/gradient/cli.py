@@ -242,6 +242,7 @@ def _cache_arguments(args: argparse.Namespace) -> tuple[str | None, bool]:
     root = args.model_cache.resolve()
     if not root.is_dir():
         raise ValueError(f"--model-cache 指的資料夾 {root} 不存在")
+    folder_files.refuse_write_into(root / "cache")  # 快取只寫這一層底下，根的其他東西不歸它
     return str(root), args.clean_model_cache
 
 
@@ -286,6 +287,7 @@ def _start(args: argparse.Namespace) -> int:
     root, scheme = args.root.resolve(), args.scheme.resolve()
     if root.name == SEARCHES_DIR:
         raise ValueError(f"--root 不要放在 {SEARCHES_DIR}/：網頁會把裡面的資料夾當擺位搜尋讀")
+    folder_files.refuse_write_into(root)  # 舊工作、舊搜尋裡面不開新的：在讀設定、建任何資料夾之前（#2208 R4-1）
     settings = load_material_gradient_settings(args.settings)
     refuse_changed_settings(settings, args.settings_fingerprint)
     fixed, allowed = parse_fixed_surfaces(args.fixed_surface, surfaces=len(args.presets)), parse_allowed_targets(args.allowed)
@@ -356,12 +358,13 @@ def _write_stop_marker(marker: Path) -> None:
 
 def _resume(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
+    folder_files.require_direct_in_place(folder)
     project = result_documents.read_direct_project(folder)
     card, (cache, may_clean) = _checked_card(project.device, args.gpu_index), _cache_arguments(args)
     if args.compute_check:
         _report_compute("gradient_search", "第三階段搜材料", card.device)
     with _locked(folder) as descriptor:
-        folder_files.require_direct(folder)
+        folder_files.require_direct_in_place(folder)
         marker = folder / folder_files.STOP_FILE
         # 第一次只讀、不拿停止記號鎖：拿鎖要建 .stop-lock，核對拒收的接續就在資料夾多留一個檔（#1922）。
         # 停止記號是整份換上去的（_write_stop_marker），不拿鎖也讀不到寫一半的記號。
@@ -398,9 +401,10 @@ def _check_inputs(project: DirectProject) -> None:
 
 def _stop(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
+    folder_files.require_direct_in_place(folder)
     result_documents.read_direct_project(folder)
     with _stop_marker_lock(folder):
-        folder_files.require_direct(folder)
+        folder_files.require_direct_in_place(folder)
         _write_stop_marker(folder / folder_files.STOP_FILE)
     sys.stdout.write(f"已建停止記號 {folder / folder_files.STOP_FILE}；子行程在下一次求值之前停\n")
     return 0
@@ -409,6 +413,7 @@ def _stop(args: argparse.Namespace) -> int:
 def _endpoint(args: argparse.Namespace) -> int:
     """拿資料夾鎖、起終點子行程（同一條 ``_spawn_and_wait``）；結果檔核對在子行程裡做。"""
     folder = args.folder.resolve()
+    folder_files.require_direct_in_place(folder)
     result_documents.read_direct_project(folder)
     card = _checked_card(args.device, args.gpu_index)
     if args.compute_check:
@@ -417,9 +422,10 @@ def _endpoint(args: argparse.Namespace) -> int:
     if card.number is not None:
         extra += ["--gpu-index", str(card.number)]
     if args.formal_store is not None:
+        folder_files.refuse_write_into(args.formal_store)
         extra += ["--formal-store", str(args.formal_store.resolve())]
     with _locked(folder) as descriptor:
-        folder_files.require_direct(folder)
+        folder_files.require_direct_in_place(folder)
         return _spawn_and_wait(folder, "endpoint", descriptor, card=card, extra=extra)
 
 

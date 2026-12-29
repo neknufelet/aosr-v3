@@ -211,5 +211,3 @@ def _project_identity(project: GradientProject, scheme: Scheme) -> str:
 
 def read_project(folder: Path) -> GradientProject:
     return GradientProject.model_validate_json((folder / PROJECT_FILE).read_bytes())
-
-

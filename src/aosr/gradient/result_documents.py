@@ -313,7 +313,7 @@ def parse_result(content: bytes, *, legacy: bool = False) -> GradientResult:
 def write_json_atomic(path: Path, value: BaseModel) -> None:
     """同資料夾暫存檔寫完、flush 與 fsync 後換名：讀的人只會看到完整的舊檔或完整的新檔。
 
-    建暫存檔之前先判權（#2208）：舊流程的資料夾一個檔都不寫；有版本的那幾種紀錄只准寫直解的版本。
+    建暫存檔之前先判權（#2208）：舊流程的資料夾、工作與裡面每一層都一個檔不寫；有版本的那幾種紀錄只准寫直解的版本。
     建舊替身的那個資料夾不是搜尋資料夾（它的 ``result.json`` 是另一種檔），不歸這一條管。"""
     if not str(getattr(value, "schema_version", "")).startswith(_SURROGATE_BUILD_FILES):
         kind = next((kind for kind in FOLDER_DOCUMENTS if DOCUMENTS[kind].file == path.name), None)

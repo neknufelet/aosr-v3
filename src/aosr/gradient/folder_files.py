@@ -281,10 +281,31 @@ def require_writable_version(kind: DocumentKind, version: object) -> None:
 
 
 def refuse_write_into(folder: Path) -> None:
-    """要在這個資料夾寫一個小檔之前：裡面已經有舊的、混的或認不出的紀錄就不准；還沒有紀錄的（正要開新的）准。"""
-    standing = folder_standing(folder)
-    if standing != "missing" and not admits(standing):
-        raise ReadOnlyFolder(standing)
+    """要在這個位置建、清或寫任何東西之前（位置可以還不存在）：它落在舊的、混的或認不出的紀錄裡就不准，還沒有紀錄的新位置准。
+
+    先解開符號連結，再從它自己一層一層往上看到底，每一層認兩種紀錄（#2208 R4-1）：
+
+    - 搜尋資料夾：這一層有五種紀錄的任何一種。
+    - 網頁的一份工作：這一層有 ``job.json``、這一層就是要寫的位置、或位置在這一層的 ``root/`` 底下。三樣都不是就不當成一份工作看：
+      旁邊剛好有一個叫 ``root`` 的資料夾跟它無關（檔案系統最上層就有 ``/root``），所以跟舊工作並列的新位置照樣能用。
+
+    位置本身已經是直解的搜尋：只看有 ``job.json`` 的工作，命令列同一個根裡別場搜尋寫壞了不連累它。
+    已經在一份直解工作裡：再往上遇到認不出的同名檔是別人的，不算；認得出是舊的照擋。"""
+    here = folder.resolve()
+    searching, working = admits(folder_standing(here)), False
+    for level in (here, *here.parents):
+        named = read_standing("job", level / JOB_FILE) != "missing"
+        job = job_standing(level) if named or level == here or not searching and here.is_relative_to(level / "root") else "missing"
+        working = working or named and admits(job)
+        for standing in (folder_standing(level), job):
+            if standing in ("legacy", "mixed") or standing == "unknown" and not working:
+                raise ReadOnlyFolder(standing)
+
+
+def require_direct_in_place(folder: Path) -> None:
+    """要動一個既有的搜尋資料夾之前：它自己要是直解的，也不能落在舊的、混的或認不出的工作裡。拿鎖之前叫一次，拿到之後再叫一次。"""
+    require_direct(folder)
+    refuse_write_into(folder)
 
 
 @contextmanager

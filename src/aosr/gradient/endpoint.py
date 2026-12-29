@@ -503,5 +503,3 @@ def exported_scene(scene: Scene, designs: Sequence[SurfaceDesign], theta: jax.Ar
     """每片換上匯出的材料；散射照搜尋與終點共用的判法，新材料沒帶就拿掉，保留原牆的片照舊。"""
     scattering = {designs[index].surface_id: item for index, item in design_scattering_overrides(designs).items()}
     return scene_with_materials(scene, materials_from_surfaces(designs, theta, settings), scattering=scattering)
-
-

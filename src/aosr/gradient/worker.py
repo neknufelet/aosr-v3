@@ -39,7 +39,7 @@ from aosr import runtime
 from aosr.gradient import folder_files, gpu_cards
 from aosr.gradient.cli import existing_folder, search_threads
 from aosr.gradient.descent import SearchStopped, StopCheck, Unestimable
-from aosr.gradient.direct_cache import ManagedRoot
+from aosr.gradient.direct_cache import CACHE_PARTS, ManagedRoot
 from aosr.gradient.direct_checks import CHECK_NAMES, StartRefused
 from aosr.gradient.direct_finish import run_direct_endpoint
 from aosr.gradient.direct_start import Compute, Prepared, cpu_compute, gpu_compute, prepared, reopened, resume_search, run_search
@@ -85,21 +85,32 @@ def _status(folder: Path, state: State, started_at: str, message: str | None = N
         template_rounds_done=template_rounds, pid=os.getpid(), message=message))
 
 
-def _read_only(folder: Path) -> str | None:
-    """這個資料夾不准動的原因（舊流程、混版、認不出）；准動是 None。直接叫工人的也要在寫任何狀態之前過這一關（#2208）。"""
+def _read_only(folder: Path, shared: Path | None) -> str | None:
+    """這個資料夾不准動的原因（它自己或所屬的工作是舊流程、混版、認不出，或另外要寫的共用位置 ``shared`` 落在那種地方）；
+    准動是 None。直接叫工人的也要在寫任何狀態之前過這一關（#2208）。"""
     try:
-        folder_files.require_direct(folder)
+        folder_files.require_direct_in_place(folder)
+        if shared is not None:
+            folder_files.refuse_write_into(shared)
     except folder_files.ReadOnlyFolder as error:
         return str(error)
     return None
 
 
 def _not_fresh(folder: Path) -> str | None:
-    """開始只收還沒有任何紀錄的資料夾；已經有紀錄的（不論新舊）回原因，是 None 才往下。"""
-    standing = folder_files.folder_standing(folder)
-    if standing == "missing":
-        return None
-    return existing_folder(folder) if standing == "direct" else str(folder_files.ReadOnlyFolder(standing))
+    """開始只收還沒有任何紀錄的資料夾；已經有紀錄的（不論新舊）回原因，是 None 才往下。
+
+    清前一次的進度、寫前檢紀錄都在它的上一層，所以上一層也要看（資料夾是連結時，那一層不是連過去的那一層）（#2208 R4-1）。"""
+    if (standing := folder_files.folder_standing(folder)) == "direct":
+        return existing_folder(folder)
+    if standing != "missing":
+        return str(folder_files.ReadOnlyFolder(standing))
+    try:
+        for place in (folder, folder.parent):
+            folder_files.refuse_write_into(place)
+    except folder_files.ReadOnlyFolder as error:
+        return str(error)
+    return None
 
 
 class _Stopping:
@@ -186,6 +197,8 @@ def _begin(staging: Path) -> int:
 
     try:
         request = StartRequest.model_validate_json((staging / REQUEST_FILE).read_bytes())
+        if request.model_cache is not None:
+            folder_files.refuse_write_into(Path(request.model_cache, *CACHE_PARTS))
         with prepared(request, _compute(request.device, stopping), root=root, on_step=checking) as ready:
             folder = _named(staging, ready)
             stopping.folder = folder
@@ -217,7 +230,8 @@ def _continue(folder: Path, cache: ManagedRoot | None) -> int:
 
 def run_worker(folder: Path, mode: Literal["start", "resume"], *, cache: ManagedRoot | None = None) -> int:
     """跑一次（開始或接續），回離開碼。``cache`` 只給接續用：開始的那一份寫在開跑請求裡。"""
-    refused = _not_fresh(folder) if mode == "start" else _read_only(folder)
+    shared = None if cache is None else cache.path.joinpath(*CACHE_PARTS)
+    refused = _not_fresh(folder) if mode == "start" else _read_only(folder, shared)
     if refused is not None:
         sys.stderr.write(f"梯度搜尋失敗：{refused}\n")
         return EXIT_FAILED
@@ -226,7 +240,7 @@ def run_worker(folder: Path, mode: Literal["start", "resume"], *, cache: Managed
 
 def run_endpoint_worker(folder: Path, *, device: Device = "cpu", gpu_index: int | None = None, store: Path | None = None) -> int:
     """終點一次：寫兩份方案、兩份 04 報告與 ``endpoint.json``，回離開碼；不寫狀態檔。``store`` 是幾份工作共用的 04 夾。"""
-    if (refused := _read_only(folder)) is not None:
+    if (refused := _read_only(folder, store)) is not None:
         sys.stderr.write(f"終點失敗：{refused}\n")
         return EXIT_FAILED
     try:
