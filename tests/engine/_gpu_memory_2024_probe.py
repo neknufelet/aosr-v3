@@ -797,7 +797,8 @@ def _reference_orders(alpha: np.ndarray) -> np.ndarray:
 
 
 def _make_tail_orders_runner(geometry: late_energy_jax.LateEnergyGeometry) -> TailOrdersRunner:
-    # geometry 留在閉包當編譯期常數（比照 #2012 經驗）：改動態入參會讓 rng_2028.current_error 從 3.95e-16 跳成 2.06e-12。
+    # geometry 留在閉包當編譯期常數（比照 #2012 經驗）：尾巴用減的舊寫法改動態入參，rng_2028 第一頻會從 3.95e-16 跳成 2.06e-12，
+    # 對照就不是當年那一份了。新寫法（#2220）兩種傳法一樣準，照同一套跑只是為了同場比。
     return cast(
         TailOrdersRunner,
         jax.jit(lambda values: late_family_jax.late_energy_by_order_arrays(geometry, values, max_order=TAIL_ORDER)),
@@ -833,7 +834,8 @@ def high_absorption() -> Record:
     """審查第 1 輪擋項 1：高吸音時尾巴薄到只剩總量的末幾位，對 :func:`_reference_orders` 守 ``late_family_jax_vs_python``（2^-39）。
 
     兩個審查反例要過；另掃 110 個樣本（審查 minimal 那一套：五種頻點數 × 十個均勻吸音率取第一頻，加每種頻點數一組
-    亂數吸音率的每一頻），跟一次疊成 (F,P,P) 的舊寫法同場比：舊寫法合格、新寫法不合格的就是回歸，要是 0。"""
+    亂數吸音率的每一頻），新寫法（尾巴直接解，#2220）110 個都要合格。一次疊成 (F,P,P)、尾巴用減的舊寫法同場當對照：
+    它要有合格也有不合格的（兩邊都有才分得出兩種算法），舊合格而新不合格的另外列名，要是 0。"""
     new_runner, old_runner = _tail_orders_runners()
     ruler = contract_value("late_family_jax_vs_python")
     traced: list[int] = []
@@ -842,7 +844,7 @@ def high_absorption() -> Record:
         with _old_version(traced):
             return _jax_orders(alpha, runner=old_runner)[0]
 
-    # 兩個反例照審查重現腳本比第一頻（總量、每一階、尾巴）；亂數那組第 2、3 頻舊寫法本來就超尺，記下來、交給下面的回歸比較。
+    # 兩個反例照審查重現腳本比第一頻（總量、每一階、尾巴）；其餘頻點由下面 110 個樣本逐一守。舊寫法每一頻的差只記下來當對照。
     cases: Record = {}
     for name, alpha in (("uniform_0.9999", np.full((6, 2), 0.9999)), ("rng_2028", _rng_alpha(3))):
         expected, (current, invalid), old = _reference_orders(alpha), _jax_orders(alpha, runner=new_runner), old_orders(alpha)

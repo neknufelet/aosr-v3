@@ -96,7 +96,7 @@ def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, 
     ``R=diag(r)F``、``E`` 是等亮的起點：第 k 階 ``t_k=R^k E``，尾巴 ``q=Σ_{k>K} t_k`` 滿足 ``(I−R) q = R t_K``
     （:func:`~aosr.physics.late_energy_jax.solve_reflections`）。不再用「總量減前 K 階」（#2220）：高吸音時尾巴只剩總量的
     一兆分之一，兩個幾乎相等的數相減，剩下的只有捨入（α=0.9999 時差 4e-5）；直接解全程是正數相加，沒有相消。
-    解沒收斂的那一頻標失效。"""
+    證不出夠準的那一頻會自動改用直接解；連直接解也驗不過才標失效。"""
     if max_order < 1:
         raise ValueError("max_order 必須至少是一階")
     alpha = checked_alpha(geometry, alpha)
