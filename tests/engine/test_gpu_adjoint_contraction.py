@@ -1159,6 +1159,36 @@ def test_a_card_that_never_finishes_is_set_aside_and_nothing_is_freed(monkeypatc
         card.places()
 
 
+def test_a_failed_step_on_a_card_that_never_finishes_keeps_the_solver_handles_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """只求值那條：回代先失敗，收拾時怎麼等都等不到做完。除了顯存，求解器與矩陣的描述也不放：排著的那幾步還要用到。往外丟的仍是回代那個錯。"""
+    from aosr.physics import gpu_resident_sweep as resident
+
+    fake, case, kept, first, waits = FakeCuda(), _hand_case(), list["Card"](), LibraryFailure("回代失敗"), list[LibraryFailure]()
+    monkeypatch.setattr(resident, "_STRANDED", kept, raising=False)
+    fake.install(monkeypatch)
+    sweep, original = _loaded(case, 4), fake.broken
+    sweep.solve(case.coefficients[0], 40.0)
+    started = len(fake.calls)
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if name == "cudss.SOLVE":
+            raise first
+        if name == "同步" and "cudss.SOLVE" in fake.calls[started:]:
+            waits.append(LibraryFailure(f"等第 {len(waits) + 1} 次"))
+            raise waits[-1]
+        return failing
+
+    monkeypatch.setattr(fake, "broken", broken)
+    with pytest.raises(DirectSolveError) as caught:
+        sweep.solve(case.coefficients[1], 100.0)
+    sweep.close()
+    after = fake.calls[started:]
+    assert _reasons(caught.value)[-1] is first and any("隔離" in note for note in caught.value.__notes__)
+    assert [name for name in after if name == "cudaFree" or name.startswith("放掉")] == [] and fake.misuses == []
+    assert 1 < len(waits) < 20 and len(kept) == 1 and fake.queue != [] and fake.live_bytes > 0
+
+
 def test_nothing_is_held_back_once_the_card_has_finished(fake: FakeCuda) -> None:
     """平常：每次搬完，主機那一塊就放手，也沒有欠著沒等的工作。"""
     case = _room("volume")
