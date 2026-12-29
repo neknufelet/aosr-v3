@@ -30,6 +30,7 @@ from tests.engine.test_fem_adjoint import (
     CPU, FREQUENCIES, GRADIENT_RULER, LIMIT, PRESSURE_RULER, ROOMS, TARGET, Case, Complex, _request, _room, _room_answer, _solve,
 )
 from tests.engine.test_fem_adjoint import clean_process as clean_process
+from tests.engine.test_gpu_resident_sweep import same_bits
 
 FORMAL = BackendSettings(backend=SolverBackend.GPU_CUDSS, max_relative_residual=LIMIT, factor_factory=formal_gpu_factor(), refinement_target=TARGET)
 
@@ -82,7 +83,7 @@ def _check_assembly(fixed: FixedModel, rows: Complex, frequencies: tuple[float, 
             card.read(matrix.values, double)
             card.read(matrix.single, single)
             expected = reference.at(row, frequency).data
-            assert double.tobytes() == expected.tobytes() and single.tobytes() == expected.astype(np.complex64).tobytes()
+            assert same_bits(double, expected) and same_bits(single, expected.astype(np.complex64))
     finally:
         card.sync()
         scope.close()

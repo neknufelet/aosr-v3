@@ -44,6 +44,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeCuda]:
     assert found.misuses == [] and found.leaks == []
 
 
+def same_bits(one: NDArray[np.generic], other: NDArray[np.generic]) -> bool:
+    """形狀、型別與每一個位元都相同。只回是或否：直接在 ``assert`` 裡比幾 MB 的內容，紅的時候 pytest 光找差異就要好幾分鐘。"""
+    return one.shape == other.shape and one.dtype == other.dtype and one.tobytes() == other.tobytes()
+
+
 def _formal() -> BackendSettings:
     return BackendSettings(backend=SolverBackend.GPU_CUDSS, max_relative_residual=LIMIT, factor_factory=formal_gpu_factor(), refinement_target=TARGET)
 
@@ -128,8 +133,8 @@ def test_active_coefficients_give_the_same_columns_as_the_full_gradient(fake: Fa
         request = dataclasses.replace(_request(case, solver.open_model(case.fixed), need=True, backend=_formal()), active_coefficients=mask)
         part = solver.solve(request)
     assert whole.dp_dc is not None and part.dp_dc is None and part.active_derivatives is not None
-    assert part.active_derivatives.values.tobytes() == whole.dp_dc[..., mask].tobytes()
-    assert part.pressure.tobytes() == whole.pressure.tobytes() and part.residual.tobytes() == whole.residual.tobytes()
+    assert same_bits(part.active_derivatives.values, whole.dp_dc[..., mask])
+    assert same_bits(part.pressure, whole.pressure) and same_bits(part.residual, whole.residual)
 
 
 # ---- 核心：真的原始碼逐格核 ----
@@ -171,8 +176,8 @@ def test_the_assembled_matrix_equals_the_processor_bit_for_bit(fake: FakeCuda, m
                 changed = asked.astype(np.complex128)
                 matrix.fill(*slabs.numbers(changed, frequency))
                 expected = reference.at(changed, frequency).data
-                assert _read(card, matrix.values).tobytes() == expected.tobytes(), (material, frequency, turn)
-                assert _read(card, matrix.single).tobytes() == expected.astype(np.complex64).tobytes()
+                assert same_bits(_read(card, matrix.values), expected), (material, frequency, turn)
+                assert same_bits(_read(card, matrix.single), expected.astype(np.complex64))
 
 
 def test_the_compiler_is_told_to_keep_multiply_and_add_apart(fake: FakeCuda) -> None:
@@ -192,7 +197,7 @@ def test_the_kernel_source_would_show_a_fused_multiply_add(fake: FakeCuda, monke
     with _open_card() as (card, scope):
         matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)
         matrix.fill(*slabs.numbers(row, 63.0))
-        assert _read(card, matrix.values).tobytes() != ReusedSystem(slabs).at(row, 63.0).data.tobytes()
+        assert not same_bits(_read(card, matrix.values), ReusedSystem(slabs).at(row, 63.0).data)
 
 
 def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCuda) -> None:
@@ -216,7 +221,7 @@ def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCud
                  Use(sums, np.complex128, (groups, columns), written=True))
         difference = loads - product
         squares = difference.real * difference.real + difference.imag * difference.imag
-        assert _read(card, r).tobytes() == difference.tobytes()
+        assert same_bits(_read(card, r), difference)
         found = np.asarray(_read(card, sums), dtype=np.complex128)
         assert found.real.sum(axis=0) == pytest.approx(squares.sum(axis=0), rel=1e-13)
         assert found.imag.max(axis=0).tolist() == squares.max(axis=0).tolist()
@@ -224,13 +229,13 @@ def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCud
         card.run("lower_columns", size * columns, size, columns, Use(r, np.complex128, shape), factor, Use(single, np.complex64, shape, "F", written=True))
         lowered = np.empty(shape, dtype=np.complex64)
         lowered.real, lowered.imag = difference.real * factor, difference.imag * factor
-        assert _read(card, single).tobytes("F") == lowered.tobytes("F")
+        assert same_bits(_read(card, single), lowered)
         added = np.empty(shape, dtype=np.complex128)
         added.real, added.imag = lowered.real.astype(np.float64) * scale, lowered.imag.astype(np.float64) * scale
         for fresh, expected in ((1, added), (0, added + added)):
             card.run("raise_columns", size * columns, size, columns, Use(single, np.complex64, shape, "F"), scale, fresh,
                      Use(u, np.complex128, shape, written=True))
-            assert _read(card, u).tobytes() == expected.tobytes()
+            assert same_bits(_read(card, u), expected)
 
 
 # ---- 收不收：跟原來同一套規則 ----
@@ -323,9 +328,9 @@ def test_the_product_is_the_reproducible_algorithm_and_prepared_once(fake: FakeC
         prepared = fake.cusparse.prepared
         with _loaded(case) as sweep:
             solved = [sweep.solve(row, frequency) for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True)]
-            answers.append((solved[-1].solutions.tobytes(), [found.residuals for found in solved]))
+            answers.append((solved[-1].solutions.copy(), [found.residuals for found in solved]))
         assert fake.cusparse.prepared == prepared + 1
-    assert answers[0] == answers[1]
+    assert same_bits(answers[0][0], answers[1][0]) and answers[0][1] == answers[1][1]
     assert set(fake.algorithms) == {int(SpMMAlg.CSR_ALG3)}
 
 
@@ -466,7 +471,7 @@ def test_closing_returns_everything_and_can_be_repeated(fake: FakeCuda) -> None:
     for _ in range(3):
         sweep.close()
         assert fake.leaks == [] and fake.live_bytes == 0
-    assert solved.solutions.tobytes() == kept.tobytes()  # 主機那一塊還在交出去的人手上
+    assert same_bits(solved.solutions, kept)  # 主機那一塊還在交出去的人手上
     with pytest.raises(DirectSolveError, match="已關閉"):
         sweep.solve(case.coefficients[0], FREQUENCIES[0])
     loads, names = _columns(case, 2)
@@ -659,7 +664,7 @@ def test_the_solution_handed_out_is_read_only_and_reused(fake: FakeCuda) -> None
         first = sweep.solve(case.coefficients[0], FREQUENCIES[0]).solutions
         kept = first.copy()
         second = sweep.solve(case.coefficients[1], FREQUENCIES[1]).solutions
-        assert not first.flags.writeable and np.shares_memory(first, second) and first.tobytes() != kept.tobytes()
+        assert not first.flags.writeable and np.shares_memory(first, second) and not same_bits(first, kept)
 
 
 def test_the_solution_can_be_picked_up_on_the_card(fake: FakeCuda) -> None:
@@ -671,7 +676,7 @@ def test_the_solution_can_be_picked_up_on_the_card(fake: FakeCuda) -> None:
     kept = sweep._solved(*slabs.numbers(case.coefficients[0], FREQUENCIES[0]), FREQUENCIES[0])
     card, shape = sweep._card, (case.fixed.size, 9)
     assert card is not None and card.places(Use(kept.solutions, np.complex128, shape)) == [kept.solutions.address]
-    assert _read(card, kept.solutions).tobytes() == sweep._fetched(kept).tobytes() and max(kept.residuals) <= TARGET
+    assert same_bits(_read(card, kept.solutions), sweep._fetched(kept)) and max(kept.residuals) <= TARGET
     sweep.close()
     with pytest.raises(DeviceError):
         card.places(Use(kept.solutions, np.complex128, shape))
@@ -685,5 +690,5 @@ def test_value_gradient_value_through_the_public_entry(fake: FakeCuda) -> None:
         for need in (False, True, False):
             results.append(solver.solve(_request(case, model, need=need, backend=_formal())))
         assert fake.calls.count("Device") == 1 and fake.cusparse.prepared == 3
-    assert results[0].pressure.tobytes() == results[2].pressure.tobytes()
+    assert same_bits(results[0].pressure, results[2].pressure)
     assert float(np.max(compare_sweeps(results[1], _room_answer("piston")).pressure)) <= PRESSURE_RULER
