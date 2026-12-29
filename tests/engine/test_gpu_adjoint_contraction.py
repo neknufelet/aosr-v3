@@ -592,6 +592,19 @@ def test_the_gradient_is_the_processors_on_the_same_solution(fake: FakeCuda, mon
     assert {16 * 2 * sampled, 16 * 2 * 7 * len(case.keys)} <= set(copied) and max(copied) < 16 * 9 * case.fixed.size
 
 
+@pytest.mark.parametrize(("place", "bad"), [(0, 2e-9), (8, 2e-9), (3, float("nan"))])
+def test_a_gradient_beyond_the_limit_never_leaves(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, place: int, bad: float) -> None:
+    """最後一關：就算修正規則漏放，聲源或座位任何一欄超過收解上限，那一頻的梯度也交不出去，點名頻率與右側，資源全部還掉。"""
+    from aosr.physics import gpu_resident_sweep as resident
+
+    monkeypatch.setattr(resident, "refine", lambda *args, **kwargs: (tuple(bad if column == place else 1e-13 for column in range(9)), 1))
+    case = _room("volume")
+    with _loaded(case) as sweep:
+        with pytest.raises(DirectSolveError, match=f"殘差失常：{FREQUENCIES[0]} Hz、右側 {_columns(case, 9)[1][place]}"):
+            sweep.solve_gradient(case.coefficients[0], FREQUENCIES[0], _wanted(_slab_system(case).blocks(), 2))
+        assert fake.leaks == []
+
+
 @pytest.mark.parametrize(("sources", "seats"), SHAPES)
 def test_every_shape_passes_the_rulers_through_the_public_entry(fake: FakeCuda, sources: int, seats: int) -> None:
     """同一間房換聲源與座位的數目，從公開入口走到底：聲壓、導數對處理器雙精度過同一把尺，形狀一格不差。"""
