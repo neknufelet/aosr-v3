@@ -55,6 +55,9 @@ SOLVER_RESIDUAL_TOL: Final = 64.0
 ANSWER_ERROR_TOL: Final = 2048.0
 """共軛梯度的答案離真解最多幾個工作精度的 eps 才准用（雙精度 2048 eps ＝ 2^-41，約 4.5e-13）；證不出來的頻點改走逐頻直接解（#2220 審查第 1 輪）。
 演算法的切換點，不是裁判的尺：只決定走哪一條路，兩條路的答案都由 ``precision_contracts.toml`` 的 2^-39 判。吸音率千分之幾以上不會切換。"""
+NO_ANSWER_TOL: Final = 4.0
+"""平均每次反射漏掉的能量不到幾個工作精度的 eps，就當那一頻沒有解（雙精度約 1e-15、單精度約 5e-7；#2220 審查第 2 輪）。完全不吸音的
+封閉區漏不掉能量、方程無解，但形狀因子的捨入會假裝成一點點耗散（實量最多 0.9 個 eps）。也是演算法的切換點，不是裁判的尺。"""
 CG_MAX_STEPS: Final = 200
 """共軛梯度最多幾步。大房 1,372 格實量最多 27 步（逐格吸音率 0.008～0.02）；走完還不夠準的那一頻改走直接解。"""
 
@@ -110,13 +113,20 @@ def symmetric_exchange(form_factors: jax.Array, patch_areas: jax.Array) -> jax.A
 
 
 def _unit_columns(values: jax.Array) -> tuple[jax.Array, jax.Array]:
-    """逐頻除掉絕對值最大的那一格，回（最大格是 1 的欄, 除掉的那個數）；整欄是零就照樣是零。
+    """逐頻除掉一個 2 的次方，回（最大格在 1～2 之間的欄, 除掉的那個數）；整欄是零就照樣是零、除數回 0。
 
+    不除最大格本身：那會先捨入一次，右側正負抵銷時這一點差會被放大成十幾萬倍（審查第 2 輪）。除 2 的次方一位都不會變。
     ``optimization_barrier`` 不能拿掉（#2220 審查第 1 輪）：右側或餘切是寫死的常數時，編譯器會把「先除再平方」排回「先平方再除」，
     單精度 1e-22 的平方是 0，算出來變成 0/0 的非數字。"""
-    size = jnp.max(jnp.abs(values), axis=0)
+    largest = jnp.max(jnp.abs(values), axis=0)
+    size = jnp.where(largest > 0.0, _power_of_two(largest), 0.0)
     fenced = cast(Callable[[jax.Array], jax.Array], jax.lax.optimization_barrier)
     return fenced(values / jnp.where(size > 0.0, size, 1.0)), size
+
+
+def _power_of_two(values: jax.Array) -> jax.Array:
+    """不超過 ``values``（正數）的最大那個 2 的次方；乘除它都不會有捨入。"""
+    return jnp.ldexp(jnp.ones_like(values), jnp.frexp(values)[1] - 1)
 
 
 class _CgState(NamedTuple):
@@ -174,10 +184,11 @@ class _Reflections(NamedTuple):
     exchange: jax.Array
     root_weight: jax.Array
     growth: jax.Array
+    solvable: jax.Array
 
 
 class _Answer(NamedTuple):
-    """``field`` 是解；``solved`` 是逐頻可不可以用；``direct`` 是哪幾頻改走了直接解。"""
+    """``field`` 是解；``solved`` 是逐頻可不可以用（正解不能用的頻點 ``field`` 是零）；``direct`` 是哪幾頻改走了直接解。"""
 
     field: jax.Array
     solved: jax.Array
@@ -187,7 +198,8 @@ class _Answer(NamedTuple):
 def _prepare(form_factors: jax.Array, patch_areas: jax.Array, reflectance: jax.Array) -> _Reflections:
     form, areas, rows = (jax.lax.stop_gradient(values) for values in (form_factors, patch_areas, reflectance))
     exchange, root_weight = symmetric_exchange(form, areas), jnp.sqrt(rows / areas[:, None])
-    return _Reflections(form, areas, rows, exchange, root_weight, _error_growth(form, areas, rows, exchange, root_weight))
+    growth = _error_growth(form, areas, rows, exchange, root_weight)
+    return _Reflections(form, areas, rows, exchange, root_weight, growth, _solvable(form, areas, rows, growth))
 
 
 def _error_growth(form: jax.Array, areas: jax.Array, reflectance: jax.Array, exchange: jax.Array, root_weight: jax.Array) -> jax.Array:
@@ -205,6 +217,27 @@ def _error_growth(form: jax.Array, areas: jax.Array, reflectance: jax.Array, exc
     least = jnp.min(jnp.minimum(reach - reflectance * seen, seen - weighted), axis=0)
     proven = (least > 0.0) & (jnp.min(jnp.minimum(reach, seen), axis=0) > 0.0)
     return jnp.where(proven, jnp.max(jnp.maximum(reach, seen), axis=0) / jnp.where(proven, least, 1.0), jnp.inf)
+
+
+def _solvable(form: jax.Array, areas: jax.Array, reflectance: jax.Array, growth: jax.Array) -> jax.Array:
+    """逐頻：反射方程到底有沒有解。不能拿答案回頭驗（審查第 2 輪）：有一塊封閉區完全不吸音時方程無解，直接解照樣回一個 1e15 的有限數，
+    倒推誤差還很小。
+
+    ``growth`` 遠小於 1/eps 就已經證明有解。其餘的可能真的無解、也可能只是共軛梯度步數不夠，逐頻另外證：直接解 ``(I−Rᵀ)w=A``，``w`` 每格都是正的、
+    而且用兩倍位數重算的 ``(I−Rᵀ)w`` 每格都還有 ``A`` 的一半以上，``R`` 的譜半徑就一定小於 1。完全不吸音的封閉區過不了：
+    那幾格的 ``(I−Rᵀ)w`` 加起來恰好是 0。最後 ``w/A``（能量平均要反射幾次才漏光）照 :data:`NO_ANSWER_TOL` 擋掉只靠捨入得來的耗散。"""
+
+    def proven(row: jax.Array) -> jax.Array:
+        visits = _transposed_direct(form, areas, row, areas)
+        left = _exact_residual(form, row, areas, visits)
+        real = jnp.max(visits / areas) * NO_ANSWER_TOL * float(np.finfo(row.dtype).eps) < 1.0
+        return jnp.all(visits > 0.0) & jnp.all(jnp.abs(left) <= areas / 2.0) & real
+
+    def each(one: tuple[jax.Array, jax.Array]) -> jax.Array:
+        return jnp.asarray(jax.lax.cond(one[1], lambda: jnp.asarray(True), lambda: proven(one[0])))
+
+    sure = growth * solver_tolerance(growth) < 1.0
+    return jnp.asarray(jax.lax.cond(jnp.all(sure), lambda: sure, lambda: jax.lax.map(each, (reflectance.T, sure))))
 
 
 def _good_enough(growth: jax.Array, residual: jax.Array, field: jax.Array) -> jax.Array:
@@ -228,7 +261,7 @@ def _with_direct(system: _Reflections, unit: jax.Array, field: jax.Array, truste
 
     def rescue(kept: jax.Array) -> tuple[jax.Array, jax.Array]:
         found = jax.lax.map(each, (system.reflectance.T, unit.T, kept.T, trusted)).T
-        return found, trusted | _solved(unit, operator(found), found)
+        return found, trusted | (system.solvable & _solved(unit, operator(found), found))
 
     found, solved = jax.lax.cond(jnp.all(trusted), lambda kept: (kept, trusted), rescue, field)
     return found, solved
@@ -249,43 +282,75 @@ def _solve(system: _Reflections, right: jax.Array) -> _Answer:
 
     weighted = system.root_weight * jnp.matmul(system.exchange, unit, precision=_HIGHEST)
     field = unit + system.root_weight * _conjugate_gradient(system.exchange, system.root_weight, weighted)
-    trusted = _good_enough(system.growth, system.areas[:, None] * (unit - operator(field)), system.areas[:, None] * field)
+    trusted = (size == 0.0) | _good_enough(system.growth, system.areas[:, None] * (unit - operator(field)), system.areas[:, None] * field)
     found, solved = _with_direct(system, unit, field, trusted, operator=operator, direct=direct)
-    return _Answer(found * size, solved, ~trusted)
+    return _Answer(jnp.where(solved, found, 0.0) * size, solved, ~trusted)
 
 
 def _solve_transposed(system: _Reflections, right: jax.Array) -> _Answer:
-    """反傳用的轉置解 ``(I−Rᵀ)^-1 c = c + B D (I−M)^-1 D c``；保證不了答案的頻點改用直接解，再照能量守恆補一次。
+    """反傳用的轉置解 ``(I−Rᵀ)^-1 c = c + B D (I−M)^-1 D c``；保證不了答案的頻點改用直接解（:func:`_transposed_direct`）。
 
-    補的那一步：``(I−R)·1 = δ``（每格漏掉的比例），所以真解必有 ``Σδ_i w_i = Σc_i``。直接解在幾乎不吸音時，誤差全在「照面積分布」
-    那一個方向上，剛好用這條式子量出來扣掉。單一房間對精確解：吸音 1e-4 時沒補差 1e-12、1e-10 時差 1e-6，補完都在 1e-13 以內。
-    整房由兩區幾乎不相通的空間組成時還有第二個方向，一條式子補不到，剩下的誤差跟直接解一樣大。"""
+    右側整欄是零（那一頻被呼叫端遮掉）答案就是零，不去解：無解的那一頻硬解會得到非數字，污染同一批的共用參數（審查第 2 輪）。"""
     unit, size = _unit_columns(right)
 
     def operator(field: jax.Array) -> jax.Array:
         return field - jnp.matmul(system.form.T, system.reflectance * field, precision=_HIGHEST)
 
     def direct(row: jax.Array, given: jax.Array) -> jax.Array:
-        rough = jnp.asarray(jnp.linalg.solve((jnp.eye(row.shape[0], dtype=row.dtype) - row[:, None] * system.form).T, given))
-        lost = (1.0 - row) + row * _row_shortfall(system.form)
-        whole = jnp.sum(lost * system.areas)
-        missing = jnp.sum(given) - jnp.sum(lost * rough)
-        return rough + system.areas * jnp.where(whole > 0.0, missing / jnp.where(whole > 0.0, whole, 1.0), 0.0)
+        return _transposed_direct(system.form, system.areas, row, given)
 
     inner = system.root_weight * _conjugate_gradient(system.exchange, system.root_weight, system.root_weight * unit)
     field = unit + jnp.matmul(system.exchange, inner, precision=_HIGHEST)
-    trusted = _good_enough(system.growth, unit - operator(field), field)
+    trusted = (size == 0.0) | _good_enough(system.growth, unit - operator(field), field)
     found, solved = _with_direct(system, unit, field, trusted, operator=operator, direct=direct)
     return _Answer(found * size, solved, ~trusted)
+
+
+def _transposed_direct(form: jax.Array, areas: jax.Array, row: jax.Array, given: jax.Array) -> jax.Array:
+    """一頻的 ``(I−Rᵀ)w=c``：直接解，拿兩倍位數的殘差再解兩次補回來，最後照能量守恆補一次。
+
+    幾乎不吸音時誤差會放大 1/α 倍；右側正負抵銷時答案本身又很小，光是右側加總的捨入就超尺（審查第 2 輪），所以加總也要拆開加。
+    殘差精化不管整房分成幾區都補得到，雙精度補完在 1e-15 以內。單精度格數多時殘差的位數不夠，剩下的誤差在「照面積分布」那個方向，
+    靠守恆式扣掉：``(I−R)·1 = δ``（每格漏掉的比例），所以真解必有 ``Σδ_i w_i = Σc_i``。"""
+    factors = jax.scipy.linalg.lu_factor((jnp.eye(row.shape[0], dtype=row.dtype) - row[:, None] * form).T)
+    answer = jnp.asarray(jax.scipy.linalg.lu_solve(factors, given))
+    for _ in range(2):
+        answer = answer + jax.scipy.linalg.lu_solve(factors, _exact_residual(form, row, given, answer))
+    lost = (1.0 - row) + row * _row_shortfall(form)
+    whole, (front, rest) = jnp.sum(lost * areas), _halves(given)
+    missing = jnp.sum(front) + jnp.sum(rest) - jnp.sum(lost * answer)
+    return answer + areas * jnp.where(whole > 0.0, missing / jnp.where(whole > 0.0, whole, 1.0), 0.0)
+
+
+def _halves(values: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """拆成「前半位數」與「剩下的」（給大小在 1 上下的數用）：前半都是同一個 2 的次方的整數倍，相加或兩兩相乘再相加，一位都不會掉。"""
+    grid = 2.0 ** (np.finfo(values.dtype).nmant // 2)
+    front = jnp.round(values * grid) / grid
+    return front, values - front
+
+
+def _exact_residual(form: jax.Array, row: jax.Array, given: jax.Array, answer: jax.Array) -> jax.Array:
+    """``c−(I−Rᵀ)w``，差不多用兩倍位數算：每個數拆成兩半，大的那幾項加總一位都不掉，只有小的那幾項有捨入。
+
+    大的那幾項每一步都沒有捨入，所以編譯器怎麼排加法次序、要不要合併乘加都不影響。先除 2 的次方，讓解與形狀因子的欄和都不到 1。"""
+    load, reach = 2.0 * _power_of_two(jnp.max(jnp.sum(form, axis=0))), 2.0 * _power_of_two(jnp.max(jnp.abs(answer)))
+    scaled = answer / reach
+    (form_front, form_rest), (row_front, row_rest) = _halves(form / load), _halves(row)
+    (front, rest), (given_front, given_rest) = _halves(scaled), _halves(given / reach)
+    sent, sent_rest = _halves(row_front * front)
+    sent_rest = sent_rest + (row_front * rest + row_rest * scaled)
+    large = given_front - front + load * jnp.matmul(form_front.T, sent, precision=_HIGHEST)
+    small = given_rest - rest + load * (jnp.matmul(form_front.T, sent_rest, precision=_HIGHEST)
+                                        + jnp.matmul(form_rest.T, sent + sent_rest, precision=_HIGHEST))
+    return (large + small) * reach
 
 
 def _row_shortfall(form_factors: jax.Array) -> jax.Array:
     """每一列離 1 還差多少（``1−Σ_j F_ij``）。形狀因子的列和只準到最後一位，吸音 1e-5 時那一位就佔吸音的千億分之二，不能直接加。
 
     把每格拆成「前半位數」與「剩下的」分開加：前半都是同一個 2 的次方的整數倍，加總一位都不會掉。"""
-    grid = 2.0 ** (np.finfo(form_factors.dtype).nmant // 2)
-    coarse = jnp.round(form_factors * grid) / grid
-    return (1.0 - jnp.sum(coarse, axis=1)) - jnp.sum(form_factors - coarse, axis=1)
+    front, rest = _halves(form_factors)
+    return (1.0 - jnp.sum(front, axis=1)) - jnp.sum(rest, axis=1)
 
 
 def solve_reflections(form_factors: jax.Array, patch_areas: jax.Array, reflectance: jax.Array,
@@ -297,8 +362,9 @@ def solve_reflections(form_factors: jax.Array, patch_areas: jax.Array, reflectan
     （``D=sqrt(r/A)``、``B=diag(A)F``、``M=D B D``，``R=D²B``），全程不除以 ``r``。正解 :func:`_solve`、反傳 :func:`_solve_transposed`。
 
     共軛梯度的答案要先證得出來夠準（殘差 × :func:`_error_growth` 在 :data:`ANSWER_ERROR_TOL` 以內）才用，證不出來的頻點逐頻直接解。
-    直接解也解壞時不默默交出去：正解另回逐頻旗標，呼叫端要把那一頻標失效；轉置解沒有旗標可回，那一頻的梯度給 NaN，
-    下游的有限性檢查會擋下來。整批向量化（``jax.vmap``）照樣能用，但條件分支會變成兩邊都算，每頻都付一次直接解。"""
+    方程無解（:func:`_solvable`）或直接解也解壞時不默默交出去：正解那一頻回零、另回逐頻旗標，呼叫端要把那一頻標失效；轉置解沒有旗標可回，
+    那一頻的梯度給 NaN，下游的有限性檢查會擋下來。呼叫端把失效的那一頻遮掉之後，梯度是零、不是 NaN：餘切是零就不解，正解也不是無限大。
+    整批向量化（``jax.vmap``）照樣能用，但條件分支會變成兩邊都算，每頻都付幾次直接解。"""
     # 解法內部只負責把數解出來；對反射率與形狀因子的導數一律走 ``image`` 那條原式，面積本來就不在方程式裡。
     system = _prepare(form_factors, patch_areas, reflectance)
 

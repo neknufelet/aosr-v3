@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterator
+from decimal import Decimal, localcontext
 
 import jax
 import jax.numpy as jnp
@@ -124,11 +125,13 @@ def _refuse_everything(right: jax.Array, image: jax.Array, solution: jax.Array) 
     return jnp.zeros(right.shape[1], dtype=bool)
 
 
-def test_iteration_that_runs_out_of_steps_hands_over_to_the_direct_solve(monkeypatch: pytest.MonkeyPatch) -> None:
-    """步數不夠時答案不准拿來用、也不必標失效：改走直接解，尾巴與梯度照樣守原本的尺。"""
+@pytest.mark.parametrize("steps", (0, 2))
+def test_iteration_that_runs_out_of_steps_hands_over_to_the_direct_solve(monkeypatch: pytest.MonkeyPatch, steps: int) -> None:
+    """步數不夠時答案不准拿來用、也不必標失效：改走直接解，尾巴與梯度照樣守原本的尺。
+    抓：第一頻有一面完全剛性，一步都不走時放大倍率是無限大，不准因此當成「方程無解」誤殺（審查第 2 輪）。"""
     geometry = late_energy_jax.late_energy_geometry(ROOM, 2)
-    alpha = np.column_stack((np.linspace(0.02, 0.6, 6), np.full(6, 0.2)))
-    monkeypatch.setattr(late_energy_jax, "CG_MAX_STEPS", 2)
+    alpha = np.column_stack((np.linspace(0.0, 0.6, 6), np.full(6, 0.2)))
+    monkeypatch.setattr(late_energy_jax, "CG_MAX_STEPS", steps)
     result, (truth, slope) = jax.jit(_tail(geometry))(jnp.asarray(alpha)), _true_tail(geometry, alpha)
     assert not np.any(np.asarray(result.invalid))
     np.testing.assert_allclose(np.asarray(result.tail_energy), truth, rtol=contract_value("late_family_jax_vs_python"), atol=0.0)
@@ -164,11 +167,11 @@ def test_unsolved_transpose_gives_nan_instead_of_a_wrong_gradient(monkeypatch: p
     truth = np.linalg.solve(np.eye(patches) - (reflectance * geometry.form_factors).T, weights)
     for steps in (late_energy_jax.CG_MAX_STEPS, 2):  # 第二趟步數不夠，由直接解接手
         monkeypatch.setattr(late_energy_jax, "CG_MAX_STEPS", steps)
-        slope, solved = jax.grad(weighted, has_aux=True)(jnp.asarray(right))
+        slope, solved = jax.jit(jax.grad(weighted, has_aux=True))(jnp.asarray(right))
         assert np.asarray(solved).tolist() == [True]
         np.testing.assert_allclose(np.asarray(slope), truth, rtol=contract_value("late_family_jax_vs_python"), atol=0.0)
     monkeypatch.setattr(late_energy_jax, "_solved", _refuse_everything)
-    slope, solved = jax.grad(weighted, has_aux=True)(jnp.asarray(right))
+    slope, solved = jax.jit(jax.grad(weighted, has_aux=True))(jnp.asarray(right))
     assert np.asarray(solved).tolist() == [True]
     assert np.all(np.isnan(np.asarray(slope)))
 
@@ -402,18 +405,24 @@ def test_one_band_of_extreme_weights_keeps_exact_gradients(single: bool, scale: 
 @pytest.mark.parametrize(("single", "scale"), ((True, 1e-22), (True, 1e25), (False, 1e-200), (False, 1e200)),
                          ids=("single_1e-22", "single_1e25", "double_1e-200", "double_1e200"))
 def test_scaled_constant_columns_can_be_squared_after_compiling(single: bool, scale: float) -> None:
-    """寫死在程式裡的欄先除最大格、再拿去平方：編譯後要跟一般大小的欄算出一樣的數，零欄要是零。
-    抓：編譯器把「先除再平方」排回「先平方再除」，極小或極大的欄變成非數字。"""
+    """寫死在程式裡的欄先縮放、再拿去平方：編譯後要跟一般大小的欄算出一樣的數，零欄要是零。
+    抓：編譯器把「先除再平方」排回「先平方再除」，極小或極大的欄變成非數字。
+    縮放用的是 2 的次方（最大格落在 1～2），一位都不准掉：乘回去要逐位等於原來那一欄（審查第 2 輪；除最大格本身會先捨入一次）。"""
     dtype = np.float32 if single else np.float64
     plain = np.random.default_rng(2235).uniform(-1.0, 1.0, 24)
     columns = np.stack((plain, plain * scale, np.zeros(24)), axis=1).astype(dtype)
 
-    def squared(factor: jax.Array) -> jax.Array:
-        unit, _size = late_energy_jax._unit_columns(jnp.asarray(columns))
-        return factor * jnp.sum(unit * unit, axis=0)
+    def squared(factor: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+        unit, size = late_energy_jax._unit_columns(jnp.asarray(columns))
+        return factor * jnp.sum(unit * unit, axis=0), unit, size
 
-    found, whole = np.asarray(jax.jit(squared)(jnp.ones((), dtype=dtype))), np.sum((plain / np.max(np.abs(plain))) ** 2)
-    np.testing.assert_allclose(found, [whole, whole, 0.0], rtol=2.0**-17 if single else 2.0**-46, atol=0.0)
+    found, unit, size = (np.asarray(values) for values in jax.jit(squared)(jnp.ones((), dtype=dtype)))
+    largest = np.max(np.abs(columns), axis=0)
+    assert np.all((size[:2] <= largest[:2]) & (largest[:2] < 2.0 * size[:2])) and size[2] == 0.0
+    np.testing.assert_array_equal(unit[:, :2] * size[:2], columns[:, :2])
+    ratio, whole = (size[:2] / largest[:2]).astype(np.float64), np.sum((plain / np.max(np.abs(plain))) ** 2)
+    np.testing.assert_allclose(found[:2] * ratio**2, whole, rtol=2.0**-17 if single else 2.0**-46)
+    assert found[2] == 0.0
 
 
 def test_zero_right_side_does_not_excuse_a_wrong_tiny_answer() -> None:
@@ -422,6 +431,136 @@ def test_zero_right_side_does_not_excuse_a_wrong_tiny_answer() -> None:
         zero, wrong = jnp.zeros((2, 1), dtype=dtype), jnp.full((2, 1), tiny, dtype=dtype)
         assert np.asarray(jax.jit(late_energy_jax._solved)(zero, wrong, wrong)).tolist() == [False]
         assert np.asarray(jax.jit(late_energy_jax._solved)(zero, zero, zero)).tolist() == [True]
+
+
+# ---- 右側正負抵銷的轉置解（審查第 2 輪缺陷 1） ----
+
+def _decimal_solve(system: list[list[Decimal]], right: Floats) -> Floats:
+    """``system·x=right`` 的 80 位真值，每一欄一組右側（高斯消去）。右側幾乎抵銷時，連 80 位元浮點補出來的真值都不夠準。"""
+    rows = [[*row, *(Decimal(float(value)) for value in given)] for row, given in zip(system, right, strict=True)]
+    for index, pivot in enumerate(rows):  # 對角線佔優，不必換列
+        rows[index] = pivot = [value / pivot[index] for value in pivot]
+        for other, row in enumerate(rows):
+            if other != index:
+                rows[other] = [value - row[index] * lead for value, lead in zip(row, pivot, strict=True)]
+    return np.asarray([[float(value) for value in row[len(rows):]] for row in rows])
+
+
+def _true_transpose(form: Floats, reflectance: Floats, weights: Floats) -> Floats:
+    """``(I−Rᵀ)w=c`` 的 80 位真值；``form``、``reflectance`` 要給產品真的拿到的那個精度的數。"""
+    with localcontext() as context:
+        context.prec = 80
+        rows, shares = [Decimal(float(value)) for value in reflectance], [[Decimal(float(value)) for value in row] for row in form]
+        system = [[Decimal(int(here == there)) - rows[there] * shares[there][here] for there in range(len(rows))] for here in range(len(rows))]
+        return _decimal_solve(system, weights)
+
+
+def _transpose_error(form: Floats, areas: Floats, alpha: Floats, weights: Floats, single: bool) -> Floats:
+    """同一組吸音率、``weights`` 每一欄一個餘切：反傳出來的轉置解對 80 位真值的最大相對誤差，逐欄。"""
+    dtype = jnp.float32 if single else jnp.float64
+    given_form, given_areas, given_weights = (jnp.asarray(values, dtype=dtype) for values in (form, areas, weights))
+    row = 1.0 - jnp.asarray(alpha, dtype=dtype)
+    reflectance = jnp.repeat(row[:, None], weights.shape[1], axis=1)
+
+    def weighted(given: jax.Array, by: jax.Array) -> tuple[jax.Array, jax.Array]:
+        field, solved = late_energy_jax.solve_reflections(given_form, given_areas, reflectance, given)
+        return jnp.sum(by * field), solved
+
+    slope, solved = jax.jit(jax.grad(weighted, has_aux=True))(jnp.ones_like(reflectance), given_weights)
+    assert np.all(np.asarray(solved))
+    truth = _true_transpose(*(np.asarray(values, dtype=np.float64) for values in (given_form, row, given_weights)))
+    return np.asarray(np.max(np.abs(np.asarray(slope, dtype=np.float64) - truth), axis=0) / np.max(np.abs(truth), axis=0))
+
+
+def _separate(first: int, second: int, link: float = 0.0) -> tuple[Floats, Floats]:
+    """（形狀因子, 面積）：兩個封閉區各 ``first``、``second`` 格，區內任兩格互看一樣多、區間以 ``link`` 弱相連；格子面積都是 1。"""
+    count = first + second
+    form = np.zeros((count, count))
+    form[:first, :first] = (1.0 - link) * (1.0 - np.eye(first)) / (first - 1)
+    form[first:, first:] = (1.0 - link * first / second) * (1.0 - np.eye(second)) / (second - 1)
+    form[:first, first:], form[first:, :first] = link / second, link / second
+    return form, np.ones(count)
+
+
+@pytest.mark.parametrize(("single", "alpha"), ((False, 1e-4), (False, 1e-9), (True, 1e-4)), ids=("double_1e-4", "double_1e-9", "single_1e-4"))
+def test_right_side_that_cancels_out_keeps_the_ruler(alpha: float, single: bool) -> None:
+    """只有 x0 一面吸音、六格餘切正負互相抵銷：轉置解對 80 位真值守 2^-39。六格是 ±0.1、±0.2、±0.3 的 66 種排法。
+
+    這時答案不隨 1/α 變大，加總的捨入卻照樣放大 1/α 倍；審查量到 1e-4 時差 3.9e-12。抓：餘切先除最大格（捨入一次）、
+    總和用一般加總、解完不補殘差。單精度沒有登記尺，守 64 個最小刻度。"""
+    geometry = late_energy_jax.late_energy_geometry(Room(6.0, 4.0, 3.0), 1)
+    rng, six = np.random.default_rng(333), np.array([0.1, 0.2, 0.3, -0.1, -0.2, -0.3])
+    weights = np.column_stack((six, [-0.2, -0.1, 0.1, -0.3, 0.2, 0.3], *(rng.permutation(six) for _ in range(64))))
+    walls = np.where(np.asarray(Wall.wall_names()) == "x0", alpha, 0.0)
+    ruler = 2.0**-17 if single else contract_value("late_family_jax_vs_python")
+    error = _transpose_error(geometry.form_factors, geometry.patch_areas, walls, weights, single)
+    assert np.max(error) <= ruler, (int(np.argmax(error)), float(np.max(error)))
+
+
+def test_single_precision_transpose_is_finished_by_energy_conservation() -> None:
+    """單精度、30 米長房 54 格、只有 x0 吸 1e-4：補殘差的位數不夠，最後要靠能量守恆那一步，轉置解才守得住 64 個最小刻度。
+    抓：守恆補被拿掉（實量從 2e-6 變 1.2e-5）；雙精度補殘差就夠，看不出來。"""
+    geometry = late_energy_jax.late_energy_geometry(Room(30.0, 4.0, 3.0), 3)
+    areas, walls = geometry.patch_areas, np.where(np.asarray(Wall.wall_names()) == "x0", 1e-4, 0.0)
+    weights = np.column_stack((areas / np.sum(areas), np.random.default_rng(1).uniform(-1.0, 1.0, (len(areas), 6))))
+    error = _transpose_error(geometry.form_factors, areas, walls[geometry.wall_index], weights, True)
+    assert np.max(error) <= 2.0**-17, error
+
+
+def test_nearly_closed_hard_region_is_solved_not_refused() -> None:
+    """完全剛性的一區只靠 1e-10 的縫漏到隔壁：很難解但有解，不准標失效；轉置解對 80 位真值守 2^-39（每區自己抵銷、兩區互相抵銷各一組）。
+    抓：把難解當無解誤殺；只照整房總量補一次（兩區各錯各的，總量看不出來）。"""
+    form, areas = _separate(3, 4, 1e-10)
+    alpha = np.repeat([0.0, 0.2], (3, 4))
+    weights = np.array([[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], [0.1, 0.2, -0.3, 0.3, -0.1, -0.1, -0.1], [0.4, 0.4, 0.4, -0.3, -0.3, -0.3, -0.3]]).T
+    error = _transpose_error(form, areas, alpha, weights, False)
+    assert np.max(error) <= contract_value("late_family_jax_vs_python"), error
+
+
+# ---- 方程無解（審查第 2 輪缺陷 2） ----
+
+@pytest.mark.parametrize(("cells", "single"), ((2, False), (3, False), (4, False), (5, False), (6, False), (5, True)))
+def test_closed_hard_region_is_flagged_and_does_not_poison_shared_gradients(cells: int, single: bool) -> None:
+    """兩個互不相通的封閉區，第一頻前區完全不吸音（能量漏不掉，方程無解）、第二頻全部 0.2：第一頻標失效、值是 NaN；第二頻照常而且準。
+    兩頻共用一個參數時，遮掉第一頻之後的梯度要有限，恰等於第二頻自己的梯度。
+
+    真的奇異矩陣，不是把檢核換掉的替身。抓：直接解在捨入下回一個 5e16 的有限數、倒推誤差很小就放行；零餘切硬解成非數字。"""
+    dtype = np.float32 if single else np.float64
+    form, areas = _separate(cells, cells)
+    geometry = late_energy_jax.LateEnergyGeometry(form, areas, np.arange(2 * cells), areas)
+    alpha = np.column_stack((np.repeat([0.0, 0.2], cells), np.full(2 * cells, 0.2)))
+
+    def masked(shared: jax.Array, values: jax.Array) -> tuple[jax.Array, late_family_jax.LateOrderArrays]:
+        result = _tail(geometry)(shared * values)
+        return jnp.nansum(result.tail_energy), result
+
+    (_, result), (by_shared, by_wall) = jax.jit(jax.value_and_grad(masked, (0, 1), has_aux=True))(
+        jnp.ones((), dtype=dtype), jnp.asarray(alpha, dtype=dtype))
+    assert np.asarray(result.invalid).tolist() == [True, False]
+    for values in (result.total_energy, result.tail_energy):
+        assert np.isnan(np.asarray(values)).tolist() == [True, False]
+    truth, slope = _true_tail(geometry, alpha[:, 1:])
+    near = 2.0**-17 if single else GRADIENT_REL
+    np.testing.assert_allclose(np.asarray(result.tail_energy)[1:], truth, atol=0.0,
+                               rtol=2.0**-17 if single else contract_value("late_family_jax_vs_python"))
+    np.testing.assert_array_equal(np.asarray(by_wall)[:, 0], 0.0)
+    np.testing.assert_allclose(np.asarray(by_wall)[:, 1:], slope, rtol=near, atol=0.0)
+    np.testing.assert_allclose(float(by_shared), float(np.sum(slope * alpha[:, 1:])), rtol=near, atol=0.0)
+
+
+def test_unsolvable_band_never_hands_out_a_gradient() -> None:
+    """呼叫端忘了遮掉無解的那一頻時，梯度要是 NaN，不准給一個 1e15 的有限數；同一批的另一頻照常。"""
+    form, areas = _separate(4, 4)
+    alpha = np.column_stack((np.repeat([0.0, 0.2], 4), np.full(8, 0.2)))
+
+    def whole(given: jax.Array) -> tuple[jax.Array, jax.Array]:
+        field, solved = late_energy_jax.solve_reflections(jnp.asarray(form), jnp.asarray(areas), jnp.asarray(1.0 - alpha), given)
+        return jnp.sum(field), solved
+
+    slope, solved = jax.jit(jax.grad(whole, has_aux=True))(jnp.ones(alpha.shape))
+    assert np.asarray(solved).tolist() == [False, True]
+    assert np.all(np.isnan(np.asarray(slope)[:, 0]))
+    np.testing.assert_allclose(np.asarray(slope)[:, 1], 5.0, rtol=contract_value("late_family_jax_vs_python"))
 
 
 # ---- 幾何導數、批次 ----
@@ -436,6 +575,7 @@ def test_form_factor_gradient_of_the_tail_is_real_not_a_silent_zero() -> None:
 
     reflectance = 1.0 - alpha
 
+    @jax.jit
     def solve(values: jax.Array) -> tuple[jax.Array, jax.Array]:
         return late_energy_jax.solve_reflections(values, areas, reflectance, jnp.ones_like(reflectance))
 
@@ -452,7 +592,8 @@ def test_batched_tail_matches_one_by_one() -> None:
     geometry = late_energy_jax.late_energy_geometry(ROOM, 1)
     alpha = jnp.asarray(np.stack([np.random.default_rng(2227 + index).uniform(low, high, (6, 2))
                                   for index, (low, high) in enumerate(((0.008, 0.02), (0.05, 0.6), (0.9, 0.99)))]))
-    singles = np.stack([np.asarray(_tail(geometry)(values).tail_energy) for values in alpha])
+    one = jax.jit(lambda values: _tail(geometry)(values).tail_energy)
+    singles = np.stack([np.asarray(one(values)) for values in alpha])
     assert np.all(np.isfinite(singles))
-    batch = np.asarray(jax.vmap(lambda values: _tail(geometry)(values).tail_energy)(alpha))
+    batch = np.asarray(jax.jit(jax.vmap(one))(alpha))
     np.testing.assert_allclose(batch, singles, rtol=contract_value("late_family_jax_vs_python"), atol=0.0)
