@@ -308,6 +308,7 @@ direct_entries = [
 # M1（#2208）：開跑、找法與終點要的設定檔、材料庫快照、程式指紋與物理身分照既有那幾支拿，都不帶替身。
 # M2（#2208）：係數與面片的接法沿用既有的片狀算子；切了角卻沒給材料的斜牆照網頁存方案那一支補。
 # M2（#2208）：可達材料那一支照搜尋用的變數命名規則拆構造。終點直接拿正式 04 的管線、報告型別與正式六類排名，勝負照那一份既有的評分與登記簿，不另寫一套。
+# #2206 第一批：補格的純幾何工具下移到幾何，物理那支轉手給報表用；新檔只拿標準庫與長方形房間，不帶替身。
 direct_reachable_old = [
   "aosr.config.capabilities",
   "aosr.config.compute_devices",
@@ -327,6 +328,7 @@ direct_reachable_old = [
   "aosr.geometry.room_shell_mesh",
   "aosr.geometry.shoebox",
   "aosr.geometry.shoebox_mesh",
+  "aosr.geometry.zone_fill",
   "aosr.materials.construction",
   "aosr.materials.construction_diff",
   "aosr.materials.construction_models",
