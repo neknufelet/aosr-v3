@@ -239,8 +239,10 @@ def test_a_stray_file_far_above_never_stops_a_new_job(tmp_path: Path, quick: lis
     monkeypatch.setattr(result_documents, "read_direct_project", lambda place: None)
     assert cli.main(["stop", str(folder)]) == 0 and (folder / "stop").is_file()
     result_documents.write_json_atomic(folder / "start-check.json", StartCheckProgress(done=1, total=6))
+    _direct_search(tmp_path / "alone" / "root")
     with nothing_written(tmp_path):
-        assert cli.main(_start(tmp_path / "alone")) == cli.EXIT_FAILED
+        for unnamed in (tmp_path / "alone", tmp_path / "alone" / "root"):
+            assert cli.main(_start(unnamed)) == cli.EXIT_FAILED
 
 
 # ---- 命令列與工人：動一個既有的直解搜尋 ----

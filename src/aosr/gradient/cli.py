@@ -358,7 +358,6 @@ def _write_stop_marker(marker: Path) -> None:
 
 def _resume(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
-    folder_files.require_direct_in_place(folder)
     project = result_documents.read_direct_project(folder)
     card, (cache, may_clean) = _checked_card(project.device, args.gpu_index), _cache_arguments(args)
     if args.compute_check:
@@ -401,7 +400,7 @@ def _check_inputs(project: DirectProject) -> None:
 
 def _stop(args: argparse.Namespace) -> int:
     folder = args.folder.resolve()
-    folder_files.require_direct_in_place(folder)
+    folder_files.require_direct_in_place(folder)  # 停止記號的鎖要建一個檔，所以拿鎖之前就先核
     result_documents.read_direct_project(folder)
     with _stop_marker_lock(folder):
         folder_files.require_direct_in_place(folder)
@@ -413,7 +412,6 @@ def _stop(args: argparse.Namespace) -> int:
 def _endpoint(args: argparse.Namespace) -> int:
     """拿資料夾鎖、起終點子行程（同一條 ``_spawn_and_wait``）；結果檔核對在子行程裡做。"""
     folder = args.folder.resolve()
-    folder_files.require_direct_in_place(folder)
     result_documents.read_direct_project(folder)
     card = _checked_card(args.device, args.gpu_index)
     if args.compute_check:

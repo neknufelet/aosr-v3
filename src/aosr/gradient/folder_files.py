@@ -303,7 +303,8 @@ def refuse_write_into(folder: Path) -> None:
 
 
 def require_direct_in_place(folder: Path) -> None:
-    """要動一個既有的搜尋資料夾之前：它自己要是直解的，也不能落在舊的、混的或認不出的工作裡。拿鎖之前叫一次，拿到之後再叫一次。"""
+    """要動一個既有的搜尋資料夾之前：它自己要是直解的，也不能落在舊的、混的或認不出的工作裡。拿到鎖之後叫；
+    拿鎖本身就會寫檔的，拿之前也要先叫一次。"""
     require_direct(folder)
     refuse_write_into(folder)
 
