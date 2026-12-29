@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import dis
+import gc
 import inspect
 import logging
 import sys
@@ -1224,7 +1225,9 @@ def _codes() -> list[CodeType]:
 class _Press:
     """第 ``turn`` 次要執行 ``at`` 那一條指令之前按一次中斷；沒給 ``at`` 就只數。``when`` 說現在算不算數。
 
-    用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。"""
+    用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。
+
+    盯著的時候不准自動回收垃圾：上一輪被打斷的 ``with`` 要等回收才跑收尾，剛好落在這一輪，中斷就按到它身上去了。"""
 
     def __init__(self, at: Point | None = None, turn: int = 1, when: Callable[[], bool] = lambda: True) -> None:
         self._at, self._turn, self._when = at, turn, when
@@ -1243,6 +1246,7 @@ class _Press:
             raise self.error
 
     def __enter__(self) -> _Press:
+        gc.disable()
         watch = sys.monitoring
         watch.use_tool_id(4, "test_gpu_adjoint_contraction")
         watch.register_callback(4, watch.events.INSTRUCTION, self._before)
@@ -1256,6 +1260,7 @@ class _Press:
             sys.monitoring.set_local_events(4, code, 0)
         sys.monitoring.register_callback(4, sys.monitoring.events.INSTRUCTION, None)
         sys.monitoring.free_tool_id(4)
+        gc.enable()
 
 
 type Steps = tuple[Callable[[], object], Callable[[], object]]
