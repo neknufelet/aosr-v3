@@ -200,6 +200,16 @@ def test_the_kernel_source_would_show_a_fused_multiply_add(fake: FakeCuda, monke
         assert not same_bits(_read(card, matrix.values), ReusedSystem(slabs).at(row, 63.0).data)
 
 
+def test_a_copy_is_finished_before_the_call_returns(fake: FakeCuda) -> None:
+    """搬進搬出都等做完才回：主機那一塊可能馬上被改掉或放掉。"""
+    given = np.arange(6, dtype=np.float64)
+    with _open_card() as (card, scope):
+        block, back = card.upload(scope, "甲", given), np.zeros(6)
+        assert fake.queue == []
+        card.read(block, back)
+        assert fake.queue == [] and same_bits(back, given)
+
+
 def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCuda) -> None:
     """長到要用第二層分組的向量：換排法、縮放、相減逐位相同；平方和與最大模方對處理器同一個算式。"""
     from aosr.physics.gpu_resident_sweep import _GROUP, _SPAN, Use
@@ -560,6 +570,18 @@ def test_new_loads_of_the_same_width_are_used_without_rebuilding(fake: FakeCuda)
     assert fake.cusparse.prepared == 1
 
 
+def test_the_thread_is_switched_back_to_the_card_every_time(fake: FakeCuda) -> None:
+    """同一個行程裡別的程式庫可能把這條執行緒換到別張卡：每一頻開始與關閉之前都先切回來。"""
+    case = _room("volume")
+    sweep = _loaded(case)
+    for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True):
+        fake.current = False
+        assert max(sweep.solve(row, frequency).residuals) <= TARGET
+    fake.current = False
+    sweep.close()
+    assert fake.leaks == []
+
+
 def test_an_interruption_returns_everything(fake: FakeCuda) -> None:
     """使用者按中斷（不是一般的錯）也要還乾淨、不再收題。"""
     def interrupt(found: Single, turn: int) -> Single:
@@ -606,7 +628,8 @@ def test_a_process_registered_for_stage_four_is_refused_before_the_card(fake: Fa
 def _bad_loads() -> dict[str, tuple[list[Complex], tuple[str, ...]]]:
     one = np.array([1.0, 2.0j, 0.5])
     return {"沒有右側": ([], ()), "名字少一個": ([one, one], ("a",)), "短一格": ([one, one[:1]], ("a", "b")), "全是零": ([one, one * 0.0], ("a", "b")),
-            "非數字": ([one * np.nan], ("a",)), "平方會掉成零": ([one * 1e-170], ("a",))}
+            "非數字": ([one * np.nan], ("a",)), "平方會掉成零": ([one * 1e-170], ("a",)),
+            "殘差的平方會掉成零": ([one * 1e-150], ("a",))}
 
 
 @pytest.mark.parametrize("name", list(_bad_loads()))

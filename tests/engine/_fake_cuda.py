@@ -1,7 +1,7 @@
 """沒有顯卡的機器上跑 ``gpu_resident_sweep`` 用的假 CUDA：cuda-core、cuda-bindings、nvmath 的 cuDSS 與 cuSPARSE 四樣，介面照真的綁定。
 
 「顯存」是一般記憶體，所以產品交出去的每一個裸位址都看得見：配的時候前後加護欄、內容填非數字，放掉之後位址不再借人，誰拿放掉的或
-不是起點的位址來用當場就報。**卡上的工作先排隊、等到同步才做**：忘了等就讀主機那一塊，讀到的是舊的；還有工作在排就放顯存，也會報。
+不是起點的位址來用當場就報。這條執行緒沒有切到這張卡就叫程式庫，也當場報。**卡上的工作先排隊、等到同步才做**：忘了等就讀主機那一塊，讀到的是舊的；還有工作在排就放顯存，也會報。
 
 核心是**真的那一份原始碼**，用 g++ 編：乘加准不准併成一步照產品給的編譯選項，每個參數是位址、整數還是小數也逐個核（真的 cuda-core 只管
 塞進去）。cuDSS 換成 scipy 的單精度分解，cuSPARSE 換成 scipy 的矩陣乘法：**只證明接線、記憶體與修正規則，不證明真卡的數字**，
@@ -32,6 +32,7 @@ from scipy.sparse.linalg import SuperLU, splu
 type Single = NDArray[np.complex64]
 
 _GUARD, _ALIGN = 256, 256
+_ANYWHERE = frozenset({"Device", "set_current", "Program", "compile", "放掉編譯"})  # 還沒切到這張卡也能叫的
 _BEFORE = """
 #include <cstdint>
 #include <cstring>
@@ -152,6 +153,7 @@ class FakeCuda:
         self.full_after: int | None = None
         self.spoil: Callable[[Single, int], Single] | None = None
         self.live_bytes = self.peak_bytes = 0
+        self.current = False  # 這條執行緒現在是不是切在這張卡；考卷設成 False 就是別的程式庫換走了
         self.core, self.runtime, self.cudss, self.cusparse = FakeCore(self), FakeRuntime(self), FakeCudss(self), FakeCusparse(self)
         self._next = 1000
 
@@ -163,6 +165,8 @@ class FakeCuda:
     def broken(self, name: str) -> bool:
         """記一次呼叫，並回它是不是排定要失敗的那一次。"""
         self.calls.append(name)
+        if not self.current and name not in _ANYWHERE:
+            raise self.misuse(f"沒切到這張卡就叫 {name}")
         return len(self.calls) == self.fail_at or name == self.fail_on
 
     def reach(self, name: str) -> None:
@@ -315,6 +319,7 @@ class FakeDevice:
 
     def set_current(self) -> None:
         self._fake.reach("set_current")
+        self._fake.current = True
 
     def create_stream(self) -> FakeStream:
         self._fake.reach("create_stream")
