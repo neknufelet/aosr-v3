@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+from collections.abc import Callable
 from fractions import Fraction
 from typing import cast
 
@@ -33,10 +34,11 @@ from tests.engine.test_gpu_adjoint_contraction import (
 )
 from tests.engine.test_gpu_resident_sweep import _open_card, _read, same_bits
 
+Record = Callable[[str, object], None]  # 數字留在 JUnit 收據
 GIVEN = {"std": "c++17", "arch": "sm_86", "fma": False, "ftz": False, "prec_div": True, "prec_sqrt": True}
 
 
-def test_the_flags_handed_to_the_real_compiler_are_the_strict_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_flags_handed_to_the_real_compiler_are_the_strict_ones(monkeypatch: pytest.MonkeyPatch, record_property: Record) -> None:
     """真的 cuda-core 換出來的旗標剛好是那六個，跟考卷的假卡逐字相同；改掉任何一個都過不了那道關。"""
     core, seen = importlib.import_module("cuda.core"), list[list[bytes]]()
     original = resident._require_strict
@@ -49,7 +51,7 @@ def test_the_flags_handed_to_the_real_compiler_are_the_strict_ones(monkeypatch: 
     with _open_card() as (card, _):
         card.ready_exact()
     arch = f"-arch=sm_{core.Device(0).arch}".encode()
-    print("真正交給 NVRTC 的旗標：", b" ".join(seen[0]).decode())
+    record_property("真正交給 NVRTC 的旗標", b" ".join(seen[0]).decode())
     assert len(seen) == 1 and sorted(seen[0]) == sorted((*(flag for flag in STRICT if not flag.startswith(b"-arch")), arch))
     for change in ({}, {"fma": True}, {"use_fast_math": True}, {"ftz": True}, {"prec_div": False}, {"prec_sqrt": False}):
         given = GIVEN | change
@@ -107,7 +109,7 @@ def test_the_card_and_the_processor_give_the_same_bits(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize("change", [{"fma": True}, {"use_fast_math": True}], ids=["准併乘加", "快速數學"])
-def test_the_card_really_breaks_without_the_strict_flags(monkeypatch: pytest.MonkeyPatch, change: dict[str, bool]) -> None:
+def test_the_card_really_breaks_without_the_strict_flags(monkeypatch: pytest.MonkeyPatch, change: dict[str, bool], record_property: Record) -> None:
     """負向對照：把旗標那道關拆掉硬編，真卡上同一份原始碼的低位就變了。那道關不是多的。"""
     core, blocks = importlib.import_module("cuda.core"), _some_blocks(20, 8)
     strict, original = _parts(*blocks, 2, 7), core.ProgramOptions
@@ -115,7 +117,8 @@ def test_the_card_really_breaks_without_the_strict_flags(monkeypatch: pytest.Mon
     monkeypatch.setattr(core, "ProgramOptions", lambda **options: original(**(options | change)))
     loose = _parts(*blocks, 2, 7)
     off = [name for name, case in _cancelling().items() if not _right(case)]
-    print(change, "低位不同：", not same_bits(loose[0], strict[0]), "；相消題算錯：", off)
+    record_property("低位不同", not same_bits(loose[0], strict[0]))
+    record_property("算錯的相消題", off)
     assert not same_bits(loose[0], strict[0])
 
 
@@ -125,7 +128,7 @@ def _right(case: tuple[BasisBlock, object, object]) -> bool:
         return _closest(complex(_products(card, scope, [block], u, w).item()), _exact(block, u[:, 0], w[:, 0]), Fraction(0))
 
 
-def test_a_real_mesh_passes_the_rulers_with_the_adjoint_on_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_real_mesh_passes_the_rulers_with_the_adjoint_on_the_card(monkeypatch: pytest.MonkeyPatch, record_property: Record) -> None:
     """真的切網格的公開小房：從公開入口走到底過兩把尺；同一份解上，卡上縮約跟處理器延長精度差不到 1e-12，5 次重建逐位相同。"""
     small, axis = _small(cloth=True), (31.5, 63.0, 90.0)
     chain = small.materials(_named(_direct_case.materials()), {"x0.a": (SIGMA,)}, axis)
@@ -156,7 +159,7 @@ def test_a_real_mesh_passes_the_rulers_with_the_adjoint_on_the_card(monkeypatch:
                 runs.append(products.tobytes())
                 gap = gradient_differences(products[None], -coefficient_sensitivity(host[:, :sources], host[:, sources:], blocks, ones)[None])
                 made.close()
-            print(f"{frequency} Hz：對延長精度最大差 {float(np.max(gap)):.2e}")
+            record_property(f"{frequency} Hz 對延長精度的最大差", float(np.max(gap)))
             assert float(np.max(gap)) <= 1e-12 and len(set(runs)) == 1
 
 
