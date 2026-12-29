@@ -29,6 +29,7 @@ import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -55,7 +56,7 @@ from aosr.physics.fem_slabs import ColumnSweep, ReusedSystem, SlabSystem, Solved
 from aosr.physics.fem_slabs import DirectSolveError as DirectSolveError
 from aosr.physics.fem_slabs import SolverBackend as SolverBackend
 from aosr.physics.fem_sweep import FactorFactory
-from aosr.physics.gpu_resident_sweep import ResidentSweep, Wanted, oversized
+from aosr.physics.gpu_resident_sweep import ResidentSweep, Wanted, _given_back, oversized
 
 FIXED_MODEL_VERSION = "FixedModel.v1"
 SWEEP_INPUT_VERSION = "SweepInput.v1"
@@ -838,7 +839,7 @@ class DirectSolver:
         return model_id
 
     def solve(self, request: SweepInput) -> SweepResult:
-        """照輸入的頻率次序逐頻解。求解途中出任何事就放掉這個模型、識別作廢；輸入不合約定則只拒這一題。"""
+        """照輸入的頻率次序逐頻解。求解途中出任何事就放掉這個模型、識別作廢，往外丟的仍是那一件事；輸入不合約定則只拒這一題。"""
         model = self._models.get(request.model_id)
         if model is None:
             raise UnknownModelError("模型識別不是這裡開的，或已經關閉")
@@ -850,11 +851,8 @@ class DirectSolver:
             if asked != held:
                 raise DirectContractError(f"{name}跟模型的不同（鍵與次序都要一樣）：收到 {asked}，模型是 {held}")
         require_supported(request.backend.backend)
-        try:
+        with _given_back(partial(self.close_model, request.model_id)):
             return model.run(request)
-        except BaseException:
-            self.close_model(request.model_id)
-            raise
 
     def close_model(self, model_id: str) -> None:
         """放掉一個模型的全部資源；已經放掉的可以再叫一次，不是這裡開的就報錯。"""

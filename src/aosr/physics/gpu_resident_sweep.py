@@ -20,6 +20,10 @@
 （:func:`_given_back`）。登記的那一格先備好才去拿（:meth:`Scope.take`），收的時候也不再臨時排：主機記憶體不夠，正是要收的時候。
 分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份分解不同時佔顯存）。
 
+**按中斷可以落在任何一條 Python 指令前面。** 所以拿到與記下是同一次呼叫、拿掉與放掉也是（:func:`_fetch`、:func:`_hand_back`），中間沒有
+指令可以插；收尾的每一步都做成可以接著做，被打斷就再叫一次（:func:`_insist`）。卡上還有工作在排的時候一塊都不放：先等到做完
+（:meth:`Card.settle`），等不到就整張卡隔離、留到行程結束，不拿還在讀寫的記憶體去還。
+
 **伴隨縮約 ``uᵀ S_k w``（:class:`Contraction`）用兩個雙精度數接起來加**（高位＋低位，約 106 位）。貼牆的薄片每一項約 1、加總只剩千萬
 分之一，直接用雙精度加會丟掉七位，顯卡上又沒有處理器那種 80 位元可用。做法是把每一次加、乘的捨入誤差原樣量出來、另外累加；兩段乘法
 與小段合併都要帶著低位走，中間不准先收回雙精度。這整套靠「加完再減回來」，編譯器一重排或約分就全垮，併乘加也會改掉低位，所以編之前先核
@@ -33,6 +37,9 @@ import math
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
+from itertools import starmap
+from operator import itemgetter, methodcaller
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 import numpy as np
@@ -421,17 +428,48 @@ class DeviceError(RuntimeError):
     """顯卡回報失敗，或有一塊顯存、一把 handle 用錯了：錯在這一支，不是輸入，也不是卡壞了。"""
 
 
-@dataclass(slots=True, eq=False)
-class _Entry[Thing]:
-    """登記的一格：怎麼放先寫好，拿到了才填 ``thing``。叫它就放掉，只放一次；沒拿成或放過的，再叫什麼都不做。"""
+# 收尾的一步被打斷、或等卡等到一半出事，最多做幾次。按一下中斷只打斷得了一次；有上限，才不會卡死在一張壞掉的卡上。
+_TRIES = 8
 
-    release: Callable[[Thing], object]
-    thing: Thing | None = None
 
-    def __call__(self) -> None:
-        thing, self.thing = self.thing, None
-        if thing is not None:
-            self.release(thing)
+def _insist(step: Callable[[], object]) -> list[BaseException]:
+    """把收尾的一步做到它好好回來為止，最多 ``_TRIES`` 次；回途中的每一個錯。交進來的都要能接著做：做過的那一半再叫不會重做。"""
+    troubles = list[BaseException]()
+    while len(troubles) < _TRIES:
+        try:
+            step()
+            break
+        except BaseException as exc:
+            troubles.append(exc)
+    return troubles
+
+
+def _foremost(troubles: Sequence[BaseException]) -> BaseException:
+    """往外丟的是哪一個：第一個，但按中斷優先於一般的錯。"""
+    return next((trouble for trouble in troubles if not isinstance(trouble, Exception)), troubles[0])
+
+
+@contextmanager
+def _given_back(close: Callable[[], object]) -> Iterator[None]:
+    """裡面出了事就先 ``close`` 到完，再把原本那個錯原樣往外丟；收拾時又出錯、又被按中斷，都只附註在它後面，不蓋掉它。"""
+    try:
+        yield
+    except BaseException as failure:
+        for extra in _insist(close):
+            what = "又有東西放不掉" if isinstance(extra, Exception) else "又被按中斷"
+            failure.add_note("\n".join([f"收拾時{what}（{type(extra).__name__}: {extra}）", *getattr(extra, "__notes__", ())]))
+        raise
+
+
+def _fetch[Thing](got: list[Thing], acquire: Callable[[], Thing]) -> Thing:
+    """拿一樣，拿到的那一刻就已經在 ``got`` 裡：串列先備好位子，再由它自己去叫 ``acquire``，中間沒有一條 Python 指令。"""
+    got.extend(starmap(acquire, ((),)))
+    return got[0]
+
+
+def _hand_back[Thing](release: Callable[[Thing], object], got: list[Thing]) -> None:
+    """放掉 ``got`` 裡的那一樣。拿出來跟放掉是同一次呼叫，中間插不進東西，所以剛好放一次；沒拿成或放過的，再叫什麼都不做。"""
+    list(map(release, map(got.pop, [0] * len(got))))
 
 
 class Scope:
@@ -441,50 +479,40 @@ class Scope:
         self._held: list[Callable[[], object]] = []
         self._closed = False
 
-    def take[Thing, **Given](self, release: Callable[[Thing], object], acquire: Callable[Given, Thing], *given: Given.args,
-                             **named: Given.kwargs) -> Thing:
-        """拿一樣東西：``acquire(…)``，放的時候 ``release(它)``。先登記好才去拿，拿到之後只剩填進那一格，中間沒有會出錯的步驟。"""
+    def keep(self, close: Callable[[], object]) -> None:
+        """登記一步收尾。它要可以重複叫、被打斷再叫一次就從剩下的做起：收的時候沒好好回來就會再叫。"""
         if self._closed:
             raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
-        entry = _Entry(release)
-        self._held.append(entry)
-        entry.thing = acquire(*given, **named)
-        return entry.thing
+        self._held.append(close)
+
+    def take[Thing, **Given](self, release: Callable[[Thing], object], acquire: Callable[Given, Thing], *given: Given.args,
+                             **named: Given.kwargs) -> Thing:
+        """拿一樣東西：``acquire(…)``，放的時候 ``release(它)``。先登記好才去拿，拿到的那一刻就在登記的那一格裡。"""
+        got: list[Thing] = []
+        self.keep(partial(_hand_back, release, got))
+        return _fetch(got, partial(acquire, *given, **named))
 
     def own[Thing](self, thing: Thing, release: Callable[[Thing], object]) -> Thing:
         """登記已經在手上的 ``thing`` 怎麼放，原樣交回；登記不成就當場放掉，往外丟的仍是登記不成的那個錯。"""
-        entry = _Entry(release, thing)
-        with _given_back(entry):
-            if self._closed:
-                raise DeviceError("這一段已經收掉，不能再拿顯卡資源")
-            self._held.append(entry)
+        back = partial(_hand_back, release, [thing])
+        with _given_back(back):
+            self.keep(back)
         return thing
+
+    @property
+    def done(self) -> bool:
+        """收過了、一樣都不剩：再收也沒有事做。"""
+        return self._closed and not self._held
 
     def close(self) -> None:
         """全部都放過一次才報第一個錯：前面放不掉、或放到一半被按中斷，後面的照樣要還。中斷優先於一般的錯。"""
         self._closed = True
-        failure: BaseException | None = None
+        troubles = list[BaseException]()
         while self._held:
-            try:
-                self._held.pop()()
-            except BaseException as exc:
-                if failure is None or (isinstance(failure, Exception) and not isinstance(exc, Exception)):
-                    failure = exc
-        if failure is not None:
-            raise failure
-
-
-@contextmanager
-def _given_back(close: Callable[[], object]) -> Iterator[None]:
-    """裡面出了事就先 ``close``，再把原本那個錯原樣往外丟；收拾時又有東西放不掉，只附註在它後面，不蓋掉它。"""
-    try:
-        yield
-    except BaseException as failure:
-        try:
-            close()
-        except Exception as extra:
-            failure.add_note(f"收拾時又有東西放不掉（{type(extra).__name__}: {extra}）")
-        raise
+            troubles += _insist(self._held[-1])
+            self._held.pop()  # 放完才忘掉它：剛好在這兩步之間被打斷，再關一次還找得到
+        if troubles:
+            raise _foremost(troubles)
 
 
 # ---- 顯存裡的一塊，與要用它之前的檢查 ----
@@ -553,17 +581,21 @@ def _only_read[Scalar: np.generic](array: NDArray[Scalar]) -> NDArray[Scalar]:
 class Card:
     """一張卡、一條自己的工作序列、編好的核心，與這條掃頻配出去的每一塊顯存。
 
-    工作序列是自己開的，不用行程預設那一條：同一個行程裡 JAX 也在用卡，各排各的。"""
+    工作序列是自己開的，不用行程預設那一條：同一個行程裡 JAX 也在用卡，各排各的。
+
+    位址一交出去就當作有工作在排，等到做完（:meth:`sync`）才算閒；要放任何一樣之前都先看這一格。"""
 
     def __init__(self) -> None:
-        self.tools = _tools()
-        self._scope = Scope()
+        self._busy = self._stranded = False
+        self._lent: list[NDArray[np.generic]] = []  # 還在搬的主機那一塊：記到做完為止，叫的人先放手也不會被回收
         self._live: dict[int, DeviceArray] = {}
+        self._scope = Scope()
+        self.tools = _tools()
         core = self.tools.core
         self._device = core.Device(0)
         self.enter()
         with _given_back(self._scope.close):
-            self._stream = self._scope.take(lambda stream: stream.close(), self._device.create_stream)
+            self._stream = self._scope.take(methodcaller("close"), self._device.create_stream)
             self.stream = int(self._stream.handle)
             self._kernels = self._compiled(core, _KERNELS, _KERNEL_NAMES)
 
@@ -575,7 +607,7 @@ class Card:
             _require_strict(options.as_bytes("nvrtc"), arch)
         building = Scope()
         with _given_back(building.close):
-            program = building.take(lambda held: held.close(), core.Program, source, "c++", options)
+            program = building.take(methodcaller("close"), core.Program, source, "c++", options)
             module = program.compile("cubin")
             building.close()  # 編好了才輪到它報自己放不掉；編不過或被按中斷，往外丟的是那一個
         return {name: module.get_kernel(name) for name in names}
@@ -590,10 +622,48 @@ class Card:
         self._device.set_current()
 
     def sync(self) -> None:
+        """等排進去的全部做完。"""
         self._stream.sync()
+        self._busy = False
+        self._lent.clear()
+
+    def settle(self) -> None:
+        """要放東西之前的最後一關：還有工作在排就等到真的做完。等到一半出錯或被按中斷就再等，最多 ``_TRIES`` 次，等到了才把途中那個錯往外丟。
+
+        每一次都等不到，就把這張卡隔離：在途的工作隨時還會讀寫，所以顯存、主機那一塊、工作序列與程式庫的描述從此都不放，留到行程結束，
+        也不再給人用。之後再叫就直接回，要不要放由叫的人看 ``_stranded``。"""
+        if self._stranded or not self._busy:
+            return
+        troubles = _insist(self.sync)
+        if not troubles:
+            return
+        trouble = _foremost(troubles)
+        if len(troubles) == _TRIES:
+            _STRANDED.append(self)
+            self._stranded = True
+            trouble.add_note(f"等了 {_TRIES} 次，卡上的工作都沒有做完：這張卡隔離，{len(self._live)} 塊顯存與工作序列都不放，留到行程結束")
+        raise trouble
+
+    def release(self, scope: Scope) -> None:
+        """先等卡做完再放 ``scope`` 那一段：還排在工作序列裡的那幾步要用到它們。等的時候出錯或被按中斷，照樣全部放掉，往外丟的是那一個。"""
+        if self._stranded or scope.done:
+            return
+        with _given_back(partial(self._release_idle, scope)):
+            self.sync()
+            self._release_idle(scope)
+
+    def _release_idle(self, scope: Scope) -> None:
+        self.settle()
+        if not self._stranded:
+            scope.close()
 
     def close(self) -> None:
-        """放掉核心與工作序列；顯存由各自的 :class:`Scope` 先放掉，還有沒還的就是漏了，照實報。"""
+        """放掉核心與工作序列；顯存由各自的 :class:`Scope` 先放掉，還有沒還的就是漏了，照實報。被打斷再叫一次就從剩下的做起。"""
+        if "_scope" not in vars(self):  # 還是空殼：一樣都還沒拿
+            return
+        self.settle()
+        if self._stranded:
+            return
         self._kernels = {}
         self._scope.close()
         if self._live:
@@ -608,34 +678,34 @@ class Card:
             raise DeviceError(f"{what}失敗：CUDA 回 {code!r}")
 
     def empty(self, scope: Scope, what: str, dtype: type[np.generic], shape: tuple[int, ...], order: _Order = "C") -> DeviceArray:
-        """配一塊、登記到 ``scope``；內容還沒寫。"""
+        """配一塊、登記到 ``scope``；內容還沒寫。先登記好怎麼還才去配，配到的那一刻位址就在登記的那一格裡；之後哪一步出事都當場還掉。"""
         if not shape or any(length < 1 for length in shape):
             raise DeviceError(f"{what}是空的（{shape}），不配")
-        return scope.take(self._free, self._allocated, what, np.dtype(dtype), shape, order)
-
-    def _allocated(self, what: str, dtype: np.dtype[np.generic], shape: tuple[int, ...], order: _Order) -> DeviceArray:
-        """配一塊、記進 ``_live``。拿到位址之後哪一步出事都當場還掉那一塊、撤掉記錄；交出去之後才歸登記它的那一段放。"""
-        size, address = math.prod(shape) * dtype.itemsize, 0
-
-        def back() -> None:
-            if address:
-                self._live.pop(address, None)
-                self._must(self.tools.runtime.cudaFree(address)[0], f"放掉{what}")
-
+        kind, got = np.dtype(dtype), list[tuple[int, int]]()
+        size, back = math.prod(shape) * kind.itemsize, partial(self._free, what, got)
+        scope.keep(back)
         with _given_back(back):
-            code, address = self.tools.runtime.cudaMalloc(size)
+            code, address = _fetch(got, partial(self.tools.runtime.cudaMalloc, size))
             self._must(code, f"{what}要 {size} 位元組")
-            array = DeviceArray(what, int(address), dtype, shape, order)
+            array = DeviceArray(what, int(address), kind, shape, order)
             self._live[array.address] = array
             return array
 
-    def _free(self, array: DeviceArray) -> None:
-        if self._live.pop(array.address, None) is not array:
-            raise DeviceError(f"{array.what}放了兩次，或不是這張卡配的")
-        self._must(self.tools.runtime.cudaFree(array.address)[0], f"放掉{array.what}")
+    def _free(self, what: str, got: list[tuple[int, int]]) -> None:
+        """還掉 ``got`` 裡的那一塊（配的時候回的錯誤碼與位址）；沒配成或還過的，再叫什麼都不做。卡上還有工作在排就先等到做完。"""
+        if not got or not got[0][1]:
+            return
+        self.settle()
+        if self._stranded:
+            return
+        self._live.pop(got[0][1], None)
+        (code,), = map(self.tools.runtime.cudaFree, map(itemgetter(1), map(got.pop, (0,))))  # 拿出來跟還掉是同一次呼叫：剛好還一次
+        self._must(code, f"放掉{what}")
 
     def places(self, *uses: Use) -> list[int]:
-        """要交給程式庫的裸位址；一塊不合就全部不給。"""
+        """要交給程式庫的裸位址；一塊不合就全部不給。交出去就當作有工作在排。"""
+        if self._stranded:
+            raise DeviceError("這張卡一直等不到做完，已經隔離，不能再用")
         for array, dtype, shape, order, _ in uses:
             if not array.address or self._live.get(array.address) is not array:
                 raise DeviceError(f"{array.what}已經放掉、是空位址，或不是這張卡配的")
@@ -646,24 +716,27 @@ class Card:
             for other, against in enumerate(uses):
                 if use.written and one != other and start < against.array.address + against.array.nbytes and against.array.address < stop:
                     raise DeviceError(f"要寫的{use.array.what}疊到{against.array.what}：一寫就蓋掉還沒讀的")
+        self._busy = True
         return [use.array.address for use in uses]
 
-    def _copy(self, what: str, to: int, source: int, count: int, kind: int) -> None:
-        self._must(self.tools.runtime.cudaMemcpyAsync(to, source, count, kind, self.stream)[0], what)
-        with _given_back(self.sync):  # 等到一半被按中斷也要等完才往外丟：兩頭的記憶體接著就要放掉
-            self.sync()  # 等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉
+    def _copy(self, what: str, to: int, source: int, count: int, kind: int, host: NDArray[np.generic]) -> None:
+        """排進去、等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉。從排進去之前就開始保護，哪一步出錯或被按中斷都等到做完才往外丟。"""
+        with _given_back(self.settle):
+            self._lent.append(host)
+            self._must(self.tools.runtime.cudaMemcpyAsync(to, source, count, kind, self.stream)[0], what)
+            self.sync()
 
     def write(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
         """主機 → 顯存，整塊。"""
         place, = self.places(Use(array, array.dtype.type, array.shape, array.order, written=True))
         source = _host_address(array.what, host, array, written=False)
-        self._copy(f"寫進{array.what}", place, source, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyHostToDevice)
+        self._copy(f"寫進{array.what}", place, source, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyHostToDevice, host)
 
     def read(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
         """顯存 → 主機，整塊。"""
         place, = self.places(Use(array, array.dtype.type, array.shape, array.order))
         to = _host_address(array.what, host, array, written=True)
-        self._copy(f"讀回{array.what}", to, place, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyDeviceToHost)
+        self._copy(f"讀回{array.what}", to, place, array.nbytes, self.tools.runtime.cudaMemcpyKind.cudaMemcpyDeviceToHost, host)
 
     def upload(self, scope: Scope, what: str, host: NDArray[np.generic]) -> DeviceArray:
         """照主機那一塊配一塊一樣的、搬上去。"""
@@ -677,6 +750,10 @@ class Card:
         numbers = [next(places) if isinstance(argument, Use) else argument for argument in arguments]
         config = self.tools.core.LaunchConfig(grid=-(-count // _BLOCK), block=_BLOCK)
         self.tools.core.launch(self._stream, config, self._kernels[kernel], *numbers)
+
+
+# 怎麼等都等不到做完的卡，連同還在搬的主機那幾塊：記在這裡，到行程結束都不回收。
+_STRANDED: list[Card] = []
 
 
 # ---- 固定模型與逐頻的矩陣 ----
@@ -757,7 +834,7 @@ class _Factor:
         handle = scope.take(direct.destroy, direct.create)
         direct.set_stream(handle, card.stream)
         config = scope.take(direct.config_destroy, direct.config_create)
-        data = scope.take(lambda held: direct.data_destroy(handle, held), direct.data_create, handle)
+        data = scope.take(partial(direct.data_destroy, handle), direct.data_create, handle)
         system = scope.take(
             direct.matrix_destroy, direct.matrix_create_csr, matrix.size, matrix.size, matrix.held, indptr, 0, indices, values, kinds.R_32I,
             kinds.R_32I, kinds.C_32F, direct.MatrixType.SYMMETRIC, direct.MatrixViewType.FULL, direct.IndexBase.ZERO)
@@ -782,7 +859,9 @@ class _Factor:
 
 
 class _Columns:
-    """一種欄數的右側、解、殘差與分解；欄數一變就整份換掉。``solutions`` 是目前的解，一直在顯存裡，要不要拉回主機由外面決定。"""
+    """一種欄數的右側、解、殘差與分解；欄數一變就整份換掉。``solutions`` 是目前的解，一直在顯存裡，要不要拉回主機由外面決定。
+
+    建這個物件還沒拿卡上任何東西，:meth:`build` 才拿；拿到一半出事就全部還掉。"""
 
     def __init__(self, card: Card, matrix: _Matrix, columns: int) -> None:
         self._card, self._matrix, self.columns = card, matrix, columns
@@ -792,6 +871,9 @@ class _Columns:
         # 主機那一塊先配：還沒拿卡上任何東西，配不到就沒有東西要還。
         self._found = np.empty((self._groups, columns), dtype=np.complex128)
         self._lengths: list[np.floating] = []
+
+    def build(self) -> None:
+        card, matrix, columns = self._card, self._matrix, self.columns
         shape = matrix.size, columns
         with _given_back(self.close):
             self._loads = card.empty(self._scope, "右側", np.complex128, shape)
@@ -846,10 +928,8 @@ class _Columns:
         return True
 
     def close(self) -> None:
-        """先等卡做完再放：還排在工作序列裡的那幾步要用到這幾塊。等的時候出錯或被按中斷，照樣全部放掉，往外丟的是那一個。"""
-        with _given_back(self._scope.close):
-            self._card.sync()
-            self._scope.close()
+        """先等卡做完再放；可以重複叫。"""
+        self._card.release(self._scope)
 
 
 # ---- 伴隨縮約：排表在主機、乘與加在卡上 ----
@@ -1022,9 +1102,7 @@ class Contraction:
 
     def close(self) -> None:
         """先等卡做完再放，跟右側那一段一樣；可以重複叫。"""
-        with _given_back(self._scope.close):
-            self._card.sync()
-            self._scope.close()
+        self._card.release(self._scope)
 
 
 # ---- 對外的那一個 ----
@@ -1176,16 +1254,21 @@ class ResidentSweep:
             card, matrix = self._card, self._matrix
             if card is None or matrix is None:
                 parts = self._slabs.parts()
-                card = self._card = self._scope.take(lambda held: held.close(), Card)
+                card = Card.__new__(Card)
+                self._scope.keep(card.close)  # 還是空殼就先登記怎麼收，才讓它去拿：連最後一步剛做完就被按中斷，也收得到
+                Card.__init__(card)
+                self._card = card
                 matrix = self._matrix = _Matrix(card, self._scope, parts, self._slabs.coefficients)
-                self._scope.own(self, lambda sweep: sweep._drop_columns())
-                self._scope.own(self, lambda sweep: sweep._drop_contraction())
+                self._scope.keep(self._drop_columns)
+                self._scope.keep(self._drop_contraction)
             card.enter()
             if self._columns is not None and self._columns.columns != loads.shape[1]:
                 self._drop_columns()  # 先放掉再建，兩份分解不同時佔顯存
             columns = self._columns
             if columns is None:
+                # 先記在自己身上才去拿：建到一半被按中斷，收掉的時候也找得到。
                 columns = self._columns = _Columns(card, matrix, loads.shape[1])
+                columns.build()
                 self._fresh = True
             if self._fresh:
                 columns.take(loads)

@@ -7,11 +7,17 @@
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import dis
+import inspect
 import logging
+import sys
+from collections import Counter
 from collections.abc import Callable, Sequence
 from fractions import Fraction
-from types import SimpleNamespace
+from itertools import pairwise
+from types import CodeType, SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -968,3 +974,403 @@ def test_a_contraction_that_breaks_halfway_can_be_closed_again(fake: FakeCuda) -
         assert len(fake.blocks) == held
         made.close()
         made.close()
+    made.close()  # 卡都收掉了再關也沒事
+
+
+# ---- 已經出事了，收拾時又被按中斷 ----
+
+@pytest.mark.parametrize("then", ["同步", "放掉cuDSS 描述", "放掉cuSPARSE", "cudaFree", "放掉工作序列"])
+def test_an_interrupted_cleanup_does_not_replace_the_solve_error(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
+    """公開入口：縮約先失敗，收拾到一半又被按中斷。往外丟的仍是點名頻率的那個求解錯，中斷附註在後面；東西照樣全部還掉。"""
+    original, events, first = fake.broken, list[str](), LibraryFailure("縮約先出事")
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if name == "merge_pieces":
+            events.append(name)
+            raise first
+        if name == then and events == ["merge_pieces"]:
+            events.append(name)
+            raise KeyboardInterrupt("收拾時又按")
+        return failing
+
+    monkeypatch.setattr(fake, "broken", broken)
+    case = _hand_case()
+    with pytest.raises(BaseException) as caught, DirectSolver() as solver:
+        solver.solve(_request(case, solver.open_model(case.fixed), need=True, backend=_formal()))
+    assert events == ["merge_pieces", then]
+    assert isinstance(caught.value, DirectSolveError) and "40.0 Hz" in str(caught.value) and _reasons(caught.value)[-1] is first
+    assert any("KeyboardInterrupt: 收拾時又按" in note for note in getattr(caught.value, "__notes__", ()))
+    assert (fake.leaks, fake.misuses) == ([], []) and fake.calls.count("cudaFree") == fake.calls.count("cudaMalloc") > 0
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered in multiply")
+def test_an_interrupted_cleanup_does_not_replace_an_error_found_after_the_solve(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    """公開入口：卡上解完了，主機這一頭才發現導數不是有限數，收拾時又被按中斷。往外丟的仍是那個錯，中斷附註在後面。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep, SolvedGradient
+
+    original, solve, waiting = fake.broken, ResidentSweep.solve_gradient, [KeyboardInterrupt("收拾時又按")]
+
+    def endless(this: ResidentSweep, coefficients: Complex, frequency_hz: float, wanted: Wanted) -> SolvedGradient:
+        found = solve(this, coefficients, frequency_hz, wanted)
+        return found._replace(products=np.full_like(found.products, np.inf))
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if name == "cudaFree" and waiting:
+            raise waiting.pop()
+        return failing
+
+    monkeypatch.setattr(ResidentSweep, "solve_gradient", endless)
+    monkeypatch.setattr(fake, "broken", broken)
+    case = _hand_case()
+    with pytest.raises(BaseException) as caught, DirectSolver() as solver:
+        solver.solve(_request(case, solver.open_model(case.fixed), need=True, backend=_formal()))
+    assert isinstance(caught.value, DirectSolveError) and "非有限數：40.0 Hz" in str(caught.value) and waiting == []
+    assert any("KeyboardInterrupt: 收拾時又按" in note for note in getattr(caught.value, "__notes__", ()))
+    assert (fake.leaks, fake.misuses) == ([], [])
+
+
+@pytest.mark.parametrize("then", ["同步", "放掉cuDSS 描述", "cudaFree", "放掉工作序列"])
+def test_an_interrupted_close_without_an_earlier_error_is_still_an_interruption(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
+    """沒有別的錯、單獨收掉時被按中斷：照樣往外丟那個中斷，其餘的還是全部還掉。"""
+    case, original, error = _hand_case(), fake.broken, KeyboardInterrupt("收掉時按")
+    sweep, waiting = _loaded(case, 4), [error]
+    sweep.solve_gradient(case.coefficients[0], 40.0, _wanted(_slab_system(case).blocks(), 2))
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if name == then and waiting:
+            raise waiting.pop()
+        return failing
+
+    monkeypatch.setattr(fake, "broken", broken)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        sweep.close()
+    assert caught.value is error and (fake.leaks, fake.misuses) == ([], [])
+
+
+# ---- 搬到一半：卡還沒做完，兩頭的記憶體都不准放 ----
+
+def _breaks(how: str) -> list[BaseException]:
+    """等卡做完的那一步依次怎麼出事；第一個是原本的錯。"""
+    first, again = KeyboardInterrupt("第一次"), KeyboardInterrupt("第二次")
+    kinds: dict[str, list[BaseException]] = {
+        "一次": [first], "兩次中斷": [first, again], "中斷又失敗": [first, LibraryFailure("第二次")], "先失敗又中斷": [LibraryFailure("第一次"), again]}
+    return kinds[how]
+
+
+def _break_waits(patched: pytest.MonkeyPatch, fake: FakeCuda, errors: Sequence[BaseException], turn: int = 1) -> None:
+    """從現在起第 ``turn`` 次等卡做完開始，一次丟一個 ``errors`` 裡的，然後就好了。排著的工作原樣留著：卡真的還沒做完。"""
+    original, left, seen = fake.broken, list(errors), fake.calls.count("同步")
+
+    def broken(name: str) -> bool:
+        failing = original(name)
+        if name == "同步" and left and fake.calls.count(name) - seen >= turn:
+            raise left.pop(0)
+        return failing
+
+    patched.setattr(fake, "broken", broken)
+
+
+def _break_after_queuing(patched: pytest.MonkeyPatch, fake: FakeCuda, error: BaseException, turn: int = 1) -> None:
+    """第 ``turn`` 次搬移：已經排進工作序列、還沒回到產品手上，就出事。"""
+    original, seen = fake.runtime.cudaMemcpyAsync, fake.calls.count("cudaMemcpyAsync")
+
+    def queued(to: int, source: int, count: int, kind: int, stream: int) -> object:
+        done = original(to, source, count, kind, stream)
+        if fake.calls.count("cudaMemcpyAsync") - seen == turn:
+            raise error
+        return done
+
+    patched.setattr(fake.runtime, "cudaMemcpyAsync", queued)
+
+
+@pytest.mark.parametrize("way", ["寫進顯存", "讀回主機"])
+@pytest.mark.parametrize("how", ["一次", "兩次中斷", "中斷又失敗", "先失敗又中斷", "排進去就中斷"])
+def test_a_broken_copy_is_finished_before_the_error_leaves(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, how: str, way: str) -> None:
+    """單獨搬一塊：往外丟的一定是第一個錯，而且那時候卡已經做完、主機那一塊可以放手。"""
+    with _open_card() as (card, scope):
+        host = np.arange(6.0)
+        array = card.upload(scope, "一塊", host)
+        with monkeypatch.context() as patched:
+            if how == "排進去就中斷":
+                first: BaseException = KeyboardInterrupt("第一次")
+                _break_after_queuing(patched, fake, first)
+            else:
+                first, *others = _breaks(how)
+                _break_waits(patched, fake, [first, *others])
+            with pytest.raises(BaseException) as caught:
+                (card.write if way == "寫進顯存" else card.read)(array, host)
+        assert caught.value is first and fake.queue == []
+        assert len(getattr(first, "__notes__", ())) == (0 if how in ("一次", "排進去就中斷") else 1)
+
+
+@pytest.mark.parametrize("how", ["一次", "兩次中斷", "中斷又失敗", "先失敗又中斷", "排進去就中斷"])
+def test_a_broken_copy_anywhere_in_a_run_never_frees_what_is_still_moving(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """整場的每一次搬移（或等卡）各出事一次，連第一塊固定模型那次也算：卡還在做的時候一塊都不放，做完才還，最後一樣都不剩。"""
+    turns = _clean(monkeypatch).calls.count("cudaMemcpyAsync" if how == "排進去就中斷" else "同步")
+    for turn in range(1, turns + 1):
+        fake = FakeCuda()
+        with monkeypatch.context() as patched:
+            fake.install(patched)
+            errors = [KeyboardInterrupt("第一次")] if how == "排進去就中斷" else _breaks(how)
+            if how == "排進去就中斷":
+                _break_after_queuing(patched, fake, errors[0], turn)
+            else:
+                _break_waits(patched, fake, errors, turn)
+            with pytest.raises(BaseException) as caught:
+                _gradient_run()
+        # 最後那兩次等卡是單獨收掉：前面沒有別的錯，照原來的規矩中斷優先於一般的錯
+        assert _reasons(caught.value)[-1] is errors[0] or (turn > turns - 2 and caught.value is errors[1]), (turn, repr(caught.value))
+        assert (fake.misuses, fake.leaks, fake.live_bytes) == ([], [], 0), turn
+        assert fake.calls.count("cudaFree") == fake.calls.count("cudaMalloc"), turn
+
+
+@pytest.mark.parametrize("where", ["搬第一塊", "解下一頻", "縮約讀回"])
+def test_a_card_that_never_finishes_is_set_aside_and_nothing_is_freed(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    """等幾次都等不到做完：有上限、不會卡死；在途的工作還會讀寫，所以一塊都不放，連主機那一塊也留著，整張卡從此不再用。往外丟的仍是第一個錯。"""
+    from aosr.physics import gpu_resident_sweep as resident
+
+    kept = list["Card"]()
+    monkeypatch.setattr(resident, "_STRANDED", kept, raising=False)
+    fake, case, first, turn = FakeCuda(), _hand_case(), KeyboardInterrupt("第一次"), 1
+    fake.install(monkeypatch)
+    sweep, asked = _loaded(case, 4), _wanted(_slab_system(case).blocks(), 2)
+    if where != "搬第一塊":
+        sweep.solve_gradient(case.coefficients[0], 40.0, asked)
+        before = fake.calls.count("同步")
+        sweep.solve_gradient(case.coefficients[0], 40.0, asked)
+        turn = fake.calls.count("同步") - before - 1 if where == "縮約讀回" else 1  # 最後兩次是把取樣的解與乘積拉回來
+    _break_waits(monkeypatch, fake, [first, *(LibraryFailure(f"第 {number} 次") for number in range(2, 1000))], turn)
+    started = len(fake.calls)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        sweep.solve_gradient(case.coefficients[1], 100.0, asked)
+    after = fake.calls[started:]
+    assert fake.misuses == [] and [name for name in after if name == "cudaFree" or name.startswith(("放掉cu", "放掉工作序列"))] == []
+    assert caught.value is first and any("隔離" in note for note in getattr(first, "__notes__", ()))
+    assert after.count("同步") < turn + 20 and fake.live_bytes > 0 and fake.queue != []
+    card, = kept
+    assert len(card._lent) == 1  # 主機那一塊還在卡的手上：叫的人先放手也不會被回收
+    seen = len(fake.calls)
+    sweep.close()
+    assert len(fake.calls) == seen
+    with pytest.raises(resident.DeviceError, match="隔離"):
+        card.places()
+
+
+def test_nothing_is_held_back_once_the_card_has_finished(fake: FakeCuda) -> None:
+    """平常：每次搬完，主機那一塊就放手，也沒有欠著沒等的工作。"""
+    case = _room("volume")
+    with _loaded(case) as sweep:
+        sweep.solve_gradient(case.coefficients[0], FREQUENCIES[0], _wanted(_slab_system(case).blocks(), 2))
+        card = cast("Card", sweep._card)
+        assert (card._lent, card._busy, card._stranded) == ([], False, False)
+
+
+# ---- 中斷落在任何一條指令前面 ----
+
+# 只排表、核形狀的那幾支，中斷落在裡面沒有東西可漏；``places`` 走哪一條還看位址高低，兩次跑的指令不一樣。
+_HARMLESS = frozenset({"_pack", "_check_block", "_row_lengths", "_slice_bounds", "oversized", "_require_strict", "_host_address", "_only_read", "_tools",
+                       "Wanted", "_Packed", "Use", "DeviceArray", "SolvedGradient", "CardSolution", "places"})
+type Point = tuple[CodeType, int]
+
+
+def _codes() -> list[CodeType]:
+    """``gpu_resident_sweep`` 裡管拿與放的每一支函式（連巢狀的），加上標準庫 ``with`` 的進與出。"""
+    from aosr.physics import gpu_resident_sweep as resident
+
+    block = contextlib._GeneratorContextManager
+    found = [block.__enter__.__code__, block.__exit__.__code__]
+    for name, owner in vars(resident).items():
+        if name in _HARMLESS or getattr(owner, "__module__", None) != resident.__name__:
+            continue
+        for member in vars(owner).values() if inspect.isclass(owner) else (owner,):
+            if inspect.isfunction(member) and member.__name__ not in _HARMLESS:
+                found.append(inspect.unwrap(member).__code__)
+    return found + [inside for code in found for inside in code.co_consts if inspect.iscode(inside)]
+
+
+class _Press:
+    """第 ``turn`` 次要執行 ``at`` 那一條指令之前按一次中斷；沒給 ``at`` 就只數。``when`` 說現在算不算數。
+
+    用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。"""
+
+    def __init__(self, at: Point | None = None, turn: int = 1, when: Callable[[], bool] = lambda: True) -> None:
+        self._at, self._turn, self._when = at, turn, when
+        self.hits, self.error, self.pressed = Counter[Point](), KeyboardInterrupt("按一次"), False
+
+    @property
+    def where(self) -> str:
+        return "沒有按" if self._at is None else f"{self._at[0].co_qualname} 第 {self._at[1]} 位、第 {self._turn} 次"
+
+    def _before(self, code: CodeType, offset: int) -> None:
+        if self.pressed or not self._when():
+            return
+        self.hits[code, offset] += 1
+        if (code, offset) == self._at and self.hits[code, offset] == self._turn:
+            self.pressed = True
+            raise self.error
+
+    def __enter__(self) -> _Press:
+        watch = sys.monitoring
+        watch.use_tool_id(4, "test_gpu_adjoint_contraction")
+        watch.register_callback(4, watch.events.INSTRUCTION, self._before)
+        self._codes = _codes() if self._at is None else [self._at[0]]
+        for code in self._codes:
+            watch.set_local_events(4, code, watch.events.INSTRUCTION)
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        for code in self._codes:
+            sys.monitoring.set_local_events(4, code, 0)
+        sys.monitoring.register_callback(4, sys.monitoring.events.INSTRUCTION, None)
+        sys.monitoring.free_tool_id(4)
+
+
+type Steps = tuple[Callable[[], object], Callable[[], object]]
+
+
+def _one_contraction(_: FakeCuda) -> Steps:
+    """（做什麼, 之後再收一次）：在開好的卡上建一份縮約、收掉，再收掉那張卡。"""
+    from aosr.physics.gpu_resident_sweep import Card, Contraction
+
+    card = Card()
+    made = Contraction(card, _wanted([_block(np.eye(2))], 1), size=2, columns=2)
+    left = [card.close, made.close]
+
+    def close() -> None:
+        while left:  # 好好收完的才劃掉：收到一半被打斷的，再收一次
+            left[-1]()
+            left.pop()
+
+    def go() -> None:
+        made.build()
+        close()
+
+    return go, close
+
+
+def _whole_sweep(_: FakeCuda) -> Steps:
+    """整場的拿與放，只差沒有解題：開卡、固定模型、4 欄、縮約、換一組、換成 2 欄、收掉。"""
+    case = _hand_case()
+    sweep, blocks, columns = _sweep(case), _slab_system(case).blocks(), [*case.loads, *case.samples.astype(np.complex128)]
+
+    def go() -> None:
+        with sweep:
+            sweep.load(columns, names=list("甲乙丙丁"))
+            sweep._contracting(_wanted(blocks[1:2], 2))
+            sweep._contracting(_wanted(blocks[:1], 2))
+            sweep.load(columns[:2], names=list("甲乙"))
+            sweep._ready()
+
+    return go, sweep.close
+
+
+def _press_during(monkeypatch: pytest.MonkeyPatch, life: Callable[[FakeCuda], Steps], press: _Press) -> BaseException | None:
+    """跑一場、按一次、再收一次：不管按在哪裡，卡上都不剩，配幾塊就剛好放幾次。回往外丟的那一個。"""
+    with monkeypatch.context() as patched:
+        fake, caught = FakeCuda(), None
+        fake.install(patched)
+        go, close = life(fake)
+        try:
+            with press:
+                go()
+        except BaseException as error:
+            caught = error
+        close()
+    assert (fake.leaks, fake.misuses, fake.live_bytes) == ([], [], 0), press.where
+    assert fake.calls.count("cudaFree") == fake.calls.count("cudaMalloc"), press.where
+    return caught
+
+
+def _points(hits: Counter[Point], *, every: bool) -> list[Point]:
+    """每一條跑過的指令，或只挑直譯器真的會去看有沒有按中斷的那幾種：剛進函式、迴圈回頭、剛叫完一支。"""
+    if every:
+        return list(hits)
+    checked = {code: {step.offset for step in dis.get_instructions(code) if step.opname in ("RESUME", "JUMP_BACKWARD")} | {
+        after.offset for before, after in pairwise(dis.get_instructions(code)) if before.opname.startswith("CALL")} for code, _ in hits}
+    return [(code, offset) for code, offset in hits if offset in checked[code]]
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["第一次跑到", "最後一次跑到"])
+@pytest.mark.parametrize(("life", "every"), [(_one_contraction, True), (_whole_sweep, False)], ids=["一份縮約的每一條指令", "整場每個會查中斷的位置"])
+def test_an_interruption_before_any_instruction_loses_nothing(monkeypatch: pytest.MonkeyPatch, life: Callable[[FakeCuda], Steps], every: bool,
+                                                              last: bool) -> None:
+    """中斷不管落在哪一條指令前面：往外丟的就是它，沒有一塊拿了沒記、也沒有一塊放兩次。"""
+    clean = _Press()
+    assert _press_during(monkeypatch, life, clean) is None
+    points = _points(clean.hits, every=every)
+    assert len(points) > 200
+    for at in points:
+        press = _Press(at, clean.hits[at] if last else 1)
+        assert _press_during(monkeypatch, life, press) is press.error and press.pressed, press.where
+
+
+def test_an_interruption_between_getting_a_block_and_writing_it_down_loses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """第一塊顯存配到手、到下一次叫程式庫之前，每一條指令各按一次；而且真的按到了「卡配了、產品還沒記」與「記了、還沒交回去」兩種時候。"""
+    playing, known = list[FakeCuda](), list[int]()
+
+    def life(fake: FakeCuda) -> Steps:
+        playing.append(fake)
+        return _one_contraction(fake)
+
+    def between() -> bool:
+        known.append(sum(len(card._live) for card in cards))
+        return playing[-1].calls[-1:] == ["cudaMalloc"] and playing[-1].calls.count("cudaMalloc") == 1
+
+    from aosr.physics.gpu_resident_sweep import Card
+
+    cards, opened = list[Card](), Card.__init__
+
+    def opening(this: Card) -> None:
+        opened(this)
+        cards[:] = [this]
+
+    monkeypatch.setattr(Card, "__init__", opening)
+    clean, observed = _Press(when=between), set[int]()
+    assert _press_during(monkeypatch, life, clean) is None
+    for at in clean.hits:
+        press = _Press(at, when=between)
+        assert _press_during(monkeypatch, life, press) is press.error and press.pressed, press.where
+        observed.add(known[-1])  # 按下去的那一刻產品自己記了幾塊；卡上那時候剛好是一塊
+    assert len(clean.hits) > 30 and observed == {0, 1}
+
+
+def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """建到一半等卡失敗，收拾的時候在每一條指令前各按一次：一樣都不漏。
+
+    直譯器真的會去看中斷的那些位置，第一個錯也都還在：多半仍在最外層、中斷附註在後面；剛好按在收尾自己那幾條膠水指令上的，是中斷在外、第一個錯
+    在它的脈絡裡。"""
+    playing = list[FakeCuda]()
+
+    def life(fake: FakeCuda) -> Steps:
+        steps = _one_contraction(fake)
+        fake.fail_at = len(fake.calls) + 21  # 編核心三次，之後每一塊是配、搬、等：剛好是第六塊的等
+        playing.append(fake)
+        return steps
+
+    def failed() -> bool:
+        return len(playing[-1].calls) >= cast(int, playing[-1].fail_at)
+
+    clean, outside = _Press(when=failed), Counter[bool]()
+    first = _press_during(monkeypatch, life, clean)
+    assert "同步 失敗" in str(first) and not getattr(first, "__notes__", ())
+    checked = _points(clean.hits, every=False)
+    for at in clean.hits:
+        press = _Press(at, when=failed)
+        caught = _press_during(monkeypatch, life, press)
+        assert press.pressed and caught is not None, press.where
+        if at in checked:
+            outside[caught is not press.error] += 1
+            assert str(first) in [str(error) for error in _contexts(caught)], press.where
+            assert caught is press.error or "KeyboardInterrupt: 按一次" in "".join(caught.__notes__), press.where
+    assert outside[True] > 2 * outside[False] and len(clean.hits) > 200
+
+
+def _contexts(error: BaseException) -> list[BaseException]:
+    """這個錯、丟它的時候正在處理哪一個錯，一路往前。"""
+    found = [error]
+    while (before := found[-1].__context__) is not None:
+        found.append(before)
+    return found
