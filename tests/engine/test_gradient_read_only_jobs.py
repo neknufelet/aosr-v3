@@ -20,9 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from aosr.config.paths import config_path
-from aosr.gradient import cli, endpoint_run, folder_files, result_documents, worker
+from aosr.gradient import cli, direct_finish, folder_files, result_documents, worker
 from aosr.gradient import material_gradient_ledger as ledger
-from aosr.gradient import run
 from aosr.gradient import template_ledger as templates
 from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_launch, gradient_prepare
 from aosr.gui.gradient_follow import GradientFollow
@@ -33,12 +32,12 @@ from aosr.gui.gradient_start import Repeat
 from aosr.gui.jobs import JobManager
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine._direct_gui_cases import _direct_data
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import (
     OLD_TEXT, TAIL, Record, Snapshot, book, compact, nothing_written, old_header, old_job, read_only, snapshot, turn_old, write_direct_job,
     write_job, write_search,
 )
-from tests.engine.test_gui_gradient_jobs import _data
 from tests.engine._gradient_gui_cases import NAME, _jobs
 
 FIRST, SECOND, HALF = "1" * 32, "2" * 32, "3" * 32
@@ -52,7 +51,7 @@ def _note(job_id: str) -> Record:
 @pytest.fixture
 def two_old_jobs(tmp_path: Path) -> Path:
     """合成的舊雙份：第一份還記著「第二份沒送出」（其實送過了），第二份反過來記著一個只準備到一半的資料夾。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     first = write_job(data_dir, FIRST, NAME, job={"batch": BATCH, "not_opened": _note(SECOND)})
     write_search(first, tail=TAIL)
     second = write_job(data_dir, SECOND, NAME, codes=(1,), job={"batch": BATCH, "not_opened": _note(HALF), "created_at": 1_790_000_001.0})
@@ -197,7 +196,7 @@ def test_page_entries_judge_again_once_they_hold_the_lock(tmp_path: Path, action
                                                          codes: tuple[int | None, ...]) -> None:
     """鎖前是直解的、排到鎖時已經是舊的：接續、終點、停止、自動接續都要拒絕，不清段落檔、不放記號、不開服務。
     認拒絕的種類：後面看狀態那一道也會拒絕、字裡也有同一句，只比字分不出是不是重驗擋的。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     folder = write_direct_job(data_dir, FIRST, NAME, kinds=kinds, codes=codes)
     (folder / "endpoint-phase.json").write_text("{}", encoding="utf-8")
     gradient_carry.write_carry(data_dir / "gradient" / FIRST)
@@ -216,7 +215,7 @@ def test_page_entries_judge_again_once_they_hold_the_lock(tmp_path: Path, action
 
 def test_adopting_judges_again_once_it_holds_the_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """採用排到鎖時工作已經是舊的：不存方案、不記採用。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     folder = write_direct_job(data_dir, FIRST, NAME, kinds=("start", "endpoint"), codes=(0, 0))
     real = fcntl.flock
 
@@ -339,14 +338,14 @@ def test_ledger_repair_never_touches_an_old_book(two_old_jobs: Path) -> None:
 def test_nothing_new_is_written_beside_an_old_record(two_old_jobs: Path) -> None:
     """抓繞過入口、直接用共用的寫檔那一支往舊資料夾塞檔，與終點匯出那一支。真的搜尋進度檔不經這一支，靠工人入口擋（上面那題）。"""
     folder = _folder(two_old_jobs)
-    status = run.GradientStatus(state="running", started_at="x", updated_at="x", evaluations=0, rounds_done=0, last_value=None,
+    status = folder_files.GradientStatus(state="running", started_at="x", updated_at="x", evaluations=0, rounds_done=0, last_value=None,
                                 stop_reason=None, pid=1)
     with nothing_written(two_old_jobs):
         for name, words in (("status.json", OLD_TEXT), ("search-progress.json", OLD_TEXT), ("result.json", "舊的搜尋流程已經停用")):
             with pytest.raises(ValueError, match=words):
-                run.write_json_atomic(folder / name, status)
+                result_documents.write_json_atomic(folder / name, status)
         with pytest.raises(ValueError, match=OLD_TEXT):
-            endpoint_run.run_endpoint(folder)
+            direct_finish.run_direct_endpoint(folder)
 
 
 def test_a_new_job_beside_old_ones_can_still_be_written(tmp_path: Path) -> None:
@@ -354,18 +353,18 @@ def test_a_new_job_beside_old_ones_can_still_be_written(tmp_path: Path) -> None:
     folder = tmp_path / "new"
     folder.mkdir()
     (folder / "project.json").write_text(compact({"format_version": "aosr.material_gradient_project.v2", "solver": "direct"}), encoding="utf-8")
-    status = run.GradientStatus(state="running", started_at="x", updated_at="x", evaluations=0, rounds_done=0, last_value=None,
+    status = folder_files.GradientStatus(state="running", started_at="x", updated_at="x", evaluations=0, rounds_done=0, last_value=None,
                                 stop_reason=None, pid=1)
-    run.write_json_atomic(folder / "status.json", status)
+    result_documents.write_json_atomic(folder / "status.json", status)
     assert (folder / "status.json").is_file()
     (folder / "ledger.jsonl").write_bytes(book(old_header("aosr.material_gradient_ledger.v7")))  # 混進一本舊帳
     with nothing_written(folder), pytest.raises(ValueError, match="混在一起"):
-        run.write_json_atomic(folder / "status.json", status)
+        result_documents.write_json_atomic(folder / "status.json", status)
 
 
 def test_an_old_job_whose_project_was_never_written_is_still_read_only(tmp_path: Path) -> None:
     """網頁先建了工作、專案檔還沒生出來就停下：看 ``job.json`` 就知道是舊的，不准清、不准接。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = write_job(data_dir, FIRST, NAME, codes=(None,))
     launcher = FakeLauncher()
     jobs = _jobs(data_dir, launcher)

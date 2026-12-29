@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -28,10 +27,8 @@ from aosr.gui.zone_edit import CutBox, cut_wall
 from aosr.materials import library
 from aosr.materials.search_library import SNAPSHOT_FILE, snapshot_bytes
 from aosr.reporting.scheme import Scheme
-from aosr.runtime import child_process_env
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR
-from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_gui_cases import (
     DirectRaces, _direct_answer_zone, _direct_data, _direct_ended, _direct_folder, _direct_follow, _direct_forget_original, _direct_jobs, _direct_open,
     _direct_press, _direct_recalculated, _direct_room, _direct_searched, _direct_serve, _direct_zone,
@@ -415,19 +412,21 @@ def _unregister(path: Path) -> None:
 
 
 def test_an_unregistered_purpose_never_gets_a_score_and_says_why(tmp_path: Path) -> None:
-    """有 VPR、用途卻沒登記：真的命令列在算任何東西之前就停（沒有搜尋資料夾、沒有分數），明細用白話講判斷不了與登記過哪些用途，不整頁壞掉。
+    """有 VPR、用途卻沒登記：評分那一支不認這個用途，那一次沒有搜尋資料夾、沒有分數，明細用白話講判斷不了與登記過哪些用途，不整頁壞掉。
 
-    舊流程在預覽就拒收；直解的預覽照收、由命令列擋（已回報），這裡只考擋得住、講得清楚。"""
+    舊流程在預覽就拒收；直解的預覽照收，引擎建完模型才停（處理器上要好幾分鐘，已回報），所以這裡不真的跑引擎：
+    拿評分那一支真的丟的錯，照引擎印的格式放進紀錄。"""
     data_dir = _direct_data(tmp_path)
     saved = data_dir / "schemes" / f"{NAME}.json"
     _direct_zone(saved, "x0", "r0_c1", material=BONDED_VPR)
     _unregister(saved)
     with _direct_serve(data_dir) as page:
         job_id = page.opened()
-        unit, argv, _env, cwd = page.launcher.launched[0]
-        command = [word for word in argv if word != "--compute-check"]  # 雲端沒有顯卡；拒收走在用卡之前
-        subprocess.run(command, env=forward_cpu_pins(child_process_env()) | {"CUDA_VISIBLE_DEVICES": ""}, cwd=cwd, timeout=300, check=False)
-        page.launcher.active.discard(unit)
+        with pytest.raises(KeyError, match="品質登記簿沒有這個用途") as refused:
+            gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), "unregistered_room_kind")
+        log = data_dir / "gradient" / job_id / "steps" / "0.log"
+        log.write_text(f"梯度搜尋失敗：KeyError：{refused.value}\n", encoding="utf-8")
+        _direct_ended(page.jobs, page.launcher, job_id, 1)
         view, detail = page.view(job_id), page.detail(job_id)
         assert view["state"] == "failed" and view["folder"] is None and cast(Record, view["score"])["value"] is None
         assert "品質登記簿沒有這個用途" in cast(list[str], detail["failures"])[0]

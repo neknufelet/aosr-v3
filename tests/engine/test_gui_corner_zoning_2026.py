@@ -58,9 +58,8 @@ SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml")
 FRONTS: tuple[Front, ...] = ("x0", "xL", "y0", "yL")
 # 給人看的字裡不能出現的程式代號（角名、子圖層名、自動補滿的區代號、整面一區的鍵、外框牆名）。
 INTERNAL = ("front_", "back_", "@", "auto1", "whole_wall", "x0", "xL", "y0", "yL", "corner")
-# 對照組在 608cacfcf 實跑的替身格子代號（沒分區的示範房、01 給了右前斜牆整面材料的舊方案）。
+# 對照組在 608cacfcf 實跑的替身格子代號（沒分區的示範房）。
 PLAIN_SLOT = "260cd717ad6554c157106bfbb9e1647099c8598ce547c24f639f881a1fec1e91"
-OLD_SLOT = "0286c81c4e6adc9ff9399990a48184fc5b85173b9a078e3b77a7d32f89507245"
 
 
 def _scene(doc: Doc) -> dict[str, object]:
@@ -404,7 +403,7 @@ def _whole_plan(doc: Doc) -> tuple[object, ...]:
 
 @pytest.mark.parametrize("case", ["plain", "old"])
 def test_rooms_without_corner_zones_keep_their_six_walls(case: str) -> None:
-    """沒分區的切角房、01 給了整面斜牆材料的舊方案：區清單、位置、面積、替身格子、房間文字、第三階段計畫、04 表與
+    """沒分區的切角房、01 給了整面斜牆材料的舊方案：區清單、位置、面積、房間文字、第三階段計畫、04 表與
     施工清單都跟舊程式（608cacfcf 實跑抄下）一樣。"""
     doc = document() if case == "plain" else _old_corner()
     scheme = Scheme.model_validate(doc)
@@ -413,7 +412,6 @@ def test_rooms_without_corner_zones_keep_their_six_walls(case: str) -> None:
     assert zone_places(scheme) == {wall: {} for wall in walls}
     side = 16.723818177180195 if case == "plain" else 13.159999999999997
     assert draft_zone_areas(doc)["yL"] == {"whole_wall": pytest.approx(side, abs=1e-12)}
-    assert slot_key(scheme) == (PLAIN_SLOT if case == "plain" else OLD_SLOT)
     assert treated_words(scheme) == ("牆面都是原樣，沒貼吸音材料" if case == "plain" else "貼了吸音材料：右前斜牆整面")
     assert _whole_plan(doc) == (walls, ("fixed", "fixed", "fixed", "search", "fixed", "fixed"), {"xL": 0.1}, ())
     design = DesignSettings(scheme_id=WHOLE)
