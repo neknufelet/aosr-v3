@@ -123,6 +123,16 @@ def test_nearly_repeated_top_root_falls_back_to_the_exact_solver() -> None:
     np.testing.assert_allclose(slope, expected, rtol=GRADIENT_REL, atol=contract_value("late_decay_t20_jax_vs_numpy"))
 
 
+@pytest.mark.parametrize("kind", ("black_patches", "facing_hard_walls", "low_absorption", "random"))
+def test_ordinary_absorption_never_needs_the_fallback(kind: str) -> None:
+    """一般房間的四種吸音擺法都要靠 Lanczos 自己收斂。抓：疊代壞掉（例如換成冪法）、每頻都偷偷退回完整分解——答案照樣對，只是變慢。"""
+    geometry = _geometry(3)
+    areas = jnp.asarray(geometry.patch_areas)
+    exchange = late_decay_jax._symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
+    found = late_decay_jax._perron(exchange, jnp.asarray(_reflectivity(kind, len(geometry.patch_areas))) / areas[:, None])
+    assert not np.any(np.asarray(found.fallback)), np.asarray(found.residual)
+
+
 def test_running_out_of_cycles_falls_back_and_keeps_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     """一輪都不准疊：每一頻都過不了殘差，全部退回 ``eigh``，根與梯度照樣守原本的尺。"""
     geometry = _geometry(1)
