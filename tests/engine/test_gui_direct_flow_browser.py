@@ -527,7 +527,7 @@ def test_a_wall_that_is_not_being_computed_is_never_said_to_be(browser: Browser,
             page.route(_same_path(zones), wall.table)
             page.route(_same_path(f"/api/runs/{'be' * 16}"), wall.original)
             page.goto(f"{tab.base}/gradient?scheme={NAME}&job={job}")
-            _until(page, lambda: wall.asked)  # noqa: B023
+            _until(page, wall.asked.__len__)
             if len(wall.replies) > 1:
                 expect(verdict).to_have_text("原牆還在算，先不推薦。")
                 expect(foot).to_contain_text("原牆還在算，先不推薦。")

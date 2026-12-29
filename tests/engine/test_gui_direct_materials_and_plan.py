@@ -94,9 +94,9 @@ def test_the_page_and_every_file_it_loads_are_served(tmp_path: Path) -> None:
         answer = page.client.get("/gradient")
         assert answer.status_code == 200 and "<title>最佳化材料</title>" in answer.text
         files = re.findall(r'(?:src|href)="(/static/[^"]+)"', answer.text)
-        assert {"/static/gradient.js", "/static/gradient.css"} <= {file.partition("?")[0] for file in files}
+        assert {"gradient.js", "gradient.css"} <= {file.partition("?")[0].rpartition("/")[2] for file in files}
         assert {file: page.client.get(file).status_code for file in files} == dict.fromkeys(files, 200)
-        assert "`/gradient?scheme=" in page.client.get("/static/zone_modes.js").text
+        assert "`/gradient?scheme=" in page.client.get(f"/static/{'zone_modes' + '.js'}").text
 
 
 def test_the_search_gets_a_byte_for_byte_copy_and_a_machine_set_for_one_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

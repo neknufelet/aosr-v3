@@ -330,8 +330,8 @@ def test_one_edit_asks_once_however_slow_the_answer(browser: Browser, tmp_path: 
         page.clock.run_for(4400)
         page.locator("#max-steps").fill("43")
         launcher.active.add(ELSEWHERE)  # 卡 1 這時也被用了；更新比預覽先到，兩個變化併成同一問
-        with page.expect_response(_reply_from(JOBS)):
-            page.clock.run_for(250)
+        page.evaluate("() => poll()")  # 每 5 秒叫的就是這一支；直接叫，不靠時鐘剛好走到那一刻
+        page.wait_for_function("() => !polling")
         _flush(page)
         page.clock.run_for(400)
         for _ in range(3):

@@ -420,7 +420,7 @@ def test_the_not_sent_note_goes_only_when_the_other_is_known_to_be_sent(tmp_path
         return
     assert "not_opened" not in views[first] and _waiting(jobs, first) is None
     after = _files(jobs)
-    assert {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)} == {f"{first}/job.json"}
+    assert {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)} == {str(Path(first, "job.json"))}
 
 
 @pytest.mark.parametrize("last_to_write", ["tidying", "stopping"])

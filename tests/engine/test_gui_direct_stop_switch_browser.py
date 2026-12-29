@@ -458,7 +458,7 @@ def test_switching_runs_shows_and_sends_only_that_runs_own_buttons(browser: Brow
         _polled(page)
         _shows(page, second)
         resume.click()
-        expect(page.locator("#job-message")).to_have_text("接著跑了。")
+        expect(page.locator("#job-state")).to_have_text("最佳化中")  # 「接著跑了。」一讀到新狀態就收掉，不等那一句
         assert tab.paths("resume") == [f"{JOBS}/{second}/resume"] and len(launcher.launched) == 3
 
 
