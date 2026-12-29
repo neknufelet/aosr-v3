@@ -13,13 +13,14 @@ import pytest
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings
-from aosr.gradient import descent, folder_files, search_steps
+from aosr.gradient import descent, folder_files
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import template_ledger as templates
 from tests.engine import _direct_engine_cases as case
 
 type Floats = NDArray[np.float64]
+type Phase = tuple[str, int | None, str | None]
 
 GAP50, PLAIN24, WOOL, WOOL24 = "glass_wool_48k_50mm_gap50", "glass_wool_24k_50mm", "glass_wool_48k", "glass_wool_24k"
 # 梯度那把尺：相對 5e-8 加絕對 2e-9。
@@ -343,12 +344,32 @@ def test_the_evaluation_limit_ends_the_loop_with_matching_numbers(runs: dict[str
 
 # ---- 斷了再接 ----
 
+def _boundary_class(phases: Sequence[Phase], keep: int) -> tuple[int, str, str]:
+    """留前 ``keep`` 列時斷在哪一種地方：（輪號，前段是 -1；段別；在同一段裡的位置：只一列／段首／段中／段尾／決定前）。"""
+    index = keep - 1
+    phase, round_index, _ = phases[index]
+    before = index > 0 and phases[index - 1] == phases[index]
+    after = index + 1 < len(phases) and phases[index + 1] == phases[index]
+    place = {(False, False): "只一列", (False, True): "段首", (True, True): "段中", (True, False): "段尾"}[(before, after)]
+    if index + 1 < len(phases) and phases[index + 1][0] == "round_decision":
+        place = "決定前"
+    return (-1 if round_index is None else round_index, phase, place)
+
+
+def _resume_boundaries(phases: Sequence[Phase]) -> list[int]:
+    """每一種斷法取第一個列界，不抽樣。"""
+    first: dict[tuple[int, str, str], int] = {}
+    for keep in range(1, len(phases) + 1):
+        first.setdefault(_boundary_class(phases, keep), keep)
+    return sorted(first.values())
+
+
 def test_resuming_at_every_kind_of_boundary_matches_one_run(runs: dict[str, _Run], tmp_path: Path) -> None:
     """斷在每一種地方（哪一輪、哪一段、段首段中段尾、決定之前）再接，帳本除了秒數都跟一口氣跑完相同。"""
     run = runs["main"]
     phases = [(row.phase, row.round, row.candidate) for row in run.rows]
-    keeps = case.resume_boundaries(phases)
-    assert {case.boundary_class(phases, keep) for keep in keeps} == {case.boundary_class(phases, keep) for keep in range(1, len(phases) + 1)}
+    keeps = _resume_boundaries(phases)
+    assert {_boundary_class(phases, keep) for keep in keeps} == {_boundary_class(phases, keep) for keep in range(1, len(phases) + 1)}
     assert {index for index, row in enumerate(run.rows) if row.phase == "round_decision"} <= set(keeps)
     whole = case.without_seconds(run.path)
     for keep in keeps:

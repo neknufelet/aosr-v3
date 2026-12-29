@@ -53,6 +53,14 @@ def _hand_bound(settings: MaterialGradientSettings, quick: int) -> int:
     return quick + (min(settings.templates.max_per_round, quick) + 1) * (1 + settings.retune.steps * trials)
 
 
+def _counting_stop(checks: list[int], stop_at: int | None = None) -> Callable[[], bool]:
+    """數查了幾次停止；第 ``stop_at`` 次查時叫停。"""
+    def should_stop() -> bool:
+        checks[0] += 1
+        return stop_at is not None and checks[0] == stop_at
+    return should_stop
+
+
 def _listed(allowed: Mapping[str, tuple[str, ...]], **more: object) -> case.TemplateCase:
     """只准換 ``allowed`` 那幾個目標的一題；標頭記同一份清單。"""
     return case.TemplateCase(context={"allowed": allowed}, header={"allowed_targets": allowed}, **more)  # type: ignore[arg-type]  # expires=2027-12-31 reason=其餘關鍵字原樣轉交夾具
@@ -64,7 +72,7 @@ class Run:
     def __init__(self, made: case.TemplateCase, path: Path) -> None:
         self.made, self.path, checks = made, path, [0]
         before = made.counter[0]
-        self.result = made.run(path, should_stop=case.counting_stop(checks))
+        self.result = made.run(path, should_stop=_counting_stop(checks))
         self.calls, self.checks = made.counter[0] - before, checks[0]
         self.rows = made.read(path)
 
@@ -467,7 +475,7 @@ def test_a_stop_leaves_whole_rounds_and_resuming_matches_one_run(runs: dict[str,
     for at in (1, run.checks // 2, run.checks):
         path = tmp_path / f"stop-{at}.jsonl"
         with pytest.raises(SearchStopped):
-            run.made.run(path, should_stop=case.counting_stop([0], at))
+            run.made.run(path, should_stop=_counting_stop([0], at))
         stopped = case.without_seconds(path)
         assert stopped == expected[:len(stopped)] and len(stopped) < len(expected), at
         assert len(stopped) == 1 if at == 1 else stopped[-1]["phase"] == "template_decision", at

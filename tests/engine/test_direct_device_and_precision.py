@@ -41,7 +41,7 @@ from aosr.gradient.six_category_gpu import score_array_names
 from aosr.gradient.start_config import designs_for
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials.construction_diff import ConstructionTemplate, build_template, surface_impedance_from_parameters
-from aosr.materials.construction_models import Assembly, ConstantImpedance, SurfaceMaterial
+from aosr.materials.construction_models import Assembly, SurfaceMaterial
 from aosr.physics.fem_helmholtz import assemble_helmholtz_system
 from aosr.physics.fem_sweep import GpuSweep, relative_residual
 from aosr.reporting.scheme import Scheme
@@ -79,6 +79,12 @@ def _one_plan() -> object:
 
 # ---- 開算前照規定表比對 ----
 
+def _command_line(arguments: Sequence[str]) -> int:
+    """在這個行程裡跑一次命令列；手寫材料的計畫只真的算一次。"""
+    with case.doubles(), one_plan():
+        return cli.main(list(arguments))
+
+
 @pytest.fixture
 def spawned(monkeypatch: pytest.MonkeyPatch) -> list[case.Spawned]:
     return case.fake_worker(monkeypatch)
@@ -106,10 +112,10 @@ def test_the_endpoint_check_uses_the_table(searched: Path, spawned: list[case.Sp
     _allowed(monkeypatch, cores)
     if said == "不准單核":
         with nothing_written(searched):
-            assert case.command_line(["endpoint", str(searched), "--device", device, "--compute-check"]) == cli.EXIT_FAILED
+            assert _command_line(["endpoint", str(searched), "--device", device, "--compute-check"]) == cli.EXIT_FAILED
         assert not spawned
     else:
-        assert case.command_line(["endpoint", str(searched), "--device", device, "--compute-check"]) == 0
+        assert _command_line(["endpoint", str(searched), "--device", device, "--compute-check"]) == 0
         assert [item.arguments[1:] for item in spawned] == [["endpoint", "--device", device]]
     assert said in capsys.readouterr().err
 
@@ -119,7 +125,7 @@ def test_a_search_on_the_processor_reports_the_allowed_cores(tmp_path: Path, spa
     """處理器搜尋：機器准 16 核就照規定用 8 核，准 5 核就用 5 核，都照實印。"""
     for cores, used in ((16, 8), (5, 5)):
         _allowed(monkeypatch, cores)
-        assert case.command_line(case.start_arguments(tmp_path, "--compute-check")) == 0
+        assert _command_line(case.start_arguments(tmp_path, "--compute-check")) == 0
         assert f"實際：處理器 {used} 核（1 行程 × {used} 緒；人選了退回處理器）" in capsys.readouterr().err
     assert len(spawned) == 2
 
@@ -151,7 +157,7 @@ def test_a_refused_resume_stops_before_the_lock_and_any_child(searched: Path, sp
     _allowed(monkeypatch, 1)
     monkeypatch.setattr(cli, "_locked", _forbidden("拿鎖"))
     with nothing_written(searched):
-        assert case.command_line(["resume", str(searched), "--compute-check"]) == cli.EXIT_FAILED
+        assert _command_line(["resume", str(searched), "--compute-check"]) == cli.EXIT_FAILED
     assert "不准單核" in capsys.readouterr().err and not spawned
 
 
@@ -159,9 +165,9 @@ def test_the_compile_cache_of_the_page_reaches_the_worker(tmp_path: Path, spawne
     """網頁行程環境裡設的編譯快取位置要傳到計算行程；沒設就不替它開。"""
     name = runtime.COMPILATION_CACHE_DIR_VAR
     monkeypatch.delenv(name, raising=False)
-    assert case.command_line(case.start_arguments(tmp_path)) == 0
+    assert _command_line(case.start_arguments(tmp_path)) == 0
     monkeypatch.setenv(name, str(tmp_path / "compile"))
-    assert case.command_line(case.start_arguments(tmp_path)) == 0
+    assert _command_line(case.start_arguments(tmp_path)) == 0
     assert [item.env.get(name) for item in spawned] == [None, str(tmp_path / "compile")]
 
 
@@ -180,7 +186,7 @@ def test_resume_runs_on_the_chosen_card(tmp_path: Path, spawned: list[case.Spawn
     folder = tmp_path / "search"
     written_project(folder, device="gpu")
     before = (folder / "project.json").read_bytes()
-    assert case.command_line(["resume", str(folder), "--gpu-index", "1"]) == 0
+    assert _command_line(["resume", str(folder), "--gpu-index", "1"]) == 0
     (seen,) = spawned
     assert seen.arguments == [str(folder), "resume"] and (seen.env[VISIBLE], seen.env[ORDER]) == ("1", "PCI_BUS_ID")
     assert seen.env["JAX_PLATFORMS"] == "cuda,cpu" and (folder / "project.json").read_bytes() == before
@@ -189,7 +195,7 @@ def test_resume_runs_on_the_chosen_card(tmp_path: Path, spawned: list[case.Spawn
 @pytest.mark.usefixtures("two_cards")
 def test_resume_refuses_a_card_for_a_processor_search(searched: Path, spawned: list[case.Spawned], capsys: pytest.CaptureFixture[str]) -> None:
     with nothing_written(searched):
-        assert case.command_line(["resume", str(searched), "--gpu-index", "0"]) == cli.EXIT_FAILED
+        assert _command_line(["resume", str(searched), "--gpu-index", "0"]) == cli.EXIT_FAILED
     assert "只有用顯卡算才給" in capsys.readouterr().err and not spawned
 
 
@@ -199,7 +205,7 @@ def test_the_card_number_stays_out_of_the_search_identity(tmp_path: Path, spawne
     from aosr.gradient.result_documents import DirectProject, direct_gradient_id
 
     for index in ("0", "1"):
-        assert case.command_line(case.start_arguments(tmp_path, "--device", "gpu", "--gpu-index", index)) == 0
+        assert _command_line(case.start_arguments(tmp_path, "--device", "gpu", "--gpu-index", index)) == 0
     first, second = (item.files["start-request.json"] for item in spawned)
     assert first == second and b'"device": "gpu"' in first.replace(b'":"', b'": "')
     assert [item.env[VISIBLE] for item in spawned] == ["0", "1"]

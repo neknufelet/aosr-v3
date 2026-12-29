@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import NamedTuple, cast
+from typing import Final, NamedTuple, cast
 from unittest.mock import patch
 
 import jax
@@ -34,7 +34,7 @@ from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGr
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.patch_keys import BoundaryKey, named_materials
-from aosr.geometry.shoebox import Wall
+from aosr.geometry.shoebox import Room, Wall
 from aosr.gradient import direct_start
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
@@ -46,21 +46,25 @@ from aosr.gradient.descent import (
 )
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
 from aosr.gradient.direct_plan import SearchInputs
-from aosr.gradient.export_materials import material_digest
+from aosr.gradient.export_materials import material_digest, materials_from_surfaces
 from aosr.gradient.extra_depth import KinkedGradient
 from aosr.gradient.folder_files import PROJECT_FILE, REQUEST_FILE, SEARCH_PROGRESS_FILE, STATUS_FILE, GradientStatus, SearchProgress
-from aosr.gradient.impedance_angles import ImpedanceFunction, design_materials, four_route_impedances, route_evaluator
+from aosr.gradient.impedance_angles import ImpedanceFunction, design_materials, design_scattering_overrides, four_route_impedances, route_evaluator
 from aosr.gradient.matching_floor import floor_state
 from aosr.gradient.result_documents import DIRECT_PROJECT_VERSION, DirectProject, GradientResult, StartCheck, StartRequest, write_json_atomic
 from aosr.gradient.search_steps import GradientProblem, continue_search, start_search, template_header_for
 from aosr.gradient.six_category_gpu import SixCategoryChainAux
 from aosr.gradient.start_config import designs_for, presets_table
-from aosr.gradient.surface_design import SurfaceDesign, design_template_material, designs_from_presets
+from aosr.gradient.surface_design import SurfaceDesign, design_template_material, designs_from_presets, fixed_candidate_design
 from aosr.materials.construction import surface_impedance, surface_impedance_at_angles
-from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
-from aosr.materials.library import FixedEntry
-from aosr.materials.search_library import SNAPSHOT_FILE, PresetMaterial, SearchEntry, snapshot_bytes
+from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
+from aosr.materials.library import FixedEntry, MeasuredTable
+from aosr.materials.scattering import MaterialScattering
+from aosr.materials.search_library import SNAPSHOT_FILE, FixedCandidate, PresetMaterial, SearchEntry, snapshot_bytes
+from aosr.physics import geometric_lane, three_lane_report
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.reporting.scheme_coordinates import exported_scheme, scene_with_materials
 from aosr.runtime import child_process_env
 from aosr.scoring import _six_category_build
 from aosr.scoring.ranking import read_ranking_rules
@@ -73,10 +77,12 @@ from tests.engine._direct_search_case import SIGMA, SPECS, hand_problem, one_pla
 from tests.engine._direct_start_probe import SHORTER
 from tests.engine._hand_objective import HandObjective
 from tests.engine._material_gradient_cases import KEPT, OFFSETS, PURPOSE, START, _presets, _settings
+from tests.engine._precision_contracts import contract_value
 
 type Record = dict[str, object]
 type Surfaces = tuple[tuple[str, str | None], ...]
 type Vector = NDArray[np.floating]
+type Routes = tuple[NDArray[np.complexfloating], ...]
 type Override = Mapping[str, Mapping[str, object]]
 
 CATEGORIES = ("timbre_balance", "listening_area_stability", "reflections_and_echo", "reverberation", "channel_matching", "low_frequency_response")
@@ -412,37 +418,6 @@ def cut_copy(source: Path, target: Path, rows: int) -> Path:
     return target
 
 
-def counting_stop(checks: list[int], stop_at: int | None = None) -> Callable[[], bool]:
-    """數查了幾次停止；第 ``stop_at`` 次查時叫停。"""
-    def should_stop() -> bool:
-        checks[0] += 1
-        return stop_at is not None and checks[0] == stop_at
-    return should_stop
-
-
-type Phase = tuple[str, int | None, str | None]
-
-
-def boundary_class(phases: Sequence[Phase], keep: int) -> tuple[int, str, str]:
-    """留前 ``keep`` 列時斷在哪一種地方：（輪號，前段是 -1；段別；在同一段裡的位置：只一列／段首／段中／段尾／決定前）。"""
-    index = keep - 1
-    phase, round_index, _ = phases[index]
-    before = index > 0 and phases[index - 1] == phases[index]
-    after = index + 1 < len(phases) and phases[index + 1] == phases[index]
-    place = {(False, False): "只一列", (False, True): "段首", (True, True): "段中", (True, False): "段尾"}[(before, after)]
-    if index + 1 < len(phases) and phases[index + 1][0] == "round_decision":
-        place = "決定前"
-    return (-1 if round_index is None else round_index, phase, place)
-
-
-def resume_boundaries(phases: Sequence[Phase]) -> list[int]:
-    """每一種斷法取第一個列界，不抽樣。"""
-    first: dict[tuple[int, str, str], int] = {}
-    for keep in range(1, len(phases) + 1):
-        first.setdefault(boundary_class(phases, keep), keep)
-    return sorted(first.values())
-
-
 # ---- 命令列：計算行程換成假的 ----
 
 START_PRESET = "glass_wool_48k_50mm_gap50"
@@ -458,25 +433,15 @@ class Spawned(NamedTuple):
     files: dict[str, bytes]
 
 
-class _Done:
-    pid = 0
-
-    def __init__(self, code: int) -> None:
-        self._code = code
-
-    def wait(self, timeout: float | None = None) -> int:
-        return self._code
-
-
 def fake_worker(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[Spawned]:
     """命令列起的計算行程換成假的：只記它拿到什麼，回離開碼 ``code``。"""
     seen: list[Spawned] = []
 
-    def popen(command: Sequence[str], *, env: dict[str, str], **options: object) -> _Done:
+    def popen(command: Sequence[str], *, env: dict[str, str], **options: object) -> SimpleNamespace:
         assert list(command[:3]) == [sys.executable, "-m", "aosr.gradient.worker"]
         folder = Path(command[3])
         seen.append(Spawned(list(command[3:]), dict(env), {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}))
-        return _Done(code)
+        return SimpleNamespace(pid=0, wait=lambda timeout=None: code)
     monkeypatch.setattr(subprocess, "Popen", popen)
     return seen
 
@@ -486,14 +451,6 @@ def start_arguments(folder: Path, *extra: str) -> list[str]:
     path = folder / "scheme.json"
     path.write_text(json.dumps(scheme_document(bare=True)), encoding="utf-8")
     return ["start", "--scheme", str(path), "--purpose", PURPOSE, "--root", str(folder / "root"), "--input-version", "v-a", *PRESETS, *FIXED, *extra]
-
-
-def command_line(arguments: Sequence[str]) -> int:
-    """在這個行程裡跑一次命令列；手寫材料的計畫只真的算一次。"""
-    from aosr.gradient import cli
-
-    with doubles(), one_plan():
-        return cli.main(list(arguments))
 
 
 # ---- 計算行程：前檢與求解換成手寫的，其餘（定名、狀態檔、進度、停止、離開碼）都是產品那一份 ----
@@ -640,9 +597,10 @@ def in_process_command(offsets: Mapping[str, float] | None = None, *,
     搜尋用 ``problem`` 那一包，沒給就是 :func:`house_problem`。"""
     from aosr.gradient import cli, worker
 
-    def popen(command: Sequence[str], **options: object) -> _Done:
+    def popen(command: Sequence[str], **options: object) -> SimpleNamespace:
         assert command[2] == "aosr.gradient.worker" and command[4] in ("start", "resume")
-        return _Done(worker.run_worker(Path(command[3]), "start" if command[4] == "start" else "resume"))
+        code = worker.run_worker(Path(command[3]), "start" if command[4] == "start" else "resume")
+        return SimpleNamespace(pid=0, wait=lambda timeout=None: code)
 
     with pytest.MonkeyPatch.context() as patch, hand_engine(problem or (lambda project: house_problem(project, offsets or {})), worker):
         patch.setattr(subprocess, "Popen", popen)
@@ -723,8 +681,7 @@ class TableRoutes(NamedTuple):
 
 def single_table_routes(table: MeasuredImpedance, axis: NDArray[np.float64], report: slice = slice(None), *, compiled: bool = False) -> TableRoutes:
     """單精度的四路阻抗（:func:`~aosr.gradient.impedance_angles.four_route_impedances`）；``report`` 是報表軸取 ``axis`` 的哪一段。要在雙精度裡呼叫。"""
-    air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
-    names = Wall.wall_names()
+    air, ranges, names = HOUSE_AIR, HOUSE_RANGES, Wall.wall_names()
     designs = designs_from_presets(tuple((name, LINED[0] if index == 0 else None) for index, name in enumerate(names)), _settings(), _presets(),
                                    kept=dict.fromkeys(names, table), mount=MOUNT_ON_WALL)
     mounted, paris = design_template_material(designs[0]), np.asarray([45.0])
@@ -750,6 +707,14 @@ def single_table_routes(table: MeasuredImpedance, axis: NDArray[np.float64], rep
     return TableRoutes(found, expected)
 
 
+def hand_pressure(c: SixCategoryConstants) -> NDArray[np.complex128]:
+    """手寫的聲壓 [頻, 喇叭, 座位]：每一格都不同、有起伏、含虛部。"""
+    speakers, seats = c.direct_distances_m.shape
+    x, s, r = np.meshgrid(np.log2(c.fem_frequencies_hz), np.arange(speakers), np.arange(seats), indexing="ij")
+    level = 2.4 * np.sin((1.3 + 0.07 * r) * x + 0.23 * s) + 0.3 * r * x
+    return np.asarray((1.0 + 0.4 * s + 0.25 * r) * 10.0 ** (level / 20.0) * np.exp(1j * (0.11 * r * x + 0.7 * s)), dtype=np.complex128)
+
+
 class ScoringRoom(NamedTuple):
     """一間公開小房的六類評分：常數是正式建的（晚期聲場分格取粗）、聲壓是手寫的，只有 x0 的棉與空腔可調。"""
 
@@ -759,16 +724,7 @@ class ScoringRoom(NamedTuple):
     theta: jax.Array
 
     def routes(self, *, single_precision: bool) -> ImpedanceFunction:
-        air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
-        return four_route_impedances(self.designs, self.constants, air=air, ranges=ranges, single_precision=single_precision)
-
-    @property
-    def pressure(self) -> NDArray[np.complex128]:
-        """手寫的聲壓 [頻, 喇叭, 座位]：每一格都不同、有起伏、含虛部。"""
-        speakers, seats = self.constants.direct_distances_m.shape
-        x, s, r = np.meshgrid(np.log2(self.constants.fem_frequencies_hz), np.arange(speakers), np.arange(seats), indexing="ij")
-        level = 2.4 * np.sin((1.3 + 0.07 * r) * x + 0.23 * s) + 0.3 * r * x
-        return np.asarray((1.0 + 0.4 * s + 0.25 * r) * 10.0 ** (level / 20.0) * np.exp(1j * (0.11 * r * x + 0.7 * s)), dtype=np.complex128)
+        return four_route_impedances(self.designs, self.constants, air=HOUSE_AIR, ranges=HOUSE_RANGES, single_precision=single_precision)
 
     @property
     def mask(self) -> NDArray[np.bool_]:
@@ -777,15 +733,14 @@ class ScoringRoom(NamedTuple):
     def score(self) -> DirectScore:
         """直解每一點的那一段：θ → 四路阻抗 → 跟聲壓一起進六類。"""
         routes, _ = route_evaluator(self.routes(single_precision=False), self.constants)(self.theta)
-        sweep = HandSweep(tuple(self.constants.fem_frequencies_hz.tolist()), tuple(str(name) for name in self.constants.source_ids),
-                          self.objective._receivers, self.pressure)
+        sweep = hand_sweep(self.constants, self.objective)
         material = MaterialState(tuple(design.surface_id for design in self.designs), FourRoutes(*(np.asarray(route) for route in routes)),
                                  self.constants.scattering_by_patch, self.mask)
         return self.objective.evaluate(sweep, material, need_derivative=False)
 
     def kernel(self, *, single_precision: bool) -> Callable[..., tuple[jax.Array, SixCategoryChainAux]]:
         """θ → 總分整條寫成一個可編譯的函式（六類單精度包裝收的那種）；求解常數不用，聲壓是固定的。"""
-        impedances, pressure, mask = self.routes(single_precision=single_precision), np.moveaxis(self.pressure, 0, -1), self.mask
+        impedances, pressure, mask = self.routes(single_precision=single_precision), np.moveaxis(hand_pressure(self.constants), 0, -1), self.mask
 
         def total(theta: jax.Array, _solver: object, scoring: SixCategoryConstants) -> tuple[jax.Array, SixCategoryChainAux]:
             fem, normal, early, paris = (route.astype(jnp.complex128) for route in impedances(theta, scoring))
@@ -809,6 +764,10 @@ class HandSweep(NamedTuple):
     version: str = "SweepResult.v1"
 
 
+def hand_sweep(c: SixCategoryConstants, objective: DirectObjective) -> HandSweep:
+    return HandSweep(tuple(c.fem_frequencies_hz.tolist()), tuple(str(name) for name in c.source_ids), objective._receivers, hand_pressure(c))
+
+
 def scoring_room() -> ScoringRoom:
     whole = six_cases.scheme_case("whole")
     scene = whole.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})
@@ -819,6 +778,152 @@ def scoring_room() -> ScoringRoom:
     designs = designs_for(tuple(LINED[0] if wall is Wall.X0 else None for wall in Wall.all()), _settings(), kept=kept)
     objective = DirectObjective(constants, receivers=tuple(point.receiver_id for point in scheme.receiver_set.points))
     return ScoringRoom(constants, designs, objective, jnp.asarray(baseline_theta(designs), dtype=jnp.float64))
+
+
+# ---- 有實測表、有換材散射的那一間房 ----
+
+SIX_RULERS: Final = ("timbre_cost_jax_vs_python", "listening_area_cost_jax_vs_python", "reflections_cost_jax_vs_python",
+                     "reverberation_cost_jax_vs_python", "channel_matching_cost_jax_vs_python", "stage_one_objective_jax_vs_python")
+TARGET, SWAPPED, TUNED, KEPT_TABLE = "fixed:measured_no_imag", "x0@a", "x0@b", "y0"
+UNHIT: Final = ("x0@n", "x0@m")  # 沒有任何反射打到的兩小片：前一片可調、後一片保留分層原牆
+ORIGINAL = MaterialScattering(value=0.12, source="合成考卷：原方案這一區明填的散射")
+CARRIED: Final[Mapping[str, MaterialScattering | None]] = {
+    "value": MaterialScattering(value=0.85, source="合成考卷：材料庫那一筆帶的散射"),
+    "bands": MaterialScattering.model_validate({"source": "合成考卷：逐頻帶", "bands": [
+        {"frequency_hz": 250.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.9}]}),
+    "none": None}
+HOUSE_AIR, HOUSE_RANGES = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.0)
+
+
+@contextmanager
+def coarse_scoring() -> Iterator[None]:
+    """雙精度；晚期反射每面牆都分 2 格：搜尋用的常數與正式管線的兩處（中高頻混合、殘響）要同一個數，兩頭才對得起來。"""
+    with (doubles(), shared_plans(), patch.object(_six_category_build, "ART_N_PER_WALL_DEFAULT", 2),
+          patch.object(geometric_lane, "ART_N_PER_WALL_DEFAULT", 2), patch.object(three_lane_report, "ART_N_PER_WALL_DEFAULT", 2)):
+        yield
+
+
+def impedance_table(source: str, knots: Sequence[float], real: Sequence[float], imag: Sequence[float] | None, base: Assembly) -> Record:
+    points: list[Record] = [{"frequency_hz": f, "real_pa_s_m": 411.6 * r} for f, r in zip(knots, real, strict=True)]
+    for point, value in zip(points, imag or (), strict=imag is not None):
+        point["imag_pa_s_m"] = 411.6 * value
+    return {"kind": "measured_impedance", "base_assembly": base.model_dump(mode="json"), "source_and_conditions": source, "points": points}
+
+
+def written_back(scheme: Scheme, designs: Sequence[SurfaceDesign], theta: NDArray[np.floating]) -> Scheme:
+    """照搜尋的設計寫回方案（跟 ``final_schemes`` 同一條），寫成檔案再讀回來。"""
+    scattering = {designs[index].surface_id: item for index, item in design_scattering_overrides(designs).items()}
+    scene = scene_with_materials(scheme.scene, materials_from_surfaces(designs, theta, _settings()), scattering=scattering)
+    return scheme_from_document(json.loads(exported_scheme(scheme, scene, "0" * 32).model_dump_json()))
+
+
+def scheme_cells(scheme: Scheme) -> dict[str, SurfaceZone]:
+    """方案裡每一片（面片代號 → 那一格）。"""
+    return {f"{wall}@{zone.id}" if isinstance(zone, RectangleZone) else wall: zone
+            for wall, zones in (scheme.scene.surface_zones_by_wall or {}).items() for zone in zones}
+
+
+def scoring_looks(scheme: Scheme, c: SixCategoryConstants, designs: tuple[SurfaceDesign, ...]) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """搜尋打分時真的用的散射與實測遮罩：``DirectChainObjective`` 開頭叫的那一支。"""
+    plan = cast(direct_start.SearchPlan, SimpleNamespace(six=c, setup=SimpleNamespace(room=SimpleNamespace(scheme=scheme))))
+    found = direct_start._looks(plan, designs)
+    return found.scattering, found.constant_material
+
+
+def six_rulers(expected: NDArray[np.float64]) -> NDArray[np.float64]:
+    values = np.asarray([contract_value(name) for name in SIX_RULERS])
+    values[-1] *= max(abs(float(expected[-1])), 1.0)  # 低頻那把是相對的，近零用 1 當分母
+    return values
+
+
+class TableHouse(NamedTuple):
+    """那一間房（:func:`table_house`）與算過一次就留著的四路阻抗、搜尋分數、正式重評。"""
+
+    scheme: Scheme
+    six: SixCategoryConstants
+    objective: DirectObjective
+    theta: NDArray[np.float64]
+    kept: dict[str, SurfaceMaterial]
+    listed: MeasuredImpedance
+    compiled: dict[bool, Routes]
+    scored: dict[tuple[str, bool], DirectScore]
+    formal: dict[str, tuple[NDArray[np.float64], float]]
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(str(name) for name in self.six.patch_ids)
+
+    def designs(self, form: str = "none", mount: Mount = "rigid") -> tuple[SurfaceDesign, ...]:
+        """``x0@b``、``x0@n`` 貼可調的棉；剛背時 ``x0@a`` 整塊換成無虛部實測表（自帶 ``form`` 那種散射），其餘保留原牆。"""
+        found = designs_from_presets(tuple((name, START_PRESET if name in (TUNED, UNHIT[0]) else None) for name in self.names), _settings(), _presets(),
+                                     kept=self.kept, mount=mount)
+        listed = {TARGET: FixedCandidate(id=TARGET, material=self.listed.model_dump(mode="json"), scattering=CARRIED[form])}
+        return tuple(fixed_candidate_design(SWAPPED, TARGET, listed, mount) if item.surface_id == SWAPPED else item for item in found)
+
+    def routes(self, *, single: bool = False) -> Routes:
+        """整條頻軸的四路阻抗（編譯過的那一條）；散射不影響它，一種精度只算一次。"""
+        if single not in self.compiled:
+            impedances = four_route_impedances(self.designs(), self.six, air=HOUSE_AIR, ranges=HOUSE_RANGES, single_precision=single)
+            with jax.default_matmul_precision("highest"):
+                found = jax.jit(lambda theta: impedances(theta, self.six))(jnp.asarray(self.theta, dtype=jnp.float32 if single else jnp.float64))
+            self.compiled[single] = tuple(np.asarray(route) for route in found)
+        return self.compiled[single]
+
+    def state(self, form: str, *, single: bool = False) -> MaterialState:
+        return MaterialState(self.names, FourRoutes(*self.routes(single=single)), *scoring_looks(self.scheme, self.six, self.designs(form)))
+
+    def score(self, form: str, *, single: bool = False) -> DirectScore:
+        """搜尋那一邊的分數：直解每一點的評分那一段，聲壓換成手寫的。"""
+        if (form, single) not in self.scored:
+            self.scored[form, single] = self.objective.evaluate(hand_sweep(self.six, self.objective), self.state(form, single=single), need_derivative=False)
+        return self.scored[form, single]
+
+    def reference(self, form: str) -> tuple[NDArray[np.float64], float]:
+        """匯出方案用同一份聲壓走正式 numpy 管線重評的六類與總分。"""
+        if form not in self.formal:
+            exported = written_back(self.scheme, self.designs(form), self.theta)
+            self.formal[form] = six_cases.numpy_costs(six_cases.numpy_result(exported, np.transpose(hand_pressure(self.six), (1, 2, 0))))
+        return self.formal[form]
+
+    def agrees(self, costs: NDArray[np.float64], total: float, form: str) -> None:
+        """六類各在自己的尺內、總分在加權和內，都對匯出方案的正式重評。"""
+        expected, formal_total = self.reference(form)
+        rulers = six_rulers(expected)
+        assert np.all(np.isfinite(costs) & (np.abs(costs - expected) <= rulers)), (form, costs - expected, rulers)
+        assert abs(total - formal_total) <= float(np.dot(self.six.category_weights, rulers))
+
+
+def table_house() -> TableHouse:
+    """8×6×4 公尺的自編房：可調的棉、保留的分層原牆、帶虛部的實測原牆、待換上無虛部實測表的那一片，和兩小片沒有反射打到的牆。"""
+    base, size = six_cases.scheme_case("zoned"), Room(8.0, 6.0, 4.0)
+    zones = dict(base.scene.surface_zones_by_wall or {})
+    hard, wool = zones["x0"][1].material, zones["x0"][0].material
+    assert isinstance(hard, ConstantImpedance) and isinstance(wool, Assembly)
+    corners = {"a": ((0.0, 4.0), (0.0, 4.0)), "b": ((4.0, 6.0), (0.0, 3.8)), "n": ((4.0, 5.0), (3.8, 4.0)), "m": ((5.0, 6.0), (3.8, 4.0))}
+    zones["x0"] = tuple(RectangleZone(area="rectangle", id=name, u_m=u, v_m=v, material=hard if name == "a" else wool,
+                                      scattering=ORIGINAL if name == "a" else None) for name, (u, v) in corners.items())
+    zones["xL"] = (WholeWallZone(area="whole_wall", material=wool),)
+
+    def scheme_with(cells: Mapping[str, tuple[SurfaceZone, ...]]) -> Scheme:
+        return Scheme.model_validate(base.model_copy(update={"scene": base.scene.model_copy(update={
+            "room_m": size, "surface_zones_by_wall": dict(cells), "reflection_order_k": 1, "low_frequency_axis": LowFrequencyAxis.SEARCH})}).model_dump())
+
+    # 表的頻點：兩端剛好落在求值軸上（最低那一點低頻那一路也有），中間兩點不在任何軸上（考內插）。
+    axes = six_cases.constants(scheme_with(zones))
+    shared, union = np.intersect1d(axes.fem_frequencies_hz, axes.union_frequencies_hz), np.asarray(axes.union_frequencies_hz)
+    low, high = float(shared[len(shared) // 2]), float(union[3 * len(union) // 5])
+    middle = np.geomspace(low, high, 4)[1:3] * 1.013
+    assert not np.isin(middle, union).any()
+    knots = (low, float(middle[0]), float(middle[1]), high)
+    zones[KEPT_TABLE] = (WholeWallZone(area="whole_wall", material=MeasuredImpedance.model_validate(
+        impedance_table("合成考卷用表（非真實量測），有虛部", knots, (3.0, 5.5, 8.0, 4.0), (-2.0, -0.7, 0.4, 1.1), wool))),)
+    library = MeasuredTable.model_validate(impedance_table("合成考卷用表（非真實量測），沒有虛部", knots, (2.5, 6.0, 9.0, 3.5), None, wool))
+    assert library.imaginary_missing
+    scheme = scheme_with(zones)
+    c, kept = six_cases.constants(scheme), {name: zone.material for name, zone in scheme_cells(scheme).items()}
+    objective = DirectObjective(c, receivers=tuple(point.receiver_id for point in scheme.receiver_set.points))
+    found = TableHouse(scheme, c, objective, np.empty(0), kept, library.to_physics(), {}, {}, {})
+    return found._replace(theta=np.asarray(baseline_theta(found.designs()), dtype=np.float64))
 
 
 # ---- 真的命令列（慢卷）：不換任何一段 ----

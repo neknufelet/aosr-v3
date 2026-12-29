@@ -1,14 +1,17 @@
 """直解指定第幾張顯卡（本機重考卷，雲端不收，要真顯卡）：同一個輸入指定 0 號、1 號或不指定，帳本都一樣（#2216）。
 
 真的命令列（``python -m aosr.gradient.cli start --device gpu``）跑公開合成的 3.6 × 2.7 × 1.8 m 小房，換樣板段開一輪。兩本帳與結果檔去掉秒數（與含秒數的帳本摘要）後逐格比：
-決定（階段、候選、選了誰、接不接受、停在哪）一律逐格相同；數值要不要逐位元相同看對照組——同一種指定法連跑兩次自己就差末位
-（顯卡每跑不保證相同），就只比決定並印出差多少，不設容差。已經收斂時線搜尋多試一步或少試一步由末位決定，所以試步數也看對照組：
-對照組兩跑的試步數全都相同，被比的就要全都相同；對照組自己就差，才只印出來。
+1. 決定：每一個不是浮點數的格子（階段、試步數、候選、選了誰、接不接受、停在哪）一律逐格相同，對照組自己的兩跑也是；
+   數值變成空值、變成無限大或整格不見，也算決定不同。
+2. 數值：對照組（同一種指定法連跑兩次）每一格都相等時，被比的也要都相等；對照組自己就差末位（顯卡每跑不保證相同），
+   就只比決定並印出差多少，不設容差。
 
 pytest 自己不碰顯卡（請帶 ``JAX_PLATFORMS=cpu``）。一張卡就能跑第一題；第二題要兩張卡，只有一張時照實寫沒跑。
 """
 from __future__ import annotations
 
+import math
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
@@ -21,7 +24,9 @@ import pytest
 from aosr.config.material_gradient import SCHEME_MATERIAL
 from aosr.geometry.shoebox import Wall
 from aosr.gradient import folder_files, gpu_cards
-from aosr.gradient.result_documents import read_direct_project
+from aosr.gradient import material_gradient_ledger as ledger
+from aosr.gradient import template_ledger as templates
+from aosr.gradient.result_documents import read_direct_project, read_result
 from aosr.runtime import child_process_env, configure_gpu_probe, select_gpu
 from tests.engine import _direct_engine_cases as case
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -33,6 +38,8 @@ START, FAMILY = "glass_wool_48k_50mm_gap50", "glass_wool_48k"
 BOOKS: Final = (folder_files.LEDGER_FILE, folder_files.TEMPLATES_FILE, folder_files.RESULT_FILE)
 # 帳本檔的摘要：帳本裡有秒數，每跑都不同。
 TIMED: Final = ("/base_ledger_sha256", "/ledger_sha256", "/template_ledger_sha256")
+# 帳本把位置向量寫成十六進位浮點字串：那也是數值、不是決定。
+HEX_FLOAT: Final = re.compile(r"-?0x[0-9a-f]+(\.[0-9a-f]*)?p[-+][0-9]+")
 LIMIT_PROBE: Final = "import jax; print(jax.devices()[0].memory_stats()['bytes_limit'])"
 
 
@@ -45,36 +52,37 @@ class Outcome(NamedTuple):
 
 
 def flat(value: object, place: str = "") -> Iterator[tuple[str, object]]:
-    if isinstance(value, dict | list):
+    """每一格的位置與值；空的清單與空的表自己算一格。"""
+    if isinstance(value, dict | list) and value:
         for key, item in value.items() if isinstance(value, dict) else enumerate(value):
             yield from flat(item, f"{place}/{key}")
     else:
         yield place, value
 
 
-def is_number(value: object) -> bool:
-    """顯卡算出來的數值：浮點數，或帳本裡寫成十六進位浮點的字。"""
-    return isinstance(value, float) or (isinstance(value, str) and value.lstrip("-").startswith("0x"))
+def decision(value: object) -> tuple[str, object]:
+    """比決定時的樣子：有限的浮點數（含帳本寫成十六進位浮點的字）只留「這裡有一個數」，其餘連型別帶值照留。"""
+    if isinstance(value, float):
+        return ("數值", math.isfinite(value))
+    if isinstance(value, str) and HEX_FLOAT.fullmatch(value):
+        return ("十六進位數值", True)
+    return (type(value).__name__, value)
 
 
-def is_trial_count(place: str) -> bool:
-    return place.endswith("evaluations")
+def decisions(outcome: Outcome) -> dict[str, tuple[str, object]]:
+    return {place: decision(value) for place, value in outcome.cells.items()} | {"資料夾名": ("str", outcome.folder)}
 
 
 def assert_same(name: str, left: Outcome, right: Outcome, control: tuple[Outcome, Outcome]) -> None:
-    """代號與決定逐格相同；對照組兩跑試步數相同時，試步數也要相同；逐位元相同時，數值也要逐位元相同。"""
-    assert left.folder == right.folder and left.cells.keys() == right.cells.keys(), name
-    decided = {place for outcome in (left, right) for place, value in outcome.cells.items() if not is_number(value)}
-    trials = {place for place in decided if is_trial_count(place)}
-    assert trials, name
-    if any(control[0].cells[place] != control[1].cells[place] for place in trials):
-        decided -= trials
-    assert decided and {place: left.cells[place] for place in decided} == {place: right.cells[place] for place in decided}, name
+    """決定逐格相同（見檔頭）；``control`` 兩跑逐格相等時，數值也要逐格相等。"""
+    for label, one, other in (("對照組兩跑", *control), (name, left, right)):
+        mine, theirs = decisions(one), decisions(other)
+        assert mine == theirs, (label, {place: (mine.get(place), theirs.get(place)) for place in mine | theirs if mine.get(place) != theirs.get(place)})
     if control[0].cells == control[1].cells:
         assert left.cells == right.cells, name
         return
     moved = [place for place in left.cells if left.cells[place] != right.cells[place]]
-    sys.stderr.write(f"{name}：對照組自己就差末位，只比決定；數值與試步數不同的有 {len(moved)} 格，前幾格 {moved[:5]}\n")
+    sys.stderr.write(f"{name}：對照組自己就差末位，只比決定；數值不同的有 {len(moved)} 格，前幾格 {moved[:5]}\n")
 
 
 def searched(directory: Path, name: str, card: int | None) -> Outcome:
@@ -92,6 +100,10 @@ def searched(directory: Path, name: str, card: int | None) -> Outcome:
     assert ("只用第" not in done.said) if card is None else (f"只用第 {card} 號顯卡" in done.said), done.said
     (folder,) = case.search_folders(own / "root")
     assert read_direct_project(folder).device == DEVICE
+    ledger.read_ledger(folder / folder_files.LEDGER_FILE)
+    decided = [row.decision for row in templates.read_template_ledger(folder / folder_files.TEMPLATES_FILE)[1] if row.decision is not None]
+    assert decided and decided[0].quick_count > 0 and decided[0].outcomes, "換樣板段沒有求值就停了，考卷的設定要換"
+    assert decided[-1].total_evaluations == read_result(folder).template_evaluations
     cells = {place: value for book in BOOKS for place, value in flat(case.without_seconds(folder / book), book)
              if not place.endswith(TIMED)}
     return Outcome(folder.name, cells, done.said)
