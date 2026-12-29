@@ -1,0 +1,689 @@
+"""#2221：固定薄層直解全程留在顯存的那一條。沒有顯卡，用 ``_fake_cuda`` 那套假程式庫跑真的產品與真的核心原始碼。
+
+對照的答案都不是它自己：組裝跟處理器那一份 ``ReusedSystem`` 比逐位，解與導數跟處理器雙精度比同一把尺，殘差另外在處理器上用
+``fem_sweep.relative_residual`` 重算。真卡的數字、秒數與顯存由 ``slow_gpu_resident_card.py`` 驗。
+
+新模組一律在函式裡才匯入：還沒有它的那一版逐題紅，不是整檔收不進來。
+"""
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import sys
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, cast
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from aosr.physics import direct_api, fem_sweep, gpu_factor
+from aosr.physics.direct_api import (
+    BackendSettings, BackendUnavailable, DirectContractError, DirectSolveError, DirectSolver, SolverBackend, SweepResult, compare_sweeps,
+    formal_gpu_factor,
+)
+from aosr.physics.fem_slabs import CoefficientKind, ReusedSystem, SlabSystem, SolvedColumns
+from aosr.physics.fem_sweep import MAX_REFINEMENT_STEPS, relative_residual
+from tests.engine._fake_cuda import FakeCuda, Single, SpMMAlg
+from tests.engine.test_fem_adjoint import (
+    ALL_NAMES, FREQUENCIES, GRADIENT_RULER, LIMIT, PRESSURE_RULER, ROOMS, TARGET, Case, Complex, _factory, _gpu, _hand_case, _request, _room,
+    _room_answer, _slab_system, _solve,
+)
+from tests.engine.test_fem_adjoint import clean_process as clean_process
+
+if TYPE_CHECKING:
+    from aosr.physics.gpu_resident_sweep import Card, DeviceArray, ResidentSweep, Scope
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeCuda]:
+    """裝上假程式庫；考完一定要什麼都還了、也沒有用錯過。"""
+    found = FakeCuda()
+    found.install(monkeypatch)
+    yield found
+    assert found.misuses == [] and found.leaks == []
+
+
+def _formal() -> BackendSettings:
+    return BackendSettings(backend=SolverBackend.GPU_CUDSS, max_relative_residual=LIMIT, factor_factory=formal_gpu_factor(), refinement_target=TARGET)
+
+
+def _columns(case: Case, count: int) -> tuple[list[Complex], tuple[str, ...]]:
+    """只求值是 2 欄，連伴隨是 9 欄。"""
+    return [*case.loads, *case.samples.astype(np.complex128)][:count], ALL_NAMES[:count]
+
+
+def _sweep(case: Case, settings: BackendSettings | None = None) -> ResidentSweep:
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    return ResidentSweep(_slab_system(case), settings or _formal())
+
+
+def _loaded(case: Case, count: int = 9) -> ResidentSweep:
+    sweep, (loads, names) = _sweep(case), _columns(case, count)
+    sweep.load(loads, names=names)
+    return sweep
+
+
+def _recomputed(case: Case, row: Complex, frequency_hz: float, solved: SolvedColumns, count: int) -> list[float]:
+    """交回來的解，在處理器上用處理器組的矩陣從頭量一次殘差。"""
+    system = ReusedSystem(_slab_system(case)).at(row, frequency_hz)
+    return [relative_residual(system, solved.solutions[:, column], load) for column, load in enumerate(_columns(case, count)[0])]
+
+
+# ---- 走哪一條 ----
+
+def test_the_formal_factor_stays_on_the_card_and_every_other_factor_keeps_the_old_road(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    """指名正式 cuDSS 的走顯存那一條，不碰處理器組裝與舊的修正迴圈；處理器與考卷換進來的分解器照走原路，一次都不碰新的程式庫。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    case = _room("volume")
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("走錯路")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(direct_api, "ColumnSweep", refuse)
+        patched.setattr(direct_api, "ReusedSystem", refuse)
+        _solve(case, backend=_formal())
+    assert fake.kernels.count("assemble") == len(FREQUENCIES)
+    seen = len(fake.calls)
+    monkeypatch.setattr(ResidentSweep, "solve", refuse)
+    made, factory = _factory()
+    _solve(case, backend=_gpu(factory))
+    _solve(case)
+    assert len(made) == 1 and len(fake.calls) == seen
+
+
+def test_a_replaced_formal_factor_does_not_reach_the_card(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    """考卷把 ``gpu_factor.nvmath_factor`` 換成別的（別的考卷這樣模擬卡壞掉）：換上去的那一支要真的被叫到。"""
+    made, factory = _factory()
+    monkeypatch.setattr(gpu_factor, "nvmath_factor", factory)
+    _solve(_hand_case(), backend=_formal())
+    assert len(made) == 1 and fake.calls == []
+
+
+@pytest.mark.parametrize("need", [False, True])
+@pytest.mark.parametrize("material", list(ROOMS))
+def test_pressure_gradient_and_residuals_pass_the_same_rulers(fake: FakeCuda, material: str, need: bool) -> None:
+    """三種牆、只求值與連伴隨：聲壓與逐係數導數對處理器雙精度過同一把尺，殘差全部到修正目標，一頻至少修一步。"""
+    case = _room(material)
+    found = _solve(case, need=need, backend=_formal())
+    reference = _room_answer(material) if need else _solve(case, need=False)
+    difference = compare_sweeps(found, reference)
+    assert float(np.max(difference.pressure)) <= PRESSURE_RULER
+    assert (difference.gradient is not None) == need
+    if difference.gradient is not None:
+        assert float(np.max(difference.gradient)) <= GRADIENT_RULER
+    assert found.worst_residual <= TARGET and found.short_of_target_hz == () and min(found.refinement_steps) >= 1
+    assert found.residual_names == ALL_NAMES[:9 if need else 2]
+
+
+def test_active_coefficients_give_the_same_columns_as_the_full_gradient(fake: FakeCuda) -> None:
+    """只算一部分係數的導數：跟全部都算的那幾欄逐位相同，聲壓與殘差也相同。"""
+    case = _room("cloth")
+    whole = _solve(case, backend=_formal())
+    mask = np.arange(len(case.keys)) % 3 == 1
+    with DirectSolver() as solver:
+        request = dataclasses.replace(_request(case, solver.open_model(case.fixed), need=True, backend=_formal()), active_coefficients=mask)
+        part = solver.solve(request)
+    assert whole.dp_dc is not None and part.dp_dc is None and part.active_derivatives is not None
+    assert part.active_derivatives.values.tobytes() == whole.dp_dc[..., mask].tobytes()
+    assert part.pressure.tobytes() == whole.pressure.tobytes() and part.residual.tobytes() == whole.residual.tobytes()
+
+
+# ---- 核心：真的原始碼逐格核 ----
+
+@contextlib.contextmanager
+def _open_card() -> Iterator[tuple[Card, Scope]]:
+    from aosr.physics.gpu_resident_sweep import Card, Scope
+
+    card, scope = Card(), Scope()
+    try:
+        yield card, scope
+    finally:
+        card.sync()
+        scope.close()
+        card.close()
+
+
+def _read(card: Card, array: DeviceArray) -> NDArray[np.generic]:
+    host = np.empty(array.shape, dtype=array.dtype, order=array.order)
+    card.read(array, host)
+    return host
+
+
+@pytest.mark.parametrize("material", list(ROOMS))
+def test_the_assembled_matrix_equals_the_processor_bit_for_bit(fake: FakeCuda, material: str) -> None:
+    """亂數係數（連最後一位都要進位）、剛好是空氣的、只有實部或虛部的都有：雙精度逐位相同，單精度就是它四捨五入。"""
+    from aosr.physics.gpu_resident_sweep import _Matrix
+
+    case, random = _room(material), np.random.default_rng(2221)
+    slabs = _slab_system(case)
+    reference, count = ReusedSystem(slabs), len(case.keys)
+    neutral = np.array([kind.neutral for _, kind, _ in case.bases], dtype=np.complex128)
+    with _open_card() as (card, scope):
+        matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)
+        for frequency in (17.3, 63.0, 199.9):
+            row = random.normal(size=count) * 3.0 + 1j * random.normal(size=count)
+            some = np.where(random.random(count) < 0.5, neutral, row)
+            for turn, asked in enumerate((row, neutral, neutral + row.real, neutral + 1j * row.imag, some)):
+                changed = asked.astype(np.complex128)
+                matrix.fill(*slabs.numbers(changed, frequency))
+                expected = reference.at(changed, frequency).data
+                assert _read(card, matrix.values).tobytes() == expected.tobytes(), (material, frequency, turn)
+                assert _read(card, matrix.single).tobytes() == expected.astype(np.complex64).tobytes()
+
+
+def test_the_compiler_is_told_to_keep_multiply_and_add_apart(fake: FakeCuda) -> None:
+    """乘加併成一步會改掉末位；快速數學、把極小數當零也會。編譯選項逐格核，多給一格也要有人看過。"""
+    with _open_card():
+        assert fake.options == [{"std": "c++17", "arch": "sm_86", "fma": False, "ftz": False, "prec_div": True, "prec_sqrt": True}]
+
+
+def test_the_kernel_source_would_show_a_fused_multiply_add(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐位那一題有沒有牙：准編譯器併乘加，同一份原始碼組出來的矩陣就跟處理器差在末位。"""
+    from aosr.physics.gpu_resident_sweep import _Matrix
+
+    original = fake.core.ProgramOptions
+    monkeypatch.setattr(fake.core, "ProgramOptions", lambda **options: original(**(options | {"fma": True})))
+    case = _room("cloth")
+    slabs, row = _slab_system(case), (np.random.default_rng(5).normal(size=len(case.keys)) * (1.3 + 0.7j)).astype(np.complex128)
+    with _open_card() as (card, scope):
+        matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)
+        matrix.fill(*slabs.numbers(row, 63.0))
+        assert _read(card, matrix.values).tobytes() != ReusedSystem(slabs).at(row, 63.0).data.tobytes()
+
+
+def test_vector_kernels_equal_the_same_arithmetic_on_the_processor(fake: FakeCuda) -> None:
+    """長到要用第二層分組的向量：換排法、縮放、相減逐位相同；平方和與最大模方對處理器同一個算式。"""
+    from aosr.physics.gpu_resident_sweep import _GROUP, _SPAN, Use
+
+    size, columns = _SPAN * _GROUP * 2 + 77, 3
+    shape, random = (size, columns), np.random.default_rng(7)
+    loads, product = (random.normal(size=shape) + 1j * random.normal(size=shape) for _ in range(2))
+    chunks = -(-size // _SPAN)
+    groups = -(-chunks // _GROUP)
+    assert groups == 3
+    with _open_card() as (card, scope):
+        b, p = card.upload(scope, "b", loads), card.upload(scope, "p", product)
+        r, u = (card.empty(scope, name, np.complex128, shape) for name in "ru")
+        single = card.empty(scope, "s", np.complex64, shape, "F")
+        parts, sums = (card.empty(scope, "加", np.complex128, (count, columns)) for count in (chunks, groups))
+        card.run("residual_parts", chunks * columns, size, columns, Use(b, np.complex128, shape), Use(p, np.complex128, shape),
+                 Use(r, np.complex128, shape, written=True), Use(parts, np.complex128, (chunks, columns), written=True))
+        card.run("gather_parts", groups * columns, chunks, columns, Use(parts, np.complex128, (chunks, columns)),
+                 Use(sums, np.complex128, (groups, columns), written=True))
+        difference = loads - product
+        squares = difference.real * difference.real + difference.imag * difference.imag
+        assert _read(card, r).tobytes() == difference.tobytes()
+        found = np.asarray(_read(card, sums), dtype=np.complex128)
+        assert found.real.sum(axis=0) == pytest.approx(squares.sum(axis=0), rel=1e-13)
+        assert found.imag.max(axis=0).tolist() == squares.max(axis=0).tolist()
+        factor, scale = 1.0 / 3.7, 0.3
+        card.run("lower_columns", size * columns, size, columns, Use(r, np.complex128, shape), factor, Use(single, np.complex64, shape, "F", written=True))
+        lowered = np.empty(shape, dtype=np.complex64)
+        lowered.real, lowered.imag = difference.real * factor, difference.imag * factor
+        assert _read(card, single).tobytes("F") == lowered.tobytes("F")
+        added = np.empty(shape, dtype=np.complex128)
+        added.real, added.imag = lowered.real.astype(np.float64) * scale, lowered.imag.astype(np.float64) * scale
+        for fresh, expected in ((1, added), (0, added + added)):
+            card.run("raise_columns", size * columns, size, columns, Use(single, np.complex64, shape, "F"), scale, fresh,
+                     Use(u, np.complex128, shape, written=True))
+            assert _read(card, u).tobytes() == expected.tobytes()
+
+
+# ---- 收不收：跟原來同一套規則 ----
+
+def _times(factor: float) -> Callable[[Single, int], Single]:
+    return lambda found, turn: np.asarray(found * np.float32(factor), dtype=np.complex64)
+
+
+def test_the_returned_residual_belongs_to_the_returned_solution(fake: FakeCuda) -> None:
+    """每次回代都少兩成：停下來時殘差離捨入誤差還遠，交回的殘差跟在處理器上拿交回的解重算的對得到百分之一；沿用上一步的會差五倍。"""
+    fake.spoil = _times(0.8)
+    settings, case = dataclasses.replace(_formal(), max_relative_residual=1e-3, refinement_target=1e-3), _room("cloth")
+    loads, names = _columns(case, 9)
+    with _sweep(case, settings) as sweep:
+        sweep.load(loads, names=names)
+        for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True):
+            solved = sweep.solve(row, frequency)
+            assert solved.refinement_steps >= 3 and 1e-5 < max(solved.residuals) <= 1e-3
+            assert list(solved.residuals) == pytest.approx(_recomputed(case, row, frequency, solved, 9), rel=1e-2)
+
+
+def test_an_exact_first_answer_still_counts_one_step_and_is_not_solved_again(fake: FakeCuda) -> None:
+    """單位矩陣乘二：單精度初解一格不差、殘差剛好是零，仍然記一步，而且不拿零去除、不再回代。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    slabs = SlabSystem(indptr=np.arange(4, dtype=np.int32), indices=np.arange(3, dtype=np.int32), stiffness=np.full(3, 2.0), mass=np.zeros(3),
+                       basis_offsets=np.array([0, 1], dtype=np.int64), basis_slots=np.zeros(1, dtype=np.int32), basis_values=np.ones(1),
+                       kinds=(CoefficientKind.STIFFNESS,), sound_speed_m_s=343.0, density_kg_m3=1.2)
+    with ResidentSweep(slabs, _formal()) as sweep:
+        sweep.load([np.array([1.0, 0.0, 4.0j])], names=("source:L0",))
+        solved = sweep.solve(np.ones(1, dtype=np.complex128), 40.0)
+        assert solved.residuals == (0.0,) and solved.refinement_steps == 1
+        assert solved.solutions[:, 0].tolist() == [0.5, 0.0, 2.0j]
+    assert fake.cudss.phases.count(fake.cudss.Phase.SOLVE) == 1
+
+
+def test_a_good_enough_first_answer_is_still_refined_once(fake: FakeCuda) -> None:
+    """把目標放鬆到千分之一，單精度初解（約千萬分之一）仍然不能直接收：至少修一步，收下的是修過的那一個。"""
+    settings, case = dataclasses.replace(_formal(), max_relative_residual=1e-3, refinement_target=1e-3), _room("volume")
+    loads, names = _columns(case, 2)
+    with _sweep(case, settings) as sweep:
+        sweep.load(loads, names=names)
+        solved = sweep.solve(case.coefficients[0], FREQUENCIES[0])
+        assert solved.refinement_steps == 1 and max(solved.residuals) < 1e-10
+
+
+def test_stopping_between_target_and_limit_is_accepted_but_listed(fake: FakeCuda, capsys: pytest.CaptureFixture[str]) -> None:
+    """每修一步只剩八分之一：修滿十步停在目標與上限之間，照收，但頻點要列名、關掉時講出來。"""
+    fake.spoil = _times(0.875)
+    case = _hand_case()
+    result = _solve(case, backend=_formal())
+    assert result.refinement_steps == (MAX_REFINEMENT_STEPS,) * 2 and TARGET < result.worst_residual <= LIMIT
+    assert result.short_of_target_hz == case.frequencies == tuple(fem_sweep._GpuFactory.short_of_target)
+    assert "沒到修正目標（照收）：40、100 Hz" in capsys.readouterr().err
+
+
+def test_a_residual_beyond_the_limit_is_refused_by_name(fake: FakeCuda) -> None:
+    """每修一步還剩一半：修滿十步遠遠超過上限，報錯點名頻率與右側，模型的識別作廢、全部還掉。"""
+    fake.spoil = _times(0.5)
+    case = _hand_case()
+    with DirectSolver() as solver:
+        model = solver.open_model(case.fixed)
+        with pytest.raises(DirectSolveError, match=r"40\.0 Hz.*右側 source:L0.*殘差"):
+            solver.solve(_request(case, model, need=True, backend=_formal()))
+        assert fake.leaks == []
+        with pytest.raises(DirectContractError):
+            solver.solve(_request(case, model, need=True, backend=_formal()))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_one_non_finite_entry_anywhere_is_refused(fake: FakeCuda, bad: float) -> None:
+    """一格非數字或無限大，不論在哪一欄、第幾次回代：不能被最大值那一格吃掉。"""
+    def spoil(found: Single, turn: int) -> Single:
+        changed = found.copy()
+        if turn == 2:
+            changed[len(changed) // 2, 5] = bad
+        return changed
+
+    fake.spoil = spoil
+    case = _room("volume")
+    with _loaded(case) as sweep, pytest.raises(DirectSolveError, match=ALL_NAMES[5]):
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+
+
+def test_the_product_is_the_reproducible_algorithm_and_prepared_once(fake: FakeCuda) -> None:
+    """官方只保證 ``CSR_ALG3`` 重跑逐位相同：整場只用它，前處理一種欄數只做一次；同一題算兩次，解與殘差逐位相同。"""
+    fake.spoil = _times(1.0 - 1e-3)
+    case, answers = _room("piston"), []
+    for _ in range(2):
+        prepared = fake.cusparse.prepared
+        with _loaded(case) as sweep:
+            solved = [sweep.solve(row, frequency) for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True)]
+            answers.append((solved[-1].solutions.tobytes(), [found.residuals for found in solved]))
+        assert fake.cusparse.prepared == prepared + 1
+    assert answers[0] == answers[1]
+    assert set(fake.algorithms) == {int(SpMMAlg.CSR_ALG3)}
+
+
+def test_every_frequency_is_ordered_once_and_factored_from_scratch(fake: FakeCuda) -> None:
+    """排程整場一次；每一頻都是完整的分解。每一個解只乘一次矩陣。"""
+    case = _room("volume")
+    with _loaded(case) as sweep:
+        steps = [sweep.solve(row, frequency).refinement_steps for row, frequency in zip(case.coefficients, FREQUENCIES, strict=True)]
+        assert sweep.refinement_steps == steps and sweep.short_of_target == []
+    phase = fake.cudss.Phase
+    assert fake.cudss.phases[0] == phase.ANALYSIS and fake.cudss.phases.count(phase.ANALYSIS) == 1
+    assert fake.cudss.phases.count(phase.FACTORIZATION) == len(FREQUENCIES)
+    assert fake.cusparse.products == sum(count + 1 for count in steps)
+
+
+# ---- 裸位址：一格不合就不交出去 ----
+
+def _wrong_uses(card: Card, scope: Scope) -> dict[str, Callable[[], list[int]]]:
+    """每一條都是真的會讓程式庫讀寫到別處的寫法。"""
+    from aosr.physics.gpu_resident_sweep import DeviceArray, Scope, Use
+
+    good, column = card.empty(scope, "好的", np.complex128, (6, 2)), card.empty(scope, "欄優先", np.complex64, (6, 2), "F")
+    places, other = card.upload(scope, "位置", np.arange(3, dtype=np.int32)), Scope()
+    gone = card.empty(other, "放掉的", np.complex128, (6, 2))
+    other.close()
+    inside, zero = DeviceArray("疊著的", good.address + 32, np.dtype(np.complex128), (4, 2), "C"), DeviceArray("空位址", 0, good.dtype, (6, 2), "C")
+    card._live[inside.address] = inside
+    scope.own(inside, lambda array: card._live.pop(array.address))
+    copied = dataclasses.replace(good)
+    return {
+        "複數當成單精度": lambda: card.places(Use(good, np.complex64, (6, 2))),
+        "複數當成實數": lambda: card.places(Use(good, np.float64, (6, 2))),
+        "整數位置當成小數": lambda: card.places(Use(places, np.float64, (3,))),
+        "少一欄": lambda: card.places(Use(good, np.complex128, (6, 1))),
+        "多一列": lambda: card.places(Use(good, np.complex128, (7, 2))),
+        "攤成一維": lambda: card.places(Use(good, np.complex128, (12,))),
+        "列優先當成欄優先": lambda: card.places(Use(good, np.complex128, (6, 2), "F")),
+        "欄優先當成列優先": lambda: card.places(Use(column, np.complex64, (6, 2))),
+        "已經放掉": lambda: card.places(Use(gone, np.complex128, (6, 2))),
+        "空位址": lambda: card.places(Use(zero, np.complex128, (6, 2))),
+        "不是這張卡登記的那一個": lambda: card.places(Use(copied, np.complex128, (6, 2))),
+        "要寫的就是要讀的": lambda: card.places(Use(good, np.complex128, (6, 2)), Use(good, np.complex128, (6, 2), written=True)),
+        "要寫的疊到要讀的": lambda: card.places(Use(good, np.complex128, (6, 2), written=True), Use(inside, np.complex128, (4, 2))),
+    }
+
+
+def test_every_wrong_use_of_a_device_address_is_refused(fake: FakeCuda) -> None:
+    """型別、形狀、排法、死活、空位址、疊在一起，每一種都在交出去之前拒；對的那幾種照給。"""
+    from aosr.physics.gpu_resident_sweep import DeviceError, Use
+
+    with _open_card() as (card, scope):
+        let_through = []
+        for name, ask in _wrong_uses(card, scope).items():
+            try:
+                ask()
+            except DeviceError:
+                continue
+            let_through.append(name)
+        assert let_through == []
+        fine = card.empty(scope, "好的", np.complex128, (6, 2))
+        assert card.places(Use(fine, np.complex128, (6, 2)), Use(fine, np.complex128, (6, 2))) == [fine.address] * 2  # 都只讀，可以是同一塊
+        assert (fine.lead, card.empty(scope, "欄優先", np.complex64, (6, 2), "F").lead) == (2, 6)
+
+
+@pytest.mark.parametrize("shape", [(), (0,), (0, 2), (6, 0)])
+def test_an_empty_block_is_never_allocated(fake: FakeCuda, shape: tuple[int, ...]) -> None:
+    from aosr.physics.gpu_resident_sweep import DeviceError
+
+    with _open_card() as (card, scope):
+        before = len(fake.calls)
+        with pytest.raises(DeviceError, match="空的"):
+            card.empty(scope, "空的", np.complex128, shape)
+        assert len(fake.calls) == before
+
+
+def test_a_kernel_with_a_wrong_block_is_not_launched(fake: FakeCuda) -> None:
+    from aosr.physics.gpu_resident_sweep import DeviceError, Use
+
+    with _open_card() as (card, scope):
+        values, out = card.empty(scope, "雙", np.complex128, (4,)), card.empty(scope, "單", np.complex64, (4,))
+        with pytest.raises(DeviceError):
+            card.run("lower_matrix", 4, 4, Use(values, np.complex128, (4,)), Use(out, np.complex128, (4,), written=True))
+        assert fake.kernels == []
+
+
+def _host_blocks() -> dict[str, NDArray[np.generic]]:
+    right = np.zeros((6, 2), dtype=np.complex128)
+    locked = right.copy()
+    locked.flags.writeable = False
+    return {"型別": right.astype(np.complex64), "形狀": np.zeros((2, 6), dtype=np.complex128), "欄優先": np.asfortranarray(right),
+            "跳著放": np.zeros((6, 4), dtype=np.complex128)[:, ::2], "不可寫": locked}
+
+
+@pytest.mark.parametrize("name", list(_host_blocks()))
+def test_the_host_side_of_a_copy_is_checked_too(fake: FakeCuda, name: str) -> None:
+    """搬進搬出的主機那一頭：型別、形狀、排法不合都拒；不可寫的只能拿來搬上去。"""
+    from aosr.physics.gpu_resident_sweep import DeviceError
+
+    host = _host_blocks()[name]
+    with _open_card() as (card, scope):
+        array = card.empty(scope, "一塊", np.complex128, (6, 2))
+        seen = fake.calls.count("cudaMemcpyAsync")
+        with pytest.raises(DeviceError):
+            card.read(array, host)
+        if name != "不可寫":
+            with pytest.raises(DeviceError):
+                card.write(array, host)
+        assert fake.calls.count("cudaMemcpyAsync") == seen
+
+
+def test_the_library_calls_check_their_blocks_before_every_use(fake: FakeCuda) -> None:
+    """描述裡記的是裸位址：矩陣、向量或前處理那一塊暫存先被放掉，下一次乘或回代之前就要停。"""
+    from aosr.physics.gpu_resident_sweep import DeviceError
+
+    case = _room("volume")
+    for victim in ("矩陣乘法的暫存", "解", "單精度右側", "雙精度矩陣"):
+        with _loaded(case) as sweep:
+            sweep.solve(case.coefficients[0], FREQUENCIES[0])
+            card, columns = sweep._card, sweep._columns
+            assert card is not None and columns is not None
+            address = next(place for place, array in card._live.items() if array.what == victim)
+            taken = card._live.pop(address)
+            products, phases = fake.cusparse.products, len(fake.cudss.phases)
+            with pytest.raises(DeviceError, match=victim):
+                (columns._factor.solve if victim == "單精度右側" else columns._product)()
+            assert (fake.cusparse.products, len(fake.cudss.phases)) == (products, phases)
+            card._live[address] = taken
+
+
+# ---- 還乾淨 ----
+
+def test_closing_returns_everything_and_can_be_repeated(fake: FakeCuda) -> None:
+    case = _room("volume")
+    sweep = _loaded(case)
+    solved = sweep.solve(case.coefficients[0], FREQUENCIES[0])
+    kept = solved.solutions.copy()
+    assert fake.leaks != []
+    for _ in range(3):
+        sweep.close()
+        assert fake.leaks == [] and fake.live_bytes == 0
+    assert solved.solutions.tobytes() == kept.tobytes()  # 主機那一塊還在交出去的人手上
+    with pytest.raises(DirectSolveError, match="已關閉"):
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+    loads, names = _columns(case, 2)
+    with pytest.raises(DirectSolveError, match="已關閉"):
+        sweep.load(loads, names=names)
+
+
+def test_closing_before_the_first_solve_never_touches_the_card(fake: FakeCuda) -> None:
+    _loaded(_room("volume")).close()
+    assert fake.calls == []
+
+
+def _short_run() -> None:
+    """2 欄再 4 欄各解一頻：建立、換欄、關閉全部走過。"""
+    case = _hand_case()
+    columns = [*case.loads, *case.samples.astype(np.complex128)]
+    with _sweep(case) as sweep:
+        for count in (2, 4):
+            sweep.load(columns[:count], names=[f"右側 {index}" for index in range(count)])
+            sweep.solve(case.coefficients[0], 40.0)
+
+
+def test_a_failure_at_any_library_call_leaves_nothing_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """整場的每一次程式庫呼叫各失敗一次：每一次都要報錯，而且除了那一樣真的放不掉的，其餘全部還掉、之後也沒有再用到。"""
+    clean = FakeCuda()
+    clean.install(monkeypatch)
+    _short_run()
+    assert clean.leaks == [] and clean.misuses == [] and len(clean.calls) > 100
+    for turn, name in enumerate(clean.calls, start=1):
+        fake = FakeCuda()
+        fake.install(monkeypatch)
+        fake.fail_at = turn
+        with pytest.raises(Exception, match="失敗|放不掉"):
+            _short_run()
+        assert fake.leaks == [] and fake.misuses == [] and fake.live_bytes == 0, (turn, name, fake.leaks, fake.misuses)
+        assert len(fake.refused) == int(name == "cudaFree" or name.startswith("放掉")), (turn, name, fake.refused)
+
+
+def test_everything_else_is_returned_when_one_release_keeps_failing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """每一種資源各試一次「怎麼放都放不掉」：其餘的照放，最後把錯報出來，再關一次不會重放。"""
+    case = _room("volume")
+    for name in ("cudaFree", "放掉cuDSS 描述", "放掉cuDSS 資料", "放掉cuDSS 設定", "放掉cuDSS", "放掉cuSPARSE 向量", "放掉cuSPARSE 矩陣", "放掉cuSPARSE", "放掉工作序列"):
+        fake = FakeCuda()
+        fake.install(monkeypatch)
+        sweep = _loaded(case)
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+        fake.fail_on = name
+        with pytest.raises(Exception, match="失敗|放不掉"):
+            sweep.close()
+        assert fake.leaks == [] and fake.misuses == [] and fake.refused, name
+        seen = len(fake.calls)
+        sweep.close()
+        assert len(fake.calls) == seen
+
+
+def test_switching_between_two_and_nine_columns_rebuilds_and_never_holds_both(fake: FakeCuda) -> None:
+    """2 → 9 → 2 → 9 欄：每一次都重建、答案都對，佔的顯存回到原來那麼多，任何時候都不會兩份分解同時在卡上。"""
+    case, held, peaks = _room("cloth"), dict[int, int](), list[int]()
+    row, frequency = case.coefficients[1], FREQUENCIES[1]
+    with _sweep(case) as sweep:
+        for count in (2, 9, 2, 9):
+            loads, names = _columns(case, count)
+            sweep.load(loads, names=names)
+            fake.peak_bytes = 0
+            solved = sweep.solve(row, frequency)
+            assert solved.solutions.shape == (case.fixed.size, count)
+            assert max(_recomputed(case, row, frequency, solved, count)) <= TARGET
+            assert held.setdefault(count, fake.live_bytes) == fake.live_bytes
+            peaks.append(fake.peak_bytes)
+            assert sum(kind == "cuDSS" for kind, _ in fake.handles.values()) == 1
+    assert fake.cusparse.prepared == 4 and held[2] < held[9] == max(peaks)
+
+
+def test_new_loads_of_the_same_width_are_used_without_rebuilding(fake: FakeCuda) -> None:
+    """欄數沒變只換右側：不重新排程，但解的一定是新的那幾個，殘差照新的長度除。"""
+    case = _room("volume")
+    loads, names = _columns(case, 9)
+    row, frequency = case.coefficients[0], FREQUENCIES[0]
+    system = ReusedSystem(_slab_system(case)).at(row, frequency)
+    with _sweep(case) as sweep:
+        for scale in (1.0, 1e3):
+            changed = [load * scale * (1.0 + column) for column, load in enumerate(loads)]
+            sweep.load(changed, names=names)
+            solved = sweep.solve(row, frequency)
+            assert max(relative_residual(system, solved.solutions[:, column], load) for column, load in enumerate(changed)) <= TARGET
+    assert fake.cusparse.prepared == 1
+
+
+def test_an_interruption_returns_everything(fake: FakeCuda) -> None:
+    """使用者按中斷（不是一般的錯）也要還乾淨、不再收題。"""
+    def interrupt(found: Single, turn: int) -> Single:
+        raise KeyboardInterrupt
+
+    fake.spoil = interrupt
+    case = _room("volume")
+    sweep = _loaded(case)
+    with pytest.raises(KeyboardInterrupt):
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+    assert fake.leaks == []
+    with pytest.raises(DirectSolveError, match="已關閉"):
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+
+
+# ---- 用不了就照實講，不換處理器 ----
+
+@pytest.mark.parametrize("missing", ["cuda", "cuda.bindings", "nvmath.bindings"])
+def test_a_missing_package_is_a_named_error(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    monkeypatch.setitem(cast("dict[str, object]", sys.modules), missing, None)
+    with pytest.raises(BackendUnavailable, match="顯卡不能用"):
+        _solve(_hand_case(), backend=_formal())
+
+
+def test_running_out_of_card_memory_names_the_block_and_returns_the_rest(fake: FakeCuda) -> None:
+    case = _room("volume")
+    with _loaded(case, 2) as sweep:
+        sweep.solve(case.coefficients[0], FREQUENCIES[0])
+        fake.full_after = fake.live_bytes
+        loads, names = _columns(case, 9)
+        sweep.load(loads, names=names)
+        with pytest.raises(BackendUnavailable, match="顯存不夠"):
+            sweep.solve(case.coefficients[0], FREQUENCIES[0])
+        assert fake.leaks == []
+
+
+def test_a_process_registered_for_stage_four_is_refused_before_the_card(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fem_sweep._GpuFactory, "max_relative_residual", LIMIT)
+    with pytest.raises(BackendUnavailable, match="已經替 04 登記過"):
+        _solve(_hand_case(), backend=_formal())
+    assert fake.calls == []
+
+
+def _bad_loads() -> dict[str, tuple[list[Complex], tuple[str, ...]]]:
+    one = np.array([1.0, 2.0j, 0.5])
+    return {"沒有右側": ([], ()), "名字少一個": ([one, one], ("a",)), "短一格": ([one, one[:1]], ("a", "b")), "全是零": ([one, one * 0.0], ("a", "b")),
+            "非數字": ([one * np.nan], ("a",)), "平方會掉成零": ([one * 1e-170], ("a",))}
+
+
+@pytest.mark.parametrize("name", list(_bad_loads()))
+def test_bad_loads_are_refused_before_the_card(fake: FakeCuda, name: str) -> None:
+    """算不出相對殘差的右側先拒：平方和在卡上直接相加，太小的會掉成零、看起來像解對了。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    slabs = SlabSystem(indptr=np.arange(4, dtype=np.int32), indices=np.arange(3, dtype=np.int32), stiffness=np.full(3, 2.0), mass=np.zeros(3),
+                       basis_offsets=np.zeros(1, dtype=np.int64), basis_slots=np.zeros(0, dtype=np.int32), basis_values=np.zeros(0),
+                       kinds=(), sound_speed_m_s=343.0, density_kg_m3=1.2)
+    loads, names = _bad_loads()[name]
+    with ResidentSweep(slabs, _formal()) as sweep:
+        with pytest.raises(DirectContractError, match="右側"):
+            sweep.load(loads, names=names)
+        with pytest.raises(DirectContractError, match="還沒交右側"):
+            sweep.solve(np.zeros(0, dtype=np.complex128), 40.0)
+    assert fake.calls == []
+
+
+def test_bad_coefficients_are_refused_and_the_card_stays_usable(fake: FakeCuda) -> None:
+    case = _hand_case()
+    with _loaded(case, 2) as sweep:
+        with pytest.raises(DirectContractError, match="係數"):
+            sweep.solve(case.coefficients[0][:-1], 40.0)
+        assert max(sweep.solve(case.coefficients[0], 40.0).residuals) <= TARGET
+
+
+def test_only_a_complete_cudss_setting_is_accepted() -> None:
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    with pytest.raises(DirectContractError, match="gpu_cudss"):
+        ResidentSweep(_slab_system(_hand_case()), BackendSettings(backend=SolverBackend.CPU_PYDISO, max_relative_residual=LIMIT, cpu_threads=1))
+
+
+def test_a_model_without_any_coefficient_is_solved_too(fake: FakeCuda) -> None:
+    """整間都是硬牆：疊表是空的，仍然不准把空位址交給核心。"""
+    from aosr.physics.gpu_resident_sweep import ResidentSweep
+
+    case = _room("volume")
+    fixed = case.fixed
+    slabs = SlabSystem(indptr=fixed.indptr, indices=fixed.indices, stiffness=fixed.stiffness, mass=fixed.mass, basis_offsets=np.zeros(1, dtype=np.int64),
+                       basis_slots=np.zeros(0, dtype=np.int32), basis_values=np.zeros(0), kinds=(), sound_speed_m_s=343.0, density_kg_m3=1.2)
+    none, (loads, names) = np.zeros(0, dtype=np.complex128), _columns(case, 2)
+    with ResidentSweep(slabs, _formal()) as sweep:
+        sweep.load(loads, names=names)
+        solved = sweep.solve(none, 47.0)
+        system = ReusedSystem(slabs).at(none, 47.0)
+        assert max(relative_residual(system, solved.solutions[:, column], load) for column, load in enumerate(loads)) <= TARGET
+
+
+def test_the_solution_handed_out_is_read_only_and_reused(fake: FakeCuda) -> None:
+    """交出去的是整場重用的那一塊、不可寫：解下一頻就被蓋掉，不會每頻多配一塊大的。"""
+    case = _room("volume")
+    with _loaded(case) as sweep:
+        first = sweep.solve(case.coefficients[0], FREQUENCIES[0]).solutions
+        kept = first.copy()
+        second = sweep.solve(case.coefficients[1], FREQUENCIES[1]).solutions
+        assert not first.flags.writeable and np.shares_memory(first, second) and first.tobytes() != kept.tobytes()
+
+
+def test_the_solution_can_be_picked_up_on_the_card(fake: FakeCuda) -> None:
+    """日後要在卡上接著算伴隨的人從這裡接：解還在顯存、跟交回主機的那一份逐位相同，關掉之後就不能再用。"""
+    from aosr.physics.gpu_resident_sweep import DeviceError, Use
+
+    case = _room("volume")
+    slabs, sweep = _slab_system(case), _loaded(case)
+    kept = sweep._solved(*slabs.numbers(case.coefficients[0], FREQUENCIES[0]), FREQUENCIES[0])
+    card, shape = sweep._card, (case.fixed.size, 9)
+    assert card is not None and card.places(Use(kept.solutions, np.complex128, shape)) == [kept.solutions.address]
+    assert _read(card, kept.solutions).tobytes() == sweep._fetched(kept).tobytes() and max(kept.residuals) <= TARGET
+    sweep.close()
+    with pytest.raises(DeviceError):
+        card.places(Use(kept.solutions, np.complex128, shape))
+
+
+def test_value_gradient_value_through_the_public_entry(fake: FakeCuda) -> None:
+    """公開入口連續三題（求值、連伴隨、求值）：同一套資源只拿一次卡，兩次求值逐位相同，關掉就還乾淨。"""
+    case, results = _room("piston"), list[SweepResult]()
+    with DirectSolver() as solver:
+        model = solver.open_model(case.fixed)
+        for need in (False, True, False):
+            results.append(solver.solve(_request(case, model, need=need, backend=_formal())))
+        assert fake.calls.count("Device") == 1 and fake.cusparse.prepared == 3
+    assert results[0].pressure.tobytes() == results[2].pressure.tobytes()
+    assert float(np.max(compare_sweeps(results[1], _room_answer("piston")).pressure)) <= PRESSURE_RULER

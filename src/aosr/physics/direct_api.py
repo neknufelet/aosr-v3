@@ -50,10 +50,11 @@ from aosr.physics.fem_shell import assemble_shell_operators, facets_of, field_pr
 from aosr.physics.fem_slabs import BackendSettings as BackendSettings
 from aosr.physics.fem_slabs import BackendUnavailable as BackendUnavailable
 from aosr.physics.fem_slabs import CoefficientKind as CoefficientKind
-from aosr.physics.fem_slabs import ColumnSweep, ReusedSystem, SlabSystem, require_supported
+from aosr.physics.fem_slabs import ColumnSweep, ReusedSystem, SlabSystem, SolvedColumns, require_supported
 from aosr.physics.fem_slabs import DirectSolveError as DirectSolveError
 from aosr.physics.fem_slabs import SolverBackend as SolverBackend
 from aosr.physics.fem_sweep import FactorFactory
+from aosr.physics.gpu_resident_sweep import ResidentSweep
 
 FIXED_MODEL_VERSION = "FixedModel.v1"
 SWEEP_INPUT_VERSION = "SweepInput.v1"
@@ -706,10 +707,15 @@ def compare_along_sizes(candidate: SweepResult, reference: SweepResult, dc_dsize
 
 # ---- 求解 ----
 
+# 匯入時就綁住：指名用這一支的，才走全程留在顯存的那一條；別的分解器只收得下主機的矩陣，照走原路。
+_CUDSS = gpu_factor.nvmath_factor
+
+
 class _OpenModel:
     """開著的模型：組裝器、右側與這一套求解的分解資源。右側另存可寫的一份，分解器的介面不收唯讀陣列。
 
-    逐頻的矩陣整場重用同一張，跟分解資源一起放掉。"""
+    指名正式 cuDSS 的走 :class:`~aosr.physics.gpu_resident_sweep.ResidentSweep`，矩陣在顯存裡組；其餘的在處理器組，逐頻的矩陣整場
+    重用同一張，跟分解資源一起放掉。"""
 
     def __init__(self, fixed: FixedModel) -> None:
         self.fixed = fixed
@@ -717,19 +723,27 @@ class _OpenModel:
         self._loads = [row.copy() for row in fixed.loads]
         self._sampling = fixed.samples.astype(np.complex128)  # 取樣每頻都要乘複數的解；先換一次，不讓每一頻各換一份
         self._matrix: ReusedSystem | None = None
-        self._sweep: ColumnSweep | None = None
+        self._sweep: ColumnSweep | ResidentSweep | None = None
 
     def close(self) -> None:
         sweep, self._sweep, self._matrix = self._sweep, None, None
         if sweep is not None:
             sweep.close()
 
-    def _sweep_for(self, settings: BackendSettings) -> ColumnSweep:
+    def _sweep_for(self, settings: BackendSettings) -> ColumnSweep | ResidentSweep:
         """同一套設定沿用同一份分解；換了設定就先放掉舊的。"""
         if self._sweep is None or self._sweep.settings != settings:
             self.close()
-            self._sweep = ColumnSweep(settings)
+            self._sweep = ResidentSweep(self._system, settings) if settings.factor_factory is _CUDSS else ColumnSweep(settings)
         return self._sweep
+
+    def _solved(self, sweep: ColumnSweep | ResidentSweep, columns: Sequence[NDArray[np.complex128]], names: Sequence[str],
+                coefficients: NDArray[np.complex128], frequency: float) -> SolvedColumns:
+        if isinstance(sweep, ResidentSweep):
+            return sweep.solve(coefficients, frequency)
+        if self._matrix is None:
+            self._matrix = ReusedSystem(self._system)
+        return sweep.solve(self._matrix.at(coefficients, frequency), columns, names=names, frequency_hz=frequency)
 
     def run(self, request: SweepInput) -> SweepResult:
         fixed, sweep = self.fixed, self._sweep_for(request.backend)
@@ -745,13 +759,12 @@ class _OpenModel:
             wanted = np.arange(len(whole)) if active is None else np.flatnonzero(active)
             blocks = [whole[index] for index in wanted.tolist()]
             slope = np.empty((*shape, len(blocks)), dtype=np.complex128)
-        if self._matrix is None:
-            self._matrix = ReusedSystem(self._system)
+        if isinstance(sweep, ResidentSweep):
+            sweep.load(columns, names=names)
         pressure, residual = np.empty(shape, dtype=np.complex128), np.empty((len(frequencies), len(names)))
         steps = []
         for index, frequency in enumerate(frequencies):
-            system = self._matrix.at(request.coefficients[index], frequency)
-            solved = sweep.solve(system, columns, names=names, frequency_hz=frequency)
+            solved = self._solved(sweep, columns, names, request.coefficients[index], frequency)
             forward, adjoint = solved.solutions[:, :count], solved.solutions[:, count:]
             pressure[index] = (self._sampling @ forward).T
             residual[index] = solved.residuals

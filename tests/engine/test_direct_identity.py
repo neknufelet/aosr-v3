@@ -22,7 +22,7 @@ from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._physics_identity_answers import CLOSURE, CODE_DIGEST
 
-DIRECT_MODULES = ("aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint")
+DIRECT_MODULES = ("aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_resident_sweep")
 # 04 的物理閉包：含父套件 116 支，扣掉七個父套件 109 支（#2208 開工時的主線）。
 WITH_PACKAGES, WITHOUT_PACKAGES = 116, 109
 SHARED_WITH_04 = {"aosr", "aosr.physics", "aosr.physics.fem_sweep", "aosr.runtime"}
