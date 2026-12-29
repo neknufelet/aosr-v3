@@ -108,16 +108,17 @@ def test_the_card_and_the_processor_give_the_same_bits(monkeypatch: pytest.Monke
         assert all(_closest(complex(found[s, r, k]), _exact(blocks[k], whole[:, s], whole[:, 9 - seats + r])) for s, r in np.ndindex(sources, seats))
 
 
-@pytest.mark.parametrize("change", [{"fma": True}, {"use_fast_math": True}], ids=["准併乘加", "快速數學"])
-def test_the_card_really_breaks_without_the_strict_flags(monkeypatch: pytest.MonkeyPatch, change: dict[str, bool], record_property: Record) -> None:
-    """負向對照：把旗標那道關拆掉硬編，真卡上同一份原始碼的低位就變了。那道關不是多的。"""
+def test_letting_the_card_fuse_changes_the_low_half(monkeypatch: pytest.MonkeyPatch, record_property: Record) -> None:
+    """負向對照：把旗標那道關拆掉、准併乘加，真卡上同一份原始碼的低位就變了，不再是處理器考卷考過的那一支。
+
+    2026-12-29 在 RTX 3060 上量到的只到低位：相消那幾題收回雙精度之後仍然全對。快速數學只要同時明寫不准併，雙精度一位都沒變。"""
     core, blocks = importlib.import_module("cuda.core"), _some_blocks(20, 8)
     strict, original = _parts(*blocks, 2, 7), core.ProgramOptions
     monkeypatch.setattr(resident, "_require_strict", lambda flags, arch: None)
-    monkeypatch.setattr(core, "ProgramOptions", lambda **options: original(**(options | change)))
+    monkeypatch.setattr(core, "ProgramOptions", lambda **options: original(**(options | {"fma": True})))
     loose = _parts(*blocks, 2, 7)
     off = [name for name, case in _cancelling().items() if not _right(case)]
-    record_property("低位不同", not same_bits(loose[0], strict[0]))
+    record_property("低位不同的格數", int(np.sum(loose[0] != strict[0])))
     record_property("算錯的相消題", off)
     assert not same_bits(loose[0], strict[0])
 

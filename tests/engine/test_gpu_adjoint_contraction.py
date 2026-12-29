@@ -445,7 +445,7 @@ def _unguarded(monkeypatch: pytest.MonkeyPatch, fake: FakeCuda, **change: bool) 
 def test_the_kernel_source_would_show_a_fused_multiply_add(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch) -> None:
     """負向對照（``-mfma``）：准編譯器併乘加，同一份原始碼算出來的低位就變了，所以旗標真的一路交到編譯器手上。
 
-    處理器的編譯器看到乘積還有別的用途就整組不併，最後的答案這裡看不出差；真卡的編譯器會，那一題在 ``slow_gpu_adjoint_card.py``。"""
+    這裡看的是低位：處理器的編譯器看到乘積還有別的用途就整組不併，收回雙精度之後看不出差。真卡同一題在 ``slow_gpu_adjoint_card.py``。"""
     blocks, whole = _some_blocks(20, 8)
 
     def parts() -> NDArray[np.generic]:
