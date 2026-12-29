@@ -268,20 +268,28 @@ def _lent(sealed: bool) -> tuple[SlabSystem, dict[str, NDArray[np.generic]]]:
     return slabs, lent
 
 
-def _kept_inside(slabs: SlabSystem) -> dict[str, tuple[str, tuple[int, ...], bytes]]:
-    """組裝器自己留的每一塊現在的型別、形狀與內容。只看、不拿去算：真的被改到時，一算就是讀寫到別人的記憶體。"""
-    arrays = {name: cast("NDArray[np.generic]", getattr(slabs, f"_{name}")) for name in SHARED}
-    arrays |= {"疊表數值": slabs._table.data, "疊表位置": slabs._table.indices, "疊表段界": slabs._table.indptr}
+type _State = dict[str, tuple[str, tuple[int, ...], bytes]]
+
+
+def _state(arrays: dict[str, NDArray[np.generic]]) -> _State:
+    """每一塊現在的型別、形狀與內容。只看、不拿去算：真的被改到時，一算就是讀寫到別人的記憶體。"""
     return {name: (str(array.dtype), array.shape, array.tobytes()) for name, array in arrays.items()}
+
+
+def _kept_inside(slabs: SlabSystem) -> _State:
+    """組裝器自己留的每一塊。"""
+    return _state({name: cast("NDArray[np.generic]", getattr(slabs, f"_{name}")) for name in SHARED}
+                  | {"疊表數值": slabs._table.data, "疊表位置": slabs._table.indices, "疊表段界": slabs._table.indptr})
 
 
 @pytest.mark.parametrize("sealed", [True, False], ids=["固定模型那種", "一般陣列"])
 def test_nothing_handed_out_reaches_back_into_the_assembler(fake: FakeCuda, sealed: bool) -> None:
-    """``parts()`` 交出去的每一塊，連同從它往回找得到的每一層：開不回可寫、改型別只改到它自己。之後處理器與顯卡組出來的一格都沒變。"""
+    """``parts()`` 交出去的每一塊，連同從它往回找得到的每一層：開不回可寫、改型別只改到它自己，組裝器與當初交進來的固定模型都沒被
+    動到。之後處理器與顯卡組出來的一格都沒變。"""
     from aosr.physics.gpu_resident_sweep import _Matrix
 
     case, (slabs, lent) = _room("volume"), _lent(sealed)
-    row, frequency, before = case.coefficients[0], FREQUENCIES[0], _kept_inside(slabs)
+    row, frequency, before = case.coefficients[0], FREQUENCIES[0], (_kept_inside(slabs), _state(lent))
     expected, parts = slabs.system(row, frequency).data.copy(), slabs.parts()
     for name in SHARED:
         layer: object = getattr(parts, name)
@@ -294,7 +302,7 @@ def test_nothing_handed_out_reaches_back_into_the_assembler(fake: FakeCuda, seal
             layer = layer.base
     for name in ("offsets", "owners", "entries"):  # 這三塊本來就是現做的
         getattr(parts, name)[:] = 99
-    assert _kept_inside(slabs) == before
+    assert (_kept_inside(slabs), _state(lent)) == before
     assert same_bits(slabs.system(row, frequency).data, expected)
     with _open_card() as (card, scope):
         matrix = _Matrix(card, scope, slabs.parts(), slabs.coefficients)

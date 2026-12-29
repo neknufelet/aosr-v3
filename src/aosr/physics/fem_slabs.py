@@ -270,14 +270,14 @@ class SlabSystem:
         self._kinds = tuple(kinds)
         self._neutral = np.array([kind.neutral for kind in self._kinds], dtype=np.float64)
         self._sound_speed, self._density = sound_speed_m_s, density_kg_m3
-        offsets = _immutable_1d("疊表的段界", basis_offsets, np.int64)
-        slots = _apart_view(_immutable_1d("疊表的位置", basis_slots, np.int32))
-        entries = _apart_view(_immutable_1d("疊表的數值", basis_values, np.float64))
+        offsets, slots = _immutable_1d("疊表的段界", basis_offsets, np.int64), _immutable_1d("疊表的位置", basis_slots, np.int32)
+        entries = _immutable_1d("疊表的數值", basis_values, np.float64)
         _require("疊表的段界", offsets, np.int64, (len(self._kinds) + 1,))
         _require("疊表的數值", entries, np.float64, (slots.size,))
         _check_places("疊表", offsets, slots, held)
         self._table = csc_matrix((entries, slots, offsets), shape=(held, len(self._kinds)), copy=False)
-        # 導數讀的就是表裡那三塊。段界一定是另存的：稀疏表的兩排位置要同一種整數，scipy 把它換成 32 位元，所以這裡再鎖一次。
+        # 導數讀的就是表裡那三塊；數值與位置 scipy 收進去時自己另開了一把，不多抄。段界一定是另存的：稀疏表的兩排位置要同一種整數，
+        # scipy 把它換成 32 位元，所以這裡再鎖一次。
         self._values, self._slots, self._offsets = self._table.data, self._table.indices, self._table.indptr
         for array in (self._values, self._slots, self._offsets):
             array.setflags(write=False)
