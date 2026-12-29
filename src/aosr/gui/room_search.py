@@ -45,7 +45,7 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.report_plan import PlanCornerMaterial, plan_limits
 from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
-from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
+from aosr.geometry.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.display import level_db
 from aosr.reporting.scheme import Scene, Scheme
 from aosr.reporting.stage_one_walls import CORNER_ZH, refit_walls

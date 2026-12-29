@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import tomllib
@@ -17,6 +18,7 @@ import pytest
 
 from governance.checks import layers_import_downward_only as layers
 from governance.exit_codes import ToolBroken
+from governance.layer_graph import Known, file_node, module_name
 from governance.loader import by_design_entries, setting_strings, setting_tables, setting_text
 from tests.conftest import GitSandbox
 
@@ -1329,6 +1331,20 @@ def test_real_card_shared_data_only_shrinks_and_keeps_its_dates() -> None:
     for (_source, target), expires in allow.items():
         assert expires == ("2027-02-26" if target == "aosr.physics.zone_fill" else "2027-06-30")
     assert all(len(setting_strings(entry, "sources")) == 1 and entry["ticket"] == "#2206" for entry in entries)
+
+
+def test_gui_takes_only_the_whole_wall_lookup_from_physics_zone_fill() -> None:
+    """純幾何的補格工具住在幾何層（#2206 第一批）。卡上那一筆是整個方向放行、不寫讀者，物理那支又留著轉手的名字給報表用，
+    網頁再繞回物理去拿也不會響，所以在這裡釘：真樹上只剩這三支，而且只拿認得整面分區的那一個。"""
+    paths = {path.relative_to(REPO).as_posix(): path for path in (REPO / "src/aosr").rglob("*.py")}
+    known = Known.of(module_name(rel, SETTINGS)[0] for rel in paths)
+    taken = {}
+    for rel, path in paths.items():
+        if rel.startswith("src/aosr/gui/"):
+            node = file_node(ast.parse(path.read_text(encoding="utf-8")), rel, SETTINGS, known)
+            if "aosr.physics.zone_fill" in node.imports:
+                taken[node.name.removeprefix("aosr.gui.")] = node.imports["aosr.physics.zone_fill"][1]
+    assert taken == dict.fromkeys(("app", "construction_notes_view", "measured_view"), {"whole_wall_entries"})
 
 
 def test_real_card_frozen_lines_only_name_the_original_readers() -> None:

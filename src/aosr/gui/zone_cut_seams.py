@@ -1,5 +1,5 @@
 """切牆時用來比對新舊分界的矩形幾何。"""
-from aosr.physics.zone_fill import Box
+from aosr.geometry.zone_fill import Box
 
 
 def join_marks(marks: list[tuple[Box, str, str]], box: Box, old: str, new: str) -> None:

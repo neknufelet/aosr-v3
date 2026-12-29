@@ -30,7 +30,7 @@ from aosr.physics.report_plan import (
     shell_snap_m,
 )
 from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.zone_fill import FILL_PREFIX, is_fill_id
+from aosr.geometry.zone_fill import FILL_PREFIX, is_fill_id
 from aosr.reporting.stage_three_plan import MIRROR_CORNER, mirrored_corner_zones
 
 # 整面斜牆變成一區時那一區的代號（自動補滿的那一種，畫面照樣叫整面那一塊的號碼）。

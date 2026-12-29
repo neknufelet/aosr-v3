@@ -643,7 +643,7 @@ identity_additions = []
 [[settings.allow]]
 sources = ["gui"]
 target = "aosr.physics.zone_fill"
-reason = "牆面補格與切格的純幾何工具住在物理資料夾，網頁畫分區要用同一份；直解上線後第一批下移到幾何"
+reason = "純幾何的補格工具已下移到幾何（第一批）；剩三支網頁檔來拿「整面一區的牆」，它認得報表用的整面分區型別，留在原處"
 ticket = "#2206"
 expires = "2027-02-26"
 

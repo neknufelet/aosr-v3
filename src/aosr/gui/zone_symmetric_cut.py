@@ -32,7 +32,7 @@ from aosr.gui.zone_symmetry import (
     PAIR_WITHIN_M, SIDES_NOT_MIRRORED, Frame, Span, ZoneFrame, _ID_TOO_LONG, _shell_differs, symmetry_axis,
 )
 from aosr.physics.report_surfaces import SurfaceZone
-from aosr.physics.zone_fill import is_fill_id
+from aosr.geometry.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, plan_limits
 
 Role = Literal["pair", "rest", "outside", "held"]

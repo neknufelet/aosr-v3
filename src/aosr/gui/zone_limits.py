@@ -87,7 +87,7 @@ from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
-from aosr.physics.zone_fill import Box, is_fill_id, wall_size_m
+from aosr.geometry.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
 LEVEL_WORDS: dict[DepthLevel, str] = {"zone": "這一塊", "wall": "這面牆", "room": "房間預設"}

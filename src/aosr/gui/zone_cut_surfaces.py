@@ -3,7 +3,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from aosr.gui.zone_design import DEFAULT_MODE, ZoneDesign
-from aosr.physics.zone_fill import Box, is_fill_id
+from aosr.geometry.zone_fill import Box, is_fill_id
 
 type MaterialBox = tuple[Box, dict[str, object]]
 

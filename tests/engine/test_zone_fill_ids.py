@@ -11,8 +11,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, expect
 
+from aosr.geometry.zone_fill import is_fill_id
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall
-from aosr.physics.zone_fill import is_fill_id
 from tests.engine._surface_zone_cases import NEW, room109_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine._input_step import in_step

@@ -9,10 +9,12 @@ from typing import cast
 
 import pytest
 
+from aosr.geometry import zone_fill
 from aosr.geometry.shoebox import Room
+from aosr.geometry.zone_fill import Box, fill_wall, wall_size_m
 from aosr.materials.construction_models import ConstantImpedance
+from aosr.physics import zone_fill as physics_zone_fill
 from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
-from aosr.physics.zone_fill import Box, fill_wall, wall_size_m
 from aosr.reporting.scheme import Scheme
 from tests.engine._surface_zone_cases import NEW, rectangle_document
 
@@ -108,3 +110,9 @@ def test_filled_ids_skip_names_already_drawn_and_nothing_drawn_means_whole_wall(
     assert fill_wall("x0", width, height, [], min_side_m=MIN_SIDE).zones == ()
     with pytest.raises(ValueError, match="最小邊"):
         fill_wall("x0", width, height, [], min_side_m=-1.0)
+
+
+@pytest.mark.parametrize("name", ["FILL_PREFIX", "ZoneBox", "Box", "FillResult", "is_fill_id", "wall_size_m", "fill_wall"])
+def test_physics_hands_on_the_same_tools_instead_of_its_own_copy(name: str) -> None:
+    """工具下移到幾何層（#2206）：物理那支轉手的要是同一個東西。各留一份的話，兩邊的框互比會不相等、改一邊另一邊不跟。"""
+    assert getattr(physics_zone_fill, name) is getattr(zone_fill, name)
