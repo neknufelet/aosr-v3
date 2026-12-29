@@ -19,9 +19,10 @@ import pytest
 from pydantic import TypeAdapter
 
 from aosr.config.construction_presets import load_construction_presets
+from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
-from aosr.materials.construction_models import AirLayer, Assembly, PorousLayer, SurfaceMaterial
+from aosr.materials.construction_models import AirLayer, Assembly, MeasuredImpedance, MeasuredImpedancePoint, PorousLayer, SurfaceMaterial
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _perforated_tube_cases as tube_cases
 from tests.engine._bonded_backing_cases import BONDED_VPR
@@ -180,21 +181,29 @@ def test_template_and_evaluation_reject_wrong_inputs(tmp_path: Path) -> None:
     assert rows["subset_bitwise"] is True
 
 
-def test_single_precision_search_hits_measured_row_like_the_double_entry(tmp_path: Path) -> None:
+def test_single_precision_search_hits_measured_row_like_the_double_entry() -> None:
     """g3 2-19：實測表第一列正好是產品頻率軸上的頻率（單精度存不下），第二列只高 0.00003 Hz（阻抗 1000、2000，考卷自編）。
-    雙精度既有入口在那一點命中第一列、回表值 1000；單精度搜尋舊寫法只認單精度存得下的表列，命中被丟掉、改走內插，
-    回約 1845。兩條搜尋鏈（梯度搜尋、六類的有限元素軸、報表軸、無規入射的聯集軸）在 x0（貼在這張表原牆上）與
-    x1（頂層保留這張表）、直接與 jit，整條軸都要等於既有入口照單精度的尺（尺從貼牆考卷 import，不另寫數字）。"""
-    from tests.engine.test_mounted_on_wall import SINGLE_REL
+    雙精度正式入口在那一點命中第一列、回表值 1000；單精度搜尋舊寫法只認單精度存得下的表列，命中被丟掉、改走內插，
+    回約 1845。低頻、垂直、無規入射三路在 x0（貼在這張表原牆上）與 x1（頂層保留這張表）、直接與 jit，
+    整條軸都要等於正式入口照單精度的尺（同貼牆考卷那一把）。"""
+    from tests.engine import _direct_engine_cases as case
 
-    rows = cast(dict[str, dict[str, Bits]], _run("table_hits", tmp_path))
-    existing = rows["existing"]
-    np.testing.assert_array_equal(_decode(existing["x1"])[2], 1000.)
-    for mode in ("eager", "jit"):
-        for key, values in rows[mode].items():
-            wall = key.rsplit("_", 1)[1]
-            expected = _decode(existing[wall + ("_paris" if key.startswith("paris") else "")])
-            np.testing.assert_allclose(_decode(values), expected, rtol=SINGLE_REL, atol=0, err_msg=f"{mode}:{key}")
+    lane = np.asarray(GEOMETRIC_LANE_FREQUENCIES_HZ, dtype=np.float64)
+    at = int(np.flatnonzero((lane > 986.) & (lane < 988.))[0])
+    axis = lane[at - 2:at + 3]
+    hit = float(axis[2])
+    assert float(np.float32(hit)) != hit and float(np.float32(hit)) == float(np.float32(hit + .00003))
+    table = MeasuredImpedance(points=(MeasuredImpedancePoint(frequency_hz=hit, real_pa_s_m=1000., imag_pa_s_m=0.),
+                                      MeasuredImpedancePoint(frequency_hz=hit + .00003, real_pa_s_m=2000., imag_pa_s_m=0.)),
+                              base_assembly=Assembly(layers=(AirLayer(thickness_m=.1),), backing="air"), source_and_conditions="考卷自編")
+    single_rel = 4 * float(np.finfo(np.float32).eps)
+    for compiled in (False, True):
+        with case.doubles():
+            found, expected = case.single_table_routes(table, axis, compiled=compiled)
+        np.testing.assert_array_equal(expected["fem:1"][2], 1000.)
+        assert len(found) == 6
+        for key, value in found.items():
+            np.testing.assert_allclose(value, expected[key], rtol=single_rel, atol=0, err_msg=f"compiled={compiled}:{key}")
 
 
 # ---- #2076／#853 一般圓孔板改用圓管黏性解：產品對獨立公式（尺全部從傳遞矩陣移植考卷 import，不另寫數字） ----

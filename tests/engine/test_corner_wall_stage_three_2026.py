@@ -1,8 +1,8 @@
 """#2026 第二棒：切角斜牆的分區（``front_left@a`` 這種）當第三階段梯度搜尋的可調面片，一路接到替身、梯度、下降、
 寫回與報告；左右對稱綁定端對端生效；斜牆分區沒自帶散射時照側牆的整面散射。
 
-行程內的小題考面片清單、匯出、存讀、綁定、寫回與散射；數字（真的完整模型與替身、低頻鏈梯度與下降、六類鏈合併與綁定）
-住冷行程雙精度探針 ``_corner_wall_stage_three_probe``。合成小房與合成替身，不用任何真實房間資料；容差只用既有梯度尺
+行程內的小題考面片清單、匯出、存讀、綁定、寫回與散射（下降一起走、寫回原區、搜尋用的散射、綁定進標頭走直接求解的計畫，#2216）；
+數字（真的完整模型與替身、低頻鏈梯度、六類鏈合併）住冷行程雙精度探針 ``_corner_wall_stage_three_probe``。合成小房與合成替身，不用任何真實房間資料；容差只用既有梯度尺
 與 #2024 合併那幾題的同一把尺，不另立門檻。未切區的舊方案逐位不變另見 ``test_corner_wall_zoning_compat_2026.py``。
 新功能的符號一律在考卷函式裡匯入：改動前的主線收得到這一支，逐題紅。
 """
@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -28,8 +29,11 @@ from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._scheme_cache import shared_json
 
 if TYPE_CHECKING:
+    from aosr.gradient.direct_plan import SearchSetup
+    from aosr.gradient.result_documents import StartRequest
     from aosr.physics.fem_reduced import ReducedModel
     from aosr.physics.fem_reduced_boundary import PatchKeys
+    from aosr.reporting.scheme import Scheme
 
 type Record = dict[str, object]
 
@@ -60,6 +64,29 @@ def _section(measured: Record, name: str) -> Record:
     data = cast(Record, measured[name])
     assert "error" not in data, data["error"]
     return data
+
+
+# ---- 直接求解的計畫（#2216） ----
+
+def _request(item: Scheme, tuned: Sequence[str], ties: tuple[tuple[str, str], ...] = ()) -> StartRequest:
+    """``tuned`` 那幾片貼在原牆上、可調；其餘固定在方案材料。"""
+    from aosr.config.material_gradient import MOUNT_ON_WALL, SCHEME_MATERIAL
+    from aosr.config.paths import config_path
+    from aosr.geometry.patch_keys import surface_ids
+    from aosr.gradient.result_documents import StartRequest
+    from aosr.reporting.scheme_coordinates import scheme_patch_keys
+
+    names = surface_ids(scheme_patch_keys(item))
+    return StartRequest(
+        input_version="v-corner", scheme_path="unused.json", purpose=item.purpose, settings_path=str(config_path("material_gradient.toml")),
+        capabilities_path=str(config_path("capabilities.toml")), presets=tuple("glass_wool_48k_50mm_gap50" if name in tuned else None for name in names),
+        mount=MOUNT_ON_WALL, fixed_surfaces={name: SCHEME_MATERIAL for name in names if name not in tuned}, ties=ties)
+
+
+def _planned(item: Scheme, tuned: Sequence[str], ties: tuple[tuple[str, str], ...] = ()) -> SearchSetup:
+    from aosr.gradient import direct_plan
+
+    return direct_plan.planned(item, _request(item, tuned, ties))
 
 
 # ---- 面片清單與面片代號 ----
@@ -316,28 +343,64 @@ def test_low_frequency_gradient_on_corner_zones_is_finite_nonzero_and_matches_di
     assert float(cast(float, fem["gradient_margin"])) <= 1.0
 
 
-def test_tied_corner_zones_step_together_and_free_ones_do_not(measured: Record) -> None:
-    """同一個目標與起點：綁定 front_left@a=front_right@a 時每一步兩片的 θ 逐位相等；不綁時走開。"""
-    fem = _section(measured, "fem")
-    tied, free = cast(list[list[str]], fem["tied_rows"]), cast(list[list[str]], fem["free_rows"])
+def test_tied_corner_zones_step_together_and_free_ones_do_not() -> None:
+    """同一個目標與起點：綁定 front_left@a=front_right@a 時每一步兩片的 θ 逐位相等；不綁時走開。目標是手寫的（每一片的斜率都不同），
+    找法是產品直接求解用的那一套。"""
+    from aosr.gradient.descent import baseline_theta, depth_limits, design_bounds, design_names, projected_descent
+    from aosr.gradient.ties import tied_cells
+    from tests.engine import _direct_engine_cases as case
+
+    tie = ("front_left@a", "front_right@a")
+    with case.doubles():
+        setup = _planned(cases.mixed(), ("y0@a", *tie), ties=(tie,))
+        assert setup.ties == (tie,)
+        descent = setup.settings.descent.model_copy(update={"max_steps": 2})
+
+        def steps(ties: tuple[tuple[str, str], ...]) -> list[list[str]]:
+            walked = projected_descent(case.bowl_for(setup.designs).objective(), baseline_theta(setup.designs), design_bounds(setup.designs),
+                                       descent, limits=depth_limits(setup.designs), tied_cells=tied_cells(setup.designs, ties))
+            return [[float(step.theta[index]).hex() for index in cells] for step in walked.steps]
+
+        cells = [index for index, name in enumerate(design_names(setup.designs)) if name.split(".")[0] in tie]
+        assert len(cells) == 4
+        tied, free = steps(setup.ties), steps(())
     assert len(tied) == len(free) >= 2
-    assert all(row[:2] == row[2:] for row in tied)
+    assert all(row[:2] == row[2:] for row in tied) and tied[0] != tied[-1]
     assert tied[0] == free[0] and free[-1][:2] != free[-1][2:]
 
 
-def test_endpoint_writes_tuned_corner_zones_back_on_the_original_zone_material(measured: Record) -> None:
-    """終點寫回：可調的 a 區貼原牆、背牆是那一區原本的材料；固定的 b 區材料不變；幾何、整面斜牆、外框分區照留。"""
-    fem = _section(measured, "fem")
-    zones = cast(dict[str, list[dict[str, object]]], fem["corner_zones"])
-    assert sorted(zones) == ["front_left", "front_right"]
-    for cells in zones.values():
-        assert [cell["id"] for cell in cells] == ["a", "b"]
-        assert all(cell["same_geometry"] is True for cell in cells)
+def test_endpoint_writes_tuned_corner_zones_back_on_the_original_zone_material() -> None:
+    """選定的尺寸寫回方案：可調的 a 區貼原牆、背牆是那一區原本的材料、棉厚與空腔是選定的那一點；固定的 b 區材料不變；
+    幾何、整面斜牆、外框分區照留，整份重讀得回來。"""
+    from aosr.gradient.export_materials import materials_from_surfaces
+    from aosr.materials.construction_models import AirLayer, MountedOnWall, PorousLayer
+    from aosr.reporting.scheme import Scheme
+    from aosr.reporting.scheme_coordinates import scene_with_materials
+    from tests.engine import _direct_engine_cases as case
+
+    item = cases.mixed()
+    with case.doubles():
+        setup = _planned(item, ("y0@a", "front_left@a", "front_right@a"))
+        theta = np.tile([0.1, 0.07], 3)  # 三片可調，每一片是（棉厚、空腔）
+        scene = scene_with_materials(item.scene, materials_from_surfaces(setup.designs, theta, setup.settings))
+    exported = Scheme.model_validate({**item.model_dump(mode="json"), "scene": scene.model_dump(mode="json")})
+    assert exported.scene.plan is not None and item.scene.plan is not None
+    before, after = item.scene.plan.corner_zones or {}, exported.scene.plan.corner_zones or {}
+    assert sorted(after) == sorted(before) == ["front_left", "front_right"]
+    for corner, cells in after.items():
+        assert [cell.id for cell in cells] == ["a", "b"]
+        for cell, original in zip(cells, before[corner], strict=True):
+            assert cell.model_dump(exclude={"material"}) == original.model_dump(exclude={"material"})
         a, b = cells
-        assert a["mounted_on_original"] is True and a["same_material"] is False
-        assert b["same_material"] is True
-    assert fem["corner_materials_kept"] is True and fem["frame_zones_kept"] is True
-    assert fem["full_finite"] is True
+        assert isinstance(a.material, MountedOnWall) and a.material.wall == before[corner][0].material
+        wool, cavity = a.material.layers
+        assert isinstance(wool, PorousLayer) and isinstance(cavity, AirLayer)
+        assert (wool.thickness_m, cavity.thickness_m) == (0.1, 0.07) and b.material == before[corner][1].material
+    assert exported.scene.plan.corner_materials == item.scene.plan.corner_materials
+    zones, originals = (scene.surface_zones_by_wall or {} for scene in (exported.scene, item.scene))
+    assert [zone.model_dump(exclude={"material"}) for zone in zones["y0"]] == [zone.model_dump(exclude={"material"}) for zone in originals["y0"]]
+    assert isinstance(zones["y0"][0].material, MountedOnWall) and zones["y0"][1] == originals["y0"][1]
+    assert all(zones[wall] == originals[wall] for wall in originals if wall != "y0")
 
 
 # ---- 探針：六類鏈 ----
@@ -364,25 +427,52 @@ def test_merged_corner_patches_match_the_unmerged_chain(measured: Record) -> Non
     assert six["cpu_groups"] is True
 
 
-def test_search_scattering_of_tuned_corner_zones_is_the_side_wall_value(measured: Record) -> None:
-    """搜尋真的用的散射（顯卡那條的評分陣列）：可調斜牆 b 區是側牆整面值，不是產品預設；跟共用判法逐位相同。"""
+def test_search_scattering_of_tuned_corner_zones_is_the_side_wall_value() -> None:
+    """搜尋真的用的散射（直接求解每一點評分拿的那一份）：可調斜牆 b 區是側牆整面值，不是產品預設；跟共用判法逐位相同。"""
+    from aosr.gradient import direct_start
+    from aosr.gradient.impedance_angles import design_scattering
     from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
+    from tests.engine import _direct_engine_cases as case
 
-    six = _section(measured, "six")
-    names = cast(list[str], six["surfaces"])
-    scattering = dict(zip(names, cast(list[float], six["scattering"]), strict=True))
-    side = cast(dict[str, float], six["side_scattering"])
-    assert scattering["back_left@b"] == side["back_left"] and scattering["back_right@b"] == side["back_right"]
-    assert MATERIAL_SCATTERING_DEFAULT_S not in (scattering["back_left@b"], scattering["back_right@b"])
-    assert six["scattering"] == six["expected_scattering"]
+    chosen = cases.six_scheme()
+    side, corners = chosen.scene.scattering_by_wall or {}, {"back_left": "y0", "back_right": "yL"}
+    with case.doubles():
+        plan = direct_start.search_plan(chosen, _request(chosen, cases.SIX_TUNED), source_version="0" * 64)
+        searched = np.asarray(direct_start._looks(plan, plan.designs).scattering)
+        shared = np.asarray(design_scattering(plan.designs, plan.six, scattering_by_wall=side, corner_walls=corners).scattering_by_patch)
+    names = [design.surface_id for design in plan.designs]
+    first = dict(zip(names, searched.reshape(len(names), -1)[:, 0].tolist(), strict=True))
+    assert first["back_left@b"] == side["y0"] and first["back_right@b"] == side["yL"]
+    assert MATERIAL_SCATTERING_DEFAULT_S not in (first["back_left@b"], first["back_right@b"])
+    assert searched.shape == shared.shape and searched.tobytes() == shared.tobytes()
 
 
-def test_search_records_corner_ties_and_refuses_uneven_pairs(measured: Record) -> None:
-    """``load_problem``：綁定進標頭、下降平均兩片同一格；不綁是空的；後兩角不對稱時綁定照原句拒收，不綁照樣載入。"""
-    six = _section(measured, "six")
-    assert six["tied_header"] == [list(cases.SIX_TIE)] and six["free_header"] == []
-    assert six["tied_cells"] == [[f"back_left@b.{layer}", f"back_right@b.{layer}"]
-                                 for layer in ("layer1.thickness_m", "layer2.thickness_m")]
-    assert six["free_cells"] == []
-    assert "左右對稱配對 back_left↔back_right：分區 a 位置不對稱" in cast(str, six["uneven"])
-    assert six["uneven_free"] is True
+def test_search_records_corner_ties_and_refuses_uneven_pairs(tmp_path: Path) -> None:
+    """排計畫：綁定進主帳本的標頭與專案檔、下降平均兩片同一格；不綁是空的；後兩角不對稱時綁定照原句拒收，不綁照樣排得出來。"""
+    from aosr.gradient import direct_start
+    from aosr.gradient.descent import design_names
+    from aosr.gradient.result_documents import DirectProject, direct_gradient_id
+    from aosr.gradient.ties import tied_cells
+    from tests.engine import _direct_engine_cases as case
+    from tests.engine._direct_search_case import one_plan, written_project
+
+    chosen = cases.six_scheme()
+    with case.doubles():
+        bound, free = (direct_start.search_plan(chosen, _request(chosen, cases.SIX_TUNED, ties), source_version="0" * 64)
+                       for ties in ((cases.SIX_TIE,), ()))
+        headers = [case.planned_header(plan) for plan in (bound, free)]
+        with one_plan():
+            project = written_project(tmp_path / "run")
+        assert _planned(cases.six_scheme(0.5), cases.SIX_TUNED).ties == ()
+        with pytest.raises(ValueError, match="左右對稱配對 back_left↔back_right：分區 a 位置不對稱"):
+            _planned(cases.six_scheme(0.5), cases.SIX_TUNED, ties=(cases.SIX_TIE,))
+    assert [header.ties for header in headers] == [(cases.SIX_TIE,), ()] and "ties" not in headers[1].model_dump(mode="json")
+    names = design_names(bound.designs)
+    assert [[names[first], names[second]] for first, second in tied_cells(bound.designs, headers[0].ties)] == [
+        [f"back_left@b.{layer}", f"back_right@b.{layer}"] for layer in ("layer1.thickness_m", "layer2.thickness_m")]
+    assert not tied_cells(free.designs, headers[1].ties)
+    draft = project.model_copy(update={
+        "presets": tuple(design.preset_id for design in bound.designs), "ties": bound.setup.ties, "fixed_surfaces": bound.setup.fixed,
+        "boundary_patches": tuple((name.partition("@")[0], name.partition("@")[2]) for name in (design.surface_id for design in bound.designs)), "allowed_targets": {}})
+    saved = DirectProject.model_validate(draft.model_dump(mode="json") | {"gradient_id": direct_gradient_id(draft)})
+    assert saved.ties == (cases.SIX_TIE,) and saved.gradient_id != direct_gradient_id(saved.model_copy(update={"ties": ()}))
