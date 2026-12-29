@@ -5,7 +5,7 @@
 
 核心是**真的那一份原始碼**，用 g++ 編：乘加准不准併成一步照產品給的編譯選項，每個參數是位址、整數還是小數也逐個核（真的 cuda-core 只管
 塞進去）。cuDSS 換成 scipy 的單精度分解，cuSPARSE 換成 scipy 的矩陣乘法：**只證明接線、記憶體與修正規則，不證明真卡的數字**，
-那一份在 ``slow_gpu_resident_card.py``。``CSR_ALG2`` 在這裡每次都差在末位，因為官方文件不保證它可以重現。
+那兩份在 ``slow_gpu_resident_card.py`` 與 ``slow_gpu_adjoint_card.py``。``CSR_ALG2`` 在這裡每次都差在末位，因為官方文件不保證它可以重現。
 
 用錯的地方除了丟錯，還會記在 :attr:`FakeCuda.misuses`：產品會把求解途中的錯包起來，考卷要另外核這一格是空的。
 """
@@ -34,15 +34,20 @@ type Single = NDArray[np.complex64]
 _GUARD, _ALIGN = 256, 256
 _ANYWHERE = frozenset({"Device", "set_current", "Program", "compile", "放掉編譯"})  # 還沒切到這張卡也能叫的
 _BEFORE = """
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 #define __global__
+#define __device__
+#define __forceinline__ inline
 struct double2 { double x, y; };
+struct double4 { double x, y, z, w; };
 struct float2 { float x, y; };
 static inline double2 make_double2(double x, double y) { return {x, y}; }
+static inline double4 make_double4(double x, double y, double z, double w) { return {x, y, z, w}; }
 static inline float2 make_float2(float x, float y) { return {x, y}; }
 struct Place { unsigned int x; };
 static thread_local Place blockIdx, threadIdx, blockDim;
@@ -74,12 +79,15 @@ static int start(void (*kernel)(A...), long long grid, unsigned block, const cha
 
 
 @lru_cache(maxsize=None)
-def compiled(source: str, fma: bool) -> ctypes.CDLL:
-    """真的核心原始碼編成處理器的程式庫；``fma`` 是准不准把乘加併成一步（顯卡編譯器預設准）。"""
+def compiled(source: str, fma: bool, loose: bool = False) -> ctypes.CDLL:
+    """真的核心原始碼編成處理器的程式庫；``fma`` 是准不准把乘加併成一步（顯卡編譯器預設准），``loose`` 是准不准把加減重排、約分。
+
+    快速數學只開重排這幾個，不開整包：整包會連帶把這個行程的極小數全部當零，別的考卷跟著變。"""
     names = re.findall(r'extern "C" __global__ void (\w+)\(', source)
     exports = "\n".join(f'extern "C" int start_{name}(long long g, unsigned b, const char* k, const uint64_t* w, int n) '
                         f"{{ return start({name}, g, b, k, w, n); }}" for name in names)
     contract = ["-mfma", "-ffp-contract=fast"] if fma else ["-ffp-contract=off"]
+    contract += ["-fassociative-math", "-fno-signed-zeros", "-fno-trapping-math"] * loose
     with tempfile.TemporaryDirectory(prefix="aosr-kernels-") as folder:
         code, library = Path(folder) / "kernels.cpp", Path(folder) / "kernels.so"
         code.write_text(_BEFORE + source + _AFTER + exports, encoding="utf-8")
@@ -341,15 +349,33 @@ class FakeModule:
         return FakeKernel(self._library, name)
 
 
+@dataclass(frozen=True, eq=False)
+class FakeOptions:
+    """編譯選項；:meth:`as_bytes` 照真的 cuda-core 換成 NVRTC 的旗標：沒交代的不寫（真的編譯器就用它自己的預設，乘加是准併的）。
+
+    跟真的逐字相同由 ``slow_gpu_adjoint_card.py`` 在有卡的機器上核。"""
+
+    given: dict[str, object]
+
+    def as_bytes(self, backend: str) -> list[bytes]:
+        assert backend == "nvrtc"
+        names = {"arch": "-arch", "ftz": "--ftz", "prec_sqrt": "--prec-sqrt", "prec_div": "--prec-div", "fma": "--fmad", "std": "--std"}
+        assert set(self.given) <= {*names, "use_fast_math"}, self.given
+        flags = [f"{flag}={str(self.given[name]).lower() if isinstance(self.given[name], bool) else self.given[name]}"
+                 for name, flag in names.items() if name in self.given]
+        return [flag.encode() for flag in flags + ["--use_fast_math"] * bool(self.given.get("use_fast_math"))]
+
+
 class FakeProgram:
-    def __init__(self, fake: FakeCuda, code: str, options: dict[str, object]) -> None:
-        self._fake, self._code, self._options = fake, code, options
+    def __init__(self, fake: FakeCuda, code: str, options: FakeOptions) -> None:
+        self._fake, self._code, self._options = fake, code, options.given
         self._handle = fake.open("編譯", None)
 
     def compile(self, target_type: str) -> FakeModule:
         assert target_type == "cubin"
         self._fake.reach("compile")
-        return FakeModule(compiled(self._code, self._options.get("fma") is not False or bool(self._options.get("use_fast_math"))))
+        loose = bool(self._options.get("use_fast_math"))
+        return FakeModule(compiled(self._code, self._options.get("fma") is not False or loose, loose))
 
     def close(self) -> None:
         self._fake.shut(self._handle, "編譯")
@@ -364,11 +390,11 @@ class FakeCore:
         self._fake.reach("Device")
         return FakeDevice(self._fake)
 
-    def ProgramOptions(self, **options: object) -> dict[str, object]:
+    def ProgramOptions(self, **options: object) -> FakeOptions:
         self._fake.options.append(options)
-        return options
+        return FakeOptions(options)
 
-    def Program(self, code: str, code_type: str, options: dict[str, object]) -> FakeProgram:
+    def Program(self, code: str, code_type: str, options: FakeOptions) -> FakeProgram:
         assert code_type == "c++"
         self._fake.reach("Program")
         return FakeProgram(self._fake, code, options)

@@ -1,4 +1,5 @@
 """固定薄層直解全程留在顯存的掃頻（#2221）：組裝、單精度分解與回代、雙精度殘差修正都在卡上原地做完，只把收下的解拉回主機。
+要導數的那一次連伴隨縮約也在卡上就地做完（#2226），整份解不拉回來。
 
 :mod:`aosr.physics.fem_slabs` 那一條每頻都把矩陣、右側、殘差在主機與顯卡之間搬來搬去，修正也在處理器算；大房的時間大半花在那裡。
 這一支只換「在哪裡算」，規則一條都沒改，而且跟它共用同一份：
@@ -19,6 +20,11 @@
 （:func:`_given_back`）。登記的那一格先備好才去拿（:meth:`Scope.take`），收的時候也不再臨時排：主機記憶體不夠，正是要收的時候。
 分兩段壽命：固定模型跟著整個掃頻，右側與解跟著欄數（只求值跟求值加伴隨的欄數不同，一變就先放再建，兩份分解不同時佔顯存）。
 
+**伴隨縮約 ``uᵀ S_k w``（:class:`Contraction`）用兩個雙精度數接起來加**（高位＋低位，約 106 位）。貼牆的薄片每一項約 1、加總只剩千萬
+分之一，直接用雙精度加會丟掉七位，顯卡上又沒有處理器那種 80 位元可用。做法是把每一次加、乘的捨入誤差原樣量出來、另外累加；兩段乘法
+與小段合併都要帶著低位走，中間不准先收回雙精度。這整套靠「加完再減回來」，編譯器只要併乘加、重排或約分就失效，所以編之前先核真正交出去
+的旗標（:func:`_require_strict`）。每一格只由一條緒寫、加的次序由排好的表固定，跟卡怎麼排班無關：同一份解重跑逐位相同。
+
 顯卡的套件是選用依賴、雲端不裝：全部等到真的要解第一題才載入。
 """
 from __future__ import annotations
@@ -26,16 +32,17 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix
 
-from aosr.physics.fem_adjoint import DirectContractError
+from aosr.physics.fem_adjoint import BasisBlock, DirectContractError
 from aosr.physics.fem_slabs import (
-    BackendSettings, DirectSolveError, FixedParts, SlabSystem, SolvedColumns, SolverBackend, named_failure, record_steps, refine,
-    require_unregistered, require_within,
+    BackendSettings, DirectSolveError, FixedParts, SlabSystem, SolvedColumns, SolverBackend, _check_places, _index_type, _require, named_failure,
+    record_steps, refine, require_unregistered, require_within,
 )
 from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep
 
@@ -45,12 +52,13 @@ from aosr.physics.fem_sweep import FemDeviceUnavailable, GpuSweep
 _SPAN, _GROUP = 64, 96
 _BLOCK = 256
 _KERNEL_NAMES = ("assemble", "lower_matrix", "lower_columns", "raise_columns", "residual_parts", "gather_parts")
-
-# 雙精度的向量一列一個自由度：第 (i, c) 格在 i*columns + c。單精度那兩塊給 cuDSS，一欄一欄放：在 c*size + i。
-_KERNELS = f"#define SPAN {_SPAN}\n#define GROUP {_GROUP}\n" + r"""
+_EACH = r"""
 typedef long long i64;
 #define EACH(n) const i64 t = (i64)blockIdx.x * blockDim.x + threadIdx.x; if (t >= (n)) return
+"""
 
+# 雙精度的向量一列一個自由度：第 (i, c) 格在 i*columns + c。單精度那兩塊給 cuDSS，一欄一欄放：在 c*size + i。
+_KERNELS = f"#define SPAN {_SPAN}\n#define GROUP {_GROUP}\n" + _EACH + r"""
 // A = K - k2*M + sum_k w_k*S_k。每個非零格只加自己的，係數由小到大；倍率的那一部剛好是零就跳過，跟處理器那一支相同。
 extern "C" __global__ void assemble(i64 held, const double* stiffness, const double* mass, const int* offsets, const int* owners,
                                     const double* entries, const double2* weights, double k2, double2* out) {
@@ -117,6 +125,121 @@ extern "C" __global__ void gather_parts(i64 chunks, i64 columns, const double2* 
 }
 """
 
+# 伴隨縮約：全部的列照長短排過，幾列一片、片裡交錯著放（顯卡一次就是 32 條緒走同一步）；第二段幾列一小段，不跨係數。
+_LANES, _PIECE = 32, 32
+# 位置表的型別裝得下多少，超過就不排：小矩陣裡的欄號與列長各兩個位元組，片的起點四個位元組。
+_MOST_ROWS, _LONGEST_ROW, _MOST_STORED = 65_536, 65_535, 2**31 - 1
+_EXACT_NAMES = ("pick_rows", "multiply_rows", "multiply_pieces", "merge_pieces")
+_EXACT_KERNELS = f"#define LANES {_LANES}\n" + _EACH + r"""
+#define INLINE static __device__ __forceinline__
+
+struct pair { double high, low; };
+struct corner { pair rr, ir, ri, ii; };  // Re v·Re w、Im v·Re w、Re v·Im w、Im v·Im w
+
+// a + b 收成雙精度，丟掉的那一點原樣放進 lost。
+INLINE double two_sum(double a, double b, double* lost) {
+    const double sum = a + b, back = sum - a;
+    *lost = (a - (sum - back)) + (b - back);
+    return sum;
+}
+
+// a * b 收成雙精度，丟掉的那一點原樣放進 lost。併成一步的乘加只准明寫在這裡。
+INLINE double two_prod(double a, double b, double* lost) {
+    const double product = a * b;
+    *lost = fma(a, b, -product);
+    return product;
+}
+
+INLINE void add_product(pair* sum, double s, double x) {
+    double added, multiplied;
+    const double product = two_prod(s, x, &multiplied);
+    sum->high = two_sum(sum->high, product, &added);
+    sum->low += added + multiplied;
+}
+
+INLINE void add_pair_product(pair* sum, double high, double low, double y) {
+    double added, multiplied;
+    const double product = two_prod(high, y, &multiplied);
+    sum->high = two_sum(sum->high, product, &added);
+    sum->low += (added + multiplied) + low * y;
+}
+
+INLINE void add_pair(pair* sum, pair part) {
+    double added;
+    sum->high = two_sum(sum->high, part.high, &added);
+    sum->low += added + part.low;
+}
+
+// a + b，到這裡才收回雙精度。
+INLINE double collapse(pair a, pair b) {
+    double added;
+    const double sum = two_sum(a.high, b.high, &added);
+    return sum + ((a.low + b.low) + added);
+}
+
+// 解的前 taken 欄、指名的那幾列，排成連續。
+extern "C" __global__ void pick_rows(i64 rows, i64 taken, i64 columns, const int* nodes, const double2* solutions, double2* out) {
+    EACH(rows * taken);
+    const i64 row = t / taken, c = t - row * taken;
+    out[t] = solutions[(i64)nodes[row] * columns + c];
+}
+
+// 第一段 v = S u：一條緒做一列、一個聲源，實虛兩條道。列裡照小矩陣自己的次序加，跟這一列排在第幾片無關。
+extern "C" __global__ void multiply_rows(i64 rows, i64 sources, const int* slices, const unsigned short* lengths, const int* places, const int* firsts,
+                                         const unsigned short* inside, const double* values, const double2* near, double4* v) {
+    const i64 t = (i64)blockIdx.x * blockDim.x + threadIdx.x, bundle = t / LANES, lane = t - bundle * LANES;
+    const i64 slice = bundle / sources, s = bundle - slice * sources, slot = slice * LANES + lane;
+    if (slot >= rows) return;
+    const double2* x = near + (i64)firsts[slot] * sources + s;
+    const int length = lengths[slot];
+    i64 at = slices[slice] + lane;
+    pair re = {0.0, 0.0}, im = {0.0, 0.0};
+    for (int step = 0; step < length; ++step, at += LANES) {
+        const double value = values[at];
+        const double2 u = x[(i64)inside[at] * sources];
+        add_product(&re, value, u.x);
+        add_product(&im, value, u.y);
+    }
+    v[(i64)places[slot] * sources + s] = make_double4(re.high, im.high, re.low, im.low);
+}
+
+// 第二段 v·w：一條緒做一小段、一個聲源、一個座位，高低位都帶進乘法。解的欄先聲源、後座位。
+extern "C" __global__ void multiply_pieces(i64 pieces, i64 sources, i64 seats, const int* starts, const int* counts, const int* nodes, const double4* v,
+                                           const double2* solutions, corner* parts) {
+    const i64 cells = sources * seats, columns = sources + seats;
+    EACH(pieces * cells);
+    const i64 piece = t / cells, cell = t - piece * cells, s = cell / seats, r = cell - s * seats;
+    corner sum = {{0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+    const int stop = starts[piece] + counts[piece];
+    for (int row = starts[piece]; row < stop; ++row) {
+        const double4 a = v[(i64)row * sources + s];
+        const double2 w = solutions[(i64)nodes[row] * columns + sources + r];
+        add_pair_product(&sum.rr, a.x, a.z, w.x);
+        add_pair_product(&sum.ir, a.y, a.w, w.x);
+        add_pair_product(&sum.ri, a.x, a.z, w.y);
+        add_pair_product(&sum.ii, a.y, a.w, w.y);
+    }
+    parts[t] = sum;
+}
+
+// 一個係數的各小段由前往後接起來：實＝rr−ii、虛＝ir＋ri，不取共軛。out 是 [聲源, 座位, 係數]；一小段都沒有的係數就是零。
+extern "C" __global__ void merge_pieces(i64 blocks, i64 sources, i64 seats, const int* firsts, const corner* parts, double2* out) {
+    const i64 cells = sources * seats;
+    EACH(blocks * cells);
+    const i64 k = t / cells, cell = t - k * cells;
+    corner sum = {{0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+    for (int piece = firsts[k]; piece < firsts[k + 1]; ++piece) {
+        const corner part = parts[(i64)piece * cells + cell];
+        add_pair(&sum.rr, part.rr);
+        add_pair(&sum.ir, part.ir);
+        add_pair(&sum.ri, part.ri);
+        add_pair(&sum.ii, part.ii);
+    }
+    const pair minus = {-sum.ii.high, -sum.ii.low};
+    out[cell * blocks + k] = make_double2(collapse(sum.rr, minus), collapse(sum.ir, sum.ri));
+}
+"""
+
 # ---- 程式庫的常數：綁定沒給名字的才寫在這裡 ----
 
 _INDEX_32I = 2  # cusparseIndexType_t：32 位元整數
@@ -155,6 +278,10 @@ class _Module(Protocol):
     def get_kernel(self, name: str) -> object: ...
 
 
+class _Options(Protocol):
+    def as_bytes(self, backend: str) -> list[bytes]: ...
+
+
 class _Program(Protocol):
     def compile(self, target_type: str) -> _Module: ...
     def close(self) -> None: ...
@@ -164,8 +291,8 @@ class _Core(Protocol):
     """cuda-core：拿卡、開工作序列、編譯與發射核心。"""
 
     def Device(self, device_id: int) -> _Device: ...
-    def ProgramOptions(self, *, std: str, arch: str, fma: bool, ftz: bool, prec_div: bool, prec_sqrt: bool) -> object: ...
-    def Program(self, code: str, code_type: str, options: object) -> _Program: ...
+    def ProgramOptions(self, *, std: str, arch: str, fma: bool, ftz: bool, prec_div: bool, prec_sqrt: bool) -> _Options: ...
+    def Program(self, code: str, code_type: str, options: _Options) -> _Program: ...
     def LaunchConfig(self, *, grid: int, block: int) -> object: ...
     def launch(self, stream: _Stream, config: object, kernel: object, *arguments: int | float) -> None: ...
 
@@ -406,6 +533,20 @@ def _host_address(what: str, array: NDArray[np.generic], like: DeviceArray, *, w
     return array.ctypes.data
 
 
+def _require_strict(flags: Sequence[bytes], arch: str) -> None:
+    """真正交給編譯器的旗標要剛好是這一組；多一個、少一個、換一個都不編。併乘加與快速數學會把量出來的捨入誤差約掉，答案照樣像樣、看不出來。"""
+    wanted = [b"--fmad=false", b"--ftz=false", b"--prec-div=true", b"--prec-sqrt=true", b"--std=c++17", f"-arch={arch}".encode()]
+    if sorted(flags) != sorted(wanted):
+        raise DeviceError(f"伴隨縮約的編譯旗標不合，不編：要剛好是 {sorted(wanted)}，實際是 {sorted(flags)}")
+
+
+def _only_read[Scalar: np.generic](array: NDArray[Scalar]) -> NDArray[Scalar]:
+    """同一塊的一份不可寫的檢視。"""
+    view = array.view()
+    view.flags.writeable = False
+    return view
+
+
 class Card:
     """一張卡、一條自己的工作序列、編好的核心，與這條掃頻配出去的每一塊顯存。
 
@@ -421,17 +562,25 @@ class Card:
         with _given_back(self._scope.close):
             self._stream = self._scope.take(lambda stream: stream.close(), self._device.create_stream)
             self.stream = int(self._stream.handle)
-            self._kernels = self._compiled(core)
+            self._kernels = self._compiled(core, _KERNELS, _KERNEL_NAMES)
 
-    def _compiled(self, core: _Core) -> dict[str, object]:
-        """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。"""
-        options = core.ProgramOptions(std="c++17", arch=f"sm_{self._device.arch}", fma=False, ftz=False, prec_div=True, prec_sqrt=True)
+    def _compiled(self, core: _Core, source: str, names: tuple[str, ...], *, strict: bool = False) -> dict[str, object]:
+        """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。``strict``：編之前再核一次真正交出去的旗標。"""
+        arch = f"sm_{self._device.arch}"
+        options = core.ProgramOptions(std="c++17", arch=arch, fma=False, ftz=False, prec_div=True, prec_sqrt=True)
+        if strict:
+            _require_strict(options.as_bytes("nvrtc"), arch)
         building = Scope()
         with _given_back(building.close):
-            program = building.take(lambda held: held.close(), core.Program, _KERNELS, "c++", options)
+            program = building.take(lambda held: held.close(), core.Program, source, "c++", options)
             module = program.compile("cubin")
             building.close()  # 編好了才輪到它報自己放不掉；編不過或被按中斷，往外丟的是那一個
-        return {name: module.get_kernel(name) for name in _KERNEL_NAMES}
+        return {name: module.get_kernel(name) for name in names}
+
+    def ready_exact(self) -> None:
+        """伴隨縮約那一份核心：第一次要導數才編、一張卡只編一次；只求值的不付這一份。"""
+        if _EXACT_NAMES[0] not in self._kernels:
+            self._kernels |= self._compiled(self.tools.core, _EXACT_KERNELS, _EXACT_NAMES, strict=True)
 
     def enter(self) -> None:
         """把這條執行緒切回這張卡：同一個行程裡別的程式庫可能換過。"""
@@ -498,7 +647,8 @@ class Card:
 
     def _copy(self, what: str, to: int, source: int, count: int, kind: int) -> None:
         self._must(self.tools.runtime.cudaMemcpyAsync(to, source, count, kind, self.stream)[0], what)
-        self.sync()  # 等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉
+        with _given_back(self.sync):  # 等到一半被按中斷也要等完才往外丟：兩頭的記憶體接著就要放掉
+            self.sync()  # 等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉
 
     def write(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
         """主機 → 顯存，整塊。"""
@@ -699,6 +849,175 @@ class _Columns:
             self._scope.close()
 
 
+# ---- 伴隨縮約：排表在主機、乘與加在卡上 ----
+
+def _row_lengths(blocks: Sequence[BasisBlock]) -> NDArray[np.int64]:
+    """每一塊的每一列有幾個非零元，照塊的次序接成一條。"""
+    return np.concatenate([np.zeros(0, dtype=np.int64), *(np.diff(block.matrix.indptr).astype(np.int64) for block in blocks)])
+
+
+def _slice_bounds(ordered: NDArray[np.int64]) -> NDArray[np.int64]:
+    """由長到短排好的列幾列一片，每一片的寬就是片裡最長那一列；回每一片從第幾格起，最後一個是總格數。"""
+    return np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(ordered[::_LANES] * _LANES)])
+
+
+def oversized(blocks: Sequence[BasisBlock]) -> str | None:
+    """這幾塊排不排得進卡上那幾張位置表；排不進就講是哪一項超過。全部用 64 位元算好才比，不會先繞回去再比。"""
+    rows, lengths = max((len(block.nodes) for block in blocks), default=0), _row_lengths(blocks)
+    longest, stored = int(lengths.max(initial=0)), int(_slice_bounds(np.sort(lengths)[::-1])[-1])
+    for what, found, most in (("一個係數碰到的自由度", rows, _MOST_ROWS), ("一列的非零元", longest, _LONGEST_ROW),
+                              ("排好之後的總格數", stored, _MOST_STORED), ("全部的列數", len(lengths), _MOST_STORED)):
+        if found > most:
+            return f"{what} {found} 個，最多排得下 {most} 個"
+    return None
+
+
+def _check_block(what: str, block: BasisBlock, size: int) -> None:
+    """一塊小矩陣排表之前從頭核過：核心只收裸位址，位置錯了不會講，只會讀到別人的記憶體。"""
+    matrix, rows = block.matrix, np.size(block.nodes)
+    if not isinstance(matrix, csr_matrix) or matrix.shape != (rows, rows):
+        raise DirectContractError(f"{what}要是 {(rows, rows)} 的 csr_matrix，收到 {np.shape(matrix)} 的 {type(matrix).__name__}")
+    kind, stored = _index_type(matrix.indptr), np.size(matrix.indices)
+    _require(f"{what}的自由度", block.nodes, np.int64, (rows,))
+    _require(f"{what}的段界", matrix.indptr, kind, (rows + 1,))
+    _require(f"{what}的欄號", matrix.indices, kind, (stored,))
+    _require(f"{what}的數值", matrix.data, np.float64, (stored,))
+    _check_places(what, matrix.indptr, matrix.indices, rows)
+    if rows and not (block.nodes.min() >= 0 and block.nodes.max() < size):
+        raise DirectContractError(f"{what}的自由度要在 0 到 {size - 1} 之間")
+
+
+class _Packed(NamedTuple):
+    """一組小矩陣排成卡上要的表。「列」照塊的次序接成一條；「格位」是照長短重排之後的第幾列。"""
+
+    nodes: NDArray[np.int32]  # 每一列是哪個自由度
+    slices: NDArray[np.int32]  # 每一片的數值從第幾格起
+    lengths: NDArray[np.uint16]  # 每個格位那一列有幾個非零元
+    places: NDArray[np.int32]  # 每個格位是第幾列
+    firsts: NDArray[np.int32]  # 每個格位那一塊從第幾列起
+    inside: NDArray[np.uint16]  # 每一格是那一塊裡的第幾欄
+    values: NDArray[np.float64]
+    starts: NDArray[np.int32]  # 每一小段從第幾列起
+    counts: NDArray[np.int32]  # 每一小段有幾列
+    bounds: NDArray[np.int32]  # 每個係數從第幾小段起，最後一個是總段數
+
+
+def _pack(blocks: Sequence[BasisBlock], size: int) -> _Packed:
+    """排表。只決定哪一條緒做哪一列、哪幾列一小段；每一列自己的次序照抄，小段照列的次序切、不跨塊。"""
+    for index, block in enumerate(blocks):
+        _check_block(f"第 {index} 個係數的小矩陣", block, size)
+    lengths, too_big = _row_lengths(blocks), oversized(blocks)
+    if too_big is not None or not len(lengths):
+        raise DirectContractError(f"卡上的縮約排不了這一組係數：{too_big or '一個自由度都沒碰到'}")
+    order = np.argsort(-lengths, kind="stable")
+    ordered, rows = lengths[order], np.arange(len(lengths))
+    slices, taken = _slice_bounds(ordered), np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(lengths)])[order]
+    base, stored = slices[rows // _LANES] + rows % _LANES, max(1, int(slices[-1]))  # 每一列都空的時候留一格零：空位址不准交出去
+    inside, values = np.zeros(stored, dtype=np.uint16), np.zeros(stored)
+    indices, data = np.concatenate([block.matrix.indices for block in blocks]), np.concatenate([block.matrix.data for block in blocks])
+    shorter = -ordered
+    for step in range(int(ordered[0])):  # 一步填一格深：不必先攤出跟全部非零元一樣長的位置表
+        held = int(np.searchsorted(shorter, -step))  # 由長到短，前面這幾列還有第 step 個
+        to, source = base[:held] + step * _LANES, taken[:held] + step
+        inside[to], values[to] = indices[source], data[source]
+    sizes = np.array([len(block.nodes) for block in blocks], dtype=np.int64)
+    ends, pieces = np.cumsum(sizes), -(-sizes // _PIECE)
+    bounds = np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(pieces)])
+    starts = np.repeat(ends - sizes, pieces) + (np.arange(bounds[-1]) - np.repeat(bounds[:-1], pieces)) * _PIECE
+    return _Packed(
+        nodes=np.concatenate([block.nodes for block in blocks]).astype(np.int32), slices=slices.astype(np.int32), lengths=ordered.astype(np.uint16),
+        places=order.astype(np.int32), firsts=np.repeat(ends - sizes, sizes)[order].astype(np.int32), inside=inside, values=values,
+        starts=starts.astype(np.int32), counts=np.minimum(np.repeat(ends, pieces) - starts, _PIECE).astype(np.int32), bounds=bounds.astype(np.int32))
+
+
+@dataclass(frozen=True, eq=False)
+class Wanted:
+    """要導數的那一次要什麼：哪幾個係數的小矩陣、解的前幾欄是聲源（其餘是座位）、聲壓取樣碰得到哪幾個自由度。"""
+
+    blocks: tuple[BasisBlock, ...]
+    sources: int
+    sampled: NDArray[np.int64]
+
+    def check(self, size: int, columns: int) -> None:
+        if type(self.sources) is not int or not 0 < self.sources < columns:
+            raise DirectContractError(f"{columns} 欄裡聲源與座位都至少要一欄，聲源收到 {self.sources!r}")
+        _require("取樣的自由度", self.sampled, np.int64, (np.size(self.sampled),))
+        if not self.sampled.size or self.sampled.min() < 0 or self.sampled.max() >= size:
+            raise DirectContractError(f"取樣的自由度不能是空的，而且要在 0 到 {size - 1} 之間")
+
+    def same_as(self, other: Wanted) -> bool:
+        """排好的表能不能接著用。小矩陣只看是不是同一個物件：它跟著模型、建好就不改，不必逐格比。"""
+        return (len(self.blocks) == len(other.blocks) and all(one is another for one, another in zip(self.blocks, other.blocks, strict=True))
+                and self.sources == other.sources and np.array_equal(self.sampled, other.sampled))
+
+
+class Contraction:
+    """一組係數 × 一種聲源數與座位數：卡上要的表與暫存都在這裡，整場重用。解每次從外面借，做完就還，不記它的位址。
+
+    建這個物件還沒拿任何東西，:meth:`build` 才拿；拿到一半出事就全部還掉。"""
+
+    def __init__(self, card: Card, wanted: Wanted, *, size: int, columns: int) -> None:
+        wanted.check(size, columns)
+        self._card, self._size, self._columns = card, size, columns
+        self._wanted = replace(wanted, sampled=wanted.sampled.copy())  # 自己一份：外面那一條之後改了，要認得出跟排好的表不同
+        self._scope = Scope()
+
+    def fits(self, wanted: Wanted, columns: int) -> bool:
+        return columns == self._columns and self._wanted.same_as(wanted)
+
+    def build(self) -> None:
+        """排表、編核心、搬上卡、配暫存。排表與主機那兩塊在前：那時候還沒拿卡上任何東西，出事就沒有東西要還。"""
+        card, scope, sources, seats = self._card, self._scope, self._wanted.sources, self._columns - self._wanted.sources
+        packed, sampled = _pack(self._wanted.blocks, self._size), self._wanted.sampled.astype(np.int32)
+        blocks, rows, pieces = len(packed.bounds) - 1, len(packed.nodes), len(packed.starts)
+        self._bundles, self._rows, self._stored, self._pieces, self._blocks = len(packed.slices) - 1, rows, len(packed.values), pieces, blocks
+        self._picked_host = np.empty((len(sampled), sources), dtype=np.complex128)
+        self._products_host = np.empty((sources, seats, blocks), dtype=np.complex128)
+        with _given_back(self.close):
+            card.ready_exact()
+            self._sampled = card.upload(scope, "取樣的自由度", sampled)
+            self._nodes = card.upload(scope, "縮約的自由度", packed.nodes)
+            self._slices, self._lengths = card.upload(scope, "片的起點", packed.slices), card.upload(scope, "列的長度", packed.lengths)
+            self._places, self._firsts = card.upload(scope, "列的次序", packed.places), card.upload(scope, "列那一塊的起點", packed.firsts)
+            self._inside, self._values = card.upload(scope, "小矩陣的欄號", packed.inside), card.upload(scope, "小矩陣的數值", packed.values)
+            self._starts, self._counts = card.upload(scope, "小段的起點", packed.starts), card.upload(scope, "小段的列數", packed.counts)
+            self._bounds = card.upload(scope, "係數的段界", packed.bounds)
+            self._near = card.empty(scope, "縮約要的解", np.complex128, (rows, sources))
+            self._wide = card.empty(scope, "小矩陣乘解", np.float64, (rows, sources, 4))
+            self._parts = card.empty(scope, "小段的部分和", np.float64, (pieces, sources * seats, 8))
+            self._picked = card.empty(scope, "取樣的解", np.complex128, (len(sampled), sources))
+            self._products = card.empty(scope, "伴隨乘積", np.complex128, (sources, seats, blocks))
+
+    def __call__(self, solutions: DeviceArray) -> tuple[NDArray[np.complex128], NDArray[np.complex128]]:
+        """回（取樣那幾列、聲源那幾欄的解, ``[聲源, 座位, 係數]`` 的 ``uᵀ S_k w``）。
+
+        回來的時候卡已經做完，那份解可以改寫或還掉；交出來的兩塊不可寫、整場重用，下一次就被蓋掉。"""
+        card, sources, seats, rows = self._card, self._wanted.sources, self._columns - self._wanted.sources, self._rows
+        picks, cells, pieces, blocks = len(self._picked_host), sources * seats, self._pieces, self._blocks
+        solved = Use(solutions, np.complex128, (self._size, self._columns))
+        near, picked = Use(self._near, np.complex128, (rows, sources)), Use(self._picked, np.complex128, (picks, sources))
+        wide, parts = Use(self._wide, np.float64, (rows, sources, 4)), Use(self._parts, np.float64, (pieces, cells, 8))
+        nodes = Use(self._nodes, np.int32, (rows,))
+        card.run("pick_rows", picks * sources, picks, sources, self._columns, Use(self._sampled, np.int32, (picks,)), solved, picked._replace(written=True))
+        card.run("pick_rows", rows * sources, rows, sources, self._columns, nodes, solved, near._replace(written=True))
+        card.run("multiply_rows", self._bundles * _LANES * sources, rows, sources, Use(self._slices, np.int32, (self._bundles + 1,)),
+                 Use(self._lengths, np.uint16, (rows,)), Use(self._places, np.int32, (rows,)), Use(self._firsts, np.int32, (rows,)),
+                 Use(self._inside, np.uint16, (self._stored,)), Use(self._values, np.float64, (self._stored,)), near, wide._replace(written=True))
+        card.run("multiply_pieces", pieces * cells, pieces, sources, seats, Use(self._starts, np.int32, (pieces,)),
+                 Use(self._counts, np.int32, (pieces,)), nodes, wide, solved, parts._replace(written=True))
+        card.run("merge_pieces", blocks * cells, blocks, sources, seats, Use(self._bounds, np.int32, (blocks + 1,)), parts,
+                 Use(self._products, np.complex128, (sources, seats, blocks), written=True))
+        card.read(self._picked, self._picked_host)
+        card.read(self._products, self._products_host)
+        return _only_read(self._picked_host), _only_read(self._products_host)
+
+    def close(self) -> None:
+        """先等卡做完再放，跟右側那一段一樣；可以重複叫。"""
+        with _given_back(self._scope.close):
+            self._card.sync()
+            self._scope.close()
+
+
 # ---- 對外的那一個 ----
 
 @dataclass(frozen=True, eq=False)
@@ -710,10 +1029,18 @@ class CardSolution:
     refinement_steps: int
 
 
-class ResidentSweep:
-    """一個固定模型在一張卡上的全部資源。先 :meth:`load` 右側，再逐頻 :meth:`solve`；出任何事就自己放掉、不再收題。
+class SolvedGradient(NamedTuple):
+    """要導數的那一頻拉回主機的全部。``picked`` 只有取樣碰得到的那幾列、聲源那幾欄（殘差仍是全部右側的）；``products`` 是
+    ``[聲源, 座位, 係數]`` 的 ``uᵀ S_k w``，倍率還沒乘。"""
 
-    ``solve`` 交回的 ``solutions`` 是整場重用的那一塊主機記憶體，解下一頻就被蓋掉；要留的人自己複製。"""
+    picked: SolvedColumns
+    products: NDArray[np.complex128]
+
+
+class ResidentSweep:
+    """一個固定模型在一張卡上的全部資源。先 :meth:`load` 右側，再逐頻 :meth:`solve` 或 :meth:`solve_gradient`；出任何事就自己放掉、不再收題。
+
+    交回的陣列都是整場重用的主機記憶體，解下一頻就被蓋掉；要留的人自己複製。"""
 
     def __init__(self, slabs: SlabSystem, settings: BackendSettings) -> None:
         if settings.backend is not SolverBackend.GPU_CUDSS or settings.factor_factory is None or settings.refinement_target is None:
@@ -728,6 +1055,7 @@ class ResidentSweep:
         self._scope.own(self._ledger, lambda ledger: ledger.close())
         self._matrix: _Matrix | None = None
         self._columns: _Columns | None = None
+        self._contraction: Contraction | None = None
         self._names: tuple[str, ...] = ()
         self._loads: NDArray[np.complex128] | None = None
         self._fresh = False
@@ -765,11 +1093,7 @@ class ResidentSweep:
 
     def solve(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> SolvedColumns:
         """一個頻點全部右側的解（已經拉回主機）、逐欄殘差與修正步數。"""
-        if self._closed:
-            raise DirectSolveError("求解資源已關閉")
-        if self._loads is None:
-            raise DirectContractError("還沒交右側")
-        wave_number_squared, weights = self._slabs.numbers(coefficients, frequency_hz)
+        wave_number_squared, weights = self._numbers(coefficients, frequency_hz)
         with _given_back(self.close):
             require_unregistered()
             with named_failure(frequency_hz):
@@ -777,6 +1101,47 @@ class ResidentSweep:
                 solved = SolvedColumns(self._fetched(found), found.residuals, found.refinement_steps)
             require_within(solved, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
         return solved
+
+    def solve_gradient(self, coefficients: NDArray[np.complex128], frequency_hz: float, wanted: Wanted) -> SolvedGradient:
+        """一個頻點的聲壓要的那幾列與全部伴隨乘積：解留在顯存、就地縮約，整份解不拉回來。右側要先聲源、後座位。"""
+        wave_number_squared, weights = self._numbers(coefficients, frequency_hz)
+        wanted.check(self._slabs.size, len(self._names))
+        with _given_back(self.close):
+            require_unregistered()
+            with named_failure(frequency_hz):
+                contraction = self._contracting(wanted)
+                found = self._solved(wave_number_squared, weights, frequency_hz)
+                picked, products = contraction(found.solutions)
+                solved = SolvedGradient(SolvedColumns(picked, found.residuals, found.refinement_steps), products)
+            require_within(solved.picked, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
+        return solved
+
+    def _numbers(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> tuple[float, NDArray[np.complex128]]:
+        """還收不收題、組這一頻要的兩樣；都不碰卡，不合就照原樣丟，資源留著。"""
+        if self._closed:
+            raise DirectSolveError("求解資源已關閉")
+        if self._loads is None:
+            raise DirectContractError("還沒交右側")
+        return self._slabs.numbers(coefficients, frequency_hz)
+
+    def _contracting(self, wanted: Wanted) -> Contraction:
+        """這一組係數的縮約在卡上；換了一組就先放掉舊的再建，兩份不同時佔顯存。放在求解前面：排不了、放不下就不必白解一頻。"""
+        self._ready()
+        try:
+            if self._contraction is not None and not self._contraction.fits(wanted, len(self._names)):
+                self._drop_contraction()
+            held, card = self._contraction, self._card
+            if card is None:
+                raise DirectSolveError("求解資源已關閉")
+            if held is None:
+                # 先記在自己身上才去拿：建到一半被按中斷，收掉的時候也找得到。
+                held = self._contraction = Contraction(card, wanted, size=self._slabs.size, columns=len(self._names))
+                held.build()
+        except (DirectContractError, DirectSolveError):
+            raise
+        except Exception as exc:
+            raise FemDeviceUnavailable(f"顯卡不能用：建顯存裡的伴隨縮約失敗（{type(exc).__name__}: {exc}）") from exc
+        return held
 
     def _solved(self, wave_number_squared: float, weights: NDArray[np.complex128], frequency_hz: float) -> CardSolution:
         """在卡上從組裝做到修好；解留在顯存。"""
@@ -805,6 +1170,7 @@ class ResidentSweep:
                 card = self._card = self._scope.take(lambda held: held.close(), Card)
                 matrix = self._matrix = _Matrix(card, self._scope, parts, self._slabs.coefficients)
                 self._scope.own(self, lambda sweep: sweep._drop_columns())
+                self._scope.own(self, lambda sweep: sweep._drop_contraction())
             card.enter()
             if self._columns is not None and self._columns.columns != loads.shape[1]:
                 self._drop_columns()  # 先放掉再建，兩份分解不同時佔顯存
@@ -829,15 +1195,19 @@ class ResidentSweep:
         if self._host is None or self._host.shape != found.solutions.shape:
             self._host = np.empty(found.solutions.shape, dtype=np.complex128)
         card.read(found.solutions, self._host)
-        view = self._host.view()
-        view.flags.writeable = False
-        return view
+        return _only_read(self._host)
 
     def _drop_columns(self) -> None:
         """放掉右側那一段；沒有就沒事。放完才忘掉它：放到一半出事，收掉的時候還找得到。"""
         if self._columns is not None:
             self._columns.close()
             self._columns = None
+
+    def _drop_contraction(self) -> None:
+        """放掉伴隨縮約那一段；規矩同上。"""
+        if self._contraction is not None:
+            self._contraction.close()
+            self._contraction = None
 
     def close(self) -> None:
         """全部還給顯卡；可以重複叫。一樣放不掉不擋其他的，最後才報第一個錯。要放什麼、什麼次序，拿到的時候就登記好了。"""
