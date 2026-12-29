@@ -292,11 +292,15 @@ def test_late_energy_systems_are_solved_one_frequency_at_a_time_with_recompute()
         return jnp.sum(result.energy_by_order) + jnp.sum(result.tail_energy)
 
     for function in (energy, orders):
+        # #2220 起逐階與尾巴只乘 (P,F)，沒有 LU、也沒有任何逐頻的 P×P，下面三維那幾條照守、LU 那幾條只看穩態解。
         forward, backward = jax.make_jaxpr(function)(alpha), jax.make_jaxpr(jax.grad(function))(alpha)
         stacked = [(shape, inside) for expression in (forward, backward) for shape, inside in _paths(expression, None)
                    if len(shape) >= 3 and shape[-2:] == (patches, patches)]
         assert all(per_step(shape) for shape, _ in stacked), (function.__name__, stacked)
         assert not any(frequencies in shape for shape, _ in stacked), (function.__name__, stacked)
+        if function is orders:
+            assert stacked == [] and not _paths(backward, "lu"), stacked
+            continue
         factorizations = _paths(backward, "lu")
         assert factorizations and all(per_step(shape) for shape, _ in factorizations), factorizations
         assert any(RECOMPUTE & set(inside) for _, inside in factorizations), factorizations
@@ -326,9 +330,8 @@ def test_late_energy_per_frequency_matches_all_at_once(measured: Record) -> None
 
 def test_high_absorption_tail_matches_python_within_the_family_ruler(measured: Record) -> None:
     """審查第 1 輪擋項 1 的兩個反例（24 格、K=3）：六面兩頻全 α=0.9999，與 rng(2028) 的 α≈0.948～0.970 三頻。
-    尾巴＝總量減前三階，兩數只差末幾位；照審查重現腳本比第一頻（總量、每一階、尾巴），對正式
-    ``solve_late_energy_by_order`` 逐格守 ``late_family_jax_vs_python``，不放寬。亂數那組第 2、3 頻一次疊起來的舊寫法本來就超尺，
-    交給下一題的「不准比舊寫法退步」。"""
+    照審查重現腳本比第一頻：總量與每一階對正式 ``solve_late_energy_by_order``，尾巴對直接解的真值（#2220：正式 Python 的尾巴
+    也是相減來的，在這裡自己就差 4e-5），逐格守 ``late_family_jax_vs_python``，不放寬。"""
     high = _section(measured, "high_absorption")
     ruler = contract_value("late_family_jax_vs_python")
     for name in ("uniform_0.9999", "rng_2028"):
@@ -339,12 +342,12 @@ def test_high_absorption_tail_matches_python_within_the_family_ruler(measured: R
 
 
 def test_high_absorption_sweep_has_no_regression_against_all_at_once(measured: Record) -> None:
-    """110 個高吸音樣本跟一次疊成 (F,P,P) 的舊寫法同場對正式 Python：舊寫法守得住 2^-39 的，新寫法也要守得住。
-    有些樣本舊寫法本來就超尺（尾巴薄到只剩末位），那些不算回歸，但守得住的不能是 0 筆（不然比較是空的）。"""
+    """110 個高吸音樣本全部都要守 2^-39：總量與每一階對正式 Python，尾巴對直接解的真值（#2220 起；以前只要求不比舊寫法退步，
+    因為總量減前幾階的尾巴守不住）。舊寫法那一欄留著當對照：它不能全過，不然這一題分不出兩種算法。"""
     high = _section(measured, "high_absorption")
     assert high["samples"] == 110 and cast(int, high["old_traced"]) > 0
-    assert cast(int, high["old_within"]) > 0
-    assert high["regressed"] == [], high["regressed"]
+    assert high["current_within"] == 110 and high["regressed"] == [], high["regressed"]
+    assert cast(int, high["old_within"]) < 110
 
 
 # ---- 自動分批照合併後份數 ----

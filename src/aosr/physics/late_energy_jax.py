@@ -46,9 +46,14 @@ _HIGHEST = jax.lax.Precision.HIGHEST
 _EYRING_ALPHA_CEILING = 1.0 - float(np.finfo(np.float32).eps)
 FREQUENCIES_PER_STEP: Final = 2
 """逐頻迴圈每一步解幾個頻點（#2024 審查第 1 輪）。處理器上「一批好幾點的批次乘法」跟「單一點的矩陣乘向量」走不同的
-乘法核心、加總次序不同；高吸音時尾巴是總量減前幾階、兩數只差末幾位，總量末位一變，尾巴相對差就放大到 1e-4
-（審查反例，超過 ``late_family_jax_vs_python`` 的 2^-39）。每步留兩點的批次維，跟一次疊成 (F,P,P) 那版走同一個批次核心
-（只有一點時兩版都退成單點，也一樣）。每步多放一個頻點的 P×P，顯存仍只要頻點數分之二。"""
+乘法核心、加總次序不同，總量的末位會變。每步留兩點的批次維，跟一次疊成 (F,P,P) 那版走同一個批次核心
+（只有一點時兩版都退成單點，也一樣）。每步多放一個頻點的 P×P，顯存仍只要頻點數分之二。
+當時非守住末位不可，是因為尾巴＝總量減前幾階；#2220 起尾巴直接解（:func:`solve_reflections`），不再從這裡的總量減出來。"""
+SOLVER_RESIDUAL_TOL: Final = 64.0
+"""疊代解的收斂線，單位是工作精度的 eps（雙精度 64 eps ＝ 2^-46，約 1.4e-14）；共軛梯度與晚期衰減的最大根共用（#2220）。
+這是演算法什麼時候停，不是裁判的尺：答案對不對照舊由 ``precision_contracts.toml`` 的 2^-38／2^-39 判。"""
+CG_MAX_STEPS: Final = 200
+"""共軛梯度最多幾步。大房 1,372 格實量最多 27 步（逐格吸音率 0.008～0.02）；走完還沒到收斂線的那一頻當失效。"""
 
 
 def _step_starts(count: int) -> tuple[int, tuple[int, ...]]:
@@ -90,6 +95,107 @@ class LateEnergyGeometry(NamedTuple):
     wall_areas: NDArray[np.float64]
 
 
+def solver_tolerance(like: jax.Array) -> float:
+    """``like`` 那個工作精度下的收斂線。"""
+    return SOLVER_RESIDUAL_TOL * float(np.finfo(like.dtype).eps)
+
+
+def symmetric_exchange(form_factors: jax.Array, patch_areas: jax.Array) -> jax.Array:
+    """面積加權交換矩陣 ``B=diag(A)F``：形狀因子守互易，所以對稱；跟自己的轉置平均只去掉除面積又乘回的捨入差。"""
+    exchange = patch_areas[:, None] * form_factors
+    return (exchange + exchange.T) / 2.0
+
+
+class _CgState(NamedTuple):
+    solution: jax.Array
+    residual: jax.Array
+    direction: jax.Array
+    squared: jax.Array
+    step: jax.Array
+
+
+def _conjugate_gradient(exchange: jax.Array, root_weight: jax.Array, right: jax.Array) -> jax.Array:
+    """全部頻點一起解 ``(I−D B D) x = b``（``D=diag(root_weight)``，各 ``(P,F)``）；到收斂線的頻點先停，全部到了才收工。
+
+    ``D B D`` 跟反射算子相似、譜半徑小於 1，所以系統對稱正定。先除掉每頻最大的一格再疊代：高階尾巴的右側是反射率的好幾次方，
+    平方後在單精度會變成 0。這裡只管走到遞推殘差 ``|r|/|b|`` 進收斂線；有沒有真的解對，由呼叫端拿原式核
+    （:func:`_solved`）。右側整欄是零的頻點，答案就是零。"""
+    size = jnp.max(jnp.abs(right), axis=0)
+    unit = right / jnp.where(size > 0.0, size, 1.0)
+    squared = jnp.sum(unit * unit, axis=0)
+    goal = squared * solver_tolerance(right) ** 2
+
+    def unfinished(state: _CgState) -> jax.Array:
+        return jnp.any(state.squared > goal) & (state.step < CG_MAX_STEPS)
+
+    def advance(state: _CgState) -> _CgState:
+        active = state.squared > goal
+        weighted = jnp.matmul(exchange, root_weight * state.direction, precision=_HIGHEST)
+        image = state.direction - root_weight * weighted
+        curvature = jnp.sum(state.direction * image, axis=0)
+        length = jnp.where(active, state.squared / jnp.where(active, curvature, 1.0), 0.0)
+        solution, residual = state.solution + length * state.direction, state.residual - length * image
+        squared = jnp.where(active, jnp.sum(residual * residual, axis=0), state.squared)
+        turn = jnp.where(active, squared / jnp.where(active, state.squared, 1.0), 0.0)
+        direction = jnp.where(active, residual + turn * state.direction, state.direction)
+        return _CgState(solution, residual, direction, squared, state.step + 1)
+
+    start = _CgState(jnp.zeros_like(unit), unit, unit, squared, jnp.asarray(0))
+    return jax.lax.while_loop(unfinished, advance, start).solution * size
+
+
+def _solved(right: jax.Array, image: jax.Array, solution: jax.Array) -> jax.Array:
+    """逐頻：``image``（原式算子乘上 ``solution``）有沒有回到 ``right``；量法是殘差 ÷（右側＋解）≤ 收斂線，也就是倒推誤差。
+
+    三個刻意的選擇（#2220）：
+    - 除的是「右側＋解」，不是只有右側：低吸音時解是右側的上百倍，重算殘差自己的捨入就有右側的 1.3e-13（80 位元重算是 8.6e-14、
+      尾巴對真值只差 4e-15），只除右側會把準的答案標成失效。
+    - 用沒對稱化的原式重算：形狀因子若不守互易，對稱式解的是另一題，在對稱式裡看殘差照樣很小，在原式才看得出來。
+    - 三者先同除右側最大的一格再取範數：單精度的高階尾巴右側只剩 1e-22，平方變成 0，檢核會變成「0 ≤ 0」永遠過。
+    非有限也算沒過。"""
+    size = jnp.max(jnp.abs(right), axis=0)
+    safe = jnp.where(size > 0.0, size, 1.0)
+    scale = jnp.linalg.norm(right / safe, axis=0) + jnp.linalg.norm(solution / safe, axis=0)
+    return jnp.asarray(jnp.linalg.norm((right - image) / safe, axis=0) <= solver_tolerance(right) * scale)
+
+
+def solve_reflections(form_factors: jax.Array, patch_areas: jax.Array, reflectance: jax.Array,
+                      right: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """全部頻點一起解 ``(I−R_f) x_f = b_f``，``R_f=diag(r_f)F``；進出都是 ``(P,F)``，另回逐頻「正解收斂了」。
+
+    寫成對稱的 ``sqrt(r)`` 形式再交給自動微分不行：反射率 0（全吸音）時開根號的導數是無限大、梯度變 NaN。所以分兩層：
+    自動微分看到的算子是 ``x−r·(F x)``，對 ``r``、``F``、``b`` 都是一次式，沒有開根號也沒有除法；解的時候才換成對稱正定形式。
+    令 ``D=sqrt(r/A)``、``B=diag(A)F``、``M=D B D``，則 ``R=D²B``：
+
+    - 正解 ``(I−R)^-1 b = b + D (I−M)^-1 D B b``
+    - 轉置解（反傳）``(I−Rᵀ)^-1 c = c + B D (I−M)^-1 D c``
+
+    全程不除以 ``r``。沒收斂不默默交出去：正解另回逐頻旗標，呼叫端要把那一頻標失效；轉置解沒有旗標可回，那一頻的梯度給 NaN，
+    下游的有限性檢查會擋下來。整批向量化（``jax.vmap``）照樣能用，步數跟著最慢的那一份。"""
+    # 解法內部只負責把數解出來；對反射率與形狀因子的導數一律走 ``image`` 那條原式，面積本來就不在方程式裡。
+    areas = jax.lax.stop_gradient(patch_areas)
+    exchange = symmetric_exchange(jax.lax.stop_gradient(form_factors), areas)
+    root_weight = jnp.sqrt(jax.lax.stop_gradient(reflectance) / areas[:, None])
+
+    def image(field: jax.Array) -> jax.Array:
+        return field - reflectance * jnp.matmul(form_factors, field, precision=_HIGHEST)
+
+    def forward(_: Callable[[jax.Array], jax.Array], given: jax.Array) -> tuple[jax.Array, jax.Array]:
+        weighted = root_weight * jnp.matmul(exchange, given, precision=_HIGHEST)
+        field = given + root_weight * _conjugate_gradient(exchange, root_weight, weighted)
+        return field, _solved(given, image(field), field)
+
+    def backward(_: Callable[[jax.Array], jax.Array], given: jax.Array) -> tuple[jax.Array, jax.Array]:
+        inner = root_weight * _conjugate_gradient(exchange, root_weight, root_weight * given)
+        field = given + jnp.matmul(exchange, inner, precision=_HIGHEST)
+        returned = field - jnp.matmul(form_factors.T, reflectance * field, precision=_HIGHEST)
+        solved = _solved(given, returned, field)
+        return jnp.where(solved, field, jnp.nan), solved
+
+    field, solved = jax.lax.custom_linear_solve(image, right, forward, backward, has_aux=True)
+    return field, solved
+
+
 class LateEnergyArrays(NamedTuple):
     """逐頻輸出，每格形狀 ``(F,)``；前四格對應 ``LateEnergyBand`` 同名欄位。
 
@@ -115,7 +221,7 @@ def late_energy_geometry(room: Room, n_per_wall: int) -> LateEnergyGeometry:
     )
 
 
-def _checked_alpha(geometry: LateEnergyGeometry, alpha: jax.Array) -> jax.Array:
+def checked_alpha(geometry: LateEnergyGeometry, alpha: jax.Array) -> jax.Array:
     """只驗形狀與型別（jit 裡也是靜態的）；不轉 ``α`` 的精度。"""
     values = jnp.asarray(alpha)
     if not jnp.issubdtype(values.dtype, jnp.floating):
@@ -132,6 +238,22 @@ def _checked_alpha(geometry: LateEnergyGeometry, alpha: jax.Array) -> jax.Array:
     if geometry.wall_index.shape != (patch_count,):
         raise ValueError("牆索引的形狀不對")
     return values
+
+
+def patch_absorption(geometry: LateEnergyGeometry, alpha: jax.Array, alpha_by_patch: jax.Array | None) -> jax.Array:
+    """逐塊吸音率 ``(P,F)``：沒另外給就照牆索引攤開；給了就只驗形狀與精度，不轉型。"""
+    if alpha_by_patch is None:
+        return alpha[jnp.asarray(geometry.wall_index), :]
+    if alpha_by_patch.shape != (geometry.patch_areas.shape[0], alpha.shape[1]) or alpha_by_patch.dtype != alpha.dtype:
+        raise ValueError("小塊吸音率的形狀或精度與逐牆列不同")
+    return alpha_by_patch
+
+
+def mean_absorption_and_eyring_ratio(geometry: LateEnergyGeometry, alpha: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """逐頻（牆面積加權平均吸音率, Eyring 比值）；穩態總量與逐階共用這一份。"""
+    wall_areas = jnp.asarray(geometry.wall_areas, dtype=alpha.dtype)
+    alpha_bar = jnp.matmul(wall_areas, alpha, precision=_HIGHEST) / jnp.sum(wall_areas)
+    return alpha_bar, _eyring_ratio(alpha_bar)
 
 
 def _eyring_ratio(alpha_bar: jax.Array) -> jax.Array:
@@ -172,29 +294,22 @@ def late_energy_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
     ``dissipation_resolved`` 為 False，呼叫端要自己查這格。``α`` 恰為 0 的剛性面合法、不算。
     旗標只由比較算出，不參與梯度，前四格的算法與它無關。
     """
-    values = _checked_alpha(geometry, alpha)
+    values = checked_alpha(geometry, alpha)
     dtype = values.dtype
     form_factors = jnp.asarray(geometry.form_factors, dtype=dtype)
     patch_areas = jnp.asarray(geometry.patch_areas, dtype=dtype)
-    wall_areas = jnp.asarray(geometry.wall_areas, dtype=dtype)
     patch_count = patch_areas.shape[0]
     frequency_count = values.shape[1]
     total_area = jnp.sum(patch_areas)
 
-    if alpha_by_patch is None:
-        patch_alpha = values[jnp.asarray(geometry.wall_index), :].T
-    else:
-        if alpha_by_patch.shape != (patch_count, frequency_count) or alpha_by_patch.dtype != dtype:
-            raise ValueError("小塊吸音率的形狀或精度與逐牆列不同")
-        patch_alpha = alpha_by_patch.T
+    patch_alpha = patch_absorption(geometry, values, alpha_by_patch).T
     reflectance = 1.0 - patch_alpha
     source = jnp.broadcast_to(jnp.ones(patch_count, dtype=dtype) / total_area, (frequency_count, patch_count))
     reflected = _reflected_fields(form_factors, reflectance, source)
     mean_reflected = jnp.matmul(reflected, patch_areas, precision=_HIGHEST) / total_area
     raw = DIFFUSE_MONOPOLE_4PI * 4.0 * mean_reflected
 
-    alpha_bar = jnp.matmul(wall_areas, values, precision=_HIGHEST) / jnp.sum(wall_areas)
-    ratio = _eyring_ratio(alpha_bar)
+    alpha_bar, ratio = mean_absorption_and_eyring_ratio(geometry, values)
     late = raw * ratio
     # 看實際參與求解的那一份反射率，不另算 1−α：「工作精度下分不分得開」就是這一份說了算。
     absorption_lost = jnp.any((patch_alpha > 0.0) & (reflectance >= 1.0), axis=1)

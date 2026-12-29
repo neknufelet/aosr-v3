@@ -778,6 +778,24 @@ def _python_orders(alpha: np.ndarray) -> np.ndarray:
     return np.asarray([[band.late_reverberant_energy, *band.energy_by_order, band.tail_energy] for band in bands])
 
 
+def _reference_orders(alpha: np.ndarray) -> np.ndarray:
+    """判卷用的參考：總量與每一階照舊是正式 Python；尾巴換成直接解 ``(I−R)q=R^(K+1)E`` 的真值（#2220）。
+
+    正式 Python 的尾巴也是「總量減前三階」，高吸音時自己就差到 4e-5（80 位元核過），不能拿來判 2^-39。"""
+    table = _python_orders(alpha)
+    geometry = late_energy_jax.late_energy_geometry(TAIL_ROOM, 2)
+    form, areas, walls = geometry.form_factors, geometry.patch_areas, geometry.wall_areas
+    for band in range(alpha.shape[1]):
+        reflectance = 1.0 - alpha[geometry.wall_index, band]
+        field = np.full(len(areas), 1.0 / float(np.sum(areas)))
+        for _ in range(TAIL_ORDER + 1):
+            field = reflectance * (form @ field)
+        beyond = np.linalg.solve(np.eye(len(areas)) - reflectance[:, None] * form, field)
+        mean = float(walls @ alpha[:, band] / np.sum(walls))
+        table[band, -1] = DIFFUSE_MONOPOLE_4PI * 4.0 * float(areas @ beyond) / float(np.sum(areas)) * mean / -np.log1p(-mean)
+    return table
+
+
 def _make_tail_orders_runner(geometry: late_energy_jax.LateEnergyGeometry) -> TailOrdersRunner:
     # geometry 留在閉包當編譯期常數（比照 #2012 經驗）：改動態入參會讓 rng_2028.current_error 從 3.95e-16 跳成 2.06e-12。
     return cast(
@@ -812,7 +830,7 @@ def _errors(actual: np.ndarray, expected: np.ndarray) -> np.ndarray:
 
 
 def high_absorption() -> Record:
-    """審查第 1 輪擋項 1：高吸音時尾巴＝總量減前三階，兩數只差末幾位，對正式 Python 守 ``late_family_jax_vs_python``（2^-39）。
+    """審查第 1 輪擋項 1：高吸音時尾巴薄到只剩總量的末幾位，對 :func:`_reference_orders` 守 ``late_family_jax_vs_python``（2^-39）。
 
     兩個審查反例要過；另掃 110 個樣本（審查 minimal 那一套：五種頻點數 × 十個均勻吸音率取第一頻，加每種頻點數一組
     亂數吸音率的每一頻），跟一次疊成 (F,P,P) 的舊寫法同場比：舊寫法合格、新寫法不合格的就是回歸，要是 0。"""
@@ -827,7 +845,7 @@ def high_absorption() -> Record:
     # 兩個反例照審查重現腳本比第一頻（總量、每一階、尾巴）；亂數那組第 2、3 頻舊寫法本來就超尺，記下來、交給下面的回歸比較。
     cases: Record = {}
     for name, alpha in (("uniform_0.9999", np.full((6, 2), 0.9999)), ("rng_2028", _rng_alpha(3))):
-        expected, (current, invalid), old = _python_orders(alpha), _jax_orders(alpha, runner=new_runner), old_orders(alpha)
+        expected, (current, invalid), old = _reference_orders(alpha), _jax_orders(alpha, runner=new_runner), old_orders(alpha)
         cases[name] = dict(expected_tail=_finite(float(expected[0, -1])), current_tail=_finite(float(current[0, -1])),
                            old_tail=_finite(float(old[0, -1])), current_error=_finite(float(np.max(_errors(current[:1], expected[:1])))),
                            old_error=_finite(float(np.max(_errors(old[:1], expected[:1])))), invalid=invalid,
@@ -837,10 +855,10 @@ def high_absorption() -> Record:
     for count in TAIL_COUNTS:
         for value in TAIL_VALUES:
             alpha = np.full((6, count), value)
-            samples.append((f"F={count} α={value} 第一頻", _python_orders(alpha)[:1],
+            samples.append((f"F={count} α={value} 第一頻", _reference_orders(alpha)[:1],
                             _jax_orders(alpha, runner=new_runner)[0][:1], old_orders(alpha)[:1]))
         alpha = _rng_alpha(count)
-        expected, current, old = _python_orders(alpha), _jax_orders(alpha, runner=new_runner)[0], old_orders(alpha)
+        expected, current, old = _reference_orders(alpha), _jax_orders(alpha, runner=new_runner)[0], old_orders(alpha)
         samples.extend((f"F={count} 亂數 第 {band} 頻", expected[band:band + 1], current[band:band + 1], old[band:band + 1])
                        for band in range(count))
     current_ok = [bool(np.all(_errors(current, expected) <= ruler)) for _, expected, current, _ in samples]

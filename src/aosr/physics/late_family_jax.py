@@ -9,7 +9,6 @@ late_share_energy 尚未乘聲源功率比，呼叫端須乘上該比值才可�
 """
 from __future__ import annotations
 
-from functools import partial
 from typing import NamedTuple
 
 import jax
@@ -22,7 +21,8 @@ from aosr.materials.transfer_matrix import trapezoidal_integral
 from aosr.physics.crossover_jax import CheckedBands
 from aosr.physics.late_energy_jax import (
     LateEnergyGeometry, ZonedLateEnergyGeometry,
-    _bounded_absorption_with_linear_gradient as _bounded_absorption_with_linear_gradient, frequency_scan, late_energy_arrays,
+    _bounded_absorption_with_linear_gradient as _bounded_absorption_with_linear_gradient, checked_alpha,
+    mean_absorption_and_eyring_ratio, patch_absorption, solve_reflections,
 )
 
 _HIGHEST = jax.lax.Precision.HIGHEST
@@ -88,56 +88,44 @@ class LateOrderArrays(NamedTuple):
     invalid: jax.Array
 
 
-@partial(jax.jit, static_argnames=("max_order",))
-def _order_terms(form_factors: jax.Array, reflectance: jax.Array, start: jax.Array, *,
-                 max_order: int) -> tuple[jax.Array, ...]:
-    """逐頻 ``T_f^k s_f``（k=1..K）：``T_f[i,j] = r_{f,i}·F_ij``，回 K 份 ``(F, P)``（第 k 份是第 k 階）。
-
-    逐頻分步乘（#2024，:func:`~aosr.physics.late_energy_jax.frequency_scan`）：每步只建
-    :data:`~aosr.physics.late_energy_jax.FREQUENCIES_PER_STEP` 個頻點的 P×P 轉移算子，反傳時重算、不保存它；一次疊成
-    ``(F, P, P)`` 時，非長方形分區房 P 上千、聯集軸三百多點，光一份就好幾 GB，顯卡放不下。每步的逐階批次乘法跟疊起來
-    那一版逐行相同，算式不變。每一階各回一份、不疊成 (F,K,P) 再切：下游面積加權吃到切片時會被融合成另一種加總次序，
-    高吸音尾巴（總量減前幾階）末位一變就超尺（審查第 1 輪）。包一層 jit（編譯子函式）把逐頻迴圈收在子計算圖裡。"""
-
-    def step(rows: jax.Array, term: jax.Array) -> tuple[jax.Array, ...]:
-        operator = rows[:, :, None] * form_factors[None, :, :]
-        stacked = []
-        for _ in range(max_order):
-            term = jnp.einsum("fij,fj->fi", operator, term, precision=_HIGHEST)
-            stacked.append(term)
-        return tuple(stacked)
-
-    return frequency_scan(step, (reflectance, start), (jnp.zeros_like(reflectance),) * max_order)
-
-
 def late_energy_by_order_arrays(geometry: LateEnergyGeometry, alpha: jax.Array, *,
                                 alpha_by_patch: jax.Array | None = None,
                                 max_order: int = REFLECTION_ORDER_K) -> LateOrderArrays:
-    """沿用既有總量解，以 T 逐階乘向量求 A_k；K 是編譯時的正整數。"""
+    """前 K 階逐階乘出來，K 階以後的尾巴直接解；總量是兩者相加。K 是編譯時的正整數。
+
+    ``R=diag(r)F``、``E`` 是等亮的起點：第 k 階 ``t_k=R^k E``，尾巴 ``q=Σ_{k>K} t_k`` 滿足 ``(I−R) q = R t_K``
+    （:func:`~aosr.physics.late_energy_jax.solve_reflections`）。不再用「總量減前 K 階」（#2220）：高吸音時尾巴只剩總量的
+    一兆分之一，兩個幾乎相等的數相減，剩下的只有捨入（α=0.9999 時差 4e-5）；直接解全程是正數相加，沒有相消。
+    解沒收斂的那一頻標失效。"""
     if max_order < 1:
         raise ValueError("max_order 必須至少是一階")
-    patches = alpha[jnp.asarray(geometry.wall_index)] if alpha_by_patch is None else alpha_by_patch
+    alpha = checked_alpha(geometry, alpha)
+    patches = patch_absorption(geometry, alpha, alpha_by_patch)
     valid = jnp.all(jnp.isfinite(alpha) & (alpha >= 0.0) & (alpha <= 1.0), axis=0)
     valid = valid & jnp.all(jnp.isfinite(patches) & (patches >= 0.0) & (patches <= 1.0), axis=0)
     valid = valid & jnp.any(patches > 0.0, axis=0) & ~jnp.any((patches > 0.0) & ((1.0 - patches) >= 1.0), axis=0)
     safe_alpha, safe_patches = jnp.where(valid[None, :], alpha, 0.5), jnp.where(valid[None, :], patches, 0.5)
-    total = late_energy_arrays(geometry, safe_alpha, alpha_by_patch=safe_patches)
+    form = jnp.asarray(geometry.form_factors, dtype=alpha.dtype)
     areas = jnp.asarray(geometry.patch_areas, dtype=alpha.dtype)
     surface = jnp.sum(areas)
-    term = jnp.broadcast_to(jnp.ones_like(areas) / surface, safe_patches.T.shape)
-    terms = _order_terms(jnp.asarray(geometry.form_factors, dtype=alpha.dtype), 1.0 - safe_patches.T, term, max_order=max_order)
+    reflectance = 1.0 - safe_patches
+    _mean, ratio = mean_absorption_and_eyring_ratio(geometry, safe_alpha)
+
+    def energy(field: jax.Array) -> jax.Array:
+        return DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(areas, field, precision=_HIGHEST) / surface * ratio
+
+    term = jnp.broadcast_to(1.0 / surface, reflectance.shape)
     orders = []
-    for order in range(max_order):
-        raw = DIFFUSE_MONOPOLE_4PI * 4.0 * jnp.matmul(terms[order], areas, precision=_HIGHEST) / surface
-        orders.append(raw * total.eyring_ratio)
-    by_order = jnp.stack(orders, axis=-1)
-    # 原版 sum(tuple) 從左到右累加，保留同一個尾巴扣法。
-    tail = total.late_reverberant_energy - sum(orders)
-    magnitude = jax.lax.stop_gradient(jnp.abs(total.late_reverberant_energy))
-    rounding = (jnp.nextafter(magnitude, jnp.inf) - magnitude) * (max_order + 1)
-    valid = valid & jnp.isfinite(total.late_reverberant_energy) & (total.late_reverberant_energy >= 0.0) & (tail >= -rounding)
-    return LateOrderArrays(jnp.where(valid, total.late_reverberant_energy, jnp.nan),
-        jnp.where(valid[:, None], by_order, jnp.nan), jnp.where(valid, jnp.maximum(tail, 0.0), jnp.nan), ~valid)
+    for _ in range(max_order):
+        term = reflectance * jnp.matmul(form, term, precision=_HIGHEST)
+        orders.append(energy(term))
+    beyond = reflectance * jnp.matmul(form, term, precision=_HIGHEST)
+    field, solved = solve_reflections(form, areas, reflectance, beyond)
+    tail = energy(field)
+    total = sum(orders[1:], start=orders[0]) + tail
+    valid = valid & solved & jnp.isfinite(total) & (total >= 0.0) & (tail >= 0.0)
+    return LateOrderArrays(jnp.where(valid, total, jnp.nan), jnp.where(valid[:, None], jnp.stack(orders, axis=-1), jnp.nan),
+                           jnp.where(valid, tail, jnp.nan), ~valid)
 
 
 class LateFamilyArrays(NamedTuple):

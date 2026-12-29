@@ -18,7 +18,7 @@ from jax.extend import core as jax_core
 from numpy.typing import NDArray
 
 from aosr.geometry.shoebox import Room
-from aosr.physics import late_decay_jax
+from aosr.physics import late_decay_jax, late_energy_jax
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -129,7 +129,7 @@ def test_ordinary_absorption_never_needs_the_fallback(kind: str) -> None:
     """一般房間的四種吸音擺法都要靠 Lanczos 自己收斂。抓：疊代壞掉（例如換成冪法）、每頻都偷偷退回完整分解——答案照樣對，只是變慢。"""
     geometry = _geometry(3)
     areas = jnp.asarray(geometry.patch_areas)
-    exchange = late_decay_jax._symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
+    exchange = late_energy_jax.symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
     found = late_decay_jax._perron(exchange, jnp.asarray(_reflectivity(kind, len(geometry.patch_areas))) / areas[:, None])
     assert not np.any(np.asarray(found.fallback)), np.asarray(found.residual)
 
@@ -151,7 +151,7 @@ def test_running_out_of_cycles_falls_back_and_keeps_the_answer(monkeypatch: pyte
     root, slope = _truth(geometry.form_factors, reflectivity)
     monkeypatch.setattr(late_decay_jax, "LANCZOS_CYCLES", 0)
     areas = jnp.asarray(geometry.patch_areas)
-    exchange = late_decay_jax._symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
+    exchange = late_energy_jax.symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
     found = late_decay_jax._perron(exchange, jnp.asarray(reflectivity) / areas[:, None])
     assert np.all(np.asarray(found.fallback))
     np.testing.assert_allclose(np.asarray(found.root), root, rtol=contract_value("late_decay_t20_jax_vs_numpy"), atol=0.0)

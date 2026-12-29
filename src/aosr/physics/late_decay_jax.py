@@ -22,12 +22,9 @@ from aosr.config.art_lane import (
 )
 from aosr.geometry.shoebox import Room
 from aosr.physics.late_decay import ART_WLS_LOG_FLOOR_DB, ART_WLS_MIN_WEIGHT
-from aosr.physics.late_energy_jax import late_energy_geometry
+from aosr.physics.late_energy_jax import late_energy_geometry, solver_tolerance, symmetric_exchange
 
 _HIGHEST = jax.lax.Precision.HIGHEST
-LANCZOS_RESIDUAL_TOL: Final = 64.0
-"""最大根疊代解的收斂線，單位是工作精度的 eps（雙精度 64 eps ＝ 2^-46，約 1.4e-14）。
-這是演算法什麼時候停、什麼時候退回保底，不是裁判的尺：答案對不對照舊由 ``precision_contracts.toml`` 的 2^-38 判。"""
 LANCZOS_STEPS: Final = 32
 """一輪 Lanczos 疊幾步（格數不到這麼多就疊到格數）；一輪的暫存是「步數＋1」份 ``(P,F)``。"""
 LANCZOS_CYCLES: Final = 4
@@ -70,17 +67,6 @@ def late_decay_geometry(room: Room, n_per_wall: int, *, sound_speed_m_s: float) 
     return LateDecayGeometry(geometry.form_factors, geometry.patch_areas, collision)
 
 
-def _symmetric_exchange(form: jax.Array, areas: jax.Array) -> jax.Array:
-    """面積加權交換矩陣 ``B=diag(A)F``：形狀因子守互易，所以對稱；跟自己的轉置平均只去掉除面積又乘回的捨入差。"""
-    exchange = areas[:, None] * form
-    return (exchange + exchange.T) / 2.0
-
-
-def _tolerance(like: jax.Array) -> float:
-    """``like`` 那個工作精度下的收斂線。"""
-    return LANCZOS_RESIDUAL_TOL * float(np.finfo(like.dtype).eps)
-
-
 class _Perron(NamedTuple):
     """逐頻最大根的解：``seen`` 是 ``z=B D v``（``v`` 單位長），導數只要它；``fallback`` 是哪幾頻退回了 ``eigh``。"""
 
@@ -99,11 +85,11 @@ class _Restart(NamedTuple):
 
 
 def _exact_roots(form: jax.Array, areas: jax.Array, reflectivity: jax.Array) -> jax.Array:
-    """逐頻 ``T=W B`` 的最大根（``W=diag(r/A)``、``B`` 見 :func:`_symmetric_exchange`），回 ``(F,)``。
+    """逐頻 ``T=W B`` 的最大根（``W=diag(r/A)``、``B`` 見 :func:`~aosr.physics.late_energy_jax.symmetric_exchange`），回 ``(F,)``。
 
     T 與 ``sqrt(W) B sqrt(W)`` 相似；非負矩陣的 Perron 根是最大實根。對反射率、形狀因子與面積都可微（:func:`_largest_roots`）。
     """
-    return jnp.asarray(_largest_roots(_symmetric_exchange(form, areas), reflectivity / areas[:, None]))
+    return jnp.asarray(_largest_roots(symmetric_exchange(form, areas), reflectivity / areas[:, None]))
 
 
 @jax.custom_vjp
@@ -143,7 +129,7 @@ def _perron(exchange: jax.Array, weight: jax.Array) -> _Perron:
     保底平常一次都不跑（條件分支）；包進 ``jax.vmap`` 時條件分支會變成兩邊都算，答案不變，但每頻都要付一次 ``eigh``。
     """
     root_weight = jnp.sqrt(weight)
-    limit = _tolerance(weight)
+    limit = solver_tolerance(weight)
     start = root_weight * jnp.sum(exchange, axis=1)[:, None]
     length = jnp.linalg.norm(start, axis=0)
     start = start / jnp.where(length > 0.0, length, 1.0)  # 整頻全吸音：向量是 0、根是 0，不必找
@@ -175,7 +161,7 @@ def _lanczos_cycle(exchange: jax.Array, root_weight: jax.Array, start: jax.Array
     """從 ``start`` 疊一輪 Lanczos（每步對前面全部重新正交兩次），回每頻最大那個 Ritz 向量，單位長、``(P,F)``。"""
     patches, count = start.shape
     steps = min(LANCZOS_STEPS, patches)
-    limit = _tolerance(start)
+    limit = solver_tolerance(start)
 
     def step(basis: jax.Array, index: jax.Array) -> tuple[jax.Array, tuple[jax.Array, jax.Array]]:
         image = root_weight * jnp.matmul(exchange, root_weight * basis[index], precision=_HIGHEST)
