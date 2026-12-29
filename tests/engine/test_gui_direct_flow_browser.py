@@ -36,7 +36,7 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, SEARCH, STATUS, Record, _design, _scheme
 from tests.engine._gradient_page_steps import back_to_map, open_another, open_options, pick_record
 from tests.engine._library_entry_cases import _ENTRY
-from tests.engine._zone_tally_room import eight_faces, shoebox
+from tests.engine._zone_tally_room import eight_faces, four_corners, shoebox
 
 GO, HEAD, SMALL = "#plan-foot .finish-go", "#plan-foot .finish-say b", "#plan-foot small"
 STEPS = "#plan-foot .finish-steps > div > span"
@@ -665,7 +665,7 @@ def _reopened(page: Page, name: str, left: tuple[str, str] | None = None) -> Non
 def test_going_back_to_03_returns_to_the_same_face_once(browser: Browser, tmp_path: Path) -> None:
     """03 單面看斜牆，前往最佳化材料再回來，還是那一面。用過就丟；從整間房離開不留舊的；換了房間、那一面不在了、等面名時自己換了看法，
     都是預設的看法、不報錯。"""
-    eight_faces().named(NEW).write(tmp_path)
+    four_corners().named(NEW).write(tmp_path)
     shoebox().named(PLAIN).write(tmp_path)
     with _direct_visit(browser, tmp_path, FakeLauncher(), f"/?step=03&scheme={NEW}") as tab:
         page = tab.page

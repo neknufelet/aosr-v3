@@ -525,8 +525,12 @@ def _answer(case: Case) -> Zones:
 
 
 def _open_03(page: Page, base: str, name: str) -> None:
-    """用網址直接開那一份、進 03 的圖；每一區的判決可以還沒回來。"""
-    page.goto(f"{base}/?scheme={name}", wait_until="domcontentloaded")
+    """用網址直接開那一份（已經在這一頁就在頁上換過去，走的是同一支）、進 03 的圖；每一區的判決可以還沒回來。"""
+    if page.evaluate("() => document.body.dataset.inputReady === 'true'"):
+        page.wait_for_function("() => !inputBusy && !autosaving")
+        assert page.evaluate("name => openScheme(name)", name) is True
+    else:
+        page.goto(f"{base}/?scheme={name}", wait_until="domcontentloaded")
     page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=name)
     show_step(page, "03", zones=True)
     expect(page.locator("#zone-map")).to_be_visible()
@@ -676,6 +680,7 @@ def test_nearly_level_ceiling_zones_keep_one_label_on_both_pages(browser: Browse
             assert list(rows) == sorted(answer, key=lambda name: answer[name][0])
             in_step(page, "#elevation-wall-ceiling").click()
             assert page.evaluate(_BADGES) == {name.split("/")[1]: int(label[2:]) for name, (label, _) in answer.items()}, case.name
+        for case, answer in cases:
             page.goto(f"{base}/gradient?scheme={case.name}", wait_until="domcontentloaded")
             expect(page.locator(".zm-map")).to_be_visible()
             assert {name: zone for name, zone in cast(Zones, page.evaluate(_MAP_ZONES)).items() if name.startswith("ceiling/")} == answer

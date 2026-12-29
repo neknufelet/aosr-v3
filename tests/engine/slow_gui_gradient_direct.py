@@ -104,7 +104,7 @@ class _Searched(NamedTuple):
 def searched(tmp_path_factory: pytest.TempPathFactory) -> _Searched:
     """網頁按一次、真的搜尋完的那一份。"""
     jobs, _ = _site(tmp_path_factory.mktemp("slow-direct"), ZoneDesign(mode="search"))
-    job_id = _direct_press(jobs, NAME, device="cpu", max_steps=1)
+    job_id = _direct_press(jobs, NAME, card=0, max_steps=1)
     return _Searched(jobs, job_id, _ended(jobs, job_id, "searched"))
 
 
