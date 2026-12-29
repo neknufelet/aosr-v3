@@ -60,8 +60,9 @@ def _reflectivity(kind: str, patches: int) -> Floats:
     walls, rng = np.repeat(np.arange(6), patches // 6), np.random.default_rng(2224)
     if kind == "black_patches":  # 每三格一格全吸音
         return np.where(np.arange(patches)[:, None] % 3 == 0, 0.0, 1.0 - rng.uniform(0.02, 0.9, (patches, 3)))
-    if kind == "facing_hard_walls":  # 只剩一對牆會反射：最小根幾乎等於負的最大根，冪法會來回擺
-        return np.where((walls < 2)[:, None], np.asarray([[0.98, 0.9]]), np.asarray([[1e-4, 1e-3]]))
+    if kind == "facing_hard_walls":  # 只剩一對牆會反射、兩面還不一樣硬：最小根是最大根的 −0.9995 倍，冪法會來回擺
+        rows = {0: [0.98, 0.9], 1: [0.4, 0.5]}
+        return np.asarray([rows.get(int(wall), [1e-4, 1e-3]) for wall in walls])
     if kind == "low_absorption":
         return 1.0 - rng.uniform(0.008, 0.02, (patches, 4))
     return 1.0 - rng.uniform(0.02, 0.9, (patches, 4))
@@ -131,6 +132,16 @@ def test_ordinary_absorption_never_needs_the_fallback(kind: str) -> None:
     exchange = late_decay_jax._symmetric_exchange(jnp.asarray(geometry.form_factors), areas)
     found = late_decay_jax._perron(exchange, jnp.asarray(_reflectivity(kind, len(geometry.patch_areas))) / areas[:, None])
     assert not np.any(np.asarray(found.fallback)), np.asarray(found.residual)
+
+
+def test_bands_called_converged_are_really_inside_the_line() -> None:
+    """沒退回保底的頻點，殘差要真的在 2^-46（64 eps）以內。抓：收斂線放寬——根對殘差只有二次敏感，值看不出來，導數才會先歪。
+
+    根距 3% 時一輪疊完殘差還有 3e-14 以上、要再疊一輪；收斂線放寬 16 倍就會停在那裡。"""
+    exchange, weight = _facing_pairs(np.concatenate(([0.9, 0.9 * 0.97], np.linspace(0.02, 0.9 * 0.94, 48))))
+    found = late_decay_jax._perron(exchange, weight)
+    assert np.asarray(found.fallback).tolist() == [False]
+    assert float(found.residual[0]) <= 2.0**-46
 
 
 def test_running_out_of_cycles_falls_back_and_keeps_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
