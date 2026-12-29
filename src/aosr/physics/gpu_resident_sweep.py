@@ -129,6 +129,8 @@ extern "C" __global__ void gather_parts(i64 chunks, i64 columns, const double2* 
 _LANES, _PIECE = 32, 32
 # 位置表的型別裝得下多少，超過就不排：小矩陣裡的欄號與列長各兩個位元組，片的起點四個位元組。
 _MOST_ROWS, _LONGEST_ROW, _MOST_STORED = 65_536, 65_535, 2**31 - 1
+# 上卡的自由度號碼是有號的四個位元組，最大只到這一號；再大一號轉過去就變成負的，核心照著讀到別人的記憶體。
+_LAST_NODE = 2**31 - 1
 _EXACT_NAMES = ("pick_rows", "multiply_rows", "multiply_pieces", "merge_pieces")
 _EXACT_KERNELS = f"#define LANES {_LANES}\n" + _EACH + r"""
 #define INLINE static __device__ __forceinline__
@@ -862,14 +864,18 @@ def _slice_bounds(ordered: NDArray[np.int64]) -> NDArray[np.int64]:
     return np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(ordered[::_LANES] * _LANES)])
 
 
-def oversized(blocks: Sequence[BasisBlock]) -> str | None:
-    """這幾塊排不排得進卡上那幾張位置表；排不進就講是哪一項超過。全部用 64 位元算好才比，不會先繞回去再比。"""
+def oversized(blocks: Sequence[BasisBlock], sampled: NDArray[np.int64] | None = None) -> str | None:
+    """這幾塊（與取樣的自由度）排不排得進卡上那幾張位置表；排不進就講是哪一項超過。全部用 64 位元算好才比，不會先繞回去再比。"""
     rows, lengths = max((len(block.nodes) for block in blocks), default=0), _row_lengths(blocks)
     longest, stored = int(lengths.max(initial=0)), int(_slice_bounds(np.sort(lengths)[::-1])[-1])
     for what, found, most in (("一個係數碰到的自由度", rows, _MOST_ROWS), ("一列的非零元", longest, _LONGEST_ROW),
                               ("排好之後的總格數", stored, _MOST_STORED), ("全部的列數", len(lengths), _MOST_STORED)):
         if found > most:
             return f"{what} {found} 個，最多排得下 {most} 個"
+    for what, places in (("係數碰到的自由度", [block.nodes for block in blocks]), ("取樣的自由度", [] if sampled is None else [sampled])):
+        last = max((int(held.max()) for held in places if len(held)), default=0)
+        if last > _LAST_NODE:
+            return f"{what}到第 {last} 號，最多只到第 {_LAST_NODE} 號"
     return None
 
 
@@ -884,8 +890,9 @@ def _check_block(what: str, block: BasisBlock, size: int) -> None:
     _require(f"{what}的欄號", matrix.indices, kind, (stored,))
     _require(f"{what}的數值", matrix.data, np.float64, (stored,))
     _check_places(what, matrix.indptr, matrix.indices, rows)
-    if rows and not (block.nodes.min() >= 0 and block.nodes.max() < size):
-        raise DirectContractError(f"{what}的自由度要在 0 到 {size - 1} 之間")
+    last = min(size - 1, _LAST_NODE)
+    if rows and not (block.nodes.min() >= 0 and block.nodes.max() <= last):
+        raise DirectContractError(f"{what}的自由度要在 0 到 {last} 之間")
 
 
 class _Packed(NamedTuple):
@@ -943,8 +950,9 @@ class Wanted:
         if type(self.sources) is not int or not 0 < self.sources < columns:
             raise DirectContractError(f"{columns} 欄裡聲源與座位都至少要一欄，聲源收到 {self.sources!r}")
         _require("取樣的自由度", self.sampled, np.int64, (np.size(self.sampled),))
-        if not self.sampled.size or self.sampled.min() < 0 or self.sampled.max() >= size:
-            raise DirectContractError(f"取樣的自由度不能是空的，而且要在 0 到 {size - 1} 之間")
+        last = min(size - 1, _LAST_NODE)
+        if not self.sampled.size or self.sampled.min() < 0 or self.sampled.max() > last:
+            raise DirectContractError(f"取樣的自由度不能是空的，而且要在 0 到 {last} 之間")
 
     def same_as(self, other: Wanted) -> bool:
         """排好的表能不能接著用。小矩陣只看是不是同一個物件：它跟著模型、建好就不改，不必逐格比。"""

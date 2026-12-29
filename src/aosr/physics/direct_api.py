@@ -725,6 +725,8 @@ class _OpenModel:
         self._system = slab_system(fixed)
         self._loads = [row.copy() for row in fixed.loads]
         self._sampling = fixed.samples.astype(np.complex128)  # 取樣每頻都要乘複數的解；先換一次，不讓每一頻各換一份
+        # 取樣碰得到哪幾個自由度也在這裡就定下來，之後一律從這一份看：交進來的陣列唯讀，形狀卻還改得動。
+        self._sampled = _frozen(np.flatnonzero(self._sampling.any(axis=0)))
         self._matrix: ReusedSystem | None = None
         self._sweep: ColumnSweep | ResidentSweep | None = None
 
@@ -751,14 +753,14 @@ class _OpenModel:
     def _on_card(self, blocks: Sequence[BasisBlock]) -> Wanted | None:
         """伴隨留在顯存縮約要的那幾樣；回 None 就照舊把解拉回主機、用延長精度縮約，答案過同一把尺，只是慢。
 
-        退回去的有兩種：這一組一個自由度都沒碰到（沒有東西可縮），或位置表排不下，後面這種留一句警告。"""
+        退回去的有兩種：這一組一個自由度都沒碰到（沒有東西可縮），或位置表排不下（太大，或自由度的號碼超過 32 位元），後面這種留一句警告。"""
         if not any(len(block.nodes) for block in blocks):
             return None
-        too_big = oversized(blocks)
+        too_big = oversized(blocks, self._sampled)
         if too_big is not None:
             _LOG.warning("伴隨縮約不上顯卡，退回處理器延長精度那一支（較慢）：%s", too_big)
             return None
-        return Wanted(tuple(blocks), len(self.fixed.source_keys), np.flatnonzero(self.fixed.samples.any(axis=0)))
+        return Wanted(tuple(blocks), len(self.fixed.source_keys), self._sampled)
 
     def run(self, request: SweepInput) -> SweepResult:
         fixed, sweep = self.fixed, self._sweep_for(request.backend)

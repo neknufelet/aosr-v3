@@ -9,7 +9,6 @@ from __future__ import annotations
 import dataclasses
 import importlib
 from collections.abc import Callable
-from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -126,7 +125,7 @@ def test_letting_the_card_fuse_changes_the_low_half(monkeypatch: pytest.MonkeyPa
 def _right(case: tuple[BasisBlock, object, object]) -> bool:
     block, u, w = _spread(case, 1, 1)
     with _open_card() as (card, scope):
-        return _closest(complex(_products(card, scope, [block], u, w).item()), _exact(block, u[:, 0], w[:, 0]), Fraction(0))
+        return _closest(complex(_products(card, scope, [block], u, w).item()), _exact(block, u[:, 0], w[:, 0]))
 
 
 def test_a_real_mesh_passes_the_rulers_with_the_adjoint_on_the_card(monkeypatch: pytest.MonkeyPatch, record_property: Record) -> None:

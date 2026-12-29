@@ -23,7 +23,7 @@ from aosr.physics import direct_api
 from aosr.physics.direct_api import (
     BackendUnavailable, DirectContractError, DirectSolveError, DirectSolver, SweepResult, compare_sweeps,
 )
-from aosr.physics.fem_adjoint import BasisBlock, coefficient_sensitivity, gradient_differences
+from aosr.physics.fem_adjoint import BasisBlock, coefficient_sensitivity, gradient_differences, pressure_differences
 from tests.engine._fake_cuda import CopyKind, FakeCuda, LibraryFailure
 from tests.engine.test_fem_adjoint import (
     FREQUENCIES, GRADIENT_RULER, PRESSURE_RULER, ROOMS, TARGET, Case, Complex, Real, _factory, _gpu, _hand_case, _made_case, _request, _room,
@@ -64,9 +64,14 @@ def _off(value: complex, truth: tuple[Fraction, Fraction]) -> tuple[Fraction, Fr
     return abs(Fraction(float(value.real)) - truth[0]), abs(Fraction(float(value.imag)) - truth[1])
 
 
-def _closest(value: complex, truth: tuple[Fraction, Fraction], slack: Fraction = Fraction(0)) -> bool:
-    """實虛各離精確值不到半個末位（多給萬分之一），也就是最近的那個雙精度。"""
-    return all(gap <= Fraction(2.0**-53 * 1.0001) * abs(theirs) + slack for gap, theirs in zip(_off(value, truth), truth, strict=True))
+def _closest(value: complex, truth: tuple[Fraction, Fraction]) -> bool:
+    """實虛逐位就是最近的那個雙精度：分數轉小數只在最後捨入一次。"""
+    return same_bits(np.array(value), np.array(complex(float(truth[0]), float(truth[1]))))
+
+
+def _within(value: complex, truth: tuple[Fraction, Fraction], slack: Fraction) -> bool:
+    """實虛各離精確值不到半個末位再多 ``slack``：條件太差、連兩個雙精度都不保證最近的那幾題，照定理給的界核。"""
+    return all(gap <= Fraction(2.0**-53) * abs(theirs) + slack for gap, theirs in zip(_off(value, truth), truth, strict=True))
 
 
 def _wanted(blocks: Sequence[BasisBlock], sources: int, sampled: Sequence[int] = (0,)) -> Wanted:
@@ -166,8 +171,8 @@ def test_an_ill_conditioned_sum_is_still_the_closest_double(fake: FakeCuda, cond
     assert abs(Fraction(float(x @ y)) - truth[0]) > Fraction(1e-6) * abs(truth[0])
     with _open_card() as (card, scope):
         found = _products(card, scope, [block], u, w)
-    slack = Fraction(200)**2 * Fraction(2.0**-106) * size if condition > 1e13 else Fraction(0)
-    assert all(_closest(complex(value), truth, slack) for value in found.ravel())
+    slack = Fraction(200)**2 * Fraction(2.0**-106) * size
+    assert all(_within(complex(value), truth, slack) if condition > 1e13 else _closest(complex(value), truth) for value in found.ravel())
 
 
 ORDERED = (1.0, 2.0**-120, 2.0**-60, -(2.0**-60), -1.0)
@@ -366,7 +371,40 @@ def test_the_total_is_counted_without_wrapping_around() -> None:
     assert f"{rows * 65_535} 個" in str(oversized([huge]))
 
 
-@pytest.mark.parametrize("limit", ["_MOST_ROWS", "_LONGEST_ROW", "_MOST_STORED"])
+def _lone(node: int) -> BasisBlock:
+    """只碰一個自由度的 1×1 小矩陣。"""
+    return BasisBlock(np.array([node], dtype=np.int64), csr_matrix(np.eye(1)))
+
+
+def test_a_node_number_beyond_32_bits_is_refused_before_it_wraps_around() -> None:
+    """卡上的自由度號碼是有號的 32 位元：最後一號（2³¹ − 1）照收、轉過去還是同一號；再大一號就拒，不會默默繞成負的。"""
+    from aosr.physics.gpu_resident_sweep import Contraction, _pack, oversized
+
+    last, size = 2**31 - 1, 2**31 + 1
+    _wanted([_lone(last)], 1, [last]).check(size, 2)
+    assert _pack([_lone(last)], size).nodes.tolist() == [last] and oversized([_lone(last)]) is None
+    beyond, nowhere = _wanted([_lone(last + 1)], 1, [last + 1]), cast("Card", None)
+    for refused in (lambda: beyond.check(size, 2), lambda: Contraction(nowhere, beyond, size=size, columns=2), lambda: _pack(beyond.blocks, size)):
+        with pytest.raises(DirectContractError, match=f"自由度.*0 到 {last} 之間"):
+            refused()
+
+
+@pytest.mark.parametrize("where", ["係數碰到的", "取樣的"])
+def test_a_node_number_beyond_32_bits_goes_back_to_the_processor_and_says_so(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+                                                                             where: str) -> None:
+    """上層先看號碼：係數或取樣碰到 2³¹ 號就不上卡、留一句警告；差一號的照常上卡。"""
+    model = direct_api._OpenModel(_hand_case().fixed)
+    for node, on_card in ((2**31 - 1, True), (2**31, False)):
+        blocks = [_lone(node if where == "係數碰到的" else 0)]
+        if where == "取樣的":
+            monkeypatch.setattr(model, "_sampled", np.array([0, node]), raising=False)
+        with caplog.at_level(logging.WARNING, logger=direct_api.__name__):
+            assert (model._on_card(blocks) is not None) == on_card
+        assert [record.levelname for record in caplog.records] == ([] if on_card else ["WARNING"])
+    assert "退回處理器" in caplog.text and f"第 {2**31} 號" in caplog.text
+
+
+@pytest.mark.parametrize("limit", ["_MOST_ROWS", "_LONGEST_ROW", "_MOST_STORED", "_LAST_NODE"])
 def test_a_model_beyond_the_tables_goes_back_to_the_processor_and_says_so(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch,
                                                                           caplog: pytest.LogCaptureFixture, limit: str) -> None:
     """剛好等於上限走顯卡；少一就退回處理器延長精度那一支，留一句警告。退回去的導數就是那一支算的，聲壓與殘差兩條逐位相同。"""
@@ -376,7 +414,8 @@ def test_a_model_beyond_the_tables_goes_back_to_the_processor_and_says_so(fake: 
     blocks = _slab_system(case).blocks()
     lengths = np.concatenate([np.diff(block.matrix.indptr) for block in blocks])
     needed = {"_MOST_ROWS": max(len(block.nodes) for block in blocks), "_LONGEST_ROW": int(lengths.max()),
-              "_MOST_STORED": int(np.sort(lengths)[::-1][::32].sum()) * 32}[limit]
+              "_MOST_STORED": int(np.sort(lengths)[::-1][::32].sum()) * 32,
+              "_LAST_NODE": max(int(np.flatnonzero(case.samples.any(axis=0)).max()), *(int(block.nodes.max()) for block in blocks if len(block.nodes)))}[limit]
     results, called = list[SweepResult](), list[int]()
 
     def counted(*args: object) -> Complex:
@@ -648,6 +687,22 @@ def test_the_processor_and_every_other_factor_keep_the_old_road(fake: FakeCuda, 
     assert same_bits(cast(Complex, _solve(case).dp_dc), cast(Complex, _solve(case).dp_dc))
     _solve(case, backend=_gpu(_factory()[1]))
     assert len(called) == 3 * len(case.frequencies) and fake.calls == []
+
+
+@pytest.mark.parametrize("shape", [(4, 1), (1, 4)], ids=str)
+def test_reshaping_the_callers_samples_after_opening_changes_nothing(fake: FakeCuda, shape: tuple[int, int]) -> None:
+    """開模型之後，呼叫端把手上那份唯讀取樣原地換形狀（內容一個位元組都沒動）：聲壓、導數、殘差、模型指紋逐位不變，聲壓也跟只求值的一樣。"""
+    case = _hand_case()
+    samples = case.fixed.samples
+    with DirectSolver() as solver:
+        model = solver.open_model(case.fixed)
+        first = solver.solve(_request(case, model, need=True, backend=_formal()))
+        content, samples.shape = samples.tobytes(), shape
+        again, plain = (solver.solve(_request(case, model, need=need, backend=_formal())) for need in (True, False))
+        assert samples.shape == shape and samples.tobytes() == content
+    assert np.all(again.pressure != 0) and same_bits(again.pressure, first.pressure) and same_bits(again.residual, first.residual)
+    assert same_bits(cast(Complex, again.dp_dc), cast(Complex, first.dp_dc)) and again.model_digest == first.model_digest == case.fixed.digest
+    assert float(np.max(pressure_differences(again.pressure, plain.pressure))) <= PRESSURE_RULER
 
 
 def _masked(case: Case, model: str, chosen: NDArray[np.bool_] | None) -> direct_api.SweepInput:
