@@ -17,6 +17,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from fractions import Fraction
+from functools import partial
 from itertools import pairwise
 from types import CodeType, SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -1188,6 +1189,40 @@ def test_a_failed_step_on_a_card_that_never_finishes_keeps_the_solver_handles_to
     assert _reasons(caught.value)[-1] is first and any("隔離" in note for note in caught.value.__notes__)
     assert [name for name in after if name == "cudaFree" or name.startswith("放掉")] == [] and fake.misuses == []
     assert 1 < len(waits) < 20 and len(kept) == 1 and fake.queue != [] and fake.live_bytes > 0
+
+
+@pytest.mark.parametrize("entry", ["配一塊", "照主機配一塊", "寫", "讀", "發射", "要位址", "編核心", "編過的核心再要一次", "建縮約"])
+def test_a_card_set_aside_takes_nothing_new(monkeypatch: pytest.MonkeyPatch, entry: str) -> None:
+    """隔離之後每一個會配、會編、會送件的入口都在動手之前就拒絕：叫了程式庫幾次、佔多少、排了幾件都不變，在途的原樣留著；收尾照舊安靜。"""
+    from aosr.physics import gpu_resident_sweep as resident
+
+    monkeypatch.setattr(resident, "_STRANDED", list["Card"]())
+    fake, host = FakeCuda(), np.arange(4.0)
+    fake.install(monkeypatch)
+    card, scope = resident.Card(), resident.Scope()
+    card.ready_exact()
+    array, made = card.upload(scope, "在途的", host), resident.Contraction(card, _wanted([_block(np.eye(2))], 1), size=2, columns=2)
+    _break_waits(monkeypatch, fake, [LibraryFailure("等不到")] * 1000)
+    with pytest.raises(LibraryFailure, match="等不到"):
+        card.write(array, host)
+
+    def held() -> tuple[object, ...]:
+        return Counter(fake.calls), fake.live_bytes, len(fake.queue), fake.leaks, len(card._live), len(card._lent)
+
+    entries: dict[str, Callable[[], object]] = {
+        "配一塊": lambda: card.empty(scope, "新的", np.float64, (2,)), "照主機配一塊": lambda: card.upload(scope, "新的", host),
+        "寫": lambda: card.write(array, host), "讀": lambda: card.read(array, host), "發射": lambda: card.run("lower_matrix", 1, 1),
+        "要位址": card.places, "編過的核心再要一次": card.ready_exact, "建縮約": made.build,
+        "編核心": lambda: card._compiled(card.tools.core, resident._KERNELS, resident._KERNEL_NAMES)}
+    before, refused = held(), ""
+    try:
+        entries[entry]()
+    except resident.DeviceError as error:
+        refused = str(error)
+    assert held() == before and before[1:3] == (host.nbytes, 1) and "隔離" in refused
+    for close in (made.close, partial(card.release, scope), card.close):
+        close()
+    assert held() == before
 
 
 def test_nothing_is_held_back_once_the_card_has_finished(fake: FakeCuda) -> None:

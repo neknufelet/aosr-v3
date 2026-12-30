@@ -22,7 +22,7 @@
 
 **按中斷可以落在任何一條 Python 指令前面。** 所以拿到與記下是同一次呼叫、拿掉與放掉也是（:func:`_fetch`、:func:`_hand_back`），中間沒有
 指令可以插；收尾的每一步都做成可以接著做，被打斷就再叫一次（:func:`_insist`）。卡上還有工作在排的時候一塊都不放：先等到做完
-（:meth:`Card.settle`），等不到就整張卡隔離、留到行程結束，不拿還在讀寫的記憶體去還。
+（:meth:`Card.settle`），等不到就整張卡隔離、留到行程結束，不拿還在讀寫的記憶體去還，也不再收新的配置、編譯與工作（:meth:`Card._usable`）。
 
 **伴隨縮約 ``uᵀ S_k w``（:class:`Contraction`）用兩個雙精度數接起來加**（高位＋低位，約 106 位）。貼牆的薄片每一項約 1、加總只剩千萬
 分之一，直接用雙精度加會丟掉七位，顯卡上又沒有處理器那種 80 位元可用。做法是把每一次加、乘的捨入誤差原樣量出來、另外累加；兩段乘法
@@ -599,8 +599,14 @@ class Card:
             self.stream = int(self._stream.handle)
             self._kernels = self._compiled(core, _KERNELS, _KERNEL_NAMES)
 
+    def _usable(self) -> None:
+        """隔離了的卡什麼都不再給：配置、編核心、交位址之前都先過這一關，不然新拿的那一份從此也還不掉。收尾那幾支不過，它們照舊安靜地什麼都不做。"""
+        if self._stranded:
+            raise DeviceError("這張卡一直等不到做完，已經隔離，不能再用")
+
     def _compiled(self, core: _Core, source: str, names: tuple[str, ...], *, strict: bool = False) -> dict[str, object]:
         """不准把乘加併成一步、不准把極小數當零、除法開根照標準：組裝才跟處理器逐位相同。``strict``：編之前再核一次真正交出去的旗標。"""
+        self._usable()
         arch = f"sm_{self._device.arch}"
         options = core.ProgramOptions(std="c++17", arch=arch, fma=False, ftz=False, prec_div=True, prec_sqrt=True)
         if strict:
@@ -614,6 +620,7 @@ class Card:
 
     def ready_exact(self) -> None:
         """伴隨縮約那一份核心：第一次要導數才編、一張卡只編一次；只求值的不付這一份。"""
+        self._usable()
         if _EXACT_NAMES[0] not in self._kernels:
             self._kernels |= self._compiled(self.tools.core, _EXACT_KERNELS, _EXACT_NAMES, strict=True)
 
@@ -679,6 +686,7 @@ class Card:
 
     def empty(self, scope: Scope, what: str, dtype: type[np.generic], shape: tuple[int, ...], order: _Order = "C") -> DeviceArray:
         """配一塊、登記到 ``scope``；內容還沒寫。先登記好怎麼還才去配，配到的那一刻位址就在登記的那一格裡；之後哪一步出事都當場還掉。"""
+        self._usable()
         if not shape or any(length < 1 for length in shape):
             raise DeviceError(f"{what}是空的（{shape}），不配")
         kind, got = np.dtype(dtype), list[tuple[int, int]]()
@@ -704,8 +712,7 @@ class Card:
 
     def places(self, *uses: Use) -> list[int]:
         """要交給程式庫的裸位址；一塊不合就全部不給。交出去就當作有工作在排。"""
-        if self._stranded:
-            raise DeviceError("這張卡一直等不到做完，已經隔離，不能再用")
+        self._usable()
         for array, dtype, shape, order, _ in uses:
             if not array.address or self._live.get(array.address) is not array:
                 raise DeviceError(f"{array.what}已經放掉、是空位址，或不是這張卡配的")
