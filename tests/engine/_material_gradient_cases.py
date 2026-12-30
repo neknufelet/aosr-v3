@@ -7,21 +7,13 @@
 """
 from __future__ import annotations
 
-import dataclasses
 from functools import cache
 
-import numpy as np
-from numpy.typing import NDArray
 
 from aosr.config.construction_presets import ConstructionPreset, load_construction_presets
 from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.config.quality_targets import load_quality_targets
-from aosr.gradient.descent import checked_theta
-from aosr.gradient.surface_design import SurfaceDesign, wall_designs_from_presets
-from aosr.scoring.gradient_objective_settings import GradientObjectiveSettings, gradient_objective_settings
 from aosr.scoring.receiver_set import ReceiverSet, primary_cross
-from aosr.scoring.stage_one_score import StageOneScoreSettings
 
 PURPOSE = "dedicated_two_channel_listening_room"
 # 中央差分的相對步長，沿用傳遞矩陣考卷的 1e-5；不是產品精度契約。棉板與空腔都是公分級，
@@ -35,7 +27,6 @@ CASES: dict[str, tuple[str | None, ...]] = {
     "all_lined": ("glass_wool_48k_50mm_gap50", "glass_wool_96k_50mm", "glass_wool_48k_50mm_gap100",
                   "glass_wool_48k_50mm", "glass_wool_48k_50mm_gap50", "glass_wool_24k_50mm"),
 }
-DESCENT_CASE = "two_rigid"
 # 換樣板那一段的起點：六面照 Wall.all()（floor、ceiling、x0、xL、y0、yL），地板不貼、其他五面 48K 棉板＋5 cm 空腔。
 GAP50 = "glass_wool_48k_50mm_gap50"
 START: list[list[str | None]] = [["floor", None], ["ceiling", GAP50], ["x0", GAP50], ["xL", GAP50], ["y0", GAP50],
@@ -56,36 +47,5 @@ def _presets() -> tuple[ConstructionPreset, ...]:
 
 
 @cache
-def _gradient_settings() -> GradientObjectiveSettings:
-    return gradient_objective_settings(load_quality_targets(config_path("quality_targets.toml")), PURPOSE)
-
-
-@cache
-def _score() -> StageOneScoreSettings:
-    return _gradient_settings().stage_one  # #1032：第三階段參考；第一階段原設定另有控制組。
-
-
-def _objective(score: StageOneScoreSettings | None = None) -> GradientObjectiveSettings:
-    """梯度目標設定：正式那一份，給了第一階段設定就換掉那一半（代理三格不動）。"""
-    base = _gradient_settings()
-    return base if score is None else dataclasses.replace(base, stage_one=score)
-
-
-@cache
 def _receivers() -> ReceiverSet:
     return primary_cross(primary_position_m=(1.2, 0.7, 0.6), offset_m=0.1)
-
-
-def _designs(name: str, *, settings: MaterialGradientSettings | None = None) -> tuple[SurfaceDesign, ...]:
-    return wall_designs_from_presets(CASES[name], _settings() if settings is None else settings, _presets())
-
-
-def _probe_point(designs: tuple[SurfaceDesign, ...]) -> NDArray[np.float64]:
-    """梯度探點：48K 厚度 0.071、其他家族在唯一合法厚度、空腔各自不同的內點；不在任何盒界上（固定厚度除外）。"""
-    values = []
-    for index, design in enumerate(designs):
-        if design.thickness_variable is not None:
-            values.append(0.071 if len(design.legal_thicknesses_m) > 1 else design.legal_thicknesses_m[0])
-        if design.cavity_variable is not None:
-            values.append(0.037 + 0.011 * index)
-    return np.asarray(checked_theta(np.asarray(values, dtype=np.float64), designs), dtype=np.float64)

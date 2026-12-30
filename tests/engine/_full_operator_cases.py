@@ -1,8 +1,6 @@
 """小房間完整算子的考卷共用：匯出一份完整模型算子，與三組手寫的六面阻抗（#2216 B1）。
 
-``WALLS``、``_operators`` 從 ``_parallel_full_solves_probe.py`` 搬出來，``operators`` 從 ``test_fem_reduced.py`` 搬出來；
-那幾支會跟舊替身一起退或改寫，現在都改從這裡拿同一份。
-匯出算子的 ``export_room_operators`` 今天還住在 ``aosr.physics.fem_reduced``：那一檔退役時只抽掉降階段、這支函式留著，
+匯出算子的 ``export_room_operators`` 住在 ``aosr.physics.fem_reduced``，會載入有限元素組裝；
 所以單獨開這一檔，不讓只要幾何與阻抗的考卷（``_small_room_cases``）跟著載入它。
 """
 from __future__ import annotations

@@ -401,11 +401,13 @@ def test_the_searched_impedance_is_the_impedance_of_the_exported_material(settin
     ("x0aglass_wool_48k:0.05,0.1", (), "--range 要寫成 面=家族:棉下,棉上[:空腔下,空腔上]（公尺），收到 'x0aglass_wool_48k:0.05,0.1'"),
     ("x0@a=glass_wool_48k:0.05,abc", (), "不是數字"),
 ])
-def test_a_badly_written_range_never_opens_a_folder(value: str, extra: tuple[str, ...], message: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                    commanded: Callable[..., int], capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_badly_written_range_never_opens_a_folder(value: str, extra: tuple[str, ...], message: str, tmp_path: Path, commanded: Callable[..., int],
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
     """十二種寫錯的可調範圍：命令列都回失敗、講明原因，還沒做任何一項前檢就停，不留搜尋資料夾。"""
-    monkeypatch.setattr(direct_start, "run_start_checks", lambda *args, **options: pytest.fail("拒收前不可開始前檢"))
-    assert commanded(*case.start_arguments(tmp_path, "--range", value, *extra)) == cli.EXIT_FAILED
+    # ``commanded`` 自己也換了這一支：要在它收尾之前先還原，不然它的替身會留給後面的檔。
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(direct_start, "run_start_checks", lambda *args, **options: pytest.fail("拒收前不可開始前檢"))
+        assert commanded(*case.start_arguments(tmp_path, "--range", value, *extra)) == cli.EXIT_FAILED
     assert message in capsys.readouterr().err
     assert case.search_folders(tmp_path / "root") == []
 

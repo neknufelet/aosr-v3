@@ -23,20 +23,11 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from tests.engine._six_search_helpers import expand_components
 
-from aosr.config.construction_presets import load_construction_presets
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
-from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, SettingEntry, TargetEntry, WeightTable, load_quality_targets
-from aosr.gradient import material_gradient as gradient_search
-from aosr.gradient import material_gradient_ledger as ledger
-from aosr.gradient import template_ledger as templates
-from aosr.gradient import template_segment as segment
-from aosr.gradient.report import LEGACY_ENDPOINT_NOTE, PROXY_MISMATCH, proxy_lines
 from aosr.runtime import child_process_env, configure_jax
-from aosr.scoring.gradient_objective_jax import gradient_objective_constants
 from aosr.scoring.gradient_objective_settings import (
     PROXY, PROXY_TARGET_KEY, SCORED_RANGE_KEY, SETTING_KEYS, TEMPERATURE_KEY, WEIGHTS_KEY, gradient_objective_settings,
 )
@@ -48,9 +39,6 @@ from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequenc
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyEvaluation, StageOneLowFrequencyInput
 from aosr.scoring.stage_one_score import PRINCIPAL, ROBUSTNESS, score_stage_one, stage_one_score_settings
 from tests.engine._gradient_objective_rows import PURPOSE, registry_objective
-from tests.engine._material_gradient_loop_probe import synthetic_header
-from tests.engine._material_gradient_templates_probe import kept_walls
-from tests.engine._material_gradient_templates_probe import synthetic_header as template_header
 from tests.engine._placement import POINT_PLACEMENT
 from tests.engine._precision_contracts import contract_value
 from tests.engine._registry_text import purpose_count
@@ -58,7 +46,6 @@ from tests.engine._scheme_cache import shared_json
 from tests.engine._stage_one_low_frequency_curves import (
     AXIS_HZ, DIRECTIONS, candidate, demo_curve_db, gaussian_db, speaker, tilted_db,
 )
-from tests.engine.test_material_gradient_templates import KEPT, _context
 from tests.engine.test_ranking_recost import _PROVENANCE
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
@@ -468,22 +455,6 @@ def test_negative_proxy_is_not_clipped(probe: Record) -> None:
         assert np.all(np.isfinite(gradient)) and np.any(gradient != 0.0), key
 
 
-def test_report_lines_flag_mismatch_without_judging() -> None:
-    """抓報告的判法接反或比錯對象：兩行——第一行「代理 − 內部最大殘差」在 0～上界（各放寬地板）裡不印
-    「代理與內部最大殘差對不上」，代理比內部最大低、或高過上界才印；第二行是真大峰（偵測器），真大峰低於內部最大
-    （肩膀）不算對不上。只是多印一句、不拋錯。加代理之前的終點只印一行註記。"""
-    bound = registry_objective().temperature_db * math.log(_interior_count())
-    floor = 1e-9
-    inside = proxy_lines("終點", 10.0 + bound / 2.0, 10.0, 10.0, bound, floor)
-    assert len(inside) == 2 and PROXY_MISMATCH not in "".join(inside)
-    assert "代理 − 內部最大殘差" in inside[0] and "真大峰" in inside[1]
-    assert PROXY_MISMATCH not in "".join(proxy_lines("終點", 10.0 + bound / 2.0, 10.0, 1.0, bound, floor))
-    assert PROXY_MISMATCH in proxy_lines("終點", 10.0 - 1.0, 10.0, 10.0, bound, floor)[0]
-    assert PROXY_MISMATCH in proxy_lines("終點", 10.0 + bound + 1.0, 10.0, 10.0, bound, floor)[0]
-    assert PROXY_MISMATCH not in "".join(proxy_lines("終點", -0.84, -1.5, None, bound, floor))
-    assert proxy_lines("終點", None, None, 3.0, None, floor) == [f"  終點代理：{LEGACY_ENDPOINT_NOTE}"]
-
-
 # ---- 3. 權重 0 ----
 
 @pytest.mark.parametrize("name", _ALL_CASES)
@@ -635,169 +606,3 @@ def test_objective_code_has_no_hardcoded_proxy_numbers() -> None:
                 found.append(f"{path.name}:{node.lineno} {node.value!r}")
     assert len(_objective_sources()) > 2
     assert not found, found
-
-
-# ---- 7. 帳本拒收 ----
-
-def _downgrade(path: Path, target: Path, version: str) -> Path:
-    lines = path.read_bytes().splitlines()
-    header = json.loads(lines[0])
-    header["ledger_version"] = version
-    header.pop("score_constants")
-    rows = []
-    for line in lines[1:]:
-        row = json.loads(line)
-        row.pop("screening_total")
-        row["components"] = row["components"][:2]
-        rows.append(row)
-    target.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in (header, *rows)), encoding="utf-8")
-    return target
-
-
-def _material_ledger(directory: Path) -> tuple[Path, ledger.MaterialGradientHeader]:
-    """一本只有取規格那一列的 v5 帳本（合成標頭，六面兩面剛性）。"""
-    settings = load_material_gradient_settings(config_path("material_gradient.toml"))
-    presets = load_construction_presets(config_path("construction_presets.toml"))
-    designs = gradient_search.wall_designs_from_presets(
-        ["glass_wool_48k_50mm_gap50", None, "glass_wool_48k_50mm_gap50", "glass_wool_48k_50mm", None,
-         "glass_wool_24k_50mm"], settings, presets)
-    snapped = gradient_search.snap_to_specs(gradient_search.baseline_theta(designs), designs)
-    header = synthetic_header(designs, settings)
-    path = directory / "ledger.jsonl"
-    ledger.write_ledger(path, header, (ledger.snap_row(snapped, 3.5, 3.5, expand_components(3.5,3.5,(2.0,4.0,1.0)), 0.0, 0),))
-    return path, header
-
-
-def test_v4_ledger_and_old_objective_header_are_rejected_on_resume(tmp_path: Path) -> None:
-    """抓接續照收加代理之前的帳本：v4 帳本（沒有舊合分、只有兩分項）接續時拒收、訊息講「大峰代理」那一句；
-    報告用的讀法（``legacy=True``、不給預期標頭）照讀；現行帳本常數指紋不同則講明輸入或處理器環境不同；
-    寫 v4 一律拒收。控制組：原檔照預期標頭讀得回、列帶三分項與舊合分。"""
-    path, header = _material_ledger(tmp_path)
-    read_header, rows = ledger.read_ledger(path, expected_header=header)
-    assert read_header.ledger_version == ledger.LEDGER_VERSION and len(rows[0].components) == 11
-    assert rows[0].screening_total is not None
-    old = _downgrade(path, tmp_path / "v4.jsonl", ledger.PRE_PROXY_LEDGER_VERSION)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        ledger.read_ledger(old)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        ledger.read_ledger(old, expected_header=header)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        ledger.read_ledger(old, expected_header=header, legacy=True)
-    legacy_header, legacy_rows = ledger.read_ledger(old, legacy=True)
-    assert legacy_header.ledger_version == ledger.PRE_PROXY_LEDGER_VERSION and legacy_rows[0].is_legacy()
-    other = header.model_copy(update={"objective_fingerprint": "0" * 64})
-    with pytest.raises(ValueError, match=ledger.CONSTANTS_RERUN_TEXT) as mismatch:
-        ledger.read_ledger(path, expected_header=other)
-    assert "梯度目標換成六類" not in str(mismatch.value) and "#1032" not in str(mismatch.value)
-    with pytest.raises(ValueError):
-        ledger.write_ledger(tmp_path / "again.jsonl", legacy_header, legacy_rows)
-
-
-def test_v1_template_ledger_and_old_objective_header_are_rejected_on_resume(tmp_path: Path) -> None:
-    """抓接續照收加代理之前的換樣板帳本：沒有可換目標的一輪（不求值）寫一本 v2，換回 v1 形狀後，帶起點或預期
-    標頭讀都拒收、訊息講「大峰代理」那一句；報告的讀法照讀；現行標頭指紋不同則說明輸入或處理器環境。"""
-    settings = load_material_gradient_settings(config_path("material_gradient.toml")).model_copy(update={"family": ()})
-    context = _context(settings)
-    surfaces = tuple((wall, None) for wall in gradient_search.wall_surface_ids())
-    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25,4.25,(2.0,4.0,0.5)))
-    header = template_header(settings, surfaces, kept_walls(KEPT))
-    path = tmp_path / "templates.jsonl"
-    segment.run_template_rounds(context, path, header, start)
-    _, rows = templates.read_template_ledger(path, expected_header=header, settings=settings, start=start)
-    assert rows[0].screening_total == 4.25 and len(rows[0].components) == 11
-    old = _downgrade(path, tmp_path / "v1.jsonl", templates.PRE_PROXY_TEMPLATE_LEDGER_VERSION)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        templates.read_template_ledger(old)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        templates.read_template_ledger(old, settings=settings, start=start, legacy=True)
-    with pytest.raises(ValueError, match=ledger.PROXY_RERUN_TEXT):
-        templates.read_template_ledger(old, expected_header=header, legacy=True)
-    legacy_header, legacy_rows = templates.read_template_ledger(old, legacy=True)
-    assert legacy_header.ledger_version == templates.PRE_PROXY_TEMPLATE_LEDGER_VERSION and legacy_rows[0].is_legacy()
-    other = header.model_copy(update={"objective_fingerprint": "0" * 64})
-    with pytest.raises(ValueError, match=ledger.CONSTANTS_RERUN_TEXT) as mismatch:
-        templates.read_template_ledger(path, expected_header=other)
-    assert "梯度目標換成六類" not in str(mismatch.value) and "#1032" not in str(mismatch.value)
-
-
-# ---- 8. 帳本的分數恆等式（審查第 4 條）----
-
-def _mutations(row: ledger.ScoredRow) -> dict[str, tuple[object, str]]:
-    """五種記憶體植錯（每一種一個欄位、拒收訊息要點名的字）：值、低頻那一格、座位軸改 999、低頻那一類跟三軸對不上、分項少一格。"""
-    value, screening, components = row.scores()
-    return {
-        "value": ({"value": value + 1.0}, "value"),
-        "screening_total": ({"screening_total": screening + 1.0}, "screening_total"),
-        "axis": ({"components": (*components[:2], 999.0, *components[3:])}, "screening_total"),
-        "category": ({"components": (*components[:8], 999.0, *components[9:])}, "同一把低頻尺"),
-        "length": ({"components": components[:2]}, "第 0 列"),
-    }
-
-
-@pytest.mark.parametrize("mutation", ["value", "screening_total", "axis", "category", "length"])
-def test_material_ledger_rejects_broken_score_identity(tmp_path: Path, mutation: str) -> None:
-    """抓帳本收下對不上分數常數的列：v7 標頭帶分數常數，逐列守 screening_total ＝ 三軸相加 ＝ 低頻那一類的代價、
-    value ＝ 六類照類權重加總（容差是那一格幾個末位，跟 ``_gradient_objective_rows`` 同一個數）；
-    植錯後 ``check_rows`` 拒收、訊息點名第幾列與哪一格。控制組：原列照收。"""
-    path, header = _material_ledger(tmp_path)
-    _, rows = ledger.read_ledger(path, expected_header=header)
-    ledger.check_rows(header, rows)
-    update, named = _mutations(rows[0])[mutation]
-    with pytest.raises(ValueError, match=named):
-        ledger.check_rows(header, [rows[0].model_copy(update=cast(dict[str, object], update))])
-
-
-def _template_ledger(directory: Path) -> tuple[Path, templates.TemplateHeader]:
-    """沒有可換目標的一輪（不求值）寫一本 v2 換樣板帳本；起點的分數照合成分數常數對得上兩個恆等式。"""
-    settings = load_material_gradient_settings(config_path("material_gradient.toml")).model_copy(update={"family": ()})
-    surfaces = tuple((wall, None) for wall in gradient_search.wall_surface_ids())
-    start = templates.TemplateStart(surfaces, (), 4.25, 4.25, expand_components(4.25,4.25,(2.0,4.0,0.5)))
-    header = template_header(settings, surfaces, kept_walls(KEPT))
-    path = directory / "templates.jsonl"
-    segment.run_template_rounds(_context(settings), path, header, start)
-    return path, header
-
-
-@pytest.mark.parametrize("mutation", ["value", "screening_total", "axis", "category", "length"])
-def test_template_ledger_rejects_broken_score_identity(tmp_path: Path, mutation: str) -> None:
-    """同上一題，換樣板帳本（v2）：植錯後 ``check_template_rows`` 拒收、訊息點名第幾列與哪一格。"""
-    path, header = _template_ledger(tmp_path)
-    _, rows = templates.read_template_ledger(path, expected_header=header)
-    templates.check_template_rows(header, rows)
-    update, named = _mutations(rows[0])[mutation]
-    broken = [rows[0].model_copy(update=cast(dict[str, object], update)), *rows[1:]]
-    with pytest.raises(ValueError, match=named):
-        templates.check_template_rows(header, broken)
-
-
-def test_score_constants_are_copied_from_objective_and_pinned_in_header(tmp_path: Path) -> None:
-    """抓標頭的分數常數不是這一次目標用的那一組、或接續不比它：從目標常數抄出來的五格等於登記簿那幾格
-    （兩分項權重與較差參考、代理權重、較差參考、溫度）；預期標頭的分數常數改一格，兩本帳本接續都拒收；
-    上一版標頭帶分數常數、或這一版不帶，都拒收。"""
-    settings = registry_objective()
-    constants = ledger.score_constants(gradient_objective_constants(AXIS_HZ, settings, _receivers(), 2))
-    stage_one = settings.stage_one
-    assert constants.component_weights == (stage_one.weight(PRINCIPAL), stage_one.weight(ROBUSTNESS))
-    assert constants.worse_references == (stage_one.target(PRINCIPAL).worse_reference,
-                                          stage_one.target(ROBUSTNESS).worse_reference)
-    assert (constants.proxy_weight, constants.proxy_worse_reference, constants.proxy_temperature_db) == (
-        settings.proxy_weight, settings.worse_reference, settings.temperature_db)
-    path, header = _material_ledger(tmp_path)
-    assert header.score_constants is not None
-    assert header.score_constants.same_ruler and header.score_constants.proxy_weight is None
-    changed = header.score_constants.model_copy(update={"low_frequency_axis_weights": (1.0, 1.0, 2.0)})
-    with pytest.raises(ValueError, match="score_constants"):
-        ledger.read_ledger(path, expected_header=header.model_copy(update={"score_constants": changed}))
-    with pytest.raises(ValueError):
-        ledger.MaterialGradientHeader.model_validate(header.model_dump() | {"score_constants": None})
-    with pytest.raises(ValueError):
-        ledger.MaterialGradientHeader.model_validate(
-            header.model_dump() | {"ledger_version": ledger.PRE_PROXY_LEDGER_VERSION})
-    template_path, template = _template_ledger(tmp_path)
-    assert template.score_constants is not None
-    other = template.score_constants.model_copy(update={"low_frequency_axis_weights": (1.0, 1.0, 2.0)})
-    with pytest.raises(ValueError, match="score_constants"):
-        templates.read_template_ledger(template_path, expected_header=template.model_copy(
-            update={"score_constants": other}))
-    with pytest.raises(ValueError):
-        templates.TemplateHeader.model_validate(template.model_dump() | {"score_constants": None})

@@ -5,7 +5,7 @@
 ``forward_cpu_pins(child_process_env(...))``——規矩卡 child-process-tests-forward-cpu-pins 認的就是這個寫法。
 
 父行程沒設的格不補：本機三格是空的，包了也是原樣；守的是雲端那一跑父子兩邊同一套指令。
-子行程刻意要跟不帶釘選的正式工作行程同一環境的（例：``test_six_category_endpoint.py`` 的探針，#1051），
+子行程刻意要跟不帶釘選的正式工作行程同一環境的（例：``test_direct_cli_worker_and_signals.py`` 的探針，#1051），
 不要包，在卡上開一筆放行寫理由。
 """
 from __future__ import annotations

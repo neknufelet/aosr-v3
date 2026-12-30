@@ -17,8 +17,8 @@ from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
 from aosr import runtime
-from aosr.config.fem_reduced import load_reduced_model_settings
 from aosr.config.frequency_axis import LowFrequencyAxis
+from aosr.config.full_solve import load_full_solve_settings
 from aosr.config.paths import config_path
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
@@ -37,7 +37,7 @@ from tests.engine.test_three_lane_reports_batch import (
     operators as operators,
 )
 
-LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+LIMIT = load_full_solve_settings(config_path("full_solve.toml")).full_solve_max_relative_residual
 TARGET = contract_value("fem_gpu_refinement_target")
 FREQUENCIES = (40.0, 80.0, 160.0)
 

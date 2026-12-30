@@ -26,7 +26,7 @@ from aosr.gui.gradient_jobs import ActionRefused
 from aosr.gui.jobs import JobManager
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import Record, nothing_written, write_job, write_search
-from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._direct_gui_cases import _direct_data
 from tests.engine._gradient_gui_cases import NAME, _jobs
 
 JOB, OTHER = "1" * 32, "2" * 32
@@ -49,7 +49,7 @@ def _runs(data_dir: Path) -> list[str]:
 
 def test_an_old_endpoint_is_recomputed_in_a_new_place_once(tmp_path: Path) -> None:
     """用終點匯出的方案開一般計算；收據、鎖都在新位置；按兩次、換一個網頁行程再按，都是同一筆。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = _done(data_dir)
     with nothing_written(data_dir / "gradient"):
         first = _follow(data_dir).recompute(JOB)
@@ -68,7 +68,7 @@ def test_an_old_endpoint_is_recomputed_in_a_new_place_once(tmp_path: Path) -> No
 
 def test_a_finished_search_without_an_endpoint_uses_its_own_chosen_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """做完搜尋、沒補終點的：照選定結果重建的那一份方案另算，不回舊資料夾補一份終點。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = write_job(data_dir, JOB, NAME)
     folder = write_search(directory)
     asked: list[Path] = []
@@ -87,9 +87,9 @@ def _real_choice(data_dir: Path) -> tuple[Path, tuple[str, ...]]:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.material_gradient import load_material_gradient_settings
-    from aosr.gradient import run
-    from aosr.gradient.endpoint import design_digest
-    from aosr.gradient.material_gradient import baseline_theta, design_names
+    from aosr.gradient import start_config
+    from aosr.gradient.export_materials import design_digest
+    from aosr.gradient.descent import baseline_theta, design_names
     from aosr.gradient.start_config import scene_wall_materials
     from aosr.reporting.scheme import Scheme
 
@@ -100,7 +100,7 @@ def _real_choice(data_dir: Path) -> tuple[Path, tuple[str, ...]]:
     kept = scene_wall_materials(scheme, capabilities=load_capabilities(config_path("capabilities.toml")),
                                 directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
     presets = (settings.family[0].template_preset, None, None, settings.family[0].template_preset, None, None)
-    designs = run.designs_for(presets, settings, kept=kept, table=run.presets_table())
+    designs = start_config.designs_for(presets, settings, kept=kept, table=start_config.presets_table())
     names = design_names(designs)
     project = json.loads((folder / "project.json").read_bytes()) | {
         "presets": presets, "settings_path": str(config_path("material_gradient.toml")), "capabilities_path": str(config_path("capabilities.toml")),
@@ -122,7 +122,7 @@ def test_the_chosen_result_is_really_rebuilt_without_the_surrogate(tmp_path: Pat
     """真的開子行程照舊結果重建方案：替身早就不在，貼的兩面換成棉板、其餘照原牆；構造摘要被改過就拒收，不拿現在的頂替。"""
     from aosr.gui.gradient_completion import rebuilt_scheme
 
-    data_dir = _data(tmp_path, "whole", {})
+    data_dir = _direct_data(tmp_path, "whole", {})
     folder, names = _real_choice(data_dir)
     assert names
     with nothing_written(data_dir):
@@ -143,7 +143,7 @@ def test_the_chosen_result_is_really_rebuilt_without_the_surrogate(tmp_path: Pat
     (("{f}:project.json",), "搜尋的輸入紀錄")))
 def test_missing_parts_are_only_listed(tmp_path: Path, gone: tuple[str, ...], words: str) -> None:
     """資料不全：講缺哪幾樣就停，不建新位置、不存方案、不開計算。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = write_job(data_dir, JOB, NAME)
     write_search(directory)
     for name in gone:
@@ -155,7 +155,7 @@ def test_missing_parts_are_only_listed(tmp_path: Path, gone: tuple[str, ...], wo
 
 
 def test_a_job_that_is_not_old_or_not_there_is_refused(tmp_path: Path) -> None:
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = _done(data_dir)
     follow = _follow(data_dir)
     with pytest.raises(FileNotFoundError):
@@ -167,7 +167,7 @@ def test_a_job_that_is_not_old_or_not_there_is_refused(tmp_path: Path) -> None:
 
 def test_a_swapped_export_is_refused_and_leaves_no_receipt(tmp_path: Path) -> None:
     """終點匯出的方案被換過：跟終點檔記的摘要對不上，不拿它開算。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = _done(data_dir)
     exported = directory / "root" / ("f" * 32) / "scheme-endpoint.json"
     exported.write_bytes(exported.read_bytes() + b" ")
@@ -180,7 +180,7 @@ def test_a_swapped_export_is_refused_and_leaves_no_receipt(tmp_path: Path) -> No
 
 def test_the_same_source_opens_once_even_when_two_ask_together(tmp_path: Path) -> None:
     """兩個行程同時要：後到的要嘛說「正在另外算」，要嘛拿到同一張收據；計算只開一次。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory, store = _done(data_dir), data_dir / folder_files.RECOMPUTE_DIR
     opened, entered, release = [], threading.Event(), threading.Event()
 
@@ -202,7 +202,7 @@ def test_the_same_source_opens_once_even_when_two_ask_together(tmp_path: Path) -
 
 def test_a_source_changed_while_waiting_is_not_opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """拿到鎖之後來源已經不是剛才那一份：不照舊的識別開。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory, store = _done(data_dir), data_dir / folder_files.RECOMPUTE_DIR
     real = fcntl.flock
 
@@ -218,7 +218,7 @@ def test_a_source_changed_while_waiting_is_not_opened(tmp_path: Path, monkeypatc
 
 def test_a_failed_launch_can_be_asked_again(tmp_path: Path) -> None:
     """開計算那一刻失敗：不留收據，再按一次照樣開得起來。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory, store = _done(data_dir), data_dir / folder_files.RECOMPUTE_DIR
 
     def broken(source: folder_files.RecomputeSource, place: Path) -> tuple[str, str]:
@@ -231,7 +231,7 @@ def test_a_failed_launch_can_be_asked_again(tmp_path: Path) -> None:
 
 
 def test_the_exported_scheme_is_read_back_only_when_its_digest_matches(tmp_path: Path) -> None:
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     source = folder_files.recompute_source(_done(data_dir))
     assert legacy_documents.exported_scheme(source).scheme_id == NAME
     exported = source.folder / "scheme-endpoint.json"
@@ -256,7 +256,7 @@ def _ask(data_dir: Path, *calls: tuple[str, str, dict[str, str]]) -> list[httpx.
 
 def test_the_page_can_ask_for_it_and_sees_the_result_link(tmp_path: Path) -> None:
     """按下去的網址、拒絕的回法（409、白話）、新頁單筆看得到結果連結；原工作從頭到尾不變。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     _done(data_dir)
     write_job(data_dir, OTHER, NAME, codes=(None,))
     with nothing_written(data_dir / "gradient"):
@@ -274,7 +274,7 @@ def test_the_page_can_ask_for_it_and_sees_the_result_link(tmp_path: Path) -> Non
 
 def test_nothing_is_locked_when_the_work_is_over(tmp_path: Path) -> None:
     """另算結束就放鎖：留著的描述子會讓下一次永遠說「正在另外算」。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory, store = _done(data_dir), data_dir / folder_files.RECOMPUTE_DIR
     folder_files.recompute(directory, store, lambda source, place: ("new", "a" * 32))
     place, = store.iterdir()

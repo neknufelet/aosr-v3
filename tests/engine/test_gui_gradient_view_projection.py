@@ -17,7 +17,7 @@ from aosr.gradient import folder_files
 from aosr.gui.gradient_jobs import GradientJobs, gradient_routes
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import OLD_TEXT, Record, compact, nothing_written, write_job, write_search
-from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._direct_gui_cases import _direct_data
 from tests.engine._gradient_gui_cases import NAME, _jobs
 
 OLD, SHORT, STRANGE = "1" * 32, "2" * 32, "3" * 32
@@ -28,7 +28,7 @@ ITEM = {"scheme_id", "job_id", "state", "state_text", "read_only", "progress", "
 
 @pytest.fixture
 def jobs(tmp_path: Path) -> GradientJobs:
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     write_search(write_job(data_dir, OLD, NAME))
     write_job(data_dir, SHORT, NAME, codes=(1,), job={"created_at": 1_790_000_005.0})
     strange = data_dir / "gradient" / STRANGE

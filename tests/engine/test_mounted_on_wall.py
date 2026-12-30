@@ -466,30 +466,6 @@ def test_plain_summary_and_report_codes_for_mounted_wall() -> None:
         assert (komatsu_research_notice(zones) is not None) is expected, material
 
 
-@pytest.mark.parametrize("wall", (
-    {"kind": "constant_impedance", "impedance_pa_s_m": 12348.0},
-    {"kind": "assembly", "layers": [{"kind": "board", "surface_mass_kg_m2": 8.0, "resistance_pa_s_m": 0.0},
-                {"kind": "air", "thickness_m": 0.2}],
-     "backing": "air"},
-    {"kind": "measured_impedance", "points": [
-        {"frequency_hz": 50.0, "real_pa_s_m": 3000.0, "imag_pa_s_m": -2000.0},
-        {"frequency_hz": 500.0, "real_pa_s_m": 2000.0, "imag_pa_s_m": -100.0}],
-     "base_assembly": ASSEMBLY, "source_and_conditions": "考卷假表"}))
-def test_gradient_report_material_text_has_no_codes(wall: dict[str, object]) -> None:
-    """梯度報告「不貼（保留原牆：…）」那一句：三種原牆貼上新增層、以及原牆自己，都不外露英文代號（小寫英文字一個都沒有）。"""
-    import re
-
-    from aosr.gradient.report import material_text
-
-    adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
-    porous = {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}
-    mounted = adapter.validate_python(_mounted_document() | {"layers": [porous, {"kind": "air", "thickness_m": 0.05}], "wall": wall})
-    for material in (mounted, adapter.validate_python(wall)):
-        text = material_text(material)
-        assert re.findall(r"[a-z_]{2,}", text) == [], text
-    assert material_text(mounted).startswith("貼在原牆上的構造（房間側起 多孔層、空氣層；原牆 ")
-
-
 def test_single_precision_search_chains_keep_a_measured_wall_endpoint_inside_the_table() -> None:
     """Astra 補審第十批 #1121 r1-1：原牆是實測表、貼在原牆上，搜尋在單精度求值。表的兩個端點都在 1/24 倍頻程的搜尋軸上、
     單精度會捨入到表外（下端捨小、上端捨大），修前原牆在端點換成底構造（x0 實部 412，正式入口 898／939）。

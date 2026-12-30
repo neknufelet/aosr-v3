@@ -1,7 +1,7 @@
 """#1672：身分的程式摘要改成同一支行程裡原文沒變的檔不重掃，交出來的閉包與摘要要跟每次重掃逐位相同。
 
 答案是原本那一條：:func:`scan_import_closure` 交的語法樹去掉說明字串再 ``ast.dump``，以及 :func:`import_code_digest`。
-正式四個入口（物理、有限元素、模態、固定材料核對）都比，第二次（走記住的那一份）也比；另用一個小套件考
+正式三個入口（物理、有限元素、模態）都比，第二次（走記住的那一份）也比；另用一個小套件考
 「原文改了就重掃」「該報的錯照樣報」。
 """
 from __future__ import annotations
@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 import aosr
-from aosr.gradient.check_identity import CHECK_ENTRY_MODULE
 from aosr.reporting import closure_code
 from aosr.reporting.closure_code import closure_code_digest, scan_import_closure_code
 from aosr.reporting.fem_identity import FEM_ENTRY_MODULE
@@ -23,7 +22,7 @@ from aosr.reporting.physics_identity import PHYSICS_ENTRY_MODULE, _without_docst
 ROOT = Path(aosr.__file__).resolve().parent
 
 
-@pytest.mark.parametrize("entry", (PHYSICS_ENTRY_MODULE, FEM_ENTRY_MODULE, MODAL_ENTRY_MODULE, CHECK_ENTRY_MODULE))
+@pytest.mark.parametrize("entry", (PHYSICS_ENTRY_MODULE, FEM_ENTRY_MODULE, MODAL_ENTRY_MODULE))
 def test_remembered_scan_equals_a_fresh_scan(entry: str) -> None:
     closure, trees = scan_import_closure(ROOT, entry)
     expected = {name: ast.dump(_without_docstrings(tree), include_attributes=False) for name, tree in trees.items()}

@@ -72,9 +72,6 @@ SIX_WIDTH_M = math.hypot(0.8, 0.8)
 SIX_HEIGHT_M = 2.6
 SIX_SPLIT_M = 0.4
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
-# 開跑固定的面片：外框四片與兩面斜牆的 a 區同一種固定阻抗（要併成一片）；ceiling 另一種；y0 同材質但不固定；
-# x0@b 與兩面斜牆的 b 區可調（b 區原牆也是同一種固定阻抗，可調就不准併）。
-SIX_FROZEN = ("floor", "ceiling", "x0@a", "xL", "yL", "back_left@a", "back_right@a")
 SIX_TUNED = ("x0@b", "back_left@b", "back_right@b")
 SIX_TIE = ("back_left@b", "back_right@b")
 

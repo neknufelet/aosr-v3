@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import json
 import threading
 import time
 from copy import deepcopy
@@ -16,7 +15,6 @@ from typing import cast
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient import folder_files
 from aosr.gui import gradient_exec
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
@@ -72,16 +70,6 @@ def _design(zones: dict[str, dict[str, str]]) -> DesignSettings:
 def _jobs(data_dir: Path, launcher: FakeLauncher) -> GradientJobs:
     return GradientJobs(data_dir, launcher=launcher, engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
                         scheme_lock=threading.RLock())
-
-
-def _folder(data_dir: Path, view: Record, status: Record | None = None) -> Path:
-    """假裝搜尋命令列開好了自己的資料夾（還可以順便寫一份狀態檔）。"""
-    folder = data_dir / "gradient" / str(view["job_id"]) / "root" / ("f" * 32)
-    folder.mkdir(parents=True)
-    (folder / folder_files.PROJECT_FILE).write_text("{}", encoding="utf-8")
-    if status is not None:
-        (folder / folder_files.STATUS_FILE).write_text(json.dumps(status), encoding="utf-8")
-    return folder
 
 
 def _finish(data_dir: Path, launcher: FakeLauncher, view: Record, code: int | None, *, error: str | None = None) -> None:

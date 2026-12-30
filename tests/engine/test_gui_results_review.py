@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
@@ -16,11 +14,10 @@ from aosr.config.paths import config_path
 from aosr.gui import gradient_jobs, zone_construction
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_construction import ImpedanceWalls
-from aosr.gui.zone_result import OriginalWalls
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
 from tests.engine._registry_text import purpose_count
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _scheme
 from tests.engine.test_gui_vpr_results import plain as plain
 
 
@@ -51,67 +48,6 @@ def test_original_walls_are_checked_with_the_capability_table_the_jobs_were_give
     assert loaded and set(loaded) == {table.resolve()}, loaded
 
 
-def _preview_with_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, swap: bool) -> tuple[dict[str, object], int]:
-    """109 號房 x0 切出 z1、固定成考卷自編的裸構造（剛背，深 0.063 m）、上限 0.1 m，指原方案 before（六面整面原牆）。
-    ``swap``：原方案第一次被讀完之後，before 換成跟現在逐位相同的那一份（模擬兩讀之間另一個分頁存回原方案）。
-    回這一次預覽的回覆與原方案被讀了幾次。"""
-    from aosr.gui.material_editor import user_library_path
-    from aosr.materials import library
-    from tests.engine._construction_cases import construction
-    from tests.engine._surface_zone_cases import room109_document
-    from tests.engine.test_gui_gradient_jobs import _jobs
-    from tests.engine.test_gui_zone_limits import _ENTRY, _cut, _design, _scheme as zone_scheme, _zones
-    from aosr.gui.gradient_plan import GradientRequest
-
-    entry = construction("rigid")
-    current = _cut(None)
-    z1 = next(zone for zone in _zones(current)["x0"] if zone["id"] == "z1")
-    z1["material"] = {"kind": "assembly", "backing": "rigid", "layers": entry["layers"]}
-    design = _design(original_scheme_id="before", zones={"x0": {"z1": {"mode": "fixed", "max_depth_m": 0.1},
-                                                                "auto1": {"mode": "search"}}})
-    (tmp_path / "schemes").mkdir(parents=True)
-    (tmp_path / "designs").mkdir()
-    before = tmp_path / "schemes" / "before.json"
-    before.write_text(zone_scheme(room109_document("before")).model_dump_json(), encoding="utf-8")
-    (tmp_path / "schemes" / "room109.json").write_text(zone_scheme(current).model_dump_json(), encoding="utf-8")
-    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
-    user_library_path(tmp_path).write_text(library.dump_user_library((_ENTRY.validate_python(entry),)), encoding="utf-8")
-    same = zone_scheme(current | {"scheme_id": "before"}).model_dump_json()
-    real = zone_construction.read_original
-    reads: list[str] = []
-
-    def counted(data_dir: Path, name: str, lock: AbstractContextManager[object],
-                resolve: Callable[[Scheme], OriginalWalls | ImpedanceWalls]) -> object:
-        reads.append(name)
-        answer = real(data_dir, name, lock, resolve)
-        if swap:
-            before.write_text(same, encoding="utf-8")
-        return answer
-
-    monkeypatch.setattr(gradient_jobs, "read_original", counted)
-    preview = _jobs(tmp_path, FakeLauncher()).preview("room109", GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    return preview, len(reads)
-
-
-def test_one_preview_reads_the_original_scheme_once_and_answers_from_that_one_copy(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1285-3：預覽建計畫、量固定區深度（``fixed_depths``）、畫房間圖（``zone_map``）各自讀一次原方案，兩讀之間原方案被
-    存回別的內容，同一份回覆就前後矛盾（計畫照第一份判、深度明細照第二份講）。改成一次預覽只讀一份原方案、三處共用：
-    兩讀之間換掉原方案，回覆要跟原方案一直沒換的那一次逐格相同。"""
-    steady, steady_reads = _preview_with_original(tmp_path / "steady", monkeypatch, swap=False)
-    swapped, swapped_reads = _preview_with_original(tmp_path / "swapped", monkeypatch, swap=True)
-    assert (steady_reads, swapped_reads) == (1, 1)
-    assert {key: value for key, value in swapped.items() if key != "surrogate"} == \
-        {key: value for key, value in steady.items() if key != "surrogate"}
-
-
-# 用途沒登記那一句（前牆命中）：預覽拒收與每一跑「注意」的「為什麼」都是這一句（#1468 結果頁線審查第 1 條）：白話列出
-# 登記過的用途（給人看的名字，跟比較頁同一張表），不出現「品質登記簿」這類內部用語、不叫人手改方案檔。
-_UNREGISTERED_PURPOSE = ("前牆有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造，但這份方案的「方案用途」沒有登記，"
-                         "查不到「低頻頻響」那一類算到哪裡，判斷不了這一跑的分數能不能信。"
-                         "登記過的用途只有：「專用兩聲道聆聽室」、「專業控制室（RFZ）」。")
-
-
 def test_the_unregistered_purpose_sentence_shows_no_purpose_code() -> None:
     """用途沒登記那一句列出的每一個登記用途都印給人看的名字，不露英文代號（#1468 結果頁線審查第 1 條）：
     登記簿第一階段那幾段的用途逐一核過，新增用途沒補名字就紅。"""
@@ -123,75 +59,6 @@ def test_the_unregistered_purpose_sentence_shows_no_purpose_code() -> None:
     sentence = str(reference_only.PurposeNotRegistered(["前牆"], registered))
     assert not [name for name in registered if name in sentence], sentence
     assert "dedicated_two_channel_listening_room" not in sentence and "「專用兩聲道聆聽室」" in sentence
-
-
-def _unregistered(*paths: Path) -> None:
-    """把這幾份方案檔（方案本身、或某一跑的方案快照）的方案用途換成登記簿沒有的那一個。"""
-    import json
-
-    for path in paths:
-        document = json.loads(path.read_text(encoding="utf-8"))
-        document["purpose"] = "unregistered_room_kind"
-        path.write_text(json.dumps(document), encoding="utf-8")
-
-
-def test_an_unregistered_purpose_gets_a_plain_refusal_in_the_preview_and_a_note_in_the_run(tmp_path: Path) -> None:
-    """#1223-a：方案有「鋼板直接貼在棉上」的構造、用途卻不在品質登記簿（方案模型只要求非空）。修前預覽與每一跑的明細
-    查登記簿第一階段那一段拋 KeyError（查無鍵），兩條路由都回 500。預覽要回看得懂的 400；明細照回進度與紀錄，
-    「注意」那一格改講判斷不了，不默默拿掉。開跑現在也拒收（#1468 結果頁線審查第 2 條），所以明細那一半照「開跑之後
-    用途才對不上」的跑：用登記過的用途開跑，再把方案與這一跑的方案快照換成沒登記的用途。"""
-    import json
-
-    from aosr.gui.gradient_follow import _answer as follow_answer
-    from aosr.gui.gradient_plan import GradientRequest
-    from starlette.responses import JSONResponse
-    from tests.engine._bonded_backing_cases import BONDED_VPR
-    from tests.engine.test_gui_gradient_follow import _follow
-    from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
-    from tests.engine.test_gui_vpr_stage3 import _put
-
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    jobs = _jobs(data_dir, launcher)
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    _unregistered(data_dir / "schemes" / f"{NAME}.json", data_dir / gradient_jobs.JOBS_DIR / job_id / "scheme.json")
-    refused = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert isinstance(refused, JSONResponse) and refused.status_code == 400
-    message = json.loads(bytes(refused.body))["error"]
-    assert message == _UNREGISTERED_PURPOSE, message
-    detail = follow_answer(lambda: _follow(data_dir, launcher).detail(job_id))
-    assert isinstance(detail, dict) and detail["job_id"] == job_id
-    note = detail["reference_only"]
-    assert isinstance(note, dict) and set(note) == {"sentence", "why_label", "why"}
-    assert str(note["sentence"]).startswith("前牆有 VPR") and "判斷不了" in str(note["sentence"])
-    assert "方案用途" in str(note["why"]) and "unregistered_room_kind" not in str(note["why"])
-    assert note["why"] == _UNREGISTERED_PURPOSE
-
-
-def test_start_refuses_an_unregistered_purpose_like_the_preview_and_launches_nothing(tmp_path: Path) -> None:
-    """#1468 結果頁線審查第 2 條：用途沒登記的 VPR 方案，預覽回 400，開跑卻照收、開了一跑。開跑要套同一個檢查
-    （``reference_only.scheme_stage_three_block``）：同樣的狀態碼與同一句，不開跑、不留下這一跑的資料夾。"""
-    import json
-
-    from aosr.gui.gradient_plan import GradientRequest
-    from starlette.responses import JSONResponse
-    from tests.engine._bonded_backing_cases import BONDED_VPR
-    from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
-    from tests.engine.test_gui_vpr_stage3 import _put
-
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    _unregistered(data_dir / "schemes" / f"{NAME}.json")
-    launcher = FakeLauncher()
-    jobs = _jobs(data_dir, launcher)
-    preview = gradient_jobs._answer(lambda: jobs.preview(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    started = gradient_jobs._answer(lambda: jobs.start(NAME, GradientRequest()))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert isinstance(preview, JSONResponse) and isinstance(started, JSONResponse), started
-    assert (preview.status_code, started.status_code) == (400, 400)
-    assert json.loads(bytes(started.body)) == json.loads(bytes(preview.body)) == {"error": _UNREGISTERED_PURPOSE}
-    assert launcher.launched == []
-    assert list((data_dir / gradient_jobs.JOBS_DIR).iterdir()) == []
 
 
 # 改善表預期被標的五類（同 test_gui_vpr_stage3.MARKED_ROWS，類別代號 → 列上印的名字）。

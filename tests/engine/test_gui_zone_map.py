@@ -17,7 +17,7 @@ from aosr.gui.zone_map import section_layers
 from aosr.materials.construction_models import Assembly, ConstantImpedance
 from aosr.physics.zone_fill import FILL_PREFIX
 from tests.engine._plan_page import plan_page
-from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._direct_gui_cases import _direct_data
 from tests.engine._gradient_gui_cases import NAME, _jobs, _scheme
 from tests.engine._fake_launcher import FakeLauncher
 
@@ -25,7 +25,7 @@ Record = dict[str, object]
 
 
 def _zone_map(tmp_path: Path) -> Record:
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     design = DesignSettings(scheme_id=NAME, zones={
         "x0": {"r0_c0": ZoneDesign(mode="search", max_depth_m=0.15, allowed=("glass_wool_48k", "none")),
                "r1_c1": ZoneDesign(mode="search")},
@@ -73,7 +73,7 @@ def test_layered_materials_become_the_card_section_from_the_room_side() -> None:
 
 def test_a_six_wall_scheme_without_zone_lists_still_draws_every_wall_as_one_zone(tmp_path: Path) -> None:
     """審查 #1374 第 9 條：舊格式六面固定阻抗（沒有分區清單）圖上一區都沒有。每一面要是整面一區，做法照計畫。"""
-    data_dir = _data(tmp_path, "whole", {"x0": {"whole_wall": "search"}})
+    data_dir = _direct_data(tmp_path, "whole", {"x0": {"whole_wall": "search"}})
     walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
     assert sorted(walls) == sorted(["x0", "xL", "y0", "yL", "floor", "ceiling"])
     assert walls["x0"] == [{"key": "whole_wall", "mode": "search", "entry": None, "allowed": None, "start": walls["x0"][0]["start"]}]
@@ -85,7 +85,7 @@ def test_a_family_the_cap_blocks_is_not_listed_as_usable(tmp_path: Path) -> None
     放得下的照列、加「不貼」，放不下的另列。"""
     from tests.engine.test_gui_zone_limits_browser import _deep_user_library
 
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     (data_dir / "materials.json").write_text(_deep_user_library(), encoding="utf-8")
     write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {"r1_c1": ZoneDesign(mode="search", max_depth_m=0.06)}}), _scheme())
     walls = cast(dict[str, list[Record]], cast(Record, plan_page(_jobs(data_dir, FakeLauncher()), NAME)["zone_map"])["walls"])
@@ -100,7 +100,7 @@ def test_setting_the_baseline_is_refused_while_a_halfway_record_is_left(tmp_path
     原本的位元組沒了、封鎖自動解除、混版變成永久。被擋時紀錄檔與做法檔的位元組都不准動。"""
     from aosr.gui.zone_design import UNFINISHED_WORDS, begin_swaps
 
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     other = _scheme().model_copy(update={"scheme_id": "other"})
     (data_dir / "schemes" / "other.json").write_text(other.model_dump_json(), encoding="utf-8")
     saved = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="search", max_depth_m=0.12)}})
@@ -124,7 +124,7 @@ def test_setting_the_baseline_changes_only_that_field_in_the_saved_design(tmp_pa
     指自己、指不在的方案照拒。"""
     from aosr.gui.zone_design import read_design
 
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     other = _scheme().model_copy(update={"scheme_id": "other"})
     (data_dir / "schemes" / "other.json").write_text(other.model_dump_json(), encoding="utf-8")
     saved = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(mode="search", max_depth_m=0.12)}})
@@ -143,7 +143,7 @@ def test_setting_the_baseline_changes_only_that_field_in_the_saved_design(tmp_pa
 def test_a_finished_product_the_family_already_covers_is_not_listed(tmp_path: Path) -> None:
     """逐塊審主線第五步 Astra 5b 5-18：同勾 48K 玻璃棉家族、它的 50 mm 成品與「不貼」，上限 0.2 公尺。開跑計畫的准用清單
     已經拿掉家族涵蓋的成品（只剩家族與不貼），修前圖上照逐組深度判決照列三種，列出了程式不會另外試的那一筆。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     design = DesignSettings(scheme_id=NAME, zones={"x0": {"r0_c0": ZoneDesign(
         mode="search", max_depth_m=0.2, allowed=("glass_wool_48k", "glass_wool_48k_50mm_gap50", "none"))}})
     write_design(data_dir, design, _scheme())
@@ -159,7 +159,7 @@ def test_a_fixed_zone_whose_library_entry_was_deleted_is_still_drawn_as_fixed(tm
     from tests.engine._surface_zone_cases import NEW
     from tests.engine._gradient_gui_cases import _scheme_document
 
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     document = _scheme_document("zoned")
     zones = cast(dict[str, list[Record]], cast(Record, document["scene"])[NEW])
     next(zone for zone in zones["x0"] if zone.get("id") == "r0_c0")["material"] = {

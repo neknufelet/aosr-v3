@@ -48,6 +48,7 @@ from tests.engine._hand_objective import HandObjective
 from tests.engine._old_job_case import Record
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
+from tests.engine._gradient_probe_env import endpoint_probe_env
 
 if TYPE_CHECKING:
     from _typeshed import TraceFunction
@@ -650,3 +651,18 @@ def test_a_breach_says_which_item_and_by_how_much_in_plain_words() -> None:
     assert "超過硬底線" not in "\n".join(said(plain))
     unknown = out.model_copy(update={"floor_breaches": (FloorBreach(reason="brand_new_code"),)})
     assert "    brand_new_code" in said(unknown)
+
+
+# ---- 終點探針的環境（#1051；原 test_six_category_endpoint） ----
+
+
+def test_endpoint_probe_uses_worker_environment_without_cpu_pins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """父考卷即使釘住 AVX2，探針也必須跟不繼承釘選的正式工作行程一致。"""
+    pins = {'NPY_DISABLE_CPU_FEATURES': 'X86_V4 AVX512_ICL AVX512_SPR',
+            'OPENBLAS_CORETYPE': 'Haswell', 'XLA_FLAGS': '--xla_cpu_max_isa=AVX2'}
+    for name, value in pins.items():
+        monkeypatch.setenv(name, value)
+    env = endpoint_probe_env(tmp_path)
+    assert not (pins.keys() & env.keys())
+    assert env['JAX_PLATFORMS'] == 'cpu' and env['JAX_ENABLE_X64'] == 'true'
+    assert all(env[name] == '1' for name in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'))

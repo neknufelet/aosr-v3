@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import copy
 from functools import cache
 from pathlib import Path
 from typing import cast
@@ -30,7 +29,6 @@ from aosr.gui.measured_view import build_measured_view
 from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.reference_only import scheme_walls
 from aosr.gui.room_words import treated_words
-from aosr.gui.surrogate_slots import slot_document, slot_key
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_areas import draft_zone_areas, zone_areas
 from aosr.gui.zone_design import DesignSettings, effective_modes, read_design, write_design, zone_keys, zone_places
@@ -58,8 +56,6 @@ SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml")
 FRONTS: tuple[Front, ...] = ("x0", "xL", "y0", "yL")
 # 給人看的字裡不能出現的程式代號（角名、子圖層名、自動補滿的區代號、整面一區的鍵、外框牆名）。
 INTERNAL = ("front_", "back_", "@", "auto1", "whole_wall", "x0", "xL", "y0", "yL", "corner")
-# 對照組在 608cacfcf 實跑的替身格子代號（沒分區的示範房）。
-PLAIN_SLOT = "260cd717ad6554c157106bfbb9e1647099c8598ce547c24f639f881a1fec1e91"
 
 
 def _scene(doc: Doc) -> dict[str, object]:
@@ -228,26 +224,6 @@ def test_result_rows_and_build_list_give_each_corner_zone_its_own_place() -> Non
     widths = _widths(zoned_document())
     assert [(patch.wall, patch.u_m, patch.v_m) for patch in listing.rows[0].patches] == [
         ("front_left", (0.0, widths["front_left"]), (0.0, 1.2)), ("front_right", (0.0, widths["front_right"]), (0.0, 1.2))]
-
-
-def test_surrogate_slot_follows_the_corner_cut_and_nothing_else() -> None:
-    """替身分格只看斜牆的切法：換材料、換散射同一格；切線挪了換一格。沒分區的方案沒有這一格、代號跟舊程式逐位相同。"""
-    doc = zoned_document()
-    key = slot_key(Scheme.model_validate(doc))
-    widths = _widths(doc)
-    assert slot_document(Scheme.model_validate(doc))["corner_partitions"] == {
-        corner: [["z1", [0.0, widths[corner]], [0.0, 1.2]], ["auto1", [0.0, widths[corner]], [1.2, 2.8]]]
-        for corner in ("front_left", "front_right")}
-    assert slot_key(Scheme.model_validate(_treated())) == key
-    scattered = copy.deepcopy(doc)
-    _cells(scattered, "front_left")[0]["scattering"] = {"value": 0.6, "source": "考卷自編"}
-    assert slot_key(Scheme.model_validate(scattered)) == key
-    moved = copy.deepcopy(doc)
-    lower, upper = _cells(moved, "front_left")
-    lower["v_m"], upper["v_m"] = [0.0, 1.0], [1.0, 2.8]
-    assert slot_key(Scheme.model_validate(moved)) != key
-    plain = Scheme.model_validate(document())
-    assert "corner_partitions" not in slot_document(plain) and slot_key(plain) == PLAIN_SLOT
 
 
 # ---- 斜牆實測表：構造註記與實測段（a、b、c） ----

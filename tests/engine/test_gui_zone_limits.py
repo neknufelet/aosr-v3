@@ -6,19 +6,17 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from starlette.testclient import TestClient
 import httpx
 
-from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.config.product_air import product_air_environment
 from aosr.gradient.fixed_surfaces import designs_with_max_depths
-from aosr.gradient.run import designs_for, scene_wall_materials
+from aosr.gradient.start_config import designs_for, scene_wall_materials
 from aosr.gui.app import GuiSettings, create_app
 from aosr.config.construction_presets import load_construction_presets
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, builtin_depth_targets, fixed_depths, library_depth_targets, plan_search, start_arguments
@@ -35,6 +33,7 @@ from tests.engine._construction_gui_server import real_server
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._surface_zone_cases import NEW, ROOM_109, room109_document
+from aosr.config.frequency_axis import LowFrequencyAxis
 
 PRESET = "glass_wool_48k_50mm"          # 50 mm 玻璃棉，貼在原牆上總深 0.05 m
 DEEP = "glass_wool_48k_50mm_gap100"     # 50 mm 玻璃棉＋100 mm 空腔，總深 0.15 m
@@ -985,3 +984,29 @@ def test_the_direct_preview_reports_an_original_wall_conversion_error(tmp_path: 
     _saved(tmp_path, current, design, _ENTRY.validate_python(entry))
     (tmp_path / "schemes" / "before.json").write_text(json.dumps(room109_document("before")), encoding="utf-8")
     assert _preview(tmp_path)["message"] == "自編原牆換算失敗\n後續細節"
+
+
+# ---- 開跑預覽的入口也擋（原 test_gui_zone_limits_old_plan） ----
+
+
+def test_the_real_entry_refuses_to_plan_a_search_over_an_uncomputable_fixed_material(tmp_path: Path) -> None:
+    """頁面上物理拒算是紅：伺服器開跑那一步也擋（同一把，帶可信範圍）；在範圍內的照常回計畫。"""
+    document = _cut(PRESET)
+    z1 = next(zone for zone in _zones(document)["x0"] if zone["id"] == "z1")
+    cast(list[dict[str, object]], cast(Doc, z1["material"])["layers"])[0]["flow_resistivity_pa_s_m2"] = 3000.0
+    (tmp_path / "schemes").mkdir()
+    (tmp_path / "designs").mkdir()
+    scheme = _scheme(document)
+    scheme = scheme.model_copy(update={"scene": scheme.scene.model_copy(update={"low_frequency_axis": LowFrequencyAxis.SEARCH})})
+    (tmp_path / "schemes" / "room109.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    design = _design(zones={"x0": {"auto1": {"mode": "search"}}})
+    (tmp_path / "designs" / "room109.json").write_text(design.model_dump_json(), encoding="utf-8")
+    with real_server(tmp_path) as base, httpx.Client(trust_env=False, timeout=60) as client:
+        response = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
+        assert response.status_code == 400, response.text
+        said = response.json()["error"]["message"]
+        assert "前牆「z1」" in said and "算不出吸音曲線" in said
+        (tmp_path / "schemes" / "room109.json").write_text(_scheme(_cut(PRESET)).model_dump_json(), encoding="utf-8")
+        # 在範圍內就過了限制這一關（考卷行程連不上使用者的服務匯流排，下一步查「現在有沒有一跑在算」會回 503，那不是這一段的事）
+        again = client.post(f"{base}/api/gradient/schemes/room109/plan", json={})
+        assert "有超過限制的區" not in again.text and "算不出吸音曲線" not in again.text, again.text

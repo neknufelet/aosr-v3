@@ -189,7 +189,7 @@ def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> Non
 def test_whole_wall_fitted_vpr_backs_only_the_searchable_front_layers(tmp_path: Path) -> None:
     """自編房間前牆由輸入頁設原牆，再交給程式挑玻璃棉或不貼。只建候選配置。"""
     from aosr.gradient.boundary import named_materials
-    from aosr.gradient.material_gradient import baseline_theta, design_names
+    from aosr.gradient.descent import baseline_theta, design_names
     from aosr.gradient.start_config import presets_table, scene_wall_materials
     from aosr.gradient.surface_design import design_template_material
     from aosr.gradient.template_rounds import TemplateContext, swap

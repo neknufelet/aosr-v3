@@ -221,7 +221,7 @@ def both_recalculated(data_dir: Path, launcher: FakeLauncher, scores: Sequence[f
 
 
 def judge_by(monkeypatch: pytest.MonkeyPatch, totals: Mapping[str, float], *, original: float = 20.0, state: str = "decided") -> None:
-    """正式 04 的比較換成考卷給的總分；回的形狀照 ``endpoint_six.FormalVerdict``。還沒算完、停了、沒算成的照它的規矩不排名。"""
+    """正式 04 的比較換成考卷給的總分；回的形狀照 ``formal_verdict.FormalVerdict``。還沒算完、停了、沒算成的照它的規矩不排名。"""
     from aosr.gui import gradient_carry
 
     def judge(contenders: Sequence[gradient_carry.Contender]) -> dict[str, object]:

@@ -193,7 +193,7 @@ def test_corner_zones_are_fixed_layers_of_the_surrogate() -> None:
     考卷名字沿用第一棒的。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.physics.fem_reduced_boundary import CornerWall
+    from aosr.geometry.patch_keys import CornerWall
     from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows
     from tests.engine._directivity import DIRECTIVITY
 

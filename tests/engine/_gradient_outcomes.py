@@ -22,9 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
-from aosr.gradient.material_gradient_ledger import read_ledger
-from aosr.gradient.search_documents import parse_result
-from aosr.gradient.template_ledger import read_template_ledger
+from aosr.gradient.result_documents import parse_result
 
 Record = dict[str, object]
 LEDGER, TEMPLATES, RESULT = "ledger.jsonl", "templates.jsonl", "result.json"
@@ -45,11 +43,6 @@ TRUE, FALSE = Mark("是"), Mark("否")  # Python 的 True == 1：布林也換成
 # 單獨的排前面：編譯快取由第一份寫好，之後每一份讀的都是同一份編譯結果，差別只剩用哪張卡、有沒有同時跑。
 TWO_CARD_RUNS: Final[tuple[dict[str, int | None], ...]] = (
     {"card0_alone": 0}, {"card1_alone": 1}, {"card0_alone_again": 0}, {"card0": 0, "card1": 1})
-
-
-def digest(folder: Path) -> dict[str, str]:
-    return {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
 def only_folder(root: Path) -> Path:
@@ -84,18 +77,6 @@ def outcome(root: Path) -> Record:
         return {key: value for key, value in row.items() if key not in timed}
     return {"folder": folder.name, "ledger": [bare(row) for row in books[LEDGER]],
             "templates": [bare(row) for row in books[TEMPLATES]], "result": bare(result)}
-
-
-def checked_outcome(root: Path) -> Record:
-    """真的跑出來的那一份：兩本帳先過產品自己的讀帳核對，換樣板段要真的求過值、做過決定（不然比了也沒考到）。"""
-    folder = only_folder(root)
-    found = outcome(root)
-    read_ledger(folder / LEDGER)
-    _, rows = read_template_ledger(folder / TEMPLATES)
-    decisions = [row.decision for row in rows if row.decision is not None]
-    assert decisions and decisions[0].quick_count > 0 and decisions[0].outcomes, "換樣板段沒有求值就停了，考卷的設定要換"
-    assert decisions[-1].total_evaluations == cast(Record, found["result"])["template_evaluations"]
-    return found
 
 
 def decisions_only(value: object) -> object:

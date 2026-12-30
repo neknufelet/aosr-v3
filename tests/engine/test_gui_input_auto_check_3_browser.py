@@ -17,6 +17,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
+from tests.engine._direct_gui_cases import _hold as _hold_route, _release as _let_route_go
 from tests.engine._input_page_steps import no_autosave, set_room
 from tests.engine._surface_zone_cases import NEW, room109_document
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
@@ -26,6 +27,9 @@ from tests.engine.test_gui_input_auto_check_browser import (
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _write
 from tests.engine._input_step import in_step, show_step
+from urllib.parse import urlsplit
+from tests.engine._direct_gui_cases import _same_path
+from tests.engine.test_gui_input_clear_undo_browser import _until_held
 
 # 平面圖只有一條問題：底列那一行就是那一條原因加「 ▸」，不帶「（共 N 條）」（#1264 IA01c 第三刀）。
 # 限制超限、限制沒檢查成、平面圖沒檢查成，都不是平面圖的欄位問題（審查 #1459 第 7 條）。
@@ -394,3 +398,29 @@ def test_the_focus_falls_back_to_the_whole_sentence_when_its_button_is_not_there
         expect(page.locator("#check-state")).to_have_attribute("data-kind", "problem")
         _quiet_but_refused(watched)
 
+
+# ---- 限制回覆晚到時焦點還回來（原 test_gui_gradient_switch_late_browser） ----
+
+
+def test_limits_focus_waits_while_the_plan_message_changes(browser: Browser, tmp_path: Path) -> None:
+    """限制鈕重查收起後，平面圖先回錯誤，限制回覆抵達時仍要還焦點。"""
+    _ceiling_room(tmp_path, 0.26)
+    with _serve(tmp_path) as base, _open(browser, base) as watched:
+        page = watched.page
+        _opened(page)
+        no_autosave(page)
+        show_step(page, "03")
+        limits = page.locator("#check-limits")
+        expect(limits).to_be_visible()
+        limits.focus()
+        path = "/api/zone-limits"
+        held = _hold_route(page, path)
+        page.route(_same_path("/api/plan"), lambda route: route.fulfill(status=500, json={"error": "暫時讀不到"}))
+        with page.expect_request(lambda request: urlsplit(request.url).path == path):
+            page.evaluate("() => { refreshPlan(undefined, true); }")
+        expect(page.locator("#check-plan")).to_contain_text("平面圖沒檢查成")
+        expect(limits).to_have_count(0)
+        expect(page.locator("body")).to_be_focused()
+        _until_held(page, held, "限制檢查的請求沒有攔到")
+        _let_route_go(page, held)
+        expect(limits).to_be_focused()

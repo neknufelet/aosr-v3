@@ -8,7 +8,7 @@ import numpy as np
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient.endpoint import scene_with_materials
+from aosr.reporting.scheme_coordinates import scene_with_materials
 from aosr.gui.zone_result import derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering

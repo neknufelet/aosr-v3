@@ -1,4 +1,4 @@
-"""#2026 第一棒向下相容的答案：在改動前的主線 9459e7f（origin/main）上用 _corner_wall_compat_values.compute 錄的。
+"""#2026 第一棒向下相容的答案：在改動前的主線 9459e7f（origin/main）上用當時的重算小工具（已隨舊替身拆掉，#2216）錄的。
 
 錄法：主線原始碼（git archive 9459e7f src blueprint）放進 PYTHONPATH 最前面、照 compute 跑一次寫出 JSON，
 再原樣抄進這裡；同一支在分支上跑出的 JSON 逐位元組相同。不是物理正確性的答案，是「未切區的舊方案逐位不變」的尺。

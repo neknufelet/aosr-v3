@@ -12,7 +12,6 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import cast
 from unittest.mock import patch
 
 import jax
@@ -25,11 +24,12 @@ from aosr.config.material_gradient import MOUNT_ON_WALL
 from aosr.config.paths import config_path
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import run
+from aosr.gradient import start_config
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.material_gradient import SurfaceDesign, baseline_theta, design_names
+from aosr.gradient.descent import baseline_theta, design_names
+from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.material_gradient_ledger import objective_fingerprint
-from aosr.gradient.six_category_chain import design_materials, impedance_function
+from aosr.gradient.impedance_angles import design_materials, four_route_impedances
 from aosr.gradient.six_category_gpu import double_precision_score_arrays, score_array_names
 from aosr.materials.construction import surface_impedance_at_angles
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
@@ -218,7 +218,7 @@ def angled() -> dict[str, object]:
     air, ranges = construction_environment(density_kg_m3=bare.scene.density_kg_m3, sound_speed_m_s=bare.scene.sound_speed_m_s)
     theta = np.asarray(baseline_theta(designs), dtype=np.float64)
     assert len(theta) == 1, design_names(designs)
-    chain = impedance_function(designs, before, air=air, ranges=ranges)(jnp.asarray([.1]), before)
+    chain = four_route_impedances(designs, before, air=air, ranges=ranges)(jnp.asarray([.1]), before)
     # #2077 之前的評分常數（每片一個 0° 角）：同一間房、同一組材料，指紋要不同，舊帳本才接不下去。
     count = len(c.patch_ids)
     old = c._replace(bounce_angle=np.zeros_like(c.bounce_angle), angle_offsets=np.arange(count+1), angles_deg=np.zeros(count),
@@ -228,9 +228,9 @@ def angled() -> dict[str, object]:
 
 
 def _wool_designs(bare: Scheme) -> tuple[SurfaceDesign, ...]:
-    kept = run.scene_wall_materials(bare, capabilities=load_capabilities(config_path('capabilities.toml')), directivity=DIRECTIVITY)
+    kept = start_config.scene_wall_materials(bare, capabilities=load_capabilities(config_path('capabilities.toml')), directivity=DIRECTIVITY)
     presets = tuple(TICKET_WOOL if name == 'back_right@wool' else None for name in surface_ids(scheme_patch_keys(bare)))
-    return run.designs_for(presets, _settings(), kept=kept, mount=MOUNT_ON_WALL)
+    return start_config.designs_for(presets, _settings(), kept=kept, mount=MOUNT_ON_WALL)
 
 
 def angled_gradient() -> dict[str, object]:
@@ -243,7 +243,7 @@ def angled_gradient() -> dict[str, object]:
     designs = _wool_designs(bare)
     c = constants(bare)
     air, ranges = construction_environment(density_kg_m3=bare.scene.density_kg_m3, sound_speed_m_s=bare.scene.sound_speed_m_s)
-    impedances = impedance_function(designs, c, air=air, ranges=ranges)
+    impedances = four_route_impedances(designs, c, air=air, ranges=ranges)
     pressure = cases.array_inputs(angled_case(slanted=hard, walls_pa_s_m=411.6*500), c)[4]
     flags = jnp.asarray(constant_absorption_mask(design_materials(designs), c.union_frequencies_hz))
 

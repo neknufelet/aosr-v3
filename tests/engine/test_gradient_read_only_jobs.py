@@ -23,12 +23,10 @@ from aosr.config.paths import config_path
 from aosr.gradient import cli, direct_finish, folder_files, result_documents, worker
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import template_ledger as templates
-from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_launch, gradient_prepare
+from aosr.gui import gradient_carry, gradient_carry_run, gradient_exec, gradient_launch
 from aosr.gui.gradient_follow import GradientFollow
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
-from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.gradient_records import ReadOnlyJob
-from aosr.gui.gradient_start import Repeat
 from aosr.gui.jobs import JobManager
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -81,16 +79,6 @@ def test_listing_and_reading_twice_leave_old_pairs_untouched(two_old_jobs: Path)
             jobs.listing()
             for job_id in (FIRST, SECOND):
                 jobs.get(job_id)
-
-
-@pytest.mark.parametrize("repeat", ("new", "all"))
-def test_starting_the_same_scheme_again_leaves_old_folders_alone(two_old_jobs: Path, repeat: Repeat) -> None:
-    """抓同一份方案再開一次時照舊工作的記號刪資料夾、改它的紀錄；舊流程本身也不再開新的，服務一個都沒送。"""
-    launcher = FakeLauncher()
-    jobs = _jobs(two_old_jobs, launcher)
-    with nothing_written(two_old_jobs / "gradient"), pytest.raises(ActionRefused, match="舊的搜尋流程已經停用"):
-        gradient_prepare.old_start(jobs, NAME, GradientRequest(), repeat=repeat)
-    assert launcher.launched == [] and not list(launcher.permits().iterdir())
 
 
 @pytest.mark.parametrize("action", ("stop", "resume", "endpoint"))

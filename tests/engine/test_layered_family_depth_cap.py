@@ -19,15 +19,16 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import material_gradient as search
-from aosr.gradient import run
+from aosr.gradient import descent
+from aosr.gradient import start_config
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import family_fit
+from aosr.gradient.export_materials import materials_from_surfaces
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import search_library
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from tests.engine.test_material_library_vpr import VPR, _backing, _mass, _plate, _thickness, _vpr
-from tests.engine.test_surrogate_training import _user_sets
+from tests.engine._start_designs import box_points
 from tests.engine.test_vpr_search_family import _designs, _load, _materials
 
 CAP = 0.0515
@@ -55,9 +56,9 @@ def test_backing_only_family_fits_a_cap_equal_to_its_depth() -> None:
     assert family_fit(family, CAP).usable
     assert not family_fit(family, UNDER).usable
     designs = _designs(_materials(_load(_backing_only(CAP))))
-    theta = search.baseline_theta(designs)
-    assert theta.tolist() == [0.05] and search.is_feasible(theta, designs)
-    assert search.snap_to_specs(theta, designs).theta.tolist() == [0.05]
+    theta = descent.baseline_theta(designs)
+    assert theta.tolist() == [0.05] and descent.is_feasible(theta, designs)
+    assert descent.snap_to_specs(theta, designs).theta.tolist() == [0.05]
     for cap in (UNDER, 0.0514):
         with pytest.raises(ValidationError, match="最薄排法的總深"):
             _load(_backing_only(cap))
@@ -70,14 +71,14 @@ def test_plate_tuned_start_at_the_cap_is_feasible() -> None:
     entry = _load(_vpr(layers=[_plate(), _backing(0.05)], variables=[_mass()], max_total_depth_m=CAP))
     assert search_library.vpr_search_family(entry)[0].max_total_depth_m == CAP
     designs = _designs(_materials(entry))
-    theta = search.baseline_theta(designs)
+    theta = descent.baseline_theta(designs)
     assert theta.tolist() == [0.05, 0.0015] and theta[0] + theta[1] == 0.051500000000000004
-    assert search.is_feasible(theta, designs)
-    assert search.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
-    lower, upper = search.design_bounds(designs)
-    assert search.is_feasible(search.project_to_limits(theta, lower, upper, search.depth_limits(designs)), designs)
+    assert descent.is_feasible(theta, designs)
+    assert descent.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
+    lower, upper = descent.design_bounds(designs)
+    assert descent.is_feasible(descent.project_to_limits(theta, lower, upper, descent.depth_limits(designs)), designs)
     under = _with_cap(designs, UNDER)
-    assert not search.is_feasible(theta, under)
+    assert not descent.is_feasible(theta, under)
     with pytest.raises(ValidationError, match="初值總深"):
         _load(_vpr(layers=[_plate(), _backing(0.05)], variables=[_mass()], max_total_depth_m=UNDER))
 
@@ -89,12 +90,12 @@ def test_snapping_a_layered_face_lands_on_a_feasible_spec() -> None:
     合併 #1564 之後取規格放寬、可行判準嚴格，兩邊判得不一樣。控制組：上限往下一個浮點數，退到 3 公分、5 公分不可行。"""
     designs = _designs(_materials(_load(_backing_only(CAP, low=0.03))))
     near = np.asarray([0.0499])
-    snapped = search.snap_to_specs(near, designs)
+    snapped = descent.snap_to_specs(near, designs)
     assert snapped.theta.tolist() == [0.05]
-    assert search.is_feasible(snapped.theta, designs)
+    assert descent.is_feasible(snapped.theta, designs)
     under = _with_cap(designs, UNDER)
-    assert search.snap_to_specs(near, under).theta.tolist() == [0.03]
-    assert not search.is_feasible(np.asarray([0.05]), under)
+    assert descent.snap_to_specs(near, under).theta.tolist() == [0.03]
+    assert not descent.is_feasible(np.asarray([0.05]), under)
 
 
 def _kept() -> dict[Wall, SurfaceMaterial]:
@@ -105,27 +106,26 @@ def _kept() -> dict[Wall, SurfaceMaterial]:
 @pytest.mark.parametrize("case_cap", (False, True), ids=("own_cap", "case_cap_equal"))
 def test_search_start_swap_and_training_at_the_cap(tuned: str, case_cap: bool) -> None:
     """開跑那幾條路（同 ``test_family_depth_cap`` 對舊家族走的那一串）：剛好等於上限的可調 VPR（只調背襯、板重調）
-    起跑設計建得起、起點投影與取規格後可行、重調盒界建得起；從內建 48K 棉把地板換成這一族可行；建替身每一組建得出材料。
+    起跑設計建得起、起點投影與取規格後可行、重調盒界建得起；從內建 48K 棉把地板換成這一族可行；盒子裡走得到的每一點都匯出得了材料。
     ``case_cap_equal`` 是地板再給一個跟材料自己一樣的個案上限。修前只調背襯那一格：無空腔的面起點投影嚴格切到
     扣掉鋼板的上限（0.049999999999999996），切到盒界下限 5 公分外面，取規格拒收「θ 超出盒界」。"""
     variables = [_thickness(range=[0.05, 0.08], choices=[0.05, 0.08], initial=0.05)] if tuned == "backing" else [_mass()]
     entry = _load(_vpr(layers=[_plate(), _backing(0.05)], variables=variables, max_total_depth_m=CAP))
     chosen = _materials(entry)
     caps = {"floor": CAP} if case_cap else None
-    designs = run.designs_for((VPR,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
-    theta = search.baseline_theta(designs)
-    assert search.is_feasible(theta, designs)
-    lower, upper = search.design_bounds(designs)
-    projected = search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
-    assert search.is_feasible(projected, designs)
-    snapped = search.snap_to_specs(projected, designs)
-    assert search.is_feasible(snapped.theta, designs)
-    search.retune_bounds(snapped.theta, designs)
-    start = run.designs_for(("glass_wool_48k_50mm_gap50",) * 6, chosen.settings, kept=_kept(), table=chosen.presets)
+    designs = start_config.designs_for((VPR,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
+    theta = descent.baseline_theta(designs)
+    assert descent.is_feasible(theta, designs)
+    lower, upper = descent.design_bounds(designs)
+    projected = descent.project_to_limits(theta, lower, upper, descent.depth_limits(designs))
+    assert descent.is_feasible(projected, designs)
+    snapped = descent.snap_to_specs(projected, designs)
+    assert descent.is_feasible(snapped.theta, designs)
+    descent.retune_bounds(snapped.theta, designs)
+    start = start_config.designs_for(("glass_wool_48k_50mm_gap50",) * 6, chosen.settings, kept=_kept(), table=chosen.presets)
     context = rounds.TemplateContext(chosen.settings, chosen.presets, {wall.wall_name(): item for wall, item in _kept().items()},
                                      lambda designs: pytest.fail("換樣板不應求值"), max_depths=caps)
-    swapped, swapped_theta = rounds.swap(start, search.baseline_theta(start), "floor", VPR, context)
-    assert search.is_feasible(swapped_theta, swapped)
-    sets, _ = _user_sets(entry)
-    for group in sets.training_sets() + sets.holdout_sets():
-        sets.materials(group)
+    swapped, swapped_theta = rounds.swap(start, descent.baseline_theta(start), "floor", VPR, context)
+    assert descent.is_feasible(swapped_theta, swapped)
+    for point in box_points(designs):
+        assert len(materials_from_surfaces(designs, point, chosen.settings)) == 6

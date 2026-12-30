@@ -19,18 +19,14 @@ import pytest
 from pydantic import BaseModel
 
 
-# 舊程式樹那一套模組（_old_base）載入後會改成自己的字首：同名的一份在兩棵樹上算出來，身分不會一樣，不准互拿。
-share_prefix = ""
-
-
 def shared_json(tmp_path_factory: pytest.TempPathFactory, worker_id: str, name: str,
                 produce: Callable[[], str]) -> str:
     """回傳這一次 pytest 裡名叫 name 的那份 JSON；還沒有就由第一個拿到鎖的工人算。"""
     if worker_id == "master":
         return produce()
     root = tmp_path_factory.getbasetemp().parent
-    path = root / f"{share_prefix}{name}.json"
-    with (root / f"{share_prefix}{name}.lock").open("w") as lock:
+    path = root / f"{name}.json"
+    with (root / f"{name}.lock").open("w") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         if path.exists():
             return path.read_text(encoding="utf-8")
@@ -50,7 +46,7 @@ def bitwise_equal(left: object, right: object) -> bool:
     複數比實部與虛部各自的八個位元組、numpy 陣列比 dtype／形狀／位元組；dataclass 與 pydantic 模型逐欄、
     對照表逐鍵而且**鍵的順序也要一樣**（產品會讀順序，例如 ``next(iter(scheme.speakers))``）、tuple／list 逐項遞迴；
     其餘（字串、整數、布林、列舉、日期、None）同型而且 ``==``。這裡不為任何一處放寬：順序確定沒有語意的那一處
-    由呼叫端自己明講（見 ``_fem_reduced_cache.shared_model``）。
+    由呼叫端自己明講。
     """
     if type(left) is not type(right):
         return False

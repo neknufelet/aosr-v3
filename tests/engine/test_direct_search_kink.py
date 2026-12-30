@@ -26,14 +26,15 @@ from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient import descent as search
-from aosr.gradient import descent_stop, endpoint, extra_depth, template_ledger, template_segment
+from aosr.gradient import descent_stop, extra_depth, template_ledger, template_segment
+from aosr.gradient import export_materials
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.export_materials import checked_wall_designs
 from aosr.gradient.folder_files import PROJECT_FILE
 from aosr.gradient.result_documents import DIRECT_PROJECT_VERSION
-from aosr.gradient.six_category_chain import SixCategoryChainAux
+from aosr.gradient.six_category_gpu import SixCategoryChainAux
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine import _material_gradient_templates_probe as probe
 from tests.engine._six_search_helpers import six_aux
@@ -508,7 +509,7 @@ def test_wall_order_check_matches_the_endpoint(names: tuple[str, ...]) -> None:
         except ValueError as error:
             return str(error)
     found = outcome(checked_wall_designs)
-    assert found == outcome(endpoint.checked_wall_designs)
+    assert found == outcome(export_materials.checked_wall_designs)
     assert isinstance(found, str) != (names in (tuple(name for name, _ in SURFACES), ZONED, ZONED[:-1]))
 
 

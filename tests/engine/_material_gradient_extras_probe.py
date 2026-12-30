@@ -18,7 +18,8 @@ from aosr.config.material_gradient import MaterialGradientSettings, load_materia
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.porous_model_ranges import load_porous_model_ranges
-from aosr.gradient import material_gradient as search
+from aosr.gradient import descent
+from aosr.gradient import surface_design
 from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_diff import build_template, surface_impedance_from_parameters
 from aosr.materials.construction_models import Assembly, SurfaceMaterial
@@ -33,16 +34,16 @@ def _aux(value: jax.Array) -> GradientObjectiveArrays:
     return GradientObjectiveArrays(value[None], value[None], value, value, value, value, value, value)
 
 
-def _descend(designs: tuple[search.SurfaceDesign, ...], weights: list[float], settings: MaterialGradientSettings) -> list[float]:
+def _descend(designs: tuple[surface_design.SurfaceDesign, ...], weights: list[float], settings: MaterialGradientSettings) -> list[float]:
     weight = jnp.asarray(weights)
 
     def objective(theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
         value = jnp.sum(weight * theta)
         return value, _aux(value)
 
-    start = search.baseline_theta(designs)
-    result = search.projected_descent(objective, start, search.design_bounds(designs), settings.descent,
-                                      limits=search.depth_limits(designs))
+    start = descent.baseline_theta(designs)
+    result = descent.projected_descent(objective, start, descent.design_bounds(designs), settings.descent,
+                                      limits=descent.depth_limits(designs))
     return [float(value) for value in result.theta]
 
 
@@ -52,8 +53,8 @@ def main(setup_path: Path, output: Path) -> None:
     base["family"] = [*base["family"], setup["plate"], setup["slot"]]
     settings = MaterialGradientSettings.model_validate(base)
     presets = tuple(LibraryPreset(id=name, material=material) for name, material in setup["presets"].items())
-    plate = search.wall_designs_from_presets(("plate_wool_gap", None, None, None, None, None), settings, presets)
-    slot = search.wall_designs_from_presets(("slot_wool_gap", None, None, None, None, None), settings, presets)
+    plate = surface_design.wall_designs_from_presets(("plate_wool_gap", None, None, None, None, None), settings, presets)
+    slot = surface_design.wall_designs_from_presets(("slot_wool_gap", None, None, None, None, None), settings, presets)
 
     air = load_physics_constants(config_path("physics_constants.toml"))
     ranges = load_porous_model_ranges(config_path("porous_model_ranges.toml"))

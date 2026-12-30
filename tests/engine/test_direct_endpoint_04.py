@@ -32,7 +32,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._formal_case import (
-    OTHER_SPEC, PURPOSE, SIX, SPEC, StageFour, as_scheme, changed_pressure, context, one_version, room, unsolved, wall_result,
+    OTHER_SPEC, SIX, SPEC, StageFour, as_scheme, changed_pressure, context, one_version, room, unsolved, wall_result,
 )
 from tests.engine._gradient_gui_cases import NAME, SEARCH, _design, _scheme
 from tests.engine._old_job_case import Record, compact, nothing_written, write_job, write_search
@@ -488,7 +488,7 @@ def test_the_page_can_judge_without_the_solver() -> None:
     """網頁行程要用的比較那一支不載入 JAX，也碰不到舊替身、搜尋本體與命令列。"""
     done = subprocess.run([sys.executable, "-c", "import sys, aosr.gradient.formal_verdict; print('\\n'.join(sorted(sys.modules)))"],
                           capture_output=True, text=True, check=True, env=dict(os.environ))
-    old = {"jax", "aosr.physics.fem_reduced", "aosr.reporting.fem_reduced_scheme", "aosr.gradient.run", "aosr.gradient.cli",
+    old = {"jax", "aosr.physics.fem_reduced", "aosr.reporting.fem_reduced_scheme", "aosr.gradient.search_steps", "aosr.gradient.cli",
            "aosr.gradient.frequency_batch", "aosr.gradient.direct_start"}
     assert not old & set(done.stdout.split())
 

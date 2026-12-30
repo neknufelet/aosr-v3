@@ -9,53 +9,25 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_result_cases import shared_gui_xdg_cache_home
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import NOTE, _data, _serve, _shot, _tick
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher
-from tests.engine.test_gui_gradient_switch_browser import _flush
 from tests.engine.test_gui_vpr_results_browser import HIT_RUN, READ_BACK_MS, SENTENCE, WHY, _put, hit_text as hit_text
-from tests.engine.test_gui_vpr_stage3 import SHORT, STAGE_THREE, _put as _put_zone
+from tests.engine.test_gui_vpr_stage3 import STAGE_THREE
 
-LINE = "前牆" + SHORT
 REASON = "前牆" + STAGE_THREE + WHY
 # 改善表的列（有算出代價的六類加總分；低頻拖尾不計分、空間感尚未評估，兩邊都沒有數字就不出列）與預期被標的（寫死）。
 ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "反射與回聲", "殘響", "聲道匹配", "總分"]
 MARKED = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配", "總分"]
 _NOTE_STYLE = "node => { const s = getComputedStyle(node); return [s.borderLeftStyle, s.listStyleType]; }"
-
-
-def _ready(page: Page) -> None:
-    """頁面開好之後把瀏覽器的時鐘停住：這一頁每 5 秒自己重讀一次、把這一跑的清單整個重畫，考卷連讀幾步的中間被它換掉
-    就讀到舊的那一個。停住之後只有考卷自己快轉（``_tick``）才會重讀。"""
-    expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
-    expect(page.locator("#start")).to_be_enabled()
-    page.clock.pause_at(datetime.now() + timedelta(seconds=1))
-
-
-def _preview(page: Page, steps: int) -> None:
-    """改一格開跑選項（沒有預覽鈕了，改了就自己重讀），等這一次的回覆回來、而且畫上去了才回來。開頁時就畫過一次預覽，
-    所以預覽那一塊裡的字不能當成等到了：等的是參數那一行換成這一次填的步數。"""
-    plan = f"/api/gradient/schemes/{NAME}/plan"
-    if page.locator("#run-options").get_attribute("open") is None:
-        page.locator("#run-options summary").click()
-    with page.expect_response(lambda response: urlsplit(response.url).path == plan and response.request.method == "POST") as landed:
-        page.locator("#max-steps").fill(str(steps))
-        page.clock.run_for(400)  # 時鐘在 _ready 停住了：快轉過重讀前那一小段等待
-    landed.value.finished()
-    expect(page.locator("#plan-arguments")).to_contain_text(f"--max-steps {steps}")
 
 
 def _opens(page: Page, note: str, why: str = REASON, border: str = "none") -> None:
@@ -68,88 +40,6 @@ def _opens(page: Page, note: str, why: str = REASON, border: str = "none") -> No
     box.locator("summary").click()
     expect(box.locator("details p")).to_have_text(why)
     expect(box.locator("details p")).to_be_visible()
-
-
-def test_the_stage_three_page_says_it_above_the_preview_and_in_the_notes_of_the_run(browser: Browser, tmp_path: Path) -> None:
-    """有命中：預覽那一塊摘要那一行下面一段說明，再預覽一次不會多一段；開跑後這一跑的「注意」第一條就是它
-    ——連一行紀錄都還沒有時「注意」也要出來；之後搜尋印了注意行，排在它後面。"""
-    data_dir = _data(tmp_path)
-    _put_zone(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
-        page = watched.page
-        _ready(page)
-        _preview(page, 45)
-        expect(page.locator("#plan-reference .ref-say")).to_have_text(LINE)
-        _preview(page, 46)
-        expect(page.locator("#plan-reference .ref-say")).to_have_text(LINE)
-        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
-        order = page.evaluate("() => [...document.getElementById('start-block').parentElement.children].map(node => node.id || node.tagName)")
-        assert cast(list[str], order)[:3] == ["scheme-message", "plan-reference", "start-block"] and page.locator("#plan-reference").count() == 1
-        _opens(page, "#plan-reference")
-        _shot(page, "vpr-stage3-preview")
-        page.locator("#start").click()
-        expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
-        expect(page.locator("#job-notes")).to_be_visible()
-        expect(page.locator("#job-notes li")).to_have_count(1)
-        expect(page.locator("#job-reference .ref-say")).to_have_text(LINE)
-        assert cast(list[str], page.locator("#job-reference").evaluate(_NOTE_STYLE)) == ["none", "none"]
-        job_id = launcher.launched[-1][0].split("-")[2]
-        (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOTE + "\n", encoding="utf-8")
-        _tick(page)
-        expect(page.locator("#job-notes li")).to_have_count(2)
-        assert page.locator("#job-notes li").nth(0).get_attribute("id") == "job-reference"
-        expect(page.locator("#job-notes li").nth(1)).to_have_text(NOTE)
-        _opens(page, "#job-reference")
-        _shot(page, "vpr-stage3-job")
-        assert (watched.console_errors, watched.page_errors) == ([], [])
-
-
-def test_an_open_job_reference_explanation_stays_open_across_a_poll(browser: Browser, tmp_path: Path) -> None:
-    """同一跑的「為什麼」點開後，即使輪詢收到一模一樣的內容，也要沿用展開的那一列。"""
-    data_dir = _data(tmp_path)
-    _put_zone(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
-        page = watched.page
-        _ready(page)
-        page.locator("#start").click()
-        _opens(page, "#job-reference")
-        job_id = launcher.launched[-1][0].split("-")[2]
-        detail_path = f"/api/gradient/runs/{job_id}/detail"
-        with page.expect_response(lambda reply: urlsplit(reply.url).path == detail_path) as event:
-            _tick(page)
-        assert event.value.ok
-        event.value.finished()
-        _flush(page)
-        expect(page.locator("#job-reference details p")).to_be_visible()
-        expect(page.locator("#job-reference details p")).to_have_text(REASON)
-        assert (watched.console_errors, watched.page_errors) == ([], [])
-
-
-def test_the_stage_three_page_without_such_a_construction_has_neither(browser: Browser, tmp_path: Path) -> None:
-    """沒命中：預覽沒有那一段、開跑後沒有紀錄行時「注意」整塊照舊藏著；搜尋印了注意行就只有那一行。"""
-    data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    with _serve(data_dir, launcher) as url, _open(browser, f"{url}/gradient?scheme={NAME}", fake_clock=True) as watched:
-        page = watched.page
-        _ready(page)
-        _preview(page, 45)
-        expect(page.locator("#plan-summary")).to_contain_text("最佳化材料")
-        order = page.evaluate("() => [...document.getElementById('start-block').parentElement.children].map(node => node.id || node.tagName)")
-        assert cast(list[str], order)[:2] == ["scheme-message", "start-block"]
-        _shot(page, "vpr-stage3-plain-preview")
-        page.locator("#start").click()
-        expect(page.locator("#job-state")).to_contain_text("開跑前核對中")
-        expect(page.locator("#job-progress li").first).to_be_visible()
-        expect(page.locator("#job-notes")).to_be_hidden()
-        job_id = launcher.launched[-1][0].split("-")[2]
-        (data_dir / "gradient" / job_id / "steps" / "0.log").write_text(NOTE + "\n", encoding="utf-8")
-        _tick(page)
-        expect(page.locator("#job-notes li")).to_have_text([NOTE])
-        assert page.locator(".ref-note, .ref-tag").count() == 0
-        _shot(page, "vpr-stage3-plain-job")
-        assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
 def test_the_improvement_table_gets_the_block_above_it_and_tags_five_rows_and_the_total(

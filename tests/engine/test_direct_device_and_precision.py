@@ -537,3 +537,36 @@ def test_full_solve_frequency_ruler_mutant_beyond_tolerance_is_red() -> None:
         assert _frequency_db(np.stack([seats @ solution for solution in damaged]), exact) > ruler
     near = np.asarray(np.linalg.solve(NEAR_SYSTEM.toarray(), NEAR_LOAD)) @ NEAR_SEAT
     assert _frequency_db(_unrefined(NEAR_SYSTEM, NEAR_LOAD) @ NEAR_SEAT, near) > ruler
+
+
+# ---- 六類那把尺的閘門：邊界、竄改、只讀自己那一把（原 test_six_category_gpu） ----
+
+
+def test_six_category_precision_gate_and_tampered_difference() -> None:
+    ruler = contract_value('six_category_search_gpu_single_vs_cpu_double')
+    def comparison(delta: float) -> PrecisionComparison:
+        return six_category_precision_comparison(cpu_double=0., gpu_single=delta, theta=(.05,),
+            cpu_product=1., gpu_product=2., cpu_categories=(0.,)*6, gpu_categories=(1.,)*6)
+    # product／六類的差只記錄，不參與閘門；J 的邊界是含等號。
+    for delta in (0., ruler/2, ruler):
+        item = comparison(delta)
+        require_precision(item)
+        assert item.contract == 'six_category_search_gpu_single_vs_cpu_double'
+        assert item.absolute_difference == delta
+        assert item.product_absolute_difference == 1. and item.category_absolute_differences == (1.,)*6
+    for item in (comparison(ruler*2), comparison(ruler/2).model_copy(update={'absolute_difference':0.}),
+                 comparison(0.).model_copy(update={'product_absolute_difference':0.}),
+                 comparison(0.).model_copy(update={'category_absolute_differences':(0.,)*6})):
+        with pytest.raises(ValueError):
+            require_precision(item)
+
+
+def test_six_category_gate_never_reads_legacy_db_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aosr.gradient import gpu
+    from aosr.config.precision_contracts import load_precision_contracts, default_precision_contracts_path
+    registry = load_precision_contracts(default_precision_contracts_path())
+    # 登記簿裡只留六類這一把：閘門改讀別把就會找不到鍵，不另訂數字。
+    available = {gpu.SIX_CATEGORY_CONTRACT: registry[gpu.SIX_CATEGORY_CONTRACT]}
+    monkeypatch.setattr(gpu,'load_precision_contracts',lambda path:available)
+    gpu.require_precision(gpu.six_category_precision_comparison(cpu_double=0.,gpu_single=0.,theta=(),
+        cpu_product=0.,gpu_product=0.,cpu_categories=(0.,)*6,gpu_categories=(0.,)*6))

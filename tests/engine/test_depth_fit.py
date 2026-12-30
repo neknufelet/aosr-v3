@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -19,18 +18,17 @@ from pydantic import TypeAdapter
 from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import material_gradient as search
-from aosr.gradient import run
+from aosr.gradient import descent
+from aosr.gradient import surface_design
+from aosr.gradient import start_config
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import (
     family_fit, family_shallowest_m, fixed_fit, fixed_material_depth_m, target_fit,
 )
 from aosr.gradient.fixed_surfaces import check_depth_targets, designs_with_max_depths
-from aosr.gradient.report import render_report
 from aosr.materials import library
 from aosr.materials import search_library as materials
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, SurfaceMaterial
-from tests.engine.test_material_gradient_mount import _project
 
 GAP50 = "glass_wool_48k_50mm_gap50"
 USER = "deep_rock_wool"
@@ -62,7 +60,7 @@ def _thick_start_entry() -> library.OptimizableEntry:
 
 
 def _user() -> materials.SearchMaterials:
-    return materials.with_user_materials(_base(), run.presets_table(), (_user_entry(), _thick_start_entry()))
+    return materials.with_user_materials(_base(), start_config.presets_table(), (_user_entry(), _thick_start_entry()))
 
 
 def _kept() -> dict[Wall, SurfaceMaterial]:
@@ -70,7 +68,7 @@ def _kept() -> dict[Wall, SurfaceMaterial]:
 
 
 def _preset_material(preset_id: str) -> SurfaceMaterial:
-    return _MATERIAL.validate_python(next(p for p in run.presets_table() if p.id == preset_id).material)
+    return _MATERIAL.validate_python(next(p for p in start_config.presets_table() if p.id == preset_id).material)
 
 
 # ---- 判法 ----
@@ -105,14 +103,14 @@ def test_usable_means_the_swap_is_feasible(cap: float) -> None:
     settings, kept = chosen.settings, {wall.wall_name(): m for wall, m in _kept().items()}
     presets: list[str | None] = [GAP50] * 6
     presets[2] = None  # x0 起跑不貼：不跟任何家族比
-    designs = run.designs_for(presets, settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
+    designs = start_config.designs_for(presets, settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
     context = rounds.TemplateContext(settings, chosen.presets, kept, lambda d: pytest.fail("不應求值"), max_depths={"x0": cap})
-    theta = search.baseline_theta(designs)
+    theta = descent.baseline_theta(designs)
     for family in settings.family:
         usable = family_fit(family, cap).usable
         try:
             new, values = rounds.swap(designs, theta, "x0", family.id, context)
-            swapped = search.is_feasible(values, new)
+            swapped = descent.is_feasible(values, new)
         except ValueError:
             swapped = False
         assert usable == swapped, (family.id, cap)
@@ -132,14 +130,14 @@ def _float_edge_entry() -> library.OptimizableEntry:
 def test_float_edge_is_judged_like_the_engine_snaps(cap: float) -> None:
     """判可用照引擎取規格的浮點算（厚度＋空腔下界 ≤ 上限，同 :func:`is_feasible`）：兩邊同答案；十進位剛好貼上限的那一格
     （0.25）兩邊都判可用（修前兩邊都用減法、一起判不可用，Astra 補審第十二批 #1101 第 1 條）。"""
-    chosen = materials.with_user_materials(_base(), run.presets_table(), (_float_edge_entry(),))
+    chosen = materials.with_user_materials(_base(), start_config.presets_table(), (_float_edge_entry(),))
     settings, kept = chosen.settings, {wall.wall_name(): m for wall, m in _kept().items()}
     family = settings.family_by_id("edge_wool")
-    designs = run.designs_for([GAP50] * 6, settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
+    designs = start_config.designs_for([GAP50] * 6, settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
     context = rounds.TemplateContext(settings, chosen.presets, kept, lambda d: pytest.fail("不應求值"), max_depths={"x0": cap})
     try:
-        new, values = rounds.swap(designs, search.baseline_theta(designs), "x0", family.id, context)
-        swapped = search.is_feasible(values, new)
+        new, values = rounds.swap(designs, descent.baseline_theta(designs), "x0", family.id, context)
+        swapped = descent.is_feasible(values, new)
     except ValueError:
         swapped = False
     assert family_fit(family, cap).usable == swapped
@@ -156,7 +154,7 @@ def test_snap_copy_matches_the_engine_depth_room(thickness: float, total: float)
     for low in (0.0, 0.03, 0.05, total - thickness):
         family = _base().family[0].model_copy(update={"thicknesses_m": (thickness,), "cavity_range_m": (low, max(low, 0.1)),
                                                         "initial_cavity_m": low})
-        fits = search.thickness_fits(np.float64(total), np.float64(thickness), np.float64(low))
+        fits = descent.thickness_fits(np.float64(total), np.float64(thickness), np.float64(low))
         assert depth_fit._snap_fits(family, total) == fits, (thickness, total, low)
 
 
@@ -174,7 +172,7 @@ def test_layers_cut_to_the_cap_by_the_engine_do_not_exceed_it() -> None:
     for step in range(6, 101):
         cap = round(step * 0.005, 3)
         for thickness in thicknesses:
-            room = float(search.depth_room(np.float64(cap), np.float64(thickness)))
+            room = float(descent.depth_room(np.float64(cap), np.float64(thickness)))
             if room < 0:
                 continue
             layers = [SimpleNamespace(thickness_m=thickness), SimpleNamespace(thickness_m=room)]
@@ -196,7 +194,6 @@ def test_fixed_fit_measures_assemblies_and_refuses_what_it_cannot_measure() -> N
     assert target_fit("none", 0.01, _base(), {}).usable
     with pytest.raises(ValueError, match="不在這一場的材料清單"):
         target_fit("fixed:absent", 0.1, _base(), {})
-
 
 
 def _measured_on(base: Assembly) -> tuple[MeasuredImpedance, library.MeasuredTable]:
@@ -230,9 +227,9 @@ def test_fixed_fit_measures_measured_tables_by_their_base_assembly() -> None:
 def test_caps_deeper_than_the_family_take_the_family_limit() -> None:
     """抓個案上限比家族上限大還拒收（#1114 交接）、生效上限沒取小。"""
     settings = _base()
-    designs = run.designs_for((GAP50,) * 6, settings, kept=_kept(), max_depths={"x0": 0.5})
+    designs = start_config.designs_for((GAP50,) * 6, settings, kept=_kept(), max_depths={"x0": 0.5})
     assert designs[2].max_depth_m == 0.5 and designs[2].max_total_depth_m == 0.3
-    assert search.depth_limits(designs)[2].max_total_m == 0.3
+    assert descent.depth_limits(designs)[2].max_total_m == 0.3
 
 
 def test_start_family_too_deep_for_the_cap_is_refused_but_a_bare_face_is_not() -> None:
@@ -241,11 +238,11 @@ def test_start_family_too_deep_for_the_cap_is_refused_but_a_bare_face_is_not() -
     with pytest.raises(ValueError, match="x0 的深度上限 0.06 m 放不下家族 deep_rock_wool 最淺排法.*最薄棉"):
         presets: list[str | None] = [GAP50] * 6
         presets[2] = USER
-        run.designs_for(presets, chosen.settings, kept=_kept(), max_depths={"x0": 0.06}, table=chosen.presets)
+        start_config.designs_for(presets, chosen.settings, kept=_kept(), max_depths={"x0": 0.06}, table=chosen.presets)
     bare: list[str | None] = [GAP50] * 6
     bare[2] = None
     for cap in (0.06, 0.5):  # 比使用者家族最淺還淺、比它自己的上限還深，都照收
-        designs = run.designs_for(bare, chosen.settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
+        designs = start_config.designs_for(bare, chosen.settings, kept=_kept(), max_depths={"x0": cap}, table=chosen.presets)
         assert designs[2].max_depth_m == cap and designs[2].material is None
 
 
@@ -262,13 +259,13 @@ def test_start_depth_is_judged_from_the_start_construction_not_the_family_templa
     起跑是無空腔的 50 mm 棉板，修前判成至少 80 mm 拒收（實際 50 mm 放得下）；換樣板改無空腔、起跑選有空腔款，
     修前入口放行，取規格才報「沒有一個合法厚度放得進」（50 mm 棉加至少 30 mm 空腔放不進 60 mm）。"""
     settings = _with_wool_48k(cavity_range_m=[0.03, 0.25])
-    bare = search.designs_from_presets((("x0", "glass_wool_48k_50mm"),), settings, run.presets_table())
-    assert bare[0].cavity_variable is None and search.baseline_theta(bare).tolist() == [0.05]
+    bare = surface_design.designs_from_presets((("x0", "glass_wool_48k_50mm"),), settings, start_config.presets_table())
+    assert bare[0].cavity_variable is None and descent.baseline_theta(bare).tolist() == [0.05]
     capped = designs_with_max_depths(bare, settings, {"x0": 0.06})
     assert capped[0].max_total_depth_m == 0.06
-    assert np.asarray(search.snap_to_specs(search.baseline_theta(capped), capped).theta).tolist() == [0.05]
+    assert np.asarray(descent.snap_to_specs(descent.baseline_theta(capped), capped).theta).tolist() == [0.05]
     settings = _with_wool_48k(cavity_range_m=[0.03, 0.25], template_preset="glass_wool_48k_50mm", initial_cavity_m=None)
-    gapped = search.designs_from_presets((("x0", GAP50),), settings, run.presets_table())
+    gapped = surface_design.designs_from_presets((("x0", GAP50),), settings, start_config.presets_table())
     assert gapped[0].cavity_variable is not None
     with pytest.raises(ValueError, match="x0 的深度上限 0.06 m 放不下家族 glass_wool_48k 最淺排法 0.08 m.*加空腔下界"):
         designs_with_max_depths(gapped, settings, {"x0": 0.06})
@@ -280,7 +277,7 @@ def test_alternatives_drop_families_that_do_not_fit_and_nothing_else() -> None:
     """抓放不下的家族照樣進快速評分（中途丟錯）、或都放得下時候選順序與個數被動到。"""
     chosen = _user()
     surfaces: tuple[tuple[str, str | None], ...] = tuple((name, GAP50 if name != "x0" else None)
-                                                         for name in search.wall_surface_ids())
+                                                         for name in surface_design.wall_surface_ids())
     plain = rounds.alternatives(surfaces, chosen.settings)
     assert rounds.alternatives(surfaces, chosen.settings, max_depths={"x0": 0.2}) == plain
     filtered = rounds.alternatives(surfaces, chosen.settings, max_depths={"x0": 0.06})
@@ -294,7 +291,7 @@ def test_alternatives_drop_families_that_do_not_fit_and_nothing_else() -> None:
 # ---- 開跑前 ----
 
 def _surfaces(x0: str | None = GAP50) -> tuple[tuple[str, str | None], ...]:
-    return tuple((name, x0 if name == "x0" else GAP50) for name in search.wall_surface_ids())
+    return tuple((name, x0 if name == "x0" else GAP50) for name in surface_design.wall_surface_ids())
 
 
 def _fixed(*ids: str) -> dict[str, SurfaceMaterial]:
@@ -331,148 +328,7 @@ def test_start_refuses_a_face_where_no_material_group_fits() -> None:
 
 # ---- 報告 ----
 
-def test_report_names_which_limit_blocks(tmp_path: Path) -> None:
-    """抓報告只寫數字、沒寫是哪一條擋住；沒上限的面那一行被動到。"""
-    settings = _base()
-    project = run.GradientProject.model_validate({
-        **_project().model_dump(), "settings_path": str(config_path("material_gradient.toml")),
-        "settings_fingerprint": settings.fingerprint, "max_depths": {"x0": 0.08, "xL": 0.5, "ceiling": 0.02}})
-    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
-    text = render_report(tmp_path)
-    assert "x0：總深度上限 0.08 m（個案上限擋；家族 glass_wool_48k 自己 0.3 m）" in text
-    assert "xL：總深度上限 0.3 m（家族 glass_wool_48k 自己的上限擋；個案上限 0.5 m）" in text
-    assert "floor：總深度上限 0.3 m\n" in text
-    assert "ceiling：總深度上限 0.02 m（目前不貼，換家族仍套用）；放不下、不換過去：glass_wool_48k（最淺 0.05 m）" in text
-
-
-
-def test_report_judges_the_face_by_its_own_construction(tmp_path: Path) -> None:
-    """#1118 r1-2 審查：起跑入口改照起跑構造判之後，無空腔的 50 mm 棉板在 60 mm 上限下會開跑；報告那一行還照家族換樣板構造
-    （有空腔、最淺 80 mm）判，生效上限是空的，格式化就丟錯。修後同一條判：生效 0.06 m、個案上限擋。"""
-    text = config_path("material_gradient.toml").read_text(encoding="utf-8")
-    block = text.index('id = "glass_wool_48k"')
-    floor = text.index("cavity_range_m = [0.0, 0.250]", block)
-    path = tmp_path / "settings.toml"
-    path.write_text(text[:floor] + "cavity_range_m = [0.030, 0.250]" + text[floor + len("cavity_range_m = [0.0, 0.250]"):],
-                    encoding="utf-8")
-    settings = load_material_gradient_settings(path)
-    presets = list(_project().presets)
-    presets[list(search.wall_surface_ids()).index("x0")] = "glass_wool_48k_50mm"
-    project = run.GradientProject.model_validate({
-        **_project().model_dump(), "settings_path": str(path), "settings_fingerprint": settings.fingerprint,
-        "presets": presets, "max_depths": {"x0": 0.06}})
-    run.write_json_atomic(tmp_path / run.PROJECT_FILE, project)
-    assert "x0：總深度上限 0.06 m（個案上限擋；家族 glass_wool_48k 自己 0.3 m）" in render_report(tmp_path)
 
 def test_assembly_type_is_what_is_measured() -> None:
     assert isinstance(_preset_material("carpet_on_concrete"), Assembly)
     assert fixed_material_depth_m(_preset_material("carpet_on_concrete")) == pytest.approx(0.007)
-
-
-def test_cli_start_judges_user_fixed_materials_against_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                               capsys: pytest.CaptureFixture[str]) -> None:
-    """走真的命令列開跑（``_start_materials`` → ``_checked_allowed``）：使用者的構造型固定材料（總深 0.1 m）
-    在上限 0.08 的面開跑前就拒收、講總深與上限；上限 0.1 放得下，往下走到匯出網格那一步。抓查固定材料時鍵對不上
-    （使用者的固定材料查不到、或拿到同名的別一份）。"""
-    from aosr.gradient import cli
-    from aosr.reporting import fem_reduced_scheme
-    from tests.engine.test_material_gradient_allowed import BUILT, _built
-    from tests.engine.test_material_gradient_cli import _schemes
-
-    class ReachedExport(RuntimeError):
-        pass
-
-    def export(*args: object, **kwargs: object) -> object:
-        raise ReachedExport("走到匯出網格了")
-
-    scheme = tmp_path / "scheme.json"
-    scheme.write_text(_schemes()["scheme.json"].model_dump_json())
-    user = tmp_path / "library.json"
-    user.write_text(library.dump_user_library((_built(),)), encoding="utf-8")
-    monkeypatch.setattr(fem_reduced_scheme, "export_operators", export)
-    for cap, words in (("0.08", f"固定材料 fixed:{BUILT} 總深 0.1 m 超過深度上限 0.08 m"), ("0.1", "走到匯出網格了")):
-        code = cli.main(["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "absent"), "--presets",
-                         ",".join([GAP50] * 6), "--purpose", _project().purpose, "--root", str(tmp_path / "out"),
-                         "--materials", str(user), "--allowed", f"x0=glass_wool_48k,fixed:{BUILT}", "--max-depth", f"x0={cap}"])
-        assert code == cli.EXIT_FAILED
-        assert words in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()
-
-
-def test_report_writes_a_fixed_material_face_as_what_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓換成固定材料的面被寫成「目前不貼」或「不貼（無新增層深度）」：寫它的代號、總深、有上限一併寫。"""
-    from aosr.gradient import report
-    from aosr.materials.search_library import FixedCandidate
-
-    carpet = "carpet_on_concrete"
-    material = next(p for p in run.presets_table() if p.id == carpet).material
-    monkeypatch.setattr(report, "project_presets", lambda project: (*run.presets_table(),
-                                                                     FixedCandidate(id=f"fixed:{carpet}", material=dict(material))))
-    settings = _base()
-    for caps, expected in (({"x0": 0.05}, "x0：整塊換成固定材料 carpet_on_concrete（總深 0.007 m；個案上限 0.05 m，開跑前核過放得下）"),
-                           ({}, "x0：整塊換成固定材料 carpet_on_concrete（總深 0.007 m）")):
-        project = run.GradientProject.model_validate({
-            **_project().model_dump(), "settings_path": str(config_path("material_gradient.toml")),
-            "settings_fingerprint": settings.fingerprint, "max_depths": caps})
-        surfaces = tuple((name, f"fixed:{carpet}" if name == "x0" else GAP50) for name in search.wall_surface_ids())
-        assert f"  {expected}" in report._depth_lines(project, surfaces)
-
-
-def test_template_ledger_replays_the_filtered_candidates(tmp_path: Path) -> None:
-    """寫帳本那一側（換樣板候選濾掉放不下的家族）跟讀帳本核對那一側（讀表頭 ``max_depths``）是同一組候選：合法帳本讀得回來。"""
-    from aosr.gradient import material_gradient_ledger as ledger
-    from aosr.gradient import template_ledger as templates
-    from tests.engine._material_gradient_legacy import with_retune_rule
-    from tests.engine._six_search_helpers import expand_components, weights
-    from tests.engine.test_material_gradient_max_depth import _recorded_retune
-
-    chosen = _user()
-    document = chosen.settings.model_dump()
-    document["templates"].update(max_per_round=1, max_rounds=1)
-    settings = MaterialGradientSettings.model_validate(document)
-    kept = _kept()
-    caps = {"x0": 0.06}
-    designs = run.designs_for((GAP50,) * 6, settings, kept=kept, max_depths=caps, table=chosen.presets)
-    theta = search.snap_to_specs(search.baseline_theta(designs), designs).theta
-    context = rounds.TemplateContext(settings, chosen.presets, {w.wall_name(): m for w, m in kept.items()},
-                                     lambda d: pytest.fail("不應求值"), max_depths=caps)
-    start = rounds.surfaces_of(designs)
-    found = rounds.alternatives(start, settings, max_depths=caps)
-    assert ("x0", USER) in rounds.alternatives(start, settings) and ("x0", USER) not in found
-    header = with_retune_rule(ledger.MaterialGradientHeader(
-        ledger_version=ledger.LEDGER_VERSION, input_hash="synthetic", mesh_hash="synthetic", physics_identity="synthetic",
-        surfaces=start, variable_names=search.design_names(designs), settings_fingerprint=settings.fingerprint,
-        objective_fingerprint="a" * 64, kept_digests={}, max_depths=caps,
-        score_constants=ledger.ScoreConstants(low_frequency_axis_weights=(1.0, 1.0, 0.25), category_weights=weights())), settings)
-    decision = ledger.RoundDecision(baseline_value=None, outcomes=(), threshold=settings.candidates.improvement_threshold,
-                                     accepted=None, round_evaluations=1, total_evaluations=1, next_round_bound=None)
-    ledger.write_ledger(tmp_path / run.LEDGER_FILE, header, (ledger.decision_row(
-        0, 0, tuple(float(x) for x in theta), 2.0, 2.0, expand_components(2.0, 2.0, (1.0, 1.0, 0.0)), 0.0, decision,
-        search.LOOP_STOP_NO_CANDIDATES),))
-    th = run.template_header_for(header, settings, kept, base_ledger_sha256=run.file_sha256(tmp_path / run.LEDGER_FILE))
-    rows: list[templates.TemplateRow] = []
-    for face, target in found:
-        swapped, values = rounds.swap(designs, theta, face, target, context)
-        value = 1.0 if (face, target) == ("x0", "glass_wool_24k") else 3.0
-        score = rounds.QuickScore(face, target, rounds.surfaces_of(swapped), search.design_names(swapped), values,
-                                   value, value, expand_components(value, value, (value / 2, value / 2, 0.0)), 0.0)
-        rows.append(templates.quick_row(len(rows), 0, score))
-    rows.extend(templates.segment_rows(_recorded_retune(theta, 2.0), "baseline_retune", len(rows), round=0,
-                                       surfaces=start, variable_names=search.design_names(designs)))
-    best = next(row for row in rows if row.candidate == "x0->glass_wool_24k")
-    rows.extend(templates.segment_rows(_recorded_retune(np.asarray(best.theta()), 1.0), "candidate_retune", len(rows),
-                                       round=0, surfaces=best.surfaces, variable_names=best.variable_names,
-                                       candidate=best.candidate))
-    outcome = templates.TemplateOutcome(candidate="x0->glass_wool_24k", quick_value=1.0, value=1.0, improvement=1.0)
-    choice = templates.TemplateDecision(baseline_value=2.0, quick_count=len(found), outcomes=(outcome,),
-                                        threshold=settings.candidates.improvement_threshold, accepted="x0->glass_wool_24k",
-                                        round_evaluations=len(found) + 2, total_evaluations=len(found) + 2, next_round_bound=None)
-    rows.append(templates.decision_row(len(rows), 0, surfaces=best.surfaces, variable_names=best.variable_names,
-                                       theta_hex=best.theta_hex, value=1.0, screening_total=1.0,
-                                       components=expand_components(1.0, 1.0, (0.5, 0.5, 0.0)), seconds=0.0,
-                                       decision=choice, stop_reason=rounds.TEMPLATE_STOP_MAX_ROUNDS))
-    begin = templates.TemplateStart(start, tuple(float(x).hex() for x in theta), 2.0, 2.0, expand_components(2.0, 2.0, (1.0, 1.0, 0.0)))
-    path = tmp_path / run.TEMPLATES_FILE
-    templates.create_template_ledger(path, th)
-    templates.append_template_rows(path, th, rows, settings=settings, start=begin)
-    assert templates.read_template_ledger(path, expected_header=th, settings=settings, start=begin)[1] == tuple(rows)

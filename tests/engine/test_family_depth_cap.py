@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,37 +21,24 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.construction_environment import construction_environment
-from aosr.config.frequency_axis import low_frequency_axis_frequencies
-from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, MaterialGradientSettings, load_material_gradient_settings, room_under_fixed, stack_total,
-)
+from aosr.config.material_gradient import load_material_gradient_settings, stack_total
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import material_gradient as search
+from aosr.gradient import descent
+from aosr.gradient import surface_design
 from aosr.gradient import material_gradient_loop as loop
-from aosr.gradient import run
+from aosr.gradient import start_config
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.depth_fit import fitting_thicknesses
-from aosr.gradient.extra_depth import fits_with_extras
+from aosr.gradient.export_materials import materials_from_surfaces
 from aosr.gradient.surface_design import SurfaceDesign
-from aosr.gradient.surrogate_coverage import (
-    COVERAGE_VERSION, NOT_TRAINED_TEXT, SurrogateNotTrainedOn, check_covers, coverage_for, family_coverage, reachable_families,
-)
-from aosr.gradient.surrogate_files import TRAINING_FILE
-from aosr.gradient.surrogate_training import FaceSpec, MaterialSet, TrainingSets
 from aosr.materials import library, search_library
-from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
-from aosr.materials.search_library import LibraryPreset, PresetMaterial, SearchMaterials
-from tests.engine._directivity import DIRECTIVITY
-from tests.engine._furniture_cases import CAPABILITIES
-from tests.engine._material_gradient_zones_case import scheme
-from tests.engine._surrogate_coverage import trained_on
+from aosr.materials.construction_models import Assembly, ConstantImpedance, SurfaceMaterial
 from tests.engine._extra_family_cases import (
     PLATE, PLATE_EXTRA, _designs as _extras_designs, _family as _extras_family, _settings as _extras_settings,
 )
+from tests.engine._start_designs import box_points
 from tests.engine.test_material_gradient_library import _probe
-from tests.engine.test_surrogate_training import SAMPLING, _user_sets
 
 _ENTRY: TypeAdapter[library.LibraryEntry] = TypeAdapter(library.LibraryEntry)
 WOOL = "trial_wool_at_cap"
@@ -83,7 +69,7 @@ def _chosen(folder: Path, cell: str) -> search_library.SearchMaterials:
     """正式那條路：材料庫檔寫進 ``tmp_path``、讀回、接成搜尋家族。"""
     entries = search_library.read_user_entries(_write_library(folder, _document(cell)))
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
-    return search_library.with_user_materials(settings, run.presets_table(), entries)
+    return search_library.with_user_materials(settings, start_config.presets_table(), entries)
 
 
 def _kept() -> dict[Wall, SurfaceMaterial]:
@@ -124,25 +110,25 @@ def test_pre_search_material_check_accepts_the_family_at_the_cap(tmp_path: Path,
 
 def _start_designs(chosen: search_library.SearchMaterials, caps: dict[str, float] | None) -> tuple[SurfaceDesign, ...]:
     """起跑設計（``designs_for``，六面都是這一族）；``caps`` 是個案上限（面名 → 公尺）。"""
-    return run.designs_for((WOOL,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
+    return start_config.designs_for((WOOL,) * 6, chosen.settings, kept=_kept(), table=chosen.presets, max_depths=caps)
 
 
 @pytest.mark.parametrize("cell", tuple(CELLS))
 @pytest.mark.parametrize("case_cap", (False, True), ids=("own_cap", "case_cap_equal"))
 def test_search_start_at_the_cap_is_feasible(tmp_path: Path, cell: str, case_cap: bool) -> None:
-    """搜尋起點：起跑設計建得起；樣板初值可行；起點投影、取規格之後都可行，重調盒界與候選建得起，替身抽樣的厚度也收這一格。
+    """搜尋起點：起跑設計建得起；樣板初值可行；起點投影、取規格之後都可行，重調盒界與候選建得起。
     ``case_cap_equal`` 是地板再給一個跟材料自己一樣的個案上限（生效上限取兩邊較嚴，一樣大）。"""
     chosen = _chosen(tmp_path, cell)
     designs = _start_designs(chosen, {"floor": CELLS[cell][1]} if case_cap else None)
-    theta = search.baseline_theta(designs)
-    assert search.is_feasible(theta, designs)
-    lower, upper = search.design_bounds(designs)
-    projected = search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
-    assert search.is_feasible(projected, designs)
-    snapped = search.snap_to_specs(projected, designs)
-    assert search.is_feasible(snapped.theta, designs)
+    theta = descent.baseline_theta(designs)
+    assert descent.is_feasible(theta, designs)
+    lower, upper = descent.design_bounds(designs)
+    projected = descent.project_to_limits(theta, lower, upper, descent.depth_limits(designs))
+    assert descent.is_feasible(projected, designs)
+    snapped = descent.snap_to_specs(projected, designs)
+    assert descent.is_feasible(snapped.theta, designs)
     assert [choice.thickness_m for choice in snapped.surfaces] == [0.05] * 6
-    search.retune_bounds(snapped.theta, designs)
+    descent.retune_bounds(snapped.theta, designs)
     family = chosen.settings.family_by_id(WOOL)
     assert fitting_thicknesses(family.thicknesses_m, family.max_total_depth_m, family.cavity_range_m[0]) == (0.05,)
     assert loop.candidates_from_gradient(snapped.theta, np.zeros_like(snapped.theta), designs, chosen.settings) == ()
@@ -154,11 +140,11 @@ def test_template_swap_into_the_family_at_the_cap(tmp_path: Path, cell: str, cas
     """換樣板：從內建 48K 棉起跑、把地板換成剛好等於上限的這一族，新 θ 可行；有個案上限時走投影那一把。"""
     chosen = _chosen(tmp_path, cell)
     kept = _kept()
-    start = run.designs_for((START,) * 6, chosen.settings, kept=kept, table=chosen.presets)
+    start = start_config.designs_for((START,) * 6, chosen.settings, kept=kept, table=chosen.presets)
     context = rounds.TemplateContext(chosen.settings, chosen.presets, {wall.wall_name(): item for wall, item in kept.items()},
                                      lambda designs: pytest.fail("換樣板不應求值"), max_depths={"floor": CELLS[cell][1]} if case_cap else None)
-    designs, theta = rounds.swap(start, search.baseline_theta(start), "floor", WOOL, context)
-    assert search.is_feasible(theta, designs)
+    designs, theta = rounds.swap(start, descent.baseline_theta(start), "floor", WOOL, context)
+    assert descent.is_feasible(theta, designs)
 
 
 def test_search_start_one_float_under_the_cap_is_still_refused(tmp_path: Path) -> None:
@@ -169,59 +155,24 @@ def test_search_start_one_float_under_the_cap_is_still_refused(tmp_path: Path) -
     with pytest.raises(ValueError, match="放不下家族"):
         _start_designs(chosen, {"floor": under})
     designs = tuple(replace(design, max_total_depth_m=under) for design in _start_designs(chosen, None))
-    theta = search.baseline_theta(designs)
-    assert not search.is_feasible(theta, designs)
-    lower, upper = search.design_bounds(designs)
+    theta = descent.baseline_theta(designs)
+    assert not descent.is_feasible(theta, designs)
+    lower, upper = descent.design_bounds(designs)
     with pytest.raises(ValueError, match="沒有交集"):
-        search.project_to_limits(theta, lower, upper, search.depth_limits(designs))
+        descent.project_to_limits(theta, lower, upper, descent.depth_limits(designs))
     with pytest.raises(ValueError, match="放得進總深度上限"):
-        search.snap_to_specs(theta, designs)
+        descent.snap_to_specs(theta, designs)
 
 
 @pytest.mark.parametrize("cell", tuple(CELLS))
 def test_surrogate_training_sets_at_the_cap_build(tmp_path: Path, cell: str) -> None:
-    """建替身那一步（``surrogate_training.TrainingSets.materials``）：剛好等於上限的這一族，訓練組與留出組每一組都建得出材料
-    （``minimum`` 格的角點、最薄、隨機組空腔都落在下界，厚度加空腔恰好多上限一格浮點，要收）。"""
-    entries = search_library.read_user_entries(_write_library(tmp_path, _document(cell)))
-    sets, _ = _user_sets(*entries)
-    groups = sets.training_sets() + sets.holdout_sets()
-    assert any(face.family == WOOL for group in groups for face in group.faces)
-    for group in groups:
-        sets.materials(group)
-
-
-def test_surrogate_training_set_two_floats_over_the_cap_is_refused(tmp_path: Path) -> None:
-    """控制組（建替身那一步）：空腔從下界一格一格往上加到厚度加空腔恰好比上限多兩格浮點（等於拿上限往下一個浮點數去比剛好那一組），
-    照樣拒——共用比法只放過一格。"""
-    entries = search_library.read_user_entries(_write_library(tmp_path, _document("minimum")))
-    sets, _ = _user_sets(*entries)
-    allowed = math.nextafter(CAP, math.inf)
-    cavity = CELLS["minimum"][0]
-    while 0.05 + cavity <= allowed:
-        cavity = math.nextafter(cavity, math.inf)
-    assert 0.05 + cavity == math.nextafter(allowed, math.inf)
-    face = FaceSpec("mounted", WOOL, 0.05, cavity)
-    # 拒收句照主線 #1564 改寫後的那一句（建替身那層把板厚也算進去）；合主線時這一題沒跟著換，照實補上
-    with pytest.raises(ValueError, match=re.escape("「多兩格浮點」厚度加空腔（加板厚）超過總深度上限")):
-        sets.materials(MaterialSet("多兩格浮點", MOUNT_ON_WALL, tuple(face for _ in sets.keys)))
-
-
-def test_fixed_surface_member_at_the_cap_is_inside_the_trained_depth(tmp_path: Path) -> None:
-    """#1468 家族深度第二段 ②（審查 M1）：家族成員 100 毫米棉＋200 毫米空腔放在命令列固定面（``--fixed-surface``）、上限 0.3 公尺，
-    兩個數相加得 0.30000000000000004（恰是上限往上的下一個浮點數）。家族設定、可行判準那一條加法（``thickness_fits``）與建替身都照
-    共用比法收它；涵蓋檢查（``surrogate_coverage`` 固定面構造那一條）修前用普通加法嚴格比，說它「總深超出訓練過的上限」拒收，
-    修後同一條比法收。控制組（總深真的超過訓練上限照拒）在 ``test_surrogate_coverage`` 的固定面總深那一題。"""
-    document = _document("exact") | {
-        "porous": {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 12000.0, "material_class": "fibrous"},
-        "porous_thickness": {"adjustable": False, "range_m": [0.1, 0.1], "initial_m": 0.1},
-        "cavity": {"adjustable": True, "range_m": [0.0, 0.2], "initial_m": 0.2}, "max_total_depth_m": 0.3}
-    assert 0.1 + 0.2 == math.nextafter(0.3, math.inf)
-    entries = search_library.read_user_entries(_write_library(tmp_path, document))
-    chosen = search_library.with_user_materials(load_material_gradient_settings(config_path("material_gradient.toml")),
-                                                run.presets_table(), entries)
-    assert search.thickness_fits(np.float64(0.3), np.float64(0.1), np.float64(0.2))
-    training = trained_on(tmp_path / "surrogate.npz", chosen)
-    check_covers(training, chosen, reachable=reachable_families(chosen.settings, [], {}, (WOOL,)), fixed_surfaces={"x0@r0_c0": WOOL})
+    """剛好等於上限的這一族，搜尋盒子裡走得到的每一點都匯出得了材料（``minimum`` 格的空腔都落在下界，厚度加空腔恰好多上限
+    一格浮點，要收）。原本拿舊替身的訓練組考，訓練隨舊替身退場後改拿盒子的初值、兩端與抽樣點（#2216）。"""
+    chosen = _chosen(tmp_path, cell)
+    designs = _start_designs(chosen, None)
+    for theta in box_points(designs):
+        materials = materials_from_surfaces(designs, theta, chosen.settings)
+        assert len(materials) == 6 and all(isinstance(item, Assembly) for item in materials.values())
 
 
 # 建議總深兩端（#1468 家族深度第二段 ③）：格名 → (棉厚, 空腔範圍, 空腔初值, 合計最深, 建議總深, 收不收)。
@@ -271,7 +222,7 @@ LAYERED_KINDS = ("wool", "plate")
 def _layered_designs(kind: str, cap: float, fixed: float) -> tuple[SurfaceDesign, ...]:
     """地板貼這一種面、其餘剛性，上限換成 ``cap``、不調的層換成 ``fixed``。"""
     if kind == "wool":
-        designs = search.wall_designs_from_presets((START, None, None, None, None, None),
+        designs = surface_design.wall_designs_from_presets((START, None, None, None, None, None),
                                                    load_material_gradient_settings(config_path("material_gradient.toml")),
                                                    load_construction_presets(config_path("construction_presets.toml")))
     else:
@@ -297,26 +248,26 @@ def test_layered_face_values_never_pass_the_cap(kind: str) -> None:
     （修前切到頂得 1.3877787807814457e-17，是切出來的、總深 0.15000000000000002）、可行。"""
     designs = _layered_designs(kind, 0.15, 0.05)
     design = designs[0]
-    lower, upper = search.design_bounds(designs)
-    limits = search.depth_limits(designs)
-    projected = search.project_to_limits(upper.copy(), lower, upper, limits)
+    lower, upper = descent.design_bounds(designs)
+    limits = descent.depth_limits(designs)
+    projected = descent.project_to_limits(upper.copy(), lower, upper, limits)
     assert _stack(projected, design, 0.05) <= 0.15, projected.tolist()
     for thickness in design.legal_thicknesses_m:
         theta = upper.copy()
         theta[0] = thickness
-        snapped = search.snap_to_specs(theta, designs).theta
+        snapped = descent.snap_to_specs(theta, designs).theta
         assert snapped[1] == lower[1] or _stack(snapped, design, 0.05) <= 0.15, (thickness, snapped.tolist())
-        assert search.is_feasible(snapped, designs)
+        assert descent.is_feasible(snapped, designs)
         widest = snapped.copy()
-        widest[1] = search.retune_bounds(snapped, designs)[1][1]
+        widest[1] = descent.retune_bounds(snapped, designs)[1][1]
         assert widest[1] == lower[1] or _stack(widest, design, 0.05) <= 0.15, (thickness, widest.tolist())
     if kind == "wool":
         theta = upper.copy()
         theta[0] = 0.1
-        at_floor = search.snap_to_specs(theta, designs).theta
+        at_floor = descent.snap_to_specs(theta, designs).theta
         assert at_floor.tolist() == [0.1, float(lower[1])], at_floor.tolist()
         assert _stack(at_floor, design, 0.05) == math.nextafter(0.15, math.inf)
-        assert search.is_feasible(at_floor, designs)
+        assert descent.is_feasible(at_floor, designs)
 
 
 @pytest.mark.parametrize("kind", LAYERED_KINDS)
@@ -327,103 +278,9 @@ def test_layered_face_start_exactly_at_the_cap_is_kept(kind: str) -> None:
     design = designs[0]
     theta = np.asarray([0.05, 0.048] if kind == "wool" else [0.05, 0.045, 0.003])
     assert _stack(theta, design, 0.022) == 0.12
-    lower, upper = search.design_bounds(designs)
-    limits = search.depth_limits(designs)
-    assert search._within_limits(theta, limits)
-    assert search.project_to_limits(theta, lower, upper, limits).tolist() == theta.tolist()
-    assert search.is_feasible(theta, designs)
-    assert search.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
-
-
-# 替身盒子與涵蓋檢查（#1468 家族深度第二段，審查 M2）：「最厚哪一格放得進」要跟搜尋同一支（``extra_depth.fits_with_extras``），
-# 不准先把板厚下限扣掉再叫 ``fitting_thicknesses``（兩次減法的捨入跟搜尋的加法不一樣）。數字是審查原文那一組（自編）：
-# 棉 0.0495、空腔下限 0.01、板厚下限 0.0032、不調的層 0.0015、上限 0.0642，相加 0.06420000000000001 恰是上限往上一格。
-M2_PRESET = "m2_plate_wool_gap"
-M2_FAMILY = "m2_plate_wool"
-M2_CAP = 0.0642
-
-
-def _m2_materials(cap: float) -> tuple[MaterialGradientSettings, tuple[PresetMaterial, ...]]:
-    """不調的板 1.5 毫米＋板厚可調的板（下限 3.2 毫米）＋棉（3 或 4.95 公分）＋空腔（1～5 公分），上限 ``cap``。"""
-    material: dict[str, object] = {"kind": "assembly", "backing": "rigid", "layers": [
-        {"kind": "board", "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0, "thickness_m": 0.0015},
-        {"kind": "board", "surface_mass_kg_m2": 7.85, "resistance_pa_s_m": 0.0, "thickness_m": 0.0032},
-        {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.03, "flow_resistivity_pa_s_m2": 19100.0},
-        {"kind": "air", "thickness_m": 0.01}]}
-    family: dict[str, object] = {
-        "id": M2_FAMILY, "presets": [M2_PRESET], "thicknesses_m": [0.03, 0.0495], "fixed_depth_m": 0.0015,
-        "cavity_range_m": [0.01, 0.05], "max_total_depth_m": cap, "template_preset": M2_PRESET,
-        "initial_thickness_m": 0.03, "initial_cavity_m": 0.01,
-        "extra": [{"layer": 2, "field": "thickness_m", "range_m": [0.0032, 0.005], "initial_m": 0.0032}]}
-    return _extras_settings(family), (*run.presets_table(), LibraryPreset(id=M2_PRESET, material=material))
-
-
-def _m2_sets(settings: MaterialGradientSettings, presets: tuple[PresetMaterial, ...]) -> TrainingSets:
-    """建替身的抽樣設定（同 ``test_surrogate_training._user_sets``，換成這一份搜尋設定與構造清單）。"""
-    base = scheme()
-    assert base.scene.low_frequency_axis is not None
-    axis = low_frequency_axis_frequencies(base.scene.low_frequency_axis)[0]
-    saved = run.scene_wall_materials(base, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
-    air, ranges = construction_environment(density_kg_m3=base.scene.density_kg_m3, sound_speed_m_s=base.scene.sound_speed_m_s)
-    return TrainingSets(saved, settings, SAMPLING, air=air, ranges=ranges, frequencies_hz=axis, presets=presets,
-                        user_families=(M2_FAMILY,))
-
-
-@pytest.mark.parametrize(("cap", "thickest", "snaps"), ((M2_CAP, 0.0495, True), (math.nextafter(M2_CAP, 0.0), 0.03, False)),
-                         ids=("at_cap", "one_float_under"))
-def test_surrogate_box_and_coverage_take_the_wool_the_search_takes(cap: float, thickest: float, snaps: bool) -> None:
-    """搜尋（``fits_with_extras``：不調的層加回去對原上限照共用比法判）收棉 0.0495；修前替身盒子與涵蓋檢查先算
-    「頂減板厚下限」0.05949999999999999 再叫 ``fitting_thicknesses``，0.0495＋0.01 得 0.059500000000000004 被拒，
-    最厚那一格沒進訓練與涵蓋紀錄、搜尋卻走得到。修後兩邊跟搜尋同一支，厚度範圍到 0.0495。
-    控制組：上限往下一個浮點數（總深多兩格），放得下的最厚規格是 0.03：#2162（Florian 2026-12-25）起連續下降也停在那裡
-    （以前走到 0.04949999999999998），盒子與涵蓋跟著到 0.03，不到 0.0495——沒有放寬。"""
-    assert stack_total(0.0495, 0.01, [0.0032], 0.0015) == math.nextafter(M2_CAP, math.inf)
-    top = np.float64(room_under_fixed(cap, 0.0015))
-    searched = fits_with_extras(top, np.float64(0.0495), np.float64(0.01), [np.float64(0.0032)], 0.0015, cap)
-    assert searched == snaps
-    settings, presets = _m2_materials(cap)
-    coverage = {row.id: row for row in family_coverage(settings, presets)}[M2_FAMILY]
-    assert coverage.thickness_m == (0.03, thickest)
-    assert _m2_sets(settings, presets).boxes[M2_FAMILY].thickness == (0.03, thickest)
-
-
-# 舊替身的涵蓋紀錄（審查 M2 之後，協調方定案：涵蓋版本常數不升）。涵蓋檢查（``surrogate_coverage.check_covers`` →
-# ``_problems``）逐家族比紀錄裡的厚度、空腔、其他參數範圍與總深上限，不比版本號：沒受影響的家族舊紀錄照收，
-# 受影響的多層家族（舊替身沒訓練到最厚那一格、搜尋卻走得到）判成沒涵蓋、要重建。
-# 修前（9ba208a7 的 src）``family_coverage`` 對這一份設定記的厚度範圍：產品三族 (0.05, 0.2)，M2 家族 (0.03, 0.03)。
-PRE_FIX_THICKNESS: dict[str, tuple[float, float]] = {
-    "glass_wool_48k": (0.05, 0.2), "glass_wool_24k": (0.05, 0.2), "glass_wool_96k": (0.05, 0.2), M2_FAMILY: (0.03, 0.03)}
-
-
-def _pre_fix_record(folder: Path, materials: SearchMaterials) -> Path:
-    """修前建模會寫下的涵蓋紀錄：照產品的 :func:`coverage_for` 由這一場材料生成，只把厚度範圍換成修前算出來的那幾個值
-    （其餘欄位修前修後一樣），照訓練說明的格式（版本＋coverage 一節）寫進 ``folder``。"""
-    coverage = coverage_for(materials)
-    assert coverage is not None
-    old = coverage.model_copy(update={"families": tuple(row.model_copy(update={"thickness_m": PRE_FIX_THICKNESS[row.id]})
-                                                        for row in coverage.families)})
-    path = folder / TRAINING_FILE
-    path.write_text(json.dumps({"version": COVERAGE_VERSION, "coverage": old.model_dump(mode="json")}, ensure_ascii=False) + "\n",
-                    encoding="utf-8")
-    return path
-
-
-def test_old_coverage_still_covers_the_families_m2_did_not_touch(tmp_path: Path) -> None:
-    """產品設定檔的三族沒有板也沒有不調的層，M2 前後涵蓋記的厚度範圍一樣：修前寫下的舊紀錄，修後這一場只走得到這三族時照收。"""
-    settings, presets = _m2_materials(M2_CAP)
-    materials = SearchMaterials(settings, presets, ())
-    product = {family.id for family in load_material_gradient_settings(config_path("material_gradient.toml")).family}
-    assert product == set(PRE_FIX_THICKNESS) - {M2_FAMILY}
-    now = {row.id: row.thickness_m for row in family_coverage(settings, presets)}
-    assert {family: now[family] for family in product} == {family: PRE_FIX_THICKNESS[family] for family in product}
-    check_covers(_pre_fix_record(tmp_path, materials), materials, reachable=product)
-
-
-def test_old_coverage_misses_the_thickest_wool_of_the_layered_family(tmp_path: Path) -> None:
-    """M2 那個多層家族：舊替身只訓練到棉 0.03，搜尋走得到 0.0495。修前涵蓋也只記到 0.03、舊紀錄照收（就是審查說的漏洞），
-    修後判成沒涵蓋，拒收句點名家族與兩段厚度範圍、說要重建；產品三族不在拒收句裡。"""
-    settings, presets = _m2_materials(M2_CAP)
-    materials = SearchMaterials(settings, presets, ())
-    with pytest.raises(SurrogateNotTrainedOn) as refused:
-        check_covers(_pre_fix_record(tmp_path, materials), materials)
-    assert str(refused.value) == f"{NOT_TRAINED_TEXT}：家族 {M2_FAMILY} 的厚度範圍 [0.03, 0.0495] 超出訓練過的 [0.03, 0.03]"
+    lower, upper = descent.design_bounds(designs)
+    limits = descent.depth_limits(designs)
+    assert descent._within_limits(theta, limits)
+    assert descent.project_to_limits(theta, lower, upper, limits).tolist() == theta.tolist()
+    assert descent.is_feasible(theta, designs)
+    assert descent.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()

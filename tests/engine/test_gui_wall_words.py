@@ -13,7 +13,6 @@ from playwright.sync_api import Browser, Page, Route, expect
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import draft_wall_words, front_wall, wall_words
 from aosr.reporting.scheme import Scheme
@@ -21,7 +20,6 @@ from tests.engine._furniture_cases import reference_document
 from tests.engine._input_page_steps import no_autosave, open_example_scheme, press_save, put_room_directly, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
 from tests.engine.test_gui_browser import _assert_quiet, _assert_quiet_but_plan_refused, _open, _serve, browser
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine.test_gui_zone_elevation_browser import _drag
 from tests.engine._input_step import in_step
@@ -342,18 +340,3 @@ def test_a_draft_with_a_bad_wall_value_still_names_walls_and_its_problem_says_fr
     # 房間、喇叭、座位本身壞了才退回座標名。
     del document["speakers"]
     assert draft_wall_words(document) == WALLS
-
-
-def test_gradient_preview_and_each_job_use_their_own_scheme_names(tmp_path: Path) -> None:
-    """第三階段頁：預覽帶選的那份方案的牆名；工作清單跨方案，每一跑用自己那份快照的牆名。"""
-    data_dir = _data(tmp_path)
-    jobs = _jobs(data_dir, FakeLauncher())
-    assert cast(dict[str, str], jobs.preview(NAME, GradientRequest())["wall_names"])["x0"] == "前牆"  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert cast(dict[str, str], view["wall_names"])["x0"] == "前牆"
-    # 這一跑的快照換成喇叭靠 xL 的擺法（存著的方案不動）：看這一跑時 xL 是前牆。
-    snapshot = data_dir / "gradient" / str(view["job_id"]) / "scheme.json"
-    turned = _turned(Scheme.model_validate_json(snapshot.read_text(encoding="utf-8")).model_dump(mode="json"), 2)
-    snapshot.write_text(turned.model_dump_json(), encoding="utf-8")
-    names = cast(dict[str, str], jobs.get(str(view["job_id"]))["wall_names"])
-    assert (names["xL"], names["x0"]) == ("前牆", "後牆")

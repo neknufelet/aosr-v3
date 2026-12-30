@@ -1,21 +1,14 @@
 """H7 第四輪總考卷：「長方形 R」與「R 加上沒切角＋挑了斜牆材料的全零平面 Z」在每個入口都一樣。"""
 from __future__ import annotations
 
-import threading
 from pathlib import Path
-from typing import cast
 
 import pytest
 
-from aosr.config import fem_reduced
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path
-from aosr.gradient.surrogate_build import build_settings
-from aosr.gui import reference_only, surrogate_builds, surrogate_slots, zone_areas
-from aosr.gui.gradient_jobs import GradientJobs
-from aosr.gui.surrogate_builds import SurrogateBuilds, SurrogateRequest
-from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
+from aosr.gui import reference_only, zone_areas
 from aosr.physics import report_io
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
@@ -29,8 +22,6 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._material_gradient_zones_case import scheme as zoned_scheme
 from tests.engine._search_run_cases import make_store
 from tests.engine._stage_one_post_check_cases import prepared
-from tests.engine._fake_launcher import FakeLauncher
-from tests.engine._gradient_gui_cases import NAME
 from tests.engine.test_search_report import _ResultCompute
 
 BASE_MAT: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 4000.0}
@@ -65,23 +56,6 @@ def _pair_rect_and_zero(
     return rect, zero
 
 
-def _preview_defaults(root: Path, case: Scheme) -> dict[str, object]:
-    data_dir = root / "data"
-    (data_dir / "schemes").mkdir(parents=True)
-    (data_dir / "designs").mkdir()
-    (data_dir / "schemes" / f"{NAME}.json").write_text(case.model_dump_json(), encoding="utf-8")
-    write_design(data_dir, DesignSettings(scheme_id=NAME, zones={"x0": {"right": ZoneDesign(mode="search")}}), case)
-    jobs = GradientJobs(
-        data_dir,
-        launcher=FakeLauncher(),
-        engine_commit="c" * 40,
-        capabilities=config_path("capabilities.toml"),
-        scheme_lock=threading.RLock(),
-    )
-    view = SurrogateBuilds(jobs).preview(NAME, SurrogateRequest())
-    return cast(dict[str, object], view["defaults"])
-
-
 def _baseline_result(store: SearchStore) -> None:
     compute = _ResultCompute(store)
     tuple(compute((CandidateJob(None, store.project, store.baseline_path),), 1))
@@ -100,39 +74,6 @@ def test_scene_fingerprint_matches_rectangle() -> None:
     assert set(rect_docs) == set(zero_docs)
     for pair_id in rect_docs:
         assert report_io.scene_fingerprint(zero_docs[pair_id][1]) == report_io.scene_fingerprint(rect_docs[pair_id][1])
-
-
-def test_surrogate_slot_matches_rectangle() -> None:
-    """2. 替身格子代號（surrogate_slots）：R 與 Z 完全相同。"""
-    rect, zero = _pair_rect_and_zero()
-    assert surrogate_slots.slot_document(zero) == surrogate_slots.slot_document(rect)
-    assert surrogate_slots.slot_key(zero) == surrogate_slots.slot_key(rect)
-
-
-def test_reduced_model_settings_match_rectangle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """3. 降階模型設定（surrogate_build.build_settings 與 surrogate_builds.preview）：R 與 Z 的 plan_room 判斷皆為 False。"""
-    rect, zero = _pair_rect_and_zero()
-    real_load = fem_reduced.load_reduced_model_settings
-    seen_build: list[bool] = []
-    seen_preview: list[bool] = []
-
-    def record_build(path: Path, *, plan_room: bool = False) -> fem_reduced.ReducedModelSettings:
-        seen_build.append(plan_room)
-        return real_load(path, plan_room=plan_room)
-
-    def record_preview(path: Path, *, plan_room: bool = False) -> fem_reduced.ReducedModelSettings:
-        seen_preview.append(plan_room)
-        return real_load(path, plan_room=plan_room)
-
-    monkeypatch.setattr(fem_reduced, "load_reduced_model_settings", record_build)
-    monkeypatch.setattr(surrogate_builds, "load_reduced_model_settings", record_preview)
-
-    assert build_settings(zero, max_full_solves=None, stop_residual=None) == build_settings(
-        rect, max_full_solves=None, stop_residual=None,
-    )
-    assert seen_build == [False, False]
-    assert _preview_defaults(tmp_path / "zero", zero) == _preview_defaults(tmp_path / "rect", rect)
-    assert seen_preview == [False, False]
 
 
 def test_stage_one_post_check_modal_skip_matches_rectangle(
@@ -206,7 +147,6 @@ def test_zone_areas_match_rectangle() -> None:
     """7. 分區面積（zone_areas.zone_areas）：R 與 Z 算出的每一區面積相同。"""
     rect, zero = _pair_rect_and_zero()
     assert zone_areas.zone_areas(zero) == zone_areas.zone_areas(rect)
-
 
 
 def test_furniture_check_treats_flat_plan_with_picks_as_the_rectangle(monkeypatch: pytest.MonkeyPatch) -> None:

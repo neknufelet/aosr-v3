@@ -127,12 +127,12 @@ def test_direct_files_reach_nothing_forbidden(module: str) -> None:
     ("from aosr.reporting import scheme", "aosr.reporting.scheme"),
     ("def _late() -> None:\n    from aosr.reporting.fem_devices import gpu_lock_path", "aosr.reporting.fem_devices"),
     ("from aosr.physics.report_plan import *", "aosr.physics.report_plan"),
-    ("from aosr.physics.fem_full_gpu import nvmath_factor", "aosr.physics.fem_reduced"),
+    ("from aosr.physics.fem_reduced import FullSolver", "aosr.physics.fem_reduced"),
     ("import aosr.scoring.receiver_set", "aosr.scoring.receiver_set"),
     ("from aosr.gradient import gpu_cards", "aosr.gradient.gpu_cards"),
 ])
 def test_each_forbidden_neighbour_is_red(tmp_path: Path, line: str, caught: str) -> None:
-    """植錯：最底下那支新檔偷接一條，從公開入口追下去就看得到。顯卡工廠現在的家會帶回降階，也在內。"""
+    """植錯：最底下那支新檔偷接一條，從公開入口追下去就看得到。留下來的完整算子那一支（``fem_reduced``）也在內。"""
     root = _copy(tmp_path)
     _append(root, "aosr.physics.fem_adjoint", line)
     assert caught in _trespass(_closure(root, "aosr.physics.direct_api"))

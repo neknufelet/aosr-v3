@@ -34,6 +34,8 @@ from tests.engine._direct_gui_cases import (
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, Record
 from tests.engine._library_entry_cases import _fixed
+from aosr.gui import gradient_cards
+from tests.engine._direct_gui_cases import _direct_stopped
 
 OTHER, OTHER_TOO = (f"aosr-gradient-{letter * 32}-0-gpu{card}" for card, letter in enumerate("ab"))
 CAVITY = "cavity_range_m = [0.0, 0.250]"
@@ -445,3 +447,52 @@ def test_the_full_recalculation_uses_the_device_and_card_of_the_search(tmp_path:
     assert endpoint_arguments(tmp_path, DirectRequest(device="gpu"), store) == plain
     assert endpoint_arguments(tmp_path, DirectRequest(device="gpu", gpu_index=1), store) == [*plain[:4], "--gpu-index", "1", *plain[4:]]
     assert _flags(endpoint_arguments(tmp_path, DirectRequest(device="cpu"), store), "--device") == ["cpu"]
+
+
+# ---- 動手前重新數一次卡（#2080 返工；原 test_gui_gradient_gpu_recheck） ----
+
+
+
+
+class CountedCards:
+    """假的數卡：``answer`` 是現在的答案；``queue`` 有東西就先照順序回；``asked`` 記問了幾次。"""
+
+    def __init__(self, answer: Answer, *queue: Answer) -> None:
+        self.answer, self.queue, self.asked = answer, list(queue), 0
+
+    def __call__(self) -> Answer:
+        self.asked += 1
+        return self.queue.pop(0) if self.queue else self.answer
+
+
+def _counted_jobs(data_dir: Path, launcher: FakeLauncher, cards: CountedCards) -> GradientJobs:
+    return GradientJobs(data_dir, launcher=launcher, engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
+                        scheme_lock=threading.RLock(), gpu_cards=cards)
+
+
+@pytest.mark.parametrize("first", [2, None])
+def test_polling_does_not_ask_every_time_but_does_not_keep_it_forever(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                     first: Answer) -> None:
+    """抓兩頭：每次輪詢都叫一次 nvidia-smi，或（連問不到都）永遠沿用第一次的答案。"""
+    data_dir, cards = _direct_data(tmp_path), CountedCards(first)
+    jobs = _counted_jobs(data_dir, FakeLauncher(), cards)
+    for _ in range(10):
+        assert ("gpu_cards" in jobs.listing()) == (first == 2)
+        gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())
+    assert cards.asked == 1
+    cards.answer = 1 if first == 2 else 2
+    monkeypatch.setattr(gradient_cards, "CARD_VIEW_S", 0.0, raising=False)  # 到期
+    assert ("gpu_cards" in jobs.listing()) == (first is None)
+
+
+def test_no_card_never_asks(tmp_path: Path) -> None:
+    """控制組：沒指定卡時數不出來也照開；按開始只現數那一次（決定要不要拆兩份），接續一次都不問。"""
+    data_dir, launcher, cards = _direct_data(tmp_path), FakeLauncher(), CountedCards(None)
+    jobs = _counted_jobs(data_dir, launcher, cards)
+    shown = gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())
+    asked = cards.asked
+    job_id = gradient_direct.start(jobs, NAME, _direct_order(shown), str(shown["input_version"]))
+    assert cards.asked == asked + 1
+    _direct_stopped(jobs, launcher, job_id)
+    jobs.resume(job_id)
+    assert len(launcher.launched) == 2 and cards.asked == asked + 1

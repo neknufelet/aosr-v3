@@ -1,25 +1,33 @@
-"""#561 分區替身的小房間固定輸入；不使用正式示範房。"""
+"""#561 分區面片考卷的小房間固定輸入；不使用正式示範房。"""
 from __future__ import annotations
 
-import io
-import json
-from pathlib import Path
-
 import numpy as np
+from pydantic import BaseModel, ConfigDict
 
-from aosr.config.fem_reduced import load_reduced_model_settings
-from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Wall
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
-from aosr.physics import fem_reduced_store as store
-from aosr.physics.fem_reduced import FullOperators, ReducedModel, export_room_operators
+from aosr.physics.fem_reduced import FullOperators, export_room_operators
 from tests.engine._small_room_cases import PARTITIONS as PARTITIONS, ROOM as ROOM
 
 AXIS = (40.0, 50.0, 63.0, 80.0)
-SETTINGS = load_reduced_model_settings(config_path("fem_reduced.toml")).model_copy(update={
-    "initial_impedance_count": 8, "initial_frequency_count": 4, "max_full_solves": 32,
-    # 釘值題的輸入雜湊錄在預設 1e-3 的時候；#1603 預設收到 1e-4，這裡釘住原值，雜湊不跟產品預設走。
-    "stop_residual": 1.0e-3})
+
+
+class RecordedBuildSettings(BaseModel):
+    """釘值題的輸入雜湊錄的時候，舊替身建模設定那一節的九格（#2216 隨舊替身退場）；只當雜湊的輸入，逐格照錄的當時。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    initial_impedance_count: int = 8
+    initial_frequency_count: int = 4
+    candidates_per_round: int = 96
+    batch: int = 32
+    stop_residual: float = 1.0e-3
+    max_full_solves: int = 32
+    full_solve_max_relative_residual: float = 1.0e-9
+    svd_relative_cutoff: float = 1.0e-12
+    greedy_seed: int = 61020261012
+
+
+SETTINGS = RecordedBuildSettings()
 
 
 def operators() -> FullOperators:
@@ -32,26 +40,3 @@ def materials(seed: int, count: int) -> list[FrequencyWallImpedances]:
     rng = np.random.default_rng(seed)
     return [{wall: tuple(complex(z) for z in 411.6 * (rng.uniform(2, 12) - 1j * rng.uniform(0.5, 2) * 100 / np.asarray(AXIS)))
              for wall in Wall.all()} for _ in range(count)]
-
-
-def write_v1(model: ReducedModel, npz_path: Path) -> None:
-    """照起點 c6f5138a 的 ``save_reduced`` 逐行寫一份第 1 版舊檔（六面、"walls" 牆序），給讀舊檔的考卷用。"""
-    arrays = {name: np.ascontiguousarray(getattr(model.matrices, name)) for name in store._ARRAYS}
-    buffer = io.BytesIO()
-    np.savez(buffer, allow_pickle=False, **arrays)
-    payload = buffer.getvalue()
-    document: dict[str, object] = {
-        "format_version": 1, "walls": [wall.wall_name() for wall in Wall.all()],
-        "source_names": list(model.source_names), "receiver_names": list(model.receiver_names),
-        "frequencies_hex": [value.hex() for value in model.frequencies_hz],
-        "density_hex": float(model.density_kg_m3).hex(), "speed_hex": float(model.sound_speed_m_s).hex(),
-        "mesh_hash": model.mesh_hash, "physics_identity": model.physics_identity,
-        "input_hash": model.input_hash, "ledger": store._ledger_document(model.ledger),
-        "arrays": {name: {"dtype": str(array.dtype), "shape": list(array.shape), "sha256": store._sha(array.tobytes())}
-                   for name, array in arrays.items()},
-        "npz_sha256": store._sha(payload),
-    }
-    document[store._DIGEST_FIELD] = store._sha(store._canonical(document))
-    text = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1, allow_nan=False) + "\n"
-    npz_path.write_bytes(payload)
-    store.manifest_path(npz_path).write_text(text, encoding="utf-8")

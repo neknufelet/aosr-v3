@@ -10,7 +10,6 @@ import json
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -19,10 +18,11 @@ from pydantic import TypeAdapter
 from starlette.testclient import TestClient
 
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.material_gradient import load_material_gradient_settings
+from aosr.config.material_gradient import fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
-from aosr.gui import gradient_prepare, reference_only, zone_limits
+from aosr.gradient.fixed_surfaces import fixed_targets_of
+from aosr.gui import reference_only, zone_limits
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, SearchPlan, library_depth_targets, plan_search, start_arguments
@@ -30,6 +30,7 @@ from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_limits import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
+from aosr.materials.search_library import FixedCandidate, MaterialsRefused, SearchMaterials, fixed_candidates, user_fixed_entries
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
@@ -439,7 +440,7 @@ from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused
 from aosr.reporting.scheme import Scheme
 from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine.test_gui_vpr_reference import HIT, REFUSED, _design, _sentence, _write_user_library
 
@@ -795,6 +796,12 @@ def test_web_plan_allows_standalone_bonded_construction_and_explains_wall_depend
             "x0@a": ("glass_wool_48k", f"fixed:{entry.id}", "none")}
 
 
+def _listed_fixed(plan: SearchPlan, materials: SearchMaterials, entries: tuple[LibraryEntry, ...]) -> tuple[FixedCandidate, ...]:
+    """計畫准用清單裡的固定材料候選，跟命令列開跑同一條 ``fixed_candidates``。"""
+    targets = fixed_targets_of(plan.allowed)
+    return fixed_candidates(targets, materials.presets, user_fixed_entries([fixed_target_id(target) for target in targets], entries))
+
+
 def test_plan_fixed_translates_zone_wall_refusal(tmp_path: Path) -> None:
     entry = _ENTRY.validate_python(construction("zone_wall"))
     jobs = GradientJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
@@ -802,8 +809,8 @@ def test_plan_fixed_translates_zone_wall_refusal(tmp_path: Path) -> None:
     plan, materials, _ = jobs.plan(Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR})),
                                     _design(["glass_wool_48k", "none"]), GradientRequest())
     listed = plan.model_copy(update={"allowed": {"x0@a": (f"fixed:{entry.id}",)}})
-    with pytest.raises(PlanRefused, match="背後要接這一區的原牆"):
-        gradient_prepare.plan_fixed(listed, materials, (entry,))
+    with pytest.raises(MaterialsRefused, match="背後要接這一區的原牆"):
+        _listed_fixed(listed, materials, (entry,))
 
 
 def test_bonded_construction_in_allowed_list_keeps_warning_and_candidate(tmp_path: Path) -> None:
@@ -818,5 +825,5 @@ def test_bonded_construction_in_allowed_list_keeps_warning_and_candidate(tmp_pat
                         scheme_lock=threading.RLock())
     design = _design(["glass_wool_48k", entry.id, "none"])
     plan, materials, entries = jobs.plan(Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR})), design, GradientRequest())
-    candidate, = gradient_prepare.plan_fixed(plan, materials, entries)
-    assert candidate.target == f"fixed:{entry.id}"
+    candidate, = _listed_fixed(plan, materials, entries)
+    assert candidate.id == f"fixed:{entry.id}"

@@ -212,15 +212,11 @@ def _closure(module: str, *, stop: frozenset[str] = frozenset()) -> set[str]:
 
 
 def test_scoring_no_longer_reaches_back_into_the_search() -> None:
-    """抓：3.1 評分回頭拿 3.2 找法（``material_gradient``），直接或隔一層都算。
-
-    舊鏈還綁著整檔要退役的面片合併 ``patch_merge``，那支自己拿找法；它跟替身一起退，這裡只准剩那一條，直解不走舊鏈。"""
-    search = "aosr.gradient.material_gradient"
-    for name in ("six_category_chain", "six_category_gpu", "impedance_angles"):
-        assert search not in _imports(f"aosr.gradient.{name}"), name
-        assert search not in _closure(f"aosr.gradient.{name}", stop=frozenset({"aosr.gradient.patch_merge"})), name
+    """抓：3.1 評分回頭拿 3.2 找法（往下走、換樣板、分段與整場搜尋），直接或隔一層都算。"""
+    search = {f"aosr.gradient.{name}" for name in ("descent", "material_gradient_loop", "template_rounds", "template_segment", "search_steps")}
+    assert all(_closure(name) > {name} for name in search)  # 名單上的檔真的在，不是改名之後永遠抓不到
     for name in ("six_category_gpu", "impedance_angles"):
-        assert search not in _closure(f"aosr.gradient.{name}"), name
+        assert not search & _closure(f"aosr.gradient.{name}"), name
 
 
 def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model() -> None:
@@ -228,22 +224,17 @@ def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model()
     for name in ("six_category_gpu", "impedance_angles"):
         reached = _closure(f"aosr.gradient.{name}")
         assert not {m for m in reached if m.startswith("aosr.reporting") or "surrogate" in m}, name
-        assert {m for m in reached if ".fem_reduced" in m} <= {"aosr.physics.fem_reduced_boundary"}, name
-        assert "aosr.gradient.gpu" not in reached and "aosr.gradient.six_category_chain" not in reached, name
+        assert not {m for m in reached if ".fem_reduced" in m}, name
+        assert "aosr.gradient.gpu" not in reached, name
 
 
 def test_direct_objective_closure_is_pure_scoring() -> None:
-    """抓：轉接點通到舊替身、報表、找法、工作或求解器。
-
-    ``fem_reduced_boundary`` 是共用面片鍵的混合檔，由既有 ``src/aosr/scoring/_six_category_build.py`` 帶進來（K1 改接 ``geometry.patch_keys``
-    之後就沒有）；只准經那一支，不准這條線自己接。"""
+    """抓：轉接點通到降階那一支、報表、找法、工作或求解器。"""
     reached = _closure("aosr.gradient.direct_objective")
     assert {m for m in reached if m.startswith("aosr.gradient.")} <= {"aosr.gradient.direct_objective", "aosr.gradient.six_category_gpu"}
     assert not {m for m in reached if m.startswith(("aosr.reporting", "aosr.search", "aosr.gui")) or "surrogate" in m}
     assert not reached & {"aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"}
-    old = {m for m in reached if ".fem_reduced" in m}
-    assert old <= {"aosr.physics.fem_reduced_boundary"}
-    assert {m for m in reached if old & _imports(m)} <= {"aosr.scoring._six_category_build"}
+    assert not {m for m in reached if ".fem_reduced" in m}
 
 
 def test_wrapper_runs_without_any_solver_constants(case: Case) -> None:

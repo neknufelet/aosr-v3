@@ -6,13 +6,9 @@
 （e9c69c48）對同一份輸入算出來的雜湊，釘在這個檔裡。"""
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import random
 import re
-import subprocess
-import sys
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from pathlib import Path
@@ -22,41 +18,22 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from aosr.config.material_gradient import load_material_gradient_settings
-from aosr.config.paths import config_path
-from aosr.gradient.cli import EXIT_STOPPED
 from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_plan import GradientRequest, PlanRefused, SearchPlan, TieInputs, configuration_arguments, plan_search, plan_symmetry, start_arguments
 from aosr.gui.zone_design import DesignSettings, read_design, write_design
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall, snap_edges
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Symmetry, pair_zones
 from aosr.reporting.scheme import Scheme
-from aosr.runtime import child_process_env
-from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, HEIGHT, LENGTH, NAME, SIDE, WIDTH, Box, Doc, searching, symmetry_document
 
-SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
 ALL_CUTS: dict[str, list[Box]] = {"x0": FRONT_PAIR, "y0": SIDE, "yL": SIDE, "ceiling": CENTRED}
 ALL_ZONES = {"x0": ["b", "a"], "y0": ["s"], "yL": ["s"], "ceiling": ["c"]}
 FRONT = ("x0@b", "x0@a")
 SIDES = ("y0@s", "yL@s")
-# 改動前主線（e9c69c48）對 ALL_CUTS＋ALL_ZONES 算出來的：開跑參數、建替身核固定材料那一份、計畫存檔，各自 JSON 的 SHA-256。
-MAIN_START = "c4dab08ca28e3754ecda2dac75b411fe80984f92de55ccb02d04b113041d833b"
-MAIN_CONFIGURATION = "09899cbca450c900343fc8387be0130e07c90e18baef4e490f6d0879517b0ea8"
-MAIN_PLAN = "1e7e84aa21848465341cd5638630dbe9c7a8d4d9f4cd8297230f5bd6b172e6f3"
-# 同一間房只有前牆 b 一區最佳化材料（沒有對象）時主線算出來的。
-MAIN_START_LONE = "9eae291c4c5f4976cf5d84459c8fffc9cf92ffb67e28a93ec2914415d8674013"
-MAIN_PLAN_LONE = "ea9a5d85e45febd69cba1340a8c7f41b1cd04754e4ef4cbf9a70d72718dfd7e5"
 # 主線寫出來的舊設計檔（沒有左右對稱那一格）。
 OLD_DESIGN = ('{"schema_version":"aosr.zone_design.v1","scheme_id":"sym-sample","zones":{"x0":{"b":{"mode":"search"},'
               '"a":{"mode":"search"}},"y0":{"s":{"mode":"search"}},"yL":{"s":{"mode":"search"}},"ceiling":{"c":{"mode":"search"}}},'
               '"original_scheme_id":null}')
-PASSED = "PASSED-THE-START-CHECK"
-
-
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class _Check:
@@ -84,12 +61,6 @@ def _pairs(found: Symmetry) -> tuple[tuple[str, str], ...]:
 
 def _missed(found: Symmetry) -> list[tuple[str, str | None, str]]:
     return [(item.first, item.second, item.kind) for item in found.missed]
-
-
-def _plan(zones: dict[str, list[str]] | None = None, design: Doc | None = None) -> SearchPlan:
-    scheme = Scheme.model_validate(symmetry_document(ALL_CUTS))
-    settings = DesignSettings.model_validate(design if design is not None else searching(zones or ALL_ZONES))
-    return plan_search(scheme, settings, GradientRequest(), SETTINGS)
 
 
 # ---- 配對規則（純函式）----
@@ -347,7 +318,6 @@ def test_a_cut_the_page_would_snap_away_is_not_offered() -> None:
     assert both.missed[0].cuts == () and both.missed[0].summary == "只搬其中一區切不出鏡像的位置，各自調"
     assert both.missed[0].detail.endswith(f"只搬其中一區切不出鏡像的位置：把 {{second}} 切到離左牆 2.50～3.50 公尺，{SNAPPED_AWAY}；"
                                           f"把 {{first}} 切到離左牆 0.45～1.50 公尺，{SNAPPED_AWAY}。")
-
 
 
 def test_edges_the_cut_does_not_move_are_not_snapped() -> None:
@@ -612,7 +582,6 @@ def test_front_and_back_swap_in_the_wording_when_the_front_wall_is_the_far_one()
     assert "疊著比：靠後牆那一邊差 10 公分。" in found.missed[0].detail
 
 
-
 def test_a_lone_zone_whose_mirror_leaves_the_wall_gets_no_cut() -> None:
     """落單的區，鏡像位置超出牆面（軸偏 30 公分，貼著左邊牆角的一區）：不叫人「在那裡切出一區」。"""
     found = _found(symmetry_document({"x0": [("e", (0.0, 0.3), (0.3, 2.4))]}, across_shift_m=0.3), {"x0": ["e"]})
@@ -674,166 +643,8 @@ def test_the_design_route_round_trips_an_old_file_byte_for_byte(tmp_path: Path) 
 
 # ---- 開跑計畫與參數 ----
 
-def test_each_pair_becomes_one_tie_after_the_other_start_arguments() -> None:
-    """有一對就多一個 ``--tie A=B``（A 是面序在前那一片），接在原本的參數後面；拿掉它們，剩下的跟主線逐位相同。"""
-    plan = _plan()
-    assert plan.ties == (FRONT, SIDES)
-    arguments = start_arguments(plan)
-    assert arguments[-4:] == ["--tie", "x0@b=x0@a", "--tie", "y0@s=yL@s"]
-    assert _sha(json.dumps(arguments[:-4])) == MAIN_START and "--tie" not in arguments[:-4]
-
-
-def test_ties_never_reach_the_arguments_the_surrogate_build_checks_with() -> None:
-    """抓 ``--tie`` 被移進建替身核固定材料那一份：有兩對時那一份照樣跟主線逐位相同。"""
-    plan = _plan()
-    assert plan.ties != ()
-    configuration = configuration_arguments(plan)
-    assert "--tie" not in configuration and _sha(json.dumps(configuration)) == MAIN_CONFIGURATION
-
-
-def test_switched_off_or_nothing_to_pair_is_byte_for_byte_the_main_branch() -> None:
-    """抓關掉時也送 ``--tie``、或沒有一對時計畫多寫東西：開跑參數與計畫存檔都跟主線逐位相同。"""
-    off = _plan(design=searching(ALL_ZONES, left_right_symmetry="off"))
-    assert off.ties == () and "--tie" not in start_arguments(off)
-    assert _sha(json.dumps(start_arguments(off))) == MAIN_START and _sha(off.model_dump_json()) == MAIN_PLAN
-    lone = _plan({"x0": ["b"]})
-    assert _sha(json.dumps(start_arguments(lone))) == MAIN_START_LONE and _sha(lone.model_dump_json()) == MAIN_PLAN_LONE
-    assert SearchPlan.model_validate_json(off.model_dump_json()).ties == ()
-
-
-def test_the_real_engine_check_decides_and_its_refusal_is_said_plainly() -> None:
-    """抓不經引擎檢查就配：前牆兩區位置對上，但一區多准一種材料、或兩區最深不同，引擎的開跑前檢查拒收，
-    那一對不進計畫、畫面上算沒配成（原因是白話）；左右牆那一對照配。"""
-    scheme = Scheme.model_validate(symmetry_document(ALL_CUTS))
-    for change, word in (({"allowed": ["glass_wool_48k", "none"]}, "材料"), ({"max_depth_m": 0.2}, "最深")):
-        document = searching(ALL_ZONES)
-        cast(dict[str, dict[str, dict[str, object]]], document["zones"])["x0"]["a"].update(change)
-        design = DesignSettings.model_validate(document)
-        plan = plan_search(scheme, design, GradientRequest(), SETTINGS)
-        assert plan.ties == (SIDES,) and start_arguments(plan)[-2:] == ["--tie", "y0@s=yL@s"]
-        found = plan_symmetry(scheme, design, plan, SETTINGS)
-        assert _pairs(found) == (SIDES,) and _missed(found) == [("x0@b", "x0@a", "settings")]
-        assert word in found.missed[0].reason and "綁定" not in found.missed[0].reason and "x0@" not in found.missed[0].reason
-
-
-def test_starting_from_the_page_sends_one_tie_per_pair(tmp_path: Path) -> None:
-    """從網頁開跑那條路整段（設計檔沒有那一格＝開）：交給命令列的參數帶兩對 ``--tie``，存下來的計畫也記著。"""
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs, _place_surrogate
-
-    data_dir = tmp_path / "data"
-    (data_dir / "schemes").mkdir(parents=True)
-    (data_dir / "designs").mkdir()
-    scheme = Scheme.model_validate(symmetry_document(ALL_CUTS))
-    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
-    (data_dir / "designs" / f"{NAME}.json").write_text(OLD_DESIGN, encoding="utf-8")
-    _place_surrogate(data_dir, scheme)
-    launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    argv = launcher.launched[-1][1]
-    assert [argv[index + 1] for index, word in enumerate(argv) if word == "--tie"] == ["x0@b=x0@a", "y0@s=yL@s"]
-    stored = json.loads((data_dir / "gradient" / str(view["job_id"]) / "job.json").read_text(encoding="utf-8"))
-    assert stored["plan"]["ties"] == [list(FRONT), list(SIDES)]
-
 
 _CANNOT_START = "位置對上了；這份設定現在開不了搜尋，等開得了再看兩區的設定一不一樣"
-_NOT_CHECKED = "{first} 和 {second} 的位置對上了，但這份設定開跑前檢查沒過，先看不了兩區的設定一不一樣。"
-
-
-def test_a_start_check_that_cannot_even_load_its_inputs_pairs_nothing_instead_of_crashing(tmp_path: Path) -> None:
-    """引擎檢查要的檔讀不到（能力表不在）：不丟例外（分區頁的限制檢查約定一律回得出結果），那幾對照原因算沒配成。"""
-    scheme = Scheme.model_validate(symmetry_document(ALL_CUTS))
-    design = DesignSettings.model_validate(searching(ALL_ZONES))
-    plan = plan_search(scheme, design, GradientRequest(), SETTINGS, pair=False)
-    found = plan_symmetry(scheme, design, plan, SETTINGS, TieInputs(capabilities=tmp_path / "missing.toml"))
-    assert found.pairs == () and [item.kind for item in found.missed] == ["settings", "settings"]
-    # 整份設定核不了，不是這一對兩區設定不一樣：不叫人把兩區「設成一樣」，例外原文（路徑）不上畫面。
-    for item in found.missed:
-        assert (item.summary, item.reason, item.detail) == (_CANNOT_START, "這份設定開跑前檢查沒過", _NOT_CHECKED)
-        assert "missing.toml" not in item.summary + item.reason + item.detail
-    # 正式組計畫（開跑那一條）不准悄悄不綁、開出左右不對稱的搜尋：照拒收（逐塊審主線第五步 agy 5B-05；修前回一份 ties 空的計畫）。
-    with pytest.raises(PlanRefused, match="左右對稱開著"):
-        plan_search(scheme, design, GradientRequest(), SETTINGS, tie_inputs=TieInputs(capabilities=tmp_path / "missing.toml"))
-
-
-def test_resuming_a_search_started_before_ties_sends_no_tie(tmp_path: Path) -> None:
-    """預設開不准動到已經開跑的搜尋：一場沒有綁定的舊搜尋（工作記錄裡的計畫沒有 ties 那一格），方案現在剛好配得上兩對；
-    接續送出的只有「resume 資料夾」（讀搜尋資料夾裡存的，不重算計畫），沒有 ``--tie``，存著的計畫也沒被改寫。"""
-    from tests.engine.test_gui_gradient_jobs import STATUS, FakeLauncher, _finish, _folder, _jobs, _place_surrogate
-
-    data_dir = tmp_path / "data"
-    (data_dir / "schemes").mkdir(parents=True)
-    (data_dir / "designs").mkdir()
-    scheme = Scheme.model_validate(symmetry_document(ALL_CUTS))
-    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
-    # 這一支之前開跑的樣子：計畫沒有綁定（用「關」開跑，存下來的計畫跟主線逐位相同）。
-    write_design(data_dir, DesignSettings.model_validate(searching(ALL_ZONES, left_right_symmetry="off")), scheme)
-    _place_surrogate(data_dir, scheme)
-    launcher = FakeLauncher()
-    jobs = _jobs(data_dir, launcher)
-    view = jobs.start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    job_file = data_dir / "gradient" / str(view["job_id"]) / "job.json"
-    stored = job_file.read_text(encoding="utf-8")
-    assert "--tie" not in launcher.launched[-1][1] and "ties" not in json.loads(stored)["plan"]
-    assert _sha(json.dumps(json.loads(stored)["plan"], separators=(",", ":"))) == MAIN_PLAN
-    folder = _folder(data_dir, view, STATUS)
-    jobs.stop(str(view["job_id"]))
-    _finish(data_dir, launcher, view, EXIT_STOPPED)
-    # 現在的設計檔沒有那一格（預設開），同一份方案新開一場會配出兩對。
-    (data_dir / "designs" / f"{NAME}.json").write_text(OLD_DESIGN, encoding="utf-8")
-    assert jobs.plan(scheme, read_design(data_dir, NAME), GradientRequest())[0].ties == (FRONT, SIDES)
-    jobs.resume(str(view["job_id"]))
-    argv = launcher.launched[-1][1]
-    assert argv[-3:] == ["resume", str(folder), "--compute-check"] and "--tie" not in argv
-    assert "ties" not in json.loads(job_file.read_text(encoding="utf-8"))["plan"]
-
-
-_NO_JAX_AFTER_A_CALL = """
-import sys, threading
-from pathlib import Path
-from starlette.testclient import TestClient
-from aosr.config.paths import config_path
-from aosr.gui.app import GuiSettings, create_app
-from aosr.gui.gradient_jobs import GradientJobs
-from aosr.gui.gradient_plan import GradientRequest
-from aosr.gui.zone_design import DesignSettings
-from aosr.reporting.scheme import Scheme
-from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, SIDE, searching, symmetry_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
-
-assert "jax" not in sys.modules, "載入期就有 JAX（另一題在守）"
-data = Path(sys.argv[1])
-document = symmetry_document({"x0": FRONT_PAIR, "y0": SIDE, "yL": SIDE, "ceiling": CENTRED})
-design = searching({"x0": ["b", "a"], "y0": ["s"], "yL": ["s"]})
-if sys.argv[2] == "fixed":  # 准用清單帶一筆固定材料：引擎檢查會多走「把固定材料排進構造清單」那一支
-    from aosr.config.construction_presets import load_construction_presets
-    fixed = load_construction_presets(config_path("construction_presets.toml"))[0].id
-    for wall, zone in (("x0", "b"), ("x0", "a"), ("y0", "s"), ("yL", "s")):
-        design["zones"][wall][zone]["allowed"] = ["glass_wool_48k", "none", fixed]
-client = TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=data / "page")), base_url="http://127.0.0.1")
-body = client.post("/api/zone-limits", json={"scheme": document, "design": design}).json()
-assert len(body["symmetry"]["pairs"]) == 2, body["symmetry"]
-after_page = "jax" in sys.modules
-jobs = GradientJobs(data / "jobs", launcher=FakeLauncher(), engine_commit="c" * 40, capabilities=config_path("capabilities.toml"),
-                    scheme_lock=threading.RLock())
-plan, _, _ = jobs.plan(Scheme.model_validate(document), DesignSettings.model_validate(design), GradientRequest())
-assert len(plan.ties) == 2, plan.ties
-print(f"zone-limits 後 jax={after_page} plan 後 jax={'jax' in sys.modules}")
-raise SystemExit(1 if "jax" in sys.modules else 0)
-"""
-
-
-@pytest.mark.parametrize("allowed", ["plain", "fixed"])
-def test_the_web_process_still_has_no_jax_after_really_pairing(tmp_path: Path, allowed: str) -> None:
-    """網頁行程真的配過一次之後還是沒有 JAX（審查 A 第 1 條）：另開乾淨行程，叫一次分區頁的限制檢查（回兩對）、
-    一次帶兩對的 ``GradientJobs.plan``（預覽與開跑共用），之後 ``sys.modules`` 裡不准有 ``jax``。
-    准用清單兩種都跑：不寫（全部可調材料）與帶一筆固定材料（引擎檢查多走一支）。
-    ``test_web_process_never_imports_jax`` 只看載入那一刻，引擎檢查是第一次被叫才載入它要的模組，那一題抓不到。"""
-    env = forward_cpu_pins(child_process_env())
-    env["TMPDIR"] = str(tmp_path)
-    env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
-    done = subprocess.run([sys.executable, "-c", _NO_JAX_AFTER_A_CALL, str(tmp_path), allowed], env=env, cwd=tmp_path,
-                          capture_output=True, text=True, timeout=300)
-    assert done.returncode == 0, done.stdout[-300:] + done.stderr[-1500:]
 
 
 # ---- 分區頁從伺服器拿結果 ----
@@ -887,21 +698,9 @@ def test_a_design_that_cannot_start_a_search_still_answers_the_limits_route(tmp_
     assert [item["kind"] for item in found["missed"]] == ["settings"]
     missed = found["missed"][0]
     assert (missed["summary"], missed["reason"]) == (_CANNOT_START, "這份設定現在開不了搜尋")
-    opening = "{first} 和 {second} 的位置對上了，但這份設定現在開不了搜尋：有超過限制的區"
-    assert missed["detail"].startswith(opening) and missed["detail"].endswith("。") and not missed["detail"].endswith("。。")
+    opening = "{first} 和 {second} 的位置對上了，但這份設定現在開不了搜尋："
+    assert missed["detail"].startswith(opening) and "太淺" in missed["detail"] and missed["detail"].endswith("。") and not missed["detail"].endswith("。。")
     assert "0.03 公尺" in missed["detail"] and "設成一樣" not in missed["summary"] + missed["reason"] + missed["detail"]
-
-
-def test_a_start_the_engine_refuses_outright_pairs_nothing_instead_of_crashing() -> None:
-    """審查 A-K3：起跑配置本身引擎就不收（構造清單是空的，起跑樣板不認識）：不丟例外，那一對照原因算沒配成。"""
-    scheme = Scheme.model_validate(symmetry_document({"x0": FRONT_PAIR}))
-    design = DesignSettings.model_validate(searching({"x0": ["b", "a"]}))
-    plan = plan_search(scheme, design, GradientRequest(), SETTINGS, pair=False)
-    found = plan_symmetry(scheme, design, plan, SETTINGS, TieInputs(presets=()))
-    assert found.pairs == () and [item.kind for item in found.missed] == ["settings"]
-    item = found.missed[0]
-    assert (item.summary, item.reason, item.detail) == (_CANNOT_START, "這份設定開跑前檢查沒過", _NOT_CHECKED)
-    assert "preset" not in item.summary + item.reason + item.detail and "glass_wool" not in item.summary + item.reason + item.detail
 
 
 def test_the_page_lists_a_refused_pair_with_the_engine_reason(tmp_path: Path) -> None:
@@ -911,45 +710,3 @@ def test_the_page_lists_a_refused_pair_with_the_engine_reason(tmp_path: Path) ->
     found = _client(tmp_path).post("/api/zone-limits", json={"scheme": symmetry_document(ALL_CUTS), "design": document}).json()["symmetry"]
     assert found["pairs"] == [] and [item["kind"] for item in found["missed"]] == ["settings"]
     assert "最深" in found["missed"][0]["reason"]
-
-
-# ---- 端到端：網頁算的參數交給命令列 start ----
-
-_PROBE = f"""
-import sys
-from aosr.reporting import fem_reduced_scheme
-
-
-def reached(*args, **kwargs):
-    raise RuntimeError("{PASSED}")
-
-
-fem_reduced_scheme.export_operators = reached
-from aosr.gradient import cli
-raise SystemExit(cli.main(sys.argv[1:]))
-"""
-
-
-def _start(tmp_path: Path, design_arguments: list[str]) -> subprocess.CompletedProcess[str]:
-    """真的跑命令列 ``start``（另一個行程）：參數解析、起跑配置、綁定表的開跑前檢查都是產品那一份；
-    走到匯出完整模型（之後才是替身與搜尋本體）就停，停在那裡表示開跑前檢查收下了。"""
-    scheme = tmp_path / "scheme.json"
-    scheme.write_text(Scheme.model_validate(symmetry_document(ALL_CUTS)).model_dump_json(), encoding="utf-8")
-    env = forward_cpu_pins(child_process_env())
-    env["TMPDIR"] = str(tmp_path)
-    arguments = ["start", "--scheme", str(scheme), "--surrogate", str(tmp_path / "surrogate.npz"),
-                 "--purpose", "dedicated_two_channel_listening_room", "--root", str(tmp_path / "root"), *design_arguments]
-    return subprocess.run([sys.executable, "-c", _PROBE, *arguments], env=env, cwd=tmp_path, capture_output=True, text=True,
-                          timeout=300)
-
-
-def test_the_command_line_accepts_the_ties_the_web_page_computed(tmp_path: Path) -> None:
-    """自編房間配出兩對，網頁算出的開跑參數原樣交給命令列 ``start``：引擎的開跑前檢查收下（走到匯出完整模型那一步）。
-    對照：同一份參數把其中一對換成設定不同的兩片，同一條路在開跑前檢查就被點名拒收。"""
-    arguments = [word if word != "gpu" else "cpu" for word in start_arguments(_plan())]
-    assert arguments.count("--tie") == 2
-    done = _start(tmp_path, arguments)
-    assert PASSED in done.stderr and "綁定" not in done.stderr, done.stderr
-    wrong = [word if word != "x0@b=x0@a" else "x0@b=x0@auto1" for word in arguments]
-    refused = _start(tmp_path, wrong)
-    assert refused.returncode == 1 and PASSED not in refused.stderr and "綁定 x0@auto1=x0@b" in refused.stderr, refused.stderr

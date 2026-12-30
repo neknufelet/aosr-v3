@@ -122,3 +122,21 @@ def test_plan_goes_through_once_the_clashing_material_is_removed(tmp_path: Path)
     omitted = _plan(tmp_path / "omitted", with_vpr=False, request=GradientRequest())
     named = _plan(tmp_path / "named", with_vpr=False, request=GradientRequest(family=CLASH_ID))
     assert omitted is not None and named is not None
+
+
+# ---- 拒收那一句的全文（原 test_material_family_clash_shared） ----
+
+
+# 網頁拒收那一句的全文（主線 47a7da59 的 src/aosr/gui/gradient_jobs.py 寫出來的樣子）。
+WEB_WORDS = f"材料「{_wool()['label']}」（{CLASH_ID}）的代號跟搜尋設定的材料家族同名，請到材料庫改代號"
+
+
+def test_the_web_refusal_keeps_its_exact_words_in_plan_and_depth_targets(tmp_path: Path) -> None:
+    """抓：同名判斷搬家之後，網頁開跑計畫或深度核對拒收的字樣變了（多一個字、少一個字、換了點名格式都算）。"""
+    jobs = _optimizable_jobs(tmp_path)
+    with pytest.raises(PlanRefused) as planned:
+        jobs.plan(_scheme(), None, GradientRequest())
+    with pytest.raises(PlanRefused) as targets:
+        jobs.depth_targets()
+    assert str(planned.value) == WEB_WORDS
+    assert str(targets.value) == WEB_WORDS

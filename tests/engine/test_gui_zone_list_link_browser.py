@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import cast
 
 import pytest
@@ -26,7 +25,6 @@ from tests.engine.test_gui_zone_frame_browser import _BOOTED, _forget_refusals, 
 
 EIGHT = "list-eight"
 ROOM = "8 面，14 / 34 區最佳化材料"
-WORDS = {"search": "最佳化材料", "fixed": "指定", "still": "初始材質", "opening": "門窗"}
 # 圖上每一區現在幾分亮（攤平的圖、單面、3D 三張同一種問法）；亮的回來，淡掉的不回。
 _LIT = """() => [...document.querySelectorAll('#zone-page :is(#zone-map .zv-zone, #zone-face-map .zv-zone, #zone-3d .zv3-zone)')]
     .filter(zone => Number(getComputedStyle(zone).opacity) > 0.9).map(zone => `${zone.dataset.wall}/${zone.dataset.zone}`).sort()"""
@@ -116,7 +114,6 @@ def _look(page: Page, *, reset: bool = True) -> list[str]:
         page.evaluate(_TURN_BACK)
     page.mouse.move(2, 2)
     wait_settled(page)
-    page.wait_for_function("() => document.getElementById('zone-surrogate')")  # 右下「要先建計算資料」那一行最後才從伺服器回來
     return cast(list[str], page.evaluate(_LOOK))
 
 

@@ -1,17 +1,11 @@
-"""#2026 第二棒：切角斜牆的分區（``front_left@a`` 這種）當第三階段梯度搜尋的可調面片，一路接到替身、梯度、下降、
-寫回與報告；左右對稱綁定端對端生效；斜牆分區沒自帶散射時照側牆的整面散射。
+"""#2026 第二棒：切角斜牆的分區（``front_left@a`` 這種）當第三階段梯度搜尋的可調面片，一路接到下降與寫回；左右對稱綁定端對端生效；斜牆分區沒自帶散射時照側牆的整面散射。
 
 行程內的小題考面片清單、匯出、存讀、綁定、寫回與散射（下降一起走、寫回原區、搜尋用的散射、綁定進標頭走直接求解的計畫，#2216）；
-數字（真的完整模型與替身、低頻鏈梯度、六類鏈合併）住冷行程雙精度探針 ``_corner_wall_stage_three_probe``。合成小房與合成替身，不用任何真實房間資料；容差只用既有梯度尺
-與 #2024 合併那幾題的同一把尺，不另立門檻。未切區的舊方案逐位不變另見 ``test_corner_wall_zoning_compat_2026.py``。
+合成小房、合成材料，不用任何真實房間資料。未切區的舊方案逐位不變另見 ``test_corner_wall_zoning_compat_2026.py``。
 新功能的符號一律在考卷函式裡匯入：改動前的主線收得到這一支，逐題紅。
 """
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,51 +14,17 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import numpy as np
 import pytest
 
-from aosr.runtime import child_process_env, configure_jax
 from tests.engine import _corner_stage_three_cases as cases
-from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
-from tests.engine._heavy_probe import heavy_probe_slot
-from tests.engine._precision_contracts import contract_value
-from tests.engine._scheme_cache import shared_json
 
 if TYPE_CHECKING:
     from aosr.gradient.direct_plan import SearchSetup
     from aosr.gradient.result_documents import StartRequest
-    from aosr.physics.fem_reduced import ReducedModel
-    from aosr.physics.fem_reduced_boundary import PatchKeys
     from aosr.reporting.scheme import Scheme
 
-type Record = dict[str, object]
 
 CORNER_KEYS = (("front_left", "a"), ("front_left", "b"), ("front_right", "a"), ("front_right", "b"))
-
-
-@pytest.fixture(scope="module")
-def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Record:
-    def produce() -> str:
-        directory = tmp_path_factory.mktemp("corner-stage-three-2026")
-        output = directory / "measure.json"
-        env = forward_cpu_pins(child_process_env(threads=1))
-        configure_jax(platforms="cpu", enable_x64=True, env=env)
-        env["PYTHONPATH"] = os.pathsep.join((env["PYTHONPATH"], str(Path(__file__).resolve().parents[2])))
-        # 單跑約 80 秒（2026-12-21 本機量：fem 26 秒、six 52 秒），跟其他建完整模型的探針一起排隊。
-        with heavy_probe_slot():
-            done = subprocess.run([sys.executable, "-m", "tests.engine._corner_wall_stage_three_probe", str(output)],
-                                  cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
-        if done.returncode != 0:
-            return json.dumps({"probe_error": done.stdout + done.stderr})
-        return output.read_text(encoding="utf-8")
-    data = cast(Record, json.loads(shared_json(tmp_path_factory, worker_id, "corner-stage-three-2026", produce)))
-    assert "probe_error" not in data, data.get("probe_error")
-    return data
-
-
-def _section(measured: Record, name: str) -> Record:
-    data = cast(Record, measured[name])
-    assert "error" not in data, data["error"]
-    return data
 
 
 # ---- 直接求解的計畫（#2216） ----
@@ -95,7 +55,7 @@ def _planned(item: Scheme, tuned: Sequence[str], ties: tuple[tuple[str, str], ..
 def test_corner_zones_are_patches_after_the_frame_walls() -> None:
     """斜牆分區接在六面外框之後（角照前左前右後左後右、區照方案）；整面斜牆不是面片。代號「角名@區代號」。"""
     from aosr.gradient.boundary import is_corner_surface, patch_key, scheme_patch_keys, surface_ids
-    from aosr.physics.fem_reduced_boundary import CornerWall
+    from aosr.geometry.patch_keys import CornerWall
 
     keys = scheme_patch_keys(cases.mixed())
     assert surface_ids(keys) == cases.MIXED_SURFACES
@@ -110,7 +70,7 @@ def test_corner_zones_are_patches_after_the_frame_walls() -> None:
 
 def test_zoned_corners_are_design_layers_and_only_whole_corners_stay_fixed() -> None:
     """匯出：斜牆分區每一區是設計圖層（子圖層名「角名.區代號」）；固定圖層只剩整面斜牆；四角都分區就沒有固定圖層。"""
-    from aosr.physics.fem_reduced_boundary import CornerWall
+    from aosr.geometry.patch_keys import CornerWall
     from aosr.reporting.fem_reduced_scheme import export_operators, scheme_fixed_rows
 
     item = cases.mixed()
@@ -128,80 +88,17 @@ def test_zoned_corners_are_design_layers_and_only_whole_corners_stay_fixed() -> 
 
 def test_start_materials_of_corner_zones_are_their_own_zone_materials() -> None:
     """起跑「保留原牆」的材料（貼原牆的背牆也是它）：斜牆每一區取那一區自己的材料，不是側牆、不是整面斜牆。"""
-    from aosr.gradient import run
-    from aosr.physics.fem_reduced_boundary import CornerWall
+    from aosr.gradient import start_config
+    from aosr.geometry.patch_keys import CornerWall
 
     item = cases.mixed()
-    kept = run.scene_wall_materials(item, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    kept = start_config.scene_wall_materials(item, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     assert item.scene.plan is not None and item.scene.plan.corner_zones is not None
     zones = item.scene.plan.corner_zones
     assert sorted((corner, cell.id) for corner, cells in zones.items() for cell in cells) == sorted(CORNER_KEYS)
     for corner, cells in zones.items():
         for cell in cells:
             assert kept[(CornerWall(corner), cell.id)] == cell.material
-
-
-# ---- 替身存讀 ----
-
-def _synthetic(keys: PatchKeys, *, fixed: tuple[str, ...] = ()) -> ReducedModel:
-    from aosr.config.fem_reduced import load_reduced_model_settings
-    from aosr.config.paths import config_path
-    from aosr.physics.fem_reduced import BuildLedger, ReducedMatrices, ReducedModel
-
-    rng = np.random.default_rng(2026)
-    count, rank, axis = len(keys), 3, (40.0, 50.0)
-    matrices = ReducedMatrices(stiffness=np.eye(rank), mass=np.eye(rank), boundary=rng.normal(size=(count, rank, rank)),
-                               sources=rng.normal(size=(1, rank)).astype(np.complex128), receivers=rng.normal(size=(1, rank)),
-                               fixed_boundary=rng.normal(size=(len(fixed), rank, rank)) if fixed else None)
-    return ReducedModel(matrices=matrices, source_names=("s",), receiver_names=("r",), frequencies_hz=axis,
-                        density_kg_m3=1.2, sound_speed_m_s=343.0, mesh_hash="synthetic", physics_identity="synthetic",
-                        input_hash="synthetic",
-                        ledger=BuildLedger(0, 0, rank, (), "synthetic", {}, load_reduced_model_settings(config_path("fem_reduced.toml"))),
-                        patch_keys=keys, fixed_layers=fixed,
-                        fixed_impedances=tuple((411.6 * (3 - 1j), None) for _ in fixed))
-
-
-def _resealed(path: Path, **changes: object) -> None:
-    """改 manifest 幾格再照存檔那一支重算內容雜湊（假冒「舊版本號帶新內容」的檔）。"""
-    from aosr.physics import fem_reduced_store as store
-
-    manifest = store.manifest_path(path)
-    document = json.loads(manifest.read_text(encoding="utf-8"))
-    document.pop(store._DIGEST_FIELD)
-    document.update(changes)
-    document[store._DIGEST_FIELD] = store._sha(store._canonical(document))
-    manifest.write_text(json.dumps(document, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-
-
-def test_corner_patch_surrogates_are_format_version_4_and_older_versions_refuse_them(tmp_path: Path) -> None:
-    """帶斜牆面片的替身寫版本 4（帶不帶固定圖層都是），照存照讀；版本 2、3 的檔帶角名拒收；版本 4 卻沒有斜牆面片拒收。"""
-    from aosr.gradient.boundary import design_patch_keys
-    from aosr.physics.fem_reduced_store import load_reduced, manifest_path, save_reduced
-
-    keys = design_patch_keys(cases.MIXED_SURFACES)
-    for name, fixed in (("plain", ()), ("fixed", ("back_left", "back_right"))):
-        model = _synthetic(keys, fixed=fixed)
-        path = tmp_path / f"{name}.npz"
-        save_reduced(model, path, bind_training_note=False)
-        document = json.loads(manifest_path(path).read_text(encoding="utf-8"))
-        assert document["format_version"] == 4 and ("fixed" in document) == bool(fixed)
-        assert document["patches"][-4:] == [list(pair) for pair in CORNER_KEYS]
-        loaded = load_reduced(path, expected_patch_keys=keys)
-        assert (loaded.patch_keys, loaded.fixed_layers) == (keys, fixed)
-        np.testing.assert_array_equal(loaded.matrices.boundary, model.matrices.boundary)
-        _resealed(path, format_version=3 if fixed else 2)
-        with pytest.raises(ValueError, match="替身 manifest 面片清單格式不符"):
-            load_reduced(path)
-    frame = _synthetic(design_patch_keys(cases.MIXED_SURFACES[:8]))
-    path = tmp_path / "frame.npz"
-    save_reduced(frame, path, bind_training_note=False)
-    assert json.loads(manifest_path(path).read_text(encoding="utf-8"))["format_version"] == 2
-    _resealed(path, format_version=4)
-    with pytest.raises(ValueError, match="版本 4 是帶斜牆面片的檔，這一份沒有"):
-        load_reduced(path)
-    _resealed(path, format_version=5)
-    with pytest.raises(ValueError, match="替身 manifest 格式版本不符"):
-        load_reduced(path)
 
 
 # ---- 左右對稱綁定 ----
@@ -252,15 +149,16 @@ def test_corner_tie_naming_a_missing_zone_is_refused() -> None:
 
 def test_exported_materials_write_corner_zones_back_and_keep_everything_else() -> None:
     """匯出材料寫回 ``plan.corner_zones``：換了材料的區只換材料、點名的散射照換；其餘區、整面斜牆、外框分區照留。"""
-    from aosr.gradient import endpoint, run
+    from aosr.gradient import start_config
+    from aosr.reporting import scheme_coordinates
     from aosr.gradient.boundary import patch_key
     from aosr.materials.construction_models import ConstantImpedance
 
     item = cases.mixed()
-    kept = run.scene_wall_materials(item, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
+    kept = start_config.scene_wall_materials(item, capabilities=CAPABILITIES, directivity=DIRECTIVITY)
     new = ConstantImpedance(kind="constant_impedance", impedance_pa_s_m=777.0)
     materials = {**kept, patch_key("front_right@b"): new}
-    scene = endpoint.scene_with_materials(item.scene, materials)
+    scene = scheme_coordinates.scene_with_materials(item.scene, materials)
     assert scene.plan is not None and item.scene.plan is not None
     after, before = scene.plan.corner_zones or {}, item.scene.plan.corner_zones or {}
     assert sorted(after) == sorted(before) == ["front_left", "front_right"]
@@ -272,7 +170,7 @@ def test_exported_materials_write_corner_zones_back_and_keep_everything_else() -
     assert scene.surface_zones_by_wall is not None and item.scene.surface_zones_by_wall is not None
     assert scene.surface_zones_by_wall["y0"] == item.scene.surface_zones_by_wall["y0"]
     with pytest.raises(ValueError, match="匯出材料的面片清單與輸入方案不同"):
-        endpoint.scene_with_materials(item.scene, materials | {patch_key("front_left@c"): new})
+        scheme_coordinates.scene_with_materials(item.scene, materials | {patch_key("front_left@c"): new})
 
 
 # ---- 散射 ----
@@ -289,8 +187,8 @@ class _Constants(NamedTuple):
 def test_corner_zone_scattering_follows_its_side_wall_unless_the_material_brings_its_own() -> None:
     """斜牆分區換了材料又沒帶散射：照那一角對到的側牆整面散射（不是退回產品預設）；材料自帶散射照用自己的；
     外框分區照自己那一面（對照組）；保留原牆的片不動；沒給斜牆對側牆的表就停。"""
-    from aosr.gradient.material_gradient import SurfaceDesign
-    from aosr.gradient.six_category_chain import design_scattering
+    from aosr.gradient.surface_design import SurfaceDesign
+    from aosr.gradient.impedance_angles import design_scattering
     from aosr.materials.scattering import MaterialScattering
     from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
     from aosr.scoring.six_category_jax import SixCategoryConstants
@@ -325,23 +223,6 @@ def test_scheme_corner_walls_name_the_side_wall_of_each_zoned_corner() -> None:
 
 
 # ---- 探針：小房真的完整模型與替身 ----
-
-def test_surrogate_with_corner_patches_builds_saves_and_matches_the_scheme(measured: Record) -> None:
-    """真的完整模型建替身：版本 4、帶整面斜牆的固定圖層，讀回面片同序、核方案過。"""
-    fem = _section(measured, "fem")
-    assert fem["format_version"] == 4 and fem["loaded_keys_equal"] is True
-    assert fem["manifest_fixed"] == fem["fixed_layers"] == ["back_left", "back_right"]
-    assert tuple(cast(list[str], fem["surfaces"])) == cases.MIXED_SURFACES
-    assert cast(list[list[str]], fem["manifest_patches"])[-4:] == [list(pair) for pair in CORNER_KEYS]
-
-
-def test_low_frequency_gradient_on_corner_zones_is_finite_nonzero_and_matches_differences(measured: Record) -> None:
-    """低頻鏈對斜牆分區厚度的梯度有限、非零，自動微分對中央差分在既有梯度尺內（≤1）。"""
-    fem = _section(measured, "fem")
-    names, gradient = cast(list[str], fem["variables"]), np.asarray(fem["gradient"], dtype=np.float64)
-    corner = [index for index, name in enumerate(names) if name.split(".")[0] in ("front_left@a", "front_right@a")]
-    assert len(corner) == 4 and np.isfinite(gradient).all() and np.all(gradient[corner] != 0)
-    assert float(cast(float, fem["gradient_margin"])) <= 1.0
 
 
 def test_tied_corner_zones_step_together_and_free_ones_do_not() -> None:
@@ -405,29 +286,6 @@ def test_endpoint_writes_tuned_corner_zones_back_on_the_original_zone_material()
 
 
 # ---- 探針：六類鏈 ----
-
-def test_fixed_corner_zones_merge_and_tuned_ones_stay_apart(measured: Record) -> None:
-    """顯卡那條：開跑固定、同材質的外框片與斜牆 a 區併成一片；可調的斜牆 b 區（原牆也同材質）各自一片。"""
-    six = _section(measured, "six")
-    groups = cast(list[list[str]], six["groups"])
-    assert ["floor", "x0@a", "xL", "yL", "back_left@a", "back_right@a"] in groups
-    for name in (*cases.SIX_TUNED, "y0", "ceiling"):
-        assert [name] in groups
-    assert six["fixed_layers"] == 0
-
-
-def test_merged_corner_patches_match_the_unmerged_chain(measured: Record) -> None:
-    """合併（雙精度）對處理器那條（不合併）：合併只換了邊界項相加的次序，值在既有搜尋尺內、梯度在既有梯度尺內；
-    兩條都收到斜牆對側牆的表。"""
-    six = _section(measured, "six")
-    assert abs(cast(float, six["merged_value"]) - cast(float, six["unmerged_value"])) <= contract_value(
-        "six_category_search_gpu_single_vs_cpu_double")
-    assert float(cast(float, six["merged_gradient_margin"])) <= 1.0
-    gradient = np.asarray(six["unmerged_gradient"], dtype=np.float64)
-    assert np.isfinite(gradient).all() and np.all(gradient != 0)
-    assert six["corner_walls"] == six["cpu_corner_walls"] == six["expected_corner_walls"] == {"back_left": "y0",
-                                                                                               "back_right": "yL"}
-    assert six["cpu_groups"] is True
 
 
 def test_search_scattering_of_tuned_corner_zones_is_the_side_wall_value() -> None:
