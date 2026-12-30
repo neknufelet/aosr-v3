@@ -7,7 +7,7 @@
   還沒提交、還沒 ``git add`` 的也算。沒有上一顆的提交當成從零開始，裡面每一筆都算新借。範圍算不出來、檔案剖不開就直接丟錯，不當成沒事。
 * 誰是考卷：``tests/`` 底下的 ``test_*.py``、``*_test.py``、``slow_*.py``（慢速考卷，合併前在本機跑）。只認那一版樹裡真的有的檔，
   所以輔助檔裡叫 ``test_room`` 的東西不會誤認。只新增被借的那一支、來借的沒動，也算新借。
-* 符號連結：看它指到的那一支檔的內容；輔助檔直接連到考卷也算借。指不到倉庫裡的檔（斷了、繞圈、跳出去、絕對路徑、指到資料夾）就丟錯。
+* 符號連結：看它指到的那一支檔的內容；輔助檔連到考卷、或一路連過去時經過考卷，也算借。指不到倉庫裡的檔（斷了、繞圈、跳出去、絕對路徑、指到資料夾）就丟錯。
 * 搬家：同檔名剛好少一支、多一支就是搬家；其餘照 git 的相似度（20% 起）。兩邊的借都照新名字比。
 * 看不到的：用字串匯入（``import_module``、``pytest_plugins``）；早就在轉手的輔助檔再多一個人用。
 * 會當成新借的：把小考卷併進另一支、把刪掉的互借整筆還原；有舊檔只寫檔名借考卷，又在別的資料夾加一支同名的。都要改成從輔助檔拿。
@@ -57,13 +57,13 @@ def _range(git: GitTree, env: Mapping[str, str]) -> tuple[str | None, str | None
 
 class Source(NamedTuple):
     text: str
-    real: str  # 內容住在哪一支：符號連結是它指到的那一支，其餘是自己
+    trail: tuple[str, ...]  # 從自己走到內容住的那一支，路上經過的每一條連結與最後那一支檔；不是連結就只有自己
 
 
-def _followed(path: str, links: Mapping[str, str], files: Collection[str]) -> str:
-    """符號連結最後指到倉庫裡的哪一支檔。路上的資料夾本身是連結也照走；走不到就丟錯，不拿連結的字當內容。"""
+def _followed(path: str, links: Mapping[str, str], files: Collection[str]) -> tuple[str, ...]:
+    """符號連結一路經過哪些連結、最後（末一個）指到倉庫裡的哪一支檔。路上的資料夾本身是連結也照走；走不到就丟錯，不拿連結的字當內容。"""
     folders = {str(folder) for name in (*files, *links) for folder in PurePosixPath(name).parents}
-    waiting, here, jumps = path.split("/")[::-1], list[str](), 0
+    waiting, here, trail = path.split("/")[::-1], list[str](), list[str]()
     while waiting:
         if here and "/".join(here) not in folders:
             raise GitError(f"{path} 是符號連結，路上的 {'/'.join(here)} 不是倉庫裡的資料夾")
@@ -76,14 +76,14 @@ def _followed(path: str, links: Mapping[str, str], files: Collection[str]) -> st
             here.append(part)
         target = links.get("/".join(here))
         if target is not None:
-            jumps += 1
-            if target.startswith("/") or jumps > 40:  # 跟作業系統一樣，跳四十次還沒到就當成繞圈
+            trail.append("/".join(here))
+            if target.startswith("/") or len(trail) > 40:  # 跟作業系統一樣，跳四十次還沒到就當成繞圈
                 raise GitError(f"{path} 是符號連結，{'/'.join(here)} 指到絕對路徑或繞圈：{target}")
             here.pop()
             waiting += target.split("/")[::-1]
     if "/".join(here) not in files:
         raise GitError(f"{path} 是符號連結，指到的 {'/'.join(here) or '.'} 不是倉庫裡的檔")
-    return "/".join(here)
+    return (*trail, "/".join(here))
 
 
 def _sources(git: GitTree, commit: str | None) -> dict[str, Source]:
@@ -93,7 +93,7 @@ def _sources(git: GitTree, commit: str | None) -> dict[str, Source]:
     if commit is None:
         for path in split_paths(git.run("ls-files", "--cached", "--others", "--exclude-standard", "-z")):
             if (git.root / path).is_symlink():
-                links[path] = str((git.root / path).readlink())
+                links[path] = os.readlink(git.root / path)  # noqa: PTH115  # expires=2027-12-31 reason=Path.readlink 會吃掉尾巴的斜線，跟 git 存的原文對不上
             elif (git.root / path).is_file():  # 刪了還沒 add 的，清單上還有
                 files[path] = ""
     else:
@@ -104,9 +104,9 @@ def _sources(git: GitTree, commit: str | None) -> dict[str, Source]:
                 links[path] = git.blob(oid)
             elif kind == "blob":
                 files[path] = oid
-    real = {path: path for path in files} | {path: _followed(path, links, files) for path in links if path.startswith("tests/")}
-    return {path: Source((git.root / home).read_text(encoding="utf-8") if commit is None else git.blob(files[home]), home)
-            for path, home in real.items() if path.startswith("tests/") and path.endswith(".py")}
+    trails = {path: (path,) for path in files} | {path: _followed(path, links, files) for path in links if path.startswith("tests/")}
+    return {path: Source((git.root / trail[-1]).read_text(encoding="utf-8") if commit is None else git.blob(files[trail[-1]]), trail)
+            for path, trail in trails.items() if path.startswith("tests/") and path.endswith(".py")}
 
 
 def _by_name(paths: Iterable[str]) -> dict[str, list[str]]:
@@ -147,8 +147,8 @@ def _borrowed(text: str, path: str, tests: Mapping[str, set[str]]) -> set[str]:
 
 
 def _uses(path: str, source: Source, tests: Mapping[str, set[str]]) -> set[str]:
-    """這一支借了哪些考卷：匯入的，加上它自己就是連到考卷的符號連結。"""
-    linked = tests.get(module_name(source.real), set()) & {source.real}
+    """這一支借了哪些考卷：匯入的，加上它自己是符號連結時一路經過的考卷。"""
+    linked = {one for one in source.trail if one in tests.get(module_name(one), set())}
     return _borrowed(source.text, path, tests) | (linked - {path})
 
 
@@ -338,6 +338,54 @@ def test_a_symlink_to_a_test_file_borrows_it(repo: GitSandbox) -> None:
     (repo.root / p("_alias.py")).symlink_to("test_shared.py")
     commit(repo, {})
     assert each_mode(repo) == [[borrow("_alias.py")]] * 3
+
+
+def test_a_link_chain_that_passes_a_test_file_borrows_it(repo: GitSandbox) -> None:
+    """考卷自己也是連結時，路上經過它就是借它，不只看最後那一支檔；考卷原本就在、跟來借的一起加都一樣。考卷連到 ``body`` 不算借自己。"""
+    def link(name: str, target: str) -> None:
+        (repo.root / p(name)).unlink(missing_ok=True)
+        (repo.root / p(name)).symlink_to(target)
+
+    write(repo, {p("body"): "value = 1\n"})
+    link("test_x.py", "body")
+    publish(repo, {})
+    link("_alias.py", "test_x.py")
+    link("hop", "test_x.py")
+    link("_far.py", "hop")
+    assert new_borrows(repo.root, {}) == [borrow("_alias.py", "test_x.py"), borrow("_far.py", "test_x.py")]
+    commit(repo, {})
+    assert each_mode(repo) == [[borrow("_alias.py", "test_x.py"), borrow("_far.py", "test_x.py")]] * 3
+    publish(repo, {})
+    link("test_w.py", "body")
+    link("_late.py", "test_w.py")
+    commit(repo, {})
+    assert each_mode(repo) == [[borrow("_late.py", "test_w.py")]] * 3
+    publish(repo, {})
+    link("_alias.py", "test_w.py")  # 改連到另一支考卷：內容與最後那一支檔都沒變
+    commit(repo, {})
+    assert each_mode(repo) == [[borrow("_alias.py", "test_w.py")]] * 3
+    publish(repo, {})
+    commit(repo, {p("test_other.py"): "value = 6\n"})
+    assert each_mode(repo) == [[]] * 3
+
+
+def test_a_link_that_treats_a_file_as_a_folder_is_refused_in_every_mode(repo: GitSandbox) -> None:
+    """``body/`` 在 ``body`` 是一般檔時作業系統打不開；尾巴的斜線要原樣留著看，不能本機與合併請求放行、推上去才紅。"""
+    link = repo.root / "tests" / "data"
+    publish(repo, {under("tests", "body"): "value = 1\n"})
+    seen: dict[str, list[str]] = {}
+    for target in ("body", under("body", ""), under("body", ".")):
+        link.symlink_to(target)
+        commit(repo, {})
+        assert link.exists() == (target == "body")
+        for env in MODES:
+            try:
+                seen.setdefault(target, []).append(str(new_borrows(repo.root, env)))
+            except GitError as error:
+                seen.setdefault(target, []).append("丟錯" if "是符號連結" in str(error) else str(error))
+        link.unlink()
+        publish(repo, {})
+    assert seen == {"body": ["[]"] * 3, under("body", ""): ["丟錯"] * 3, under("body", "."): ["丟錯"] * 3}
 
 
 def test_a_symlink_that_leads_nowhere_safe_is_not_a_pass(repo: GitSandbox, tmp_path: Path) -> None:

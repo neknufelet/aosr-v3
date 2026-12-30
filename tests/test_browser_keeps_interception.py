@@ -3,15 +3,18 @@
 最後一條 route 拿掉（``unroute``、``times=`` 用完）時，Playwright（瀏覽器自動化工具）會叫瀏覽器整個關掉攔截；
 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住，考卷等 30 秒逾時（#1510、#1491 兩題雲端紅）。
 這一題掃 ``tests/``，三條：①``_open`` 在 ``goto`` 之前掛那一條；②沒有人拿掉它（``unroute_all``、``unroute(NEVER_MATCHES``，
-換模組別名、名稱別名、先存進變數、從別檔轉手都認得）；
+換模組別名、名稱別名、先存進變數或在引數裡邊存邊傳、從別檔轉手、全形寫法都認得）；
 ③不走 ``_open``、自己開頁（``new_page``／``new_context``／``flat_context``）的考卷函式不准拿掉 route，因為那種頁沒有那一條墊著；
 經小工具開頁的也算（#2128：同一檔的 ``_page`` 開頁、考題自己用 ``times=1``，雲端紅過）。小工具在 ``goto`` 之前自己掛了那一條就放過。
 哪一支小工具照「這一檔定義的、或從哪一檔匯入的」認，名字照 Python 的作用域找，不只看叫什麼：樹裡有另一支也叫 ``_open``、自己開頁沒掛那一條的。
 看不到的：頁經 pytest 夾具交給考題（考題自己沒呼叫開頁的小工具）；拿掉 route 的小工具住在別的檔；小工具先存進變數、或當成物件的方法再叫；
-那一條當參數、迴圈變數、物件屬性或容器裡的一格傳過去再拿掉，或現拼出來的字串；``unroute`` 本身先存進變數再叫。"""
+那一條當參數、迴圈變數、物件屬性或容器裡的一格傳過去再拿掉，用條件式（``甲 if 乙 else 丙``、``甲 or 乙``）挑出來，
+或用加號、格式字串現拼；照抄的字串拆成幾段或用跳脫字元寫、又先存進變數（直接給的抓得到）；``unroute`` 本身先存進變數再叫。"""
 from __future__ import annotations
 
 import ast
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +26,12 @@ REEXPORTED_OPENER = "tests.engine.test_gui_browser._open"  # 舊考卷匯入的�
 Def = ast.FunctionDef | ast.AsyncFunctionDef
 Stored = ast.Assign | ast.AnnAssign | ast.NamedExpr
 Names = dict[str, set[str]]  # 一個作用域裡，名字對它是哪一檔的哪一支（全名；同一個名字綁了好幾次就全收）
+
+
+def _mentions(text: str, words: Iterable[str]) -> bool:
+    """字裡有沒有其中一個：沒有就不必剖。Python 認名字前先把全形、連字轉成一般寫法，這裡跟著轉；剖的時候照用原文。"""
+    said = unicodedata.normalize("NFKC", text)
+    return any(word in said for word in words)
 
 
 def _calls(node: ast.AST) -> list[ast.Call]:
@@ -144,6 +153,8 @@ def _means_anchor(value: ast.expr | None, module: str, names: Names, aliases: se
     """這個值就是那一條：原名、照抄的字串、``底座.NEVER_MATCHES``，或匯入時換了名字、存進別的變數的（``aliases``，全名）。"""
     if value is None:
         return False
+    if isinstance(value, ast.NamedExpr):  # 邊存邊傳：傳出去的就是右邊那個值
+        return _means_anchor(value.value, module, names, aliases)
     if _is_anchor(value) or (isinstance(value, ast.Attribute) and value.attr == "NEVER_MATCHES"):
         return True
     origins = _called(value, names) | ({f"{module}.{value.id}"} if isinstance(value, ast.Name) else set())
@@ -157,7 +168,7 @@ def _anchor_aliases(texts: dict[str, str]) -> set[str]:
         words = {"NEVER_MATCHES", "__aosr_keep_intercepting__", *(name.rsplit(".", 1)[-1] for name in aliases)}
         more = set[str]()
         for module, text in texts.items():
-            if not any(word in text for word in words):
+            if not _mentions(text, words):
                 continue
             read = _read(text, module)
             more |= {f"{module}.{name}" for name, origins in read.top.items()
@@ -173,7 +184,7 @@ def _anchor_aliases(texts: dict[str, str]) -> set[str]:
 
 def _anchor_dropped(text: str, module: str = "", aliases: set[str] | None = None) -> list[int]:
     """拿掉那一條的那幾行。``aliases`` 是整棵樹的別名（沒給就只看這一檔的）。"""
-    if "unroute" not in text:
+    if not _mentions(text, ["unroute"]):
         return []
     known = _anchor_aliases({module: text}) if aliases is None else aliases
     found = []
@@ -208,7 +219,7 @@ def _bare_openers(texts: dict[str, str]) -> set[str]:
 def _own_pages_dropping_routes(text: str, module: str = "", bare: set[str] | None = None) -> list[int]:
     """自己開頁、或經沒掛那一條的小工具（``bare``，沒給就只看這一檔的）開頁的函式裡拿掉 route 的那幾行；
     呼叫同一檔裡會拿掉 route 的小工具也算（拿掉寫在小工具裡一樣會卡）。"""
-    if "unroute" not in text and "times" not in text:
+    if not _mentions(text, ["unroute", "times"]):
         return []  # 沒有一種拿掉的寫法（見 _drops_a_route），不必剖
     read = _read(text, module)
     openers = _spelled(_bare_openers({module: text}) if bare is None else bare)
@@ -286,6 +297,35 @@ def test_the_anchor_is_recognised_under_any_name() -> None:
     let_go = [dropped("from tests.engine import _gui_browser_base as view", "view.OTHER"), dropped(f"from {base} import _open as alias", "alias"),
               dropped(f"from {base} import {name} as alias", "rooms", "rooms = '**/api/rooms'")]
     assert let_go == [[], [], []]
+
+
+def test_an_anchor_stored_inside_the_call_itself_is_seen() -> None:
+    """在 ``unroute`` 的引數裡邊存邊傳（``:=``），一層或好幾層、用位置或用關鍵字給，都是拿掉那一條；存別的東西不算。"""
+    first = "from tests.engine import _gui_browser_base as view\nfrom tests.engine._gui_browser_base import NEVER_MATCHES as alias\n"
+    said = ("url=(kept := view.NEVER_MATCHES)", "(kept := NEVER_MATCHES)", "(outer := (inner := view.NEVER_MATCHES))", "url=(outer := (inner := alias))",
+            "(kept := '**/__aosr_keep_intercepting__'), None", "(rooms := '**/api/rooms')", "url=(outer := (inner := view.OTHER))")
+    code = first + "def test_drop(page):\n" + "".join(f"    page.unroute({one})\n" for one in said)
+    assert _anchor_dropped(code) == [4, 5, 6, 7, 8]
+    stored = first + "def test_drop(page):\n    outer = (inner := alias)\n    page.unroute(outer)\n    page.unroute(inner)\n"
+    assert _anchor_dropped(stored) == [5, 6]
+
+
+def _wide(word: str) -> str:
+    """同一個名字的全形寫法：Python 讀名字前會轉回一般寫法，跑起來是同一個東西。"""
+    return "".join(chr(ord(letter) + 0xFEE0) if letter.isalpha() else letter for letter in word)
+
+
+def test_full_width_spellings_are_the_same_names() -> None:
+    """三處「字裡沒有就不必剖」的預篩都要先轉寫法再找，不然整檔被略過。"""
+    name, unroute, times = _wide("NEVER_MATCHES"), _wide("unroute"), _wide("times")
+    imported = f"from tests.engine._gui_browser_base import {name} as keep\ndef apply(page):\n    alias = keep\n    page.unroute(url=alias)\n"
+    called = f"def apply(page):\n    page.{unroute}(NEVER_MATCHES)\n    page.{unroute}_all()\n    page.{unroute}('**/a')\n"
+    assert (_anchor_dropped(imported), _anchor_dropped(called)) == ([4], [2, 3])
+    handed = {"tests.engine._kept": f"from tests.engine._gui_browser_base import {name} as {_wide('KEPT')}\n",
+              "tests.engine.test_one": "from tests.engine._kept import KEPT as gone\ndef apply(page):\n    page.unroute(gone)\n"}
+    assert _anchor_dropped(handed["tests.engine.test_one"], "tests.engine.test_one", _anchor_aliases(handed)) == [3]
+    own = "def test_a(browser):\n    page = browser.new_page()\n    page.{}\n"
+    assert [_own_pages_dropping_routes(own.format(drop)) for drop in (f"route('**/a', f, {times}=1)", f"{unroute}('**/a')", "route('**/a', f)")] == [[3], [3], []]
 
 
 def test_names_handed_on_by_another_file_are_followed() -> None:
