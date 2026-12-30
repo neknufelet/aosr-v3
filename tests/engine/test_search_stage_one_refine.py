@@ -36,6 +36,25 @@ def refine(store: SearchStore, compute: StageOneComputeFunction, probe: Identity
         engine_version=store.identity.program_fingerprint)
 
 
+@pytest.fixture(scope="module")
+def refined_rows(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """``ROWS`` 那一場用替身細算完的資料夾；要從「已經算完一次」開始的題各拿一份副本，不各算一遍。"""
+    with pytest.MonkeyPatch.context() as patch:
+        store = pool(tmp_path_factory.mktemp("refined"), patch, ROWS)
+        assert refine(store, search.FakeCompute(store, patch)).state == "done"
+    return store.path
+
+
+def _copy_of(done: Path, tmp_path: Path) -> SearchStore:
+    path = tmp_path / "searches" / done.name
+    shutil.copytree(done, path)
+    return SearchStore.open(path)
+
+
+def _saved_status(store: SearchStore) -> StageOneRefineStatus:
+    return StageOneRefineStatus.model_validate_json((store.path / "stage_one_refine.json").read_bytes())
+
+
 def test_selection_saved_before_compute_and_top_only_rerank(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = pool(tmp_path, monkeypatch, ROWS)
     before = snapshot(store)
@@ -106,9 +125,8 @@ def test_interrupt_resume_reuses_checked_results_and_matches_uninterrupted(tmp_p
     assert status.model_dump_json() == complete.model_dump_json()
 
 
-def test_changed_selection_rejected_without_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store = pool(tmp_path, monkeypatch, ROWS)
-    refine(store, search.FakeCompute(store, monkeypatch))
+def test_changed_selection_rejected_without_writes(tmp_path: Path, refined_rows: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _copy_of(refined_rows, tmp_path)
     lines = store.ledger_path.read_text().splitlines()
     doc = json.loads(lines[1]); doc["scores"][0] += .1; lines[1] = json.dumps(doc)
     store.ledger_path.write_text("\n".join(lines) + "\n")
@@ -173,10 +191,10 @@ def test_probe_change_opens_no_compute(tmp_path: Path, monkeypatch: pytest.Monke
     assert not fake.calls and not store.refine_dir.exists()
 
 
-def test_atomic_write_failure_keeps_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_atomic_write_failure_keeps_original(tmp_path: Path, refined_rows: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.search.stage_one_refine_record import save_stage_one_refine
-    store = pool(tmp_path, monkeypatch, ROWS)
-    status = refine(store, search.FakeCompute(store, monkeypatch))
+    store = _copy_of(refined_rows, tmp_path)
+    status = _saved_status(store)
     path = store.path / "stage_one_refine.json"
     before = path.read_bytes()
     import os
@@ -198,11 +216,11 @@ def test_atomic_write_failure_keeps_original(tmp_path: Path, monkeypatch: pytest
     assert not list(store.path.glob(".stage_one_refine.json.*"))
 
 
-def test_two_wave_subcommands_and_verification_schemes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_two_wave_subcommands_and_verification_schemes(tmp_path: Path, refined_rows: Path) -> None:
     from tests.engine.test_search_stage_one_worker import SCRIPT
-    store = pool(tmp_path, monkeypatch, ROWS)
-    # 先以替身製造驗證軸結果供子行程複製，之後刪除測試自己建立的細算檔。
-    prepared = refine(store, search.FakeCompute(store, monkeypatch))
+    store = _copy_of(refined_rows, tmp_path)
+    # 替身算好的驗證軸結果供子行程複製，之後刪掉這份副本裡的細算檔。
+    prepared = _saved_status(store)
     root = tmp_path / "commands"; root.mkdir()
     for entry in prepared.results:
         (root / f"template-{entry.trial_number}").write_bytes(store.refine_result_path(entry.trial_number).read_bytes())
@@ -257,9 +275,8 @@ def test_cli_error_exit_preserves_search_files(tmp_path: Path, monkeypatch: pyte
 
 @pytest.mark.parametrize("damage", ["missing", "wrong_origin", "changed_identity", "search_axis", "bad_peak_index",
     "bad_peak_index_after_unmeasured"])
-def test_resume_recomputes_bad_saved_verification(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
-    store = pool(tmp_path, monkeypatch, ROWS)
-    refine(store, search.FakeCompute(store, monkeypatch))
+def test_resume_recomputes_bad_saved_verification(tmp_path: Path, refined_rows: Path, monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+    store = _copy_of(refined_rows, tmp_path)
     target = store.refine_result_path(8)
     if damage == "missing":
         target.unlink()
@@ -378,7 +395,7 @@ if phase == "fem-slice":
         time.sleep(60)
     out.write_text("{}")
 else:
-    time.sleep(.3)
+    time.sleep(plan["scoring_s"])
     out.write_bytes((root / "ready" / out.name).read_bytes())
 row["end"] = time.monotonic()
 write()
@@ -397,9 +414,11 @@ def finished(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 class Finals:
-    """一場只差決賽那兩段附件的資料夾；``run`` 用正式計算器跑，子行程換成替身，答案照抄 ``finished``。"""
+    """一場只差決賽那兩段附件的資料夾；``run`` 用正式計算器跑，子行程換成替身，答案照抄 ``finished``。
 
-    def __init__(self, tmp_path: Path, finished: Path) -> None:
+    ``only`` 是這一題要考的那一段：另一段留著算好的存檔，不重算一遍。"""
+
+    def __init__(self, tmp_path: Path, finished: Path, only: str = "") -> None:
         self.path = tmp_path / "searches" / finished.name
         self.control = StageOneRefineStatus.model_validate_json((finished / "stage_one_refine.json").read_bytes())
         shutil.copytree(finished, self.path)
@@ -407,12 +426,12 @@ class Finals:
         self.root = tmp_path
         self.ready = finished / "verification"
         (self.path / "stage_one_refine.json").unlink()
-        for part in ("refined-real-walls-*", "refined-nearby-*"):
-            for path in self.store.refine_dir.glob(part):
+        for part, files in (("real", "refined-real-walls-*"), ("nearby", "refined-nearby-*")):
+            for path in self.store.refine_dir.glob(files) if only in ("", part) else ():
                 path.unlink()
 
     def run(self, part: str = "", trouble: dict[int, str] | None = None, *,
-            fem: FemCompute = FemCompute("gpu", WORKERS)) -> StageOneRefineStatus:
+            fem: FemCompute = FemCompute("gpu", WORKERS), scoring_s: float = 0.) -> StageOneRefineStatus:
         self.runs += 1
         self.root = self.tmp_path / f"run-{self.runs}"
         self.root.mkdir()
@@ -420,7 +439,7 @@ class Finals:
         script = self.root / "child.py"
         script.write_text(ROOM_CHILD)
         (self.root / "plan.json").write_text(json.dumps({"part": part, "trouble": trouble or {}, "first": FINALISTS[0],
-            "together": CARD_LIMIT if self.runs == 1 else 1,
+            "together": CARD_LIMIT if self.runs == 1 else 1, "scoring_s": scoring_s,
             "status": str(self.path / "stage_one_refine.json"), "stop": str(self.store.refine_stop_path)}))
         return refine(self.store, StageOneCompute(capabilities_path=self.root, engine_commit="test", search_id=self.store.search_id,
             fem_root=self.store.fem_path, identity=self.store.identity, runner=(sys.executable, str(script), "stage-one"),
@@ -483,7 +502,7 @@ def test_finalists_are_computed_side_by_side_without_mixing_rooms(
     _one_direction_blocked(monkeypatch, blocked)
     scenes = {real_walls_job(finals.store, number).scheme.scene.model_dump_json() for number in FINALISTS}
     assert len(scenes) == 1  # 前提：場景逐字相同，照場景分組的話會併成一大片
-    status = finals.run()
+    status = finals.run(scoring_s=.2)  # 合分留一段時間，合起來開幾支才看得出來
     assert status.state == "done"
     assert _card_lines(capsys) == ["顯卡 1 張", "顯卡，同時 2 個工作", "顯卡，同時 3 個工作"] * 2  # 兩段各照真的開到幾片記
     for part, sizes in (("real", dict.fromkeys(FINALISTS, 1)), ("nearby", dict.fromkeys(FINALISTS, 3) | {blocked: 2})):
@@ -511,7 +530,7 @@ def test_finalists_are_computed_side_by_side_without_mixing_rooms(
 def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finished: Path, part: str,
                                                           capsys: pytest.CaptureFixture[str]) -> None:
     """三間同時在算時其中一間壞掉：只有它記沒算成，另外四間照常存好；再跑一次只補它，顯卡紀錄也只有那一片。"""
-    finals = Finals(tmp_path, finished)
+    finals = Finals(tmp_path, finished, only=part)
     bad = FINALISTS[1]
     status = finals.run(part, {bad: "fail"})
     failed = next(row for row in finals.children("fem-slice", part) if row["number"] == bad)
@@ -534,7 +553,7 @@ def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finish
 def test_stop_beside_running_rooms_keeps_the_finished_one_and_resumes(tmp_path: Path, finished: Path, part: str,
                                                                       trouble: str) -> None:
     """第一間存好、別間還在算時按停止或程式換過：旁邊那幾間當場停掉、不記成沒算成，再跑一次只補沒算完的。"""
-    finals = Finals(tmp_path, finished)
+    finals = Finals(tmp_path, finished, only=part)
     first, bad, *beside = FINALISTS
     status = finals.run(part, {bad: trouble} | dict.fromkeys(beside, "hold"))
     slices = {cast(int, row["number"]): row for row in finals.children("fem-slice", part)}
@@ -552,6 +571,26 @@ def test_stop_beside_running_rooms_keeps_the_finished_one_and_resumes(tmp_path: 
     again = finals.run()
     assert _numbers(finals.children("fem-slice", part)) == FINALISTS[1:]
     assert again.state == "done" and finals.attached(again, part) == finals.attached(finals.control, part)
+
+
+def test_real_walls_result_linked_to_a_neighbours_error_log_is_not_reused(tmp_path: Path, finished: Path) -> None:
+    """第二間的真牆結果是連結，連到第一間的錯誤紀錄、內容核對得過：第一間一開算就會清空它，所以不沿用也不送算。"""
+    from aosr.search.stage_one_real_walls import real_walls_result_path, run_real_walls
+    store = Finals(tmp_path, finished, only="real").store
+    first, second = FINALISTS[:2]
+    result, log = real_walls_result_path(store, second), store.stderr_path_for(real_walls_result_path(store, first))
+    shell = load_stage_one_result(store.refine_result_path(second))
+
+    def not_called(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        raise AssertionError("連結不該送算")
+
+    log.write_bytes((finished / "verification" / result.name).read_bytes())
+    result.symlink_to(log.name)
+    with pytest.raises(ComputeFailed, match=f"{result.name}.*是連結"):
+        run_real_walls(store, second, not_called, .25, shell)
+    result.unlink()
+    log.replace(result)  # 對照：同一份內容放回一般檔，照舊沿用
+    assert run_real_walls(store, second, not_called, .25, shell).state == "scored"
 
 
 def test_processor_fallback_still_takes_one_room_at_a_time(tmp_path: Path, finished: Path) -> None:

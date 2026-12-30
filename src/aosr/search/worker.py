@@ -245,8 +245,8 @@ class _SliceRun:
 class CardTally:
     """幾個呼叫端分頭送片上同一張卡時，合起來真的開著幾片（#2235）；上限仍由規定表說。
 
-    開一片之前先數還活著的，加上這一片照規定表核，超過就不開；真的開起來、而且比先前都多才記一行。
-    沒開片就沒有紀錄，紀錄裡的數字都是當下真的開著的片數。算好的片（合分那一段）不上卡，不算在內。
+    開一片之前先數還活著的，加上這一片照規定表核，超過就不開。記的是另一個數：這一片開起來之後再數一次，
+    比先前都多才記一行；開檔那段時間別片剛好算完，就不算同時。沒開片就沒有紀錄。算好的片（合分那一段）不上卡，不算在內。
     """
 
     def __init__(self, stage: FemStage) -> None:
@@ -260,9 +260,10 @@ class CardTally:
         """開一片：進來時核過才放行，開好把那一片交回來登記。一次只准一片在開，數到的才不會是舊的。"""
         with self._lock:
             self._slices = [item for item in self._slices if still_running(item)]
-            alive = len(self._slices) + 1
-            checked_compute(self.stage, ActualCompute("gpu", alive, 1))
+            checked_compute(self.stage, ActualCompute("gpu", len(self._slices) + 1, 1))
+            earlier = tuple(self._slices)
             yield self._slices.append
+            alive = 1 + sum(still_running(item) for item in earlier)  # 這一片開起來了，先前的還活著才是真的同時
             if alive > self.most:
                 self.most = alive
                 checked_fem_compute(self.stage, device="gpu", processes=alive, threads_per_process=1, chosen_cpu=False)
