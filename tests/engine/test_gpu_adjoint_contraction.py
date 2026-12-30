@@ -32,6 +32,7 @@ from aosr.physics.direct_api import (
     BackendUnavailable, DirectContractError, DirectSolveError, DirectSolver, SweepResult, compare_sweeps,
 )
 from aosr.physics.fem_adjoint import BasisBlock, coefficient_sensitivity, gradient_differences, pressure_differences
+from aosr.physics.fem_slabs import named_failure
 from tests.engine._fake_cuda import CopyKind, FakeCuda, LibraryFailure
 from tests.engine.test_fem_adjoint import (
     FREQUENCIES, GRADIENT_RULER, PRESSURE_RULER, ROOMS, TARGET, Case, Complex, Real, _factory, _gpu, _hand_case, _made_case, _request, _room,
@@ -1243,12 +1244,12 @@ type Point = tuple[CodeType, int]
 
 
 def _codes() -> list[CodeType]:
-    """``gpu_resident_sweep`` 裡管拿與放的每一支函式（連巢狀的）、公開入口的那三支，加上標準庫 ``with`` 的進與出。"""
+    """``gpu_resident_sweep`` 裡管拿與放的每一支函式（連巢狀的）、公開入口的那三支、換名字的那一支，加上標準庫 ``with`` 的進與出。"""
     from aosr.physics import gpu_resident_sweep as resident
 
     block = contextlib._GeneratorContextManager
     found = [block.__enter__.__code__, block.__exit__.__code__, DirectSolver.solve.__code__, DirectSolver.close_model.__code__,
-             direct_api._OpenModel.close.__code__]
+             direct_api._OpenModel.close.__code__, inspect.unwrap(named_failure).__code__]
     for name, owner in vars(resident).items():
         if name in _HARMLESS or getattr(owner, "__module__", None) != resident.__name__:
             continue
@@ -1362,7 +1363,7 @@ def _points(hits: Counter[Point], *, every: bool) -> list[Point]:
     if every:
         return list(hits)
     checked = {code: {step.offset for step in dis.get_instructions(code) if step.opname in ("RESUME", "JUMP_BACKWARD")} | {
-        after.offset for before, after in pairwise(dis.get_instructions(code)) if before.opname.startswith("CALL")} for code, _ in hits}
+        after.offset for before, after in pairwise(dis.get_instructions(code)) if before.opname in ("CALL", "CALL_FUNCTION_EX")} for code, _ in hits}
     return [(code, offset) for code, offset in hits if offset in checked[code]]
 
 
@@ -1371,6 +1372,7 @@ def _points(hits: Counter[Point], *, every: bool) -> list[Point]:
 def test_an_interruption_before_any_instruction_loses_nothing(monkeypatch: pytest.MonkeyPatch, life: Callable[[FakeCuda], Steps], every: bool,
                                                               last: bool) -> None:
     """中斷不管落在哪一條指令前面：往外丟的就是它，沒有一塊拿了沒記、也沒有一塊放兩次。"""
+    _clean(monkeypatch)  # 假卡第一次用到核心才編，那一場會多走幾步標準庫；先編好，之後每一場走的才一樣
     clean = _Press()
     assert _press_during(monkeypatch, life, clean) is None
     points = _points(clean.hits, every=every)
@@ -1400,6 +1402,7 @@ def test_an_interruption_between_getting_a_block_and_writing_it_down_loses_nothi
         opened(this)
         cards[:] = [this]
 
+    _clean(monkeypatch)
     monkeypatch.setattr(Card, "__init__", opening)
     clean, observed = _Press(when=between), set[int]()
     assert _press_during(monkeypatch, life, clean) is None
@@ -1410,26 +1413,35 @@ def test_an_interruption_between_getting_a_block_and_writing_it_down_loses_nothi
     assert len(clean.hits) > 30 and observed == {0, 1}
 
 
-# 原本的錯怎麼樣都留不住的只有這幾條：``_given_back`` 剛接到它、還沒記下它是誰；收完了、正把它原樣丟出去。直譯器在這幾條上不會去看有沒有按中斷。
+# 收尾的那幾支只有這幾條留不住原本的錯：``_given_back`` 剛接到它、還沒記下它是誰；收完了、正把它原樣丟出去。直譯器在這幾條上不會去看有沒有按中斷。
 _EDGES = ("PUSH_EXC_INFO", "LOAD_GLOBAL", "CHECK_EXC_MATCH", "POP_JUMP_IF_FALSE", "STORE_FAST", "NOP",
-          "RAISE_VARARGS", "LOAD_CONST", "STORE_FAST", "DELETE_FAST", "RERAISE", "COPY", "POP_EXCEPT", "RERAISE")
-# 錯還在換成公開的名字（點名頻率、「顯卡不能用」），還沒開始收尾的那幾支。
-_NAMING = frozenset({"_GeneratorContextManager.__exit__", "ResidentSweep._contracting", "ResidentSweep._ready", "ResidentSweep.solve_gradient.<locals>.work"})
+          "LOAD_FAST", "RAISE_VARARGS", "LOAD_CONST", "STORE_FAST", "DELETE_FAST", "RERAISE", "COPY", "POP_EXCEPT", "RERAISE")
+# 還沒開始收尾、錯還在換成公開的名字（點名頻率、「顯卡不能用」）的那幾支也留不住。後面是其中真的會查中斷的有幾條：已知的洞，釘住不准變多。
+_NAMING = {"_GeneratorContextManager.__exit__": 2, "ResidentSweep.solve_gradient.<locals>.work": 0}
+_FAILURES = {
+    "縮約算到一半": ("merge_pieces", None, DirectSolveError, {"named_failure": 2}),
+    "縮約算到一半，求解器又放不掉": ("merge_pieces", "放掉cuDSS", DirectSolveError, {"named_failure": 2}),
+    "編縮約的核心": ("compile", None, BackendUnavailable, {"named_failure": 1, "ResidentSweep._contracting": 2}),
+    "搬縮約的表": ("同步", None, BackendUnavailable, {"named_failure": 1, "ResidentSweep._contracting": 2})}
 
 
-def _only_the_edges_replace(first: BaseException, clean: _Press, run: Callable[[_Press], BaseException | None], when: Callable[[], bool]) -> None:
-    """出事之後跑過的每一條指令，第一次與最後一次跑到時各按一次：最外層仍是原本那個錯（型別、整句、根因），中斷剛好附註一次；例外只有 ``_EDGES``。"""
+def _replacing(first: BaseException, clean: _Press, run: Callable[[_Press], BaseException | None],
+               when: Callable[[], bool]) -> tuple[dict[str, int], tuple[str, ...]]:
+    """出事之後跑過的每一條指令，第一次與最後一次跑到時各按一次：最外層要仍是原本那個錯（型別、整句、根因），中斷剛好附註一次、放不掉的最多一次。
+
+    回做不到的是哪幾支、各有幾條真的會查中斷，與 ``_given_back`` 裡做不到的是哪幾條。"""
     replaced, checked = set[Point](), _points(clean.hits, every=False)
     for at, turns in clean.hits.items():
         for press in [_Press(at, turn, when) for turn in {1, turns}]:
             caught = run(press)
             assert press.pressed and caught is not None, press.where
             notes = "".join(note for error in _reasons(caught) for note in getattr(error, "__notes__", ()))
-            if list(map(repr, _reasons(caught))) != list(map(repr, _reasons(first))) or notes.count("按一次") != 1:
+            if list(map(repr, _reasons(caught))) != list(map(repr, _reasons(first))) or notes.count("按一次") != 1 or notes.count("放不掉 cuDSS") > 1:
                 replaced.add(at)
-    found = [(code.co_qualname, step.opname, (code, step.offset) in checked) for code in {code for code, _ in replaced if code.co_qualname not in _NAMING}
-             for step in dis.get_instructions(code) if (code, step.offset) in replaced]
-    assert found == [("_given_back", name, False) for name in _EDGES]
+    counts = {code.co_qualname: sum((code, offset) in checked for other, offset in replaced if other is code) for code, _ in replaced}
+    edges = [step.opname for code in {code for code, _ in replaced if code.co_qualname == "_given_back"} for step in dis.get_instructions(code)
+             if (code, step.offset) in replaced]
+    return counts, tuple(edges)
 
 
 def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1445,32 +1457,36 @@ def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypa
     def failed() -> bool:
         return len(playing[-1].calls) >= cast(int, playing[-1].fail_at)
 
+    _clean(monkeypatch)
     clean = _Press(when=failed)
     first = _press_during(monkeypatch, life, clean)
     assert first is not None and "同步 失敗" in str(first) and not getattr(first, "__notes__", ()) and len(clean.hits) > 200
-    _only_the_edges_replace(first, clean, lambda press: _press_during(monkeypatch, life, press), failed)
+    assert _replacing(first, clean, lambda press: _press_during(monkeypatch, life, press), failed) == ({"_given_back": 0}, _EDGES)
 
 
-@pytest.mark.parametrize("where", ["縮約算到一半", "編縮約的核心", "搬縮約的表"])
+@pytest.mark.parametrize("where", _FAILURES)
 def test_an_interruption_during_the_cleanup_never_replaces_the_public_error(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
-    """同一件事從公開入口看：``DirectSolver.solve`` 往外丟的仍是點名 40.0 Hz 的那個錯。後面兩種先在裡面收過一次，才換成公開的名字。"""
-    case, playing = _hand_case(), list[FakeCuda]()
+    """同一件事從公開入口看：``DirectSolver.solve`` 往外丟的仍是點名 40.0 Hz 的那個錯。最後兩種先在裡面收過一次，才換成公開的名字。"""
+    case, playing, (name, stuck, kind, naming) = _hand_case(), list[FakeCuda](), _FAILURES[where]
 
     def life(fake: FakeCuda) -> Steps:
         solver = DirectSolver()
         asked = _request(case, solver.open_model(case.fixed), need=True, backend=_formal())
-        fake.fail_at = turn
+        fake.fail_at, fake.fail_on = turn, stuck if turn else None
         playing.append(fake)
         return lambda: solver.solve(asked), solver.close
 
-    turn = 10**9
+    def failed() -> bool:
+        return len(playing[-1].calls) >= turn
+
+    turn = 0
     assert _press_during(monkeypatch, life, _Press()) is None
     calls = playing[0].calls
     compiled = len(calls) - calls[::-1].index("compile")
-    turn = {"縮約算到一半": calls.index("merge_pieces") + 1, "編縮約的核心": compiled, "搬縮約的表": calls.index("同步", compiled) + 1}[where]
-    clean = _Press(when=lambda: len(playing[-1].calls) >= turn)
+    turn = compiled if name == "compile" else calls.index(name, compiled) + 1
+    clean = _Press(when=failed)
     first = _press_during(monkeypatch, life, clean)
-    assert isinstance(first, DirectSolveError if where == "縮約算到一半" else BackendUnavailable) and "40.0 Hz" in str(first)
-    assert isinstance(_reasons(first)[-1], LibraryFailure)
-    _only_the_edges_replace(first, clean, lambda press: _press_during(monkeypatch, life, press), lambda: len(playing[-1].calls) >= turn)
+    assert isinstance(first, kind) and "40.0 Hz" in str(first) and isinstance(_reasons(first)[-1], LibraryFailure)
+    assert len(getattr(first, "__notes__", ())) == (stuck is not None)
+    assert _replacing(first, clean, lambda press: _press_during(monkeypatch, life, press), failed) == (_NAMING | naming | {"_given_back": 0}, _EDGES)
     assert clean.hits[contextlib._GeneratorContextManager.__exit__.__code__, 0] == 1  # 整條路只剩換名字那一個 with；收尾的都不是

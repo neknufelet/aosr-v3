@@ -480,7 +480,7 @@ def _given_back[Thing](close: Callable[[], object], work: Callable[[], Thing]) -
         except BaseException as struck:
             troubles.append(struck)
             _put_away(close, failure, troubles, kept)
-        raise
+        raise failure  # 點名丟它：光寫 raise 丟的是「目前正在處理的那一個」，收拾途中被打斷過，那一格可能已經換人
 
 
 def _fetch[Thing](got: list[Thing], acquire: Callable[[], Thing]) -> Thing:
@@ -612,16 +612,14 @@ class Card:
         self._live: dict[int, DeviceArray] = {}
         self._scope = Scope()
         self.tools = _tools()
-        core = self.tools.core
-        self._device = core.Device(0)
+        self._device = self.tools.core.Device(0)
         self.enter()
+        _given_back(self._scope.close, self._open)
 
-        def work() -> None:
-            self._stream = self._scope.take(methodcaller("close"), self._device.create_stream)
-            self.stream = int(self._stream.handle)
-            self._kernels = self._compiled(core, _KERNELS, _KERNEL_NAMES)
-
-        _given_back(self._scope.close, work)
+    def _open(self) -> None:
+        self._stream = self._scope.take(methodcaller("close"), self._device.create_stream)
+        self.stream = int(self._stream.handle)
+        self._kernels = self._compiled(self.tools.core, _KERNELS, _KERNEL_NAMES)
 
     def _usable(self) -> None:
         """隔離了的卡什麼都不再給：配置、編核心、交位址之前都先過這一關，不然新拿的那一份從此也還不掉。收尾那幾支不過，它們照舊安靜地什麼都不做。"""
@@ -918,22 +916,21 @@ class _Columns:
         self._lengths: list[np.floating] = []
 
     def build(self) -> None:
+        _given_back(self.close, self._take_all)
+
+    def _take_all(self) -> None:
         card, matrix, columns = self._card, self._matrix, self.columns
         shape = matrix.size, columns
-
-        def work() -> None:
-            self._loads = card.empty(self._scope, "右側", np.complex128, shape)
-            self.solutions = card.empty(self._scope, "解", np.complex128, shape)
-            self._multiplied = card.empty(self._scope, "矩陣乘解", np.complex128, shape)
-            self._residual = card.empty(self._scope, "殘差", np.complex128, shape)
-            self._right = card.empty(self._scope, "單精度右側", np.complex64, shape, "F")
-            self._left = card.empty(self._scope, "單精度解", np.complex64, shape, "F")
-            self._parts = card.empty(self._scope, "殘差的分段", np.complex128, (self._chunks, columns))
-            self._sums = card.empty(self._scope, "殘差的分組", np.complex128, (self._groups, columns))
-            self._product = _Product(card, self._scope, matrix, self.solutions, self._multiplied)
-            self._factor = _Factor(card, self._scope, matrix, self._right, self._left)
-
-        _given_back(self.close, work)
+        self._loads = card.empty(self._scope, "右側", np.complex128, shape)
+        self.solutions = card.empty(self._scope, "解", np.complex128, shape)
+        self._multiplied = card.empty(self._scope, "矩陣乘解", np.complex128, shape)
+        self._residual = card.empty(self._scope, "殘差", np.complex128, shape)
+        self._right = card.empty(self._scope, "單精度右側", np.complex64, shape, "F")
+        self._left = card.empty(self._scope, "單精度解", np.complex64, shape, "F")
+        self._parts = card.empty(self._scope, "殘差的分段", np.complex128, (self._chunks, columns))
+        self._sums = card.empty(self._scope, "殘差的分組", np.complex128, (self._groups, columns))
+        self._product = _Product(card, self._scope, matrix, self.solutions, self._multiplied)
+        self._factor = _Factor(card, self._scope, matrix, self._right, self._left)
 
     def take(self, loads: NDArray[np.complex128]) -> None:
         """換一批右側（欄數一樣）。"""
@@ -1104,29 +1101,30 @@ class Contraction:
 
     def build(self) -> None:
         """排表、編核心、搬上卡、配暫存。排表與主機那兩塊在前：那時候還沒拿卡上任何東西，出事就沒有東西要還。"""
-        card, scope, sources, seats = self._card, self._scope, self._wanted.sources, self._columns - self._wanted.sources
+        sources, seats = self._wanted.sources, self._columns - self._wanted.sources
         packed, sampled = _pack(self._wanted.blocks, self._size), self._wanted.sampled.astype(np.int32)
         blocks, rows, pieces = len(packed.bounds) - 1, len(packed.nodes), len(packed.starts)
         self._bundles, self._rows, self._stored, self._pieces, self._blocks = len(packed.slices) - 1, rows, len(packed.values), pieces, blocks
         self._picked_host = np.empty((len(sampled), sources), dtype=np.complex128)
         self._products_host = np.empty((sources, seats, blocks), dtype=np.complex128)
+        _given_back(self.close, partial(self._take_all, packed, sampled))
 
-        def work() -> None:
-            card.ready_exact()
-            self._sampled = card.upload(scope, "取樣的自由度", sampled)
-            self._nodes = card.upload(scope, "縮約的自由度", packed.nodes)
-            self._slices, self._lengths = card.upload(scope, "片的起點", packed.slices), card.upload(scope, "列的長度", packed.lengths)
-            self._places, self._firsts = card.upload(scope, "列的次序", packed.places), card.upload(scope, "列那一塊的起點", packed.firsts)
-            self._inside, self._values = card.upload(scope, "小矩陣的欄號", packed.inside), card.upload(scope, "小矩陣的數值", packed.values)
-            self._starts, self._counts = card.upload(scope, "小段的起點", packed.starts), card.upload(scope, "小段的列數", packed.counts)
-            self._bounds = card.upload(scope, "係數的段界", packed.bounds)
-            self._near = card.empty(scope, "縮約要的解", np.complex128, (rows, sources))
-            self._wide = card.empty(scope, "小矩陣乘解", np.float64, (rows, sources, 4))
-            self._parts = card.empty(scope, "小段的部分和", np.float64, (pieces, sources * seats, 8))
-            self._picked = card.empty(scope, "取樣的解", np.complex128, (len(sampled), sources))
-            self._products = card.empty(scope, "伴隨乘積", np.complex128, (sources, seats, blocks))
-
-        _given_back(self.close, work)
+    def _take_all(self, packed: _Packed, sampled: NDArray[np.int32]) -> None:
+        card, scope, sources, seats = self._card, self._scope, self._wanted.sources, self._columns - self._wanted.sources
+        rows, pieces, blocks = self._rows, self._pieces, self._blocks
+        card.ready_exact()
+        self._sampled = card.upload(scope, "取樣的自由度", sampled)
+        self._nodes = card.upload(scope, "縮約的自由度", packed.nodes)
+        self._slices, self._lengths = card.upload(scope, "片的起點", packed.slices), card.upload(scope, "列的長度", packed.lengths)
+        self._places, self._firsts = card.upload(scope, "列的次序", packed.places), card.upload(scope, "列那一塊的起點", packed.firsts)
+        self._inside, self._values = card.upload(scope, "小矩陣的欄號", packed.inside), card.upload(scope, "小矩陣的數值", packed.values)
+        self._starts, self._counts = card.upload(scope, "小段的起點", packed.starts), card.upload(scope, "小段的列數", packed.counts)
+        self._bounds = card.upload(scope, "係數的段界", packed.bounds)
+        self._near = card.empty(scope, "縮約要的解", np.complex128, (rows, sources))
+        self._wide = card.empty(scope, "小矩陣乘解", np.float64, (rows, sources, 4))
+        self._parts = card.empty(scope, "小段的部分和", np.float64, (pieces, sources * seats, 8))
+        self._picked = card.empty(scope, "取樣的解", np.complex128, (len(sampled), sources))
+        self._products = card.empty(scope, "伴隨乘積", np.complex128, (sources, seats, blocks))
 
     def __call__(self, solutions: DeviceArray) -> tuple[NDArray[np.complex128], NDArray[np.complex128]]:
         """回（取樣那幾列、聲源那幾欄的解, ``[聲源, 座位, 係數]`` 的 ``uᵀ S_k w``）。
