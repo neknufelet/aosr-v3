@@ -630,15 +630,16 @@ def _cells(size: int, *cells: tuple[int, int, float]) -> csr_matrix[np.float64]:
 
 def _messy_parts() -> tuple[csr_matrix[np.float64], csr_matrix[np.float64], dict[str, csr_matrix[np.float64]],
                             tuple[RegionOperators, ...]]:
-    """每一種零件都有沒合併的重複格與沒排好的欄；剛度另外存了別的零件都沒有的零（含負零、加起來剛好是零的一對）。"""
+    """每一種零件都有沒合併的重複格與沒排好的欄；剛度另外存了別的零件都沒有的零（含負零、加起來剛好是零的一對、
+    排在所有真的有值的格後面的一個）。"""
     region = MediumRegion(np.zeros(0, dtype=np.int64), (1.3 + 0.7j,), (0.9 - 0.2j,))
     return (
-        _cells(4, (0, 1, 0.1), (0, 0, 1 / 3), (0, 1, 0.7), (0, 1, 1e-17), (1, 1, 2.1), (2, 2, 0.3), (3, 3, 1.7), (3, 3, 0.1),
-               (0, 3, 0.0), (1, 3, -0.0), (2, 0, 0.3), (2, 0, -0.3), (3, 0, 0.0)),
-        _cells(4, (0, 0, 0.1), (0, 0, 0.2), (0, 0, 0.7), (1, 1, 0.3), (2, 2, 0.6), (3, 3, 0.1), (3, 3, 0.2)),
-        {"b": _cells(4, (1, 2, 0.1), (1, 1, 0.3), (1, 2, 0.2)), "a": _cells(4, (1, 2, 0.7), (1, 2, 0.1)), "none": _cells(4)},
-        (RegionOperators(region, _cells(4, (3, 3, 0.1), (3, 2, 0.4), (3, 3, 0.2)), _cells(4, (3, 3, 0.3), (3, 3, 0.6))),
-         RegionOperators(region, _cells(4), _cells(4))))
+        _cells(5, (0, 1, 0.1), (0, 0, 1 / 3), (0, 1, 0.7), (0, 1, 1e-17), (1, 1, 2.1), (2, 2, 0.3), (3, 3, 1.7), (3, 3, 0.1),
+               (0, 3, 0.0), (1, 3, -0.0), (2, 0, 0.3), (2, 0, -0.3), (3, 0, 0.0), (4, 4, 0.0)),
+        _cells(5, (0, 0, 0.1), (0, 0, 0.2), (0, 0, 0.7), (1, 1, 0.3), (2, 2, 0.6), (3, 3, 0.1), (3, 3, 0.2)),
+        {"b": _cells(5, (1, 2, 0.1), (1, 1, 0.3), (1, 2, 0.2)), "a": _cells(5, (1, 2, 0.7), (1, 2, 0.1)), "none": _cells(5)},
+        (RegionOperators(region, _cells(5, (3, 3, 0.1), (3, 2, 0.4), (3, 3, 0.2)), _cells(5, (3, 3, 0.3), (3, 3, 0.6))),
+         RegionOperators(region, _cells(5), _cells(5))))
 
 
 def test_unmerged_repeated_cells_and_stored_zeros_match_the_cell_by_cell_sum() -> None:
@@ -654,7 +655,7 @@ def test_unmerged_repeated_cells_and_stored_zeros_match_the_cell_by_cell_sum() -
         for walls in ({"a": 410.0 - 77j, "b": 930.0 + 13j, "none": 500.0 + 0j}, {"a": None, "b": 610.0 + 0j, "none": None}):
             at = (walls, frequency, 1.2, 343.0, [(0.3 + 0.7j, -0.1 - 0.2j), (0.2 + 0j, 0.1 + 0j)])
             _assert_same_bits(actual.system(*at), expected.system(*at))
-    naive, stored = np.zeros((4, 4)), stiffness.tocoo()
+    naive, stored = np.zeros((5, 5)), stiffness.tocoo()
     naive[stored.row, stored.col] += stored.data
     assert naive[0, 1] == 1e-17 and actual.system({"a": None, "b": None, "none": None}, 1e-9, 1.2, 343.0,
                                                   [(0j, 0j), (0j, 0j)]).toarray()[0, 1].real == pytest.approx(0.8)
