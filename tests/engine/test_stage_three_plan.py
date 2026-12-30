@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import numpy as np
 import pytest
@@ -17,13 +15,11 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import run
 from aosr.gradient.boundary import scheme_patch_keys
 from aosr.gradient.material_gradient_ledger import objective_fingerprint
 from aosr.gui.gradient_jobs import GradientJobs
-from aosr.gui.surrogate_slots import slot_document, slot_key
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.physics.fem_reduced import ReducedModel, fixed_fields
+from aosr.physics.fem_reduced import fixed_fields
 from aosr.physics.wall_surfaces import wall_normal_impedances
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows, scheme_fixed_fields
@@ -33,7 +29,7 @@ from aosr.reporting.stage_three_plan import SIDE_WALL_SCATTERING_SOURCE, STAGE_T
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._six_category_plan_probe import plan_case
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 @pytest.fixture(scope="module")
 def capabilities() -> CapabilityTable:
@@ -139,47 +135,6 @@ def test_cut_corner_without_material_is_refused_before_the_mesh(capabilities: Ca
     with pytest.raises(ValueError, match=STAGE_THREE_CORNERS_TEXT) as caught:
         export_operators(_raw(), capabilities=capabilities, directivity=DIRECTIVITY)
     assert "back_left" in str(caught.value) and "back_right" in str(caught.value)
-
-
-def _model(scheme: Scheme, fixed: Scheme | None) -> ReducedModel:
-    """只帶配對會讀的那幾格的替身；斜牆照 ``fixed`` 那一份方案記（None＝長方體替身，沒有固定圖層）。"""
-    keys = scheme_patch_keys(scheme)
-    frequencies = _axis(scheme)[::9]
-    layers, impedances = ((), ()) if fixed is None else scheme_fixed_fields(fixed, frequencies)
-    return cast(ReducedModel, SimpleNamespace(
-        patch_keys=keys, matrices=SimpleNamespace(boundary=(None,)*len(keys)),
-        receiver_names=tuple(point.receiver_id for point in scheme.receiver_set.points), source_names=tuple(scheme.speakers),
-        density_kg_m3=scheme.scene.density_kg_m3, sound_speed_m_s=scheme.scene.sound_speed_m_s,
-        frequencies_hz=frequencies, fixed_layers=layers, fixed_impedances=impedances))
-
-
-def test_surrogate_with_other_slanted_walls_is_refused() -> None:
-    """抓：斜牆換了材質（網格雜湊不變）還拿舊替身開跑，或長方體的替身頂替非長方形房間的。"""
-    scheme = plan_case("whole")
-    points = run.scheme_points_hex(scheme)
-    run.check_surrogate_matches_scheme(_model(scheme, scheme), scheme, points)
-    other = plan_case("whole", corners={
-        "back_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 1300.0}},
-        "back_right": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 2200.0}}})
-    with pytest.raises(ValueError, match="斜牆"):
-        run.check_surrogate_matches_scheme(_model(scheme, other), scheme, points)
-    with pytest.raises(ValueError, match="斜牆"):
-        run.check_surrogate_matches_scheme(_model(scheme, None), scheme, points)
-    box = cases.scheme_case("whole")
-    run.check_surrogate_matches_scheme(_model(box, None), box, run.scheme_points_hex(box))
-
-
-def test_surrogate_slot_follows_the_plan_and_box_slots_stay() -> None:
-    """抓：同一個外框的長方體與非長方形房間（或換了斜牆材質）共用一格替身，或長方體的格子代號被加欄改掉。"""
-    box = cases.scheme_case("whole")
-    assert "plan" not in slot_document(box)
-    whole, corner = plan_case("whole"), plan_case("whole", corners={})
-    assert len({slot_key(box), slot_key(whole), slot_key(corner)}) == 3
-    # 斜牆只換散射：有限元素不看散射，同一份替身。
-    assert whole.scene.plan is not None
-    scattered: dict[str, object] = {str(name): {"material": item.material.model_dump(mode="json")}
-                 for name, item in (whole.scene.plan.corner_materials or {}).items()}
-    assert slot_key(plan_case("whole", corners=scattered)) == slot_key(whole)
 
 
 def test_slanted_wall_values_stay_out_of_the_ledger_fingerprint_bytes() -> None:

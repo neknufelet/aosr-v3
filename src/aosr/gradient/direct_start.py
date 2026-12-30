@@ -48,7 +48,7 @@ from aosr.gradient.direct_cuts import layers_at, wall_cuts
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
 from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
 from aosr.gradient.direct_reach import MaterialReach, scheme_reach
-from aosr.gradient.export_materials import materials_from_surfaces
+from aosr.gradient.export_materials import checked_design_identity, materials_from_surfaces
 from aosr.gradient.extra_depth import DepthSpan, InterfaceSlopes, KinkedGradient
 from aosr.gradient.fixed_surfaces import ranged_starts
 from aosr.gradient.folder_files import LEDGER_FILE, PREFLIGHT_FILE, RESULT_FILE
@@ -653,6 +653,7 @@ def final_schemes(folder: Path) -> FinalSchemes:
     designs = final_designs([(spec.surface_id, spec.preset_id) for spec in result.surfaces], setup.settings, setup.room.kept,
                             mount=setup.mount, fixed_surfaces=project.fixed_surfaces, max_depths=project.max_depths, table=setup.table,
                             ranges=project.ranges)
+    checked_design_identity(designs, setup.table)  # 匯出的材料要真的是結果檔寫的那個代號（#2216）
     theta = np.asarray([float.fromhex(value) for value in result.theta_hex], dtype=np.float64)
     scheme = setup.room.scheme
     scattering = {designs[index].surface_id: item for index, item in design_scattering_overrides(designs).items()}

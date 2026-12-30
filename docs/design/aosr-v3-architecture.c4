@@ -142,7 +142,7 @@ model {
           低頻的房間聲場（含阻尼模態）。處理器用 pydiso（MKL PARDISO）雙精度；
           顯卡用 cuDSS 單精度分解、再用處理器雙精度修正到殘差上限。
         '''
-        metadata { source 'src/aosr/physics/fem_helmholtz.py、fem_sweep.py、fem_full_gpu.py、fem_modal.py' }
+        metadata { source 'src/aosr/physics/fem_helmholtz.py、fem_sweep.py、gpu_factor.py、gpu_resident_sweep.py、fem_modal.py' }
       }
       ism = part '早期反射：鏡像法' {
         description '逐條反射路徑（含家具單次反射），每條路徑取該角度的牆面阻抗。'
@@ -182,17 +182,17 @@ model {
 
     gradient = layer 'gradient（第 8 層・第三階段材料）' {
       description '''
-        牆面切區貼材料，用 JAX 自動微分對整條可微鏈做梯度搜尋；先建「替身」（降階的有限元素模型）。
-        一份搜尋可以指定用哪張顯卡。搜尋完可另外開一跑（終點），用完整模型重算搜尋目標，並列一份正式評分。
+        牆面切區貼材料，用 JAX 自動微分對整條可微鏈做梯度搜尋；低頻直接解完整的有限元素模型，
+        貼上去的材料切成固定薄層。一份搜尋可以指定用哪張顯卡。搜尋完可另外開一跑（終點），把原方案與匯出的方案都交給正式 04 重算。
         跟 search 同一層，可以拿物理。
       '''
-      metadata { source 'src/aosr/gradient/__init__.py、cli.py（--gpu-index）、gpu_cards.py、surrogate_build.py、endpoint_run.py、endpoint_six.py；docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md' }
+      metadata { source 'src/aosr/gradient/__init__.py、cli.py（--gpu-index）、gpu_cards.py、direct_start.py、direct_objective.py、direct_finish.py、formal_04.py；docs/decisions/stage-three-gradient-search-objective-findings-and-template-rounds.md' }
     }
 
     gui = layer 'gui（第 9 層・本機網頁）' {
       description '''
         只收輸入、下指令、顯示引擎算好的結果；計算與評分一律走引擎。網頁行程自己固定用處理器。
-        搜尋、建替身、第三階段開成使用者層 systemd 服務；算一份方案、低頻模態附算、自訂房間由網頁直接開子行程。
+        搜尋、第三階段開成使用者層 systemd 服務；算一份方案、低頻模態附算、自訂房間由網頁直接開子行程。
       '''
       metadata { source 'src/aosr/gui/__init__.py、app.py、jobs.py、systemd_launcher.py、gpu_status.py、gradient_cards.py、room_model.py' }
     }
@@ -216,10 +216,10 @@ model {
     units = service '重計算服務（systemd 使用者單元）' {
       description '''
         網頁用 systemd-run --user 開：aosr-search- 開頭的是第一、二階段搜尋（上限 24G 記憶體），
-        aosr-gradient- 開頭的是建替身與第三階段（含終點，上限 32G）。這幾類服務按使用者合起來一次一件；
+        aosr-gradient- 開頭的是第三階段（含終點，上限 32G）。這幾類服務按使用者合起來一次一件；
         唯一例外：兩份第三階段搜尋各指定不同的顯卡，可以同時跑。網頁直接開的子行程不算在內。
       '''
-      metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py（24G）、gradient_jobs.py、gradient_cards.py（同時跑的規則）、gradient_start.py（自動分卡）、surrogate_builds.py' }
+      metadata { source 'src/aosr/gui/systemd_launcher.py、search_jobs.py（24G）、gradient_jobs.py、gradient_cards.py（同時跑的規則）、gradient_direct.py（自動分卡）' }
     }
 
     runs = service '單次計算子行程' {
@@ -230,7 +230,7 @@ model {
     gpu = device '顯卡 RTX 3060（現在一張）' {
       description '''
         JAX（CUDA 12）與 nvmath 的 cuDSS 分解器。規定表上用顯卡的：低頻有限元素（找房型、找擺位、算這間房、
-        自訂房間模型）、建替身、開跑前固定材料核對、第三階段搜材料、算終點。規定顯卡卻用不了就報錯，不默默改處理器。
+        自訂房間模型）、第三階段搜材料、算終點。規定顯卡卻用不了就報錯，不默默改處理器。
         第三階段搜尋能指定用哪一張，裝兩張時可以各跑一份；兩張同時跑還沒實測。
       '''
       technology 'jax[cuda12]、nvmath-python[cu12]'
@@ -248,11 +248,11 @@ model {
     data = store '使用者資料夾 ~/room-acoustic-data' {
       description '''
         schemes（方案）、scheme-views、designs、runs、results（結果）、views、searches（搜尋資料夾）、search-jobs、
-        search-openings、stage-one-handoffs、gradient（第三階段）、surrogates（替身）、modal-cache、modal-jobs、
+        search-openings、stage-one-handoffs、gradient（第三階段）、surrogates（舊替身，只留著不再讀寫）、modal-cache、modal-jobs、
         room-model 開頭的三個（自訂房間）、archive。
         不准在 repo 裡面；網頁開著時鎖住整個資料夾。
       '''
-      metadata { source 'src/aosr/gui/app.py（GuiSettings.data_dir）、__main__.py（hold_data_folder）；各資料夾名住 src/aosr/gui/ 的 search_jobs.py、search_openings.py、stage_one_handoff.py、gradient_jobs.py、surrogate_slots.py、modal_jobs.py、room_model.py、room_model_high.py、result_views.py、scheme_view.py' }
+      metadata { source 'src/aosr/gui/app.py（GuiSettings.data_dir）、__main__.py（hold_data_folder）；各資料夾名住 src/aosr/gui/ 的 search_jobs.py、search_openings.py、stage_one_handoff.py、gradient_jobs.py、modal_jobs.py、room_model.py、room_model_high.py、result_views.py、scheme_view.py' }
     }
 
     workdir = store '工作區 ~/aosr-v3-work' {

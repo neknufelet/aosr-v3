@@ -60,7 +60,7 @@ class Page(NamedTuple):
     def finish(self, job_id: str) -> None:
         """這一個搜尋做完了（假服務結束、離開碼 0、專案檔與結果都在）。"""
         from tests.engine._direct_page_case import write_project
-        from tests.engine.test_gui_gradient_jobs import _finish
+        from tests.engine._gradient_gui_cases import _finish
 
         write_project(self.data_dir, job_id)
         _finish(self.data_dir, self.launcher, self.client.get(f"{JOBS}/{job_id}").json(), 0)
@@ -888,3 +888,74 @@ def test_every_zone_may_be_searched(page: Page) -> None:
 
 def _bare_front(zones: dict[str, list[Record]]) -> None:
     zones["x0"][0]["material"] = zones["x0"][1]["material"]
+
+
+# ---- 連到別處的方案檔（#2216） ----
+
+def _linked(page: Page, outside: Path, relative: str) -> Path:
+    """把網頁資料夾裡的這一個搬到外面，原地換成連過去的連結；內容一個字都沒變。"""
+    place = page.data_dir / relative
+    place.rename(outside)
+    place.symlink_to(outside, target_is_directory=outside.is_dir())
+    return place
+
+
+@pytest.mark.parametrize("relative", (f"schemes/{ROOM}.json", f"designs/{ROOM}.json", "schemes", "designs"))
+def test_a_linked_scheme_is_never_read(page: Page, tmp_path: Path, relative: str) -> None:
+    """方案檔、設計設定或它們的資料夾是連到別處的連結：預覽講白話、不洩漏連到哪裡，也不留任何檔；預覽之後才換成連結的不開跑，
+    叫人重新預覽（那時就講原因）。換回真的檔就照常。"""
+    shown, outside = page.shown(), tmp_path / "別處"
+    place = _linked(page, outside, relative)
+    with nothing_written(page.data_dir):
+        said = str(_error(page.plan(), 400, "bad_request")["message"])
+        late = page.start(shown)
+    assert f"「{Path(relative).name}」是連結" in said and str(tmp_path) not in said
+    _error(late, 409, "plan_changed")
+    assert late.json()["plan"] is None and page.launcher.launched == [] and page.opened() == []
+    place.unlink()
+    outside.rename(place)
+    assert page.start(page.shown()).status_code == 200
+
+
+def test_a_link_to_nowhere_is_called_a_link(page: Page, tmp_path: Path) -> None:
+    """連到不存在的地方：講的是連結，不是「沒有這個方案」。"""
+    _linked(page, tmp_path / "別處", f"schemes/{ROOM}.json")
+    (tmp_path / "別處").unlink()
+    assert "是連結" in str(_error(page.plan(), 400, "bad_request")["message"])
+
+
+# ---- 重試終點不蓋掉改過的匯出方案（#2216） ----
+
+def test_an_edited_export_stops_the_retry_and_the_page_says_why(page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                capsys: pytest.CaptureFixture[str]) -> None:
+    """終點沒做完、匯出的方案被改過，再按一次終點：計算行程停下、檔不動；畫面講得出原因與怎麼做，每一步的紀錄裡有檔名。"""
+    import jax
+
+    from aosr import runtime
+    from aosr.gradient import direct_finish, worker
+    from tests.engine import _direct_page_case as case
+    from tests.engine._direct_search_case import one_plan, searched
+    from tests.engine._formal_case import StageFour, one_version
+
+    job_id = str(page.start(page.shown()).json()["job_id"])
+    page.finish(job_id)
+    root = page.data_dir / "gradient" / job_id / "root"
+    monkeypatch.setattr(runtime, "jax_settings", lambda: ("cpu", True))
+    with jax.enable_x64(), one_plan(), one_version():
+        shutil.rmtree(next(path for path in root.iterdir() if path.is_dir()))  # 換成真的跑完的一場
+        folder = searched(root / "search", 16000.0)
+        for index, code in ((1, 1), (2, 0)):
+            assert page.client.post(f"{JOBS}/{job_id}/endpoint", json={}, headers=VIEW).status_code == 200
+            stage_four = StageFour(code=code)
+            monkeypatch.setattr(direct_finish, "run_stage_four", lambda arguments, run=stage_four, **options: run(arguments))
+            assert worker.run_endpoint_worker(folder) == worker.EXIT_FAILED
+            case.write_log(page.data_dir, job_id, capsys.readouterr().err, index)
+            case.ended(page.data_dir, page.launcher, job_id, 1)
+            if index == 1:
+                (folder / "scheme-endpoint.json").write_text('{"user": "keep my edits"}', encoding="utf-8")
+    assert (folder / "scheme-endpoint.json").read_text(encoding="utf-8") == '{"user": "keep my edits"}' and stage_four.asked == []
+    seen = _items(page)[job_id]
+    reason, = cast(list[Record], cast(Record, seen["error"])["reasons"])
+    assert seen["state"] == "endpoint_failed" and "改名保留" in str(reason["said"]) and "重試" in str(reason["said"])
+    log = "\n".join(page.client.get(f"{JOBS}/{job_id}").json()["steps"][-1]["log_tail"])
+    assert "改名保留" in log and "scheme-endpoint.json" in log

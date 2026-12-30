@@ -22,8 +22,8 @@ from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchStore, candidate_name
 from tests.engine._gui_best_cases import best_result as best_result, search_origin
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve, _tick
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _serve, _tick
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _body, _finish, _folder, _jobs
 
 BANNED = re.compile(r"json|ledger|讀不到|外圈|服務不見|停止訊號|到這一跑|行程|帳本|狀態檔|離開碼|指紋|物理改過|評分：|跟現在相同|命令列|\.3dm|\.dae|[A-Za-z]{2,}")

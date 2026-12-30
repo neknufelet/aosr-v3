@@ -15,8 +15,8 @@ from playwright.sync_api import Browser, expect
 
 from aosr.search.layout import cloud_tilt_pose
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_cloud_late_browser import _read, _with_cloud
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_results_late_browser import _answer, _job, _placed, _rows

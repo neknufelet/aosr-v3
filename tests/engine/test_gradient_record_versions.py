@@ -12,7 +12,7 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from aosr.gradient import endpoint_run, folder_files, job_actions, legacy_documents, result_documents, search_documents
+from aosr.gradient import folder_files, job_actions, legacy_documents, result_documents
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import template_ledger as templates
 from aosr.gui.gradient_plan import DirectPlan, DirectRequest
@@ -21,7 +21,8 @@ from tests.engine._old_job_case import (
     GRADIENT_ID, Record, book, compact, direct_job, nothing_written, old_endpoint, old_header, old_job, old_plan, old_row, write_job,
     write_search,
 )
-from tests.engine.test_gui_gradient_jobs import NAME, _data
+from tests.engine._direct_gui_cases import _direct_data
+from tests.engine._gradient_gui_cases import NAME
 
 JOB = "1" * 32
 # 規格表（路 D 正本 §6.2 K3 與派工單）：檔名 → （版本格、字首、舊的、直解的）。這裡照規格手抄，不從產品那張表取。
@@ -145,9 +146,9 @@ def test_new_versions_never_reach_the_old_readers(tmp_path: Path) -> None:
         (tmp_path / name).unlink()
     (tmp_path / "project.json").write_bytes(_content("project", 1))
     with pytest.raises(folder_files.ReadOnlyFolder, match=folder_files.LEGACY_TEXT):
-        search_documents.read_direct_project(tmp_path)
+        result_documents.read_direct_project(tmp_path)
     with pytest.raises(folder_files.ReadOnlyFolder, match=folder_files.LEGACY_TEXT):
-        endpoint_run.read_direct_endpoint(tmp_path)
+        result_documents.read_direct_endpoint(tmp_path)
 
 
 def test_an_old_request_is_parsed_only_by_the_old_strict_list() -> None:
@@ -163,7 +164,7 @@ def test_an_old_request_is_parsed_only_by_the_old_strict_list() -> None:
 
 def test_history_tells_the_cases_apart(tmp_path: Path) -> None:
     """工作建了專案未生、缺伴、替身不在但結果可讀、混版、未知版本，分得開；讀的過程一個檔都不寫。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     early = write_job(data_dir, "2" * 32, NAME, codes=(None,))
     lonely = write_job(data_dir, "3" * 32, NAME, job={"batch": "a" * 32})
     write_search(lonely)
@@ -185,7 +186,7 @@ def test_history_tells_the_cases_apart(tmp_path: Path) -> None:
 
 
 def test_a_result_that_no_longer_matches_its_books_is_not_shown_as_readable(tmp_path: Path) -> None:
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     directory = write_job(data_dir, JOB, NAME)
     folder = write_search(directory)
     with (folder / "ledger.jsonl").open("ab") as stream:
@@ -199,7 +200,7 @@ def test_a_result_that_no_longer_matches_its_books_is_not_shown_as_readable(tmp_
 
 def test_actions_follow_standing_state_and_proof(tmp_path: Path) -> None:
     """舊的只准另算、混的與認不出的全不准；直解的照狀態給，清殘件另外要持有證明。"""
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     old = write_job(data_dir, JOB, NAME)
     write_search(old)
     assert job_actions.available_actions(old, "searched", owned=True) == ("recompute",)
@@ -244,13 +245,13 @@ def _direct_project(**changes: object) -> Record:
         "source_points": {"L": point}, "receiver_points": {"main": point}, "engine_commit": None, "started_at": "x"} | changes
     cuts = cast(dict[str, list[float]], whole["slab_cuts"])
     values = whole | {"slab_cuts": {name: tuple(at) for name, at in cuts.items()}}
-    draft = search_documents.DirectProject.model_construct(None, **values)
-    return whole | {"gradient_id": search_documents.direct_gradient_id(draft)}
+    draft = result_documents.DirectProject.model_construct(None, **values)
+    return whole | {"gradient_id": result_documents.direct_gradient_id(draft)}
 
 
 def test_the_new_project_has_no_surrogate_and_names_its_model(tmp_path: Path) -> None:
     """v2 寫得出、讀得回；舊替身的格子一格都收不進來；換模型、輸入版本、切面、殘差上限就是另一個資料夾名。"""
-    fields = search_documents.DirectProject.model_fields
+    fields = result_documents.DirectProject.model_fields
     gone = {"surrogate_path", "surrogate_manifest_sha256", "receipt_path", "receipt_sha256", "surrogate_physics_identity",
             "operators_digest", "surrogate_spot_check", "fixed_candidate_checks"}
     added = {"solver", "direct_model_digest", "slab_cuts", "refinement_target", "residual_limit", "start_check"}
@@ -259,15 +260,15 @@ def test_the_new_project_has_no_surrogate_and_names_its_model(tmp_path: Path) ->
     assert not gone & set(fields) and added | kept <= set(fields)
     whole = _direct_project()
     (tmp_path / "project.json").write_text(compact(whole), encoding="utf-8")
-    read = search_documents.read_direct_project(tmp_path)
+    read = result_documents.read_direct_project(tmp_path)
     assert read.slab_cuts == {"floor": (0.05, 0.1)}
     for extra in sorted(gone):
         with pytest.raises(ValidationError, match=extra):
-            search_documents.DirectProject.model_validate_json(compact(whole | {extra: "x"}))
+            result_documents.DirectProject.model_validate_json(compact(whole | {extra: "x"}))
     with pytest.raises(ValidationError, match="殘差超過上限"):
-        search_documents.DirectProject.model_validate_json(compact(whole | {"residual_limit": 1e-9}))
+        result_documents.DirectProject.model_validate_json(compact(whole | {"residual_limit": 1e-9}))
     with pytest.raises(ValidationError, match="由小到大"):
-        search_documents.DirectProject.model_validate_json(compact(whole | {"slab_cuts": {"floor": [0.1, 0.05]}}))
+        result_documents.DirectProject.model_validate_json(compact(whole | {"slab_cuts": {"floor": [0.1, 0.05]}}))
     others = [_direct_project(**change)["gradient_id"] for change in (
         {"direct_model_digest": "9" * 64}, {"input_version": "v-b"}, {"slab_cuts": {"floor": [0.05]}}, {"residual_limit": 2e-3},
         {"refinement_target": 1e-5})]
@@ -275,7 +276,7 @@ def test_the_new_project_has_no_surrogate_and_names_its_model(tmp_path: Path) ->
     assert _direct_project(started_at="y", engine_commit="z", scheme_path="second-scheme.json")["gradient_id"] == read.gradient_id
     for change in ({"direct_model_digest": "9" * 64}, {"mesh_hash": "other"}):
         with pytest.raises(ValidationError, match="資料夾名"):
-            search_documents.DirectProject.model_validate_json(compact(whole | change))
+            result_documents.DirectProject.model_validate_json(compact(whole | change))
 
 
 def test_the_new_input_hash_binds_solver_model_and_input_version() -> None:
@@ -309,16 +310,16 @@ def _solved_result(version: str, mount: str | None, **changes: object) -> Record
 
 def test_new_results_split_by_mount_and_carry_the_residual() -> None:
     """v10 剛背、v11 貼原牆，兩格求解品質都要有；安裝方式配錯版本、少一格、舊版多帶，都不收。"""
-    rigid, mounted = search_documents.DIRECT_RESULT_VERSION, search_documents.DIRECT_MOUNTED_RESULT_VERSION
+    rigid, mounted = result_documents.DIRECT_RESULT_VERSION, result_documents.DIRECT_MOUNTED_RESULT_VERSION
     assert (rigid[-4:], mounted[-4:]) == (".v10", ".v11")
     for version, mount in ((rigid, None), (mounted, "on_wall")):
-        read = search_documents.parse_result(compact(_solved_result(version, mount)).encode("utf-8"))
+        read = result_documents.parse_result(compact(_solved_result(version, mount)).encode("utf-8"))
         assert (read.max_residual, read.max_refinement_steps, read.mount) == (1e-6, 1, mount or "rigid")
     without = {name: value for name, value in _solved_result(rigid, None).items() if name != "max_residual"}
     for bad in (_solved_result(rigid, "on_wall"), _solved_result(mounted, None), without,
                 _solved_result("aosr.material_gradient_result.v8", None)):
         with pytest.raises(ValidationError):
-            search_documents.parse_result(compact(bad).encode("utf-8"))
+            result_documents.parse_result(compact(bad).encode("utf-8"))
 
 
 def test_the_new_endpoint_keeps_two_formal_runs() -> None:
@@ -329,7 +330,7 @@ def test_the_new_endpoint_keeps_two_formal_runs() -> None:
     whole = {"format_version": "aosr.material_gradient_endpoint.v7", "solver": "direct", "gradient_id": GRADIENT_ID,
              "result_ledger_sha256": "1" * 64, "result_template_ledger_sha256": "2" * 64, "result_sha256": "3" * 64,
              "chosen": formal("chosen"), "original": formal("original"), "finished_at": "x", "engine_commit": None}
-    record = endpoint_run.DirectEndpointRecord
+    record = result_documents.DirectEndpointRecord
     assert record.model_validate_json(compact(whole)).chosen.scheme_file == "chosen.json"
     for bad in (whole | {"original": formal("chosen")}, old_endpoint(b"", b"")):
         with pytest.raises(ValidationError):

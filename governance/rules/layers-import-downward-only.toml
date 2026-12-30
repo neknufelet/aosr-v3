@@ -167,10 +167,12 @@ dynamic_import_origins = [
 # 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
 # 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
 # 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
-# 今天真的還沒有東西的名單：看不出目的的啟動列。
+# 今天真的沒有東西的名單：看不出目的的啟動列；禁走的路與舊替身的讀者在替身拆掉時歸零（#2216）。
 declared_empty = [
   "launch_declared",
   "identity_additions",
+  "forbidden_paths",
+  "surrogate_readers",
 ]
 # 列管的方向：來源資料夾 -> 目的資料夾。
 boundary_directions = [
@@ -181,17 +183,14 @@ boundary_directions = [
 # 第三類：合法的計算下行，21 支目的檔。只是「這條線不用再找藉口」，蓋不過下面那兩道硬門；
 # 沒有人拿了就同批撤掉。
 calculation_targets = [
-  "gradient -> aosr.reporting.fem_reduced_scheme",
   "gradient -> aosr.reporting.validation",
   "gradient -> aosr.reporting.physics_identity",
   "gradient -> aosr.reporting.stage_three_plan",
   "gradient -> aosr.reporting.calculation_fingerprint",
-  "gradient -> aosr.reporting.import_closure",
   "gradient -> aosr.reporting.pipeline",
   "gradient -> aosr.reporting.compare",
   "gradient -> aosr.reporting.fem_devices",
   "gradient -> aosr.reporting.result",
-  "gradient -> aosr.reporting.closure_code",
   "gradient -> aosr.reporting.gpu_lease",
   "gradient -> aosr.reporting.scheme_coordinates",
   "search -> aosr.reporting.stage_one_result",
@@ -387,12 +386,10 @@ direct_core_modules = [
 ]
 direct_score_modules = [
   "aosr.gradient.direct_objective",
-  "aosr.gradient.six_category_chain",
   "aosr.gradient.six_category_gpu",
   "aosr.gradient.impedance_angles",
 ]
 direct_strategy_modules = [
-  "aosr.gradient.material_gradient",
   "aosr.gradient.template_rounds",
   "aosr.gradient.extra_depth",
   "aosr.gradient.descent",
@@ -422,10 +419,8 @@ direct_work_modules = [
   "aosr.gradient.material_gradient_loop",
   "aosr.gradient.template_segment",
   "aosr.gradient.search_steps",
-  "aosr.gradient.run",
   "aosr.gradient.cli",
   "aosr.gradient.worker",
-  "aosr.gradient.search_documents",
   "aosr.gradient.result_documents",
   "aosr.gradient.material_gradient_ledger",
   "aosr.gradient.template_ledger",
@@ -435,16 +430,9 @@ direct_work_modules = [
   "aosr.gradient.boundary",
   "aosr.gradient.gpu",
   "aosr.gradient.gpu_cards",
-  "aosr.gradient.gpu_preflight",
-  "aosr.gradient.gpu_reference",
   "aosr.gradient.frequency_batch",
   "aosr.gradient.material_checks",
   "aosr.gradient.fixed_candidates",
-  "aosr.gradient.endpoint",
-  "aosr.gradient.endpoint_six",
-  "aosr.gradient.endpoint_six_report",
-  "aosr.gradient.endpoint_run",
-  "aosr.gradient.report",
 ]
 direct_type_modules = [
   "aosr.gradient.surface_design",
@@ -497,7 +485,7 @@ strategy_forbidden = [
   "aosr.reporting.gpu_lease",
   "aosr.physics.gpu_factor",
 ]
-forbidden_paths = ["aosr.gradient.gpu_preflight -> aosr.gradient.run"]
+forbidden_paths = []
 
 # ── 舊替身：第一道門的禁止清單 ──
 # 退役盤點的整退檔逐支寫名字，不用「同一個開頭」的寫法：那會連要留下的完整求解也一起禁掉。
@@ -528,10 +516,10 @@ surrogate_modules = [
   "aosr.physics.fem_reduced_store",
 ]
 # 不是程式的那兩支：新鏈上的字串提到檔名（路徑最後一段）就紅。
-# 實體檔撤掉的那一批，把這裡改成只留檔名：禁令要留著，死路徑不留。
+# 實體檔已撤（#2216），只留檔名：禁令要留著，死路徑不留。
 surrogate_resources = [
-  "src/aosr/config/data/surrogate_training.toml",
-  "src/aosr/gui/static/surrogate_reason.js",
+  "surrogate_training.toml",
+  "surrogate_reason.js",
 ]
 # 混合檔：一半要留、一半是降階段。寫「模組=名字」，那支檔只要還定義或匯入任何一個名字，整檔就不准進新鏈；
 # 抽乾淨之後才准（降階建模的設定鍵也算名字，它們是設定類別的欄位）。
@@ -580,23 +568,19 @@ surrogate_mixed = [
 # （看不出用了哪幾格）。變數換名、當參數傳給別支函式、同一支檔另外開別份設定，都照資料實際從哪一份檔來算。留下來的只有完整解的殘差上限 build.full_solve_max_relative_residual；
 # `batch` 只在這一節裡算降階的，別處叫 batch 的不管。
 surrogate_setting_keys = [
-  "src/aosr/config/data/fem_reduced.toml=build.initial_impedance_count",
-  "src/aosr/config/data/fem_reduced.toml=build.initial_frequency_count",
-  "src/aosr/config/data/fem_reduced.toml=build.candidates_per_round",
-  "src/aosr/config/data/fem_reduced.toml=build.batch",
-  "src/aosr/config/data/fem_reduced.toml=build.stop_residual",
-  "src/aosr/config/data/fem_reduced.toml=build.max_full_solves",
-  "src/aosr/config/data/fem_reduced.toml=build.svd_relative_cutoff",
-  "src/aosr/config/data/fem_reduced.toml=build.greedy_seed",
-  "src/aosr/config/data/fem_reduced.toml=plan_room.stop_residual",
+  "fem_reduced.toml=build.initial_impedance_count",
+  "fem_reduced.toml=build.initial_frequency_count",
+  "fem_reduced.toml=build.candidates_per_round",
+  "fem_reduced.toml=build.batch",
+  "fem_reduced.toml=build.stop_residual",
+  "fem_reduced.toml=build.max_full_solves",
+  "fem_reduced.toml=build.svd_relative_cutoff",
+  "fem_reduced.toml=build.greedy_seed",
+  "fem_reduced.toml=plan_room.stop_residual",
 ]
-# 舊替身每一支的讀者，寫「舊替身 -> 原讀者=承接檔」。合法的計算下行裡還含舊替身的，讀者要全部寫在這裡，多一支就紅；
+# 舊替身已拆（#2216），名單歸零：再有讀者就紅。寫法是「舊替身 -> 原讀者=承接檔」。合法的計算下行裡還含舊替身的，讀者要全部寫在這裡，多一支就紅；
 # 其他舊替身平常不用寫，只有拆檔時才寫承接的那一支。原讀者要真的在範圍起點那一版讀過它。
-surrogate_readers = [
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.endpoint_run=aosr.gradient.endpoint_run",
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.run=aosr.gradient.run",
-  "aosr.reporting.fem_reduced_scheme -> aosr.gradient.surrogate_build=aosr.gradient.surrogate_build",
-]
+surrogate_readers = []
 # 降階段的名字與設定鍵：新鏈上任何一支檔（混合檔也算）定義、匯入、點屬性或當鍵去拿都紅，防止換一支檔名再端回來。
 surrogate_symbols = [
   "ReducedModel",
@@ -712,17 +696,8 @@ reason = "房間準備檔的命名規則住在報表資料夾，搜尋要認得�
 ticket = "#2206"
 expires = "2027-06-30"
 
-# 第二類：凍結線，13 桶 32 條，沒有到期日，只准變少。readers 逐筆寫「原讀者=承接檔」，一開始都指自己；
+# 第二類：凍結線，10 桶 21 條，沒有到期日，只准變少。readers 逐筆寫「原讀者=承接檔」，一開始都指自己；
 # 拆檔可以同一個原讀者多列幾個承接檔，要送審。原讀者跟範圍起點那張卡比，只准少不准多。歸零的桶同批撤掉。
-
-[[by_design]]
-source = "gradient"
-target = "aosr.reporting.display"
-readers = [
-  "aosr.gradient.endpoint_six_report=aosr.gradient.endpoint_six_report",
-  "aosr.gradient.holdout_score=aosr.gradient.holdout_score",
-]
-reason = "報告與留出查核的文字沿用同一套顯示換算"
 
 [[by_design]]
 source = "search"
@@ -764,23 +739,6 @@ readers = [
   "aosr.search.report=aosr.search.report",
 ]
 reason = "搜尋報告沿用低頻的顯示文字"
-
-[[by_design]]
-source = "gui"
-target = "aosr.physics.fem_reduced_store"
-readers = [
-  "aosr.gui.gradient_same=aosr.gui.gradient_same",
-  "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
-]
-reason = "最佳化材料頁讀舊替身的存檔；替身退出網頁時歸零"
-
-[[by_design]]
-source = "gui"
-target = "aosr.physics.fem_reduced_receipt"
-readers = [
-  "aosr.gui.surrogate_slots=aosr.gui.surrogate_slots",
-]
-reason = "最佳化材料頁讀舊替身的收據；替身退出網頁時歸零"
 
 [[by_design]]
 source = "gui"

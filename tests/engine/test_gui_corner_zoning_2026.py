@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import copy
 from functools import cache
 from pathlib import Path
 from typing import cast
@@ -30,7 +29,6 @@ from aosr.gui.measured_view import build_measured_view
 from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.reference_only import scheme_walls
 from aosr.gui.room_words import treated_words
-from aosr.gui.surrogate_slots import slot_document, slot_key
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_areas import draft_zone_areas, zone_areas
 from aosr.gui.zone_design import DesignSettings, effective_modes, read_design, write_design, zone_keys, zone_places
@@ -48,7 +46,8 @@ from tests.engine._corner_zoning_2026_room import (LOW_BOX, SIDE_BOX, WHOLE, ZON
                                                    treated_document, wool, write_demo, zoned_document)
 from tests.engine._plan_page import plan_page
 from tests.engine.test_corner_zone_measured_report_2026 import _constant, _corner_zoned, _second_table
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _jobs
 from tests.engine.test_measured_impedance import measured
 from tests.engine.test_stage_two_plan_room import _run
 
@@ -57,9 +56,6 @@ SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml")
 FRONTS: tuple[Front, ...] = ("x0", "xL", "y0", "yL")
 # 給人看的字裡不能出現的程式代號（角名、子圖層名、自動補滿的區代號、整面一區的鍵、外框牆名）。
 INTERNAL = ("front_", "back_", "@", "auto1", "whole_wall", "x0", "xL", "y0", "yL", "corner")
-# 對照組在 608cacfcf 實跑的替身格子代號（沒分區的示範房、01 給了右前斜牆整面材料的舊方案）。
-PLAIN_SLOT = "260cd717ad6554c157106bfbb9e1647099c8598ce547c24f639f881a1fec1e91"
-OLD_SLOT = "0286c81c4e6adc9ff9399990a48184fc5b85173b9a078e3b77a7d32f89507245"
 
 
 def _scene(doc: Doc) -> dict[str, object]:
@@ -230,26 +226,6 @@ def test_result_rows_and_build_list_give_each_corner_zone_its_own_place() -> Non
         ("front_left", (0.0, widths["front_left"]), (0.0, 1.2)), ("front_right", (0.0, widths["front_right"]), (0.0, 1.2))]
 
 
-def test_surrogate_slot_follows_the_corner_cut_and_nothing_else() -> None:
-    """替身分格只看斜牆的切法：換材料、換散射同一格；切線挪了換一格。沒分區的方案沒有這一格、代號跟舊程式逐位相同。"""
-    doc = zoned_document()
-    key = slot_key(Scheme.model_validate(doc))
-    widths = _widths(doc)
-    assert slot_document(Scheme.model_validate(doc))["corner_partitions"] == {
-        corner: [["z1", [0.0, widths[corner]], [0.0, 1.2]], ["auto1", [0.0, widths[corner]], [1.2, 2.8]]]
-        for corner in ("front_left", "front_right")}
-    assert slot_key(Scheme.model_validate(_treated())) == key
-    scattered = copy.deepcopy(doc)
-    _cells(scattered, "front_left")[0]["scattering"] = {"value": 0.6, "source": "考卷自編"}
-    assert slot_key(Scheme.model_validate(scattered)) == key
-    moved = copy.deepcopy(doc)
-    lower, upper = _cells(moved, "front_left")
-    lower["v_m"], upper["v_m"] = [0.0, 1.0], [1.0, 2.8]
-    assert slot_key(Scheme.model_validate(moved)) != key
-    plain = Scheme.model_validate(document())
-    assert "corner_partitions" not in slot_document(plain) and slot_key(plain) == PLAIN_SLOT
-
-
 # ---- 斜牆實測表：構造註記與實測段（a、b、c） ----
 
 def _mixed() -> Scheme:
@@ -403,7 +379,7 @@ def _whole_plan(doc: Doc) -> tuple[object, ...]:
 
 @pytest.mark.parametrize("case", ["plain", "old"])
 def test_rooms_without_corner_zones_keep_their_six_walls(case: str) -> None:
-    """沒分區的切角房、01 給了整面斜牆材料的舊方案：區清單、位置、面積、替身格子、房間文字、第三階段計畫、04 表與
+    """沒分區的切角房、01 給了整面斜牆材料的舊方案：區清單、位置、面積、房間文字、第三階段計畫、04 表與
     施工清單都跟舊程式（608cacfcf 實跑抄下）一樣。"""
     doc = document() if case == "plain" else _old_corner()
     scheme = Scheme.model_validate(doc)
@@ -412,7 +388,6 @@ def test_rooms_without_corner_zones_keep_their_six_walls(case: str) -> None:
     assert zone_places(scheme) == {wall: {} for wall in walls}
     side = 16.723818177180195 if case == "plain" else 13.159999999999997
     assert draft_zone_areas(doc)["yL"] == {"whole_wall": pytest.approx(side, abs=1e-12)}
-    assert slot_key(scheme) == (PLAIN_SLOT if case == "plain" else OLD_SLOT)
     assert treated_words(scheme) == ("牆面都是原樣，沒貼吸音材料" if case == "plain" else "貼了吸音材料：右前斜牆整面")
     assert _whole_plan(doc) == (walls, ("fixed", "fixed", "fixed", "search", "fixed", "fixed"), {"xL": 0.1}, ())
     design = DesignSettings(scheme_id=WHOLE)

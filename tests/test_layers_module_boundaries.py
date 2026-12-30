@@ -395,7 +395,7 @@ def test_version_tag_is_not_a_launch(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("target", [
-    "aosr.reporting.result", "aosr.gradient.material_gradient", "aosr.search.pick", "aosr.gui.app",
+    "aosr.reporting.result", "aosr.gradient.descent", "aosr.search.pick", "aosr.gui.app",
     "aosr.physics.report_anything", "aosr.physics.zone_fill", "aosr.physics.wall_surfaces", "aosr.scoring.six",
     "aosr.physics.plan_linings",
 ])
@@ -420,14 +420,14 @@ G = "aosr.gradient."
 
 
 @pytest.mark.parametrize("source,target", [
-    ("six_category_chain", G + "material_gradient"),   # 評分回頭拿找法
-    ("six_category_chain", G + "material_gradient_ledger"),
+    ("impedance_angles", G + "descent"),               # 評分回頭拿找法
+    ("impedance_angles", G + "material_gradient_ledger"),
     ("impedance_angles", "aosr.physics.direct_api"),
-    ("template_rounds", G + "endpoint"),               # 找法拿工作與終點
+    ("template_rounds", G + "direct_finish"),          # 找法拿工作與終點
     ("template_rounds", G + "gpu"),                    # 找法拿裝置
-    ("material_gradient", "aosr.physics.direct_api"),
+    ("descent", "aosr.physics.direct_api"),
     ("extra_depth", G + "material_gradient_ledger"),
-    ("gpu_preflight", G + "run"),                      # 前檢回頭拿總控
+    ("gpu", G + "search_steps"),                       # 卡上另列的禁走路：同在工作那一組，也不准回頭拿
 ])
 @pytest.mark.parametrize("detour", [False, True], ids=["直接", "隔一層"])
 def test_gradient_groups_flow_one_way(tmp_path: Path, source: str, target: str, detour: bool) -> None:
@@ -436,14 +436,14 @@ def test_gradient_groups_flow_one_way(tmp_path: Path, source: str, target: str, 
     files = {"physics.direct_api": "x = 1\n", rel: "x = 1\n", "materials.bridge": f"from {target} import x\n",
              "gradient.direct_cache": f"from {G}{source} import x\n",
              f"gradient.{source}": f"from {step} import x\n"}
-    hits = _hits(tmp_path, files)
+    hits = _hits(tmp_path, files, _set(forbidden_paths=[f"{G}gpu -> {G}search_steps"]))
     assert any(_src(f"gradient.{source}") in hit and f" {target}（" in hit for hit in hits), hits
 
 
 def test_gradient_groups_in_the_right_direction_are_green(tmp_path: Path) -> None:
-    files = {"physics.direct_api": "x = 1\n", "gradient.six_category_chain": "x = 1\n",
-             "gradient.material_gradient": f"from {G}six_category_chain import x\n",
-             "gradient.material_gradient_loop": f"from {G}material_gradient import x\nfrom {G}direct_start import y\n",
+    files = {"physics.direct_api": "x = 1\n", "gradient.impedance_angles": "x = 1\n",
+             "gradient.descent": f"from {G}impedance_angles import x\n",
+             "gradient.material_gradient_loop": f"from {G}descent import x\nfrom {G}direct_start import y\n",
              "gradient.direct_start": "from aosr.physics.direct_api import x as y\n",
              "gradient.cli": f"from {G}material_gradient_loop import x\n"}
     assert _hits(tmp_path, files) == []
@@ -609,7 +609,7 @@ _GOOD_ALLOW, _GOOD_BUCKET = _allow(["gui"], WALL), _bucket("gui", WALL, *_same("
     (_set(calculation_targets=["search->aosr.reporting.result"]), "看不懂"),
     (_set(calculation_targets=[{"source": "search"}]), "字串 list"),
     (_set(direct_stage="M9"), "M9"),
-    (_set(direct_score_modules=["aosr.gradient.material_gradient"]), "一支檔只准一組"),
+    (_set(direct_score_modules=["aosr.gradient.descent"]), "一支檔只准一組"),
     (_set(direct_new_modules=["aosr.gradient.nobody"]), "新檔沒有分組"),
 ])
 def test_broken_card_is_tool_broken_not_green(tmp_path: Path, change: Change, word: str) -> None:
@@ -637,7 +637,9 @@ def test_empty_scan_is_tool_broken(tmp_path: Path) -> None:
 
 # ── 九、混合檔與降階設定鍵（R1 M1、M2）──────────────────────────────────────
 
-SMALL = "src/aosr/config/data/fem_reduced.toml"
+DATA_FOLDER = "src/aosr/config/data"  # 替身那兩份設定檔已撤，這裡的樹是自編的
+SMALL = "/".join((DATA_FOLDER, "fem_reduced.toml"))
+TRAINING = "/".join((DATA_FOLDER, "surrogate_training.toml"))
 READ = f"import tomllib\nDATA = tomllib.load(open('{SMALL}', 'rb'))\n"
 
 
@@ -710,7 +712,7 @@ def test_reduction_entries_left_in_a_mixed_file_are_red(tmp_path: Path, module: 
 
 
 @pytest.mark.parametrize("module,body,word", [
-    ("physics.fem_reduced", "def safe() -> object:\n    return open('src/aosr/config/data/surrogate_training.toml')\n",
+    ("physics.fem_reduced", f"def safe() -> object:\n    return open('{TRAINING}')\n",
      "surrogate_training.toml"),
     ("physics.fem_reduced", f"def safe() -> object:\n    return open('{SMALL}')['build']['batch']\n", "build.batch"),
     ("gradient.frequency_batch", "class ReducedModel:\n    pass\n\n\ndef predict() -> type:\n    return ReducedModel\n",
@@ -749,25 +751,25 @@ def _display_on_top(*readers: str) -> Change:
 
 
 def test_old_work_file_may_not_lend_the_scheme(tmp_path: Path) -> None:
-    files = {**CLEAN, "gradient.run": "from aosr.reporting.scheme import plan_room\n",
-             START: CLEAN[START] + "from .run import plan_room\n"}
+    files = {**CLEAN, "gradient.search_steps": "from aosr.reporting.scheme import plan_room\n",
+             START: CLEAN[START] + "from .search_steps import plan_room\n"}
     borrowed, relayed = sorted(_hits(tmp_path, files, _with_scheme), reverse=True)
-    assert _src("gradient.run", 1) in borrowed and "不准借 aosr.reporting.scheme" in borrowed
+    assert _src("gradient.search_steps", 1) in borrowed and "不准借 aosr.reporting.scheme" in borrowed
     assert _src(START, 4) in relayed and "轉手拿到 aosr.reporting.scheme 的 plan_room" in relayed
 
 
 def test_old_work_file_may_not_lend_a_frozen_line(tmp_path: Path) -> None:
-    files = {**CLEAN, "reporting.display": "x = 1\n", "gradient.endpoint_six_report": "from aosr.reporting.display import x\n",
-             START: CLEAN[START] + "from .endpoint_six_report import x\n"}
-    _only(_hits(tmp_path, files, _display_on_top("aosr.gradient.endpoint_six_report")),
-          _src("gradient.endpoint_six_report", 1), "不准借 aosr.reporting.display")
+    files = {**CLEAN, "reporting.display": "x = 1\n", "gradient.material_checks": "from aosr.reporting.display import x\n",
+             START: CLEAN[START] + "from .material_checks import x\n"}
+    _only(_hits(tmp_path, files, _display_on_top("aosr.gradient.material_checks")),
+          _src("gradient.material_checks", 1), "不准借 aosr.reporting.display")
 
 
 def test_entry_that_reaches_direct_code_may_not_lend_either(tmp_path: Path) -> None:
-    files = {**CLEAN, "reporting.display": "x = 1\n", "gradient.endpoint_six_report": "from aosr.reporting.display import x\n",
-             "gradient.cli": "from .direct_start import KEEP\nfrom .endpoint_six_report import x\n"}
-    _only(_hits(tmp_path, files, _display_on_top("aosr.gradient.endpoint_six_report")),
-          _src("gradient.endpoint_six_report", 1), "不准借 aosr.reporting.display")
+    files = {**CLEAN, "reporting.display": "x = 1\n", "gradient.material_checks": "from aosr.reporting.display import x\n",
+             "gradient.cli": "from .direct_start import KEEP\nfrom .material_checks import x\n"}
+    _only(_hits(tmp_path, files, _display_on_top("aosr.gradient.material_checks")),
+          _src("gradient.material_checks", 1), "不准借 aosr.reporting.display")
 
 
 def test_scheme_own_insides_and_the_page_layer_stay_legal(tmp_path: Path) -> None:
@@ -961,22 +963,22 @@ def test_files_the_main_line_brought_are_not_ours(history: History) -> None:
     assert history.now({**grown, "config.note": ""}, _ENTRY_ON) == []
 
 
-OLD_RUN: Files = {**CLEAN, "gradient.run": "x = 1\n", "physics.tool": "x = 1\n",
-                  START: CLEAN[START] + "from .run import x\n"}
+OLD_RUN: Files = {**CLEAN, "gradient.search_steps": "x = 1\n", "physics.tool": "x = 1\n",
+                  START: CLEAN[START] + "from .search_steps import x\n"}
 
 
 @pytest.mark.parametrize("target", ["helper", "tool"], ids=["全新的檔", "舊檔新用法"])
 def test_old_file_on_the_direct_chain_may_not_grow_unclassified_lines(history: History, target: str) -> None:
     history.start(OLD_RUN, _with_scheme)
-    after = {**OLD_RUN, "physics.helper": "x = 1\n", "gradient.run": f"from aosr.physics.{target} import x\n"}
-    _only(history.now(after, _with_scheme), _src("gradient.run", 1), f"aosr.physics.{target}", "沒有分類")
+    after = {**OLD_RUN, "physics.helper": "x = 1\n", "gradient.search_steps": f"from aosr.physics.{target} import x\n"}
+    _only(history.now(after, _with_scheme), _src("gradient.search_steps", 1), f"aosr.physics.{target}", "沒有分類")
     assert history.now(after, _reachable(f"aosr.physics.{target}")) == []
 
 
 def test_lines_that_were_already_there_are_not_new(history: History) -> None:
-    before = {**OLD_RUN, "gradient.run": "from aosr.physics.tool import x\n"}
+    before = {**OLD_RUN, "gradient.search_steps": "from aosr.physics.tool import x\n"}
     history.start(before, _with_scheme)
-    assert history.now({**before, "gradient.run": "# 改字\nfrom aosr.physics.tool import x\n"}, _with_scheme) == []
+    assert history.now({**before, "gradient.search_steps": "# 改字\nfrom aosr.physics.tool import x\n"}, _with_scheme) == []
 
 
 SCHEME_FILE = "aosr.reporting.fem_reduced_scheme"
@@ -1192,13 +1194,13 @@ def test_borrowing_and_launching_the_scheme_are_both_seen(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("name,symbol,red", [
-    ("direct_cache", "plan_room", True), ("run", "plan_room", True), ("run", "Scheme", True),
+    ("direct_cache", "plan_room", True), ("search_steps", "plan_room", True), ("search_steps", "Scheme", True),
     ("direct_start", "plan_room", True), ("direct_start", "Scheme", False),
 ])
 def test_scheme_through_another_report_file_is_still_the_scheme(tmp_path: Path, name: str, symbol: str, red: bool) -> None:
     """直解的工作檔、它走得到的舊檔，隔一支報表檔去拿方案：跟直接拿同一個規矩。"""
-    files = {**CLEAN, "reporting.validation": "from aosr.reporting.scheme import Scheme, plan_room\n", "gradient.run": ""}
-    files[START] += "from .run import anything\n"
+    files = {**CLEAN, "reporting.validation": "from aosr.reporting.scheme import Scheme, plan_room\n", "gradient.search_steps": ""}
+    files[START] += "from .search_steps import anything\n"
     files[f"gradient.{name}"] = files.get(f"gradient.{name}", "") + f"from aosr.reporting.validation import {symbol}\n"
 
     def change(card: Card) -> None:
@@ -1295,14 +1297,11 @@ def test_filled_in_route_is_the_same_route(tmp_path: Path, call: str, red: bool)
 
 SETTINGS = _real_settings()
 FROZEN = {
-    ("gradient", "aosr.reporting.display"): "endpoint_six_report holdout_score",
     ("search", "aosr.reporting.display"): "crossover_record labels modal_record report report_calibration "
     "report_comparison report_modal stage_one_post_check stage_one_post_check_report",
     ("search", "aosr.reporting.modal_diagnosis_readout"): "report_modal stage_one_post_check_report",
     ("search", "aosr.reporting.furniture_display"): "report",
     ("search", "aosr.reporting.low_frequency_display"): "report",
-    ("gui", "aosr.physics.fem_reduced_store"): "gradient_jobs gradient_resumable gradient_same own_files surrogate_slots",
-    ("gui", "aosr.physics.fem_reduced_receipt"): "gradient_jobs gradient_resumable own_files surrogate_slots",
     ("gui", "aosr.physics.wall_surfaces"): "construction_notes_view material_curves measured_view",
     ("gui", "aosr.physics.report_zone_seams"): "measured_view",
     ("gui", "aosr.physics.report_measured"): "measured_view",
@@ -1388,9 +1387,24 @@ def test_real_card_borrowers_and_the_two_doors() -> None:
 
 
 def test_real_card_locks_the_old_readers_and_the_retired_settings() -> None:
-    """含舊替身的那支計算目的只有這五個讀者；混合設定檔除了完整解的殘差上限，其餘每一格都列入退役。"""
-    assert set(setting_strings(SETTINGS, "surrogate_readers")) <= set(LOCKED)
-    small = tomllib.loads((REPO / SMALL).read_text(encoding="utf-8"))
-    every = {f"{SMALL}={section}.{key}" for section, keys in small.items() for key in keys}
-    assert set(setting_strings(SETTINGS, "surrogate_setting_keys")) == every - {
-        f"{SMALL}=build.full_solve_max_relative_residual"}
+    """舊替身拆掉之後一個讀者都沒有；檔撤了，它那幾格設定照舊列入退役，誰再寫回來就紅。"""
+    assert setting_strings(SETTINGS, "surrogate_readers") == []
+    assert not (REPO / SMALL).exists()
+    build = ("initial_impedance_count", "initial_frequency_count", "candidates_per_round", "batch", "stop_residual",
+             "max_full_solves", "svd_relative_cutoff", "greedy_seed")
+    assert set(setting_strings(SETTINGS, "surrogate_setting_keys")) == {
+        "fem_reduced.toml=plan_room.stop_residual", *(f"fem_reduced.toml=build.{key}" for key in build)}
+
+
+def test_the_product_never_reaches_into_the_tests() -> None:
+    """產品零切回開關：``src/aosr`` 不匯入考卷，也沒有一個字提到拆掉的舊樹底座。"""
+    bad = []
+    for path in sorted((REPO / "src/aosr").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "old_stage_three" in text or "_old_base" in text:
+            bad.append(f"{path.name} 提到舊底座")
+        for node in ast.walk(ast.parse(text)):
+            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            bad += [f"{path.name}:{name}" for name in names if name.split(".")[0] == "tests"]
+    assert bad == []

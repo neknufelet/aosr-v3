@@ -20,21 +20,22 @@ import jax
 import numpy as np
 import pytest
 
-from aosr.gradient import endpoint_run, folder_files, formal_04, formal_verdict, report
+from aosr.gradient import folder_files, formal_04, formal_verdict
 from aosr.gradient.direct_finish import run_direct_endpoint
 from aosr.gradient.direct_report import endpoint_lines, report_text
 from aosr.gradient.formal_records import FORMAL_CATEGORIES
+from aosr.gradient.legacy_documents import read_legacy_endpoint
 from aosr.gradient.result_documents import DirectEndpointRecord, endpoint_stale_reasons, read_direct_endpoint
+from aosr.gui.zone_design import write_design
 from aosr.physics import fem_batch
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._formal_case import (
-    OTHER_SPEC, PURPOSE, SIX, SPEC, StageFour, as_scheme, changed_pressure, context, one_version, room, unsolved, wall_result,
+    OTHER_SPEC, SIX, SPEC, StageFour, as_scheme, changed_pressure, context, one_version, room, unsolved, wall_result,
 )
+from tests.engine._gradient_gui_cases import NAME, SEARCH, _design, _scheme
 from tests.engine._old_job_case import Record, compact, nothing_written, write_job, write_search
-from tests.engine.test_endpoint_six_rulers import SIX as OLD_SIX, _six
-from tests.engine.test_gui_gradient_jobs import NAME, _data
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -414,6 +415,27 @@ def test_the_comparison_identity_binds_everything_but_the_wall_materials() -> No
 
 # ---- 五、舊的只讀，新的寫 v7 ----
 
+def _data(tmp_path: Path) -> Path:
+    """網頁資料夾：一間分區的房與它的設計；舊工作的外殼抄這兩份。"""
+    data_dir, scheme = tmp_path / "data", _scheme()
+    for name in ("schemes", "designs"):
+        (data_dir / name).mkdir(parents=True)
+    (data_dir / "schemes" / f"{NAME}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+    write_design(data_dir, _design(SEARCH), scheme)
+    return data_dir
+
+
+def _old_six(version: int) -> Record:
+    """v5、v6 才有的六類那一格（數字自己編）：v5 照舊的那一組分數、沒有實作差的最後一類；v6 記低頻三軸。"""
+    axes: Record = ({"low_frequency_objective": 9.0, "proxy_db": 1.0} if version == 5 else {"low_frequency_axes": [1.0, 4.5, 2.5]})
+    scores: Record = {"categories": [3.0, 1.0, 0.5, 0.25, 0.75, 8.0], "objective_total": 12.0, "product_total": 12.0} | axes
+    compared: Record = {
+        "reduced": scores, "full": scores, "surrogate_difference": 0.0, "numpy_categories": [2.5, 1.0, 0.5, 0.5, 0.75, 41.0],
+        "numpy_total": 20.0, "numpy_unavailable_reason": None, "implementation_difference": 0.4375 if version == 5 else -8.0,
+        "implementation_categories": [0.5, 0.0, 0.0, -0.25, 0.0, None if version == 5 else -33.0]}
+    return {"search_range_hz": [30.0, 300.0], "product_range_hz": [20.0, 300.0], "endpoint": compared, "baseline": compared}
+
+
 def test_an_old_folder_is_refused_before_anything_is_written(tmp_path: Path) -> None:
     """舊流程、混版的資料夾：直解終點在寫任何檔、算任何 04 之前就拒絕；共用夾也不准開在舊資料夾裡。"""
     data_dir, run = _data(tmp_path), StageFour()
@@ -433,11 +455,11 @@ def test_an_old_folder_is_refused_before_anything_is_written(tmp_path: Path) -> 
 
 @pytest.mark.parametrize("version", (6, 5, 4, 3, 2))
 def test_old_endpoints_are_still_read_and_shown(tmp_path: Path, version: int) -> None:
-    """v2～v6 的舊終點照舊讀得回、照舊印替身那幾行（字由既有考卷逐字守）；讀的過程不寫檔，直解的讀者不收。"""
+    """v2～v6 的舊終點照舊讀得回（匯出的是哪一份方案、核的是哪一份結果），報告照舊認得出這是舊流程、講得出哪天算完；
+    讀的過程不寫檔，直解的讀者不收。當年逐頻比替身那幾行，現行報告不再印。"""
     document = json.loads(SNAPSHOT_JSON)["record"]
     if version >= 5:
-        old = version == 5
-        document["six_category"] = _six((*OLD_SIX[:5], None) if old else OLD_SIX, 0.4375 if old else -8.0, old=old).model_dump(mode="json")
+        document["six_category"] = _old_six(version)
     if version <= 3:
         for part in ("report", "baseline", "improvement"):
             del document[part]["below_scoring"]
@@ -445,15 +467,19 @@ def test_old_endpoints_are_still_read_and_shown(tmp_path: Path, version: int) ->
         for part in ("report", "baseline", "improvement"):
             for name in [name for name in document[part] if "proxy" in name or "objective_total" in name or "interior_max" in name]:
                 del document[part][name]
-    (tmp_path / "endpoint.json").write_text(compact(document | {"format_version": f"aosr.material_gradient_endpoint.v{version}"}), encoding="utf-8")
+    folder = write_search(write_job(_data(tmp_path), "1" * 32, NAME))
+    without = report_text(folder).splitlines()
+    written = document | {"format_version": f"aosr.material_gradient_endpoint.v{version}"}
+    (folder / "endpoint.json").write_text(compact(written), encoding="utf-8")
     with nothing_written(tmp_path):
-        lines = report._endpoint_section(endpoint_run.read_endpoint(tmp_path, legacy=True))
-        with pytest.raises(folder_files.ReadOnlyFolder):
-            read_direct_endpoint(tmp_path)
-        if version != 6:
-            with pytest.raises(ValueError, match="舊版只准報告讀"):
-                endpoint_run.read_endpoint(tmp_path)
-    assert any("替身" in line for line in lines) and any("完整" in line for line in lines)
+        read = read_legacy_endpoint(folder)
+        shown = report_text(folder).splitlines()
+        with pytest.raises(folder_files.ReadOnlyFolder, match=folder_files.LEGACY_TEXT):
+            read_direct_endpoint(folder)
+    assert read.model_dump() == {name: written[name] for name in type(read).model_fields}
+    assert read.format_version.endswith(f".v{version}") and read.exported_scheme == "scheme-endpoint.json"
+    assert "舊流程，只能看" in shown[0] and shown[:-1] == without[:-1]
+    assert shown[-1].startswith(f"終點 {document['finished_at']}：") and str(document["finished_at"]) not in "".join(without)
 
 
 # ---- 六、誰載入誰 ----
@@ -462,7 +488,7 @@ def test_the_page_can_judge_without_the_solver() -> None:
     """網頁行程要用的比較那一支不載入 JAX，也碰不到舊替身、搜尋本體與命令列。"""
     done = subprocess.run([sys.executable, "-c", "import sys, aosr.gradient.formal_verdict; print('\\n'.join(sorted(sys.modules)))"],
                           capture_output=True, text=True, check=True, env=dict(os.environ))
-    old = {"jax", "aosr.physics.fem_reduced", "aosr.reporting.fem_reduced_scheme", "aosr.gradient.run", "aosr.gradient.cli",
+    old = {"jax", "aosr.physics.fem_reduced", "aosr.reporting.fem_reduced_scheme", "aosr.gradient.search_steps", "aosr.gradient.cli",
            "aosr.gradient.frequency_batch", "aosr.gradient.direct_start"}
     assert not old & set(done.stdout.split())
 

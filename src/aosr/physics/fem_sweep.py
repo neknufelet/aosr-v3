@@ -2,8 +2,8 @@
 
 - 處理器：pydiso（MKL PARDISO）雙精度，同一個物件每頻 ``refactor``，右側逐一一維解——跟改之前同一串呼叫，
   所以單緒時逐位不變；核心數由 :func:`aosr.runtime.fem_compute` 決定（沒設＝舊的單緒）。
-- 顯卡：cuDSS 單精度分解（:func:`aosr.physics.fem_full_gpu.nvmath_factor`，第一頻 plan、之後 ``reset_operands``），
-  全部右側一次解，再在處理器上用雙精度殘差修正到既有的 ``full_solve_max_relative_residual``（跟建替身同一個上限，
+- 顯卡：cuDSS 單精度分解（:func:`aosr.physics.gpu_factor.nvmath_factor`，第一頻 plan、之後 ``reset_operands``），
+  全部右側一次解，再在處理器上用雙精度殘差修正到既有的 ``full_solve_max_relative_residual``（
   由入口登記進來；同一個修正迴圈 :func:`refine_to_limit`）；修不到、出現非有限數就報錯。顯卡不能用就丟 :class:`FemDeviceUnavailable`，
   不退回處理器。
 
@@ -142,7 +142,7 @@ def use_gpu_factory(factory: FactorFactory, *, max_relative_residual: float, ref
                     lock_path: Path) -> None:
     """計算入口（命令列，不在物理身分閉包裡）選了顯卡時登記真的顯卡分解器與修正上限；考卷登記假的。
 
-    上限由入口讀建替身完整解那一格（``fem_reduced.toml`` 的 ``full_solve_max_relative_residual``）交進來，
+    上限由入口讀完整解那一格（``full_solve.toml`` 的 ``full_solve_max_relative_residual``）交進來，
     這一支不讀設定檔：它在物理與模態身分的閉包裡，多讀一份設定檔就多一個會讓舊結果失效的開關。
     """
     _GpuFactory.factory = factory

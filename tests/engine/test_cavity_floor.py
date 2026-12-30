@@ -22,10 +22,10 @@ from pydantic import TypeAdapter, ValidationError
 from aosr.config.material_gradient import ExportSettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import endpoint
+from aosr.gradient import export_materials
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.fixed_surfaces import ranged_starts
-from aosr.gradient.material_gradient import FloatVector, baseline_theta, is_feasible
+from aosr.gradient.descent import FloatVector, baseline_theta, is_feasible
 from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials import library
@@ -100,7 +100,7 @@ def _theta(designs: tuple[SurfaceDesign, ...], cavity: float) -> np.ndarray:
 
 def _exported_cavity(designs: tuple[SurfaceDesign, ...], cavity: float, settings: MaterialGradientSettings) -> float:
     """真的走終點匯出（``materials_from_surfaces``），回 x0 那一面匯出構造裡的空腔（沒有空氣層是 0）。"""
-    material = endpoint.materials_from_surfaces(designs, _theta(designs, cavity), settings)[Wall.from_name(FACE)]
+    material = export_materials.materials_from_surfaces(designs, _theta(designs, cavity), settings)[Wall.from_name(FACE)]
     assert isinstance(material, Assembly)
     return sum(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer))
 
@@ -152,8 +152,8 @@ def test_1237_c_zone_cavity_range_narrows_the_real_start_and_export() -> None:
     assert design.lower == (porous[0], low)
     assert design.upper == (porous[1], high)
     theta = baseline_theta(designs, ranged_starts(designs, ranges))
-    assert next(spec for spec in endpoint.surface_specs(designs, theta) if spec.surface_id == FACE).cavity_m == high
-    material = endpoint.materials_from_surfaces(designs, theta, SETTINGS)[Wall.from_name(FACE)]
+    assert next(spec for spec in export_materials.surface_specs(designs, theta) if spec.surface_id == FACE).cavity_m == high
+    material = export_materials.materials_from_surfaces(designs, theta, SETTINGS)[Wall.from_name(FACE)]
     assert isinstance(material, Assembly)
     assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (high,)
 
@@ -174,20 +174,20 @@ def test_1237_a_cavity_at_the_accepted_floor_survives_export(
     designs = _zone_designs(settings, (minimum, 0.05), tmp_path)
     theta = _in_precision(_theta(designs, minimum), dtype)
     assert is_feasible(theta, designs)
-    material = endpoint.materials_from_surfaces(designs, theta, settings)[Wall.from_name(FACE)]
+    material = export_materials.materials_from_surfaces(designs, theta, settings)[Wall.from_name(FACE)]
     assert isinstance(material, Assembly)
     assert tuple(layer.thickness_m for layer in material.layers if isinstance(layer, AirLayer)) == (float(dtype(minimum)),)
-    exported = endpoint.exported_theta(designs, theta, settings)
+    exported = export_materials.exported_theta(designs, theta, settings)
     assert exported.dtype == theta.dtype
     np.testing.assert_array_equal(exported, theta)
 
     thinner = float(np.nextafter(dtype(minimum), dtype(0.0)))
     optional = _zone_designs(settings, (0.0, 0.05), tmp_path)
     theta = _in_precision(_theta(optional, thinner), dtype)
-    thin_material = endpoint.materials_from_surfaces(optional, theta, settings)[Wall.from_name(FACE)]
+    thin_material = export_materials.materials_from_surfaces(optional, theta, settings)[Wall.from_name(FACE)]
     assert isinstance(thin_material, Assembly)
     assert all(not isinstance(layer, AirLayer) for layer in thin_material.layers)
-    np.testing.assert_array_equal(endpoint.exported_theta(optional, theta, settings), _in_precision(_theta(optional, 0.0), dtype))
+    np.testing.assert_array_equal(export_materials.exported_theta(optional, theta, settings), _in_precision(_theta(optional, 0.0), dtype))
 
 # ---- 判法與拒收句（一份判法，四個地方叫） ----
 

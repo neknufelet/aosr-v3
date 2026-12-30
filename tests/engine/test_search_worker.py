@@ -17,7 +17,7 @@ from aosr.reporting.result import SchemeResult
 from aosr.runtime import child_process_env
 from aosr.search.run import CandidateJob
 from tests.engine._search_worker_cases import SCRIPT, SLICE_SCRIPT, prepared_result
-from tests.engine.test_compute_devices import THREAD_SETTINGS, change_reflection_table, forbid_child_spawn
+from tests.engine._compute_device_cases import THREAD_SETTINGS, change_reflection_table, forbid_child_spawn
 from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 if TYPE_CHECKING:

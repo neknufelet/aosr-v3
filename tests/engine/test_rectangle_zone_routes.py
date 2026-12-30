@@ -13,7 +13,7 @@ from typing import cast
 import pytest
 
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import endpoint
+from aosr.reporting import scheme_coordinates
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics import report_io, report_surfaces
 from aosr.physics.report_measured import measured_seams
@@ -33,7 +33,7 @@ def test_calculating_and_display_entries_refuse_rectangles(tmp_path: Path, entry
     inputs = report_io.load_input_document(pair(scheme), CAPABILITIES, DIRECTIVITY)
     with pytest.raises(report_surfaces.RectangleZonesUnsupported, match=r"ceiling.*分區還不支援這一頁／這一路"):
         if entry == "gradient-endpoint":
-            endpoint.scene_with_materials(scheme.scene, {wall: ConstantImpedance(impedance_pa_s_m=1000.0) for wall in Wall.all()})
+            scheme_coordinates.scene_with_materials(scheme.scene, {wall: ConstantImpedance(impedance_pa_s_m=1000.0) for wall in Wall.all()})
         elif entry == "seams":
             measured_seams(inputs.surface_zones_by_wall, density_kg_m3=1.2, sound_speed_m_s=343.0)
         elif entry == "text":

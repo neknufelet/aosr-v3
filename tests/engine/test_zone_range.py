@@ -310,7 +310,7 @@ def test_zone_range_absent_keeps_the_zone_page_reply_byte_for_byte() -> None:
 
 
 def test_zone_range_absent_keeps_plan_and_designs_byte_for_byte() -> None:
-    """抓沒寫範圍時計畫、開跑參數或起跑設計多了東西。舊流程的帳本標頭、資料夾名、project.json 與預覽回覆在 test_old_flow_controls.py。"""
+    """抓沒寫範圍時計畫、開跑參數或起跑設計多了東西。"""
     plan = control_plan()
     designs = start_designs(control_scheme(), SETTINGS, presets_table(), plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
                             caps=dict(plan.max_depths), allowed=dict(plan.allowed), capabilities=CAPABILITIES, directivity=DIRECTIVITY,

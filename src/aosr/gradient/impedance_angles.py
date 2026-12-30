@@ -1,6 +1,6 @@
-"""3.1 評分的材料那一側：設計 → 四路阻抗、散射；只取設計、材料與純計算，不碰找法、求解器或替身。
+"""3.1 評分的材料那一側：設計 → 四路阻抗、散射；只取設計、材料與純計算，不碰找法、求解器。
 
-直解與舊替身鏈共用這一份（:mod:`~aosr.gradient.six_category_chain` 照原名接出去）。四路是有限元素、正入射、逐角早反射、
+四路是有限元素、正入射、逐角早反射、
 Paris，順序照 :func:`~aosr.scoring.six_category_jax.six_category_costs`；逐角求值遇到空角表不呼叫材料求值器。
 """
 from __future__ import annotations

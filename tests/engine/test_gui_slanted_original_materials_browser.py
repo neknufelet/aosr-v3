@@ -9,7 +9,7 @@ from aosr.reporting.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_step import in_step, show_setup_tab, show_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
-from tests.engine.test_gui_gradient_jobs import _jobs
+from tests.engine._gradient_gui_cases import _jobs
 from tests.engine.test_gui_initial_materials_corners_browser import HARD_SURFACE_LABEL, _mount, _row, _zero_plan
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone
@@ -72,8 +72,7 @@ def test_03_start_freezes_the_saved_slanted_wall_treatment(tmp_path: Path) -> No
     path = _write(tmp_path, document)
     design = DesignSettings(scheme_id=ROOM, zones={"y0": {"whole_wall": ZoneDesign(mode="search")}})
     write_design(tmp_path, design, Scheme.model_validate(document))
-    # 開跑凍結的快照就是這一份字（``gradient_direct`` 原樣寫進 scheme.json）。直解這一版還不收斜牆的房，從讀方案那一支考；
-    # 舊流程真的開跑再讀快照的原題在 test_gui_gradient_start_slanted.py。
+    # 開跑凍結的快照就是這一份字（``gradient_direct`` 原樣寫進 scheme.json）。直解這一版還不收斜牆的房，從讀方案那一支考。
     frozen = Scheme.model_validate_json(_jobs(tmp_path, FakeLauncher()).inputs(ROOM)[0])
     assert frozen.scene.plan is not None and frozen.scene.plan.corner_materials is not None
     assert frozen.scene.plan.corner_materials["front_left"].material.model_dump(mode="json") == SAVED_TREATMENT

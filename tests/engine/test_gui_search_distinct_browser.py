@@ -15,7 +15,7 @@ from aosr.search.store import SearchStore, candidate_name, refine_result_name
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._ranking_fixtures import _candidate, _reverberation
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve, _shot
+from tests.engine._gradient_browser_cases import _serve, _shot
 from tests.engine.test_gui_search_jobs import NAME, _body, _done_status, _finish, _folder, _jobs
 
 

@@ -220,9 +220,7 @@ def _small_text(page: Page) -> list[dict[str, object]]:
 
 
 def _laid_out(page: Page) -> None:
-    """等頁面排到最後的樣子再量：底下結果列那一行「這份切法第一次挑…」（替身，#zone-surrogate）晚一點才出現，出現後結果列變高、
-    面板中段跟著變矮（1280 寬從 407 px 變 380 px）；先量會量到比使用者看到的多一筆。"""
-    page.wait_for_function("document.querySelector('#zone-surrogate') !== null", timeout=15000)
+    """等頁面排好再量。"""
     page.evaluate(_TWO_FRAMES)
 
 

@@ -14,9 +14,8 @@ from typing import cast
 from aosr.gradient import folder_files, template_rounds
 from aosr.gui import gradient_follow
 from aosr.gui.gradient_follow import RIGID_BASELINE_WARNING, template_tries
-from aosr.gui.gradient_plan import GradientRequest
 from aosr.gui.wall_words import wall_words
-from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design, write_design
+from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_result import (
     baseline_warning, original_walls, replaced_unseen, replaced_unseen_note, replaced_unseen_text)
 from aosr.gui.zone_result_routes import UNWRAP_NOTE, unwrap_notes
@@ -27,8 +26,6 @@ from aosr.config.paths import config_path
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._zone_result_cases import mounted, original_x0
 from tests.engine._zoned_report_cases import split_x0, with_x0
-from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs, _scheme
 
 ENTRY = next(entry for entry in builtin_entries() if isinstance(entry, FixedEntry) and entry.id == "glass_wool_48k_50mm")
 
@@ -78,87 +75,6 @@ def test_result_page_names_the_swapped_zone_and_says_nothing_extra_with_an_origi
     original = original_walls(with_x0(split_x0(original_x0(), original_x0())), scheme,
                               capabilities=load_capabilities(config_path("capabilities.toml")), directivity=DIRECTIVITY)
     assert unwrap_notes(original, scheme, design, library) == []
-
-
-def _swap_design_zone(data_dir: Path) -> None:
-    """考卷那份 zoned 方案的 x0 r0_c1（固定）整個換成材料庫的固定材料，設計設定原樣。"""
-    path = data_dir / "schemes" / f"{NAME}.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    zone = next(item for item in document["scene"]["surface_zones_by_wall"]["x0"] if item["id"] == "r0_c1")
-    zone["material"] = ENTRY.surface_material().model_dump(mode="json")
-    path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
-
-
-def drop_adopted_original(data_dir: Path, name: str) -> None:
-    """#1742 起採用會自動把新方案的原方案指回開跑那一刻的房間，提醒就不出現。考「沒指原方案時提醒怎麼講」的題目
-    用這一支把新方案設計設定的原方案清掉，模擬 #1742 之前存成的舊資料或人手清掉。"""
-    design = read_design(data_dir, name)
-    assert design is not None and design.original_scheme_id is not None
-    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
-    write_design(data_dir, design.model_copy(update={"original_scheme_id": None}), scheme)
-
-
-def test_preview_and_job_detail_warn_before_the_run_and_stop_once_the_adopted_design_points_an_original(
-        tmp_path: Path) -> None:
-    """抓：預覽（開跑前）不講、這一跑的細節不講，或存成方案後使用者已經替那一份指了原方案還一直講。"""
-    data_dir = _data(tmp_path)
-    _swap_design_zone(data_dir)
-    launcher = FakeLauncher()
-    jobs = _jobs(data_dir, launcher)
-    preview = jobs.preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    warning = cast(str, preview["baseline_warning"])
-    assert warning.startswith("設計設定沒有指原方案") and f"「{ENTRY.label}」" in warning and "r0_c1" in warning
-    exported = json.loads((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
-    exported["scheme_id"] = f"{NAME}-trial-gradient-0123abcd"
-    job_id = _done_job(data_dir, launcher, exported)
-    follow = _follow(data_dir, launcher)
-    assert follow.detail(job_id)["baseline_warning"] == warning
-    adopted = cast(dict[str, object], follow.adopt(job_id)["adopted"])
-    name = str(adopted["scheme_id"])
-    assert follow.detail(job_id)["baseline_warning"] is None  # #1742：採用時自動指回開跑那一刻的房間，提醒不出現
-    drop_adopted_original(data_dir, name)  # 舊資料或人手清掉：沒有原方案時提醒照舊是那一句
-    assert follow.detail(job_id)["baseline_warning"] == warning
-    (data_dir / "schemes" / "room-original.json").write_text(
-        _scheme().model_copy(update={"scheme_id": "room-original"}).model_dump_json(), encoding="utf-8")
-    design = read_design(data_dir, name)
-    assert design is not None
-    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{name}.json").read_text(encoding="utf-8"))
-    write_design(data_dir, design.model_copy(update={"original_scheme_id": "room-original"}), scheme)
-    assert follow.detail(job_id)["baseline_warning"] is None
-
-
-def test_a_search_zone_the_search_swapped_for_a_fixed_material_is_named_after_adopting(tmp_path: Path) -> None:
-    """抓審查那一條：搜尋整塊換上固定材料候選，存成的方案那一區直接放那份材料（不是貼牆），結果頁會當成沒動；
-    這一跑的細節要照存成的那一份點名，不是照開跑時的方案（那時那一區還是原牆）。"""
-    data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    exported = _exported()
-    walls = cast("dict[str, list[dict[str, object]]]", cast("dict[str, object]", exported["scene"])["surface_zones_by_wall"])
-    zone = next(item for item in walls["x0"] if item["id"] == "r0_c0")
-    zone["material"] = ENTRY.surface_material().model_dump(mode="json")
-    job_id = _done_job(data_dir, launcher, exported)
-    follow = _follow(data_dir, launcher)
-    assert follow.detail(job_id)["baseline_warning"] is None
-    adopted = cast(dict[str, object], follow.adopt(job_id)["adopted"])
-    assert follow.detail(job_id)["baseline_warning"] is None  # #1742：採用時自動指回開跑那一刻的房間，提醒不出現
-    drop_adopted_original(data_dir, str(adopted["scheme_id"]))  # 舊資料或人手清掉：照存成的那一份點名被換掉的區
-    warning = cast(str, follow.detail(job_id)["baseline_warning"])
-    assert "r0_c0" in warning and f"「{ENTRY.label}」" in warning
-
-
-def test_adopt_carries_the_original_scheme_the_design_points_at(tmp_path: Path) -> None:
-    """抓存成方案時把設計設定指的原方案丟掉（結果頁就退回拆加貼層，固定換掉的區又算成沒動）。"""
-    data_dir = _data(tmp_path)
-    (data_dir / "schemes" / "room-original.json").write_text(
-        _scheme().model_copy(update={"scheme_id": "room-original"}).model_dump_json(), encoding="utf-8")
-    design = read_design(data_dir, NAME)
-    assert design is not None
-    write_design(data_dir, design.model_copy(update={"original_scheme_id": "room-original"}), _scheme())
-    launcher = FakeLauncher()
-    job_id = _done_job(data_dir, launcher, _exported())
-    adopted = cast(dict[str, object], _follow(data_dir, launcher).adopt(job_id)["adopted"])
-    saved = read_design(data_dir, str(adopted["scheme_id"]))
-    assert saved is not None and saved.original_scheme_id == "room-original"
 
 
 def _row(phase: str, round_index: int, **fields: object) -> str:

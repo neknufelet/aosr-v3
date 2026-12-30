@@ -26,7 +26,7 @@ from tests.engine._input_page_steps import open_other_schemes, open_scheme
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_gui_browser import RUN_ID, _assert_quiet, _open, _save, _serve, browser as browser, result as result
-from tests.engine.test_gui_wall_words import _part2d_layout
+from tests.engine._wall_word_cases import _part2d_layout
 from tests.engine.test_gui_zone_elevation_browser import _write
 
 SAMPLE, WHOLE = "zone-naming-sample", "a-whole-room"

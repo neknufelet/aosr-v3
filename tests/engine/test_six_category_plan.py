@@ -24,7 +24,6 @@ from tests.engine._scheme_cache import shared_json
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_stage_one_objective_jax import _within_contract
-from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 
 
 @pytest.fixture(scope='module')
@@ -91,23 +90,6 @@ def test_slanted_walls_are_fixed_patches_with_their_own_material(measured: dict[
     assert np.any(np.abs(swapped-actual) > _tolerances(np.asarray(record['reference'], dtype=float)))
     turned = np.asarray(record['turned'])
     assert np.any(np.abs(turned-actual) > _tolerances(np.asarray(record['reference'], dtype=float)))
-
-
-def test_gpu_wrapper_feeds_the_slanted_wall_arrays_as_dynamic_arguments(measured: dict[str, object]) -> None:
-    """抓：照裝置包裝的規則（score_array_names）把斜牆那幾欄當動態入參餵進去後算式變了，或有哪一欄沒進動態入參、悄悄嵌進編譯圖。"""
-    record = _record(measured, 'whole')
-    assert record['dynamic_names'] == ['fixed_normal', 'fixed_angles_deg', 'fixed_cosines', 'fixed_early', 'fixed_late_alpha']
-    expected = np.asarray(record['compiled'], dtype=float)
-    assert np.all(np.abs(np.asarray(record['dynamic'], dtype=float)-expected) <= _tolerances(expected))
-
-
-def test_both_totals_gradient_matches_central_difference(measured: dict[str, object]) -> None:
-    """抓：房間殼那一路任何一段斷梯度（分區、斜牆接在設計面片後面）；交接權重照設計不帶導數，所以這一題硬切。"""
-    record = cast(dict[str, object], measured['gradients'])
-    assert record['capped'] is True
-    actual, expected = np.asarray(record['automatic']), np.asarray(record['central'])
-    assert np.all(np.isfinite(actual) & (np.abs(actual-expected) <= GRADIENT_ABS+GRADIENT_REL*np.abs(expected))), (actual, expected)
-    assert np.count_nonzero(np.abs(expected[:, 1:]) > GRADIENT_ABS) >= 6
 
 
 def test_cut_corner_without_its_own_material_is_refused(measured: dict[str, object]) -> None:
@@ -187,19 +169,6 @@ def test_every_searched_path_matches_the_independent_answer(measured: dict[str, 
     assert all(cast(float, item['search_worst']) < SAME_FORMULA_REL for item in _speakers(measured)), record
     assert record['same_angles'] is True and min(cast(list[int], record['angle_counts'])) > 1
     assert max(cast(list[float], record['chain_worst'])) < SAME_FORMULA_REL
-
-
-def test_an_old_ledger_of_a_slanted_room_cannot_be_continued(measured: dict[str, object]) -> None:
-    """抓：角度表沒進評分常數指紋——舊帳本（每片一個 0° 角）會被接成新算法，前半段與後半段兩種分數混在一本。"""
-    assert _angled(measured)['fingerprint_moved'] is True
-
-
-def test_gradient_flows_through_the_angle_impedances(measured: dict[str, object]) -> None:
-    """抓：棉厚 θ → 逐角 Z → 早期反射 → 目標 這一路斷梯度；交接權重硬切，跟中央差分比同一把梯度尺。"""
-    record = cast(dict[str, float], measured['angled_gradient'])
-    assert record['capped'] is True
-    assert abs(record['automatic']-record['central']) <= GRADIENT_ABS+GRADIENT_REL*abs(record['central']), record
-    assert abs(record['automatic']-record['frozen']) > 1e3*(GRADIENT_ABS+GRADIENT_REL*abs(record['central'])), record
 
 
 def test_flat_plan_with_a_construction_matches_the_box_lane(measured: dict[str, object]) -> None:

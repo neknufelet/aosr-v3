@@ -9,8 +9,8 @@ from aosr.reporting.result import SchemeResult
 from tests.engine._direct_page_case import failed, one_room, recalculated, searched, started, two_rooms, with_design
 from tests.engine._finish_page_case import OTHER, ROOM, add_rooms, hold, named_result, wait_held
 from tests.engine.test_gui_browser import _copy_runner, _open, _serve as _serve_runner, browser as browser, result as result
-from tests.engine.test_gui_gradient_browser import _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _serve
+from tests.engine._fake_launcher import FakeLauncher
 
 
 def test_the_first_layer_is_only_this_room(browser: Browser, tmp_path: Path) -> None:

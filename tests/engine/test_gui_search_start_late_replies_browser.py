@@ -17,8 +17,8 @@ from typing import cast
 from playwright.sync_api import APIResponse, Browser, Request, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _folder, _jobs
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_start_browser import _data, _menu, _preview, _pretend_done, _rich_body, _wait_held

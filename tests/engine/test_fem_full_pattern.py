@@ -17,14 +17,14 @@ from aosr.geometry.shoebox import Wall
 from aosr.physics.fem_full_pattern import ShoeboxPattern
 from aosr.physics.fem_helmholtz import Impedance, assemble_helmholtz_system, assemble_zoned_helmholtz_system
 from aosr.physics.fem_reduced import FullOperators, FullSolver
-from aosr.physics import fem_full_batch
 from aosr.physics.fem_helmholtz import _complex_csr
-from aosr.physics.fem_reduced_boundary import BoundaryImpedances, PatchKey, WallPatchKey
+from aosr.geometry.patch_keys import PatchKey, WallPatchKey
+from aosr.physics.patch_impedance import BoundaryImpedances
 from aosr.reporting.fem_reduced_scheme import export_operators
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine._parallel_full_solves_probe import _operators
+from tests.engine._full_operator_cases import _operators
 
 FREQUENCIES = (31.5, 40.0, 50.0, 63.0, 79.37)
 LIMIT = 1e-9  # 完整解殘差上限：這裡只組矩陣、不解，給多少都不影響
@@ -185,17 +185,3 @@ def test_the_cpu_anchor_check_still_refuses_a_changed_pattern(room: FullOperator
     with pytest.raises(ValueError, match="有限元素矩陣非零位置與錨定矩陣不同"):
         solver.solve(50.0, walls)
     assert solver.solves == 1
-
-
-def test_a_worker_anchors_on_its_first_job_and_refuses_a_changed_pattern(room: FullOperators) -> None:
-    """平行工人的錨定是第一題的矩陣：之後非零位置不同照樣擋。"""
-    walls = _six_walls()
-
-    class Worker(fem_full_batch._WorkerSolver):
-        def system(self, frequency_hz: float, walls: BoundaryImpedances) -> csr_matrix[np.complex128]:
-            return _drifted(super().system(frequency_hz, walls), self.solves)
-
-    worker = Worker(room, 1e-8, (40.0, walls))
-    worker.solve(40.0, walls)
-    with pytest.raises(ValueError, match="有限元素矩陣非零位置與錨定矩陣不同"):
-        worker.solve(50.0, walls)

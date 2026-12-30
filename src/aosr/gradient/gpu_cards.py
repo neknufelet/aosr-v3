@@ -6,23 +6,12 @@
 from __future__ import annotations
 
 import argparse
-import sys
-from typing import Final, TypedDict
+from typing import Final
 
-from aosr import runtime
 from aosr.reporting.gpu_lease import listed_cards
 
 INDEX_HELP: Final = ("只用第幾張顯卡（nvidia-smi -L 的編號，0 起算）；兩張卡可以各跑一份搜尋。卡號不進搜尋身分，"
                      "接續要再給一次；不給照舊看得見每一張卡")
-
-
-class CardArgument(TypedDict, total=False):
-    gpu_index: int
-
-
-def card_argument(index: int | None) -> CardArgument:
-    """沒指定卡就一格都不多帶：呼叫形狀跟沒有 ``--gpu-index`` 時一模一樣（舊考卷換掉的假函式照樣收得下）。"""
-    return {} if index is None else {"gpu_index": index}
 
 
 def card_numbers() -> tuple[int, ...] | None:
@@ -47,19 +36,3 @@ def parse_index(text: str) -> int:
     if not text.isascii() or not text.isdecimal():
         raise argparse.ArgumentTypeError("--gpu-index 必須是 0 以上的整數（nvidia-smi -L 列的編號）")
     return int(text)
-
-
-def select_for(args: argparse.Namespace) -> None:
-    """搜尋命令列的 ``--gpu-index``：卡在不在先核，再把這個行程自己遮成只看得見那一張——開跑前的試解與固定材料核對在
-    這個行程裡上顯卡，要在任何顯卡動作之前寫好。``start`` 限 ``--device gpu``（``resume`` 的裝置讀了資料夾才知道，
-    在那裡核）。沒給（或那個子命令沒有這一格）就什麼都不做、也不數卡。"""
-    index = getattr(args, "gpu_index", None)
-    if index is None:
-        return
-    if args.command == "start" and args.device != "gpu":
-        raise ValueError(f"--gpu-index 只有 --device gpu 能用，這一跑是 --device {args.device}")
-    problem = card_problem(index, card_numbers())
-    if problem is not None:
-        raise ValueError(problem)
-    runtime.select_gpu(index)
-    sys.stderr.write(f"只用第 {index} 號顯卡（{runtime.CUDA_DEVICES_VAR}={index}，照插槽順序）\n")

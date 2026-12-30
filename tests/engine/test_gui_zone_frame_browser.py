@@ -26,8 +26,8 @@ from tests.engine._zone_frame_faces import Face, faces
 from tests.engine._zone_material_steps import LIT
 from tests.engine._zone_tally_room import SEARCH, Case, counts, eight_faces, four_corners, shoebox
 from tests.engine.test_gui_browser import Watched, _open, _serve, browser as browser
-from tests.engine.test_gui_gradient_browser import _axis_scheme
-from tests.engine.test_gui_gradient_jobs import SEARCH as SEARCH_ZONES, FakeLauncher, _design
+from tests.engine._gradient_gui_cases import _axis_scheme, SEARCH as SEARCH_ZONES, _design
+from tests.engine._fake_launcher import FakeLauncher
 
 EIGHT, SIX, TEN, BARE, TIGHT = "frame-eight", "frame-six", "frame-ten", "frame-bare", "frame-tight"
 RELEASE = "release-fake-run"

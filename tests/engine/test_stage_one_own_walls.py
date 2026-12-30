@@ -25,7 +25,7 @@ from aosr.search.layout import project_in
 from aosr.search.stage_one_trial import real_walls_scheme
 from tests.engine._zone_result_cases import mounted
 from tests.engine.test_gui_room_search import NAME, RANGE, _jobs, ready_project
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 BASE = ConstantImpedance(impedance_pa_s_m=4000.0)
 CEILING = ConstantImpedance(impedance_pa_s_m=2500.0)

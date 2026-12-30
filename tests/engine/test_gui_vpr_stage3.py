@@ -6,34 +6,24 @@
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import cast
 
 import pytest
 
 from aosr.config.quality_targets import QualityTargets, SettingEntry, load_quality_targets
-from aosr.gradient import material_gradient_ledger as ledger, template_ledger
-from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gui import reference_only
 from aosr.gui.app import STATIC
-from aosr.gui.gradient_follow import search_rulers
-from aosr.gui.gradient_plan import GradientRequest
-from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_result import Improvement, improvement
 from aosr.reporting.display import LABELS
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
-from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
-from tests.engine.test_gui_gradient_follow import _done_job, _exported, _follow
-from tests.engine.test_gui_gradient_jobs import NAME, SETTINGS, FakeLauncher, _data, _folder, _jobs, _scheme
-from tests.engine.test_gui_vpr_results import (
-    LOOSE, PLAIN_WALL, PURPOSE, TARGETS, WHY, _mounted, _registry, _saved, _zone, plain as plain)
+from tests.engine._gradient_gui_cases import _scheme
+from tests.engine.test_gui_vpr_results import LOOSE, PURPOSE, TARGETS, WHY, _mounted, _registry, _saved, _zone, plain as plain
 
 Doc = dict[str, object]
-FAMILY = SETTINGS.family[0].id
 # 第三階段的合分是六類加起來的（src/aosr/scoring/six_category_jax.py::category_totals），30～250 只是低頻頻響那一類的範圍（#1235）。
 STAGE_THREE = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」的構造：第三階段的合分是六類加起來的，"
                "其中「低頻頻響」那一類算 30～250 Hz，整段在 300 Hz 以下，所以這一跑的數字都只能參考。")
@@ -42,11 +32,6 @@ RESULT = ("有 VPR（鋼板共振吸音）這類「鋼板直接貼在棉上」�
           "下表標了「含 300 Hz 以下」的幾列，計分範圍涵蓋這段低頻。")
 # 改善表預期被標的五類（寫死成列上印的名字，不拿規則跟自己比）；低頻拖尾不計分、空間感尚未評估、反射與回聲下界剛好等於界線。
 MARKED_ROWS = ["音色平衡", "聆聽區穩定性", "低頻頻響", "殘響", "聲道匹配"]
-# 兩個回覆的每一個鍵（預覽多了房間圖與原方案那兩格，老闆 11-29）。
-PREVIEW_KEYS = {"plan", "arguments", "labels", "wall_names", "fixed_depths", "baseline_warning", "surrogate", "defaults", "busy",
-                "original_scheme_id", "zone_map", "input_version", "face_labels"}
-DETAIL_KEYS = {"job_id", "state", "max_steps", "descent_steps", "notes", "failures", "baseline_warning", "template_tries",
-               "template_names_note", "template_ruler", "adopted"}
 # 每一跑照它自己那本帳認低頻那把尺（#2142 審查）：這一版 30～250、換尺之前 30～300；認不出就不寫頻段。
 # 正在跑、帳本還沒寫出來的就是這一版；跑完卻沒有帳本的認不出。
 RANGES = {"current": "算 30～250 Hz，整段在 300 Hz 以下", "old": "算 30～300 Hz，整段在 300 Hz 以下", None: "有一段在 300 Hz 以下"}
@@ -58,239 +43,11 @@ def _block(walls: str, ruler: str | None = "current") -> Doc:
             "why": walls + STAGE_THREE.replace(RANGES["current"], RANGES[ruler]) + WHY}
 
 
-# 左右差還沒平滑時（#2161 之前）這個用途的梯度目標設定指紋；帳本版本那時就是現在的 v7／v4。
-UNSMOOTHED_OBJECTIVE = "e00c351a0948340853fa43b3040fc0dbe722514508e9007869f6c93398368774"
-
-
-def scored_with(**changes: object) -> Doc:
-    """搜尋命令列在 ``project.json`` 記的評分身分：預設就是現在開跑會記的那一份；程式與配方指紋是編的，跟 :func:`books_of` 成套。"""
-    return {"purpose": PURPOSE, "objective_settings_fingerprint": gradient_objective_settings(
-        load_quality_targets(TARGETS), PURPOSE).fingerprint, "program_fingerprint": "calc-v1:" + "1" * 64,
-        "settings_fingerprint": "2" * 64, "template_settings_fingerprint": "3" * 64} | changes
-
-
-def books_of(version: str, template_version: str) -> tuple[Doc, Doc]:
-    """跟 :func:`scored_with` 同一場的兩本帳標頭，只寫網頁核對要用的欄位；產品寫的完整標頭在
-    test_gradient_ledger_scattering_identity 考。"""
-    shared = {"program_fingerprint": "calc-v1:" + "1" * 64, "objective_fingerprint": "4" * 64, "score_constants": {"soft": 1.0}}
-    return ({"ledger_version": version, "settings_fingerprint": "2" * 64, **shared},
-            {"ledger_version": template_version, "settings_fingerprint": "3" * 64, **shared})
-
-
-@pytest.mark.parametrize("project", [
-    pytest.param(scored_with(objective_settings_fingerprint=UNSMOOTHED_OBJECTIVE), id="unsmoothed"),
-    pytest.param(scored_with(objective_settings_fingerprint=None), id="not-recorded"),
-    pytest.param({}, id="no-identity"), pytest.param(scored_with(purpose="沒有這個用途"), id="unknown-purpose"),
-    pytest.param(scored_with(purpose=["x"]), id="broken-purpose"), pytest.param([1], id="not-an-object"),
-    pytest.param(None, id="no-file")])
-def test_the_same_ledger_format_scored_another_way_is_not_the_present_ruler(tmp_path: Path, project: object) -> None:
-    """#2161 審查：左右差改成先平滑，帳本版本沒變；只看版本就把舊分數印成「算法跟結果頁的總分一樣」。
-
-    記的評分身分跟現在不同、沒記或讀不出來，都不准說同一把尺：表下講不能跟總分比，低頻範圍也不照現在的寫。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    folder = _folder(data_dir, view, None)
-    for name, header in zip((LEDGER_FILE, TEMPLATES_FILE), books_of(ledger.LEDGER_VERSION, template_ledger.TEMPLATE_LEDGER_VERSION)):
-        (folder / name).write_text(json.dumps(header) + "\n", encoding="utf-8")
-    (folder / PROJECT_FILE).write_text(json.dumps(scored_with()), encoding="utf-8")
-    assert search_rulers(folder) == ("current", "current")  # 控制組：身分對得上才是現在的尺
-    if project is None:
-        (folder / PROJECT_FILE).unlink()
-    else:
-        (folder / PROJECT_FILE).write_text(json.dumps(project), encoding="utf-8")
-    assert search_rulers(folder) == (None, "old")
-    if project is not None and isinstance(project, dict) and project:
-        detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
-        assert detail["template_ruler"] == "old" and detail["reference_only"] == _block("前牆", None)
-
-
-@pytest.mark.parametrize(("version", "ruler"), [
-    (ledger.LEDGER_VERSION, "current"), (ledger.OLD_RULER_LEDGER_VERSION, "old"), (ledger.LEGACY_LEDGER_VERSION, None), ("別的", None)])
-def test_a_run_names_the_range_of_the_ruler_it_searched_with(tmp_path: Path, version: str, ruler: str | None) -> None:
-    """#2142 審查：換尺之前搜的那一場算的是 30～300 Hz，卻被寫成現在的 30～250；認不出是哪把尺就不寫頻段。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    view = _jobs(data_dir, launcher).start(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert _follow(data_dir, launcher).detail(str(view["job_id"]))["reference_only"] == _block("前牆")  # 剛開跑，還沒有帳本
-    folder = _folder(data_dir, view, None)
-    (folder / PROJECT_FILE).write_text(json.dumps(scored_with()), encoding="utf-8")
-    (folder / LEDGER_FILE).write_text(json.dumps(books_of(version, "")[0]) + "\n", encoding="utf-8")
-    detail = _follow(data_dir, launcher).detail(str(view["job_id"]))
-    assert detail["reference_only"] == _block("前牆", ruler) and detail["template_ruler"] is None
-    templates_version = {"current": template_ledger.TEMPLATE_LEDGER_VERSION, "old": template_ledger.OLD_RULER_TEMPLATE_LEDGER_VERSION}
-    for name, written in templates_version.items():  # 換樣板那張表照它自己那本帳認，跟主帳不成對就認不出
-        (folder / TEMPLATES_FILE).write_text(json.dumps(books_of("", written)[1]) + "\n", encoding="utf-8")
-        found = _follow(data_dir, launcher).detail(str(view["job_id"]))["template_ruler"]
-        assert found == (name if name == ruler else None)
-
-
-def _put(data_dir: Path, wall: str, zone_id: str, material: Doc, name: str = NAME) -> None:
-    """存檔裡那份 2×2 分區方案的一區換材料（設計設定原樣：前牆 r0_c0、r1_c1 交給搜尋，天花 r0_c1 保留原牆，其餘固定）。"""
-    path = data_dir / "schemes" / f"{name}.json"
-    document = json.loads(path.read_text(encoding="utf-8"))
-    zone = next(item for item in document["scene"]["surface_zones_by_wall"][wall] if item["id"] == zone_id)
-    zone["material"] = material
-    path.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
-
-
 def _no_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object, **kwargs: object) -> None:
         raise AssertionError("沒命中時不該讀品質登記簿")
     monkeypatch.setattr(reference_only, "load_quality_targets", refuse)
     monkeypatch.setattr(reference_only, "registry_band_hz", refuse)
-
-
-# ---- 開跑前的預覽 ----
-
-@pytest.mark.parametrize(("wall", "zone", "material", "mount", "walls"), [
-    pytest.param("x0", "r0_c1", BONDED_VPR, "on_wall", "前牆", id="fixed_zone"),
-    pytest.param("ceiling", "r0_c1", BONDED_VPR, "on_wall", "天花", id="kept_original_wall"),
-    pytest.param("xL", "r1_c0", _mounted([MELAMINE_50], BONDED_VPR), "on_wall", "後牆", id="original_wall_under_plain_layers"),
-    pytest.param("y0", "r0_c0", _mounted(cast("list[Doc]", BONDED_VPR["layers"]), PLAIN_WALL), "on_wall", "左牆", id="pasted_layers"),
-    # 交給搜尋的區的原牆：貼在原牆上時搜尋貼的層背後接它；貼在硬底上時「不貼」那個候選保留的也是它——兩種裝法都算。
-    pytest.param("x0", "r0_c0", BONDED_VPR, "on_wall", "前牆", id="searched_zone_on_wall"),
-    pytest.param("x0", "r0_c0", BONDED_VPR, "rigid", "前牆", id="searched_zone_on_rigid"),
-])
-def test_the_preview_says_which_faces_keep_such_a_construction_before_the_run(
-        tmp_path: Path, wall: str, zone: str, material: Doc, mount: str, walls: str) -> None:
-    data_dir = _data(tmp_path)
-    _put(data_dir, wall, zone, material)
-    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert preview["reference_only"] == _block(walls) and set(preview) == PREVIEW_KEYS | {"reference_only"}
-
-
-def _searched_vpr(tmp_path: Path, allowed: list[str] | None) -> Path:
-    """前牆 r0_c0（交給搜尋）的原牆是這類構造；那一區的准用清單照 ``allowed``（None＝設計設定沒寫這一格）。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c0", BONDED_VPR)
-    scheme = Scheme.model_validate_json((data_dir / "schemes" / f"{NAME}.json").read_text(encoding="utf-8"))
-    zone: Doc = {"mode": "search"} if allowed is None else {"mode": "search", "allowed": allowed}
-    write_design(data_dir, DesignSettings.model_validate({"scheme_id": NAME, "zones": {
-        "x0": {"r0_c0": zone, "r1_c1": {"mode": "search"}}, "ceiling": {"r0_c1": {"mode": "keep_original"}}}}), scheme)
-    return data_dir
-
-
-# 交給搜尋的區的原牆不分裝法、不分准用清單都算：硬底又不准「不貼」時搜尋本身碰不到它，但終點那一步照樣用每一面的原牆
-# 完整解一次當基準（src/aosr/gradient/endpoint_run.py::run_endpoint 的 ``_baseline_for``）。
-SEARCHED = [
-    pytest.param("rigid", [FAMILY], id="rigid_without_none"),
-    pytest.param("rigid", [FAMILY, "none"], id="rigid_with_none"),
-    pytest.param("rigid", None, id="rigid_list_not_written"),
-    pytest.param("on_wall", [FAMILY], id="on_wall_without_none"),
-]
-
-
-@pytest.mark.parametrize(("mount", "allowed"), SEARCHED)
-def test_the_original_wall_of_a_searched_zone_counts_in_the_preview(tmp_path: Path, mount: str, allowed: list[str] | None) -> None:
-    preview = _jobs(_searched_vpr(tmp_path, allowed), FakeLauncher()).preview(NAME, GradientRequest.model_validate({"mount": mount}))  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert preview["reference_only"] == _block("前牆")
-    arguments = cast("list[str]", preview["arguments"])
-    assert arguments[arguments.index("--mount") + 1] == mount
-    assert ("--allowed" in arguments) is (allowed is not None)
-
-
-@pytest.mark.parametrize(("mount", "allowed"), SEARCHED)
-def test_the_original_wall_of_a_searched_zone_counts_in_the_notes_of_the_run(
-        tmp_path: Path, mount: str, allowed: list[str] | None) -> None:
-    data_dir = _searched_vpr(tmp_path, allowed)
-    launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest.model_validate({"mount": mount}))["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
-
-
-def test_several_faces_are_named_once_each_in_face_order(tmp_path: Path) -> None:
-    data_dir = _data(tmp_path)
-    for wall, zone in (("ceiling", "r0_c0"), ("yL", "r0_c0"), ("yL", "r1_c1"), ("x0", "r0_c1")):
-        _put(data_dir, wall, zone, BONDED_VPR)
-    preview = _jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    assert preview["reference_only"] == _block("前牆、右牆、天花")
-
-
-def test_without_such_a_construction_the_preview_is_the_ordinary_one_and_nothing_is_read(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """沒黏住的同一塊鋼板與棉不算：回覆沒有那一格（鍵跟主線一樣），而且不讀品質登記簿。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", LOOSE)
-    _no_registry(monkeypatch)
-    assert set(_jobs(data_dir, FakeLauncher()).preview(NAME, GradientRequest())) == PREVIEW_KEYS  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-
-
-# ---- 每一跑的「注意」 ----
-
-def test_a_run_gets_the_line_from_the_scheme_it_started_with_not_from_the_saved_one(tmp_path: Path) -> None:
-    """開跑時方案有這類構造：細節多那一格、紀錄行那一串原樣。開跑後存檔那份改掉了，照開跑時的快照判。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    detail = _follow(data_dir, launcher).detail(job_id)
-    assert detail["reference_only"] == _block("前牆") and set(detail) == DETAIL_KEYS | {"reference_only"}
-    assert detail["notes"] == []
-    _put(data_dir, "x0", "r0_c1", PLAIN_WALL)
-    assert _follow(data_dir, launcher).detail(job_id)["reference_only"] == _block("前牆")
-
-
-def test_a_run_started_without_one_stays_silent_when_the_saved_scheme_gets_one_later(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    job_id = str(_jobs(data_dir, launcher).start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    _no_registry(monkeypatch)
-    assert set(_follow(data_dir, launcher).detail(job_id)) == DETAIL_KEYS
-
-
-@pytest.mark.parametrize("hit", ["started", "adopted"])
-def test_after_adopting_the_line_follows_the_adopted_scheme(tmp_path: Path, hit: str) -> None:
-    """存成方案之後照存成的那一份：開跑時有、存成的沒有就不講；開跑時沒有、存成的有就講。"""
-    data_dir = _data(tmp_path)
-    launcher = FakeLauncher()
-    exported = _exported()
-    if hit == "started":
-        _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    else:
-        walls = cast("dict[str, list[Doc]]", cast(Doc, exported["scene"])["surface_zones_by_wall"])
-        next(item for item in walls["yL"] if item["id"] == "r1_c1")["material"] = BONDED_VPR
-    job_id = _done_job(data_dir, launcher, exported)
-    follow = _follow(data_dir, launcher)
-    assert follow.detail(job_id).get("reference_only") == (_block("前牆", None) if hit == "started" else None)
-    follow.adopt(job_id)
-    assert follow.detail(job_id).get("reference_only") == (None if hit == "started" else _block("右牆", None))
-
-
-def test_a_run_whose_scheme_snapshot_cannot_be_read_has_no_line(tmp_path: Path) -> None:
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    jobs = _jobs(data_dir, launcher)
-    job_id = str(jobs.start(NAME, GradientRequest())["job_id"])  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-    (jobs.root / job_id / "scheme.json").write_text("{", encoding="utf-8")
-    assert set(_follow(data_dir, launcher).detail(job_id)) == DETAIL_KEYS
-
-
-@pytest.mark.parametrize("adopted", [False, True])
-def test_a_run_whose_scheme_file_is_gone_still_answers_and_has_no_line(tmp_path: Path, adopted: bool) -> None:
-    """方案檔不在了（開跑時的快照被刪；或存成方案之後那份方案檔被刪）：明細照常回，只是沒有那一條。"""
-    data_dir = _data(tmp_path)
-    _put(data_dir, "x0", "r0_c1", BONDED_VPR)
-    launcher = FakeLauncher()
-    exported = _exported()
-    walls = cast("dict[str, list[Doc]]", cast(Doc, exported["scene"])["surface_zones_by_wall"])
-    next(item for item in walls["yL"] if item["id"] == "r1_c1")["material"] = BONDED_VPR
-    job_id = _done_job(data_dir, launcher, exported)
-    follow = _follow(data_dir, launcher)
-    if adopted:
-        name = str(cast(Doc, follow.adopt(job_id)["adopted"])["scheme_id"])
-        assert follow.detail(job_id)["reference_only"] == _block("右牆", None)
-        (data_dir / "schemes" / f"{name}.json").unlink()
-    else:
-        assert follow.detail(job_id)["reference_only"] == _block("前牆", None)
-        (data_dir / "gradient" / job_id / "scheme.json").unlink()
-    detail = follow.detail(job_id)
-    assert set(detail) == DETAIL_KEYS and detail["job_id"] == job_id
 
 
 # ---- 出句子的函式 ----

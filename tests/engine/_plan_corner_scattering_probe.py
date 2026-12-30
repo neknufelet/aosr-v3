@@ -15,8 +15,8 @@ from aosr.runtime import configure_calculation_jax
 configure_calculation_jax()
 
 from aosr.geometry.shoebox import Wall
-from aosr.gradient.endpoint import scene_with_materials
-from aosr.gradient.six_category_chain import design_scattering
+from aosr.reporting.scheme_coordinates import scene_with_materials
+from aosr.gradient.impedance_angles import design_scattering
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering

@@ -24,9 +24,9 @@ CACHE_VARS = {runtime.COMPILATION_CACHE_DIR_VAR, runtime.PERSISTENT_CACHE_MIN_CO
               runtime.PERSISTENT_CACHE_MIN_ENTRY_SIZE_VAR}
 # 不匯入 slow_jax_cache 的慢考卷，各一句為什麼；新的一支不在這裡、也沒匯入就紅。
 OWN_CACHE = {
+    "tests/engine/slow_direct_materials_e2e.py": "真的命令列整條共用自己資料夾底下那一個編譯快取",
     "tests/engine/slow_fresnel_edge_boundaries.py": "整套在考卷行程裡算，不開子行程",
-    "tests/engine/slow_gui_gradient_jobs.py": "照產品走網頁的預設快取，conftest.py 已把它指到本輪暫存",
-    "tests/engine/slow_six_category_search.py": "只讀 test_six_category_gpu.py 的 measured 夾具，那裡已經接好",
+    "tests/engine/slow_gui_gradient_direct.py": "照產品走網頁的預設快取，conftest.py 已把它指到本輪暫存",
 }
 
 CONCURRENT_PROBE = """
@@ -84,19 +84,17 @@ def test_probe_cache_dir_handles_concurrent_xdist_worker_layout(
     assert master_dir.is_dir() and worker_dir.is_dir()
 
 
-# 下面每一支小考卷都用這個夾具，把三個共用小工具當下組出來的環境原樣記下來；不開子行程、不編譯。
+# 下面每一支小考卷都用這個夾具，把還在的那個共用小工具當下組出來的環境原樣記下來；不開子行程、不編譯。
 SEEN_CONFTEST = """
 import json
 import pytest
-from tests.engine import slow_material_gradient_library_cli, test_material_gradient_cli
 from tests.engine._gradient_probe_env import endpoint_probe_env
 
 @pytest.fixture
 def seen(request, worker_id):
     folder = request.config.rootpath / "seen" / worker_id
     folder.mkdir(parents=True, exist_ok=True)
-    helpers = (test_material_gradient_cli._env, slow_material_gradient_library_cli._web_env, endpoint_probe_env)
-    (folder / f"{request.path.stem}.json").write_text(json.dumps([helper(folder) for helper in helpers]))
+    (folder / f"{request.path.stem}.json").write_text(json.dumps([endpoint_probe_env(folder)]))
 """
 PLAIN_IMPORT = "from tests.engine._probe_jax_cache import slow_jax_cache"
 CLOSED_EXAM = "def test_it(seen): pass"
@@ -130,11 +128,11 @@ def test_slow_exam_helpers_carry_the_run_cache_only_while_opened(pytester: pytes
     for worker in [f"gw{number}" for number in range(workers)] or ["master"]:
         seen = {name: json.loads((pytester.path / "seen" / worker / f"{name}.json").read_text(encoding="utf-8")) for name in MIXED_EXAMS}
         closed = seen["test_a_closed"]
-        assert len(closed) == 3 and all(not CACHE_VARS & env.keys() for env in closed)
+        assert len(closed) == 1 and all(not CACHE_VARS & env.keys() for env in closed)
         for name, envs in seen.items():
             opened = "opened" in name
             expected = str(base / CACHE_DIR_NAME) if opened else None
-            assert [env.get(runtime.COMPILATION_CACHE_DIR_VAR) for env in envs] == [expected] * 3, name
+            assert [env.get(runtime.COMPILATION_CACHE_DIR_VAR) for env in envs] == [expected], name
             assert [{key: value for key, value in env.items() if key not in CACHE_VARS} for env in envs] == closed, name
             assert all((CACHE_VARS <= env.keys()) is opened for env in envs), name
     assert (base / CACHE_DIR_NAME).is_dir()

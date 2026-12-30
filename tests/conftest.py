@@ -457,48 +457,24 @@ def real_repo_left_untouched() -> Iterator[None]:
 
 
 # 第四段：共用慢夾具與重型探針的檔，照這個順序排在整份收集的最前面（相對順序照寫的）。
-# 共 52 支：前 6 支為 #972 原清單；其後補齊 17 支 heavy_probe_slot 重型探針檔（含共用
-# six-category-measure 夾具的 test_six_category_jax_review.py 與 #2028 新增的
-# test_gpu_memory_merge_and_late_decay_2024.py；不含排隊鎖本身單元考卷
-# test_heavy_probes_take_turns.py）、9 支牆面梯度／六類搜尋重型 shared_json 子行程考卷、
-# 其餘 7 支直接呼叫 shared_json() 的考卷檔、#2042 補齊的 4 支共用重夾具考卷檔、
-# #2048 補齊的 7 支瀏覽器／三軸共用夾具考卷檔，以及 #2054 補齊的 2 支共用搜尋模板考卷檔。
+# 哪一批因為什麼進來，寫在清單裡各段的註解；舊替身的考卷拆掉時一起移出（#2216）。
+# 不含排隊鎖本身的單元考卷 test_heavy_probes_take_turns.py。
 SHARED_FIXTURE_FIRST = (
-    # #972 原清單
-    "tests/engine/test_material_gradient_cli.py",
+    # #972 原清單留下來的
     "tests/engine/test_material_gradient_loop.py",
     "tests/engine/test_material_gradient_templates.py",
-    "tests/engine/slow_material_gradient_cli.py",
-    "tests/engine/slow_material_gradient_endpoint_cli.py",
-    "tests/engine/slow_material_gradient_templates_cli.py",
     # #2031：heavy_probe_slot／重型散射與六類探針
-    "tests/engine/test_fixed_scattering_replacement_rectangle.py",
-    "tests/engine/test_fixed_scattering_replacement_whole.py",
     "tests/engine/test_fixed_candidate_scattering.py",
     "tests/engine/test_side_panel_jax.py",
-    "tests/engine/test_six_category_chain.py",
-    "tests/engine/test_six_category_endpoint.py",
-    "tests/engine/test_six_category_external_review.py",
-    "tests/engine/test_six_category_gpu.py",
-    "tests/engine/test_six_category_gpu_split_review.py",
-    "tests/engine/test_six_category_gpu_trace.py",
     "tests/engine/test_six_category_jax.py",
     "tests/engine/test_six_category_jax_review.py",
-    "tests/engine/test_six_category_measured.py",
     "tests/engine/test_six_category_plan.py",
-    "tests/engine/test_endpoint_six_numeric.py",
-    "tests/engine/slow_six_category_endpoint.py",
     "tests/engine/test_gpu_memory_merge_and_late_decay_2024.py",
     # #2031：牆面梯度／六類搜尋的重型 shared_json 子行程考卷
     "tests/engine/test_material_gradient.py",
-    "tests/engine/test_material_gradient_endpoint_cli.py",
     "tests/engine/test_material_gradient_mount.py",
     "tests/engine/test_material_gradient_ties.py",
     "tests/engine/test_six_category_search.py",
-    "tests/engine/test_six_search_review_fixes.py",
-    "tests/engine/slow_material_gradient_fixed_surface_cli.py",
-    "tests/engine/slow_material_gradient_mount.py",
-    "tests/engine/slow_six_search_review_fixes.py",
     # #2031 補齊：其餘直接呼叫 shared_json() 的考卷檔
     "tests/engine/test_timbre_cost_jax.py",
     "tests/engine/test_stage_one_objective_jax.py",
@@ -507,12 +483,10 @@ SHARED_FIXTURE_FIRST = (
     "tests/engine/test_low_frequency_response_reload.py",
     "tests/engine/test_scheme_pipeline.py",
     "tests/engine/test_furniture_wiring_end_to_end.py",
-    # #2042：減速第 5 棒補齊的 4 支共用重夾具考卷（test_corner_zone_measured_report_2026.py 四案各僅一題使用，R1 退回）
+    # #2042：減速第 5 棒補齊的共用重夾具考卷
     "tests/engine/test_late_family_jax.py",
-    "tests/engine/test_gui_surrogate_builds.py",
-    "tests/engine/test_surrogate_receipt_scoring_identity.py",
     "tests/engine/test_plan_corner_materials.py",
-    # #2048：減速第 6 棒補齊的 7 支瀏覽器／三軸共用夾具考卷
+    # #2048：減速第 6 棒補齊的瀏覽器／三軸共用夾具考卷
     "tests/engine/test_gui_vpr_stage3_browser.py",
     "tests/engine/test_gui_zone_result_browser.py",
     "tests/engine/test_gui_vpr_results_browser.py",
@@ -520,7 +494,7 @@ SHARED_FIXTURE_FIRST = (
     "tests/engine/test_gui_room_search_three_axis_browser.py",
     "tests/engine/test_gui_room_search_three_axis.py",
     "tests/engine/test_gui_furniture_drawings_browser.py",
-    # #2054：減速階段 2A-2 共用 adopt-search-template-b3-t1-v1 搜尋模板的 2 支考卷檔
+    # #2054：減速階段 2A-2 共用 adopt-search-template-b3-t1-v1 搜尋模板的考卷檔
     "tests/engine/test_gui_room_search_adopt.py",
     "tests/engine/test_gui_stage_one_handoff.py",
 )

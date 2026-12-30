@@ -21,7 +21,7 @@ from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from aosr.scoring.receiver_set import ReceiverRole, ReceiverSet, primary_cross
 from aosr.scoring.stage_one_objective_jax import rms_floor_factor
 from tests.engine import _low_frequency_three_axis_reference as ref
-from tests.engine.test_material_gradient import DIFFERENCE_STEP
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP
 
 PURPOSE = "dedicated_two_channel_listening_room"
 SETTINGS = three_axis_settings(load_quality_targets(config_path("quality_targets.toml")), PURPOSE)

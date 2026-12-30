@@ -1,4 +1,4 @@
-"""面片阻抗的型別與檢核（#2208 K1，從 ``fem_reduced_boundary`` 抽出來）：照面片鍵給阻抗，恰好給齊、分區一定有材料。
+"""面片阻抗的型別與檢核（#2208 K1）：照面片鍵給阻抗，恰好給齊、分區一定有材料。
 
 逐頻那一支借第二階段同一道阻抗閘門（:func:`~aosr.physics.fem_helmholtz.checked_impedance_rows`）。不碰降階與替身。
 """

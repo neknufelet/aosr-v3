@@ -33,7 +33,7 @@ from scipy.sparse import coo_matrix, csr_matrix
 
 from aosr.config.construction_environment import construction_environment
 from aosr.config.construction_presets import load_construction_presets
-from aosr.config.fem_reduced import load_reduced_model_settings
+from aosr.config.full_solve import load_full_solve_settings
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 Real = NDArray[np.float64]
 Complex = NDArray[np.complex128]
 SOURCE = Path(__file__).resolve().parents[2] / "src"
-LIMIT = load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual
+LIMIT = load_full_solve_settings(config_path("full_solve.toml")).full_solve_max_relative_residual
 TARGET = contract_value("fem_gpu_refinement_target")
 PRESSURE_RULER = "stage_three_direct_gpu_pressure_vs_cpu"
 GRADIENT_RULER = "stage_three_direct_gpu_gradient_vs_cpu"
@@ -1432,12 +1432,6 @@ def _closure(name: str) -> set[str]:
     return seen
 
 
-def test_preflight_no_longer_imports_the_run_module() -> None:
-    path = SOURCE / "aosr" / "gradient" / "gpu_preflight.py"
-    assert not {name for name in _imports(path) if name.startswith("aosr.gradient.run")}
-    assert "aosr.gradient.run" not in path.read_text(encoding="utf-8")
-
-
 def test_gpu_module_no_longer_reaches_the_reduced_solver() -> None:
     assert not {name for name in _closure("aosr.gradient.gpu") if "fem_reduced" in name or "surrogate" in name}
 
@@ -1451,7 +1445,7 @@ def test_new_modules_never_reach_old_surrogates(name: str) -> None:
     assert _module(module) is not None
     reached = _closure(module)
     old = {item for item in reached if "surrogate" in item or "fem_reduced" in item or item.endswith((".patch_merge", ".holdout_score"))}
-    assert not old and "aosr.gradient.run" not in reached and "aosr.gradient.gpu_preflight" not in reached
+    assert not old
     own = _imports(cast(Path, _module(module)))
     borrowed = {item.removeprefix("aosr.reporting.scheme.") for item in own if item.startswith("aosr.reporting.scheme.")}
     reporting = {item for item in own if item.startswith("aosr.reporting") and not item.startswith("aosr.reporting.scheme.")}
@@ -1463,34 +1457,3 @@ def test_new_modules_never_reach_old_surrogates(name: str) -> None:
 
 def test_gui_ownership_file_does_not_pull_in_the_solver_side() -> None:
     assert not {name for name in _imports(SOURCE / "aosr" / "gui" / "own_files.py") if name.startswith("aosr.gradient")}
-
-
-def test_preflight_takes_settings_and_writer_as_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """總控可以把設定指紋與寫檔那一支交進來；沒交時照舊寫出同樣的位元組。"""
-    from types import SimpleNamespace
-
-    from aosr.gradient import gpu_preflight
-    from aosr.gradient.gpu import precision_comparison
-
-    class Project(SimpleNamespace):
-        def model_copy(self, *, update: dict[str, object]) -> Project:
-            return Project(**{**vars(self), **update})
-
-        def model_dump(self, *, mode: str) -> dict[str, object]:
-            assert mode == "json"
-            return {"名字": "考卷", "check": None if self.precision_check is None else self.precision_check.model_dump(mode="json")}
-
-    comparison = precision_comparison(cpu_double=1.0, gpu_single=1.0001, theta=(0.5,))
-    monkeypatch.setattr(gpu_preflight, "_start_theta", lambda problem: (0.5,))
-    monkeypatch.setattr(gpu_preflight, "measure_start", lambda *args, **more: comparison)
-    project = Project(device="gpu", purpose="listening", precision_check=None, objective_settings_fingerprint="old")
-    start: Callable[..., None] = gpu_preflight.ensure_start_precision
-    written: list[tuple[Path, object]] = []
-    start(tmp_path, project, SimpleNamespace(), settings_fingerprint="new", write=lambda path, value: written.append((path, value)))
-    assert [path for path, _ in written] == [tmp_path / "project.json"] and not list(tmp_path.iterdir())
-    with pytest.raises(ValueError, match="單精度包裝"):
-        start(tmp_path, project, SimpleNamespace(), settings_fingerprint="old")
-    start(tmp_path, project, SimpleNamespace(), settings_fingerprint="new")
-    text = (tmp_path / "project.json").read_text(encoding="utf-8")
-    assert text == json.dumps(project.model_copy(update={"precision_check": comparison}).model_dump(mode="json"), ensure_ascii=False) + "\n"
-    assert [path.name for path in tmp_path.iterdir()] == ["project.json"]

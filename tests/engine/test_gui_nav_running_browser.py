@@ -13,8 +13,8 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _serve
+from tests.engine._fake_launcher import FakeLauncher
 
 NAME = "nav-running-a"  # 正在算的那一份
 OTHER = "nav-running-b"  # 別份

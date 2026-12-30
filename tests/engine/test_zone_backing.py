@@ -38,7 +38,8 @@ from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_ide
 from tests.engine._start_designs import start_designs
 from tests.engine._surface_zone_cases import zone_document
 from tests.engine._zone_symmetry_room import SIDE, searching, symmetry_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _jobs
 
 VPR, = FITTED_VPR_IDS
 WOOL = "glass_wool_48k"

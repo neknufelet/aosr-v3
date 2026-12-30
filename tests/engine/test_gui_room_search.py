@@ -27,7 +27,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._search_speaker_setup_cases import flow_project
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 NAME = "room"
 

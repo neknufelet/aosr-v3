@@ -75,7 +75,7 @@ from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search,
 )
-from aosr.gui.own_files import formal_store_dir, managed_cache_root
+from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
@@ -239,7 +239,7 @@ class GradientJobs:
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
              pair: bool = True, read_original: OriginalReader | None = None, settings: MaterialGradientSettings | None = None,
              material_warnings: list[str] | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
-        """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
+        """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
         只讀一次的，#1285-3）；沒給就每次現讀。``settings``：已經讀好的搜尋設定，沒給就現讀。"""
         from aosr.gradient.material_checks import check_reachable_materials
@@ -302,6 +302,7 @@ class GradientJobs:
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
         with self.scheme_lock:
+            own_files(self.data_dir, scheme_files(self.data_dir, scheme_id))  # 讀之前先核沒有往外連（#2216）
             path = self.data_dir / "schemes" / f"{scheme_id}.json"
             if not path.is_file():
                 raise FileNotFoundError(f"沒有方案「{scheme_id}」")

@@ -36,6 +36,7 @@ PARAMETERS = ("thickness", "cavity", "flow", "mass")
 THETA = np.asarray([.11, -.07, .05, .13])
 STEP = 1e-5
 GRADIENT_RELATIVE = 1e-5  # 派工單與 design.md 5.2 的六類梯度差分尺；只在這支考卷用，不是新登記的門檻。
+IMPEDANCE_REL, IMPEDANCE_ABS = 5e-12, 2e-10  # 換寫阻抗的既有尺（同 test_transfer_matrix_reference），不是新登記的門檻。
 
 
 @dataclass(frozen=True)
@@ -211,15 +212,11 @@ def _closure(module: str, *, stop: frozenset[str] = frozenset()) -> set[str]:
 
 
 def test_scoring_no_longer_reaches_back_into_the_search() -> None:
-    """抓：3.1 評分回頭拿 3.2 找法（``material_gradient``），直接或隔一層都算。
-
-    舊鏈還綁著整檔要退役的面片合併 ``patch_merge``，那支自己拿找法；它跟替身一起退，這裡只准剩那一條，直解不走舊鏈。"""
-    search = "aosr.gradient.material_gradient"
-    for name in ("six_category_chain", "six_category_gpu", "impedance_angles"):
-        assert search not in _imports(f"aosr.gradient.{name}"), name
-        assert search not in _closure(f"aosr.gradient.{name}", stop=frozenset({"aosr.gradient.patch_merge"})), name
+    """抓：3.1 評分回頭拿 3.2 找法（往下走、換樣板、分段與整場搜尋），直接或隔一層都算。"""
+    search = {f"aosr.gradient.{name}" for name in ("descent", "material_gradient_loop", "template_rounds", "template_segment", "search_steps")}
+    assert all(_closure(name) > {name} for name in search)  # 名單上的檔真的在，不是改名之後永遠抓不到
     for name in ("six_category_gpu", "impedance_angles"):
-        assert search not in _closure(f"aosr.gradient.{name}"), name
+        assert not search & _closure(f"aosr.gradient.{name}"), name
 
 
 def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model() -> None:
@@ -227,22 +224,17 @@ def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model()
     for name in ("six_category_gpu", "impedance_angles"):
         reached = _closure(f"aosr.gradient.{name}")
         assert not {m for m in reached if m.startswith("aosr.reporting") or "surrogate" in m}, name
-        assert {m for m in reached if ".fem_reduced" in m} <= {"aosr.physics.fem_reduced_boundary"}, name
-        assert "aosr.gradient.gpu" not in reached and "aosr.gradient.six_category_chain" not in reached, name
+        assert not {m for m in reached if ".fem_reduced" in m}, name
+        assert "aosr.gradient.gpu" not in reached, name
 
 
 def test_direct_objective_closure_is_pure_scoring() -> None:
-    """抓：轉接點通到舊替身、報表、找法、工作或求解器。
-
-    ``fem_reduced_boundary`` 是共用面片鍵的混合檔，由既有 ``src/aosr/scoring/_six_category_build.py`` 帶進來（K1 改接 ``geometry.patch_keys``
-    之後就沒有）；只准經那一支，不准這條線自己接。"""
+    """抓：轉接點通到降階那一支、報表、找法、工作或求解器。"""
     reached = _closure("aosr.gradient.direct_objective")
     assert {m for m in reached if m.startswith("aosr.gradient.")} <= {"aosr.gradient.direct_objective", "aosr.gradient.six_category_gpu"}
     assert not {m for m in reached if m.startswith(("aosr.reporting", "aosr.search", "aosr.gui")) or "surrogate" in m}
     assert not reached & {"aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"}
-    old = {m for m in reached if ".fem_reduced" in m}
-    assert old <= {"aosr.physics.fem_reduced_boundary"}
-    assert {m for m in reached if old & _imports(m)} <= {"aosr.scoring._six_category_build"}
+    assert not {m for m in reached if ".fem_reduced" in m}
 
 
 def test_wrapper_runs_without_any_solver_constants(case: Case) -> None:
@@ -556,12 +548,14 @@ def test_silent_point_is_unestimable_and_gives_no_direction(case: Case) -> None:
 # ---- 真材料的四路阻抗：抽出來的那一支 ----
 
 def test_shared_impedances_match_the_chain_and_pull_back(case: Case) -> None:
-    """抓：抽出的四路阻抗跟舊鏈入口不是同一份答案，或反傳把複數共軛弄反。"""
+    """抓：四路阻抗跟材料正式入口（同一組尺寸匯出的材料）不是同一份答案，或反傳把複數共軛弄反。"""
     from aosr.config.construction_environment import construction_environment
-    from aosr.gradient import direct_objective, impedance_angles, six_category_chain
+    from aosr.gradient import direct_objective, impedance_angles
+    from aosr.gradient.export_materials import materials_from_surfaces
     from aosr.gradient.surface_design import designs_from_presets
+    from aosr.materials.construction import surface_impedance, surface_impedance_at_angles
     from aosr.materials.construction_models import ConstantImpedance
-    from tests.engine.test_material_gradient import _presets, _settings
+    from tests.engine._material_gradient_cases import _presets, _settings
 
     air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.)
     names = tuple(str(x) for x in case.constants.patch_ids)
@@ -575,9 +569,18 @@ def test_shared_impedances_match_the_chain_and_pull_back(case: Case) -> None:
     theta = jnp.asarray([(low+high)/2 for low, high in zip(designs[0].lower, designs[0].upper, strict=True)])
     evaluate = impedance_angles.route_evaluator(impedance_angles.four_route_impedances(designs, c, air=air, ranges=ranges), c)
     routes, pullback = evaluate(theta)
-    old = six_category_chain.impedance_function(designs, c, air=air, ranges=ranges)
-    for name, a, b in zip(direct_objective.FourRoutes._fields, routes, jax.jit(lambda point: old(point, c))(theta), strict=True):
-        assert np.asarray(a).tobytes() == np.asarray(b).tobytes(), name
+    materials = [m for m in materials_from_surfaces(designs, theta, _settings()).values() if m is not None]
+    def normal(axis: NDArray[np.float64]) -> NDArray[np.complex128]:
+        return np.stack([np.asarray(surface_impedance(m, jnp.asarray(axis), air=air, ranges=ranges)[0]) for m in materials])
+    def slanted(axis: NDArray[np.float64], angles: NDArray[np.float64]) -> list[NDArray[np.complex128]]:
+        return [np.asarray(surface_impedance_at_angles(m, jnp.asarray(axis), jnp.asarray(angles), air=air, ranges=ranges)[0]) for m in materials]
+    answers = (normal(c.fem_frequencies_hz), normal(c.frequencies_hz),
+               np.concatenate(slanted(c.frequencies_hz, np.asarray([5., 40., 75.])), axis=1),
+               np.stack(slanted(c.union_frequencies_hz, c.paris_angles_deg)))
+    for name, a, b in zip(direct_objective.FourRoutes._fields, routes, answers, strict=True):
+        assert np.asarray(a).shape == b.shape, name
+        for part in (np.real, np.imag):
+            np.testing.assert_allclose(part(np.asarray(a)), part(b), rtol=IMPEDANCE_REL, atol=IMPEDANCE_ABS, err_msg=name)
     weights = tuple(np.exp(1j*np.arange(z.size)).reshape(z.shape)/np.abs(np.asarray(z)).max() for z in routes)
     def reading(point: jax.Array) -> float:
         return float(sum(np.real(np.sum(w*np.asarray(z))) for w, z in zip(weights, evaluate(point)[0], strict=True)))

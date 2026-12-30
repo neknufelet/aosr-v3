@@ -147,7 +147,7 @@ def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None
 def test_a_zero_area_search_zone_keeps_its_allowed_list() -> None:
     """房外搜尋區仍照原准用清單走，不能讓替身誤判成走得到全部家族。"""
     from aosr.config.material_gradient import load_material_gradient_settings
-    from aosr.gradient.surrogate_coverage import reachable_families
+    from aosr.gradient.start_config import reachable_families
     from aosr.gui.gradient_plan import GradientRequest, plan_search
     from aosr.gui.zone_areas import draft_zone_areas
     from aosr.gui.zone_design import DesignSettings

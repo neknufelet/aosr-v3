@@ -93,7 +93,8 @@ def test_fixed_impedance_refusal_names_the_unreadable_original_first(tmp_path: P
     """抓第一步做不到（補審 #1285 第 6 條）：固定阻抗區有舊選料紀錄、指的原方案 ``before`` 已經不在，拒收句只叫人「重選一筆材料」；
     照做時換材料那一支先讀原方案、回 404，才說要先處理原方案。拒收句要帶原方案讀不進來的原因，並先叫人處理「原方案」。"""
     from aosr.gui.zone_construction import OriginalProblem
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+    from tests.engine._fake_launcher import FakeLauncher
+    from tests.engine._gradient_gui_cases import _jobs
 
     document = _with_z1({"kind": "constant_impedance", "impedance_pa_s_m": 2451.0})
     design: Doc = {"scheme_id": "room109", "original_scheme_id": "before",
@@ -118,8 +119,8 @@ def test_a_changed_zone_that_is_not_an_assembly_still_reports_its_change(kind: s
     from aosr.gui.zone_construction import comparison_walls
     from aosr.gui.zone_limits import zone_limits
     from tests.engine.test_gui_zone_limits import _design, _library_targets, _picked
-    from tests.engine.test_material_gradient_allowed import _measured
-    from tests.engine.test_material_gradient_library import _fixed
+    from tests.engine._library_entry_cases import _measured
+    from tests.engine._library_entry_cases import _fixed
 
     current = _picked(_fixed() if kind == "constant_impedance" else _measured(imaginary=False))
     walls = comparison_walls(_scheme(_cut(None)))

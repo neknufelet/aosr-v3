@@ -13,7 +13,6 @@ from starlette.testclient import TestClient
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient.surrogate_coverage import family_coverage
 from aosr.gui.gradient_plan import GradientRequest, plan_search
 from aosr.gui.material_editor import material_routes, user_library_path
 from aosr.gui.material_surfaces import placement
@@ -73,10 +72,10 @@ def artifacts(directory: Path) -> dict[str, object]:
     entries = legacy_entries()
     user_library_path(directory).write_text(library.dump_user_library(entries), encoding="utf-8")
     presets = load_construction_presets(config_path("construction_presets.toml"))
-    # 這份答案錄在 #2162 多 150 mm 合法厚度之前，指紋與涵蓋照沒有那一格的設定比。
+    # 這份答案錄在 #2162 多 150 mm 合法厚度之前，指紋照沒有那一格的設定比。
     settings = before_150mm_settings(load_material_gradient_settings(config_path("material_gradient.toml")))
     # #1564 第 3 支起可調 VPR 也接成搜尋家族（它自己的考卷在 test_vpr_search_family）；這份答案錄在那之前、守的是舊三種條目，
-    # 所以接家族、快照、涵蓋、指紋這幾樣拿掉它再比，其餘（清單、擺放、標語）照舊含它。
+    # 所以接家族、快照、指紋這幾樣拿掉它再比，其餘（清單、擺放、標語）照舊含它。
     joined = search_library.with_user_materials(
         settings, presets, tuple(entry for entry in entries if not isinstance(entry, library.TunableLayersEntry)))
     fixed = tuple(entry for entry in entries if isinstance(entry, library.FixedEntry))
@@ -87,7 +86,6 @@ def artifacts(directory: Path) -> dict[str, object]:
     return {
         "snapshot_family_sha256": hashlib.sha256(search_library.snapshot_bytes(joined.entries)).hexdigest(),
         "snapshot_fixed_sha256": hashlib.sha256(search_library.snapshot_bytes(joined.entries, fixed)).hexdigest(),
-        "coverage": [row.model_dump(mode="json") for row in family_coverage(joined.settings, joined.presets)],
         # #1050：這份答案錄在搜尋設定加 descent.warm_start 之前；暖啟動關著的指紋跟那時逐位相同，所以這裡比關著的，
         # 開著會讓指紋變（由 test_material_gradient_warm_start 守）。
         "fingerprint": _warm_start_off(joined.settings).fingerprint,
@@ -103,6 +101,8 @@ def artifacts(directory: Path) -> dict[str, object]:
 
 def test_legacy_materials_match_pre_construction_main(tmp_path: Path) -> None:
     expected = json.loads(ANSWER.read_text(encoding="utf-8"))
+    # #2216：答案檔裡「涵蓋」那一格只有舊的替身流程才用，直接求解沒有這個概念；其餘答案不重錄、照舊逐值比。
+    assert expected.pop("coverage")
     actual = artifacts(tmp_path)
     # #1323 只在內建清單裡多了文獻硬面那幾行（門、窗、木地板…）；拿掉它們，其餘每一行仍逐值相同、順序不變。
     listing = actual.pop("listing")
@@ -189,7 +189,7 @@ def test_fitted_vpr_library_rows_apply_as_fixed_materials(tmp_path: Path) -> Non
 def test_whole_wall_fitted_vpr_backs_only_the_searchable_front_layers(tmp_path: Path) -> None:
     """自編房間前牆由輸入頁設原牆，再交給程式挑玻璃棉或不貼。只建候選配置。"""
     from aosr.gradient.boundary import named_materials
-    from aosr.gradient.material_gradient import baseline_theta, design_names
+    from aosr.gradient.descent import baseline_theta, design_names
     from aosr.gradient.start_config import presets_table, scene_wall_materials
     from aosr.gradient.surface_design import design_template_material
     from aosr.gradient.template_rounds import TemplateContext, swap

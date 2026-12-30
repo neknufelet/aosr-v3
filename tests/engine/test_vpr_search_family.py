@@ -23,8 +23,9 @@ from starlette.testclient import TestClient
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.material_gradient import MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient import material_gradient as search
-from aosr.gradient.endpoint import materials_from_surfaces
+from aosr.gradient import descent
+from aosr.gradient import surface_design
+from aosr.gradient.export_materials import materials_from_surfaces
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_plan import GradientRequest
@@ -34,7 +35,7 @@ from aosr.materials import library, search_library
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, PorousLayer
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
-from tests.engine.test_gui_gradient_jobs import _scheme
+from tests.engine._gradient_gui_cases import _scheme
 from tests.engine.test_gui_zone_limits import PRESET, _cut
 from tests.engine.test_material_library_vpr import VPR, _faced, _jobs, _mass, _plan_design, _thickness, _vpr, _write_library
 
@@ -53,7 +54,7 @@ def _materials(*entries: library.LibraryEntry) -> search_library.SearchMaterials
 
 
 def _designs(materials: search_library.SearchMaterials) -> tuple[SurfaceDesign, ...]:
-    return search.wall_designs_from_presets((VPR, None, None, None, None, None), materials.settings, materials.presets)
+    return surface_design.wall_designs_from_presets((VPR, None, None, None, None, None), materials.settings, materials.presets)
 
 
 # ---- 接成家族 ----
@@ -105,8 +106,8 @@ def test_library_depth_and_search_depth_agree_at_the_cap() -> None:
     entry = _load(_faced(max_total_depth_m=deepest))
     designs = _designs(_materials(entry))
     theta = np.asarray([0.1, 0.003])
-    assert search.is_feasible(theta, designs)
-    assert search.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
+    assert descent.is_feasible(theta, designs)
+    assert descent.snap_to_specs(theta, designs).theta.tolist() == theta.tolist()
     assert entry.initial_depth_m() == pytest.approx(0.022 + 0.0015 + 0.08, abs=1e-15)
 
 
@@ -173,27 +174,6 @@ def test_a_zone_still_cannot_be_pinned_to_a_tunable_vpr(tmp_path: Path) -> None:
     assert reply.json()["error"] == "「鋼板 VPR（自編）」是可調 VPR：只能交給搜尋調，不能指定成固定材料；要整塊貼請另存成固定材料的多層構造"
 
 
-# ---- 替身 ----
-
-def test_surrogate_samples_the_plate_and_the_backing_specs() -> None:
-    """替身抽樣：這一族每一片都帶板厚、在 1～3 mm 裡、背襯＋板不超過 12 cm；板厚兩端都抽到；訓練說明寫得出來。"""
-    from aosr.gradient.surrogate_coverage import coverage_for
-    from tests.engine.test_surrogate_training import _user_sets
-
-    sets, materials = _user_sets(_load(_vpr()))
-    training, holdout = sets.training_sets(), sets.holdout_sets()
-    faces = [face for item in training + holdout for face in item.faces if face.family == VPR]
-    assert faces and all(face.extras is not None and 0.001 <= face.extras[0] <= 0.003 for face in faces)
-    plates = {cast(tuple[float, ...], face.extras)[0] for face in faces}
-    assert min(plates) == 0.001 and max(plates) == pytest.approx(0.003, abs=1e-15)
-    for face in faces:
-        assert face.thickness_m is not None and face.cavity_m is None
-        assert face.thickness_m + cast(tuple[float, ...], face.extras)[0] <= 0.12
-    for item in training + holdout:
-        sets.materials(item)
-    assert sets.document(training, holdout, coverage_for(materials))
-
-
 # ---- 雙精度子行程 ----
 
 def _probe(tmp_path: Path) -> dict[str, object]:
@@ -246,17 +226,8 @@ def test_an_air_gap_in_front_of_the_plate_is_fixed_depth_not_a_cavity() -> None:
     assert materials.settings.family[-1].fixed_depth_m == pytest.approx(0.032, abs=1e-15)
     designs = _designs(materials)
     assert designs[0].variables == ("layer4.thickness_m", "layer3.thickness_m") and designs[0].cavity_variable is None
-    theta = search.baseline_theta(designs)
-    assert search.is_feasible(theta, designs)
+    theta = descent.baseline_theta(designs)
+    assert descent.is_feasible(theta, designs)
     material = next(item for item in materials_from_surfaces(designs, theta, materials.settings).values() if item is not None)
     assert isinstance(material, Assembly) and [layer.kind for layer in material.layers] == ["slotted", "air", "board", "porous"]
     assert material.layers[1] == AirLayer(thickness_m=0.02)
-
-
-def test_fixed_surface_coverage_checks_only_the_backing_not_the_front_wool() -> None:
-    """固定面放可調 VPR 的樣板：涵蓋檢查只拿背襯（調厚度的那一層）對訓練過的厚度，前面 1 cm 的薄棉不算棉厚。"""
-    from aosr.gradient import surrogate_coverage
-
-    materials = _materials(_load(_faced()))
-    trained = surrogate_coverage.family_coverage(materials.settings, materials.presets)
-    assert surrogate_coverage._fixed_preset_problems(materials.settings, materials.presets, [VPR], trained) == []

@@ -468,7 +468,7 @@ def test_zero_plan_search_with_corner_range_refuses_when_side_wall_conflicts_unl
     from aosr.gui.search_jobs import SearchJobs, SettingsRefused
     from aosr.gui.zone_design import DesignSettings
     from aosr.materials.library import builtin_entries
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     body: dict[str, object] = {"room_range": {"plan": {
         "back_corner_end_m": {"low": 0.0, "high": 1.0},
@@ -505,7 +505,7 @@ def test_zero_plan_search_ignores_tiny_corner_range_below_min_wall_and_blocks_ob
     from aosr.gui.search_jobs import SearchJobs, SettingsRefused
     from aosr.gui.zone_design import DesignSettings
     from aosr.materials.library import builtin_entries
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     doc, design_doc = _zero_cut_conflict_setup(tmp_path / "lx", "tiny-lx", picked=False)
     scheme = Scheme.model_validate(doc)
@@ -571,7 +571,7 @@ def test_acute_corner_with_fixed_remote_inset_uses_real_tilt_and_all_leg_endpoin
     from aosr.gui.search_jobs import SearchJobs, SettingsRefused
     from aosr.gui.zone_design import DesignSettings
     from aosr.materials.library import builtin_entries
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     today = datetime.date(2026, 12, 8)
     front_body: dict[str, object] = {"room_range": {"Lx": {"low": 6.5, "high": 7.5}, "plan": {

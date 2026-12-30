@@ -11,7 +11,8 @@ import pytest
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.gradient_plan import GradientRequest
 from tests.engine._fake_launcher import FakeLauncher
-from tests.engine.test_gui_gradient_jobs import SEARCH, _data, _design, _jobs, _scheme
+from tests.engine._direct_gui_cases import _direct_data
+from tests.engine._gradient_gui_cases import SEARCH, _design, _jobs, _scheme
 
 
 def test_empty_user_library_never_reads_the_frequency_axis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -21,7 +22,7 @@ def test_empty_user_library_never_reads_the_frequency_axis(tmp_path: Path, monke
     from aosr.gui import gradient_jobs
     from aosr.gui.material_editor import user_library_path
 
-    data_dir = _data(tmp_path)
+    data_dir = _direct_data(tmp_path)
     assert not user_library_path(data_dir).exists(), "夾具必須是沒有使用者材料庫的資料目錄"
 
     def guard(*args: object, **kwargs: object) -> tuple[object, ...]:

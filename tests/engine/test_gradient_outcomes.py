@@ -14,7 +14,7 @@ from typing import cast
 
 import pytest
 
-from aosr.gradient.search_documents import RESULT_VERSION
+from aosr.gradient.result_documents import RESULT_VERSION
 from tests.engine._gradient_outcomes import LEDGER, RESULT, TEMPLATES, TWO_CARD_RUNS, Record, assert_same, assert_two_cards, outcome
 
 NOISE = 1e-6  # 顯卡兩次跑的末位差（造出來的）；比例，不是門檻

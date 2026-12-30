@@ -162,23 +162,38 @@ def _whole(folder: Path) -> dict[str, bytes]:
     return {name: (folder / name).read_bytes() for name in BOOKS if (folder / name).is_file()}
 
 
-def _run(folder: Path, *, stop_at: int | None = None, resume: bool = False) -> int:
-    """跑一場（或接一場），回一共問了幾次「要不要停」；``stop_at`` 是第幾次問就說要停。"""
+ASKED = "問停"
+
+
+def _run(folder: Path, *, stop_at: int | None = None, resume: bool = False) -> list[object]:
+    """跑一場（或接一場），照先後回每一次問「要不要停」（``ASKED``）與每一次求值的位置；``stop_at`` 是第幾次問就說要停。"""
     from aosr.gradient import search_steps
     from aosr.gradient.descent import SearchStopped
+    from tests.engine._hand_objective import HandObjective
 
-    problem, _ = _problem(folder)
-    asked: list[int] = []
+    problem, objective = _problem(folder)
+    log: list[object] = []
+    evaluate = cast(HandObjective, objective).aosr_compiled_evaluator
+
+    def evaluated(theta: jax.Array) -> object:
+        log.append(float(theta[2]))
+        return evaluate(theta)
+    vars(objective)["aosr_compiled_evaluator"] = evaluated
 
     def should_stop() -> bool:
-        asked.append(1)
-        return len(asked) == stop_at
+        log.append(ASKED)
+        return log.count(ASKED) == stop_at
     call = search_steps.continue_search if resume else search_steps.start_search
     try:
         call(folder, cast(search_steps.GradientProblem, problem), should_stop=should_stop)
     except SearchStopped:
         assert stop_at is not None
-    return len(asked)
+    return log
+
+
+def _decided(folder: Path, book: str) -> Record:
+    """磁碟上那本帳最後一列的決定。"""
+    return cast(Record, json.loads((folder / book).read_bytes().splitlines()[-1])["decision"])
 
 
 def _events(content: bytes) -> list[list[object]]:
@@ -196,18 +211,25 @@ def test_events_of_one_run_are_the_hand_written_ones(tmp_path: Path, ticking: Ca
     assert _events(books["ledger.jsonl"]) == wanted["ledger"] and _events(books["templates.jsonl"]) == wanted["templates"]
     result = read_result(folder)
     assert {name: getattr(result, name) for name in cast(Record, wanted["result"])} == wanted["result"]
+    written = cast(Record, json.loads((folder / "result.json").read_bytes()))
+    counts = written["evaluations"], written["template_evaluations"]
+    assert counts == (_decided(folder, "ledger.jsonl")["total_evaluations"], _decided(folder, "templates.jsonl")["total_evaluations"])
+    assert counts == tuple(cast(list[int], wanted["counted"]))
 
 
 def test_events_survive_a_stop_before_every_single_evaluation(tmp_path: Path, ticking: Callable[[], None]) -> None:
-    """一口氣跑完的那一場問了幾次停，就在每一次各停一回再接：兩本帳、結果檔逐位元相同，沒有重記也沒有漏記的事件。"""
+    """每一次求值（下降、取規格、重調、一輪一輪的迴圈，照手寫的帳本一列一次）之前都剛好問一次停。在每一次各停一回再接：
+    停的那一刻不再多算，兩本帳、結果檔逐位元相同，沒有重記也沒有漏記的事件。"""
+    wanted = cast(Record, sample("search_events")["expected"])
+    places = [row[1] for row in cast(list[list[object]], wanted["ledger"])]
     whole = tmp_path / "whole"
-    count = _run(whole)
+    log, count = _run(whole), cast(int, wanted["evaluations"])
     kept = _whole(whole)
-    assert count >= 4 and set(kept) == set(BOOKS)
+    assert log == [item for place in places for item in (ASKED, place)] and len(places) == count and set(kept) == set(BOOKS)
     for stop_at in range(1, count + 1):
         ticking()
         folder = tmp_path / f"stop-{stop_at}" / "whole"
-        _run(folder, stop_at=stop_at)
+        assert _run(folder, stop_at=stop_at) == log[: 2 * stop_at - 1]
         assert "result.json" not in _whole(folder)
         _run(folder, resume=True)
         found = _whole(folder)
@@ -215,7 +237,8 @@ def test_events_survive_a_stop_before_every_single_evaluation(tmp_path: Path, ti
             assert found[name] == kept[name], (stop_at, name)
         named = {"gradient_id": json.loads(kept["result.json"])["gradient_id"]}  # 搜尋代號帶方案檔的位置，兩個資料夾本來就不同
         assert json.loads(found["result.json"]) | named == json.loads(kept["result.json"])
-        assert _run(folder, resume=True) >= 0 and _whole(folder) == found  # 做完了再接一次：一列都不多
+        _run(folder, resume=True)
+        assert _whole(folder) == found  # 做完了再接一次：一列都不多
 
 
 def test_events_after_a_torn_last_line_are_written_once(tmp_path: Path, ticking: Callable[[], None]) -> None:

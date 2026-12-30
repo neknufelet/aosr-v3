@@ -1,4 +1,4 @@
-"""引擎考卷共用夾具：隔離編譯快取、固定計算環境、凍住搜尋牆鐘、記憶物理與模態身分、舊替身流程的考卷換到舊程式樹。
+"""引擎考卷共用夾具：隔離編譯快取、固定計算環境、凍住搜尋牆鐘、記憶物理與模態身分。
 
 牆鐘：時間照樣走真的累加流程，但每段都是零秒，逐位狀態斷言不受實際時間影響。
 時間的實際數值由 test_search_timings.py 的可控假時鐘驗證；這裡不關掉累加，免得上千題考卷都沒走到時間那條路。
@@ -7,15 +7,14 @@
 
 import os
 import sys
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from functools import partial
-from types import ModuleType
 
 import pytest
 
 from aosr import runtime
 from aosr.search import timings
-from tests.engine._old_base import OLD_TESTS, old_module, old_world
+from tests.engine._identity_memo import apply_identity_memo
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -38,26 +37,21 @@ def calculation_environment() -> Iterator[None]:
     整輪生效：共用結果多半在整輪或整支檔只算一次的夾具裡算，比每題的夾具早；每題的夾具會讓同一次 pytest 兩份結果身分不同。
     代價：同程式載入 JAX 的考卷實際算在 JAX 預設（雙精度關），跟身分記的不同；固定阻抗不走 JAX，材料走 JAX 後要用冷子行程驗（#309）。
     """
-    with pytest.MonkeyPatch.context() as patch:
-        _use_calculation_environment(runtime, patch)
-        yield
-
-
-def _use_calculation_environment(target: ModuleType, patch: pytest.MonkeyPatch) -> None:
     entry_env: dict[str, str] = {}
-    target.configure_calculation_jax(env=entry_env)
-    original = target.jax_settings
+    runtime.configure_calculation_jax(env=entry_env)
+    original = runtime.jax_settings
     # 已載入 JAX 時 jax_settings 先讀 JAX 本身；這裡要的是字典那份冷讀值，暫時藏起 JAX 只量這一次。
     with pytest.MonkeyPatch.context() as cold:
         cold.delitem(sys.modules, 'jax', raising=False)
         configured = original(env=entry_env)
 
     def settings(*, env: Mapping[str, str] | None = None) -> tuple[str | None, bool]:
-        found: tuple[str | None, bool] = configured if env is None else original(env=env)
-        return found
+        return configured if env is None else original(env=env)
 
-    patch.setattr(target, 'configure_calculation_jax', partial(target.configure_calculation_jax, env=entry_env))
-    patch.setattr(target, 'jax_settings', settings)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runtime, 'configure_calculation_jax', partial(runtime.configure_calculation_jax, env=entry_env))
+        patch.setattr(runtime, 'jax_settings', settings)
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -72,29 +66,4 @@ def identity_memo(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
 
     每個工人第一次照舊真算，每一跑是新行程，產品突變照樣重新量；身分算法本身由考身分的三支真算守（名單在 _identity_memo）。
     """
-    old_module("tests.engine._identity_memo").apply_identity_memo(request, monkeypatch)
-
-
-def _prepare_old_world() -> None:
-    """舊樹剛載入（整輪只載一次，不還原）：整輪的計算環境也套到它那一份 runtime，同輪共用檔另用字首分開。"""
-    patch = pytest.MonkeyPatch()
-    _use_calculation_environment(old_module("aosr.runtime"), patch)
-    patch.setattr(old_module("tests.engine._scheme_cache"), "share_prefix", "old-")
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
-    """具名的舊替身流程考卷在舊程式樹裡匯入（名單與理由在 _old_base）；其餘考卷不碰。"""
-    if isinstance(collector, pytest.Module) and collector.path.name in OLD_TESTS:
-        with old_world(_prepare_old_world):
-            return (yield)
-    return (yield)
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
-    """同一支檔的準備、本體、收尾也在舊程式樹裡跑。"""
-    if item.path.name in OLD_TESTS:
-        with old_world(_prepare_old_world):
-            return (yield)
-    return (yield)
+    apply_identity_memo(request, monkeypatch)

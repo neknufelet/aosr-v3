@@ -21,7 +21,7 @@ from aosr.gui.search_jobs import SearchJobs
 from aosr.reporting.scheme import Scheme
 from aosr.search.settings import SearchSettings
 from tests.engine._search_speaker_setup_cases import flow_project
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _body
 
 

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
@@ -17,12 +16,11 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.material_gradient import MOUNT_ON_WALL, FamilySettings, MaterialGradientSettings, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient import cli, run
+from aosr.gradient import start_config
 from aosr.gradient.boundary import scheme_patch_keys, surface_id
 from aosr.gradient.depth_fit import ZoneRange, target_fit
 from aosr.gradient.fixed_surfaces import ranged_starts
-from aosr.gradient.material_gradient import baseline_theta
-from aosr.gradient.surrogate_training import TrainingSets
+from aosr.gradient.descent import baseline_theta
 from aosr.gradient.ties import TieRefused
 from aosr.gui.app import STATIC
 from aosr.gui.build_list import build_list
@@ -30,14 +28,12 @@ from aosr.gui.gradient_plan import SearchPlan, used_ranges
 from aosr.gui.zone_result import derive_baseline
 from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.library import ConstructionEntry, LibraryEntry, OptimizableEntry, builtin_entries, dump_user_library, full_library
-from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
+from tests.engine import _start_designs
 from tests.engine._zone_range_control import SETTINGS, WOOL, control_plan, control_scheme
-from tests.engine._material_gradient_zones_case import scheme as zoned_scheme
 from tests.engine._zone_result_cases import original_x0
 from tests.engine._zoned_report_cases import split_x0, with_x0
-from tests.engine.test_surrogate_training import SAMPLING, _sets
 from tests.engine.test_zone_range import _limits, _ranged
 from tests.engine.test_zone_range_search import start_designs
 
@@ -53,7 +49,7 @@ def _capped(cap: float, extra: dict[str, object] | None = None) -> dict[str, obj
 
 
 def _engine_thickest(plan: SearchPlan, surface: str, family: str) -> float:
-    """命令列真的拿去開跑的那一份設計（``cli.start_designs`` → ``fixed_surfaces``）裡，這一面這一族的厚度上界。"""
+    """命令列真的拿去開跑的那一份設計（``start_config`` → ``fixed_surfaces``）裡，這一面這一族的厚度上界。"""
     pair = FRONT if surface in FRONT else SIDES
     presets = tuple(SETTINGS.family_by_id(family).template_preset if name in pair else old
                     for name, old in zip(plan.surfaces, plan.presets, strict=True))
@@ -103,15 +99,6 @@ def test_left_and_right_stop_at_the_same_spec() -> None:
     for left, right in (FRONT, SIDES):
         assert designs[left].upper[0] == designs[right].upper[0] == 0.10
         assert designs[left].legal_thicknesses_m == designs[right].legal_thicknesses_m
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_new_surrogates_are_checked_at_every_spec_between_thinnest_and_thickest(family: str) -> None:
-    """抓新替身沒在 150 mm 驗過：驗證組裡每一族每一個夾在最薄與最厚之間的規格（100、150 mm）都要指名放一次，
-    不是靠亂數碰巧抽到附近。"""
-    named = {face.thickness_m for item in _sets().holdout_sets() if "隨機" not in item.label
-             for face in item.faces if face.family == family}
-    assert {0.10, 0.15} <= named
 
 
 def _wool_on_wall(family: str, thickness_m: float, gap_m: float = 0.0) -> MountedOnWall:
@@ -357,8 +344,8 @@ def _start(settings: MaterialGradientSettings, preset: str, cap: float | None, g
     placed, where = control_scheme(), FRONT[0]
     names = [surface_id(key) for key in scheme_patch_keys(placed)]
     ranges = {where: {WOOL: given}}
-    designs, _ = cli.start_designs(  # type: ignore[attr-defined]  # expires=2027-06-26 reason=舊替身流程的考卷跑在考卷專用的舊程式樹（#2208），這個名字只有那棵樹有；波 3B 跟舊替身一起退
-        placed, settings, run.presets_table(), tuple(preset if name == where else None for name in names), mount=MOUNT_ON_WALL,
+    designs, _ = _start_designs.start_designs(
+        placed, settings, start_config.presets_table(), tuple(preset if name == where else None for name in names), mount=MOUNT_ON_WALL,
         fixed={}, caps={} if cap is None else {where: cap}, allowed={}, capabilities=load_capabilities(config_path("capabilities.toml")),
         directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), ranges=ranges)
     return [float(value) for value in baseline_theta(designs, ranged_starts(designs, ranges))]
@@ -394,99 +381,3 @@ def test_a_legal_start_cut_by_the_range_or_the_depth_is_still_moved(preset: str,
                                                                    expected: list[float]) -> None:
     """抓上一題守過頭：樣板本來合這一族，只是被這一區的範圍或深度切到外面，照舊投影進去（#1199）。"""
     assert _start(SETTINGS, preset, cap, given) == pytest.approx(expected)
-
-
-# ---- 150 mm 是最厚那一格時也要驗到（退修第 6 項） ----
-
-
-def _write_kept_holdout_specs(totals: Sequence[float], target: str) -> None:
-    """（在開了雙精度的子行程裡跑）剔掉跟訓練重複的之後，留出組裡每一族指名放過的厚度，一份設定一筆，寫進 ``target``。最後一份只有
-    一族、只賣 50 與 150 mm：那一組整房同一種，容易跟訓練的角點逐位相同。"""
-    base = _sets()
-
-    def kept_specs(settings: MaterialGradientSettings) -> dict[str, list[float]]:
-        listed = {family.id for family in settings.family}
-        weights = SAMPLING.sampling.family_weights if len(listed) > 1 else dict.fromkeys(listed, 1.0)
-        sampling = SAMPLING.model_copy(update={"sampling": SAMPLING.sampling.model_copy(update={"family_weights": weights})})
-        sets = TrainingSets(base.saved, settings, sampling, air=base.air, ranges=base.ranges, frequencies_hz=(125.0, 250.0))
-        training = sets.training_sets()
-        kept, _ = sets.independent_sets([sets.impedances(item) for item in training], sets.holdout_sets(), deduplicate=True)
-        sets.require_every_family(training, kept)
-        return {name: sorted({face.thickness_m for item in kept if "隨機" not in item.label for face in item.faces
-                              if face.family == name and face.thickness_m is not None}) for name in sorted(listed)}
-
-    found = [kept_specs(SETTINGS.model_copy(update={"family": tuple(
-        family.model_copy(update={"max_total_depth_m": total}) for family in SETTINGS.family)})) for total in totals]
-    only = SETTINGS.family_by_id(WOOL24).model_copy(update={"thicknesses_m": (0.05, 0.15), "max_total_depth_m": 0.15})
-    found.append(kept_specs(SETTINGS.model_copy(update={"family": (only,)})))
-    Path(target).write_text(json.dumps(found), encoding="utf-8")
-
-
-def test_new_surrogates_are_checked_at_150_mm_even_when_it_is_the_thickest(tmp_path: Path) -> None:
-    """抓材料自己的總深上限 150～199 mm 時 150 mm 變成最厚那一格、只進訓練不進驗證：剔掉跟訓練重複的之後三族都要還有
-    100 與 150；只有一族、中間沒有別的規格時也要有 150。"""
-    totals, target = (0.15, 0.17, 0.199, 0.3), tmp_path / "specs.json"
-    code = ("from aosr.runtime import configure_jax; configure_jax(platforms='cpu', enable_x64=True); "
-            f"from tests.engine.test_search_thickness_specs import _write_kept_holdout_specs as write; write({totals!r}, {str(target)!r})")
-    done = subprocess.run([sys.executable, "-c", code], env=forward_cpu_pins(child_process_env(threads=1)) | {"TMPDIR": str(tmp_path)},
-                          cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
-    assert done.returncode == 0, done.stderr
-    *shared, lone = cast(list[dict[str, list[float]]], json.loads(target.read_text(encoding="utf-8")))
-    missing = {total: [name for name in FAMILIES if not {0.10, 0.15} <= set(found[name])] for total, found in zip(totals, shared, strict=True)}
-    assert missing == dict.fromkeys(totals, []) and 0.15 in lone[WOOL24], (shared, lone)
-
-
-def test_a_leftover_middle_spec_is_still_checked_on_every_face() -> None:
-    """抓補原牆補太多：出貨設定三族的 150 mm 夾在中間、不會跟角點重複，五片的房間剩下單獨一種時照舊整房都放它。"""
-    sets = _sets()
-    sets.keys = sets.keys[:5]
-    last = [item for item in sets.holdout_sets() if item.label.startswith("各家族中間規格輪流")][-1]
-    assert {(face.family, face.thickness_m) for face in last.faces} == {("glass_wool_96k", 0.15)}
-
-
-def _write_specs_after_a_clash(target: str) -> None:
-    """（在開了雙精度的子行程裡跑）兩種情況剔掉重複之後，留出組裡每一族指名放過的厚度，寫進 ``target``：
-    ``saved``＝把指名的那一組存進方案（訓練因此先有了它）；``plain``＝沒有 ``[[stacked]]`` 的舊寫法。
-    每一種都核：補完再剔一次一組都不少（真的跟訓練、彼此都不重複）。"""
-    base, found = _sets(), {}
-
-    def kept(saved: TrainingSets, settings: MaterialGradientSettings) -> dict[str, list[float]]:
-        sets = TrainingSets(saved.saved, settings, SAMPLING, air=saved.air, ranges=saved.ranges, frequencies_hz=(125.0, 250.0))
-        training = [sets.impedances(item) for item in sets.training_sets()]
-        held, impedances = sets.independent_sets(training, sets.holdout_sets(), deduplicate=True)
-        assert len(held) == len(impedances) and sets.independent_sets(training, held, deduplicate=True)[0] == held
-        sets.require_every_family(sets.training_sets(), held)
-        return {name: sorted({face.thickness_m for item in held if "隨機" not in item.label for face in item.faces
-                              if face.family == name and face.thickness_m is not None}) for name in FAMILIES}
-
-    for total in (0.15, 0.17, 0.199, 0.3):
-        settings = SETTINGS.model_copy(update={"family": tuple(
-            family.model_copy(update={"max_total_depth_m": total}) for family in SETTINGS.family)})
-        first = TrainingSets(base.saved, settings, SAMPLING, air=base.air, ranges=base.ranges, frequencies_hz=(125.0, 250.0))
-        named = next(item for item in first.holdout_sets() if item.label.startswith("各家族中間規格輪流"))
-        document = zoned_scheme().model_dump(mode="json")
-        for key, material in first.materials(named).items():
-            assert isinstance(key, tuple) and material is not None
-            wall, name = key
-            for zone in document["scene"]["surface_zones_by_wall"][wall.wall_name()]:
-                if zone.get("id", "") == name:
-                    zone["material"] = material.model_dump(mode="json")
-        found[f"saved {total}"] = kept(_sets(Scheme.model_validate(document)), settings)
-        found[f"plain {total}"] = kept(base, settings.model_copy(update={"stacked": ()}))
-    found["plain, 150 is the thickest sold"] = kept(base, SETTINGS.model_copy(update={"stacked": (), "family": tuple(
-        family.model_copy(update={"thicknesses_m": (0.05, 0.1, 0.15)}) for family in SETTINGS.family)}))
-    Path(target).write_text(json.dumps(found), encoding="utf-8")
-
-
-def test_150_mm_is_still_checked_when_the_saved_room_took_the_named_set(tmp_path: Path) -> None:
-    """抓存檔的方案剛好就是指名那一組（訓練先有了它，留出那一組被當重複剔掉）、或設定檔沒有疊層那一節時，三族的 150 mm
-    一片都沒驗到：剔掉重複之後每一族都要還有 100 與 150，而且真的跟訓練不重複。"""
-    target = tmp_path / "specs.json"
-    code = ("from aosr.runtime import configure_jax; configure_jax(platforms='cpu', enable_x64=True); "
-            f"from tests.engine.test_search_thickness_specs import _write_specs_after_a_clash as write; write({str(target)!r})")
-    done = subprocess.run([sys.executable, "-c", code], env=forward_cpu_pins(child_process_env(threads=1)) | {"TMPDIR": str(tmp_path)},
-                          cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
-    assert done.returncode == 0, done.stderr
-    found = cast(dict[str, dict[str, list[float]]], json.loads(target.read_text(encoding="utf-8")))
-    missing = {case: [name for name in FAMILIES if not {0.10, 0.15} <= set(specs[name])] for case, specs in found.items()}
-    assert len(found) == 9 and missing == dict.fromkeys(found, []), found

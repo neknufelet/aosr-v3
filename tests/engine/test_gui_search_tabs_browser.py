@@ -12,8 +12,8 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _clean, _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _clean, _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_nav_running_browser import NAME as RUN_A, OTHER as RUN_B, _answer, _data as _run_data, _running
 from tests.engine.test_gui_search_cloud_late_browser import _until
 from tests.engine.test_gui_search_jobs import NAME, _body

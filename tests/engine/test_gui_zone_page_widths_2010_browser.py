@@ -187,8 +187,6 @@ def test_the_zone_page_fits_and_the_panel_scrolls_inside_itself(tmp_path: Path, 
         _open_scheme(page, NAME)
         in_step(page, "#zone-page-open").click()
         _settled(page)
-        # 開始鍵左邊那一行（要不要重建計算資料）也在頁底：等它寫出來再量，四種寬度都連那一行一起排得下。
-        expect(page.locator("#zone-result #zone-surrogate")).to_be_visible()
         _fits(page, f"{width}x{height}", "room")
         _check_panel(page, width, height)
         _check_views(page, f"{width}x{height}")
@@ -210,7 +208,6 @@ def test_a_short_window_keeps_the_panel_whole_and_brings_its_title_into_view(tmp
         _open_scheme(page, NAME)
         in_step(page, "#zone-page-open").click()
         _settled(page)
-        expect(page.locator("#zone-result #zone-surrogate")).to_be_visible()
         page.evaluate("window.openZoneOverview('x0/b')")
         expect(page.locator("#zone-panel")).to_be_visible()
         _settled(page)

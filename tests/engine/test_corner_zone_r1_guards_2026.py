@@ -26,6 +26,7 @@ from tests.engine._corner_zoning_cases import (
     FRONT_CUT, FRONT_WIDTH_M, HEIGHT_M, cell, plan_document, scheme, u_split, v_split,
 )
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._furniture_cases import fingerprint
 
 if TYPE_CHECKING:
     from aosr.geometry.plan_zones import ZoneBox
@@ -311,8 +312,7 @@ def test_mirror_ties_still_refuse_a_different_inner_line() -> None:
 
 
 def test_empty_corner_zones_is_the_same_as_none() -> None:
-    """手填 ``corner_zones={}``：跟沒給同一個平面、JSON 不留這一格、替身槽位與場景指紋不換。"""
-    from aosr.gui.surrogate_slots import slot_key
+    """手填 ``corner_zones={}``：跟沒給同一個平面、JSON 不留這一格、場景指紋不換。"""
     from aosr.physics.report_plan import RoomPlan
 
     whole = {"front_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 900.0}}}
@@ -321,7 +321,7 @@ def test_empty_corner_zones_is_the_same_as_none() -> None:
     assert RoomPlan.model_validate(empty) == RoomPlan.model_validate(bare)
     assert RoomPlan.model_validate(empty).corner_zones is None
     assert "corner_zones" not in RoomPlan.model_validate(empty).model_dump(mode="json")
-    assert slot_key(scheme("cz-r1-e", empty)) == slot_key(scheme("cz-r1-e", bare))
+    assert fingerprint(scheme("cz-r1-e", empty)) == fingerprint(scheme("cz-r1-e", bare))
     assert scheme("cz-r1-e", empty) == scheme("cz-r1-e", bare)
 
 

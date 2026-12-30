@@ -42,20 +42,11 @@ RESULTS_DIR_ENV = "AOSR_SLOW_TESTS_DIR"
 # 明確排除的慢考卷；未來檔名含 `_gpu_` 或結尾 `_gpu.py` 的也一併排除。
 GPU_EXCLUDED_FILES: frozenset[str] = frozenset({
     "slow_fem_gpu_fenics.py",
-    "slow_gradient_two_cards.py",  # 要真顯卡，檔名看不出來；不排的話在沒顯卡的機器上整支跳過
-    # 這一支其實不用顯卡：它只讀 test_six_category_gpu.py 的 measured 夾具，那支探針跑在處理器（platforms="cpu"）。
-    # 照檔名規則一樣會被排掉；同一份夾具由 slow_six_category_search.py 在這裡跑到。
-    "slow_material_gradient_gpu.py",
 })
 
-# 要先單獨 -n 1 跑完的慢考卷（路徑 → 原因）。檔名改了或刪了，tests/test_slow_tests.py 會紅，逼人回來改這裡。
-SOLO_FIRST_FILES: dict[str, str] = {
-    "tests/engine/slow_material_gradient_endpoint_cli.py": (
-        "全檔共用一份 full_runs 夾具（shared_json 檔案鎖，一個工人算、其他等），夾具裡的雙精度探針在 16 核 CPU 雲端機上"
-        "幾乎單跑就要約 18 分鐘，逼近探針 1200 秒（WAIT_S * 2）上限；跟別的慢考卷同時跑就逾時成假紅"
-        "（#1927：-n 8 時 10 題全逾時，-n 4 時仍 4 題逾時）。單獨 -n 1 跑讓夾具只算一次、不跟別的考卷搶核。"
-    ),
-}
+# 要先單獨 -n 1 跑完的慢考卷（路徑 → 原因）：全檔共用一份很慢的夾具、跟別的慢考卷同時跑就逾時成假紅的才列（#1927）。
+# 現在沒有這種檔；檔名改了或刪了，tests/test_slow_tests.py 會紅，逼人回來改這裡。
+SOLO_FIRST_FILES: dict[str, str] = {}
 SOLO_WORKERS = 1
 
 type PytestRunner = Callable[..., int]
@@ -753,7 +744,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=None,
         help=f"收據與摘要存放資料夾（預設讀 {RESULTS_DIR_ENV} 或工作樹內被忽略的收據目錄）",
     )
-    # 16 核雲端機跑 -n 8 會讓 slow_material_gradient_endpoint_cli.py 的終點探針撞 1200 秒逾時（假紅，#1927）。
+    # 16 核雲端機跑 -n 8 曾讓終點探針撞 1200 秒逾時（假紅，#1927）。
     parser.add_argument("-n", "--workers", type=int, default=4, help="pytest 平行工人數（預設 4）")
     parser.add_argument("--no-fetch", action="store_true", help="跳過 git fetch，直接 checkout 本機已有參考")
     parser.add_argument("--timeout", type=int, default=120, help="git 指令逾時秒數（預設 120）")

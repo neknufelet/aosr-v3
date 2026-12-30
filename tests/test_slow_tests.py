@@ -18,13 +18,22 @@ FIXED_NOW = datetime(2026, 12, 14, 23, 10, tzinfo=TAIPEI)
 FAKE_COMMIT = "a2b3b2173c0ffee0123456789abcdef012345678"
 FAKE_SHORT = FAKE_COMMIT[:12]
 
-CPU_FILE_A = "tests/engine/slow_material_gradient_cli.py"
-CPU_FILE_B = "tests/engine/slow_six_category_search.py"
+CPU_FILE_A = "tests/engine/slow_direct_materials_e2e.py"
+CPU_FILE_B = "tests/engine/slow_gui_gradient_direct.py"
 GPU_FILE_A = "tests/engine/slow_fem_gpu_fenics.py"
-GPU_FILE_B = "tests/engine/slow_material_gradient_gpu.py"
-GPU_FILE_C = "tests/engine/slow_gradient_two_cards.py"
+GPU_FILE_B = "tests/engine/slow_direct_angled_gpu.py"
+ENGINE = "tests/engine"
+GPU_FILE_C = "/".join((ENGINE, "slow_two_cards_example.py"))
 
-SOLO_FILE = "tests/engine/slow_material_gradient_endpoint_cli.py"
+REAL_SOLO = dict(slow_tests.SOLO_FIRST_FILES)  # 正式的那一份
+# 自編的檔名：現在沒有要單獨先跑的慢考卷，兩段跑的機制用它考。
+SOLO_FILE = "/".join((ENGINE, "slow_solo_example.py"))
+
+
+@pytest.fixture(autouse=True)
+def _solo_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """單獨先跑的清單裡放一支自編的檔；核正式清單的那幾題讀 REAL_SOLO。"""
+    monkeypatch.setattr(slow_tests, "SOLO_FIRST_FILES", {SOLO_FILE: "考卷自編的原因"})
 
 TOP = "@toplevel@"  # 假回應：換成呼叫時 cwd 的實際路徑（模擬 git rev-parse --show-toplevel）
 
@@ -83,7 +92,7 @@ def test_select_cpu_slow_files_excludes_gpu_and_keeps_future_files() -> None:
 
     selected = slow_tests.select_cpu_slow_files(discovered)
 
-    assert selected == (future_cpu, CPU_FILE_A, CPU_FILE_B)
+    assert selected == (CPU_FILE_A, future_cpu, CPU_FILE_B)
 
 
 def test_select_cpu_slow_files_rejects_empty_result() -> None:
@@ -92,23 +101,25 @@ def test_select_cpu_slow_files_rejects_empty_result() -> None:
         slow_tests.select_cpu_slow_files([GPU_FILE_A, GPU_FILE_B])
 
 
-def test_select_cpu_slow_files_excludes_the_two_card_exam_without_gpu_in_its_name() -> None:
-    """兩張卡那一支檔名沒有 gpu，要靠名單排掉；名單寫的檔都要還在，改名就紅。"""
+def test_select_cpu_slow_files_excludes_the_two_card_exam_without_gpu_in_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """要真顯卡、檔名卻看不出來的那一支（自編的）要靠名單排掉；正式名單寫的檔都要還在，改名就紅。"""
+    listed = slow_tests.GPU_EXCLUDED_FILES
+    monkeypatch.setattr(slow_tests, "GPU_EXCLUDED_FILES", listed | {Path(GPU_FILE_C).name})
     assert slow_tests.select_cpu_slow_files([GPU_FILE_C, CPU_FILE_A]) == (CPU_FILE_A,)
     engine = Path(__file__).with_name("engine")
-    assert [name for name in sorted(slow_tests.GPU_EXCLUDED_FILES) if not (engine / name).is_file()] == []
+    assert [name for name in sorted(listed) if not (engine / name).is_file()] == []
 
 
 def test_parse_junit_maps_nodeids_and_deduplicates_teardown_error() -> None:
     """同一題本體失敗加清理錯誤只計一次失敗，並正確對回 pytest nodeid。"""
     xml = _junit_xml(
-        '<testcase classname="tests.engine.slow_material_gradient_cli" '
+        '<testcase classname="tests.engine.slow_direct_materials_e2e" '
         'name="test_rejects_other_physics_identity" time="12.5">'
         '<failure message="AssertionError: extra .stop-lock">trace line 1\ntrace line 2</failure></testcase>',
-        '<testcase classname="tests.engine.slow_material_gradient_cli" '
+        '<testcase classname="tests.engine.slow_direct_materials_e2e" '
         'name="test_rejects_other_physics_identity" time="0.2">'
         '<error message="teardown boom">teardown trace</error></testcase>',
-        '<testcase classname="tests.engine.slow_six_category_search" '
+        '<testcase classname="tests.engine.slow_gui_gradient_direct" '
         'name="test_six_category_search_improves" time="30.0"/>',
     )
 
@@ -136,10 +147,10 @@ def test_parse_junit_rejects_broken_or_empty_xml() -> None:
 def test_render_summary_includes_commit_counts_elapsed_and_failed_names() -> None:
     """摘要文字必須寫明提交號、過／紅題數、紅題名、總用時與收據路徑。"""
     xml = _junit_xml(
-        '<testcase classname="tests.engine.slow_material_gradient_cli" '
+        '<testcase classname="tests.engine.slow_direct_materials_e2e" '
         'name="test_rejects_other_physics_identity" time="12.0">'
         '<failure message="AssertionError: bad">detail</failure></testcase>',
-        '<testcase classname="tests.engine.slow_six_category_search" '
+        '<testcase classname="tests.engine.slow_gui_gradient_direct" '
         'name="test_six_category_search_improves" time="30.0"/>',
     )
     parsed = slow_tests.parse_junit(xml, files=(CPU_FILE_A, CPU_FILE_B))
@@ -200,7 +211,7 @@ def test_run_exam_green_checks_out_ref_syncs_locked_and_writes_receipts(
     worktree.mkdir()
     results_dir = tmp_path / "results"
     junit_bytes = _junit_xml(
-        '<testcase classname="tests.engine.slow_six_category_search" '
+        '<testcase classname="tests.engine.slow_gui_gradient_direct" '
         'name="test_six_category_search_improves" time="10.0"/>',
     )
     fake = FakeSubprocess([
@@ -264,7 +275,7 @@ def test_run_exam_red_returns_violation_and_lists_failed_tests(
     worktree.mkdir()
     results_dir = tmp_path / "results"
     junit_bytes = _junit_xml(
-        '<testcase classname="tests.engine.slow_material_gradient_cli" '
+        '<testcase classname="tests.engine.slow_direct_materials_e2e" '
         'name="test_rejects_other_physics_identity" time="12.0">'
         '<failure message="AssertionError: bad">boom</failure></testcase>',
     )
@@ -318,7 +329,7 @@ def test_run_exam_rejects_nonzero_exit_without_recorded_failures(
     worktree.mkdir()
     results_dir = tmp_path / "results"
     junit_bytes = _junit_xml(
-        '<testcase classname="tests.engine.slow_six_category_search" '
+        '<testcase classname="tests.engine.slow_gui_gradient_direct" '
         'name="test_six_category_search_improves" time="1.0"/>',
     )
 
@@ -401,9 +412,8 @@ def _phase_runner(calls: list[FakeCall]) -> slow_tests.PytestRunner:
 
 
 def test_solo_first_files_are_listed_with_reasons() -> None:
-    """要單獨先跑的檔明列在腳本裡，每支都寫明原因。"""
-    assert SOLO_FILE in slow_tests.SOLO_FIRST_FILES
-    assert all(reason.strip() for reason in slow_tests.SOLO_FIRST_FILES.values())
+    """要單獨先跑的檔明列在腳本裡，每支都寫明原因；清單空著就沒有單獨那一段。"""
+    assert all(reason.strip() for reason in REAL_SOLO.values())
 
 
 def test_run_exam_runs_solo_file_alone_with_one_worker_before_the_rest(
@@ -447,7 +457,7 @@ def test_run_exam_runs_solo_file_alone_with_one_worker_before_the_rest(
 def test_solo_first_files_exist_and_need_no_gpu() -> None:
     """明列要單獨先跑的檔都還在 repo 裡、是不用顯卡的慢考卷（改名或刪檔時這題紅，逼人回來改清單）。"""
     root = Path(__file__).resolve().parents[1]
-    for path in slow_tests.SOLO_FIRST_FILES:
+    for path in REAL_SOLO:
         assert (root / path).is_file(), path
         assert slow_tests.select_cpu_slow_files([path]) == (path,)
 
@@ -644,13 +654,13 @@ def _scripted_runner(results: Sequence[tuple[int, bytes]], calls: list[FakeCall]
 
 
 SOLO_RED = _junit_xml(
-    '<testcase classname="tests.engine.slow_material_gradient_endpoint_cli" name="test_x" time="1.0">'
+    '<testcase classname="tests.engine.slow_solo_example" name="test_x" time="1.0">'
     '<failure message="boom">boom</failure></testcase>'
 )
-SOLO_GREEN = _junit_xml('<testcase classname="tests.engine.slow_material_gradient_endpoint_cli" name="test_x" time="1.0"/>')
+SOLO_GREEN = _junit_xml('<testcase classname="tests.engine.slow_solo_example" name="test_x" time="1.0"/>')
 REST_GREEN = _junit_xml(
-    '<testcase classname="tests.engine.slow_material_gradient_cli" name="test_a" time="1.0"/>',
-    '<testcase classname="tests.engine.slow_six_category_search" name="test_b" time="1.0"/>',
+    '<testcase classname="tests.engine.slow_direct_materials_e2e" name="test_a" time="1.0"/>',
+    '<testcase classname="tests.engine.slow_gui_gradient_direct" name="test_b" time="1.0"/>',
 )
 
 
@@ -705,7 +715,7 @@ def test_run_exam_inconsistent_exit_is_tool_broken_and_stops(
 
 def test_run_exam_file_missing_from_junit_is_tool_broken(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """一段收了兩支檔、收據只見一支的題（被外層篩掉或沒跑到）：不能報綠，回 2 並列出缺的檔。"""
-    only_a = _junit_xml('<testcase classname="tests.engine.slow_material_gradient_cli" name="test_a" time="1.0"/>')
+    only_a = _junit_xml('<testcase classname="tests.engine.slow_direct_materials_e2e" name="test_a" time="1.0"/>')
     calls: list[FakeCall] = []
     with pytest.raises(ToolBroken, match=CPU_FILE_B):
         _two_phase_exam(monkeypatch, tmp_path, [(0, SOLO_GREEN), (0, only_a)], calls)
