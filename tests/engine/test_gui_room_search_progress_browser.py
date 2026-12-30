@@ -4,6 +4,7 @@
 「目前第一名」那一間長 7.4 公尺，也是考卷編的。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import cast
 
@@ -45,6 +46,7 @@ def test_searching_shows_a_bar_time_left_and_draws_the_current_best_room(browser
         _opened(page, ROOM)
         line = page.locator("#room-search-eta")
         expect(line).to_have_text("已算 10／150 題 · 跑了 31 分 · 約剩 7 小時")
+        expect(line).to_have_attribute("title", re.compile("^約剩多久照這一場"))  # 開跑後照舊講這一場實際的速度
         expect(page.locator("#room-search-progress")).to_be_visible()
         part = page.evaluate("Number(document.getElementById('room-search-progress').style.getPropertyValue('--p'))")
         assert abs(part - 10 / 150) < 1e-9
