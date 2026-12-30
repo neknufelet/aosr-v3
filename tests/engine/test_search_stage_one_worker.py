@@ -8,6 +8,7 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO, cast
 
 import pytest
 
@@ -160,14 +161,29 @@ def test_error_log_linked_to_a_neighbour_is_refused(tmp_path: Path, monkeypatch:
 
 
 def test_error_log_never_empties_a_file_that_already_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """錯誤紀錄每次開新檔：原來那一份的內容不動，別席在核完之後才用硬連結接上它也不會被清空。"""
-    worker, job = setup(tmp_path, monkeypatch)
+    """錯誤紀錄每次開新檔：原來那一份的內容不動，別席在核完之後才用硬連結接上它也不會被清空。
+    核完、正要建新檔的那一刻，同名的位置被擺上連到旁邊結果的連結：開不成，旁邊的一個位元組都不動。"""
+    worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
     log = SearchStore.stderr_path_for(job.result_path)
     log.write_bytes(b"kept")
     with log.open("rb") as earlier:
         assert len(list(worker((job,), 1))) == 1
         assert earlier.read() == b"kept"
     assert log.read_bytes() == b""
+    original, planted = Path.open, list[Path]()
+
+    def planting(path: Path, mode: str = "r", buffering: int = -1, encoding: str | None = None,
+                 errors: str | None = None, newline: str | None = None) -> IO[str] | IO[bytes]:
+        if path == log and not planted:
+            assert not log.is_symlink() and not log.exists()  # 前提：舊的已經看過、拿掉了
+            log.symlink_to(saved)
+            planted.append(log)
+        return cast(IO[str] | IO[bytes], original(path, mode, buffering, encoding, errors, newline))
+
+    monkeypatch.setattr(Path, "open", planting)
+    with pytest.raises(ComputeFailed, match="result.stderr.*不寫"):
+        list(worker((job,), 1))
+    assert planted == [log] and saved.read_bytes() == before
 
 
 def test_linked_result_and_scheme_are_replaced_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
