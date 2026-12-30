@@ -1213,7 +1213,7 @@ def test_a_card_set_aside_takes_nothing_new(monkeypatch: pytest.MonkeyPatch, ent
     card, scope = resident.Card(), resident.Scope()
     card.ready_exact()
     array, made = card.upload(scope, "在途的", host), resident.Contraction(card, _wanted([_block(np.eye(2))], 1), size=2, columns=2)
-    _break_waits(monkeypatch, fake, [LibraryFailure("等不到")] * 1000)
+    _break_waits(monkeypatch, fake, [LibraryFailure("等不到") for _ in range(1000)])  # 每次一個新的：同一個反覆丟，附註會越疊越大
     with pytest.raises(LibraryFailure, match="等不到"):
         card.write(array, host)
 
