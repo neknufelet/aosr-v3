@@ -216,20 +216,25 @@ def _paths(expression: jax_core.ClosedJaxpr, primitive: str | None) -> list[tupl
 
 
 def test_late_decay_roots_are_solved_one_frequency_at_a_time_with_recompute() -> None:
-    """抓：最大根又一次吃整個頻率軸（頻點數×P×P 一起分解），或反傳不重算、把每頻特徵向量全留著。"""
-    geometry = late_decay_jax.late_decay_geometry(Room(4.5, 3.5, 2.6), 2, sound_speed_m_s=343.0)
-    patches = geometry.form_factors.shape[0]
-    alpha = jnp.full((patches, 30), 0.1)
+    """抓：最大根又一次吃整個頻率軸（頻點數×P×P 一起分解），或反傳把每頻的 P×P 特徵向量全留著。
+
+    #2220 起最大根走批次 Lanczos，計算圖多了「頻點數×步數×步數」的小矩陣分解（步數上限 32，不隨格數長），反傳也不必靠重算
+    才不存 P×P。所以不再規定每個 ``eigh`` 都長成 P×P、也不規定要有重算標記，改直接守原本要防的事：正算與反傳的計算圖裡，
+    任何一個運算的輸出都不准是「多一維的 P×P」；整個 P×P 的 ``eigh`` 一次只解一頻、住在逐頻迴圈裡。
+    格數挑 54，跟步數 32、頻點數 30 都不同，三種維度才分得開。"""
+    geometry = late_decay_jax.late_decay_geometry(Room(4.5, 3.5, 2.6), 3, sound_speed_m_s=343.0)
+    patches, frequencies = geometry.form_factors.shape[0], 30
+    assert patches == 54
+    alpha = jnp.full((patches, frequencies), 0.1)
 
     def total(values: jax.Array) -> jax.Array:
         return jnp.nansum(late_decay_jax.late_decay_arrays(geometry, values).t20_s)
 
-    forward = _paths(jax.make_jaxpr(lambda values: late_decay_jax.late_decay_arrays(geometry, values).t20_s)(alpha), "eigh")
-    backward = _paths(jax.make_jaxpr(jax.grad(total))(alpha), "eigh")
-    assert forward and backward
-    assert all(shape == (patches, patches) for shape, _ in forward + backward), forward + backward
-    assert all("scan" in inside for _, inside in forward + backward), forward + backward
-    assert any({"remat", "remat2", "checkpoint"} & set(inside) for _, inside in backward), backward
+    for expression in (jax.make_jaxpr(total)(alpha), jax.make_jaxpr(jax.grad(total))(alpha)):
+        stacked = [found for found in _paths(expression, None) if len(found[0]) >= 3 and found[0].count(patches) >= 2]
+        assert stacked == [], stacked
+        whole = [(shape, inside) for shape, inside in _paths(expression, "eigh") if patches in shape]
+        assert whole and all(shape == (patches, patches) and "scan" in inside for shape, inside in whole), whole
 
 
 def test_late_decay_roots_match_all_at_once_values_and_gradients(measured: Record) -> None:
@@ -287,12 +292,20 @@ def test_late_energy_systems_are_solved_one_frequency_at_a_time_with_recompute()
         return jnp.sum(result.energy_by_order) + jnp.sum(result.tail_energy)
 
     for function in (energy, orders):
+        # 頻率軸擺哪裡都一樣佔記憶體，所以任意兩軸是 P 就收（審查第 1 輪缺陷 4：只看最後兩軸會漏掉 (P,P,頻點數)）。
         forward, backward = jax.make_jaxpr(function)(alpha), jax.make_jaxpr(jax.grad(function))(alpha)
         stacked = [(shape, inside) for expression in (forward, backward) for shape, inside in _paths(expression, None)
-                   if len(shape) >= 3 and shape[-2:] == (patches, patches)]
+                   if len(shape) >= 3 and shape.count(patches) >= 2]
         assert all(per_step(shape) for shape, _ in stacked), (function.__name__, stacked)
         assert not any(frequencies in shape for shape, _ in stacked), (function.__name__, stacked)
         factorizations = _paths(backward, "lu")
+        if function is orders:
+            # #2220 起逐階與尾巴平常只乘 (P,F)，任何三維的 P×P 都不准有。證不出夠準的頻點才做 LU：一次一頻、住在逐頻迴圈裡，
+            # 還要包在條件分支裡（平常一次都不跑）；它是線性解的內部，反傳不必靠重算就不存 LU，由上面「沒有三維 P×P」守住。
+            assert stacked == [], stacked
+            assert factorizations and all(shape == (patches, patches) and {"cond", "scan"} <= set(inside)
+                                          for shape, inside in factorizations), factorizations
+            continue
         assert factorizations and all(per_step(shape) for shape, _ in factorizations), factorizations
         assert any(RECOMPUTE & set(inside) for _, inside in factorizations), factorizations
         products = [inside for shape, inside in _paths(backward, "dot_general") if per_step(shape)]
@@ -321,9 +334,8 @@ def test_late_energy_per_frequency_matches_all_at_once(measured: Record) -> None
 
 def test_high_absorption_tail_matches_python_within_the_family_ruler(measured: Record) -> None:
     """審查第 1 輪擋項 1 的兩個反例（24 格、K=3）：六面兩頻全 α=0.9999，與 rng(2028) 的 α≈0.948～0.970 三頻。
-    尾巴＝總量減前三階，兩數只差末幾位；照審查重現腳本比第一頻（總量、每一階、尾巴），對正式
-    ``solve_late_energy_by_order`` 逐格守 ``late_family_jax_vs_python``，不放寬。亂數那組第 2、3 頻一次疊起來的舊寫法本來就超尺，
-    交給下一題的「不准比舊寫法退步」。"""
+    照審查重現腳本比第一頻：總量與每一階對正式 ``solve_late_energy_by_order``，尾巴對直接解的真值（#2220：正式 Python 的尾巴
+    也是相減來的，在這裡自己就差 4e-5），逐格守 ``late_family_jax_vs_python``，不放寬。"""
     high = _section(measured, "high_absorption")
     ruler = contract_value("late_family_jax_vs_python")
     for name in ("uniform_0.9999", "rng_2028"):
@@ -334,12 +346,12 @@ def test_high_absorption_tail_matches_python_within_the_family_ruler(measured: R
 
 
 def test_high_absorption_sweep_has_no_regression_against_all_at_once(measured: Record) -> None:
-    """110 個高吸音樣本跟一次疊成 (F,P,P) 的舊寫法同場對正式 Python：舊寫法守得住 2^-39 的，新寫法也要守得住。
-    有些樣本舊寫法本來就超尺（尾巴薄到只剩末位），那些不算回歸，但守得住的不能是 0 筆（不然比較是空的）。"""
+    """110 個高吸音樣本全部都要守 2^-39：總量與每一階對正式 Python，尾巴對直接解的真值（#2220 起；以前只要求不比舊寫法退步，
+    因為總量減前幾階的尾巴守不住）。舊寫法那一欄留著當對照：不能全過（不然這一題分不出兩種算法），也不能全壞（那是對照自己壞了）。"""
     high = _section(measured, "high_absorption")
     assert high["samples"] == 110 and cast(int, high["old_traced"]) > 0
-    assert cast(int, high["old_within"]) > 0
-    assert high["regressed"] == [], high["regressed"]
+    assert high["current_within"] == 110 and high["regressed"] == [], high["regressed"]
+    assert 0 < cast(int, high["old_within"]) < 110
 
 
 # ---- 自動分批照合併後份數 ----
