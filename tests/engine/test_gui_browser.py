@@ -10,32 +10,22 @@ from __future__ import annotations
 import json
 import re
 import sys
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-import uvicorn
 from playwright.sync_api import Browser, Page, Route, expect
 
-from aosr.gui.app import GuiSettings, create_app, repo_root
-from aosr.gui.gpu_status import GpuCheck
-from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine._construction_gui_server import _stop_calculations
 from tests.engine._copy_result_runner import _copy_runner as _copy_runner
-from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
-# 夾具與開頁住在 _gui_browser_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
+# 夾具、開頁與本機伺服器住在 _gui_browser_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
 from tests.engine._gui_browser_base import (
-    NEVER_MATCHES as NEVER_MATCHES, Watched as Watched, _open as _open, browser as browser,
+    NEVER_MATCHES as NEVER_MATCHES, Watched as Watched, _assert_quiet as _assert_quiet, _open as _open, _serve as _serve,
+    browser as browser,
 )
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_scheme_pipeline import shared_control_result
-from tests.engine._modal_cases import runner as modal_test_runner
-from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from tests.engine._input_step import in_step
 
 RUN_ID = "c" * 32
@@ -76,39 +66,6 @@ def result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeRe
     return shared_control_result(tmp_path_factory, worker_id, "wall-1")
 
 
-@contextmanager
-def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
-           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None,
-           gpu_check: GpuCheck | None = None) -> Iterator[str]:
-    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
-    ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是假的（``FakeLauncher``，沒有服務在跑），
-    不問跑考卷那台機器的 systemctl——老闆的機器上有搜尋在跑時，考卷才不會讀到「機器忙」。要真的那一層就明給。"""
-    modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
-    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
-                                 gradient_launcher=FakeLauncher() if launcher is None else launcher,
-                                 gpu_check=gpu_check))
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 30
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("本機網頁沒有起來")
-        time.sleep(0.05)
-    port = int(server.servers[0].sockets[0].getsockname()[1])
-    assert port >= 18000
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        try:
-            # 假計算可能還在等放行。趁伺服器仍能確認行程身分時停止並等它回收。
-            if runner is not None and str(data_dir / "copy-result.py") in runner:
-                _stop_calculations(data_dir, f"http://127.0.0.1:{port}")
-        finally:
-            server.should_exit = True
-            thread.join(timeout=30)
-
-
 def _save(data_dir: Path, result: SchemeResult) -> None:
     # 伺服器起來時才建子資料夾；結果檔要在打開頁面前就在，所以這裡先建。
     (data_dir / "results").mkdir(parents=True, exist_ok=True)
@@ -139,11 +96,6 @@ def _assert_text_is_formatted(page: Page) -> None:
     text = page.locator("body").inner_text()
     assert not LONG_DECIMAL.findall(text), LONG_DECIMAL.findall(text)
     assert not RAW_VALUES.findall(text), RAW_VALUES.findall(text)
-
-
-def _assert_quiet(watched: Watched) -> None:
-    assert watched.console_errors == []
-    assert watched.page_errors == []
 
 
 def _assert_quiet_but_plan_refused(watched: Watched) -> None:

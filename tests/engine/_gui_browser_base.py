@@ -1,19 +1,30 @@
-"""畫面考卷共用的底座：無頭瀏覽器夾具、開一頁並記下它吐的錯（從 test_gui_browser 搬出來，#2234）。
+"""畫面考卷共用的底座：無頭瀏覽器夾具、起本機網頁伺服器、開一頁並核它沒吐錯（從 test_gui_browser 搬出來，#2234）。
 
 新考卷從這裡拿，不從 ``test_gui_browser`` 拿：考卷檔不准再多借別支考卷檔（tests/test_no_new_test_imports.py 守）。
 這一支不匯入任何考卷檔。攔截從頭開到尾那一條由 tests/test_browser_keeps_interception.py 守，它認的就是這裡的 ``_open``。
 """
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 import pytest
+import uvicorn
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, sync_playwright
 
+from aosr.gui.app import GuiSettings, create_app
+from aosr.gui.gpu_status import GpuCheck
+from aosr.gui.gradient_jobs import Launcher
+from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
+from tests.engine._construction_gui_server import _stop_calculations
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._modal_cases import runner as modal_test_runner
 from tests.engine._result_more import PLAN_VIEW_PLAN, RESULT_MORE_OPEN
 from tests.engine._zone_view import FLAT_ZONE_VIEW
 
@@ -38,6 +49,39 @@ def browser() -> Iterator[Browser]:
             yield launched
         finally:
             launched.close()
+
+
+@contextmanager
+def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
+           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None,
+           gpu_check: GpuCheck | None = None) -> Iterator[str]:
+    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
+    ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是假的（``FakeLauncher``，沒有服務在跑），
+    不問跑考卷那台機器的 systemctl——老闆的機器上有搜尋在跑時，考卷才不會讀到「機器忙」。要真的那一層就明給。"""
+    modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
+                                 gradient_launcher=FakeLauncher() if launcher is None else launcher,
+                                 gpu_check=gpu_check))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            raise RuntimeError("本機網頁沒有起來")
+        time.sleep(0.05)
+    port = int(server.servers[0].sockets[0].getsockname()[1])
+    assert port >= 18000
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        try:
+            # 假計算可能還在等放行。趁伺服器仍能確認行程身分時停止並等它回收。
+            if runner is not None and str(data_dir / "copy-result.py") in runner:
+                _stop_calculations(data_dir, f"http://127.0.0.1:{port}")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=30)
 
 
 NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直開著的那一條 route
@@ -92,3 +136,9 @@ def _open(browser: Browser, url: str, device_scale_factor: float = 1,
         yield watched
     finally:
         context.close()
+
+
+def _assert_quiet(watched: Watched) -> None:
+    # pytest 只替考卷檔把 assert 兩邊的值印出來，這裡不是考卷檔，紅的時候要看的錯自己帶上。
+    assert watched.console_errors == [], watched.console_errors
+    assert watched.page_errors == [], watched.page_errors
