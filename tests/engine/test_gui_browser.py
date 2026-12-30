@@ -12,32 +12,25 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
-from urllib.parse import urlsplit
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
-import uvicorn
-from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
+from playwright.sync_api import Browser, Page, Route, expect
 
-from aosr.gui.app import GuiSettings, create_app, repo_root
-from aosr.gui.gpu_status import GpuCheck
-from aosr.gui.gradient_jobs import Launcher
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine._construction_gui_server import _stop_calculations
+from tests.engine import _gui_browser_base as browser_base
 from tests.engine._copy_result_runner import _copy_runner as _copy_runner
-from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
+# 夾具、開頁與本機伺服器住在 _gui_browser_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
+from tests.engine._gui_browser_base import (
+    NEVER_MATCHES as NEVER_MATCHES, Watched as Watched, _assert_quiet as _assert_quiet, _open as _open, _serve as _serve,
+    browser as browser,
+)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
-from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_scheme_pipeline import shared_control_result
-from tests.engine._modal_cases import runner as modal_test_runner
-from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from tests.engine._input_step import in_step
-from tests.engine._result_more import PLAN_VIEW_PLAN, RESULT_MORE_OPEN
 
 RUN_ID = "c" * 32
 # 畫布上「有顏色」的點：紅綠藍三色最大減最小超過 60。軸線、格線、字是灰黑色，差值接近 0；
@@ -72,118 +65,9 @@ BUTTON_LOOK_JS = """(node) => {
 }"""
 
 
-@dataclass
-class Watched:
-    """一頁加上它開著期間瀏覽器吐出來的錯誤。"""
-
-    page: Page
-    console_errors: list[str] = field(default_factory=list)
-    page_errors: list[str] = field(default_factory=list)
-    response: Response | None = None
-    # 伺服器回 4xx／5xx 的每一個回覆（「狀態碼 路徑」）：瀏覽器主控台的「Failed to load resource」一條對一個。
-    failed_responses: list[str] = field(default_factory=list)
-
-
 @pytest.fixture(scope="module")
 def result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeResult:
     return shared_control_result(tmp_path_factory, worker_id, "wall-1")
-
-
-@pytest.fixture(scope="module")
-def browser() -> Iterator[Browser]:
-    with sync_playwright() as playwright:
-        launched = playwright.chromium.launch()
-        try:
-            yield launched
-        finally:
-            launched.close()
-
-
-@contextmanager
-def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
-           modal_runner: tuple[str, ...] | None = None, launcher: Launcher | None = None,
-           gpu_check: GpuCheck | None = None) -> Iterator[str]:
-    """在迴圈位址挑一個空的埠起真的伺服器（跟 python -m aosr.gui 同一個 uvicorn），用完就關。
-    ``launcher``：開重計算服務、查整台機器忙不忙的那一層；沒給就是假的（``FakeLauncher``，沒有服務在跑），
-    不問跑考卷那台機器的 systemctl——老闆的機器上有搜尋在跑時，考卷才不會讀到「機器忙」。要真的那一層就明給。"""
-    modal_runner = modal_runner or modal_test_runner(data_dir, ModalDiagnosis(state=ModalDiagnosisState.NOT_COMPUTED))
-    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=data_dir, runner=runner, modal_runner=modal_runner,
-                                 gradient_launcher=FakeLauncher() if launcher is None else launcher,
-                                 gpu_check=gpu_check))
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 30
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("本機網頁沒有起來")
-        time.sleep(0.05)
-    port = int(server.servers[0].sockets[0].getsockname()[1])
-    assert port >= 18000
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        try:
-            # 假計算可能還在等放行。趁伺服器仍能確認行程身分時停止並等它回收。
-            if runner is not None and str(data_dir / "copy-result.py") in runner:
-                _stop_calculations(data_dir, f"http://127.0.0.1:{port}")
-        finally:
-            server.should_exit = True
-            thread.join(timeout=30)
-
-
-NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直開著的那一條 route
-
-
-@contextmanager
-def _open(browser: Browser, url: str, device_scale_factor: float = 1,
-          viewport_width: int = 1400, *, response_path: str | None = None,
-          fake_clock: bool = False, timezone_id: str | None = None,
-          wait_until: Literal["load", "domcontentloaded", "networkidle"] = "networkidle") -> Iterator[Watched]:
-    """``fake_clock``：導覽前裝上瀏覽器假時鐘（``page.clock``，時間照常走，另可用 ``run_for`` 快轉），
-    輪詢考卷用它跳過真等的 5 秒；要在頁面腳本起計時器之前裝，所以只能在這裡、``goto`` 之前。
-    ``timezone_id``：釘住瀏覽器的時區（例如 ``Asia/Taipei``），考畫面上的本機時間時不吃跑考卷那台機器的時區。"""
-    effective_wait: Literal["load", "domcontentloaded", "networkidle"] = "load" if url == "about:blank" else wait_until
-    context = browser.new_context(viewport={"width": viewport_width, "height": 1100},
-                                  device_scale_factor=device_scale_factor, timezone_id=timezone_id)
-    page = context.new_page()
-    page.add_init_script(RESULT_MORE_OPEN)  # 結果頁明細先記成打開（_result_more.py）
-    page.add_init_script(PLAN_VIEW_PLAN)  # 01 先看平面圖（同一份）
-    if fake_clock:
-        page.clock.install()
-    page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）
-    # 攔截從頭開到尾：考卷最後一條 route 拿掉（unroute、times=1 用完）時，Playwright 會叫瀏覽器整個關掉攔截（Fetch.disable），
-    # 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住；#1510、#1491 兩題雲端逾時 30 秒都是這個
-    # （重現與前後對照的次數記在修這一條的合併請求）。這一條什麼都對不到，對不到的請求由 Playwright 自己放行、不回 Python，
-    # 只是讓攔截一直開著。守門：tests/test_browser_keeps_interception.py。自己開頁的考卷沒有這一條，不准拿掉 route。
-    page.route(NEVER_MATCHES, lambda route: route.continue_())
-    watched = Watched(page)
-
-    def on_console(message: ConsoleMessage) -> None:
-        if message.type == "error":
-            watched.console_errors.append(message.text)
-
-    def on_page_error(error: Error) -> None:
-        watched.page_errors.append(str(error))
-
-    def on_response(response: Response) -> None:
-        if response.status >= 400:
-            watched.failed_responses.append(f"{response.status} {urlsplit(response.url).path}")
-
-    page.on("console", on_console)
-    page.on("pageerror", on_page_error)
-    page.on("response", on_response)
-    try:
-        if response_path is None:
-            page.goto(url, wait_until=effective_wait)
-        else:
-            # 導覽前掛等待，完整路徑必須相等；A／B 對調或匯出路徑都不能充當預期資料。
-            with page.expect_response(lambda response: urlsplit(response.url).path == response_path) as event:
-                page.goto(url, wait_until=effective_wait)
-            watched.response = event.value
-        yield watched
-    finally:
-        context.close()
 
 
 def _save(data_dir: Path, result: SchemeResult) -> None:
@@ -218,11 +102,6 @@ def _assert_text_is_formatted(page: Page) -> None:
     assert not RAW_VALUES.findall(text), RAW_VALUES.findall(text)
 
 
-def _assert_quiet(watched: Watched) -> None:
-    assert watched.console_errors == []
-    assert watched.page_errors == []
-
-
 def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     """頁面沒丟錯；主控台每一條錯都對得上這一頁收到的一次平面圖檢查拒收（``/api/plan`` 回 422：表單有格子空著，
     #1265 單元 6 起改定一格就自動檢查，清空一格再離開必然有這一次）。別的請求出錯、或主控台多一條對不上的錯，照樣紅。"""
@@ -239,6 +118,45 @@ def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     assert all(item == "422 /api/plan" for item in watched.failed_responses), watched.failed_responses
     assert len(watched.console_errors) == len(watched.failed_responses), (watched.console_errors, watched.failed_responses)
     assert all("422" in text for text in watched.console_errors), watched.console_errors
+
+
+class _NeverUp:
+    """起不來的伺服器：一直說沒起來，直到有人叫它收。"""
+
+    def __init__(self) -> None:
+        self.started, self.should_exit = False, False
+        self.running: threading.Thread | None = None
+
+    def run(self) -> None:
+        self.running = threading.current_thread()
+        while not self.should_exit:
+            time.sleep(0.001)
+
+
+def test_a_server_that_never_comes_up_is_told_to_leave(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """等不到伺服器起來：原來的錯照拋，背景那一條也收掉，不留到整趟考卷結束（#2234 審查）。時鐘是假的，不真等 30 秒。"""
+    server, ticks = _NeverUp(), iter(range(0, 1000, 20))
+    monkeypatch.setattr(browser_base, "uvicorn", SimpleNamespace(Config=lambda app, **settings: app, Server=lambda config: server))
+    monkeypatch.setattr(browser_base, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda seconds: None))
+    try:
+        with pytest.raises(RuntimeError, match="本機網頁沒有起來"), _serve(tmp_path):
+            pytest.fail("沒起來卻把網址交出來了")
+        asked, thread = server.should_exit, server.running
+        assert asked and thread is not None and not thread.is_alive()
+    finally:
+        server.should_exit = True
+
+
+@pytest.mark.parametrize("step", ["new_page", "add_init_script", "route", "on", "goto"])
+def test_a_page_that_fails_to_open_still_closes_its_context(step: str) -> None:
+    """開頁途中哪一步出錯都關掉那一份 context，原來的錯照拋：同一支考卷檔共用一個瀏覽器，不關就一直留著。"""
+    launched = MagicMock()
+    context = launched.new_context.return_value
+    broken = context if step == "new_page" else context.new_page.return_value
+    getattr(broken, step).side_effect = RuntimeError(f"{step} 壞了")
+    with pytest.raises(RuntimeError, match=f"{step} 壞了"), _open(launched, "about:blank"):
+        pytest.fail("壞了卻把頁交出來了")
+    assert context.close.call_count == 1
 
 
 def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: Browser,
