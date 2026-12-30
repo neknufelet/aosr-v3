@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import errno
 import io
 import json
 import math
@@ -27,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
-from typing import BinaryIO, IO, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, BinaryIO, IO, Literal, TypeVar, overload
 from uuid import uuid4
 
 from aosr.config.compute_devices import ActualCompute, checked_compute, checked_reflections, stage_gpu_processes
@@ -257,12 +256,21 @@ class CardTally:
 
     @contextmanager
     def opening(self) -> Iterator[Callable[[_Slice], None]]:
-        """開一片：進來時核過才放行，開好把那一片交回來登記。一次只准一片在開，數到的才不會是舊的。"""
+        """開一片：進來時核過才放行，開好把那一片交回來登記。一次只准一片在開，數到的才不會是舊的。
+        沒交回來（沒開成、忘了登記）或中途出錯就沒有紀錄；多交一片當場報錯，它沒核過上限。"""
         with self._lock:
             self._slices = [item for item in self._slices if still_running(item)]
             checked_compute(self.stage, ActualCompute("gpu", len(self._slices) + 1, 1))
             earlier = tuple(self._slices)
-            yield self._slices.append
+
+            def add(item: _Slice) -> None:
+                if len(self._slices) > len(earlier):
+                    raise RuntimeError("開一片一次只核一片，不能多登記")
+                self._slices.append(item)
+
+            yield add
+            if len(self._slices) == len(earlier):
+                return
             alive = 1 + sum(still_running(item) for item in earlier)  # 這一片開起來了，先前的還活著才是真的同時
             if alive > self.most:
                 self.most = alive
@@ -276,25 +284,41 @@ def _own_place(path: Path) -> Path:
 
 
 def _open_log(path: Path) -> BinaryIO:
-    """開子行程的錯誤紀錄。同名的檔若是別的檔的連結（符號或硬連結），清空它就等於清掉別人的結果，所以不開。
+    """開子行程的錯誤紀錄，每次都是新檔：舊的只拿掉名字、從不清空內容，所以不管別人什麼時候連到它，都清不掉別人的結果。
 
-    開的當下由系統拒絕符號連結，其餘就著開好的那個檔核，核過才清空；不先看再開，中間被換掉也一樣擋得住。"""
+    同名的檔是連結（符號或硬連結）或不是一般檔案，就是有人擺錯，照實報錯。這一道看過之後才被換掉也不要緊：
+    拿掉的只是這個名字，新檔由系統保證是當場建的（同名又冒出來就開不成）。"""
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise ComputeFailed(f"錯誤紀錄「{path.name}」是連結，可能蓋掉別的檔，不寫") from error
-        raise
-    stream = os.fdopen(descriptor, "wb")
-    try:
-        found = os.fstat(descriptor)
+        found = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISLNK(found.st_mode):
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」是連結，可能蓋掉別的檔，不寫")
         if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
             raise ComputeFailed(f"錯誤紀錄「{path.name}」跟別的檔共用同一份內容，或不是一般檔案，不寫")
-        os.ftruncate(descriptor, 0)
-    except BaseException:
-        stream.close()
-        raise
-    return stream
+        path.unlink(missing_ok=True)
+    try:
+        return path.open("xb")
+    except FileExistsError as error:
+        raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被放了別的檔，不寫") from error
+
+
+def _refuse_link(name: str, flags: int) -> int:
+    return os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
+
+
+class OwnFile(Path):
+    """打開時由系統當場拒絕符號連結的檔名（``OSError``，``ELOOP``）：先看是不是連結再開，中間被換掉就擋不住。
+
+    照舊用 ``read_text``、``read_bytes``、``open``；只管檔名那一格，上層資料夾照舊可以是連結。從它推出來的別的路徑是普通路徑。"""
+
+    if not TYPE_CHECKING:  # 呼叫的樣子跟 Path 完全一樣，型別不重抄一遍
+        def with_segments(self, *pathsegments):
+            return Path(*pathsegments)
+
+        def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+            return io.open(self, mode, buffering, encoding, errors, newline, opener=_refuse_link)
 
 
 def _snapshot_existing(path: Path) -> tuple[Path | None, bytes | None]:

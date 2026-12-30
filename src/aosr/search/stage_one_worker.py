@@ -17,7 +17,7 @@ from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_resul
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
 from aosr.runtime import FemCompute
 from aosr.search.store import SearchIdentity
-from aosr.search.worker import CardTally, SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
+from aosr.search.worker import CardTally, OwnFile, SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
 from aosr.search.stage_one_time_limit import TimeLimitTracker
 
 
@@ -114,7 +114,7 @@ class StageOneCompute:
     def _result(self, item: _Active, seconds: float) -> StageOneComputed:
         _check_exit(item, f"試算 {item.job.trial_number}")
         try:
-            result = load_stage_one_result(item.job.result_path)
+            result = load_stage_one_result(OwnFile(item.job.result_path))
         except (OSError, ValueError) as error:
             raise ComputeFailed(f"試算 {item.job.trial_number} 結果讀回失敗：{error}") from error
         check_stage_one_result(result, item.job, self.search_id, self.identity)

@@ -593,6 +593,92 @@ def test_real_walls_result_linked_to_a_neighbours_error_log_is_not_reused(tmp_pa
     assert run_real_walls(store, second, not_called, .25, shell).state == "scored"
 
 
+def _link_right_before_reading(monkeypatch: pytest.MonkeyPatch, victim: Path, log: Path, *, after: int = 0) -> list[Path]:
+    """第 ``after`` 次之後，正要讀 ``victim`` 的那一刻把它換成連到 ``log`` 的連結；讀檔照舊走原函式。回換過的檔。"""
+    planted, seen = list[Path](), list[Path]()
+
+    def planting(original: Callable[..., object]) -> Callable[..., object]:
+        def read(path: Path, *args: object, **kwargs: object) -> object:
+            if path == victim and not planted:
+                seen.append(path)
+                if len(seen) > after:
+                    victim.unlink(missing_ok=True)
+                    victim.symlink_to(log)
+                    planted.append(victim)
+            return original(path, *args, **kwargs)
+        return read
+
+    monkeypatch.setattr(Path, "read_text", planting(Path.read_text))
+    monkeypatch.setattr(Path, "read_bytes", planting(Path.read_bytes))
+    return planted
+
+
+@pytest.mark.parametrize("moment", ["reuse", "readback"])
+def test_link_slipped_in_right_before_the_real_walls_read_is_refused(tmp_path: Path, finished: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                     moment: str) -> None:
+    """沿用前、算完核檔前，結果檔在「看完、還沒讀」的那一刻變成連到第一間錯誤紀錄的連結：一個字都不讀，記沒算成。"""
+    from aosr.search.stage_one_real_walls import real_walls_result_path, run_real_walls
+    store = Finals(tmp_path, finished, only="real").store
+    first, second = FINALISTS[:2]
+    result, log = real_walls_result_path(store, second), store.stderr_path_for(real_walls_result_path(store, first))
+    shell, ready = load_stage_one_result(store.refine_result_path(second)), finished / "verification" / result.name
+    answer = load_stage_one_result(ready)
+    log.write_bytes(ready.read_bytes())
+    asked = list[CandidateJob]()
+
+    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        asked.extend(jobs)
+        shutil.copyfile(ready, result)
+        yield StageOneComputed(jobs[0], answer, .25)
+
+    planted = _link_right_before_reading(monkeypatch, result, log, after=int(moment == "readback"))
+    with pytest.raises(ComputeFailed, match=f"{result.name}.*是連結"):
+        run_real_walls(store, second, compute, .25, shell)
+    assert planted == [result] and len(asked) == (moment == "readback")
+
+
+def test_link_slipped_in_right_before_the_other_reads_is_refused(tmp_path: Path, finished: Path) -> None:
+    """同一個時間差，換附近擺位與空殼：沿用那一組改成重算、換掉的是連結自己；顯示與空殼讀回照實說讀不回。"""
+    from aosr.search.stage_one_nearby import nearby_record_path, nearby_result_path, run_nearby, shown_nearby
+    from aosr.search.stage_one_refine_record import read_stage_one_refined_result
+    finals = Finals(tmp_path, finished, only="none")
+    store, number = finals.store, FINALISTS[1]
+    seat = next(item for item in finals.control.results if item.trial_number == number)
+    assert seat.nearby_placements is not None
+    shell, log = load_stage_one_result(store.refine_result_path(number)), store.refine_dir / "neighbour.stderr"
+    point = nearby_result_path(store, number, seat.nearby_placements.points[0].name)
+    asked = list[Path]()
+
+    def compute(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        for job in jobs:
+            asked.append(job.result_path)
+            fresh = job.result_path.with_name("fresh")
+            shutil.copyfile(finals.ready / job.result_path.name, fresh)
+            fresh.replace(job.result_path)
+            yield StageOneComputed(job, load_stage_one_result(job.result_path), .25)
+
+    shutil.copyfile(point, log)
+    with pytest.MonkeyPatch.context() as patch:
+        planted = _link_right_before_reading(patch, point, log)
+        record = run_nearby(store, number, compute, shell=shell, real=seat.real_walls, previous=None)
+    assert planted == asked == [point] and not point.is_symlink() and record.state == "done"
+    for victim in (point, nearby_record_path(store, number)):
+        shutil.copyfile(victim, log)
+        with pytest.MonkeyPatch.context() as patch:
+            planted = _link_right_before_reading(patch, victim, log)
+            shown = shown_nearby(store, number, record, seat.real_walls)
+        assert planted == [victim] and shown is not None and shown.state == "failed" and "讀不回" in shown.reason
+        log.replace(victim)
+        assert shown_nearby(store, number, record, seat.real_walls) == record  # 對照：放回一般檔就讀得回
+    saved = store.refine_result_path(number)
+    shutil.copyfile(saved, log)
+    with pytest.MonkeyPatch.context() as patch:
+        planted = _link_right_before_reading(patch, saved, log)
+        with pytest.raises(OSError, match=saved.name):
+            read_stage_one_refined_result(store, number)
+    assert planted == [saved]
+
+
 def test_processor_fallback_still_takes_one_room_at_a_time(tmp_path: Path, finished: Path) -> None:
     """對照組：退回處理器時一間就用滿規定的核數，再分頭開會超過規定，照舊一間一間來。"""
     finals = Finals(tmp_path, finished)

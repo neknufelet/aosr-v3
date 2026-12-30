@@ -159,6 +159,17 @@ def test_error_log_linked_to_a_neighbour_is_refused(tmp_path: Path, monkeypatch:
     assert saved.read_bytes() == before and not job.result_path.exists()
 
 
+def test_error_log_never_empties_a_file_that_already_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """錯誤紀錄每次開新檔：原來那一份的內容不動，別席在核完之後才用硬連結接上它也不會被清空。"""
+    worker, job = setup(tmp_path, monkeypatch)
+    log = SearchStore.stderr_path_for(job.result_path)
+    log.write_bytes(b"kept")
+    with log.open("rb") as earlier:
+        assert len(list(worker((job,), 1))) == 1
+        assert earlier.read() == b"kept"
+    assert log.read_bytes() == b""
+
+
 def test_linked_result_and_scheme_are_replaced_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """結果檔與方案檔的名字連到旁邊那一席：換掉的是連結自己，這一席照常算完，旁邊的不動。"""
     worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
@@ -192,6 +203,36 @@ def test_slice_that_ends_while_the_next_is_opening_is_not_counted_as_beside_it(
     finally:
         _stop_all(opened)
     assert capsys.readouterr().err == "room_search_fem 實際：顯卡，同時 2 個工作\n"
+
+
+def test_opening_without_a_slice_leaves_no_record(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """進了開片那一段卻沒交回分片（沒開成、出錯、忘了登記）：不記顯卡、不算進同時幾片；一次也只准交回一片，多的沒核過上限。"""
+    tally, opened = CardTally("room_search_fem"), list[_Slice]()
+    with tally.opening():
+        pass
+    with pytest.raises(OSError, match="開不了"), tally.opening():
+        raise OSError("開不了")
+    assert tally.most == 0 and capsys.readouterr().err == ""
+    try:
+        with tally.opening() as add:
+            opened.append(_sleeping_slice(tmp_path))
+            add(opened[-1])
+        assert capsys.readouterr().err == "room_search_fem 實際：顯卡 1 張\n"
+        with tally.opening():
+            pass  # 旁邊還有一片活著，沒開新的也不能記成兩片
+        with pytest.raises(OSError, match="開好才壞"), tally.opening() as add:
+            opened.append(_sleeping_slice(tmp_path))
+            add(opened[-1])
+            raise OSError("開好才壞")
+        assert tally.most == 1 and capsys.readouterr().err == ""
+        with pytest.raises(RuntimeError, match="一次只核一片"), tally.opening() as add:
+            opened.append(_sleeping_slice(tmp_path))
+            add(opened[-1])
+            add(opened[-1])
+        with pytest.raises(ComputeSpecMismatch, match="同時最多 3 個工作"), tally.opening():
+            pass  # 出錯那兩片還活著，照樣佔上限
+    finally:
+        _stop_all(opened)
 
 
 def test_card_limit_is_not_a_record_and_a_fourth_slice_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
