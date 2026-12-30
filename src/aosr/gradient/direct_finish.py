@@ -10,7 +10,7 @@
 
 匯出的方案檔（``scheme-endpoint.json``）使用者可能打開來改，所以從來不蓋（#2216）：內容就是這次要的就沿用那個檔、一個位元不動；
 檔不在才寫，而且只在那個名字還空著時落地；跟 ``scheme-endpoint-written.json``（最後一次匯出的摘要）一字不差、內容卻是舊的，先移開、
-核過移走的真的是那一份才換新的。其餘一律停下來請人改名保留。
+核過移開的真的是那一份才換新的，移開的留在旁邊（``scheme-endpoint-previous-*.json``）。其餘一律停下來請人改名保留。
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
+from decimal import Decimal
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
 from uuid import uuid4
@@ -148,13 +150,29 @@ def _once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return found
 
 
+def _decimal(text: str) -> tuple[str, int, str, int]:
+    """小數照十進位一位不捨：正負號、去掉尾零的數字、次方。``1.0`` 與 ``1e0`` 同一個，``-0.0`` 跟 ``0.0`` 不同。"""
+    sign, digits, exponent = Decimal(text).as_tuple()
+    kept = "".join(map(str, digits)).rstrip("0")
+    return "小數", sign, kept, cast(int, exponent) + len(digits) - len(kept) if kept else 0
+
+
+def _not_a_number(text: str) -> object:
+    raise ValueError(f"{text} 不是 JSON 的數字")
+
+
+def _exact(content: str | bytes) -> object:
+    """讀成可以直接比相等的樣子，數字不轉二進位：整數與小數各帶自己的記號，``true``、``1``、``1.0`` 三個互不相等。"""
+    return json.loads(content, object_pairs_hook=_once, parse_float=_decimal, parse_int=lambda text: ("整數", text),
+                      parse_constant=_not_a_number)
+
+
 def _same_scheme(content: bytes, scheme: Scheme) -> bool:
-    """這個檔寫的就是 ``scheme``，只准差空白排版與鍵的先後；比重新寫出來的字，``true``、``1``、``1.0`` 是三個不同的值。"""
+    """這個檔寫的就是 ``scheme``，只准差空白排版、鍵的先後與同一個小數的寫法。"""
     try:
-        document = json.loads(content, object_pairs_hook=_once)
-    except (ValueError, RecursionError):
+        return _exact(content) == _exact(json.dumps(scheme.model_dump(mode="json"), allow_nan=False))
+    except (ValueError, ArithmeticError, RecursionError):
         return False
-    return json.dumps(document, sort_keys=True) == json.dumps(scheme.model_dump(mode="json"), sort_keys=True)
 
 
 def _refuse_edited_export(folder: Path, scheme: Scheme) -> bytes | None:
@@ -187,13 +205,15 @@ def _land(source: Path, target: Path) -> None:
 
 
 def _clear_earlier_export(folder: Path, content: bytes) -> None:
-    """把程式自己寫的舊內容移走。先換名再核：移走的不是剛才核過的 ``content``（中間被人改了），就放回原位並停下。"""
-    path, aside = folder / EXPORTED_SCHEME_FILE, folder / f"scheme-endpoint-aside-{uuid4().hex}.json"
+    """把程式自己寫的舊內容移開。先換名再核：移開的不是剛才核過的 ``content``（中間被人改了），就放回原位並停下。
+    移開的那一份留著不刪：使用者可能還開著它，晚一點的存檔會寫進這裡。"""
+    path, aside = folder / EXPORTED_SCHEME_FILE, folder / f"scheme-endpoint-previous-{uuid4().hex[:12]}.json"
     path.rename(aside)
     if aside.read_bytes() != content:
         _land(aside, path)
         raise EditedExport(EDITED_EXPORT_TEXT)
-    aside.unlink()
+    with suppress(OSError, ValueError):  # 講不出去不影響計算
+        sys.stderr.write(f"舊的匯出方案另存成 {aside.name}\n")
 
 
 def _write_export(folder: Path, scheme: Scheme) -> None:

@@ -8,6 +8,7 @@ import cmath
 import json
 import math
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -349,9 +350,32 @@ def _true_for_one(text: str) -> str:
     return json.dumps(document, ensure_ascii=False)
 
 
-# 改了內容、但照平常的讀法比不出來的兩種。
+def _written(number: str) -> Callable[[str], str]:
+    """把左喇叭的位置 1.0 換成這幾個字；直接換文字，考卷自己不先四捨五入。"""
+    def change(text: str) -> str:
+        document = json.loads(text)
+        assert repr(document["speakers"]["left"]["x"]) == "1.0"
+        document["speakers"]["left"]["x"] = "這一格"
+        return json.dumps(document, ensure_ascii=False).replace('"這一格"', number)
+    return change
+
+
+def _negative_zero(text: str) -> str:
+    changed, count = re.subn(r"(?<=[ \[])0\.0(?=[,\]}])", "-0.0", text, count=1)
+    assert count == 1
+    return changed
+
+
+# 改了內容、但照平常的讀法比不出來的幾種。
 SLY: dict[str, Callable[[str], str]] = {
-    "數字改成真假值": _true_for_one, "同一個鍵寫兩次": lambda text: text.replace("{", '{"speakers":{"MY EDIT":1},', 1)}
+    "數字改成真假值": _true_for_one, "小數改成整數": _written("1"), "第十六位小數": _written("1.0000000000000001"),
+    "第四十位小數": _written("1." + "0" * 39 + "1"), "零改成負零": _negative_zero,
+    "同一個鍵寫兩次": lambda text: text.replace("{", '{"speakers":{"MY EDIT":1},', 1)}
+
+
+def _previous(folder: Path) -> list[Path]:
+    """換新時另存的舊匯出。"""
+    return [path for path in folder.iterdir() if path.name.startswith("scheme-endpoint-previous-")]
 
 
 def _left(folder: Path) -> dict[str, bytes]:
@@ -382,7 +406,7 @@ def test_untouched_export_is_written_again_on_retry(folder: Path, broken: str, r
     elif receipt == "收據讀不懂":
         (folder / RECEIPT).write_text("{", encoding="utf-8")
     record = run_direct_endpoint(folder, run=StageFour())
-    assert record.chosen.reused == (broken == ORIGINAL) and (folder / CHOSEN).read_bytes() == before
+    assert record.chosen.reused == (broken == ORIGINAL) and (folder / CHOSEN).read_bytes() == before and _previous(folder) == []
 
 
 @pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
@@ -409,7 +433,7 @@ def test_retry_never_overwrites_an_edited_export(folder: Path, broken: str, rece
 @pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
 @pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
 def test_retry_keeps_an_edit_that_compares_equal(folder: Path, broken: str, receipt: bool, change: str) -> None:
-    """改的地方讀起來跟原本相等（``true`` 對 1.0、同名鍵後面那個蓋掉前面的）也是改過：停下、04 不開、一個檔都不變。"""
+    """改的地方讀起來跟原本相等（``true`` 對 1.0、四捨五入就不見的小數、同名鍵後面那個蓋掉前面的）也是改過：停下、04 不開、一個檔都不變。"""
     from aosr.gradient.direct_finish import run_direct_endpoint
 
     _broken_off(folder, broken)
@@ -426,18 +450,18 @@ def test_retry_keeps_an_edit_that_compares_equal(folder: Path, broken: str, rece
 @pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
 @pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
 def test_a_reformatted_export_is_used_as_it_is(folder: Path, broken: str, receipt: bool) -> None:
-    """只重排空白換行不算改：重試做得完，那個檔一個位元不動，收據與終點紀錄記的就是它。"""
+    """只重排空白換行、1.0 寫成 1.00 不算改：重試做得完，那個檔一個位元不動，收據與終點紀錄記的就是它。"""
     from aosr.gradient.direct_finish import run_direct_endpoint
     from aosr.gradient.result_documents import direct_finished, file_sha256
 
     _broken_off(folder, broken)
     path = folder / CHOSEN
-    path.write_text(json.dumps(json.loads(path.read_bytes()), ensure_ascii=False, indent=2) + "\n\n", encoding="utf-8")
+    path.write_text(json.dumps(json.loads(path.read_bytes()), ensure_ascii=False, indent=2).replace(": 1.0,", ": 1.00,", 1) + "\n\n", encoding="utf-8")
     if not receipt:
         (folder / RECEIPT).unlink()
     before = path.read_bytes()
     record = run_direct_endpoint(folder, run=StageFour())
-    assert record.chosen.reused == (broken == ORIGINAL) and path.read_bytes() == before
+    assert record.chosen.reused == (broken == ORIGINAL) and path.read_bytes() == before and _previous(folder) == []
     assert json.loads((folder / RECEIPT).read_bytes())["sha256"] == record.exported_scheme_sha256 == file_sha256(path)
     assert direct_finished(folder, endpoint=True)
 
@@ -519,7 +543,8 @@ def test_a_file_that_appears_while_exporting_is_kept(folder: Path, monkeypatch: 
     with pytest.raises(FormalRunFailed, match=KEEP_FIRST):
         direct_finish.run_direct_endpoint(folder, run=run)
     assert (folder / CHOSEN).read_bytes() == theirs and run.asked == []
-    assert {path.name for path in folder.iterdir()} - names <= {CHOSEN, "formal-04"}
+    assert {path.name for path in folder.iterdir()} - names <= {CHOSEN, "formal-04", *(path.name for path in _previous(folder))}
+    assert len(_previous(folder)) == given
 
 
 def test_an_edit_while_the_earlier_export_is_moved_away_is_put_back(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -543,16 +568,55 @@ def test_an_edit_while_the_earlier_export_is_moved_away_is_put_back(folder: Path
     assert {path.name for path in folder.iterdir()} - names <= {"formal-04"}
 
 
-def test_an_export_the_program_wrote_itself_may_be_replaced(folder: Path) -> None:
-    """跟收據一字不差的就是程式自己寫的：就算跟這次要寫的不同，也換成新的。"""
-    from aosr.gradient.direct_finish import run_direct_endpoint
+def _superseded(folder: Path) -> bytes:
+    """現在那份匯出換成「程式早先寫的、內容跟這次不同」：收據記的就是它。"""
     from aosr.gradient.result_documents import file_sha256
 
-    _broken_off(folder, CHOSEN)
     earlier = _edit(folder / CHOSEN)
     (folder / RECEIPT).write_text(json.dumps({"sha256": file_sha256(folder / CHOSEN)}), encoding="utf-8")
+    return earlier
+
+
+def test_an_export_the_program_wrote_itself_may_be_replaced(folder: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """跟收據一字不差的就是程式自己寫的：就算跟這次要寫的不同，也換成新的；舊的另存在旁邊，講出檔名。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, CHOSEN)
+    earlier = _superseded(folder)
     run_direct_endpoint(folder, run=StageFour())
-    assert (folder / CHOSEN).read_bytes() != earlier
+    (kept,) = _previous(folder)
+    assert (folder / CHOSEN).read_bytes() != earlier == kept.read_bytes()
+    assert kept.name in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_a_save_from_an_editor_still_open_is_never_lost(folder: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
+    """使用者早就開著舊的匯出，程式移開、核過之後才按存檔：存的字寫進移開的那一份，做完之後在資料夾裡還找得到。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, broken)
+    document = json.loads(_superseded(folder))
+    document["speakers"]["left"]["x"] = 1.02
+    saved, read, saves = json.dumps(document, ensure_ascii=False).encode(), Path.read_bytes, list[str]()
+    with (folder / CHOSEN).open("r+b") as editor:
+        inode = os.fstat(editor.fileno()).st_ino
+
+        def while_moved(path: Path) -> bytes:
+            content = read(path)
+            if not saves and path.parent == folder and path.name != CHOSEN and path.stat().st_ino == inode:
+                saves.append(path.name)
+                editor.seek(0)
+                editor.write(saved)
+                editor.truncate()
+                editor.flush()
+                os.fsync(editor.fileno())
+            return content
+        monkeypatch.setattr(Path, "read_bytes", while_moved)
+        run_direct_endpoint(folder, run=StageFour())
+        links = os.fstat(editor.fileno()).st_nlink
+    assert len(saves) == 1 and links >= 1
+    assert [path.name for path in folder.iterdir() if path.is_file() and read(path) == saved] == saves
+    assert json.loads(read(folder / CHOSEN))["speakers"]["left"]["x"] == 1.0
 
 
 # ---- 匯出前核每一片的構造真的是它寫的那個代號（#2216） ----
