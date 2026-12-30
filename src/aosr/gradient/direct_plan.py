@@ -194,7 +194,7 @@ def _tables_in_room(absent: frozenset[str], inputs: SearchInputs, names: tuple[s
     def kept[V](table: dict[str, V]) -> dict[str, V]:
         return {name: value for name, value in table.items() if name not in gone}
 
-    return _Tables(dict(sorted((fixed | dict.fromkeys(gone, SCHEME_MATERIAL)).items())), kept(expanded_max_depths(inputs.max_depths, names)),
+    return _Tables(fixed | dict.fromkeys(gone, SCHEME_MATERIAL), kept(expanded_max_depths(inputs.max_depths, names)),
                    kept(expanded_allowed_targets(inputs.allowed_targets, names)), kept(expanded_ranges(inputs.ranges, names)))
 
 
