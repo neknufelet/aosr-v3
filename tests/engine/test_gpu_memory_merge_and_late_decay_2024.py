@@ -1,9 +1,7 @@
-"""#2024 顯卡省記憶體：同材質固定面片與斜牆載入期合併、晚期衰減最大根與晚期能量穩態解／逐階轉移逐頻解加反傳重算、
-自動分批照合併後份數。審查第 1 輪補：高吸音尾巴對正式 Python、份數相同組員不同的合併裝置常數拒收、分組序號與
-``patches=`` 的型別防呆。
+"""#2024／#2220 顯卡省記憶體：晚期衰減最大根與晚期能量穩態解／逐階轉移逐頻解加反傳重算、高吸音尾巴對正式 Python。
 
-數字住冷行程雙精度探針 ``_gpu_memory_2024_probe``（合成斜牆分區房＋合成替身，不用真實房間）；
-計算圖結構與分批公式直接在考卷行程看。容差只用登記簿的尺與既有梯度尺，不另立門檻。
+數字住冷行程雙精度探針 ``_gpu_memory_2024_probe``（合成幾何，不用真實房間）；計算圖結構直接在考卷行程看。
+容差只用登記簿的尺與既有梯度尺，不另立門檻。舊替身的合併載入與分批題隨舊替身退場（#2216）。
 """
 from __future__ import annotations
 
@@ -12,7 +10,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 
 import jax
@@ -23,10 +20,7 @@ from jax.core import ShapedArray
 from jax.extend import core as jax_core
 
 from aosr.geometry.shoebox import Room
-from aosr.gradient import frequency_batch
-from aosr.gradient.frequency_batch import automatic_frequency_batch, frequency_batch_for
 from aosr.physics import late_decay_jax, late_energy_jax, late_family_jax
-from aosr.physics.fem_reduced import ReducedModel
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._heavy_probe import heavy_probe_slot
@@ -35,12 +29,6 @@ from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 
 type Record = dict[str, object]
-
-# 2026-11-29 florian-coder 實測的 RTX 3060 JAX 預設記憶體池上限（同 test_frequency_batch_auto）。
-RTX_3060_LIMIT = 9_367_830_528
-# 34 片的大替身：階數、32 面片加 2 斜牆、188 頻點；合併後常駐份數。
-LARGE_RANK, LARGE_PATCHES, LARGE_LAYERS, LARGE_FREQUENCIES = 3973, 32, 2, 188
-MERGED = 18
 
 
 @pytest.fixture(scope="module")
@@ -67,129 +55,6 @@ def _section(measured: Record, name: str) -> Record:
     data = cast(Record, measured[name])
     assert "error" not in data, data["error"]
     return data
-
-
-def _floats(values: object) -> list[float]:
-    return [float(value) for value in cast(list[float], values)]
-
-
-# ---- 載入期合併 ----
-
-def test_identical_fixed_patches_merge_and_others_stay_apart(measured: Record) -> None:
-    """四片固定同材質併成一片；另一種固定材料、可調片、同材質但換樣板會換的片各自一片；兩面同材質斜牆併成一面。"""
-    gpu = _section(measured, "gpu")
-    assert gpu["groups"] == [["floor", "x0@a", "xL", "yL"], ["ceiling"], ["x0@b"], ["y0"]]
-    assert gpu["fixed_groups"] == [[0, 1]]
-    assert gpu["group_rows_bitwise"] is True
-
-
-def test_different_slanted_walls_are_not_merged(measured: Record) -> None:
-    split = _section(measured, "split")
-    assert split["fixed_groups"] == [[0], [1]]
-    assert split["groups"] == [["floor", "x0@a", "xL", "yL"], ["ceiling"], ["x0@b"], ["y0"]]
-
-
-def test_device_holds_merged_operators_and_batch_counts_them(measured: Record) -> None:
-    """顯卡常數只放合併後的份數（7 片＋2 斜牆 → 4＋1），自動分批收到的也是合併後的份數。"""
-    gpu = _section(measured, "gpu")
-    assert (gpu["patches"], gpu["fixed_layers"]) == (7, 2)
-    assert (gpu["device_boundary"], gpu["device_fixed"], gpu["device_dtype"]) == (4, 1, "float32")
-    assert gpu["batch_patches"] == gpu["matrix_count"] == 5
-
-
-def test_merged_single_j_is_within_search_ruler_of_unmerged_double(measured: Record) -> None:
-    """開跑精度閘門比的就是這一對：合併後的顯卡單精度鏈對沒合併的處理器雙精度。"""
-    gpu = _section(measured, "gpu")
-    ruler = contract_value("six_category_search_gpu_single_vs_cpu_double")
-    assert abs(cast(float, gpu["single_value"]) - cast(float, gpu["double_value"])) <= ruler
-    assert gpu["single_finite"] is True and gpu["double_finite"] is True
-    assert len(_floats(gpu["single_gradient"])) == len(_floats(gpu["double_gradient"])) > 0
-
-
-def test_merged_double_matches_unmerged_double(measured: Record) -> None:
-    """合併只換了邊界項相加的次序：雙精度 J 在搜尋尺內、梯度在既有梯度尺內、替身聲壓在 JAX 對 numpy 的尺內。"""
-    gpu = _section(measured, "gpu")
-    assert abs(cast(float, gpu["merged_double_value"]) - cast(float, gpu["double_value"])) <= contract_value(
-        "six_category_search_gpu_single_vs_cpu_double")
-    assert gpu["merged_finite"] is True
-    assert cast(float, gpu["merged_gradient_margin"]) <= 1.0
-    assert cast(float, gpu["pressure_relative"]) <= contract_value("fem_reduced_jax_vs_numpy")
-
-
-def test_template_candidates_share_merged_constants_and_refuse_changed_fixed_material(measured: Record) -> None:
-    """換樣板候選（沒固定的同材質片換成構造）共用同一份合併常數；固定片材料被改了就拒收、不默默沿用。"""
-    candidates = cast(Record, _section(measured, "gpu")["candidates"])
-    assert candidates["shared"] is True and candidates["finite"] is True
-    assert "不能沿用合併的替身常數" in cast(str, candidates["changed_refused"])
-
-
-def test_bad_groupings_are_refused(measured: Record) -> None:
-    rejections = cast(Record, _section(measured, "gpu")["rejections"])
-    assert "不全是同一種固定材料" in cast(str, rejections["adjustable"])
-    assert "不全是同一種固定材料" in cast(str, rejections["different"])
-    assert "各恰好一次" in cast(str, rejections["missing"])
-    assert "逐位相同" in cast(str, rejections["layers"])
-    # 有分組卻交單獨一份裝置常數（不是 merged_device_constants 綁成的那一包）：不管份數合不合都拒收（審查第 1 輪）。
-    assert "merged_device_constants" in cast(str, rejections["device"])
-
-
-def _refused(case: object, kind: str = "ValueError") -> str:
-    record = cast(Record, case)
-    assert record["outcome"] == "refused" and record["type"] == kind, record
-    return cast(str, record["message"])
-
-
-def test_stale_merged_constants_with_same_count_but_different_members_are_refused(measured: Record) -> None:
-    """審查第 1 輪擋項 2：兩份合法分組都是 5 片加 1 斜牆、組員不同；拿 A 合併的裝置常數配 B 的分組，舊程式只核份數就收下、
-    J 靜默算錯。單獨一份常數、或 A 綁成的那一包配 B，都要拒收；B 自己綁的那一包照收，J 跟主機上照 B 相加的逐位相同。"""
-    stale = _section(measured, "stale")
-    assert stale["counts"] == [6, 6] and stale["good_finite"] is True
-    assert "merged_device_constants" in _refused(stale["plain_same_count"])
-    assert "組員" in _refused(stale["bound_other_grouping"])
-    matching = cast(Record, stale["bound_matching"])
-    assert matching["outcome"] == "accepted" and matching["value"] == stale["good_value"], matching
-
-
-def test_merged_constants_from_another_surrogate_or_without_groups_are_refused(measured: Record) -> None:
-    """別份替身（同形狀、矩陣不同）建的那一包，或交了合併包卻沒交分組，都不准用。"""
-    stale = _section(measured, "stale")
-    assert "替身" in _refused(stale["bound_other_surrogate"])
-    assert "分組" in _refused(stale["bound_without_groups"])
-
-
-def test_group_indices_must_be_plain_complete_ordered_integers(measured: Record) -> None:
-    """兩條分組檢查共用同一套規則（審查第 1 輪防呆）：空組、重複、漏片、超界、錯序拒收（ValueError）；布林與非整數序號拒收
-    （TypeError，0.9、1.2 不准被截成 0、1）；合法分組與 numpy 整數照收。"""
-    indices = _section(measured, "indices")
-    for name in ("valid", "numpy_int"):
-        for path in ("check", "merge"):
-            assert cast(Record, cast(Record, indices[name])[path])["outcome"] == "accepted", (name, path, indices[name])
-    structure = ("empty_group", "duplicate", "missing", "out_of_range", "unordered_inside", "unordered_groups",
-                 "layers_empty", "layers_unordered")
-    types = ("bool", "float_whole", "float_truncated", "numpy_float", "layers_bool", "layers_float")
-    for name in (*structure, *types):
-        for path in ("check", "merge"):
-            _refused(cast(Record, indices[name])[path], "TypeError" if name in types else "ValueError")
-
-
-def test_processor_double_path_does_not_merge(measured: Record) -> None:
-    """處理器雙精度那條（開跑精度閘門的參考也走它）不合併、自動分批照替身原數。"""
-    cpu = _section(measured, "cpu")
-    assert cpu["patch_groups"] == [True]
-    assert cpu["batch_patches"] is None and cpu["merged_calls"] == 0
-    assert cpu["finite"] is True
-    assert cpu["value"] == _section(measured, "gpu")["double_value"]
-
-
-def test_stored_surrogates_merge_at_load_without_rebuild(measured: Record) -> None:
-    """現行格式（含斜牆）與第 1 版舊檔讀回後在載入期合併：檔案逐位不動，合併結果跟記憶體那份逐位相同。"""
-    stored = _section(measured, "stored")
-    assert stored["current_unchanged"] is True and stored["current_same"] is True
-    assert stored["current_finite"] is True and stored["current_device_boundary"] == 4
-    assert stored["current_value"] == _section(measured, "gpu")["single_value"]
-    assert stored["legacy_unchanged"] is True
-    assert stored["legacy_groups"] == [["floor", "ceiling", "y0", "yL"], ["x0"], ["xL"]]
-    assert cast(float, stored["legacy_pressure_relative"]) <= contract_value("fem_reduced_jax_vs_numpy")
 
 
 # ---- 晚期衰減逐頻最大根 ----
@@ -354,97 +219,6 @@ def test_high_absorption_sweep_has_no_regression_against_all_at_once(measured: R
     assert 0 < cast(int, high["old_within"]) < 110
 
 
-# ---- 自動分批照合併後份數 ----
-
-class _FakeCard:
-    """顯卡的替身：只回答平台名與 JAX 記憶體池上限（雲端沒有顯卡）。"""
-
-    platform = "gpu"
-
-    def memory_stats(self) -> dict[str, int]:
-        return {"bytes_limit": RTX_3060_LIMIT}
-
-
-def _large_model() -> ReducedModel:
-    matrices = SimpleNamespace(stiffness=np.zeros((LARGE_RANK, LARGE_RANK)), boundary=np.zeros((LARGE_PATCHES, 1, 1)))
-    return cast(ReducedModel, SimpleNamespace(matrices=matrices, frequencies_hz=np.zeros(LARGE_FREQUENCIES),
-                                              fixed_layers=("back_left", "back_right")))
-
-
-def _formula(patches: int) -> int | None:
-    return automatic_frequency_batch(rank=LARGE_RANK, patches=patches, frequencies=LARGE_FREQUENCIES, complex_bytes=8,
-                                     budget_bytes=int(frequency_batch.GPU_MEMORY_SHARE * RTX_3060_LIMIT),
-                                     max_batch=frequency_batch.GPU_MAX_FREQUENCY_BATCH)
-
-
-def test_large_surrogate_batch_uses_merged_operator_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    """34 份（32 片＋2 斜牆）的大替身合併成 13～18 份：每批點數照合併後份數算、比沒合併多，常駐加每批仍在預算內。"""
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    model = _large_model()
-    unmerged = frequency_batch_for(None, model, single_precision=True)
-    assert unmerged == _formula(LARGE_PATCHES + LARGE_LAYERS) == 3
-    matrix = LARGE_RANK * LARGE_RANK * 8
-    budget = int(frequency_batch.GPU_MEMORY_SHARE * RTX_3060_LIMIT)
-    for merged in range(13, MERGED + 1):
-        batch = frequency_batch_for(None, model, single_precision=True, patches=merged)
-        assert batch == _formula(merged) and batch is not None and unmerged < batch <= frequency_batch.GPU_MAX_FREQUENCY_BATCH
-        resident = (frequency_batch.MATRICES_PER_PATCH * merged + frequency_batch.FIXED_MATRICES) * matrix
-        assert resident + frequency_batch.MATRICES_PER_FREQUENCY * batch * matrix <= budget
-    assert frequency_batch_for(None, model, single_precision=True, patches=MERGED) == 11
-
-
-def test_merged_operator_count_must_be_within_the_surrogate(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    model = _large_model()
-    for patches in (0, LARGE_PATCHES + LARGE_LAYERS + 1):
-        with pytest.raises(ValueError, match="合併後的邊界算子份數"):
-            frequency_batch_for(None, model, single_precision=True, patches=patches)
-    assert frequency_batch_for(None, model, single_precision=True, patches=LARGE_PATCHES + LARGE_LAYERS) == 3
-    assert frequency_batch_for(7, model, single_precision=True, patches=MERGED) == 7
-
-
-def test_merged_operator_count_must_be_an_integer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``patches=`` 只收整數（審查第 1 輪防呆）：1.25、True、numpy 浮點不准默默照公式算出批量；手填批量也一樣先核型別。"""
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    model = _large_model()
-    for patches in (1.25, True, False, np.float64(MERGED), "18"):
-        with pytest.raises(TypeError, match="整數"):
-            frequency_batch_for(None, model, single_precision=True, patches=cast(int, patches))
-        with pytest.raises(TypeError, match="整數"):
-            frequency_batch_for(7, model, single_precision=True, patches=cast(int, patches))
-    assert frequency_batch_for(None, model, single_precision=True, patches=cast(int, np.int64(MERGED))) == 11
-
-
 # ---- 審查第 2 輪：NumPy 時間差不是整數、np.int32 份數不准在公式裡溢位 ----
 
-DURATION = np.timedelta64(1, "ns")
 """NumPy 的時間差：型別階層掛在 ``np.signedinteger`` 底下，但它是時間長度、不是序號或份數（``operator.index`` 也拒收）。"""
-
-
-def test_group_index_refuses_numpy_duration() -> None:
-    """分組序號收到時間差要拒收，不准被 ``int()`` 轉成 1、當成第 1 片。"""
-    from aosr.physics.fem_reduced_jax import checked_index_groups
-
-    with pytest.raises(TypeError, match="整數"):
-        checked_index_groups(cast(tuple[tuple[int, ...], ...], ((0, DURATION),)), 2, "test")
-
-
-def test_requested_batch_refuses_numpy_duration_as_operator_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    """手填批量時 ``patches=`` 收到時間差也要先拒收，不准直接回手填的批量。"""
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    with pytest.raises(TypeError, match="整數"):
-        frequency_batch_for(7, _large_model(), single_precision=True, patches=cast(int, DURATION))
-
-
-def test_automatic_batch_refuses_numpy_duration_as_operator_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    """自動批量時 ``patches=`` 收到時間差要拒收，不准照公式算出批量。"""
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    with pytest.raises(TypeError, match="整數"):
-        frequency_batch_for(None, _large_model(), single_precision=True, patches=cast(int, DURATION))
-
-
-def test_numpy_int32_operator_count_is_counted_as_a_python_integer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """合法的 ``np.int32`` 份數先轉成 Python 整數再代公式：大替身（3973 階、34 份、188 頻、RTX 3060 上限）合併成 18 份
-    跟 Python 整數一樣回每批 11 點，不准在 階數²×份數 那一步溢位。"""
-    monkeypatch.setattr(jax, "devices", lambda: [_FakeCard()])
-    assert frequency_batch_for(None, _large_model(), single_precision=True, patches=cast(int, np.int32(MERGED))) == 11
