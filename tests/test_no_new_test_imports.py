@@ -6,23 +6,27 @@
 * 比哪一段：合併請求比「主線那一側 → 簽出的樹」；推上主線比 ``HEAD~1 → HEAD``；本機比「跟遠端主線的分岔點 → 磁碟上的檔」，
   還沒提交、還沒 ``git add`` 的也算。沒有上一顆的提交當成從零開始，裡面每一筆都算新借。範圍算不出來、檔案剖不開就直接丟錯，不當成沒事。
 * 誰是考卷：``tests/`` 底下的 ``test_*.py``、``*_test.py``、``slow_*.py``（慢速考卷，合併前在本機跑）。只認那一版樹裡真的有的檔，
-  所以輔助檔裡叫 ``test_room`` 的東西不會誤認。
+  所以輔助檔裡叫 ``test_room`` 的東西不會誤認。只新增被借的那一支、來借的沒動，也算新借。
+* 符號連結：看它指到的那一支檔的內容；輔助檔直接連到考卷也算借。指不到倉庫裡的檔（斷了、繞圈、跳出去、絕對路徑、指到資料夾）就丟錯。
 * 搬家：同檔名剛好少一支、多一支就是搬家；其餘照 git 的相似度（20% 起）。兩邊的借都照新名字比。
 * 看不到的：用字串匯入（``import_module``、``pytest_plugins``）；早就在轉手的輔助檔再多一個人用。
-* 會當成新借的：把小考卷併進另一支、把刪掉的互借整筆還原。兩種都要改成從輔助檔拿。
+* 會當成新借的：把小考卷併進另一支、把刪掉的互借整筆還原；有舊檔只寫檔名借考卷，又在別的資料夾加一支同名的。都要改成從輔助檔拿。
 """
 from __future__ import annotations
 
 import ast
+import importlib.util
 import os
-from collections.abc import Iterable, Mapping
+import unicodedata
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 import pytest
 
 from governance.git_range import BASE_ENV, EVENT_ENV, HEAD_ENV, PULL_REQUEST_EVENT, parse_diff
 from governance.pin_tests import imported
-from governance.test_picker.git_tree import GitError, GitTree
+from governance.test_picker.git_tree import GitError, GitTree, paths as split_paths
 from governance.test_picker.relationships import module_name
 from tests.conftest import GitSandbox
 
@@ -51,14 +55,58 @@ def _range(git: GitTree, env: Mapping[str, str]) -> tuple[str | None, str | None
     return git.merge_base(base, "HEAD"), None
 
 
-def _sources(git: GitTree, commit: str | None) -> dict[str, str]:
-    """那一顆提交（None 是磁碟）裡 ``tests/`` 底下每一支 .py 的內容。"""
-    def wanted(path: str) -> bool:
-        return path.startswith("tests/") and path.endswith(".py")
+class Source(NamedTuple):
+    text: str
+    real: str  # 內容住在哪一支：符號連結是它指到的那一支，其餘是自己
 
+
+def _followed(path: str, links: Mapping[str, str], files: Collection[str]) -> str:
+    """符號連結最後指到倉庫裡的哪一支檔。路上的資料夾本身是連結也照走；走不到就丟錯，不拿連結的字當內容。"""
+    folders = {str(folder) for name in (*files, *links) for folder in PurePosixPath(name).parents}
+    waiting, here, jumps = path.split("/")[::-1], list[str](), 0
+    while waiting:
+        if here and "/".join(here) not in folders:
+            raise GitError(f"{path} 是符號連結，路上的 {'/'.join(here)} 不是倉庫裡的資料夾")
+        part = waiting.pop()
+        if part == ".." and not here:
+            raise GitError(f"{path} 是符號連結，跳出了倉庫")
+        if part == "..":
+            here.pop()
+        elif part not in ("", "."):
+            here.append(part)
+        target = links.get("/".join(here))
+        if target is not None:
+            jumps += 1
+            if target.startswith("/") or jumps > 40:  # 跟作業系統一樣，跳四十次還沒到就當成繞圈
+                raise GitError(f"{path} 是符號連結，{'/'.join(here)} 指到絕對路徑或繞圈：{target}")
+            here.pop()
+            waiting += target.split("/")[::-1]
+    if "/".join(here) not in files:
+        raise GitError(f"{path} 是符號連結，指到的 {'/'.join(here) or '.'} 不是倉庫裡的檔")
+    return "/".join(here)
+
+
+def _sources(git: GitTree, commit: str | None) -> dict[str, Source]:
+    """那一顆提交（None 是磁碟）裡 ``tests/`` 底下每一支 .py。``tests/`` 底下的連結一條都不准指到別的地方去：
+    連到資料夾的那種，裡面的考卷匯入得到、清單上卻看不到。"""
+    links, files = dict[str, str](), dict[str, str]()  # 連結對目標；檔對 git 物件（磁碟上的沒有）
     if commit is None:
-        return {path: (git.root / path).read_text(encoding="utf-8") for path in git.checkout_files() if wanted(path)}
-    return {path: git.blob(oid) for path, oid in git.files(commit).items() if wanted(path)}
+        for path in split_paths(git.run("ls-files", "--cached", "--others", "--exclude-standard", "-z")):
+            if (git.root / path).is_symlink():
+                links[path] = str((git.root / path).readlink())
+            elif (git.root / path).is_file():  # 刪了還沒 add 的，清單上還有
+                files[path] = ""
+    else:
+        for row in split_paths(git.run("ls-tree", "-r", "-z", commit)):
+            fields, path = row.split("\t", 1)
+            mode, kind, oid = fields.split()
+            if mode == "120000":
+                links[path] = git.blob(oid)
+            elif kind == "blob":
+                files[path] = oid
+    real = {path: path for path in files} | {path: _followed(path, links, files) for path in links if path.startswith("tests/")}
+    return {path: Source((git.root / home).read_text(encoding="utf-8") if commit is None else git.blob(files[home]), home)
+            for path, home in real.items() if path.startswith("tests/") and path.endswith(".py")}
 
 
 def _by_name(paths: Iterable[str]) -> dict[str, list[str]]:
@@ -78,19 +126,30 @@ def _moved(git: GitTree, base: str, head: str | None, old: Iterable[str], new: I
 
 
 def _tests(paths: Iterable[str]) -> dict[str, set[str]]:
-    """考卷的模組名對路徑；pytest 也把考卷所在的資料夾放進搜尋路徑，所以只寫檔名一樣匯入得到。
-    不同資料夾有同名的考卷時，只寫檔名講不出是哪一支，就每一支都算。"""
+    """考卷的模組名對路徑。pytest 把 conftest 與考卷所在的資料夾也放進搜尋路徑，所以從哪一層起算的短名都登記：
+    ``tests.engine.test_x``、``engine.test_x``、``test_x``。不同資料夾湊出同一個短名時講不出是哪一支，就每一支都算。"""
     found: dict[str, set[str]] = {}
     for path in paths:
         if any(PurePosixPath(path).match(shape) for shape in TEST_FILES):
-            for name in (module_name(path), PurePosixPath(path).stem):
-                found.setdefault(name, set()).add(path)
+            parts = module_name(path).split(".")
+            for start in range(len(parts)):
+                found.setdefault(".".join(parts[start:]), set()).add(path)
     return found
 
 
 def _borrowed(text: str, path: str, tests: Mapping[str, set[str]]) -> set[str]:
-    names = imported(ast.parse(text, filename=path), module_name(path))
+    module = module_name(path)
+    # 往上超過最頂層的相對匯入 Python 自己會丟錯，什麼都借不到；``imported`` 會把它剩下的名字當成只寫檔名的匯入，先拿掉。
+    says: list[ast.stmt] = [node for node in ast.walk(ast.parse(text, filename=path)) if isinstance(node, ast.Import)
+            or (isinstance(node, ast.ImportFrom) and node.level < len(module.split(".")))]
+    names = imported(ast.Module(body=says, type_ignores=[]), module)
     return {test for name in names & tests.keys() for test in tests[name]} - {path}
+
+
+def _uses(path: str, source: Source, tests: Mapping[str, set[str]]) -> set[str]:
+    """這一支借了哪些考卷：匯入的，加上它自己就是連到考卷的符號連結。"""
+    linked = tests.get(module_name(source.real), set()) & {source.real}
+    return _borrowed(source.text, path, tests) | (linked - {path})
 
 
 def new_borrows(root: Path, env: Mapping[str, str]) -> list[str]:
@@ -102,13 +161,16 @@ def new_borrows(root: Path, env: Mapping[str, str]) -> list[str]:
     before, after, origin = _tests(old), _tests(new), {there: here for here, there in moved.items()}
     if not after:
         raise GitError(f"{root} 的 tests/ 底下一支考卷都沒看到，這一趟不算數")
+    # 這一趟才匯入得到的考卷（新增的、搬到新位置的）：內容沒動的檔也可能從此借到它。匯入它一定要寫出檔名，
+    # 所以字裡沒有那些檔名的不必剖（Python 認名字前先把全形、連字轉成一般寫法，這裡跟著轉）。
+    fresh = {PurePosixPath(test).stem for name, there in after.items() for test in there - {moved.get(one, one) for one in before.get(name, ())}}
     found: list[str] = []
-    for path, text in sorted(new.items()):
-        source = origin.get(path, path)
-        if source == path and old.get(path) == text:
+    for path, source in sorted(new.items()):
+        was = origin.get(path, path)
+        if was == path and old.get(path) == source and not any(name in unicodedata.normalize("NFKC", source.text) for name in fresh):
             continue
-        had = _borrowed(old[source], source, before) if source in old else set[str]()
-        found += [f"{path} 新借了 {test}" for test in sorted(_borrowed(text, path, after) - {moved.get(test, test) for test in had})]
+        had = _uses(was, old[was], before) if was in old else set[str]()
+        found += [f"{path} 新借了 {test}" for test in sorted(_uses(path, source, after) - {moved.get(test, test) for test in had})]
     return found
 
 
@@ -152,7 +214,7 @@ def write(repo: GitSandbox, files: Mapping[str, str | None]) -> None:
 def commit(repo: GitSandbox, files: Mapping[str, str | None]) -> str:
     write(repo, files)
     repo.git("add", "--all")
-    repo.git("commit", "-q", "-m", "sample")
+    repo.git("commit", "-q", "--allow-empty", "-m", "sample")
     return repo.git("rev-parse", "HEAD").stdout.strip()
 
 
@@ -169,6 +231,14 @@ def repo(git_sandbox: GitSandbox) -> GitSandbox:
 
 def borrow(name: str, test: str = "test_shared.py") -> str:
     return f"{p(name)} 新借了 {p(test)}"
+
+
+MODES: tuple[dict[str, str], ...] = ({}, {EVENT_ENV: PULL_REQUEST_EVENT, BASE_ENV: "refs/remotes/origin/main"}, {EVENT_ENV: "push"})
+
+
+def each_mode(repo: GitSandbox) -> list[list[str]]:
+    """遠端主線往上剛好一顆提交時，本機、合併請求、推上主線三種問法各問一次。"""
+    return [new_borrows(repo.root, env) for env in MODES]
 
 
 @pytest.mark.parametrize(("name", "text", "test"), [
@@ -204,6 +274,97 @@ def test_each_way_to_borrow_is_red(repo: GitSandbox, name: str, text: str, test:
 def test_what_is_not_a_new_borrow_passes(repo: GitSandbox, name: str, text: str) -> None:
     write(repo, {p(name): text})
     assert new_borrows(repo.root, {}) == []
+
+
+def test_a_name_that_starts_from_a_lower_folder_is_the_same_file(repo: GitSandbox) -> None:
+    """pytest 把 conftest 與考卷所在的資料夾放進搜尋路徑，從那裡起算的短名匯入得到同一支。"""
+    nested = under("sub", "test_nested.py")
+    publish(repo, {p(nested): "value = 1\n"})
+    commit(repo, {p("test_a.py"): "from engine.test_shared import value\n", p("test_b.py"): "import engine.test_shared\n",
+                  p("test_c.py"): "from sub.test_nested import value\n", p("test_d.py"): "from engine import _helper, conftest\n"})
+    assert each_mode(repo) == [[borrow("test_a.py"), borrow("test_b.py"), borrow("test_c.py", nested)]] * 3
+    # 樹裡真的那一支：這一趟 pytest 裡用短名真的找得到它，守衛也要認得。
+    real = importlib.util.find_spec("engine.test_gui_browser")
+    assert real is not None and real.origin == str(ROOT / p("test_gui_browser.py"))
+    assert _borrowed("from engine.test_gui_browser import _open\n", p("test_new.py"), _tests([p("test_gui_browser.py")])) == {p("test_gui_browser.py")}
+
+
+def test_an_import_that_climbs_above_the_top_is_not_a_bare_name(repo: GitSandbox) -> None:
+    """往上超過最頂層的相對匯入 Python 自己就會丟錯，不能把剩下的 ``test_x`` 當成只寫檔名的匯入。"""
+    here, inner, outer = under("suite", "test_a.py"), under("suite", "test_x.py"), "test_x.py"
+    publish(repo, {p(inner): "value = 1\n", p(outer): "value = 2\n"})
+    said: dict[str, list[str]] = {
+        "from .....test_x import value\n": [], "from ....test_x import value\n": [], "from ..... import test_x\n": [], "from .... import test_x\n": [],
+        "from . import test_x\n": [inner], "from ..test_x import value\n": [outer], "from ...engine.test_x import value\n": [outer],
+        "import test_x\n": [inner, outer], "from test_x import value\n": [inner, outer],
+    }
+    seen = {}
+    for text in said:
+        write(repo, {p(here): text})
+        seen[text] = new_borrows(repo.root, {})
+    assert seen == {text: [borrow(here, test) for test in tests] for text, tests in said.items()}
+
+
+def test_adding_only_the_borrowed_file_is_a_new_borrow(repo: GitSandbox) -> None:
+    """來借的那一支一個字都沒動：它想借的考卷原本不存在，這一趟補上了，從此真的借到。別的舊互借不跟著報。"""
+    publish(repo, {p("test_y.py"): "try:\n    from tests.engine.test_x import value\nexcept ImportError:\n    value = 0\n",
+                   p("test_z.py"): "try:\n    from tests.engine.room.test_other import value\nexcept ImportError:\n    value = 0\n"})
+    commit(repo, {p("test_x.py"): "value = 1\n"})
+    assert each_mode(repo) == [[borrow("test_y.py", "test_x.py")]] * 3
+    publish(repo, {})
+    there = under("room", "test_other.py")
+    commit(repo, {p("test_other.py"): None, p(there): "value = 2\n"})  # 搬到它找得到的地方也算
+    assert each_mode(repo) == [[borrow("test_z.py", there)]] * 3
+
+
+@pytest.mark.parametrize("target", ["body", under("..", "step"), under(under("..", ".."), under("shelf", "body"))],
+                         ids=["beside", "two-hops", "through-a-linked-folder"])
+def test_a_symlink_is_read_as_the_file_it_points_to(repo: GitSandbox, target: str) -> None:
+    """git 存的是目標的檔名（``body`` 剛好也剖得開）；要看的是那一支檔的內容，新舊兩邊都是。"""
+    write(repo, {p("body"): BORROW, under("store", "body"): BORROW})
+    (repo.root / "tests" / "step").symlink_to(under("engine", "body"))
+    (repo.root / "shelf").symlink_to("store")
+    publish(repo, {})
+    (repo.root / p("test_link.py")).symlink_to(target)
+    assert new_borrows(repo.root, {}) == [borrow("test_link.py")]
+    commit(repo, {})
+    assert each_mode(repo) == [[borrow("test_link.py")]] * 3
+    publish(repo, {})
+    commit(repo, {p("test_other.py"): "value = 6\n"})
+    assert each_mode(repo) == [[]] * 3
+
+
+def test_a_symlink_to_a_test_file_borrows_it(repo: GitSandbox) -> None:
+    (repo.root / p("_alias.py")).symlink_to("test_shared.py")
+    commit(repo, {})
+    assert each_mode(repo) == [[borrow("_alias.py")]] * 3
+
+
+def test_a_symlink_that_leads_nowhere_safe_is_not_a_pass(repo: GitSandbox, tmp_path: Path) -> None:
+    """斷鏈、繞圈、跳出倉庫（外面真的有那一支）、絕對路徑、指到資料夾：三種問法都丟錯；只剩舊的那一邊有也丟錯。"""
+    (tmp_path / "outside").write_text(BORROW, encoding="utf-8")
+    top = under("..", "..")
+    bad = [("test_link.py", target) for target in ("nowhere", "test_link.py", under("..", under(top, "outside")), str(repo.root / p("test_shared.py")), under("", "_helper.py"),
+                                                   ".", under("nowhere", under("..", "_helper.py")), under("_helper.py", under("..", "_helper.py")))]
+    quiet = []
+    for name, target in [*bad, ("room", under("..", "engine")), ("room", under("..", top))]:
+        link = repo.root / p(name)
+        link.symlink_to(target)
+        commit(repo, {})
+        for env in MODES:
+            try:
+                quiet.append((name, target, env, new_borrows(repo.root, env)))
+            except GitError as error:
+                assert f"{p(name)} 是符號連結" in str(error)
+        link.unlink()
+        publish(repo, {})
+    assert quiet == []
+    (repo.root / p("test_link.py")).symlink_to("nowhere")
+    publish(repo, {})
+    commit(repo, {p("test_link.py"): None})
+    for env in MODES:
+        with pytest.raises(GitError, match="是符號連結"):
+            new_borrows(repo.root, env)
 
 
 def test_a_bare_name_shared_by_two_folders_means_every_one_of_them(repo: GitSandbox) -> None:

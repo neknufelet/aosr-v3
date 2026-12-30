@@ -10,13 +10,17 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine import _gui_browser_base as browser_base
 from tests.engine._copy_result_runner import _copy_runner as _copy_runner
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
 # 夾具、開頁與本機伺服器住在 _gui_browser_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
@@ -114,6 +118,45 @@ def _assert_quiet_but_plan_refused(watched: Watched) -> None:
     assert all(item == "422 /api/plan" for item in watched.failed_responses), watched.failed_responses
     assert len(watched.console_errors) == len(watched.failed_responses), (watched.console_errors, watched.failed_responses)
     assert all("422" in text for text in watched.console_errors), watched.console_errors
+
+
+class _NeverUp:
+    """起不來的伺服器：一直說沒起來，直到有人叫它收。"""
+
+    def __init__(self) -> None:
+        self.started, self.should_exit = False, False
+        self.running: threading.Thread | None = None
+
+    def run(self) -> None:
+        self.running = threading.current_thread()
+        while not self.should_exit:
+            time.sleep(0.001)
+
+
+def test_a_server_that_never_comes_up_is_told_to_leave(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """等不到伺服器起來：原來的錯照拋，背景那一條也收掉，不留到整趟考卷結束（#2234 審查）。時鐘是假的，不真等 30 秒。"""
+    server, ticks = _NeverUp(), iter(range(0, 1000, 20))
+    monkeypatch.setattr(browser_base, "uvicorn", SimpleNamespace(Config=lambda app, **settings: app, Server=lambda config: server))
+    monkeypatch.setattr(browser_base, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda seconds: None))
+    try:
+        with pytest.raises(RuntimeError, match="本機網頁沒有起來"), _serve(tmp_path):
+            pytest.fail("沒起來卻把網址交出來了")
+        asked, thread = server.should_exit, server.running
+        assert asked and thread is not None and not thread.is_alive()
+    finally:
+        server.should_exit = True
+
+
+@pytest.mark.parametrize("step", ["new_page", "add_init_script", "route", "on", "goto"])
+def test_a_page_that_fails_to_open_still_closes_its_context(step: str) -> None:
+    """開頁途中哪一步出錯都關掉那一份 context，原來的錯照拋：同一支考卷檔共用一個瀏覽器，不關就一直留著。"""
+    launched = MagicMock()
+    context = launched.new_context.return_value
+    broken = context if step == "new_page" else context.new_page.return_value
+    getattr(broken, step).side_effect = RuntimeError(f"{step} 壞了")
+    with pytest.raises(RuntimeError, match=f"{step} 壞了"), _open(launched, "about:blank"):
+        pytest.fail("壞了卻把頁交出來了")
+    assert context.close.call_count == 1
 
 
 def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: Browser,

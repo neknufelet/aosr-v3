@@ -81,13 +81,14 @@ def _run_control(scheme: Scheme, *, program_fingerprint: str = "calc-v1:" + "0" 
             run_date=date(2026, 9, 27))
 
 
-def shared_control_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str,
-                          candidate: str) -> SchemeResult:
-    """管線跑控制組那一個候選（禁走單對入口）；同一次 pytest 只跑一次。"""
+def shared_control_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str, candidate: str, *,
+                          control_result: Callable[[str], SchemeResult] = _control_result) -> SchemeResult:
+    """管線跑控制組那一個候選（禁走單對入口）；同一次 pytest 只跑一次。
+    ``control_result``：算那一個候選的函式，``test_scheme_pipeline.shared_control_result`` 用它把自己那一支轉進來。"""
     def produce() -> str:
         # 共用的是存成 JSON 的那一份；先確認剛算出來的物件跟它讀回來的逐欄相同，
         # 存讀一致這件事才不會因為共用而沒人考（掉任何一格這裡就紅）。
-        calculated = _control_result(candidate)
+        calculated = control_result(candidate)
         text = calculated.model_dump_json()
         assert SchemeResult.model_validate_json(text) == calculated
         return text
