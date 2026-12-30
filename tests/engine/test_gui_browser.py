@@ -14,14 +14,11 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
-from urllib.parse import urlsplit
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, ConsoleMessage, Error, Page, Response, Route, expect, sync_playwright
+from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.app import GuiSettings, create_app, repo_root
 from aosr.gui.gpu_status import GpuCheck
@@ -31,13 +28,15 @@ from tests.engine._construction_gui_server import _stop_calculations
 from tests.engine._copy_result_runner import _copy_runner as _copy_runner
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_page_steps import (autosave, check_result, close_results, open_example_scheme, open_results, open_scheme, press_save_as, put_room_directly, recheck, reveal, set_room)
+# 夾具與開頁住在 _gui_browser_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
+from tests.engine._gui_browser_base import (
+    NEVER_MATCHES as NEVER_MATCHES, Watched as Watched, _open as _open, browser as browser,
+)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
-from tests.engine._zone_view import FLAT_ZONE_VIEW
 from tests.engine.test_scheme_pipeline import shared_control_result
 from tests.engine._modal_cases import runner as modal_test_runner
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from tests.engine._input_step import in_step
-from tests.engine._result_more import PLAN_VIEW_PLAN, RESULT_MORE_OPEN
 
 RUN_ID = "c" * 32
 # 畫布上「有顏色」的點：紅綠藍三色最大減最小超過 60。軸線、格線、字是灰黑色，差值接近 0；
@@ -72,31 +71,9 @@ BUTTON_LOOK_JS = """(node) => {
 }"""
 
 
-@dataclass
-class Watched:
-    """一頁加上它開著期間瀏覽器吐出來的錯誤。"""
-
-    page: Page
-    console_errors: list[str] = field(default_factory=list)
-    page_errors: list[str] = field(default_factory=list)
-    response: Response | None = None
-    # 伺服器回 4xx／5xx 的每一個回覆（「狀態碼 路徑」）：瀏覽器主控台的「Failed to load resource」一條對一個。
-    failed_responses: list[str] = field(default_factory=list)
-
-
 @pytest.fixture(scope="module")
 def result(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> SchemeResult:
     return shared_control_result(tmp_path_factory, worker_id, "wall-1")
-
-
-@pytest.fixture(scope="module")
-def browser() -> Iterator[Browser]:
-    with sync_playwright() as playwright:
-        launched = playwright.chromium.launch()
-        try:
-            yield launched
-        finally:
-            launched.close()
 
 
 @contextmanager
@@ -130,60 +107,6 @@ def _serve(data_dir: Path, runner: tuple[str, ...] | None = None, *,
         finally:
             server.should_exit = True
             thread.join(timeout=30)
-
-
-NEVER_MATCHES = "**/__aosr_keep_intercepting__"  # 見 _open：讓攔截一直開著的那一條 route
-
-
-@contextmanager
-def _open(browser: Browser, url: str, device_scale_factor: float = 1,
-          viewport_width: int = 1400, *, response_path: str | None = None,
-          fake_clock: bool = False, timezone_id: str | None = None,
-          wait_until: Literal["load", "domcontentloaded", "networkidle"] = "networkidle") -> Iterator[Watched]:
-    """``fake_clock``：導覽前裝上瀏覽器假時鐘（``page.clock``，時間照常走，另可用 ``run_for`` 快轉），
-    輪詢考卷用它跳過真等的 5 秒；要在頁面腳本起計時器之前裝，所以只能在這裡、``goto`` 之前。
-    ``timezone_id``：釘住瀏覽器的時區（例如 ``Asia/Taipei``），考畫面上的本機時間時不吃跑考卷那台機器的時區。"""
-    effective_wait: Literal["load", "domcontentloaded", "networkidle"] = "load" if url == "about:blank" else wait_until
-    context = browser.new_context(viewport={"width": viewport_width, "height": 1100},
-                                  device_scale_factor=device_scale_factor, timezone_id=timezone_id)
-    page = context.new_page()
-    page.add_init_script(RESULT_MORE_OPEN)  # 結果頁明細先記成打開（_result_more.py）
-    page.add_init_script(PLAN_VIEW_PLAN)  # 01 先看平面圖（同一份）
-    if fake_clock:
-        page.clock.install()
-    page.add_init_script(FLAT_ZONE_VIEW)  # 分區頁先記成攤平（_zone_view.py）
-    # 攔截從頭開到尾：考卷最後一條 route 拿掉（unroute、times=1 用完）時，Playwright 會叫瀏覽器整個關掉攔截（Fetch.disable），
-    # 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住；#1510、#1491 兩題雲端逾時 30 秒都是這個
-    # （重現與前後對照的次數記在修這一條的合併請求）。這一條什麼都對不到，對不到的請求由 Playwright 自己放行、不回 Python，
-    # 只是讓攔截一直開著。守門：tests/test_browser_keeps_interception.py。自己開頁的考卷沒有這一條，不准拿掉 route。
-    page.route(NEVER_MATCHES, lambda route: route.continue_())
-    watched = Watched(page)
-
-    def on_console(message: ConsoleMessage) -> None:
-        if message.type == "error":
-            watched.console_errors.append(message.text)
-
-    def on_page_error(error: Error) -> None:
-        watched.page_errors.append(str(error))
-
-    def on_response(response: Response) -> None:
-        if response.status >= 400:
-            watched.failed_responses.append(f"{response.status} {urlsplit(response.url).path}")
-
-    page.on("console", on_console)
-    page.on("pageerror", on_page_error)
-    page.on("response", on_response)
-    try:
-        if response_path is None:
-            page.goto(url, wait_until=effective_wait)
-        else:
-            # 導覽前掛等待，完整路徑必須相等；A／B 對調或匯出路徑都不能充當預期資料。
-            with page.expect_response(lambda response: urlsplit(response.url).path == response_path) as event:
-                page.goto(url, wait_until=effective_wait)
-            watched.response = event.value
-        yield watched
-    finally:
-        context.close()
 
 
 def _save(data_dir: Path, result: SchemeResult) -> None:

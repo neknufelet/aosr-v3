@@ -1,4 +1,4 @@
-"""考卷開的頁攔截從頭開到尾（tests/engine/test_gui_browser.py 的 _open 掛一條永遠對不到的 route）。
+"""考卷開的頁攔截從頭開到尾（tests/engine/_gui_browser_base.py 的 _open 掛一條永遠對不到的 route；test_gui_browser 照原名再匯出，#2234）。
 
 最後一條 route 拿掉（``unroute``、``times=`` 用完）時，Playwright（瀏覽器自動化工具）會叫瀏覽器整個關掉攔截；
 雲端那一版瀏覽器（Chromium 153）在那一刻剛發出的請求會永遠卡住，考卷等 30 秒逾時（#1510、#1491 兩題雲端紅）。
@@ -14,9 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
-OPENER = TESTS / "engine" / "test_gui_browser.py"
+OPENER = TESTS / "engine" / "_gui_browser_base.py"
 OWN_PAGE = ("new_page", "new_context", "flat_context")
-ANCHORED_OPENER = "tests.engine.test_gui_browser._open"  # 只有這一支 _open 掛了那一條（第①條守著）
+ANCHORED_OPENER = "tests.engine._gui_browser_base._open"  # 這一支 _open 掛了那一條（第①條守著）
+REEXPORTED_OPENER = "tests.engine.test_gui_browser._open"  # 舊考卷匯入的名字：同一支，從考卷檔再匯出
 Def = ast.FunctionDef | ast.AsyncFunctionDef
 Names = dict[str, set[str]]  # 一個作用域裡，名字對它是哪一檔的哪一支（全名；同一個名字綁了好幾次就全收）
 
@@ -180,7 +181,8 @@ def test_nothing_drops_the_anchor_and_pages_without_it_never_drop_routes() -> No
     openers = _bare_openers(texts)
     # 量錯了會變成「查了 0 支、0 個違規」：掃得到樹裡現有那幾支沒掛那一條的，也認得 _open 有掛。
     assert {"tests.engine._zone_view.flat_context", "tests.engine.test_gui_corner_zoning_2026_browser._corner_page",
-            "tests.engine.test_gui_result_stage_marks_browser._open"} <= openers and ANCHORED_OPENER not in openers
+            "tests.engine.test_gui_result_stage_marks_browser._open"} <= openers
+    assert not {ANCHORED_OPENER, REEXPORTED_OPENER} & openers
     bare = {module: hits for module, text in texts.items() if (hits := _own_pages_dropping_routes(text, module, openers))}
     assert (dropped, bare) == ({}, {})
 
@@ -221,12 +223,13 @@ def test_a_page_opened_through_a_helper_is_followed_to_where_the_helper_comes_fr
     assert _own_pages_dropping_routes(_R1_SHAPE) == [9, 10]
     assert _own_pages_dropping_routes(anchored) == []
     assert _own_pages_dropping_routes(late) == [10, 11]
-    opener = "tests.engine.test_gui_browser"
+    opener, kept = "tests.engine._gui_browser_base", "tests.engine.test_gui_browser"
     good = "def _open(browser):\n    page = browser.new_context().new_page()\n    page.route(NEVER_MATCHES, f)\n    page.goto(url)\n"
     bad = "def _open(browser):\n    page = browser.new_page()\n    page.goto(url)\n    return page\n"
     asks = "def test_b(browser):\n    page = _open(browser)\n    page.route('**/a', f, times=1)\n"
-    texts = {opener: good, "tests.engine.test_marks": bad + asks,
+    texts = {opener: good, kept: f"from {opener} import _open as _open\n", "tests.engine.test_marks": bad + asks,
              "tests.engine.test_from_good": f"from {opener} import _open\n" + asks,
+             "tests.engine.test_from_kept": f"from {kept} import _open\n" + asks,
              "tests.engine.test_from_bad": "from tests.engine.test_marks import _open\n" + asks,
              "tests.engine.test_alias": "from tests.engine.test_marks import _open as shown\n" + asks.replace("_open(", "shown("),
              "tests.engine.test_passed_on": "from tests.engine.test_alias import shown\n" + asks.replace("_open(", "shown("),
@@ -237,13 +240,17 @@ def test_a_page_opened_through_a_helper_is_followed_to_where_the_helper_comes_fr
     openers = _bare_openers(texts)
     found = {module.rsplit(".", 1)[-1]: hits for module, text in texts.items() if (hits := _own_pages_dropping_routes(text, module, openers))}
     assert found == {"test_marks": [7], "test_from_bad": [4], "test_alias": [4], "test_passed_on": [4], "test_module": [4], "test_wrapped": [6]}
+    # 底座那一支要是沒掛，直接拿的與從考卷檔再匯出拿的都要抓到：放過不是因為認不得。
+    unanchored = _bare_openers(texts | {opener: good.replace("    page.route(NEVER_MATCHES, f)\n", "")})
+    assert {module.rsplit(".", 1)[-1] for module, text in texts.items() if _own_pages_dropping_routes(text, module, unanchored)
+            } == found.keys() | {"test_from_good", "test_from_kept"}
 
 
 def test_where_a_helper_comes_from_follows_python_names_and_scopes() -> None:
     """審查抓到的兩種漏抓（#2128）：``import 某檔 as 別名``；別的函式裡同名的匯入蓋掉全域那一個的來源。用樹裡真的那兩支同名 ``_open`` 考，
-    並核反過來的：自己函式裡匯入掛了的那一支就放過。"""
-    bad, good = "tests.engine.test_gui_result_stage_marks_browser", "tests.engine.test_gui_browser"
-    real = {module: TESTS.parent.joinpath(*module.split(".")).with_suffix(".py").read_text(encoding="utf-8") for module in (bad, good)}
+    並核反過來的：自己函式裡匯入掛了的那一支就放過。掛了的那一支從底座直接拿、從考卷檔再匯出拿都一樣（#2234）。"""
+    bad, good, kept = "tests.engine.test_gui_result_stage_marks_browser", "tests.engine._gui_browser_base", "tests.engine.test_gui_browser"
+    real = {module: TESTS.parent.joinpath(*module.split(".")).with_suffix(".py").read_text(encoding="utf-8") for module in (bad, good, kept)}
 
     def hits(first: str, call: str = "_open", local: str = "pass") -> list[int]:
         """拿掉 route 的那兩行抓到幾行（回離檔尾的行數）。"""
@@ -264,8 +271,13 @@ def test_where_a_helper_comes_from_follows_python_names_and_scopes() -> None:
     }
     assert caught == dict.fromkeys(caught, [1, 0])
     let_go = {
+        "底座直接匯入": hits(f"from {good} import _open"),
+        "從考卷檔再匯出": hits(f"from {kept} import _open"),
         "模組別名": hits(f"import {good} as opening", "opening._open"),
+        "考卷檔的模組別名": hits(f"import {kept} as opening", "opening._open"),
         "別的函式匯入沒掛的那一支": hits(f"from {good} import _open" + unrelated.format(bad)),
         "自己函式裡匯入掛了的": hits(f"from {bad} import _open", local=f"from {good} import _open"),
     }
     assert let_go == dict.fromkeys(let_go, [])
+    # 同一份程式改成裸開 new_page() 就抓：放過靠的是底座那一條，不是匯入了底座。
+    assert hits(f"from {good} import NEVER_MATCHES, _open", "browser.new_page") == [1, 0]

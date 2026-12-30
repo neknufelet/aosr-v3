@@ -1,7 +1,6 @@
 """正式管線必須與手拼控制組逐位相同，並經過批次入口。"""
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 import math
@@ -15,7 +14,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.physics import report_io
 from aosr.physics.report_io import ReportOutput
 from aosr.physics.report_source import default_source_model
-from aosr.geometry.shoebox import Point, Room, Wall
+from aosr.geometry.shoebox import Point
 from aosr.physics import three_lane_report
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
 from aosr.scoring.channel_matching import (
@@ -35,86 +34,26 @@ from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from aosr.reporting import physics_stage, pipeline
 from aosr.reporting.compare import compare_results
 from aosr.reporting.evaluation import load_result, reevaluate
-from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import scheme_from_document
 from aosr.reporting.scheme import Scheme
 from tests.engine import _scoring_source_model_control as control
-from tests.engine import _source_model_control as source_control
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._scheme_cache import shared_json
+# 控制組住在 _scheme_control_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
+from tests.engine._scheme_control_base import (
+    _control_result as _control_result, _many_fem as _many_fem, _run_control as _base_run_control, _scheme as _scheme,
+    shared_control_result as shared_control_result,
+)
 from tests.engine._report_cache import (
     control_pair_cache, control_pair_cache_context, shared_control_pair,
 )
 
 
-def _many_fem(
-    *, room: Room, sources: Mapping[str, Point], receivers: Mapping[str, Point],
-    wall_impedances: Mapping[Wall, float], frequencies_hz: tuple[float, ...],
-    density_kg_m3: float, sound_speed_m_s: float,
-) -> dict[tuple[str, str], tuple[float, ...]]:
-    return {(speaker, receiver): source_control.fake_fem_energy(
-        room=room, source=source_point, receiver=receiver_point,
-        wall_impedances=wall_impedances, frequencies_hz=frequencies_hz,
-        density_kg_m3=density_kg_m3, sound_speed_m_s=sound_speed_m_s,
-    ) for speaker, source_point in sources.items()
-        for receiver, receiver_point in receivers.items()}
-
-
-def _scheme(candidate: str) -> Scheme:
-    scene = {key: value for key, value in source_control.SCENE_WITHOUT_SOURCE_MODEL.items()
-             if key not in {"source_m", "receiver_m"}}
-    walls = scene["impedance_pa_s_per_m_by_wall"]
-    assert isinstance(walls, dict)
-    scene["impedance_pa_s_per_m_by_wall"] = {
-        wall: control.IMPEDANCE_MULTIPLES[candidate] * value
-        for wall, value in walls.items()}
-    return scheme_from_document({
-        "schema_version": "aosr.scheme.v1", "scheme_id": candidate,
-        "purpose": control.PURPOSE, "scene": scene,
-        "source_model": "omnidirectional", "speakers": control.SPEAKERS,
-        "channel_group": control.group().model_dump(mode="json"),
-        "receiver_set": control.receivers().model_dump(mode="json"),
-    })
-
-
-def _control_result(candidate: str) -> SchemeResult:
-    return _run_control(_scheme(candidate))
-
-
 def _run_control(scheme: Scheme, *, program_fingerprint: str = "calc-v1:" + "0" * 64
                  ) -> SchemeResult:
-    def _forbidden(**kwargs: object) -> tuple[float, ...]:
-        raise AssertionError("管線走了單對 FEM")
-
-    with pytest.MonkeyPatch.context() as patch:
-        for module, name, fake in control.STAND_INS:
-            patch.setattr(module, name, fake)
-        patch.setattr(three_lane_report, "_solve_fem_energy", _forbidden)
-        patch.setattr(three_lane_report, "_solve_fem_energies", _many_fem)
-        patch.setattr(physics_stage, "report_capability",
-                      lambda table, materials_by_wall: three_lane_report._unchecked_capability())
-        return pipeline.run_scheme(scheme,
-            capabilities=load_capabilities(config_path("capabilities.toml")),
-            directivity=DIRECTIVITY, quality_targets_path=control.TARGETS,
-            engine_commit="control", program_fingerprint=program_fingerprint, physics_identity=physics_identity(
-                capabilities=load_capabilities(config_path("capabilities.toml")), directivity=DIRECTIVITY),
-            run_date=date(2026, 9, 27))
-
-
-def shared_control_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str,
-                          candidate: str) -> SchemeResult:
-    """管線跑控制組那一個候選（禁走單對入口）；同一次 pytest 只跑一次。"""
-    def produce() -> str:
-        # 共用的是存成 JSON 的那一份；先確認剛算出來的物件跟它讀回來的逐欄相同，
-        # 存讀一致這件事才不會因為共用而沒人考（掉任何一格這裡就紅）。
-        calculated = _control_result(candidate)
-        text = calculated.model_dump_json()
-        assert SchemeResult.model_validate_json(text) == calculated
-        return text
-
-    return SchemeResult.model_validate_json(shared_json(tmp_path_factory, worker_id,
-                                                        f"scheme-{candidate}", produce))
+    """底座那一支，``_many_fem`` 照這個模組此刻的名字轉過去：有考卷換掉這裡的 ``_many_fem`` 再叫這一支
+    （test_low_frequency_response_three_axis）。改成單純再匯出的話，那個替換會無聲失效。"""
+    return _base_run_control(scheme, program_fingerprint=program_fingerprint, many_fem=_many_fem)
 
 
 def shared_control_scheme_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str,
