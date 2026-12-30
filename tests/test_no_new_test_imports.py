@@ -285,7 +285,7 @@ def test_a_name_that_starts_from_a_lower_folder_is_the_same_file(repo: GitSandbo
     assert each_mode(repo) == [[borrow("test_a.py"), borrow("test_b.py"), borrow("test_c.py", nested)]] * 3
     # 樹裡真的那一支：這一趟 pytest 裡用短名真的找得到它，守衛也要認得。
     real = importlib.util.find_spec("engine.test_gui_browser")
-    assert real is not None and real.origin == str(ROOT / p("test_gui_browser.py"))
+    assert real is not None and real.origin is not None and Path(real.origin).resolve() == ROOT / p("test_gui_browser.py")
     assert _borrowed("from engine.test_gui_browser import _open\n", p("test_new.py"), _tests([p("test_gui_browser.py")])) == {p("test_gui_browser.py")}
 
 
@@ -344,8 +344,8 @@ def test_a_symlink_that_leads_nowhere_safe_is_not_a_pass(repo: GitSandbox, tmp_p
     """斷鏈、繞圈、跳出倉庫（外面真的有那一支）、絕對路徑、指到資料夾：三種問法都丟錯；只剩舊的那一邊有也丟錯。"""
     (tmp_path / "outside").write_text(BORROW, encoding="utf-8")
     top = under("..", "..")
-    bad = [("test_link.py", target) for target in ("nowhere", "test_link.py", under("..", under(top, "outside")), str(repo.root / p("test_shared.py")), under("", "_helper.py"),
-                                                   ".", under("nowhere", under("..", "_helper.py")), under("_helper.py", under("..", "_helper.py")))]
+    bad = [("test_link.py", target) for target in ("nowhere", "test_link.py", under("..", under(top, "outside")), str(repo.root / p("test_shared.py")),
+                                                   under("", "_helper.py"), ".", under("nowhere", under("..", "_helper.py")), under("_helper.py", under("..", "_helper.py")))]
     quiet = []
     for name, target in [*bad, ("room", under("..", "engine")), ("room", under("..", top))]:
         link = repo.root / p(name)
