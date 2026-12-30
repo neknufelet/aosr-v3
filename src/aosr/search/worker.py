@@ -304,20 +304,24 @@ def _open_log(path: Path) -> BinaryIO:
         raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被放了別的檔，不寫") from error
 
 
+_OPEN_FLAGS = {"r": os.O_RDONLY, "r+": os.O_RDWR, "w": os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+               "a": os.O_WRONLY | os.O_CREAT | os.O_APPEND, "x": os.O_WRONLY | os.O_CREAT | os.O_EXCL}
+
+
 class OwnFile(Path):
     """打開時由系統當場拒絕符號連結的檔名（``OSError``，``ELOOP``）：先看是不是連結再開，中間被換掉就擋不住。
 
-    照舊用 ``read_text``、``read_bytes``、``open``，只供讀；要寫一律先寫暫存再換名。只管檔名那一格，上層資料夾照舊可以是連結。
-    從它推出來的別的路徑是普通路徑。"""
+    ``read_text``、``write_text``、``open`` 照舊用。只管檔名那一格，上層資料夾照舊可以是連結；從它推出來的別的路徑是普通路徑。"""
 
     if not TYPE_CHECKING:  # 呼叫的樣子跟 Path 完全一樣，型別不重抄一遍
         def with_segments(self, *pathsegments):
             return Path(*pathsegments)
 
         def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
-            if mode not in ("r", "rb"):
-                raise ValueError(f"「{self.name}」只供讀，要寫請先寫暫存再換名：{mode}")
-            descriptor = os.open(self, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            kind = mode.replace("b", "").replace("t", "")
+            if kind not in _OPEN_FLAGS:
+                raise ValueError(f"認不得的開檔模式：{mode}")
+            descriptor = os.open(self, _OPEN_FLAGS[kind] | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
             try:
                 return os.fdopen(descriptor, mode, buffering, encoding, errors, newline)
             except BaseException:
