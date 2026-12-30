@@ -258,7 +258,8 @@ def test_error_log_judges_the_file_it_opened_not_the_name(tmp_path: Path, monkey
 
 
 def test_error_log_reuses_only_its_own_plain_file(tmp_path: Path) -> None:
-    """自己上一輪那一份（寫得進去、沒跟別的檔名共用）清空重用，不留舊字；不准寫的資料夾開不成；同名的是管道就報錯，不會卡住。"""
+    """自己上一輪那一份（寫得進去、沒跟別的檔名共用）清空重用，不留舊字；不准寫的資料夾開不成；
+    同名的是管道就報錯，不會卡住；同名的是連結就不開，連到的檔還不存在也不會替它建一份出來。"""
     log, shut, pipe = tmp_path / "a.stderr", tmp_path / "shut", tmp_path / "pipe.stderr"
     log.write_bytes(b"a long message from the last run")
     with _open_log(log) as stream:
@@ -272,6 +273,11 @@ def test_error_log_reuses_only_its_own_plain_file(tmp_path: Path) -> None:
         assert list(shut.iterdir()) == []
     finally:
         shut.chmod(0o755)
+    absent, dangling = tmp_path / "elsewhere", tmp_path / "dangling.stderr"
+    dangling.symlink_to(absent)
+    with pytest.raises(ComputeFailed, match="dangling.stderr.*是連結.*不寫"):
+        _open_log(dangling)
+    assert dangling.is_symlink() and not absent.exists()
     os.mkfifo(pipe)
     with pytest.raises((OSError, ComputeFailed), match="pipe.stderr"):
         _open_log(pipe)
