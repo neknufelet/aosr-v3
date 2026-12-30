@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import math
@@ -284,24 +285,29 @@ def _own_place(path: Path) -> Path:
 
 
 def _open_log(path: Path) -> BinaryIO:
-    """開子行程的錯誤紀錄，每次都是新檔：舊的只拿掉名字、從不清空內容，所以不管別人什麼時候連到它，都清不掉別人的結果。
+    """開子行程的錯誤紀錄：先開、看過開到的是哪一份，才清空它。從頭到尾不刪檔名，所以什麼時候換進來的檔都還在。
 
-    同名的檔是連結（符號或硬連結）或不是一般檔案，就是有人擺錯，照實報錯。這一道看過之後才被換掉也不要緊：
-    拿掉的只是這個名字，新檔由系統保證是當場建的（同名又冒出來就開不成）。"""
+    開檔時不清空，由系統當場擋下符號連結與唯讀檔；開好之後看的、清的都是手上這一份。
+    開到的跟別的檔名共用內容（硬連結）、不是一般檔案，或檔名剛被換掉，一個位元組都不動，照實報錯。"""
     try:
-        found = path.lstat()
-    except FileNotFoundError:
-        pass
-    else:
-        if stat.S_ISLNK(found.st_mode):
-            raise ComputeFailed(f"錯誤紀錄「{path.name}」是連結，可能蓋掉別的檔，不寫")
-        if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+        # O_NONBLOCK：同名的是管道也不會卡在這裡等人來讀；對一般檔案沒有作用。
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o666)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」是連結，可能蓋掉別的檔，不寫") from error
+        raise
+    try:
+        found = os.fstat(descriptor)
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
             raise ComputeFailed(f"錯誤紀錄「{path.name}」跟別的檔共用同一份內容，或不是一般檔案，不寫")
-        path.unlink(missing_ok=True)
-    try:
-        return path.open("xb")
-    except FileExistsError as error:
-        raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被放了別的檔，不寫") from error
+        # 只剩一個名字，也可能是原本共用、這邊的名字剛被換走：剩下那個名字是別席的，清了就清掉它的結果。
+        if not os.path.samestat(found, path.lstat()):
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被換成別的檔，不寫")
+        os.ftruncate(descriptor, 0)
+        return os.fdopen(descriptor, "wb")
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 _OPEN_FLAGS = {"r": os.O_RDONLY, "r+": os.O_RDWR, "w": os.O_WRONLY | os.O_CREAT | os.O_TRUNC,

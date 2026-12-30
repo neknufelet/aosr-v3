@@ -191,6 +191,8 @@ def _received(store: SearchStore, job: CandidateJob, shell: StageOneResult, item
         saved = _usable(read_verified(store, job, shell))
         if saved != item.result:
             raise ComputeFailed("交回結果與存檔不同")
+    except IdentityChanged:  # 它也是一種 ComputeFailed，要先放行，別間才停得下來
+        raise
     except (OSError, ValueError, ComputeFailed) as error:
         return _Outcome(problem=f"結果不能用：{error}", seconds=item.seconds)
     return _Outcome(saved, seconds=item.seconds)

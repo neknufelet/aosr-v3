@@ -1,6 +1,8 @@
 """細算保存、接續、單獨比較身分與命令列；全部用替身。最後一段是決賽各間分頭送算（#2235）。"""
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from datetime import date
+from functools import cache
 from pathlib import Path
 import json
 import os
@@ -13,7 +15,7 @@ import pytest
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
-from aosr.reporting.stage_one_result import load_stage_one_result, stage_one_comparison_identity
+from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result, stage_one_comparison_identity
 from aosr.runtime import FemCompute
 from aosr.search.run import IdentityProbe, CandidateJob, ComputeFailed, IdentityChanged, SearchStatus, UserStopped
 from aosr.search.stage_one_worker import StageOneComputed, StageOneCompute, StageOneComputeFunction
@@ -29,10 +31,16 @@ from tests.engine._stage_one_refine_cases import pool, snapshot
 ROWS = [(8, 1., 5., .5), (2, 2., 8., .6), (1, 3., 4., .7), (5, 4., 7., .8)]
 
 
+@cache
+def _run_date() -> date:
+    """固定的那一天；每次都要連品質目標整份重讀才拿得到，所以只讀一次。"""
+    return stage.run_kwargs()["run_date"]
+
+
 def refine(store: SearchStore, compute: StageOneComputeFunction, probe: IdentityProbe | None = None) -> StageOneRefineStatus:
     from aosr.search.stage_one_refine import refine_stage_one_search
     return refine_stage_one_search(store, compute=compute, probe=probe or (lambda: store.identity),
-        registry_path=config_path("quality_targets.toml"), run_date=stage.run_kwargs()["run_date"],
+        registry_path=config_path("quality_targets.toml"), run_date=_run_date(),
         engine_version=store.identity.program_fingerprint)
 
 
@@ -772,3 +780,57 @@ def test_halt_reaches_the_other_rooms_while_the_main_thread_is_still_saving(room
         run_rooms(rooms, run, settle, compute=compute, max_workers=WORKERS, check_stop=lambda: None)
     assert noticed == [True] and sorted(started) == [1, 2, 3]
     assert caught.value is error and handed == [(1, "算完")]
+
+
+class _ChangedOnDisk(_Together):
+    """答案照抄 ``finished`` 的三間並行替身；有 ``victim`` 時，那一份交回來的是對的，硬碟上的卻是另一版程式的。"""
+
+    def __init__(self, ready: Path, victim: Path | None) -> None:
+        from threading import Barrier
+        super().__init__(CARD_LIMIT)
+        self.ready, self.victim, self.asked = ready, victim, list[tuple[int, int]]()
+        self.together = Barrier(CARD_LIMIT, timeout=10)
+
+    def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        number = jobs[0].trial_number
+        assert number is not None
+        self.asked.append((number, len(jobs)))
+        if self.victim is not None and number in FINALISTS[:CARD_LIMIT]:
+            self.together.wait()  # 出事的時候旁邊兩間真的還在算
+            if number != FINALISTS[0] and self.stopped_within(3):
+                raise UserStopped()
+        for job in jobs:
+            text = (self.ready / job.result_path.name).read_text(encoding="utf-8")
+            answer = StageOneResult.model_validate_json(text)
+            if job.result_path == self.victim:
+                text = json.dumps(json.loads(text) | {"program_fingerprint": "calc-v1:" + "a" * 64})
+            job.result_path.write_text(text, encoding="utf-8")
+            yield StageOneComputed(job, answer, .25)
+
+
+def test_identity_change_found_in_a_fresh_nearby_result_stops_every_room(tmp_path: Path, finished: Path) -> None:
+    """剛算完、回頭核存檔時才發現是另一版程式算的：整段中斷，旁邊的收掉、後面的不開；再跑一次，那一份舊的重算、缺的補齊。"""
+    from aosr.search.stage_one_nearby import nearby_result_path
+    finals = Finals(tmp_path, finished, only="nearby")
+    first, *others = FINALISTS
+    compute = _ChangedOnDisk(finals.ready, nearby_result_path(finals.store, first, "front_distance"))
+    status = refine(finals.store, compute)
+    assert status.state == "interrupted" and "程式指紋跟搜尋快照不同" in status.message
+    assert sorted(number for number, _ in compute.asked) == FINALISTS[:CARD_LIMIT]
+    assert {item["state"] for item in finals.attached(status, "nearby").values()} == {"pending"}
+    resumed = _ChangedOnDisk(finals.ready, None)
+    again = refine(finals.store, resumed)
+    assert sorted(resumed.asked) == [(first, 1), *((number, 3) for number in others)]  # 對得上的沿用，對不上的那一份重算
+    assert again.state == "done" and finals.attached(again, "nearby") == finals.attached(finals.control, "nearby")
+
+
+def test_identity_change_found_in_a_fresh_real_walls_result_is_not_a_failed_room(tmp_path: Path, finished: Path) -> None:
+    """真牆那一段同一件事：剛算完的核對不過是程式換過，照舊往外丟；上次留下的對不上，還是重算。"""
+    from aosr.search.stage_one_real_walls import real_walls_result_path, run_real_walls
+    store = Finals(tmp_path, finished, only="real").store
+    number = FINALISTS[-1]
+    shell, victim = load_stage_one_result(store.refine_result_path(number)), real_walls_result_path(store, number)
+    with pytest.raises(IdentityChanged, match="程式指紋跟搜尋快照不同"):
+        run_real_walls(store, number, _ChangedOnDisk(finished / "verification", victim), .25, shell)
+    again = _ChangedOnDisk(finished / "verification", None)
+    assert run_real_walls(store, number, again, .25, shell).state == "scored" and again.asked == [(number, 1)]

@@ -8,7 +8,6 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO, cast
 
 import pytest
 
@@ -19,7 +18,7 @@ from aosr.runtime import FemCompute
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
 from aosr.search.stage_one_worker import StageOneCompute, StageOneComputed
 from aosr.search.store import SearchIdentity, SearchStore
-from aosr.search.worker import CardTally, _Active, _Slice, _stop_all
+from aosr.search.worker import CardTally, _Active, _open_log, _Slice, _stop_all
 from tests.engine import _stage_one_cases as cases
 from tests.engine._search_store_cases import purpose_settings
 
@@ -160,30 +159,128 @@ def test_error_log_linked_to_a_neighbour_is_refused(tmp_path: Path, monkeypatch:
     assert saved.read_bytes() == before and not job.result_path.exists()
 
 
-def test_error_log_never_empties_a_file_that_already_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """錯誤紀錄每次開新檔：原來那一份的內容不動，別席在核完之後才用硬連結接上它也不會被清空。
-    核完、正要建新檔的那一刻，同名的位置被擺上連到旁邊結果的連結：開不成，旁邊的一個位元組都不動。"""
-    worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
+def test_error_log_that_is_read_only_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """上一輪留下、設成唯讀的錯誤紀錄：這一席報沒算成，那一份原封不動，不會被刪掉重開一份空的。"""
+    worker, job = setup(tmp_path, monkeypatch)
     log = SearchStore.stderr_path_for(job.result_path)
-    log.write_bytes(b"kept")
-    with log.open("rb") as earlier:
-        assert len(list(worker((job,), 1))) == 1
-        assert earlier.read() == b"kept"
-    assert log.read_bytes() == b""
-    original, planted = Path.open, list[Path]()
-
-    def planting(path: Path, mode: str = "r", buffering: int = -1, encoding: str | None = None,
-                 errors: str | None = None, newline: str | None = None) -> IO[str] | IO[bytes]:
-        if path == log and not planted:
-            assert not log.is_symlink() and not log.exists()  # 前提：舊的已經看過、拿掉了
-            log.symlink_to(saved)
-            planted.append(log)
-        return cast(IO[str] | IO[bytes], original(path, mode, buffering, encoding, errors, newline))
-
-    monkeypatch.setattr(Path, "open", planting)
-    with pytest.raises(ComputeFailed, match="result.stderr.*不寫"):
+    log.write_bytes(b"last failure")
+    log.chmod(0o444)
+    before = log.stat()
+    with pytest.raises(PermissionError, match="result.stderr"):
         list(worker((job,), 1))
-    assert planted == [log] and saved.read_bytes() == before
+    assert log.read_bytes() == b"last failure" and not job.result_path.exists()
+    assert (log.stat().st_ino, log.stat().st_mode) == (before.st_ino, before.st_mode)
+
+
+@pytest.mark.parametrize("moment", ["opening", "emptying"])
+@pytest.mark.parametrize("kind", ["read_only", "hard_link", "symbolic_link"])
+def test_file_swapped_in_as_the_error_log_is_never_removed_or_emptied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      kind: str, moment: str) -> None:
+    """原來那一份好好的，正要打開、或看完正要清空的那一刻，同名的位置被換成別的檔：換進來的檔名與內容都還在。
+
+    換檔排在第一個會動到它的動作前面：照檔名刪、照檔名開、清空，誰先到就在誰前面。"""
+    worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
+    log, fresh, planted = SearchStore.stderr_path_for(job.result_path), tmp_path / "fresh", list[os.stat_result]()
+    log.write_bytes(b"kept")
+    if kind == "read_only":
+        fresh.write_bytes(b"someone else")
+        fresh.chmod(0o444)
+    elif kind == "hard_link":
+        os.link(saved, fresh)
+    else:
+        fresh.symlink_to(saved)
+    original_open, original_truncate, original_unlink = os.open, os.ftruncate, Path.unlink
+
+    def swap() -> None:
+        if not planted:
+            fresh.replace(log)
+            planted.append(log.lstat())
+
+    def opening(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == log and moment == "opening":
+            swap()
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    def emptying(descriptor: int, length: int) -> None:
+        if log.exists() and os.path.samestat(os.fstat(descriptor), log.stat()):  # 只認這一席那一份，不是分片的
+            swap()
+        original_truncate(descriptor, length)
+
+    def removing(path: Path, missing_ok: bool = False) -> None:
+        if path == log:
+            swap()
+        original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(os, "open", opening)
+    monkeypatch.setattr(os, "ftruncate", emptying)
+    monkeypatch.setattr(Path, "unlink", removing)
+    with log.open("rb") as earlier:
+        if moment == "opening":  # 開到的就是換進來的那一份：不寫，這一席報沒算成
+            with pytest.raises((ComputeFailed, PermissionError), match="result.stderr"):
+                list(worker((job,), 1))
+            assert earlier.read() == b"kept"
+        else:  # 開到的是原來那一份：照常算完，換進來的沒人碰
+            assert len(list(worker((job,), 1))) == 1
+    assert len(planted) == 1 and os.path.samestat(log.lstat(), planted[0]) and log.lstat().st_mode == planted[0].st_mode
+    assert log.read_bytes() == (b"someone else" if kind == "read_only" else before) and saved.read_bytes() == before
+
+
+@pytest.mark.parametrize("moment", ["opened", "name_checked"])
+def test_error_log_judges_the_file_it_opened_not_the_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
+    """打開到的是跟旁邊那一席共用內容的檔，才開完（或才照檔名核過）檔名就被換成一份乾淨的：旁邊的只剩一個名字，還是不准清空它。"""
+    log, saved, clean = tmp_path / "a.stderr", tmp_path / "neighbour.json", tmp_path / "clean"
+    saved.write_bytes(b"neighbour")
+    clean.write_bytes(b"clean")
+    os.link(saved, log)
+    original, original_lstat = os.open, Path.lstat
+
+    def swap() -> None:
+        if clean.exists():
+            clean.replace(log)
+
+    def swapped_after(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        descriptor = original(path, flags, mode, dir_fd=dir_fd)
+        if path == log and moment == "opened":
+            swap()
+        return descriptor
+
+    def swapped_after_look(path: Path) -> os.stat_result:
+        found = original_lstat(path)
+        if path == log and moment == "name_checked":
+            swap()
+        return found
+
+    monkeypatch.setattr(os, "open", swapped_after)
+    monkeypatch.setattr(Path, "lstat", swapped_after_look)
+    with pytest.raises(ComputeFailed, match="a.stderr.*不寫"):
+        _open_log(log)
+    assert saved.read_bytes() == b"neighbour" and (moment == "name_checked" or log.read_bytes() == b"clean")
+
+
+def test_error_log_reuses_only_its_own_plain_file(tmp_path: Path) -> None:
+    """自己上一輪那一份（寫得進去、沒跟別的檔名共用）清空重用，不留舊字；不准寫的資料夾開不成；同名的是管道就報錯，不會卡住。"""
+    log, shut, pipe = tmp_path / "a.stderr", tmp_path / "shut", tmp_path / "pipe.stderr"
+    log.write_bytes(b"a long message from the last run")
+    with _open_log(log) as stream:
+        stream.write(b"new")
+    assert log.read_bytes() == b"new"
+    shut.mkdir()
+    shut.chmod(0o555)
+    try:
+        with pytest.raises(PermissionError):
+            _open_log(shut / "a.stderr")
+        assert list(shut.iterdir()) == []
+    finally:
+        shut.chmod(0o755)
+    os.mkfifo(pipe)
+    with pytest.raises((OSError, ComputeFailed), match="pipe.stderr"):
+        _open_log(pipe)
+    reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with pytest.raises(ComputeFailed, match="pipe.stderr.*不寫"):
+            _open_log(pipe)
+    finally:
+        os.close(reader)
 
 
 def test_linked_result_and_scheme_are_replaced_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
