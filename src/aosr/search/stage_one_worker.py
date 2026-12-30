@@ -5,12 +5,14 @@ import math
 import sys
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
 from typing import TypeAlias
 
+from aosr.reporting.fem_devices import checked_fem_compute
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
@@ -83,6 +85,25 @@ class StageOneCompute:
         self.processes = SubprocessCompute(capabilities_path=capabilities_path, engine_commit=engine_commit,
             search_id=search_id, fem_root=fem_root, runner=runner, slice_runner=slice_runner, poll_s=poll_s, lock_fd=lock_fd,
             fem=fem, fem_stage="room_search_fem", should_stop=self._is_stopped)
+
+    def rooms_at_once(self, rooms: int, max_workers: int) -> int:
+        """決賽 ``rooms`` 間同時算幾間（#2235）。顯卡一間一片，照規定表那一段准幾支上卡；處理器一間就用滿規定的核數，一間一間來。
+
+        各間各自呼叫、各自只報自己那一片，合計由這裡報給規定表核一次。"""
+        fem = self.processes.fem
+        if fem is None or fem.device != "gpu":
+            return 1
+        at_once = min(rooms, self.processes._slice_workers(max_workers))
+        checked_fem_compute(self.processes.fem_stage, device=fem.device, processes=at_once, threads_per_process=1, chosen_cpu=False)
+        return at_once
+
+    def stopping_on(self, stop: Callable[[], bool]) -> StageOneCompute:
+        """同一套設定、多看一個停止條件的另一份；原來那一份不動。"""
+        other, own = copy(self), self.should_stop
+        other.should_stop = lambda: stop() or (own is not None and own())
+        other.processes = copy(self.processes)
+        other.processes.should_stop = other._is_stopped
+        return other
 
     def _is_stopped(self) -> bool:
         return self.should_stop is not None and self.should_stop()

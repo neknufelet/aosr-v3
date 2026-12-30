@@ -1,15 +1,20 @@
-"""細算保存、接續、單獨比較身分與命令列；全部用替身。"""
-from collections.abc import Iterator, Sequence
+"""細算保存、接續、單獨比較身分與命令列；全部用替身。最後一段是決賽各間分頭送算（#2235）。"""
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 import json
+import os
+import shutil
 import sys
+from typing import cast
 
 import pytest
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.reporting.stage_one_result import load_stage_one_result, stage_one_comparison_identity
-from aosr.search.run import IdentityProbe, CandidateJob, ComputeFailed, IdentityChanged, SearchStatus
+from aosr.runtime import FemCompute
+from aosr.search.run import IdentityProbe, CandidateJob, ComputeFailed, IdentityChanged, SearchStatus, UserStopped
 from aosr.search.stage_one_worker import StageOneComputed, StageOneCompute, StageOneComputeFunction
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.store import SearchIdentity, SearchStore, refine_scheme_id
@@ -17,6 +22,7 @@ from tests.engine import _search_stage_one_cases as search
 from tests.engine import _stage_one_cases as stage
 from aosr.search.stage_one_pareto import stage_one_axes
 from tests.engine.test_stage_one_pareto import _peeled
+from tests.engine._search_store_cases import settings_document
 from tests.engine._stage_one_refine_cases import pool, snapshot
 
 ROWS = [(8, 1., 5., .5), (2, 2., 8., .6), (1, 3., 4., .7), (5, 4., 7., .8)]
@@ -315,3 +321,279 @@ def test_killed_after_result_saved_lists_untimed_seat(tmp_path: Path, monkeypatc
     assert next(s for s in status.results if s.trial_number == fake.calls[0]).seconds is None
     text = "\n".join(stage_one_refine_lines(store))
     assert f"總秒數：{.25 * (len(ROWS) - 1):.6f} 秒" in text and "另有 1 份沒有計時紀錄" in text
+
+
+# ---- 決賽各間分頭送算（#2235）：正式的計算器＋替身子行程，不碰顯卡 ----
+
+FINAL_ROWS = [(3, 1., 5., .5), (4, 2., 5., .5), (6, 3., 5., .5), (7, 4., 5., .5), (9, 5., 5., .5)]
+FINALISTS = [number for number, _, _, _ in FINAL_ROWS]
+CARD_LIMIT = 3  # 規定表 room_search_fem 准同時幾支上卡
+WORKERS = 6
+
+# 第一次跑時分片先等同一段有三片一起開始才往下走（等不到就照走，讓考卷用紀錄判）；照 plan.json 指定哪一間出什麼事。
+ROOM_CHILD = '''
+import json, os, re, sys, time
+from pathlib import Path
+phase, args = sys.argv[1], sys.argv[2:]
+out = Path(args[args.index("--out") + 1])
+root = Path(args[args.index("--capabilities") + 1])
+plan = json.loads((root / "plan.json").read_text())
+schemes = args[:args.index("--slice")] if phase == "fem-slice" else args[:1]
+name = Path(schemes[0]).name
+part = "real" if name.startswith("refined-real-walls-") else "nearby"
+number = int(re.search(r"trial-(\\d+)", name).group(1))
+row = {"phase": phase, "part": part, "number": number, "schemes": schemes, "pid": os.getpid(), "start": time.monotonic()}
+log = root / f"{phase}-{part}-{os.getpid()}.json"
+
+def write():
+    log.with_suffix(".tmp").write_text(json.dumps(row))
+    log.with_suffix(".tmp").replace(log)
+
+def until(ready, seconds):
+    end = time.monotonic() + seconds
+    while not ready() and time.monotonic() < end:
+        time.sleep(.01)
+
+write()
+if phase == "fem-slice":
+    until(lambda: len(list(root.glob(f"fem-slice-{part}-*.json"))) >= plan["together"], 6)
+    row["together"] = len(list(root.glob(f"fem-slice-{part}-*.json")))
+    write()
+    what = plan["trouble"].get(str(number)) if plan["part"] == part else None
+    if what == "fail":
+        sys.stderr.write("made-up failure")
+        sys.exit(7)
+    if what in ("changed", "stop"):
+        status, field = Path(plan["status"]), "real_walls" if part == "real" else "nearby_placements"
+        def first_saved():
+            seats = json.loads(status.read_text())["results"]
+            return next(seat for seat in seats if seat["trial_number"] == plan["first"])[field]["state"] != "pending"
+        until(first_saved, 30)
+        if what == "changed":
+            sys.stderr.write("AOSR_IDENTITY_CHANGED\\n")
+            sys.exit(3)
+        Path(plan["stop"]).touch()
+    if what in ("stop", "hold"):
+        time.sleep(60)
+    out.write_text("{}")
+else:
+    time.sleep(.3)
+    out.write_bytes((root / "ready" / out.name).read_bytes())
+row["end"] = time.monotonic()
+write()
+'''
+
+
+@pytest.fixture(scope="module")
+def finished(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """五間決賽都用替身算完的一場，各題各拿一份副本；五間同一個房間，場景逐字相同。"""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("tests.engine._stage_one_refine_cases.settings_document", lambda: settings_document() | {"max_workers": WORKERS})
+        store = pool(tmp_path_factory.mktemp("finished"), patch, FINAL_ROWS, top_n=5)
+        status = refine(store, search.FakeCompute(store, patch))
+    assert status.state == "done" and [seat.trial_number for seat in status.results if seat.refine_rank] == FINALISTS
+    return store.path
+
+
+class Finals:
+    """一場只差決賽那兩段附件的資料夾；``run`` 用正式計算器跑，子行程換成替身，答案照抄 ``finished``。"""
+
+    def __init__(self, tmp_path: Path, finished: Path) -> None:
+        self.path = tmp_path / "searches" / finished.name
+        self.control = StageOneRefineStatus.model_validate_json((finished / "stage_one_refine.json").read_bytes())
+        shutil.copytree(finished, self.path)
+        self.store, self.tmp_path, self.runs = SearchStore.open(self.path), tmp_path, 0
+        self.root = tmp_path
+        self.ready = finished / "verification"
+        (self.path / "stage_one_refine.json").unlink()
+        for part in ("refined-real-walls-*", "refined-nearby-*"):
+            for path in self.store.refine_dir.glob(part):
+                path.unlink()
+
+    def run(self, part: str = "", trouble: dict[int, str] | None = None, *,
+            fem: FemCompute = FemCompute("gpu", WORKERS)) -> StageOneRefineStatus:
+        self.runs += 1
+        self.root = self.tmp_path / f"run-{self.runs}"
+        self.root.mkdir()
+        (self.root / "ready").symlink_to(self.ready)
+        script = self.root / "child.py"
+        script.write_text(ROOM_CHILD)
+        (self.root / "plan.json").write_text(json.dumps({"part": part, "trouble": trouble or {}, "first": FINALISTS[0],
+            "together": CARD_LIMIT if self.runs == 1 else 1,
+            "status": str(self.path / "stage_one_refine.json"), "stop": str(self.store.refine_stop_path)}))
+        return refine(self.store, StageOneCompute(capabilities_path=self.root, engine_commit="test", search_id=self.store.search_id,
+            fem_root=self.store.fem_path, identity=self.store.identity, runner=(sys.executable, str(script), "stage-one"),
+            slice_runner=(sys.executable, str(script), "fem-slice"), poll_s=.05, fem=fem,
+            should_stop=self.store.refine_stop_path.exists))
+
+    def children(self, phase: str, part: str) -> list[dict[str, object]]:
+        rows = [json.loads(path.read_text()) for path in self.root.glob(f"{phase}-{part}-*.json")]
+        return sorted(rows, key=lambda row: float(row["start"]))
+
+    def attached(self, status: StageOneRefineStatus, part: str) -> dict[int, dict[str, object]]:
+        """那一段每一間的附件，去掉秒數（真的牆鐘，跟替身不會一樣）。"""
+        found = {}
+        for seat in status.results:
+            item = seat.real_walls if part == "real" else seat.nearby_placements
+            assert item is not None
+            found[seat.trial_number] = cast(dict[str, object], _timeless(item.model_dump(mode="json")))
+        return found
+
+
+def _timeless(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _timeless(item) for key, item in value.items() if key != "seconds"}
+    return [_timeless(item) for item in value] if isinstance(value, list) else value
+
+
+def _most_at_once(rows: Sequence[dict[str, object]]) -> int:
+    spans = [(float(cast(float, row["start"])), float(cast(float, row["end"]))) for row in rows]
+    return max(sum(start <= moment < end for start, end in spans) for moment, _ in spans)
+
+
+def _numbers(rows: Sequence[dict[str, object]]) -> list[int]:
+    return sorted(cast(int, row["number"]) for row in rows)
+
+
+def _one_direction_blocked(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
+    """那一間的「喇叭間距」擺不了，另外兩組照舊。"""
+    from aosr.search.stage_one_nearby_plan import NearbyAttempt, NearbyPlan, nearby_plan
+
+    def planned(store: SearchStore, asked: int) -> NearbyPlan:
+        plan = nearby_plan(store, asked)
+        if asked != number:
+            return plan
+        return replace(plan, placements=tuple(item if item.name != "spacing" else replace(item, scheme=None, step_m=None,
+            attempts=(NearbyAttempt(.2, ("made_up_rule",), "編的規則"),)) for item in plan.placements))
+    monkeypatch.setattr("aosr.search.stage_one_nearby.nearby_plan", planned)
+
+
+def test_finalists_are_computed_side_by_side_without_mixing_rooms(tmp_path: Path, finished: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """真牆、附近擺位各自最多三間同時上卡；每一片只有自己那一間、自己那幾組，結果跟一間一間算的一樣。"""
+    from aosr.search.stage_one_real_walls import real_walls_job
+    finals = Finals(tmp_path, finished)
+    blocked = FINALISTS[1]
+    _one_direction_blocked(monkeypatch, blocked)
+    scenes = {real_walls_job(finals.store, number).scheme.scene.model_dump_json() for number in FINALISTS}
+    assert len(scenes) == 1  # 前提：場景逐字相同，照場景分組的話會併成一大片
+    status = finals.run()
+    assert status.state == "done"
+    for part, sizes in (("real", dict.fromkeys(FINALISTS, 1)), ("nearby", dict.fromkeys(FINALISTS, 3) | {blocked: 2})):
+        slices, scored = finals.children("fem-slice", part), finals.children("stage-one", part)
+        assert _most_at_once(slices) == CARD_LIMIT, part
+        assert _most_at_once([*slices, *scored]) <= WORKERS, part
+        assert _numbers(slices) == FINALISTS  # 一間一片，不拆也不併
+        for row in slices:
+            schemes = cast(list[str], row["schemes"])
+            assert len(schemes) == sizes[cast(int, row["number"])] == len(set(schemes))
+            assert all(f"trial-{row['number']:06d}" in Path(scheme).name for scheme in schemes)
+    assert finals.attached(status, "real") == finals.attached(finals.control, "real")
+    found, control = finals.attached(status, "nearby"), finals.attached(finals.control, "nearby")
+    partial = next(seat.nearby_placements for seat in status.results if seat.trial_number == blocked)
+    assert partial is not None and partial.state == "partial"
+    assert [point.state for point in partial.points] == ["scored", "illegal", "scored"]
+    whole = next(seat.nearby_placements for seat in finals.control.results if seat.trial_number == blocked)
+    assert whole is not None and [point.axes for point in partial.points[::2]] == [point.axes for point in whole.points[::2]]
+    assert found.pop(blocked) != control.pop(blocked) and found == control
+    assert [(seat.trial_number, seat.axes, seat.refine_rank, seat.pareto_layer) for seat in status.results] == [
+        (seat.trial_number, seat.axes, seat.refine_rank, seat.pareto_layer) for seat in finals.control.results]
+
+
+@pytest.mark.parametrize("part", ["real", "nearby"])
+def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finished: Path, part: str) -> None:
+    """三間同時在算時其中一間壞掉：只有它記沒算成，另外四間照常存好；再跑一次只補它。"""
+    finals = Finals(tmp_path, finished)
+    bad = FINALISTS[1]
+    status = finals.run(part, {bad: "fail"})
+    failed = next(row for row in finals.children("fem-slice", part) if row["number"] == bad)
+    assert cast(int, failed["together"]) >= CARD_LIMIT  # 前提：壞掉的時候旁邊真的有別間在算
+    assert status.state == "done" and "有 1 間沒算成，不影響入選" in status.message
+    found, control = finals.attached(status, part), finals.attached(finals.control, part)
+    broken = found.pop(bad)
+    control.pop(bad)
+    assert broken["state"] == "failed" and "made-up failure" in json.dumps(broken, ensure_ascii=False)
+    assert found == control
+    again = finals.run()
+    assert _numbers(finals.children("fem-slice", part)) == [bad]
+    assert again.state == "done" and finals.attached(again, part) == finals.attached(finals.control, part)
+
+
+@pytest.mark.parametrize("part", ["real", "nearby"])
+@pytest.mark.parametrize("trouble", ["changed", "stop"])
+def test_stop_beside_running_rooms_keeps_the_finished_one_and_resumes(tmp_path: Path, finished: Path, part: str,
+                                                                      trouble: str) -> None:
+    """第一間存好、別間還在算時按停止或程式換過：旁邊那幾間當場停掉、不記成沒算成，再跑一次只補沒算完的。"""
+    finals = Finals(tmp_path, finished)
+    first, bad, *beside = FINALISTS
+    status = finals.run(part, {bad: trouble} | dict.fromkeys(beside, "hold"))
+    slices = {cast(int, row["number"]): row for row in finals.children("fem-slice", part)}
+    assert beside[0] in slices and "end" in slices[first]  # 前提：出事時第一間算完了、第三間還在算
+    for number, row in slices.items():
+        if number != first:
+            assert "end" not in row
+            with pytest.raises(ProcessLookupError):
+                os.kill(cast(int, row["pid"]), 0)
+    assert status.state == "interrupted"
+    assert ("AOSR_IDENTITY_CHANGED" if trouble == "changed" else "使用者停止") in status.message
+    found, control = finals.attached(status, part), finals.attached(finals.control, part)
+    assert found.pop(first) == control.pop(first)
+    assert {item["state"] for item in found.values()} == {"pending"}
+    again = finals.run()
+    assert _numbers(finals.children("fem-slice", part)) == FINALISTS[1:]
+    assert again.state == "done" and finals.attached(again, part) == finals.attached(finals.control, part)
+
+
+def test_processor_fallback_still_takes_one_room_at_a_time(tmp_path: Path, finished: Path) -> None:
+    """對照組：退回處理器時一間就用滿規定的核數，再分頭開會超過規定，照舊一間一間來。"""
+    finals = Finals(tmp_path, finished)
+    status = finals.run(fem=FemCompute("cpu", WORKERS))
+    assert status.state == "done"
+    for part in ("real", "nearby"):
+        slices = finals.children("fem-slice", part)
+        assert len(slices) == WORKERS * len(FINALISTS) and _most_at_once(slices) <= WORKERS
+        spans = {number: [row for row in slices if row["number"] == number] for number in FINALISTS}
+        ends = {number: max(cast(float, row["end"]) for row in rows) for number, rows in spans.items()}
+        starts = {number: min(cast(float, row["start"]) for row in rows) for number, rows in spans.items()}
+        assert all(ends[before] <= starts[after] for before, after in zip(FINALISTS, FINALISTS[1:], strict=False)), part
+        assert finals.attached(status, part) == finals.attached(finals.control, part)
+
+
+@pytest.mark.parametrize("error", [IdentityChanged("程式換過"), UserStopped(), KeyboardInterrupt()])
+def test_room_finishing_while_the_others_are_stopped_is_still_handed_back(error: BaseException) -> None:
+    """一間要全部停下時，旁邊那間收到停止訊號、但自己剛好算完：成果照樣交回去存，往上丟的是原來那個錯，沒開的不再開。"""
+    from threading import Barrier, Event
+    from aosr.search.stage_one_rooms import run_rooms
+    together, started, handed = Barrier(2, timeout=10), list[int](), list[tuple[int, object]]()
+
+    class Two:
+        def __init__(self) -> None:
+            self.stop: Callable[[], bool] = lambda: False
+        def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+            assert workers == 3  # 原本准 6 支，兩間對分
+            yield from ()
+        def rooms_at_once(self, rooms: int, max_workers: int) -> int:
+            return 2
+        def stopping_on(self, stop: Callable[[], bool]) -> StageOneComputeFunction:
+            self.stop = stop
+            return self
+
+    compute = Two()
+
+    def run(number: int, each: StageOneComputeFunction) -> str:
+        started.append(number)
+        list(each((), WORKERS))
+        together.wait()
+        if number == 1:
+            raise error
+        pause = Event()
+        for _ in range(1000):
+            if compute.stop():
+                return "算完"
+            pause.wait(.01)
+        raise ComputeFailed("沒有收到停止")
+
+    with pytest.raises(type(error)) as caught:
+        run_rooms((1, 2, 3), run, lambda number, found: handed.append((number, found)), compute=compute,
+                  max_workers=WORKERS, check_stop=lambda: None)
+    assert caught.value is error and handed == [(2, "算完")] and sorted(started) == [1, 2]
