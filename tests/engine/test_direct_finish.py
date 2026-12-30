@@ -312,3 +312,152 @@ def test_report_shows_a_direct_search_at_every_stage(folder: Path, tmp_path: Pat
     with (folder / "templates.jsonl").open("ab") as target:
         target.write(b" ")
     assert "templates.jsonl 改過" in report_text(folder) and "搜尋總分" not in report_text(folder)
+
+
+# ---- 重試不蓋掉使用者改過的匯出方案（#2216） ----
+
+RECEIPT = "scheme-endpoint-written.json"
+KEEP_FIRST = "改名保留.*重試"  # 停下來那一句要教人怎麼做
+
+
+def _broken_off(folder: Path, broken: str) -> None:
+    """終點做到一半沒做完、匯出的方案已經寫出來了：``broken`` 是 04 沒算成的那一份。選定規格算好的話，重試走「沿用」那一條，沒算好就走「重算」。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.formal_04 import FormalRunFailed
+
+    good, bad = StageFour(), StageFour(code=1)
+    with pytest.raises(FormalRunFailed, match="它印的最後一句"):
+        run_direct_endpoint(folder, run=lambda arguments: (bad if Path(arguments[1]).name == broken else good)(arguments))
+    assert (folder / CHOSEN).is_file() and not (folder / "endpoint.json").exists()
+
+
+def _edit(path: Path) -> bytes:
+    """使用者打開匯出的方案，把喇叭挪了 1 公分再存回去。"""
+    document = json.loads(path.read_bytes())
+    next(iter(document["speakers"].values()))["x"] += 0.01
+    path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path.read_bytes()
+
+
+def _left(folder: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_endpoint_records_what_it_exported(folder: Path) -> None:
+    """匯出的方案旁邊有一張收據，記的就是寫出去那一份的摘要；收據不影響「做完了沒」。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.result_documents import direct_finished, file_sha256
+
+    record = run_direct_endpoint(folder, run=StageFour())
+    assert RECEIPT in {path.name for path in folder.iterdir()}
+    assert json.loads((folder / RECEIPT).read_bytes()) == {"sha256": file_sha256(folder / CHOSEN)} == {"sha256": record.exported_scheme_sha256}
+    assert direct_finished(folder, endpoint=True)
+
+
+@pytest.mark.parametrize("receipt", ["有收據", "沒有收據", "收據讀不懂"])
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_untouched_export_is_written_again_on_retry(folder: Path, broken: str, receipt: str) -> None:
+    """沒動過的匯出方案重試照樣做得完，內容不變。修這一條之前留下的資料夾沒有收據，也接得下去。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, broken)
+    before = (folder / CHOSEN).read_bytes()
+    if receipt == "沒有收據":
+        (folder / RECEIPT).unlink(missing_ok=True)
+    elif receipt == "收據讀不懂":
+        (folder / RECEIPT).write_text("{", encoding="utf-8")
+    record = run_direct_endpoint(folder, run=StageFour())
+    assert record.chosen.reused == (broken == ORIGINAL) and (folder / CHOSEN).read_bytes() == before
+
+
+@pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_retry_never_overwrites_an_edited_export(folder: Path, broken: str, receipt: bool) -> None:
+    """使用者改過匯出的方案：重試就停，04 一次都不開、整個資料夾一個檔都不變，講明是哪個檔、怎麼做；改名保留之後就做得完，改過的那一份還在。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, broken)
+    edited = _edit(folder / CHOSEN)
+    if not receipt:
+        (folder / RECEIPT).unlink(missing_ok=True)
+    before, run = _left(folder), StageFour()
+    with pytest.raises(ValueError, match=KEEP_FIRST) as refused:
+        run_direct_endpoint(folder, run=run)
+    assert CHOSEN in str(refused.value) and run.asked == [] and _left(folder) == before
+    (folder / CHOSEN).rename(folder / "我改過的.json")
+    record = run_direct_endpoint(folder, run=run)
+    assert record.chosen.reused == (broken == ORIGINAL) and (folder / "我改過的.json").read_bytes() == edited
+    assert (folder / CHOSEN).read_bytes() != edited
+
+
+@pytest.mark.parametrize("content", [b"", b"{not json", b"\xff\xfe\x00", b'{"user": "keep my edits"}\n'], ids=["空的", "不是 JSON", "不是文字", "別的內容"])
+def test_retry_keeps_an_export_it_cannot_recognise(folder: Path, content: bytes) -> None:
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, CHOSEN)
+    (folder / CHOSEN).write_bytes(content)
+    with pytest.raises(ValueError, match=KEEP_FIRST):
+        run_direct_endpoint(folder, run=StageFour())
+    assert (folder / CHOSEN).read_bytes() == content
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["重算", "沿用"])
+def test_an_edit_made_while_waiting_is_kept_too(folder: Path, given: bool) -> None:
+    """開頭核過、輪到要寫的那一刻才被改的也不蓋：重算與沿用兩條寫檔的路各自再核一次。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.formal_04 import FormalRunFailed
+    from aosr.gradient.formal_records import FormalVersion
+    from aosr.reporting.result import SchemeResult
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._formal_case import report_for
+
+    _broken_off(folder, CHOSEN)
+    edits, run = list[bytes](), StageFour()
+
+    def meanwhile(scheme: Scheme, version: FormalVersion) -> SchemeResult | None:
+        edits.append(_edit(folder / CHOSEN))
+        return SchemeResult.model_validate_json(report_for(scheme.model_dump_json())) if given else None
+    with pytest.raises(FormalRunFailed, match=KEEP_FIRST):
+        run_direct_endpoint(folder, reuse=meanwhile, run=run)
+    assert len(edits) == 1 and (folder / CHOSEN).read_bytes() == edits[0] and run.asked == []
+    assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
+
+
+def test_an_export_the_program_wrote_itself_may_be_replaced(folder: Path) -> None:
+    """跟收據一字不差的就是程式自己寫的：就算跟這次要寫的不同，也換成新的。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.result_documents import file_sha256
+
+    _broken_off(folder, CHOSEN)
+    earlier = _edit(folder / CHOSEN)
+    (folder / RECEIPT).write_text(json.dumps({"sha256": file_sha256(folder / CHOSEN)}), encoding="utf-8")
+    run_direct_endpoint(folder, run=StageFour())
+    assert (folder / CHOSEN).read_bytes() != earlier
+
+
+# ---- 匯出前核每一片的構造真的是它寫的那個代號（#2216） ----
+
+@pytest.mark.parametrize(("name", "swapped", "said"), [
+    (None, False, "x0@a 有樣板構造但沒有 preset id"), ("沒有這一種", False, "x0@a 的 preset 沒有這一種 不在"),
+    ("hand_wool_on_wall", True, "x0@a 的樣板構造跟 preset hand_wool_on_wall 的構造不同")], ids=["沒有代號", "代號不在清單", "構造被換掉"])
+def test_export_refuses_a_material_unlike_its_name(folder: Path, monkeypatch: pytest.MonkeyPatch, name: str | None, swapped: bool,
+                                                   said: str) -> None:
+    """排好的設計跟材料清單對不上就不匯出，講明是哪一片；沒被動過的照常匯出。"""
+    from dataclasses import replace
+
+    from aosr.gradient import direct_start, search_steps
+    from aosr.gradient.surface_design import SurfaceDesign
+    from aosr.materials.construction_models import AirLayer, Assembly
+    from tests.engine._direct_case import CAVITY_M, wool
+
+    real = cast(Callable[..., tuple[SurfaceDesign, ...]], search_steps.final_designs)
+    other = Assembly(layers=(wool(9000.0), AirLayer(thickness_m=CAVITY_M)), backing="rigid")
+
+    def tampered(*given: object, **options: object) -> tuple[SurfaceDesign, ...]:
+        return tuple(replace(one, preset_id=name, material=other if swapped else one.material) if one.surface_id == "x0@a" else one
+                     for one in real(*given, **options))
+    found = direct_start.final_schemes(folder)
+    assert found.chosen != found.original
+    monkeypatch.setattr(direct_start, "final_designs", tampered)
+    with pytest.raises(ValueError, match=said):
+        direct_start.final_schemes(folder)
