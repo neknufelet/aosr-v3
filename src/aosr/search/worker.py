@@ -304,21 +304,25 @@ def _open_log(path: Path) -> BinaryIO:
         raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被放了別的檔，不寫") from error
 
 
-def _refuse_link(name: str, flags: int) -> int:
-    return os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
-
-
 class OwnFile(Path):
     """打開時由系統當場拒絕符號連結的檔名（``OSError``，``ELOOP``）：先看是不是連結再開，中間被換掉就擋不住。
 
-    照舊用 ``read_text``、``read_bytes``、``open``；只管檔名那一格，上層資料夾照舊可以是連結。從它推出來的別的路徑是普通路徑。"""
+    照舊用 ``read_text``、``read_bytes``、``open``，只供讀；要寫一律先寫暫存再換名。只管檔名那一格，上層資料夾照舊可以是連結。
+    從它推出來的別的路徑是普通路徑。"""
 
     if not TYPE_CHECKING:  # 呼叫的樣子跟 Path 完全一樣，型別不重抄一遍
         def with_segments(self, *pathsegments):
             return Path(*pathsegments)
 
         def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
-            return io.open(self, mode, buffering, encoding, errors, newline, opener=_refuse_link)
+            if mode not in ("r", "rb"):
+                raise ValueError(f"「{self.name}」只供讀，要寫請先寫暫存再換名：{mode}")
+            descriptor = os.open(self, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                return os.fdopen(descriptor, mode, buffering, encoding, errors, newline)
+            except BaseException:
+                os.close(descriptor)
+                raise
 
 
 def _snapshot_existing(path: Path) -> tuple[Path | None, bytes | None]:
