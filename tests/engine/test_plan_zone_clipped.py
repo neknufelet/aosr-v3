@@ -123,6 +123,36 @@ def test_a_zero_area_search_zone_keeps_its_own_mode_in_the_plan() -> None:
     assert "ceiling@a" not in plan.fixed_surfaces
 
 
+@pytest.mark.parametrize("hung", [False, True])
+def test_the_engine_lays_out_what_the_page_planned_around_a_zero_area_zone(hung: bool) -> None:
+    """#2243：頁面把房外那一區照樣記成搜尋（上一題），引擎收到同一份計畫要排得出整間：那一區沒有切面、也不換材料，
+    房裡那面照搜。修前預覽放行，計算一開始就停在「不在房間殼裡，不能有切面」。那一區貼了 10 公分的材料也一樣。"""
+    from aosr.config.material_gradient import load_material_gradient_settings
+    from aosr.geometry.patch_keys import surface_id
+    from aosr.gradient.direct_cuts import wall_cuts
+    from aosr.gradient.direct_plan import planned
+    from aosr.gradient.result_documents import StartRequest
+    from aosr.gui.gradient_plan import GradientRequest, plan_search
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.reporting.scheme_coordinates import scheme_slab_room
+
+    scheme = _outside_ceiling(PASTED_100MM if hung else GOOD)
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k"]}},
+        "ceiling": {"a": {"mode": "search", "allowed": ["glass_wool_48k"], "max_depth_m": 0.2}}}})
+    path = config_path("material_gradient.toml")
+    plan = plan_search(scheme, design, GradientRequest(), load_material_gradient_settings(path), pair=False)
+    assert plan.modes[plan.surfaces.index("ceiling@a")] == "search"
+    setup = planned(scheme, StartRequest(
+        input_version="v", scheme_path="", purpose=scheme.purpose, settings_path=str(path), capabilities_path=str(config_path("capabilities.toml")),
+        presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
+        allowed_targets=plan.allowed, ties=plan.ties, ranges=plan.ranges))
+    cuts = wall_cuts(setup)
+    room = scheme_slab_room(setup.room.scheme, cuts.slabs, frequencies_hz=(50.0,), source_version="v")
+    assert [surface_id(patch.key) for patch in room.patches if patch.layer is None] == ["ceiling@a"]
+    assert list(setup.starts) == ["x0"] and {surface_id(key) for key, (places, _) in cuts.slabs.items() if places} == {"x0"}
+
+
 def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None:
     """房外搜尋區的範圍不交給命令列重核，房內搜尋區的範圍照帶。"""
     from aosr.config.material_gradient import load_material_gradient_settings

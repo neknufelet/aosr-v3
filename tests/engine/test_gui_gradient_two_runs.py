@@ -15,7 +15,10 @@ from typing import cast
 import pytest
 
 from aosr.gui.systemd_launcher import LaunchFailed
+from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from tests.engine import _direct_page_case as case
+from tests.engine._corner_zoning_cases import BACK_CUT, cell, constant, plan_document, scheme as cut_scheme
+from tests.engine._direct_gui_cases import _direct_room
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
 from tests.engine._old_job_case import Record, snapshot
@@ -149,21 +152,54 @@ def test_a_zone_with_one_material_has_no_second_start(two: Page) -> None:
     assert two.start(shown).status_code == 200 and len(two.launcher.launched) == 1
 
 
-def test_a_second_start_that_cannot_be_laid_out_does_not_stop_the_first(two: Page, monkeypatch: pytest.MonkeyPatch) -> None:
-    """第 2 種起點是程式挑的：它排不出來就只開第 1 種並講原因，不把整間擋掉。"""
-    from aosr.gradient.direct_cuts import wall_cuts
-    from aosr.gradient.direct_plan import UnsupportedDirectScheme
+def _clipped_room(data_dir: Path, *allowed: str) -> Path:
+    """換成後左切一角的小房：左牆前段只准用 ``allowed``（沒給就都可以），尾段整塊在切角外、不限材料，兩段都交給搜尋。"""
+    wall = constant(5000.0)
+    plan = plan_document(cuts={"back_left": BACK_CUT}, corner_materials={"back_left": {"material": wall}})
+    room = cut_scheme(ROOM, plan, side_wall_zones=[cell("in", (0.0, 2.4), (0.0, 1.5), 5000.0), cell("out", (2.4, 3.0), (0.0, 1.5), 5000.0)])
+    inside = ZoneDesign(mode="search", allowed=allowed or None)
+    return _direct_room(data_dir, room, DesignSettings(scheme_id=ROOM, zones={"y0": {"in": inside, "out": ZoneDesign(mode="search")}}))
+
+
+def test_a_zone_outside_the_room_is_not_a_second_start(tmp_path: Path) -> None:
+    """兩張空卡、房裡那一區只准一種材料：切角外那一區換什麼都是同一個搜尋（#2243），只開一份、講沒有別的材料可換。
+    它在跑的時候改從別種材料開始，換到的也只有切角外那一區：不再開一份一樣的佔住另一張卡。"""
+    with _served(_clipped_room(tmp_path / "data", WOOL_48), FakeLauncher(), cards=2) as page:
+        shown = page.shown()
+        assert _runs(shown) == [("卡 1", {"y0@in": FIRST["x0@a"]})] and shown["fewer_reason"] == "沒有別的材料可換"
+        assert page.start(shown).status_code == 200 and _cards(page) == ["gpu0"]
+        again = page.shown(family=WOOL_24)
+        assert again["actions"] == [] and again["busy"] is True
+
+
+def test_the_zone_inside_the_room_still_gives_a_second_start(tmp_path: Path) -> None:
+    """房裡那一區換得了：照舊開兩份、從兩種材料開始；切角外那一區網頁上還是交給搜尋，只是不說它從哪種材料開始。"""
+    with _served(_clipped_room(tmp_path / "data"), FakeLauncher(), cards=2) as page:
+        shown = page.shown()
+        assert _runs(shown) == [("卡 1", {"y0@in": FIRST["x0@a"]}), ("卡 2", {"y0@in": SECOND["x0@a"]})] and shown["fewer_reason"] is None
+        plan = cast(dict[str, list[str]], shown["plan"])
+        assert dict(zip(plan["surfaces"], plan["modes"], strict=True))["y0@out"] == "search"
+        assert page.start(shown).status_code == 200 and _cards(page) == ["gpu0", "gpu1"]
+
+
+@pytest.mark.parametrize("refused_by", ["cuts", "room"])
+def test_a_second_start_that_cannot_be_laid_out_does_not_stop_the_first(two: Page, monkeypatch: pytest.MonkeyPatch, refused_by: str) -> None:
+    """第 2 種起點是程式挑的：它排不出來（或排出來的切面跟這間房對不上，#2243）就只開第 1 種並講原因，不把整間擋掉。"""
+    from aosr.gradient.direct_cuts import WallCuts, wall_cuts
+    from aosr.gradient.direct_plan import SearchSetup, UnsupportedDirectScheme
 
     seen: list[object] = []
 
-    def second_breaks(setup: object) -> object:
+    def second_breaks(setup: SearchSetup) -> WallCuts:
         seen.append(setup)
-        if len(seen) > 1:
+        if len(seen) > 1 and refused_by == "cuts":
             raise UnsupportedDirectScheme("考卷說第二種排不出來")
-        return wall_cuts(setup)  # type: ignore[arg-type]  # expires=2027-06-26 reason=考卷只轉手，不看它的型別
+        found = wall_cuts(setup)
+        return found if len(seen) == 1 else found._replace(slabs=dict.fromkeys(found.slabs, ((50.0,), 50.0)))
     monkeypatch.setattr("aosr.gui.gradient_direct.wall_cuts", second_breaks)
     shown = two.shown()
-    assert len(seen) == 2 and _runs(shown) == [("卡 1", FIRST)] and "考卷說第二種排不出來" in str(shown["fewer_reason"])
+    word = {"cuts": "考卷說第二種排不出來", "room": "超過房間那個方向的深度"}[refused_by]
+    assert len(seen) == 2 and _runs(shown) == [("卡 1", FIRST)] and word in str(shown["fewer_reason"])
 
 
 def test_a_picked_card_or_the_processor_opens_one(two: Page) -> None:

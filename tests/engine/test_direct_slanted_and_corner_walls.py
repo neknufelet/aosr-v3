@@ -1,4 +1,6 @@
 """直解的斜牆分區（#2216）：全部固定要照這間房真正的片數判、散射跟側牆走、斜牆的角度進評分也進指紋、梯度走得過逐角阻抗。
+檔尾是整塊落在切角外的分區（#2243）：不排切面、不佔換材名額，全部都在外面就講明不能搜；房間裡還有一條、卻窄到撐不起貼材的，
+貼了有厚度的材料就跟正式 04 一樣拒收。
 
 切角小房全部是考卷自己編的。只排計畫、算六類常數與評分，不切網格、不求解；聲壓是手寫的。
 """
@@ -18,21 +20,26 @@ import pytest
 from numpy.typing import NDArray
 from pydantic import BaseModel, ValidationError
 
-from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, SCHEME_MATERIAL, Mount
+from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, NONE_TARGET, SCHEME_MATERIAL, Mount
 from aosr.config.paths import config_path
-from aosr.geometry.patch_keys import surface_ids
+from aosr.geometry.patch_keys import named_materials, surface_id, surface_ids
 from aosr.geometry.shoebox import Wall
-from aosr.gradient import cli, direct_plan, direct_start, folder_files
+from aosr.gradient import cli, direct_checks, direct_cuts, direct_plan, direct_start, folder_files
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import template_ledger as templates
+from aosr.gradient import template_rounds as rounds
+from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.descent import baseline_theta, design_names
 from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState, ParameterMap, dense_pullback
 from aosr.gradient.export_materials import materials_from_surfaces
 from aosr.gradient.fixed_surfaces import parse_fixed_surfaces
+from aosr.gradient.formal_04 import formal_04
 from aosr.gradient.impedance_angles import design_materials, design_scattering_overrides, four_route_impedances, route_evaluator
 from aosr.gradient.result_documents import DirectProject, StartRequest, direct_gradient_id
+from aosr.gradient.search_steps import template_header_for
 from aosr.gradient.six_category_gpu import score_array_names
 from aosr.gradient.surface_design import SurfaceDesign
+from aosr.gradient.template_rules import alternatives, ranked, surfaces_of
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
 from aosr.materials.scattering import MaterialScattering
 from aosr.reporting.scheme import Scheme
@@ -43,11 +50,13 @@ from aosr.scoring.six_category_jax import SixCategoryConstants, build_constants,
 from tests.engine import _corner_stage_three_cases as cases
 from tests.engine import _direct_engine_cases as case
 from tests.engine import _six_category_jax_cases as six_cases
-from tests.engine._corner_zoning_cases import plan_document
+from tests.engine._corner_zoning_cases import BACK_CUT, constant, plan_document, scheme as small_room
 from tests.engine._direct_engine_cases import Record
 from tests.engine._direct_search_case import one_plan, written_project
 from tests.engine._directivity import DIRECTIVITY
+from tests.engine._formal_case import context
 from tests.engine._furniture_cases import CAPABILITIES
+from tests.engine._hand_objective import HandObjective
 from tests.engine._material_gradient_cases import DIFFERENCE_STEP, PURPOSE
 from tests.engine._precision_contracts import contract_value
 
@@ -428,3 +437,234 @@ def test_the_gradient_flows_through_the_impedance_at_each_angle(slanted: Slanted
     central = (early_only(thickness + step) - early_only(thickness - step)) / (2.0 * step) * thickness
     tolerance = GRADIENT_ABS + GRADIENT_REL * abs(central)
     assert abs(automatic - central) <= tolerance and abs(automatic) > 1e3 * tolerance, (automatic, central)
+
+
+# ---- 整塊在切角外、房間裡沒有牆的分區（#2243） ----
+
+WOOL48: Final = "glass_wool_48k"
+PLAIN_WALL: Final = constant(5000.0)
+# 離牆 7 公分的布：真的排進去就會多一個面、一塊布、一個空腔。
+CLOTH_70MM: Final[Record] = {"kind": "mounted_on_wall", "wall": PLAIN_WALL, "layers": [
+    {"kind": "fabric", "surface_mass_kg_m2": 0.2, "flow_resistance_pa_s_m": 200.0}, {"kind": "air", "thickness_m": 0.07}]}
+type Cell = tuple[tuple[float, float], tuple[float, float]]
+FLAT: Final[Mapping[str, Cell]] = {"out": ((2.8, 3.0), (0.0, 0.2)), "near": ((0.0, 2.8), (0.0, 2.0)), "in": ((2.8, 3.0), (0.2, 2.0))}
+
+
+def _side(edge: float) -> Mapping[str, Cell]:
+    """左牆切到 2.4 公尺就轉成斜牆；``edge`` 是最後一區從哪裡開始。"""
+    return {"in": ((0.0, 1.2), (0.0, 1.5)), "near": ((1.2, edge), (0.0, 1.5)), "out": ((edge, 3.0), (0.0, 1.5))}
+
+
+OUTSIDE: Final[Mapping[str, tuple[str, Mapping[str, Cell]]]] = {
+    "side": ("y0", _side(2.4)), "sliver": ("y0", _side(2.39995)), "ceiling": ("ceiling", FLAT), "floor": ("floor", FLAT)}
+
+
+def _strips(width: float) -> Mapping[str, Cell]:
+    """左牆中間兩條窄帶緊挨著：前一條併進隔壁，後一條（``out``）併完還留在房間殼裡。"""
+    return {"in": ((0.0, 1.2), (0.0, 1.5)), "thin": ((1.2, 1.2 + width), (0.0, 1.5)), "out": ((1.2 + width, 1.2 + 2 * width), (0.0, 1.5)),
+            "near": ((1.2 + 2 * width, 3.0), (0.0, 1.5))}
+
+
+# 房間裡看得到、卻窄到撐不起貼材的 ``out``：（切不切角, 哪一面, 怎麼分）。
+NARROW: Final[Mapping[str, tuple[bool, str, Mapping[str, Cell]]]] = {
+    "tail": (True, "y0", _side(2.39995)), "kept strip": (True, "y0", _strips(0.0002)),
+    "ceiling": (True, "ceiling", {"out": ((0.0, 3.0), (0.0, 0.0001)), "near": ((0.0, 1.5), (0.0001, 2.0)), "in": ((1.5, 3.0), (0.0001, 2.0))}),
+    "box": (False, "y0", {"in": ((0.0, 1.2), (0.0, 1.5)), "out": ((1.2, 1.20015), (0.0, 1.5)), "near": ((1.20015, 3.0), (0.0, 1.5))})}
+
+
+def _cut_room(walls: Mapping[str, Mapping[str, Cell]], materials: Mapping[str, Record] | None = None, *, cut: bool = True) -> Scheme:
+    """小房後左切一角；``walls`` 那幾面各分成這幾區，``materials`` 沒點名的都是同一種原牆。"""
+    plan = plan_document(cuts={"back_left": BACK_CUT}, corner_materials={"back_left": {"material": PLAIN_WALL}}) if cut else plan_document()
+    document = small_room("clipped", plan, zoned_walls=True).model_dump(mode="json")
+    for wall, cells in walls.items():
+        document["scene"]["surface_zones_by_wall"][wall] = [
+            {"area": "rectangle", "id": zone, "u_m": u, "v_m": v, "material": (materials or {}).get(f"{wall}@{zone}", PLAIN_WALL)}
+            for zone, (u, v) in cells.items()]
+    return Scheme.model_validate(document)
+
+
+def _searching(scheme: Scheme, starts: Mapping[str, str], **more: object) -> StartRequest:
+    """只搜 ``starts`` 那幾片，其餘固定在方案的材料。"""
+    names = _names(scheme)
+    asked = _asked(names, starts, [name for name in names if name not in starts])
+    return StartRequest.model_validate(asked.model_dump() | more)
+
+
+def _limited(keys: Sequence[str]) -> Record:
+    """這幾面（牆名或面片代號）的深度上限、准用清單與可調範圍。"""
+    return {"max_depths": dict.fromkeys(keys, 0.12), "allowed_targets": dict.fromkeys(keys, (WOOL48, NONE_TARGET)),
+            "ranges": dict.fromkeys(keys, {WOOL48: ZoneRange(porous_m=(0.05, 0.1))})}
+
+
+def _cut_places(cuts: direct_cuts.WallCuts, wall: str) -> dict[str, tuple[tuple[float, ...], float]]:
+    return {key[1]: found for key, found in cuts.slabs.items() if key[0].wall_name() == wall}
+
+
+@pytest.mark.parametrize(("place", "whole"), [("ceiling", False), ("floor", True), ("side", True), ("sliver", False)])
+def test_a_searched_zone_outside_the_room_plans_exactly_like_a_fixed_one(place: str, whole: bool) -> None:
+    """切角外（或只剩 0.05 公釐、併進隔壁）那一區設成搜尋、帶著自己的上限、准用清單與範圍，寫牆名或寫面片都一樣：
+    整份計畫與兩本帳的標頭，跟一開始就把它固定在原牆的那一份相同。"""
+    wall, cells = OUTSIDE[place]
+    scheme = _cut_room({wall: cells})
+    out, near, rest = (f"{wall}@{zone}" for zone in ("out", "near", "in"))
+    starts = {near: GAP50, rest: GAP50}
+    found, same = (direct_start.search_plan(scheme, asked, source_version="0" * 64) for asked in (
+        _searching(scheme, {**starts, out: GAP50}, **_limited([wall] if whole else [out, near, rest])),
+        _searching(scheme, starts, **_limited([near, rest]))))
+    assert [surface_id(patch.key) for patch in found.geometry.patches if patch.layer is None] == [out]
+    assert found.cuts_m == {near: (0.05, 0.1, 0.12), rest: (0.05, 0.1, 0.12)} == same.cuts_m
+    assert (found.geometry, found.rules, found.designs) == (same.geometry, same.rules, same.designs)
+    assert found.setup.starts == starts and found.setup.fixed == same.setup.fixed and found.setup.fixed[out] == SCHEME_MATERIAL
+    for given, wanted in ((found.setup.caps, same.setup.caps), (found.setup.allowed, same.setup.allowed), (found.setup.ranges, same.setup.ranges)):
+        assert set(given) == {near, rest} and given == wanted
+    main, other = case.planned_header(found), case.planned_header(same)
+    second, second_other = (template_header_for(header, plan.setup.settings, plan.setup.room.kept, base_ledger_sha256="e" * 64,
+                                                allowed=plan.setup.allowed, table=plan.setup.table) for header, plan in ((main, found), (other, same)))
+    assert (main, second) == (other, second_other) and out in main.fixed_surfaces
+
+
+@pytest.mark.parametrize(("place", "searched"), [("ceiling", True), ("floor", False), ("side", False), ("side", True)])
+def test_a_deep_material_on_a_zone_outside_the_room_cuts_nothing(place: str, searched: bool) -> None:
+    """切角外那一區貼著離牆 7 公分的布，不管設成固定還是搜尋：它沒有切面、沒有上限、不算有布、不算有空腔，隔壁也不多一個面；
+    整間的切面跟那一區是原牆時逐位相同，喇叭與座位那一項前檢照樣核得過。"""
+    wall, cells = OUTSIDE[place]
+    out, near, rest = (f"{wall}@{zone}" for zone in ("out", "near", "in"))
+    scheme, plain = _cut_room({wall: cells}, {out: CLOTH_70MM}), _cut_room({wall: cells})
+    starts, caps = {near: GAP50, rest: GAP50}, {near: 0.12, rest: 0.12}
+    plan = direct_start.search_plan(scheme, _searching(scheme, starts | ({out: GAP50} if searched else {}), max_depths=caps), source_version="0" * 64)
+    cuts, clean = direct_cuts.wall_cuts(plan.setup), direct_cuts.wall_cuts(direct_plan.planned(plain, _searching(plain, starts, max_depths=caps)))
+    assert _cut_places(cuts, wall) == {"out": ((), 0.0), "near": ((0.05, 0.1, 0.12), 0.12), "in": ((0.05, 0.1, 0.12), 0.12)}
+    assert cuts == clean and not cuts.cloth and {surface_id(key) for key in cuts.cavity} == {near, rest}
+    assert (plan.rules.cloth_zones, plan.rules.cavity_zones) == (cuts.cloth, cuts.cavity)
+    read = cast(dict[str, float], direct_checks.placement_reading(plan.geometry, plan.reach())["max_depth_m"])
+    assert out not in read and (read[near], read[rest]) == (0.12, 0.12)
+    assert plan.setup.placed[out] == named_materials(plan.setup.room.kept)[out]
+
+
+def _refused_as_narrow(scheme: Scheme, asked: StartRequest, name: str) -> None:
+    with pytest.raises(direct_plan.UnsupportedDirectScheme, match="在房間裡太窄") as refused:
+        direct_start.search_plan(scheme, asked, source_version="0" * 64)
+    assert refused.value.surface == name and "有厚度的材料" in refused.value.text and name not in refused.value.text
+
+
+@pytest.mark.parametrize("place", sorted(NARROW))
+def test_a_deep_material_on_a_zone_too_narrow_to_hold_it_is_refused(place: str) -> None:
+    """房間裡還有這一條、只是窄到撐不起貼材，牆上又貼著有厚度的材料：開跑前就點名拒收，不等搜完才被正式 04 退回來。
+    固定不搜、交給搜尋（併掉的那幾種）、固定改放剛背的構造都一樣：終點還要拿原本的牆再算一份。"""
+    cut, wall, cells = NARROW[place]
+    scheme, out, starts = _cut_room({wall: cells}, {f"{wall}@out": CLOTH_70MM}, cut=cut), f"{wall}@out", {f"{wall}@in": GAP50}
+    fixed = _searching(scheme, starts)
+    _refused_as_narrow(scheme, fixed, out)
+    _refused_as_narrow(scheme, fixed.model_copy(update={"fixed_surfaces": fixed.fixed_surfaces | {out: GAP50}}), out)
+    if place != "kept strip":
+        _refused_as_narrow(scheme, _searching(scheme, starts | {out: GAP50}), out)
+
+
+@pytest.mark.parametrize("place", ["box", "tail"])
+def test_the_formal_run_refuses_the_same_narrow_zone(place: str) -> None:
+    """同一間房直接交給正式 04（長方形與切角各走各的路）：也是這一區、也是同一個原因。"""
+    cut, wall, cells = NARROW[place]
+    with pytest.raises(ValueError, match=rf"^分區 {wall}\.out 貼了有厚度的材料，但在這間房裡太窄"):
+        formal_04(_cut_room({wall: cells}, {f"{wall}@out": CLOTH_70MM}, cut=cut), context())
+
+
+def test_a_narrow_zone_left_in_the_room_is_not_searched_for_deep_materials() -> None:
+    """窄區旁邊還有別條界線時，併完還留在房間殼裡：切得出網格、搜得下去，一換上有厚度的材料終點就拒收，所以開跑前先擋。
+    只准不貼、或固定在原牆的照舊放行。"""
+    scheme = _cut_room({"y0": _strips(0.0002)})
+    starts = {"y0@in": GAP50}
+    _refused_as_narrow(scheme, _searching(scheme, starts | {"y0@out": GAP50}), "y0@out")
+    names = _names(scheme)
+    bare = _searching(scheme, starts).model_copy(update={
+        "fixed_surfaces": {name: SCHEME_MATERIAL for name in names if name not in ("y0@in", "y0@out")}, "allowed_targets": {"y0@out": (NONE_TARGET,)}})
+    kept, searched = (direct_plan.planned(scheme, asked) for asked in (_searching(scheme, starts), bare))
+    assert set(kept.starts) == {"y0@in"} and set(searched.starts) == {"y0@in", "y0@out"}
+    assert not kept.room.absent & {"y0@out"} and direct_cuts.wall_cuts(kept) == direct_cuts.wall_cuts(searched)
+
+
+@pytest.mark.parametrize("material", ["cloth on the wall", "rigid panel"])
+@pytest.mark.parametrize("place", sorted(NARROW))
+def test_a_narrow_zone_without_depth_is_merged_as_before(place: str, material: str) -> None:
+    """只有布、或剛背的構造：正式 04 當成牆面阻抗、不佔房間，窄區照舊併進隔壁，整間的切面跟原牆那一份相同。"""
+    layers = CLOTH_70MM["layers"]
+    flat: Record = ({"kind": "mounted_on_wall", "wall": PLAIN_WALL, "layers": cast(list[Record], layers)[:1]} if material == "cloth on the wall"
+                    else {"kind": "assembly", "backing": "rigid", "layers": layers})
+    cut, wall, cells = NARROW[place]
+    scheme, plain = (_cut_room({wall: cells}, {f"{wall}@out": one}, cut=cut) for one in (flat, PLAIN_WALL))
+    found, same = (direct_cuts.wall_cuts(direct_plan.planned(one, _searching(one, {f"{wall}@in": GAP50}))) for one in (scheme, plain))
+    assert found == same and _cut_places(found, wall)["out"] == ((), 0.0)
+
+
+@pytest.mark.parametrize("place", sorted(OUTSIDE))
+def test_the_cuts_skip_a_zone_outside_the_room_even_when_it_is_searched(place: str) -> None:
+    """排切面那一支自己也認得：就算交進來的設定把切角外那一區當成要搜的，它還是不排、不動隔壁。"""
+    wall, cells = OUTSIDE[place]
+    scheme, out = _cut_room({wall: cells}), f"{wall}@out"
+    setup = direct_plan.planned(scheme, _searching(scheme, {f"{wall}@in": GAP50}, max_depths={f"{wall}@in": 0.12}))
+    loose = setup._replace(fixed={name: material for name, material in setup.fixed.items() if name != out})
+    assert out in loose.starts and out not in setup.starts
+    assert direct_cuts.wall_cuts(loose) == direct_cuts.wall_cuts(setup)
+
+
+@pytest.mark.parametrize("material", ["plain", "pasted"])
+def test_a_search_with_every_zone_outside_the_room_is_refused(material: str) -> None:
+    """要搜的區全在切角外（天花與地板各一塊）：沒有東西可以換，當場講明是哪一區、為什麼；房裡再交一區給搜尋就排得出來。"""
+    walls = {"floor": FLAT, "ceiling": FLAT}
+    scheme = _cut_room(walls, {} if material == "plain" else {"ceiling@out": CLOTH_70MM})
+    outside = {"floor@out": GAP50, "ceiling@out": GAP50}
+    with pytest.raises(direct_plan.UnsupportedDirectScheme, match="在房間裡沒有牆面") as refused:
+        direct_plan.planned(scheme, _searching(scheme, outside))
+    assert refused.value.surface == "floor@out" and "沒有一區可以搜" in refused.value.text
+    assert set(direct_plan.planned(scheme, _searching(scheme, {**outside, "y0": GAP50})).starts) == {"y0"}
+
+
+def test_a_zone_outside_the_room_takes_no_seat_in_the_next_round() -> None:
+    """換切角外那一區的材料，分數一點都不變：列進換材名單就會排在每一個變差的真候選前面、佔掉進重調的名額。
+    名單與進重調的那幾個，都要跟一開始就把它固定的那一份相同。"""
+    wall, cells = OUTSIDE["side"]
+    scheme = _cut_room({wall: cells})
+    out, near, rest = (f"{wall}@{zone}" for zone in ("out", "near", "in"))
+
+    def objective(designs: Sequence[SurfaceDesign]) -> HandObjective:
+        now = {design.surface_id: design.preset_id for design in designs}
+        level = 19.0 if now[near] == PLAIN24 else 20.0 if now[near] == now[rest] == GAP50 else 21.0
+        return HandObjective({0: ((0.0, level), (1.0, level))})
+
+    def rounds_of(starts: Mapping[str, str]) -> tuple[list[tuple[str, str]], list[str]]:
+        setup = direct_plan.planned(scheme, _searching(scheme, starts))
+        context = rounds.TemplateContext(setup.settings, setup.table, named_materials(setup.room.kept), objective, setup.mount, setup.fixed,
+                                         max_depths=setup.caps, allowed=setup.allowed, ties=setup.ties, ranges=setup.ranges or None)
+        point = rounds.TemplatePoint(setup.designs, baseline_theta(setup.designs), 20.0, 20.0, ())
+        listed = alternatives(surfaces_of(setup.designs), setup.settings, setup.fixed, setup.allowed, setup.caps, setup.ties)
+        return list(listed), [one.candidate_id for one in ranked(rounds.quick_scores(point, context), setup.settings.templates.max_per_round)]
+
+    starts = {near: GAP50, rest: GAP50}
+    listed, picked = rounds_of({**starts, out: GAP50})
+    assert (listed, picked) == rounds_of(starts)
+    assert {surface for surface, _ in listed} == {near, rest} and len(listed) == 6
+    assert picked == [f"{near}->glass_wool_24k", f"{rest}->glass_wool_24k", f"{rest}->glass_wool_96k"]
+
+
+def test_a_pair_with_one_side_outside_the_room_is_refused_by_name() -> None:
+    """左右成對、一邊整塊在切角外：不默默拆開，點名拒收。"""
+    scheme = _cut_room({"y0": _side(2.4), "yL": _side(2.4)})
+    pair = ("y0@out", "yL@out")
+    with pytest.raises(ValueError, match="y0@out"):
+        direct_plan.planned(scheme, _searching(scheme, dict.fromkeys((*pair, "y0@in"), GAP50), ties=(pair,)))
+
+
+# 三區都在房裡：左邊那一區限深 12 公分、中間固定貼 7 公分的布、右邊那一區不限深。數字是修 #2243 之前的程式排的。
+ALL_INSIDE: Final = {"in": ((0.025, 0.05, 0.07, 0.1, 0.12), 0.12), "near": ((0.025, 0.05, 0.07), 0.07),
+                     "out": ((0.025, 0.05, 0.07, 0.1, 0.12, 0.15, 0.2, 0.3), 0.3)}
+
+
+@pytest.mark.parametrize(("edge", "cut"), [(2.4, False), (2.2, False), (2.2, True)])
+def test_a_room_with_every_zone_inside_is_cut_as_before(edge: float, cut: bool) -> None:
+    """長方形房，與切了角但每一區都還有牆面的房間：切面、布與空腔照舊，沒有一區被當成在外面。"""
+    scheme = _cut_room({"y0": _side(edge)}, {"y0@near": CLOTH_70MM}, cut=cut)
+    setup = direct_plan.planned(scheme, _searching(scheme, {"y0@in": GAP50, "y0@out": GAP50}, max_depths={"y0@in": 0.12}))
+    cuts = direct_cuts.wall_cuts(setup)
+    assert set(setup.starts) == {"y0@in", "y0@out"} and setup.caps == {"y0@in": 0.12}
+    assert _cut_places(cuts, "y0") == ALL_INSIDE
+    assert {surface_id(key) for key in cuts.cloth} == {"y0@near"}
+    assert {surface_id(key) for key in cuts.cavity} == {"y0@in", "y0@near", "y0@out"}

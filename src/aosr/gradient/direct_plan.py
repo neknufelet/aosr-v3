@@ -15,12 +15,14 @@ from typing import Final, NamedTuple, Protocol
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import DirectivityDefaults, load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, NONE_TARGET, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
+    MOUNT_ON_WALL, NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.geometry.patch_keys import BoundaryKey, PatchKey, surface_id
 from aosr.gradient.depth_fit import ZoneRange, family_fit, narrowed_family
-from aosr.gradient.fixed_surfaces import expanded_fixed_surfaces, expanded_max_depths, expanded_ranges, fixed_targets_of
+from aosr.gradient.fixed_surfaces import (
+    expanded_allowed_targets, expanded_fixed_surfaces, expanded_max_depths, expanded_ranges, fixed_targets_of,
+)
 from aosr.gradient.start_config import presets_table, start_configuration
 from aosr.gradient.surface_design import SurfaceDesign, design_template_material
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
@@ -29,11 +31,15 @@ from aosr.materials.search_library import (
     PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
 )
 from aosr.reporting.scheme import Scheme, load_scheme
-from aosr.reporting.scheme_coordinates import PairInputs, scheme_patch_keys, scheme_points, wall_materials_from_inputs
+from aosr.reporting.scheme_coordinates import (
+    PairInputs, scheme_absent_patches, scheme_narrow_patches, scheme_patch_keys, scheme_points, wall_materials_from_inputs,
+)
 from aosr.reporting.stage_three_plan import checked_corner_ties, pinned_corner_materials
 from aosr.reporting.validation import checked_scheme_inputs
 
 MOUNTED_TEXT: Final = "這裡已經貼著材料，不能再貼一層；要搜尋請用還沒貼東西的那一份方案"
+NOTHING_IN_ROOM_TEXT: Final = ("這一區在房間裡沒有牆面（整塊在切角外，或窄到併進隔壁）；要搜尋的區都是這樣，沒有一區可以搜。"
+                               "請把房間裡的區改成最佳化材料")
 
 
 class UnsupportedDirectScheme(ValueError):
@@ -76,17 +82,22 @@ class SearchInputs(Protocol):
 
 
 class SearchRoom(NamedTuple):
-    """照用途核過的方案：每一對喇叭座位的輸入（鍵是「喇叭、座位」）、每一片的代號與它原本的牆。"""
+    """照用途核過的方案：每一對喇叭座位的輸入（鍵是「喇叭、座位」）、每一片的代號與它原本的牆。``absent`` 是方案寫了、房間裡卻
+    沒有牆面的那幾片（整塊落在切角外，或窄到併進隔壁）：不搜、不排切面（#2243）。``narrow`` 是房間裡看得到、卻窄到撐不起貼材的
+    那幾片（併進隔壁的也在內，整塊在切角外的不算）：有厚度的材料放上去，正式 04 會拒收。"""
 
     scheme: Scheme
     scored: Scheme
     pairs: PairInputs
     names: dict[PatchKey, str]
     kept: dict[BoundaryKey, SurfaceMaterial]
+    absent: frozenset[str]
+    narrow: frozenset[str]
 
 
 class SearchSetup(NamedTuple):
-    """一場搜尋的設定。各表都展開到面片：``fixed`` 是不搜的片、``caps`` 是個案深度上限、``allowed`` 是准用清單。"""
+    """一場搜尋的設定。各表都展開到面片：``fixed`` 是不搜的片（連同交給搜尋、房間裡卻沒有牆面的）、``caps`` 是個案深度上限、
+    ``allowed`` 是准用清單。"""
 
     room: SearchRoom
     settings: MaterialGradientSettings
@@ -129,7 +140,9 @@ def checked_room(scheme: Scheme, *, capabilities: CapabilityTable, directivity: 
     scored = pinned.model_copy(update={"purpose": purpose, "channel_group": group})
     _, pairs = checked_scheme_inputs(scored, capabilities=capabilities, directivity=directivity)
     kept = wall_materials_from_inputs(scored, next(iter(pairs.values()))[1])
-    return SearchRoom(pinned, scored, pairs, {key: surface_id(key) for key in scheme_patch_keys(pinned)}, kept)
+    return SearchRoom(pinned, scored, pairs, {key: surface_id(key) for key in scheme_patch_keys(pinned)}, kept,
+                      frozenset(surface_id(key) for key in scheme_absent_patches(pinned)),
+                      frozenset(surface_id(key) for key in scheme_narrow_patches(pinned)))
 
 
 def scheme_surfaces(path: Path) -> list[str]:
@@ -162,24 +175,52 @@ def this_run(found: SearchMaterials, inputs: SearchInputs, user_fixed: Sequence[
     return found
 
 
+class _Tables(NamedTuple):
+    """固定、深度上限、准用清單與可調範圍四張表。"""
+
+    fixed: dict[str, str]
+    caps: dict[str, float]
+    allowed: dict[str, tuple[str, ...]]
+    ranges: dict[str, dict[str, ZoneRange]]
+
+
+def _tables_in_room(absent: frozenset[str], inputs: SearchInputs, names: tuple[str, ...]) -> _Tables:
+    """交給搜尋、房間裡卻沒有牆面的片改成固定在方案的材料：換它的材料分數一點都不變，留在名單裡只會擠掉真的候選。
+    固定的片不准有上限、清單與範圍，所以那三張表也不帶它；沒有這種片就整份原樣。要搜的全是這種片就拒收。"""
+    fixed = expanded_fixed_surfaces(inputs.fixed_surfaces, names)
+    gone = [name for name in names if name in absent and name not in fixed]
+    if not gone:
+        return _Tables(inputs.fixed_surfaces, inputs.max_depths, inputs.allowed_targets, inputs.ranges)
+    if len(fixed) + len(gone) == len(names):
+        raise UnsupportedDirectScheme(NOTHING_IN_ROOM_TEXT, gone[0])
+
+    def kept[V](table: dict[str, V]) -> dict[str, V]:
+        return {name: value for name, value in table.items() if name not in gone}
+
+    return _Tables(fixed | dict.fromkeys(gone, SCHEME_MATERIAL), kept(expanded_max_depths(inputs.max_depths, names)),
+                   kept(expanded_allowed_targets(inputs.allowed_targets, names)), kept(expanded_ranges(inputs.ranges, names)))
+
+
 def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMaterials) -> SearchSetup:
-    """每一片怎麼開始、換得到什麼；任何一格對不上就拒收，訊息講是哪一片。``materials`` 是 :func:`this_run` 接好的那一份。"""
+    """每一片怎麼開始、換得到什麼；任何一格對不上就拒收，訊息講是哪一片。``materials`` 是 :func:`this_run` 接好的那一份。
+    交給搜尋、房間裡卻沒有牆面的片一律當固定（:func:`_tables_in_room`）；左右成對的點到它就照固定面拒收，不默默拆開。"""
     names = tuple(room.names.values())
     if len(inputs.presets) != len(names):
         raise ValueError(f"起跑清單要給 {len(names)} 片（{'、'.join(names)}），收到 {len(inputs.presets)} 個")
-    fixed = expanded_fixed_surfaces(inputs.fixed_surfaces, names)
+    given = _tables_in_room(room.absent, inputs, names)
+    fixed = expanded_fixed_surfaces(given.fixed, names)
     if inputs.mount == MOUNT_ON_WALL:
         for key, wall in room.kept.items():
             if isinstance(wall, MountedOnWall) and surface_id(key) not in fixed:
                 raise UnsupportedDirectScheme(MOUNTED_TEXT, surface_id(key))
     designs, allowed = start_configuration(
-        room.kept, materials.settings, materials.presets, inputs.presets, mount=inputs.mount, fixed=inputs.fixed_surfaces,
-        caps=inputs.max_depths, allowed=inputs.allowed_targets, ties=inputs.ties, ranges=inputs.ranges)
+        room.kept, materials.settings, materials.presets, inputs.presets, mount=inputs.mount, fixed=given.fixed,
+        caps=given.caps, allowed=given.allowed, ties=inputs.ties, ranges=given.ranges)
     scene = room.scheme.scene
     checked_corner_ties(scene.plan, scene.room_m, inputs.ties)  # 斜牆分區只准左右對稱成對
     return SearchSetup(room, materials.settings, materials.presets, designs, inputs.mount,
-                       fixed, expanded_max_depths(inputs.max_depths, names), allowed,
-                       inputs.ties, expanded_ranges(inputs.ranges, names))
+                       fixed, expanded_max_depths(given.caps, names), allowed,
+                       inputs.ties, expanded_ranges(given.ranges, names))
 
 
 def planned(scheme: Scheme, inputs: SearchInputs) -> SearchSetup:

@@ -9,6 +9,9 @@
 3. 有空腔的那一片至少要三片薄層，空腔調不調都一樣，固定不搜的貼材也算。不夠就把最厚那一片等分到夠；薄到不能再分的，
    材料的面不動，改在房間那一側多留一片空氣。
 
+房間裡沒有牆面的那一片（整塊落在切角外，或窄到併進隔壁）什麼都不收：不切、沒有上限、不算有布或空腔，也不動隔壁（#2243）。
+房間裡看得到、只是窄到撐不起貼材的那一片，牆上已經貼著、或這一場換得到有厚度的材料就拒收：正式 04 也不收，搜完才知道就白跑了。
+
 排不出來（例如兩種布隔不到最小間距）就丟 :class:`~aosr.gradient.direct_plan.UnsupportedDirectScheme`，不移布、不換算法。
 這裡只算位置，不載入 JAX、不切網格。
 """
@@ -54,6 +57,13 @@ class _Wants(NamedTuple):
 
 
 _NOTHING: Final = _Wants(0.0, frozenset(), frozenset(), False)
+NARROW_TEXT: Final = ("這一區在房間裡太窄（或太矮），撐不起有厚度的材料，最後的正式計算會拒收；"
+                      "請加寬或併進隔壁區，或留著沒貼東西的牆、不交給搜尋")
+
+
+def mounted_depth_m(material: SurfaceMaterial) -> float:
+    """貼在原牆上的那幾層佔的深度；剛背構造、固定阻抗與實測表只是牆面阻抗，不佔房間（同 04 的 ``plan_lining``）。"""
+    return math.fsum(layer_depth_m(layer) for layer in material.layers) if isinstance(material, MountedOnWall) else 0.0
 
 
 def _has_air(layers: Iterable[Layer]) -> bool:
@@ -250,11 +260,20 @@ def _split(inside: list[float], short: int) -> list[float]:
     return [low + (high - low) * step / parts for step in range(1, parts)]
 
 
+def _refuse_narrow(setup: SearchSetup, walls: Mapping[str, SurfaceMaterial], wants: Mapping[str, _Wants]) -> None:
+    """窄到撐不起貼材的片有厚度就停（跟正式 04 同一批片、同一種厚度）。看原本的牆，也看這一場要在那裡排多深：
+    終點拿原方案與選定規格各算一次 04，哪一份不收都不行。另外指定的固定構造都是剛背，不佔深度。"""
+    for name in setup.room.names.values():
+        if name in setup.room.narrow and (mounted_depth_m(walls[name]) > 0.0 or wants[name].deepest > 0.0):
+            raise UnsupportedDirectScheme(NARROW_TEXT, name)
+
+
 def wall_cuts(setup: SearchSetup) -> WallCuts:
-    """整間房每一片的切面；沒有任何東西佔深度的片上限是 0。"""
+    """整間房每一片的切面；沒有任何東西佔深度的片、房間裡沒有牆面的片，上限都是 0。"""
     walls, placed, targets = named_materials(setup.room.kept), setup.placed, reachable_targets(setup)
-    wants = {name: _fixed_wants(placed.get(name, walls[name])) if name in setup.fixed else _surface_wants(setup, name, targets[name], walls[name])
-             for name in setup.room.names.values()}
+    wants = {name: _NOTHING if name in setup.room.absent else _fixed_wants(placed.get(name, walls[name])) if name in setup.fixed
+             else _surface_wants(setup, name, targets[name], walls[name]) for name in setup.room.names.values()}
+    _refuse_narrow(setup, walls, wants)
     slabs = {}
     for _, group in itertools.groupby(sorted(setup.room.names, key=lambda key: key[0].wall_name()), key=lambda key: key[0].wall_name()):
         keys = list(group)

@@ -318,6 +318,11 @@ def _shell_patches(shell: RoomShell) -> tuple[dict[PatchKey, str], dict[str, Vec
     return table, normals
 
 
+def shell_patch_keys(shell: RoomShell) -> frozenset[PatchKey]:
+    """房間殼裡真的有牆面的面片。方案寫了、這裡卻沒有的，是整塊落在切角外，或窄到併進隔壁的分區。"""
+    return frozenset(_shell_patches(shell)[0])
+
+
 def _check_patches(room: SlabRoomInput) -> None:
     """面片的鍵、次序、圖層、分區標記與法向，逐片跟房間殼重推的那一份比。"""
     keys = checked_patch_keys(room.patch_keys())
