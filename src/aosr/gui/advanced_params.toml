@@ -105,10 +105,10 @@ field = "room-search-eta"
 name = "搜房型每題約幾分鐘"
 unit = "分鐘"
 kind = "number"
-default = 2.9
+default = 0.75
 min = 0
 min_open = true
-blurb = "按鈕旁邊「約幾小時」用的：10-23 那一場實跑 120 題花了 5 小時 49 分（同時算 6 題）；房間越大越慢，只是估。"
+blurb = "按鈕旁邊「約多久」用的：依單張顯卡估，12-19 那一場上限 150 題，連最後細算約 1 小時 50 分；房間越大越久，改用處理器會明顯更慢，只是估。"
 
 [[param]]
 key = "room_search.convergence_run"
