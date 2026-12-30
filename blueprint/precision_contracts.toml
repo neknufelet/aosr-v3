@@ -193,17 +193,8 @@ value = 0.224
 display = "0.224"
 unit = "absolute"
 decision_paper = "fem-reduced-model-holdout-score-ruler.md"
-truth = "暫定：有限元素替身方程式（投影式降階）對完整模型，留出材料（建模沒看過的材料組）逐頻完整解，每個座位跨材料、喇叭、頻點的 |20·log10(|p替身|/|p完整|)| 最大值（dB）；數字取 #610 補快照後那一次量到的逐頻最大 0.224 dB（6×4×3 m 參考房、512 次完整解、6 組留出材料、一個聲源一個座位），不是物理真值的誤差，只證明替身跟同一張網格的完整模型一致。2026-12-03（#1603）起建替身的准用改看 fem_reduced_holdout_score 與帶能量，這一把只報不判；留給分數尺之前的舊收據（版本 1、2）重判、開跑前的固定材料核對，與身分換過時的沿用抽查（取它與收據記的逐頻最大差較大的那一個）"
-mutant_test = "tests/engine/test_fem_reduced.py::test_frequency_ruler_mutant_beyond_tolerance_is_red"
-
-[[contract]]
-name = "fem_reduced_holdout_band_db"
-value = 0.011
-display = "0.011"
-unit = "absolute"
-decision_paper = "fem-reduced-model-holdout-score-ruler.md"
-truth = "暫定：同上，留出材料在完整覆蓋的 1/3 八度帶（帶界整個在頻率軸裡）內 |p|² 平均的 dB 差，每個座位取最大；部分覆蓋的軸端帶只報不判；數字取 #610 補快照後那一次完整覆蓋帶最大 0.011 dB（同一次量測、軸端兩帶另記 0.081 dB）"
-mutant_test = "tests/engine/test_fem_reduced.py::test_band_ruler_mutant_beyond_tolerance_is_red"
+truth = "暫定：完整解逐頻聲壓的容差。同一個完整系統，顯卡那一路（單精度分解加雙精度修正）的解對雙精度直接解，每個座位跨喇叭、頻點的 |20·log10(|p|/|p參考|)| 最大值（dB）不得超過它；第三階段直解用它守「單精度初解一定要修過才收」。數字 0.224 dB 是 #610 量到的替身對完整模型逐頻最大差（6×4×3 m 參考房、512 次完整解、6 組留出材料、一個聲源一個座位），#2216 替身退役後數字與名字照留、只換用途；它不是物理真值的誤差"
+mutant_test = "tests/engine/test_direct_device_and_precision.py::test_full_solve_frequency_ruler_mutant_beyond_tolerance_is_red"
 
 [[contract]]
 name = "amplitude_jax_vs_python"
@@ -215,24 +206,6 @@ truth = "暫定（#562）：鏡像法 JAX 雙精度版（src/aosr/physics/amplit
 mutant_test = "tests/engine/test_amplitude_jax.py::test_amplitude_jax_mutant_beyond_tolerance_is_red"
 
 [[contract]]
-name = "fem_reduced_holdout_score"
-value = 0.025
-display = "0.025"
-unit = "absolute"
-decision_paper = "fem-reduced-model-holdout-score-ruler.md"
-truth = "老闆 2026-12-03 拍板（#1603）：替身准用的分數尺，取代逐頻那把當閘門。每一組留出材料，同一份四路阻抗與評分常數，用替身聲壓與完整解聲壓各算一次搜尋目標（六類代價 objective_total），差的絕對值；每組都要不超過這個值。數字取換樣板與候選確認的改善門檻 improvement_threshold（0.05 分）的一半：每個候選的分數誤差不超過一半時，兩個候選的差最多被算錯一個門檻，替身不會讓搜尋換到真的比較差的方案。6×4×3 m 參考房實量（六類分數誤差，10 組留出）：棉＋空腔 1e-3 最大 0.0067（帶能量 0.029 dB 沒過）、圓孔板 1e-3 0.0076、1e-4 0.0056、1e-5 0.0031，低頻合分與六類總分的名次都跟完整模型相同；最大值只出自這 10 組，不是上界"
-mutant_test = "tests/engine/test_holdout_score.py::test_score_ruler_mutant_beyond_tolerance_is_red"
-
-[[contract]]
-name = "fem_reduced_jax_vs_numpy"
-value = 3.637978807091713e-12
-display = "2^-38"
-unit = "relative"
-decision_paper = "fem-reduced-model-holdout-score-ruler.md"
-truth = "暫定（#561）：同一份小房間替身投影矩陣與同一組六面逐頻阻抗，JAX 雙精度逐頻複數聲壓對 numpy evaluate_reduced 的 |pJAX−pnumpy|/|pnumpy|，跨喇叭、座位、頻率取最大；含十二組訓練、兩組留出、一面與多面剛性及玻璃棉加空腔與穿孔板樣板。零參考必須恰零。這是同公式求值的捨入一致性，不是替身對完整模型或物理真值的誤差；2026-10-28 CPU 量到最大相對差 3.34e-13 以內，取 2^-38（約 10.9 倍餘裕）留換機器空間，單精度只量不登記"
-mutant_test = "tests/engine/test_fem_reduced_jax.py::test_mutant_beyond_tolerance_is_red"
-
-[[contract]]
 name = "stage_one_objective_jax_vs_python"
 value = 1.4551915228366852e-11
 display = "2^-36"
@@ -240,15 +213,6 @@ unit = "relative"
 decision_paper = "stage-three-gradient-search-objective-findings-and-template-rounds.md"
 truth = "工程暫定（#561）：中央處理器 JAX 雙精度對 evaluate_stage_one_low_frequency 加 score_stage_one 的 numpy/Python 雙精度結果；每八度 48 點搜尋軸、七座位、兩聲道的 demo／tilted／gaussian 與固定種子 561、562 隨機正能量，另考座位重排、裁切範圍及替換設定。比逐喇叭 own_line_ripple_rms_db、seat_robustness_rms_db、兩項逐聲道等權平均與 screening_total，非零真值用 |差|/|Python|；純直線主項與其平均接近零，改用 |差|/(1 dB)，真值恰零的其他量要求恰零。同尺用於編譯對未編譯、批次對逐組；同一份編譯重跑另要求逐位相同。2026-10-28 本機前向最大相對差 5.75e-15，純直線主項最大絕對差 1.15e-14 dB；取 2^-36 留約千倍餘裕給換機器，非物理誤差；單精度只量不登記"
 mutant_test = "tests/engine/test_stage_one_objective_jax.py::test_mutant_beyond_tolerance_is_red"
-
-[[contract]]
-name = "rom_search_gpu_single_vs_cpu_double"
-value = 0.001
-display = "0.001"
-unit = "absolute"
-decision_paper = "stage-three-six-category-gpu-single-precision-ruler.md"
-truth = "同一 θ、同一替身與搜尋設定，顯卡單精度鏈（矩陣乘法全精度）對 CPU 雙精度的 objective_total 絕對差，單位 dB。2026-11-06 實測 2.0e-5 dB，對登記尺有 50 倍餘裕；只守目標值，不宣稱梯度誤差界。"
-mutant_test = "tests/engine/test_material_gradient_gpu.py::test_perturbed_constant_exceeds_single_precision_contract"
 
 [[contract]]
 name = "late_decay_t20_jax_vs_numpy"
@@ -337,8 +301,8 @@ value = 1.0e-3
 display = "0.001"
 unit = "absolute"
 decision_paper = "stage-three-six-category-gpu-single-precision-ruler.md"
-truth = "同一 θ、同一替身與搜尋設定，顯卡單精度鏈對 CPU 雙精度的 objective_total（搜尋 J）絕對差，無因次；材料四路阻抗與替身聲壓單精度、最高矩陣乘法精度，評分前升 complex128，六類評分雙精度。2026-11-09 在 109 號房分區 10 點實測最大 1.26e-5，約 80 倍餘裕。product_total 與六類各自的差只記錄，閘門只看 J；不宣稱梯度誤差界。"
-mutant_test = "tests/engine/test_six_category_gpu.py::test_mutant_beyond_six_category_precision_contract_is_red"
+truth = "同一 θ、同一份直解聲壓與搜尋設定，顯卡單精度鏈對 CPU 雙精度的 objective_total（搜尋 J）絕對差，無因次；材料四路阻抗單精度、最高矩陣乘法精度，聲壓是單精度分解加雙精度修正的 complex128，六類評分雙精度。數字的出處是 2026-11-09 在 109 號房分區 10 點實測最大 1.26e-5（約 80 倍餘裕），那次量的是替身鏈；換成直解聲壓後的顯卡實量另記。product_total 與六類各自的差只記錄，閘門只看 J；不宣稱梯度誤差界。"
+mutant_test = "tests/engine/test_direct_device_and_precision.py::test_six_category_gpu_single_precision_mutant_beyond_tolerance_is_red"
 
 [[contract]]
 name = "stage_three_direct_gpu_pressure_vs_cpu"

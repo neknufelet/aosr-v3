@@ -55,18 +55,6 @@ device = "cpu"
 cpu_cores = 6
 
 [[stage]]
-key = "surrogate_build"
-name = "建替身"
-device = "gpu"
-downgrade_cpu_cores = 4
-
-[[stage]]
-key = "fixed_material_check"
-name = "開跑前固定材料核對"
-device = "gpu"
-downgrade_cpu_cores = 4
-
-[[stage]]
 key = "gradient_search"
 name = "第三階段搜材料"
 device = "gpu"

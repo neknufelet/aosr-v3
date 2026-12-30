@@ -47,7 +47,7 @@ ORIGINAL_REPORT_FILE: Final = "stage-four-original.json"
 # 沒有指定共用夾時，算好的那一份放在搜尋資料夾裡：斷掉重試照樣沿用。
 FORMAL_DIR: Final = "formal-04"
 EXISTING_TEXT: Final = "這一份的終點已經算過；要重算請先把 endpoint.json 改名保留"
-# 匯出的方案寫出去之前記的收據；跟舊流程（``endpoint_run``）同名同格式。
+# 匯出的方案寫出去之前記的收據。
 EXPORT_RECEIPT_FILE: Final = "scheme-endpoint-written.json"
 # 第一行是畫面上給人看的那一句，不放檔名（帶英文代號的整句會被畫面換成通用句）；檔名在第二行，留在每一步的紀錄裡。
 EDITED_EXPORT_TEXT: Final = f"匯出的方案跟程式寫出的內容不同，可能被改過，沒有蓋掉它；請先把那個檔改名保留，再重試終點\n要改名的檔：{EXPORTED_SCHEME_FILE}"

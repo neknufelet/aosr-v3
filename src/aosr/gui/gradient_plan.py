@@ -106,7 +106,7 @@ class GradientRequest(BaseModel):
     """網頁開跑時可以選的幾格；全部有預設，什麼都不給就照預設跑。
 
     ``max_steps`` 不給＝不帶 ``--max-steps``，照搜尋設定檔的預設（現在 60）；``max_depths`` 是牆 → 區代號 → 公尺；
-    ``frequency_batch`` 是替身每批求解幾個頻點（不給照裝置記憶體自動分，見 ``aosr.gradient.frequency_batch``）。
+    ``frequency_batch`` 是舊流程留下的格子（每批求解幾個頻點），只為讀得回舊紀錄；直解不收也不帶。
     ``gpu_index`` 是只用第幾張顯卡（#2080，``nvidia-smi -L`` 的編號；限顯卡）：兩跑各指定不同張才能同時跑。
     不給＝照舊看得見每一張卡、整台一次一跑；不給時不寫進存檔與回覆，舊的請求與計畫逐位不變。
     """
@@ -679,13 +679,11 @@ def gpu_arguments(gpu_index: int | None) -> list[str]:
 
 
 def start_arguments(plan: SearchPlan) -> list[str]:
-    """``aosr.gradient.cli start`` 裡跟設計有關的那幾格（方案、替身、根目錄等由呼叫端補）。"""
+    """``aosr.gradient.cli start`` 裡跟設計有關的那幾格（方案、根目錄等由呼叫端補）。"""
     configuration = configuration_arguments(plan)
     # 順序照舊：起跑樣板、裝法、裝置、固定面、深度上限……
     arguments = [*configuration[:4], "--device", plan.request.device, *gpu_arguments(plan.request.gpu_index),
                  *configuration[4:]]
-    if plan.request.frequency_batch is not None:
-        arguments.extend(("--frequency-batch", str(plan.request.frequency_batch)))
     if plan.request.max_steps is not None:
         arguments.extend(("--max-steps", str(plan.request.max_steps)))
     for surface, targets in plan.allowed.items():

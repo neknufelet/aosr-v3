@@ -24,14 +24,8 @@ if TYPE_CHECKING:
 
     from aosr.physics.full_operators import FullOperators
 
-KEYS = ("CORNER_WALLS", "CornerWall", "PatchKey", "PatchKeys", "PatchSurface", "WallPatchKey", "boundary_patches", "checked_patch_keys",
-        "surface_of", "wall_patch_keys")
-IMPEDANCE = ("BoundaryImpedances", "FrequencyBoundaryImpedances", "FrequencyPatchImpedances", "ImpedanceRows",
-             "checked_patch_rows", "patch_values")
 FULL = ("FullOperators", "ShellLayers", "fixed_coefficients", "mesh_hash", "operators_digest", "shell_mesh_hash")
 MOVED = [
-    *(("aosr.geometry.patch_keys", "aosr.physics.fem_reduced_boundary", name) for name in KEYS),
-    *(("aosr.physics.patch_impedance", "aosr.physics.fem_reduced_boundary", name) for name in IMPEDANCE),
     *(("aosr.physics.full_operators", "aosr.physics.fem_reduced", name) for name in FULL),
     *(("aosr.geometry.patch_keys", "aosr.physics.fem_reduced", name) for name in ("boundary_patches", "PatchKeys")),
     *(("aosr.physics.patch_impedance", "aosr.physics.fem_reduced", name) for name in ("FrequencyPatchImpedances", "ImpedanceRows")),

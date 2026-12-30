@@ -1,11 +1,11 @@
-"""開一跑與看一跑，跟用哪一套算法無關的部分（#2208 M1 從 ``gradient_start``、``gradient_same`` 原樣搬出）。
+"""開一跑與看一跑，跟用哪一套算法無關的部分（#2208 M1）。
 
 - 送出去沒回應的那一步（#2095）：准跑記號的放、撤銷，開服務丟錯之後查它到底起來了沒有，要開新的之前先收掉殘留的記號；
 - 忙碌與「預覽之後改過了」兩種拒收；
 - 哪幾份是同一次、哪幾份沒真的開始（:func:`read_groups`，只讀不改），與工作檢視多的那幾格（:func:`job_extras`）；
 - 同一次的一份或兩份真的送出去（:func:`launch_runs`）：快照都寫好才送，沒開成的那一份記在另一份上，不收回已經開的。
 
-直接求解的開跑在 :mod:`aosr.gui.gradient_direct`；舊流程的開跑留在 ``gradient_start``（停掛，不再有人叫得到）。
+直接求解的開跑在 :mod:`aosr.gui.gradient_direct`。
 """
 from __future__ import annotations
 

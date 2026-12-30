@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 import tomllib
@@ -19,28 +20,27 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._full_gpu_fake import SingleFactor
 
 KEY = "full_solve_max_relative_residual"
-# 搬家之前 fem_reduced.toml 的 [build] 就是這個數（老闆核准的上限）；抄錯或放寬在這裡紅。
+# 老闆核准的上限；抄錯或放寬在這裡紅。
 APPROVED = 1.0e-9
 RETIRED = ("initial_impedance_count", "initial_frequency_count", "candidates_per_round", "batch", "stop_residual",
            "max_full_solves", "svd_relative_cutoff", "greedy_seed")
 
 
 def test_every_reader_gets_the_one_limit() -> None:
-    """抓：正本、舊建模讀取器、正式重算入口三邊的上限不同，或設定檔裡又留了第二份。"""
-    from aosr.config.fem_reduced import load_reduced_model_settings
+    """抓：正本跟正式重算入口的上限不同，或別的設定檔裡又留了第二份。"""
     from aosr.config.full_solve import load_full_solve_settings
     from aosr.reporting.fem_devices import current_gpu_limit
 
     assert load_full_solve_settings(config_path("full_solve.toml")).full_solve_max_relative_residual == APPROVED
-    assert load_reduced_model_settings(config_path("fem_reduced.toml")).full_solve_max_relative_residual == APPROVED
     assert current_gpu_limit() == APPROVED
-    old = tomllib.loads(config_path("fem_reduced.toml").read_text(encoding="utf-8"))
-    assert not [section for section, keys in old.items() if KEY in keys]
+    shared = config_path("full_solve.toml")
+    others = [path for path in shared.parent.glob("*.toml") if path != shared]
+    assert others and not [path.name for path in others if re.search(rf"^\s*{KEY}\s*=", path.read_text(encoding="utf-8"), re.M)]
 
 
 def test_shared_file_change_reaches_old_and_new_readers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """抓：舊讀取器自己寫死一個 1e-9、沒有真的去讀正本。"""
-    from aosr.config import fem_reduced, paths
+    """抓：入口自己寫死一個 1e-9、沒有真的去讀正本。"""
+    from aosr.config import paths
 
     real = paths.config_path
     other = tmp_path / "full_solve.toml"
@@ -50,10 +50,8 @@ def test_shared_file_change_reaches_old_and_new_readers(tmp_path: Path, monkeypa
         return other if name == "full_solve.toml" else real(name)
 
     monkeypatch.setattr(paths, "config_path", swapped)
-    monkeypatch.setattr(fem_reduced, "config_path", swapped)
     from aosr.reporting.fem_devices import current_gpu_limit
 
-    assert fem_reduced.load_reduced_model_settings(real("fem_reduced.toml")).full_solve_max_relative_residual == 2.5e-10
     assert current_gpu_limit() == 2.5e-10
 
 
@@ -82,17 +80,6 @@ def test_missing_or_bad_limit_is_refused(tmp_path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError):
         load_full_solve_settings(path)
-
-
-def test_second_copy_in_the_old_file_is_refused(tmp_path: Path) -> None:
-    """抓：舊檔又寫一次上限，兩份以後各走各的。"""
-    from aosr.config.fem_reduced import load_reduced_model_settings
-
-    path = tmp_path / "fem_reduced.toml"
-    text = config_path("fem_reduced.toml").read_text(encoding="utf-8")
-    path.write_text(text.replace("[build]\n", f"[build]\n{KEY} = 1.0e-9\n"), encoding="utf-8")
-    with pytest.raises(ValueError, match="full_solve.toml"):
-        load_reduced_model_settings(path)
 
 
 def test_factory_loads_without_the_surrogate_or_nvmath() -> None:
@@ -128,12 +115,14 @@ def test_trial_solve_uses_the_given_factory_and_always_frees() -> None:
 
 
 def test_device_checks_have_one_home() -> None:
-    """抓：搬家之後舊檔又留一份自己的檢核或工廠，兩邊慢慢長得不一樣。"""
-    from aosr.physics import fem_full_batch, fem_full_gpu, gpu_factor
+    """抓：別的檔又留一份自己的檢核或工廠，兩邊慢慢長得不一樣。"""
+    from aosr.physics import gpu_factor
 
-    assert fem_full_batch.checked_workers is gpu_factor.checked_workers
-    assert fem_full_batch.checked_device_workers is gpu_factor.checked_device_workers
-    assert fem_full_gpu.nvmath_factor is gpu_factor.nvmath_factor
+    source = Path(gpu_factor.__file__).resolve().parents[1]
+    for name in ("checked_workers", "checked_device_workers", "nvmath_factor"):
+        homes = [path.relative_to(source).as_posix() for path in sorted(source.rglob("*.py"))
+                 for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(node, ast.FunctionDef) and node.name == name]
+        assert homes == [Path(gpu_factor.__file__).relative_to(source).as_posix()], name
     for bad in (0, -1, True):
         with pytest.raises(ValueError, match="正整數"):
             gpu_factor.checked_workers(bad)

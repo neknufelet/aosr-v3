@@ -1,7 +1,7 @@
-"""從一份方案交出替身方程式要的完整模型算子（#561）。
+"""從一份方案交出完整模型算子（#561）；檔名沿用降階年代的，因為物理身分的檔案清單認這個名字。
 
 方案先過 ``checked_scheme_inputs``（長方體同 ``checked_inputs``），房間與空氣取驗過的第一對輸入（跟 :mod:`aosr.reporting.fem_slices` 同一個取法），
-喇叭取方案的兩支、座位取座位組的每一點；物理身分照現行入口算好一起交出去，存替身時記進 manifest。
+喇叭取方案的兩支、座位取座位組的每一點；物理身分照現行入口算好一起交出去。
 網格上限預設是正式的有限元素交界頻率。
 """
 from __future__ import annotations
@@ -86,13 +86,13 @@ def scheme_corner_rows(scheme: Scheme) -> dict[str, dict[float, Impedance | None
     """非長方形房間每一面斜牆在方案低頻軸上的阻抗（頻率 → 阻抗，None＝硬牆），長方體回空的；斜牆分了區（#2026）的
     那一角改列每一區（「角名.區代號」）。
 
-    匯出完整模型與核替身配不配這份方案走同一支（第二階段那一支求值），所以斜牆換了材質，舊替身一定對不上。
+    匯出完整模型與核對走同一支（第二階段那一支求值）。
     切了角卻沒給斜牆材質就停：斜牆跟著側牆的話，搜尋換側牆時斜牆會偷偷跟著換。"""
     plan = effective_plan(scheme.scene.plan, scheme.scene.room_m)
     if plan is None:
         return {}
     if scheme.scene.low_frequency_axis is None:
-        raise ValueError("非長方形房間的替身要方案的低頻軸（low_frequency_axis）：斜牆阻抗照它列")
+        raise ValueError("非長方形房間的完整模型要方案的低頻軸（low_frequency_axis）：斜牆阻抗照它列")
     axis = tuple(low_frequency_axis_frequencies(scheme.scene.low_frequency_axis)[0])
     rows = corner_rows(plan, scheme.scene.room_m, axis, density_kg_m3=scheme.scene.density_kg_m3,
                        sound_speed_m_s=scheme.scene.sound_speed_m_s)
@@ -100,24 +100,24 @@ def scheme_corner_rows(scheme: Scheme) -> dict[str, dict[float, Impedance | None
 
 
 def corner_zone_ids(plan: RoomPlan | None) -> dict[str, tuple[str, ...]]:
-    """斜牆分區的區代號（角照 CORNERS、區照方案的區序）：每一區是替身的一片設計面片（#2026 第二棒）。"""
+    """斜牆分區的區代號（角照 CORNERS、區照方案的區序）：每一區是一片設計面片（#2026 第二棒）。"""
     if plan is None:
         return {}
     return {corner: tuple(cell.id for cell in cells) for corner, cells in ordered_corner_zones(plan.corner_zones)}
 
 
 def scheme_fixed_rows(scheme: Scheme) -> dict[str, dict[float, Impedance | None]]:
-    """替身的固定圖層那幾列：:func:`scheme_corner_rows` 拿掉斜牆分區（設計面片，#2026 第二棒），只剩整面斜牆。"""
+    """固定圖層那幾列：:func:`scheme_corner_rows` 拿掉斜牆分區（設計面片，#2026 第二棒），只剩整面斜牆。"""
     design = {zone_layer(corner, zone) for corner, zones in corner_zone_ids(scheme.scene.plan).items() for zone in zones}
     return {name: row for name, row in scheme_corner_rows(scheme).items() if name not in design}
 
 
 def scheme_fixed_fields(scheme: Scheme, frequencies_hz: Sequence[float],
                         ) -> tuple[tuple[str, ...], tuple[tuple[Impedance | None, ...], ...]]:
-    """替身該記的固定圖層（名字照字母序、在替身頻率軸上的阻抗列），跟 :func:`~aosr.physics.fem_reduced.fixed_fields` 同形。
+    """固定圖層（名字照字母序、在 ``frequencies_hz`` 上的阻抗列），跟 :func:`~aosr.physics.fem_reduced.fixed_fields` 同形。
     斜牆分區是設計面片（#2026 第二棒），不在這裡。"""
     rows = scheme_fixed_rows(scheme)
     try:
         return tuple(sorted(rows)), tuple(tuple(rows[name][float(f)] for f in frequencies_hz) for name in sorted(rows))
     except KeyError:
-        raise ValueError("替身的頻率不在方案的低頻軸上，斜牆阻抗對不起來") from None
+        raise ValueError("要算的頻率不在方案的低頻軸上，斜牆阻抗對不起來") from None

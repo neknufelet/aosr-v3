@@ -239,7 +239,7 @@ class GradientJobs:
     def plan(self, scheme: Scheme, design: DesignSettings | None, request: GradientRequest, *,
              pair: bool = True, read_original: OriginalReader | None = None, settings: MaterialGradientSettings | None = None,
              material_warnings: list[str] | None = None) -> tuple[SearchPlan, SearchMaterials, tuple[LibraryEntry, ...]]:
-        """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身；建替身（``surrogate_builds``）走同一支。
+        """設計設定轉成搜尋參數，跟這一場的材料（設定檔家族＋材料庫）與使用者材料本身。
         ``pair=False`` 不配左右對稱（分區頁自己拿整份配對結果時用）。``read_original``：讀原方案用哪一支（預覽交它自己那份
         只讀一次的，#1285-3）；沒給就每次現讀。``settings``：已經讀好的搜尋設定，沒給就現讀。"""
         from aosr.gradient.material_checks import check_reachable_materials

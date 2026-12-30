@@ -1,95 +1,22 @@
-"""搜尋單精度鏈：裝置常數明確入參、區域最高乘法精度、登記簿精度閘門。
+"""搜尋單精度的登記簿精度閘門。
 
 三把閘門的尺都只從登記簿讀，沒登記就拒跑：六類搜尋目標（顯卡單精度對處理器雙精度）、直解的聲壓、直解對能調尺寸的伴隨梯度
-（後兩把 #2208 B1，:func:`direct_sweep_comparison`、:func:`require_direct_rulers`）。求解常數是呼叫端自己的一包陣列，
-這支檔不認得是哪一種求解器：舊鏈交替身的常數，直解不用這個包裝。"""
+（後兩把 #2208 B1，:func:`direct_sweep_comparison`、:func:`require_direct_rulers`）。"""
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import Final, Literal, Self, cast
+from collections.abc import Sequence
+from typing import Final, Literal, Self
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from aosr.config.precision_contracts import default_precision_contracts_path, load_precision_contracts
-from aosr.gradient.six_category_gpu import SolverConstants, single_precision_tree
-from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 
 Device = Literal["cpu", "gpu"]
-CONTRACT: Final = "rom_search_gpu_single_vs_cpu_double"
 SIX_CATEGORY_CONTRACT: Final = "six_category_search_gpu_single_vs_cpu_double"
 DIRECT_PRESSURE_CONTRACT: Final = "stage_three_direct_gpu_pressure_vs_cpu"
 DIRECT_GRADIENT_CONTRACT: Final = "stage_three_direct_gpu_gradient_vs_cpu"
-Kernel = Callable[..., tuple[jax.Array, GradientObjectiveArrays]]  # (θ, 求解常數)；求解常數的型別由呼叫端定
-Evaluation = tuple[tuple[jax.Array, GradientObjectiveArrays], jax.Array]
-type ConstantArrays = tuple[np.ndarray | jax.Array, ...]  # 包裝保管的那一包：呼叫端自己的具名組，每一格都是陣列
-
-
-def single_precision_constants[C: SolverConstants](constants: C) -> C:
-    """一次轉換並放上裝置；呼叫端持有這一包，供整次搜尋的目標共用。具名組進來、同一種具名組出去。"""
-    return cast(C, single_precision_tree(constants))
-
-
-class SinglePrecisionObjective:
-    """只有鏈用單精度；外部 θ、回傳值與梯度為雙精度。常數不關入 jit 的閉包。
-
-    compiled（編譯函式）的第二個入參是整包裝置陣列，無須依賴 JAX 的常數提升開關。
-    有範圍的乘法設定只在追蹤這條鏈時生效，涵蓋身分閉包內的 TMM 與求解反傳。
-    """
-
-    aosr_holds_device = True
-
-    def __init__(self, kernel: Kernel, constants: SolverConstants, *,
-                 device_constants: SolverConstants | None = None) -> None:
-        self.constants = cast(ConstantArrays, single_precision_constants(constants) if device_constants is None else device_constants)
-
-        def single(theta: jax.Array, arrays: SolverConstants) -> tuple[jax.Array, GradientObjectiveArrays]:
-            with jax.default_matmul_precision("highest"):
-                value, aux = kernel(theta.astype(jnp.float32), arrays)
-                return value.astype(jnp.float64), jax.tree.map(lambda x: x.astype(jnp.float64), aux)
-
-        self.forward = jax.jit(single)
-        self.compiled = jax.jit(jax.value_and_grad(single, has_aux=True))
-        self.aosr_compiled_evaluator = self.evaluate
-
-    def __call__(self, theta: jax.Array) -> tuple[jax.Array, GradientObjectiveArrays]:
-        return cast(tuple[jax.Array, GradientObjectiveArrays], self.forward(theta, self.constants))
-
-    def evaluate(self, theta: jax.Array) -> Evaluation:
-        """下降迴圈用的值＋梯度；大常數在最外層編譯邊界作為動態入參。"""
-        return cast(Evaluation, self.compiled(theta, self.constants))
-
-
-class LegacyPrecisionComparison(BaseModel):
-    """同一個起點的 CPU 雙精度與顯卡單精度目標值；連同 θ 保存於 project.json。"""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    contract: Literal["rom_search_gpu_single_vs_cpu_double"] = CONTRACT
-    cpu_double: float
-    gpu_single: float
-    absolute_difference_db: float
-    theta_hex: tuple[str, ...]
-
-
-def precision_comparison(*, cpu_double: float, gpu_single: float, theta: Sequence[float]) -> LegacyPrecisionComparison:
-    """保留兩邊原始值及絕對差；非有限結果直接拒收。"""
-    return LegacyPrecisionComparison(cpu_double=cpu_double, gpu_single=gpu_single,
-        absolute_difference_db=abs(gpu_single - cpu_double), theta_hex=tuple(float(x).hex() for x in theta))
-
-
-def require_precision(comparison: LegacyPrecisionComparison | PrecisionComparison) -> None:
-    """唯一的尺從登記簿讀取，超過就拒跑；也核對記錄的差沒有被改寫。"""
-    if isinstance(comparison, PrecisionComparison):
-        _require_six_category_precision(comparison)
-        return
-    limit = load_precision_contracts(default_precision_contracts_path())[CONTRACT].value
-    difference = abs(comparison.gpu_single - comparison.cpu_double)
-    if difference != comparison.absolute_difference_db or difference > limit:
-        raise ValueError(f"顯卡單精度 objective_total 絕對差 {difference!r} dB 超過或不符登記尺 {limit!r} dB："
-                         f"CPU 雙精度={comparison.cpu_double!r}，GPU 單精度={comparison.gpu_single!r}；拒絕搜尋")
 
 
 type SixCosts = tuple[float, float, float, float, float, float]
@@ -132,8 +59,8 @@ def six_category_precision_comparison(*, cpu_double: float, gpu_single: float, t
         category_absolute_differences=tuple(abs(a-b) for a,b in zip(cpu_categories,gpu_categories,strict=True))))
 
 
-def _require_six_category_precision(comparison: PrecisionComparison) -> None:
-    """逐欄核記錄沒被改寫，再只以 J 比新尺；舊 dB 契約從不參與這條路。"""
+def require_precision(comparison: PrecisionComparison) -> None:
+    """唯一的尺從登記簿讀取，超過就拒跑；逐欄核記錄沒被改寫，再只以 J 比尺。"""
     limit = load_precision_contracts(default_precision_contracts_path())[SIX_CATEGORY_CONTRACT].value
     difference = abs(comparison.gpu_single-comparison.cpu_double)
     categories = tuple(abs(a-b) for a,b in zip(comparison.cpu_categories,comparison.gpu_categories,strict=True))

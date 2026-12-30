@@ -1,8 +1,8 @@
 """一次搜尋留下的檔長什麼樣：``project.json`` v2（這一次的輸入與身分）、``result.json``（選定的最後配置）與
-``endpoint.json`` v7（選定規格與原牆各自的正式 04）；外加讀寫與摘要（#2208 M1 從 ``search_documents`` 與 ``endpoint_run`` 原樣搬出）。
+``endpoint.json`` v7（選定規格與原牆各自的正式 04）；外加讀寫與摘要（#2208 M1）。
 
 這裡只認資料，不跑搜尋、不求解、不讀方案。直接求解寫的是專案 v2、結果 v10／v11、終點 v7；結果 v3～v9 是舊流程留下的，
-只准讀。舊流程專案 v1 與終點 v6 以前的格式帶著舊替身的欄位，留在 ``search_documents`` 與 ``endpoint_run``。
+只准讀。舊流程專案 v1 與終點 v6 以前的格式帶著舊替身的欄位，由 ``legacy_documents`` 唯讀解析。
 """
 from __future__ import annotations
 
@@ -56,7 +56,6 @@ _AXES: Final = ("low_frequency_axis_low", "low_frequency_axis_mid", "low_frequen
 _OLD_RULER_COMPONENTS: Final = ("own_line_ripple_rms_db", "seat_robustness_rms_db", "big_peak_proxy_db")
 _CATEGORY_COMPONENTS: Final = ("timbre_cost", "listening_cost", "reflections_cost", "reverberation_cost", "matching_cost",
                                "low_frequency_cost", "objective_total", "product_total")
-_SURROGATE_BUILD_FILES: Final = "aosr.gradient.surrogate_"
 Sha256 = Annotated[str, Field(pattern=_SHA256)]
 
 
@@ -313,13 +312,11 @@ def parse_result(content: bytes, *, legacy: bool = False) -> GradientResult:
 def write_json_atomic(path: Path, value: BaseModel) -> None:
     """同資料夾暫存檔寫完、flush 與 fsync 後換名：讀的人只會看到完整的舊檔或完整的新檔。
 
-    建暫存檔之前先判權（#2208）：舊流程的資料夾、工作與裡面每一層都一個檔不寫；有版本的那幾種紀錄只准寫直解的版本。
-    建舊替身的那個資料夾不是搜尋資料夾（它的 ``result.json`` 是另一種檔），不歸這一條管。"""
-    if not str(getattr(value, "schema_version", "")).startswith(_SURROGATE_BUILD_FILES):
-        kind = next((kind for kind in FOLDER_DOCUMENTS if DOCUMENTS[kind].file == path.name), None)
-        if kind is not None:
-            require_writable_version(kind, getattr(value, DOCUMENTS[kind].key, None))
-        refuse_write_into(path.parent)
+    建暫存檔之前先判權（#2208）：舊流程的資料夾、工作與裡面每一層都一個檔不寫；有版本的那幾種紀錄只准寫直解的版本。"""
+    kind = next((kind for kind in FOLDER_DOCUMENTS if DOCUMENTS[kind].file == path.name), None)
+    if kind is not None:
+        require_writable_version(kind, getattr(value, DOCUMENTS[kind].key, None))
+    refuse_write_into(path.parent)
     descriptor, name = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
     temporary = Path(name)
     try:

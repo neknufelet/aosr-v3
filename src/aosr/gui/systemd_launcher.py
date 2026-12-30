@@ -1,7 +1,7 @@
 """網頁開重計算工作共用的獨立服務啟動層（``systemd-run --user`` 與整台開跑鎖）。
 
 把開、查、停使用者層服務（``systemd`` 單元）與跨工作資料夾的檔案鎖從 ``gradient_jobs`` 拆出來，
-給第三階段梯度搜尋（``gradient_jobs``）、建替身（``surrogate_builds``）與第一、二階段擺位搜尋（``search_jobs``）共用；
+給第三階段梯度搜尋（``gradient_jobs``）與第一、二階段擺位搜尋（``search_jobs``）共用；
 考卷測試換成實作 :class:`Launcher` 協定的假服務層或本機行程即可，不碰這個模組底下的實際系統呼叫。
 """
 from __future__ import annotations
