@@ -6,12 +6,16 @@
 
 後半是貼材佔真的厚度（#2167）：角落歸屬與斜牆法向看網格，物理對照（純空氣、解析盒、空腔、活塞）在子行程
 ``_plan_lining_probe`` 裡量，這裡只比數字。
+
+最後一段（#2238）比每頻系統矩陣的填值：整個零件一次寫入，要跟逐格累加逐位相同。
 """
 from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import numpy as np
@@ -19,6 +23,7 @@ import pytest
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
+from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.config.paths import config_path
 from aosr.config.physics_constants import PhysicsConstants, load_physics_constants
 from aosr.config.room_shell_import import load_room_shell_import_settings
@@ -29,8 +34,13 @@ from aosr.geometry.room_shell import LayerTriangle, RoomShell, Solid, signed_vol
 from aosr.geometry.room_shell_mesh import ShellMesh, generate_room_shell_mesh
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
+from aosr.physics import fem_shell
 from aosr.physics.fem_helmholtz import solve_fem_helmholtz
-from aosr.physics.fem_shell import _Pattern, assemble_shell_operators, rigid_mode_frequencies, solve_shell_responses
+from aosr.physics.fem_sheets import with_sheets
+from aosr.physics.fem_shell import (
+    MediumRegion, RegionOperators, ShellOperators, _Pattern, assemble_region, assemble_shell_operators, rigid_mode_frequencies,
+    solve_shell_responses,
+)
 from tests.engine import _plan_lining_probe
 
 TEST_ROOM = Path(__file__).parent / "data" / "room_shell_test_room.3dm"
@@ -514,3 +524,187 @@ def test_moving_the_cavity_moves_the_energy_the_same_way_as_the_exact_solution(l
     found = lining["cavity_step_moves_the_energy_the_same_way"]
     count = len(_plan_lining_probe.FABRIC_AXIS)
     assert found == {"10": [True] * count, "5": [True] * count}
+
+
+# ---- 每頻填值改成整個零件一次寫入（#2238）---------------------------------------------------------------------------
+
+
+class _CellByCellPattern:
+    """#2238 之前的 ``_Pattern``（提交 2f1bd5a06），逐字留下來當答案：每一格用 ``np.add.at`` 累加。"""
+
+    def __init__(self, stiffness: csr_matrix[np.float64], mass: csr_matrix[np.float64],
+                 layer_mass: Mapping[str, csr_matrix[np.float64]], media: Sequence[RegionOperators] = ()) -> None:
+        union = abs(stiffness) + abs(mass)
+        for name in sorted(layer_mass):
+            union = union + abs(layer_mass[name])
+        for medium in media:
+            for part in (medium.stiffness, medium.mass):
+                union = union + abs(part)
+        union = fem_shell._csr(union)
+        self.indices = np.array(union.indices, dtype=np.int32, order="C")
+        self.indptr = np.array(union.indptr, dtype=np.int32, order="C")
+        self.shape = union.shape
+        position = csr_matrix((np.arange(1, union.nnz + 1, dtype=np.float64), union.indices, union.indptr),
+                              shape=union.shape)
+
+        def slots(matrix: csr_matrix[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+            coo = matrix.tocoo()
+            if not coo.nnz:
+                return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
+            where = np.asarray(position[coo.row, coo.col], dtype=np.float64).ravel().astype(np.int64) - 1
+            return where, np.asarray(coo.data, dtype=np.float64)
+
+        self.stiffness = slots(stiffness)
+        self.mass = slots(mass)
+        self.layers = {name: slots(layer_mass[name]) for name in sorted(layer_mass)}
+        self.media = [(slots(medium.stiffness), slots(medium.mass)) for medium in media]
+
+    def system(self, impedances: Mapping[str, complex | None], frequency_hz: float,
+               density_kg_m3: float, sound_speed_m_s: float,
+               shifts: Sequence[tuple[complex, complex]] = ()) -> csr_matrix[np.complex128]:
+        omega = 2.0 * math.pi * frequency_hz
+        data = np.zeros(len(self.indices), dtype=np.complex128)
+        np.add.at(data, self.stiffness[0], self.stiffness[1])
+        np.add.at(data, self.mass[0], -((omega / sound_speed_m_s) ** 2) * self.mass[1])
+        for name, (where, values) in self.layers.items():
+            z = impedances[name]
+            if z is not None:
+                np.add.at(data, where, (1j * omega * density_kg_m3 / z) * values)
+        for (stiffness, inertia), (a, m) in zip(self.media, shifts, strict=True):
+            np.add.at(data, stiffness[0], a * stiffness[1])
+            np.add.at(data, inertia[0], -((omega / sound_speed_m_s) ** 2) * m * inertia[1])
+        return csr_matrix((data, self.indices.copy(), self.indptr.copy()), shape=self.shape)
+
+
+def _assert_same_bits(actual: csr_matrix[np.complex128], expected: csr_matrix[np.complex128]) -> None:
+    """非零位置一樣，數值連零的正負號都逐位一樣。"""
+    assert actual.shape == expected.shape
+    assert np.array_equal(actual.indptr, expected.indptr) and np.array_equal(actual.indices, expected.indices)
+    assert np.array_equal(actual.data.view(np.uint64), expected.data.view(np.uint64))
+
+
+FEM_AXIS = low_frequency_axis_frequencies(LowFrequencyAxis.SEARCH_48)[0]
+
+
+def _scene(name: str, air: PhysicsConstants) -> tuple[ShellOperators, tuple[RegionOperators, ...], dict[str, complex | None]]:
+    """三類切角房的矩陣零件：六面同一個吸音的空殼、有硬牆也有各自阻抗的真牆、斜牆與前牆貼棉再蓋一片布。"""
+    if name == "empty shell":
+        mesh = _lined(CornerCut(0.6, 0.6), {}).mesh
+        return assemble_shell_operators(mesh), (), {layer: complex(1900.0) for layer in mesh.layer_names}
+    if name == "real walls":
+        mesh = _lined(CornerCut(0.6, 0.6), {}).mesh
+        walls: dict[str, complex | None] = {layer: 700.0 + 130.0 * k - 90.0j * k for k, layer in enumerate(mesh.layer_names)}
+        return assemble_shell_operators(mesh), (), walls | {"floor": None, "front_left": None}
+    volume = _lined(CornerCut(0.6, 0.6), {"front_left": (0.05, 0.12), "front": (0.1,)})
+    sheets = {"cloth": room_shell_mesh.lining_interfaces(volume, {"front_left": (0.05,)})["front_left", 0]}
+    cloth = 35.0 + 11.0j
+    operators = with_sheets(assemble_shell_operators(volume.mesh), volume, sheets, {"cloth": [cloth]})
+    factors = np.linspace(0.1, 0.9, len(FEM_AXIS))
+    regions = tuple(assemble_region(operators, MediumRegion(
+        np.flatnonzero(volume.tetrahedron_domain == index), tuple(complex(0.3 + f, 0.7 * f) for f in factors),
+        tuple(complex(1.1 + f, -0.3 * f) for f in factors))) for index in range(1, len(volume.domains)))
+    lined: dict[str, complex | None] = {layer: 900.0 - 40.0j * k for k, layer in enumerate(operators.layer_mass)}
+    return operators, regions, lined | {"cloth": cloth, "floor": None}
+
+
+@pytest.mark.parametrize("name", ["empty shell", "real walls", "lined with cloth"])
+def test_every_frequency_matches_the_cell_by_cell_sum_bit_for_bit(air: PhysicsConstants, name: str) -> None:
+    """三類房在搜尋用的整條低頻軸上，每一頻的系統矩陣都跟逐格累加逐位相同。"""
+    operators, media, impedances = _scene(name, air)
+    assert (operators.split is not None, len(media) >= 2) == ((True, True) if name == "lined with cloth" else (False, False))
+    parts = (operators.stiffness, operators.mass, operators.layer_mass, media)
+    actual, expected = _Pattern(*parts), _CellByCellPattern(*parts)
+    for index, frequency in enumerate(FEM_AXIS):
+        at = (impedances, frequency, air.air_density_kg_m3, air.sound_speed_m_s, [medium.shifts(index) for medium in media])
+        _assert_same_bits(actual.system(*at), expected.system(*at))
+
+
+def _cells(size: int, *cells: tuple[int, int, float]) -> csr_matrix[np.float64]:
+    """照給的次序存進同一列（同一格可以存好幾筆、可以存零、欄不必排好）：不經過會自動合併的建構方式；位置是 32 位元整數。"""
+    ordered = sorted(cells, key=lambda cell: cell[0])
+    starts = np.cumsum(np.bincount([row + 1 for row, _, _ in ordered], minlength=size + 1)).astype(np.int32)
+    return csr_matrix((np.array([value for _, _, value in ordered], dtype=np.float64),
+                       np.array([column for _, column, _ in ordered], dtype=np.int32), starts), shape=(size, size))
+
+
+Parts = tuple[csr_matrix[np.float64], csr_matrix[np.float64], dict[str, csr_matrix[np.float64]], tuple[RegionOperators, ...]]
+# 每一種零件都存、可是沒有一個零件真的有值的格：零、負零、相加剛好是零的兩對；(5, 5) 排在所有有值的格後面。
+HOLES = ((0, 3, 0.0), (1, 3, -0.0), (2, 0, 0.3), (2, 0, -0.3), (3, 0, 0.0), (5, 5, 0.4), (5, 5, -0.4))
+
+
+def _messy_parts() -> Parts:
+    """剛度、質量、圖層、介質的剛度與質量各有沒合併的重複格、沒排好的欄與 ``HOLES`` 那些零，也各有至少一格是別種零件沒有的。"""
+    region = MediumRegion(np.zeros(0, dtype=np.int64), (1.3 + 0.7j,), (0.9 - 0.2j,))
+    return (
+        _cells(6, (0, 1, 0.1), (0, 0, 1 / 3), (0, 1, 0.7), (0, 1, 1e-17), (1, 1, 2.1), (2, 2, 0.3), (3, 3, 1.7), (3, 3, 0.1), *HOLES),
+        _cells(6, (4, 1, 0.2), (0, 0, 0.1), (0, 0, 0.2), (0, 0, 0.7), (1, 1, 0.3), (2, 2, 0.6), (3, 3, 0.1), (3, 3, 0.2), *HOLES),
+        {"b": _cells(6, (1, 2, 0.1), (1, 1, 0.3), (1, 2, 0.2), *HOLES), "a": _cells(6, (1, 2, 0.7), (1, 2, 0.1), *HOLES), "none": _cells(6)},
+        (RegionOperators(region, _cells(6, (3, 3, 0.1), (3, 2, 0.4), (3, 3, 0.2), *HOLES),
+                         _cells(6, (3, 3, 0.3), (3, 3, 0.6), (4, 0, 0.25), (4, 0, 0.1), *HOLES)),
+         RegionOperators(region, _cells(6), _cells(6))))
+
+
+def _stored_bytes(parts: Parts) -> dict[str, tuple[bytes, bytes, bytes]]:
+    """每個輸入矩陣此刻存著的數值與兩個位置陣列，逐位元組。"""
+    stiffness, mass, layers, media = parts
+    named = {"stiffness": stiffness, "mass": mass, **{f"layer {name}": matrix for name, matrix in layers.items()}}
+    for index, medium in enumerate(media):
+        named |= {f"medium {index} stiffness": medium.stiffness, f"medium {index} mass": medium.mass}
+    return {name: (matrix.data.tobytes(), matrix.indices.tobytes(), matrix.indptr.tobytes()) for name, matrix in named.items()}
+
+
+def test_unmerged_repeated_cells_and_stored_zeros_match_the_cell_by_cell_sum() -> None:
+    """五種零件裡同一格存了好幾筆、或存了別人都沒有的零：結果照舊逐位等於逐格累加，也不動到呼叫端的任何一個矩陣。
+
+    整個零件一次寫入時，同一個位置出現兩次只留最後一筆；先證明這組輸入真的會因此算錯，免得考卷咬不到。"""
+    parts = _messy_parts()
+    before, stiffness = _stored_bytes(parts), parts[0]
+    # 兩邊各拿一份新的輸入：舊寫法的 abs() 會把呼叫端的矩陣就地合併，共用同一份就看不出沒合併的下場。
+    actual, expected = _Pattern(*parts), _CellByCellPattern(*_messy_parts())
+    assert _stored_bytes(parts) == before
+    for frequency in (31.7, 63.3, 117.9):
+        for walls in ({"a": 410.0 - 77j, "b": 930.0 + 13j, "none": 500.0 + 0j}, {"a": None, "b": 610.0 + 0j, "none": None}):
+            at = (walls, frequency, 1.2, 343.0, [(0.3 + 0.7j, -0.1 - 0.2j), (0.2 + 0j, 0.1 + 0j)])
+            _assert_same_bits(actual.system(*at), expected.system(*at))
+    assert _stored_bytes(parts) == before
+    naive, stored = np.zeros((6, 6)), stiffness.tocoo()
+    naive[stored.row, stored.col] += stored.data
+    assert naive[0, 1] == 1e-17 and actual.system({"a": None, "b": None, "none": None}, 1e-9, 1.2, 343.0,
+                                                  [(0j, 0j), (0j, 0j)]).toarray()[0, 1].real == pytest.approx(0.8)
+
+
+def test_a_room_too_large_for_32_bit_cell_numbers_keeps_every_cell_in_place() -> None:
+    """十萬多個自由度的房（112 m³ 切角房的大小），「列 × 欄數 ＋ 欄」超過 32 位元整數：每一格照舊落在自己的位置。
+
+    矩陣只有幾格，位置陣列跟真的房一樣是 32 位元整數；46,340 是平方還放得進 32 位元整數的最後一個大小。"""
+    size, last = 105_568, 105_567
+    assert size**2 > np.iinfo(np.int32).max
+    stiffness = _cells(size, (0, 0, 0.1), (46_341, 46_341, 0.7), (last, 12, 1 / 3), (last, last, 2.1))
+    mass = _cells(size, (0, 0, 0.3), (30_000, last, 0.9), (last, last, 0.7))
+    wall = _cells(size, (46_341, 46_341, 0.2), (90_000, 5, 0.6))
+    assert stiffness.indices.dtype == stiffness.indptr.dtype == np.int32
+    at = ({"wall": 700.0 - 90j}, 63.3, 1.2, 343.0)
+    actual = _Pattern(stiffness, mass, {"wall": wall}).system(*at)
+    _assert_same_bits(actual, _CellByCellPattern(stiffness, mass, {"wall": wall}).system(*at))
+    assert actual.nnz == 6 and np.all(actual.data != 0.0)
+
+
+def test_changing_a_returned_system_leaves_the_next_one_alone() -> None:
+    """求解器或呼叫端改了交回去的矩陣（數值與兩個位置陣列），下一頻照舊。"""
+    pattern = _Pattern(*_messy_parts())
+    at = ({"a": 410.0 - 77j, "b": None, "none": None}, 63.3, 1.2, 343.0, [(0.3 + 0.7j, -0.1 - 0.2j), (0j, 0j)])
+    first, untouched = pattern.system(*at), _CellByCellPattern(*_messy_parts()).system(*at)
+    first.data[:], first.indices[:], first.indptr[:] = 9.0, 0, 0
+    _assert_same_bits(pattern.system(*at), untouched)
+
+
+def test_too_many_cells_for_32_bit_indices_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """非零格數到了 PARDISO 32 位元索引的上限就停；少一格照算。上限換成小數字來考，真的矩陣裝不下。"""
+    parts = _messy_parts()
+    count = len(_Pattern(*parts).indices)
+    limit = SimpleNamespace(max=count)
+    monkeypatch.setattr(fem_shell, "np", SimpleNamespace(**{**vars(np), "iinfo": lambda _: limit}))
+    with pytest.raises(ValueError, match="32 位元索引的上限"):
+        _Pattern(*parts)
+    limit.max = count + 1
+    assert len(_Pattern(*parts).indices) == count

@@ -326,16 +326,19 @@ class _Pattern:
     pydiso 的 refactor 只比非零個數；若某頻剛好有一格加起來精確為零，scipy 相加會把它丟掉，
     位置就跟第一頻不同。所以先把每個運算子的每一格對到聯集裡的位置，每頻只填數值、不重排位置。
     圖層照名字排序後依序疊加，呼叫端字典的次序不影響末位。``media`` 是貼材那幾塊介質（#2167），照給的次序疊在最後。
+
+    填值是整個零件一次寫進去（``data[where] += v``，#2238），同一個位置出現兩次只會留最後一筆，所以每個零件先整理成
+    「一格一筆、不存零」（:meth:`_entries`）；各零件一個接一個疊，次序與算式不變，數值跟逐格累加逐位相同。
     """
 
     def __init__(self, stiffness: csr_matrix[np.float64], mass: csr_matrix[np.float64],
                  layer_mass: Mapping[str, csr_matrix[np.float64]], media: Sequence[RegionOperators] = ()) -> None:
+        stiffness, mass = self._entries(stiffness), self._entries(mass)
+        layers = {name: self._entries(layer_mass[name]) for name in sorted(layer_mass)}
+        regions = [(self._entries(medium.stiffness), self._entries(medium.mass)) for medium in media]
         union = abs(stiffness) + abs(mass)
-        for name in sorted(layer_mass):
-            union = union + abs(layer_mass[name])
-        for medium in media:
-            for part in (medium.stiffness, medium.mass):
-                union = union + abs(part)
+        for part in (*layers.values(), *(part for pair in regions for part in pair)):
+            union = union + abs(part)
         union = _csr(union)
         # PARDISO 吃 32 位元索引；超過就明說，不讓索引溢位成負數。
         if union.nnz >= np.iinfo(np.int32).max:
@@ -343,20 +346,28 @@ class _Pattern:
         self.indices = np.array(union.indices, dtype=np.int32, order="C")
         self.indptr = np.array(union.indptr, dtype=np.int32, order="C")
         self.shape = union.shape
-        position = csr_matrix((np.arange(1, union.nnz + 1, dtype=np.float64), union.indices, union.indptr),
-                              shape=union.shape)
+        cells = self._keys(union)
 
         def slots(matrix: csr_matrix[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-            coo = matrix.tocoo()
-            if not coo.nnz:
-                return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
-            where = np.asarray(position[coo.row, coo.col], dtype=np.float64).ravel().astype(np.int64) - 1
-            return where, np.asarray(coo.data, dtype=np.float64)
+            return np.searchsorted(cells, self._keys(matrix)).astype(np.int64), matrix.data
 
         self.stiffness = slots(stiffness)
         self.mass = slots(mass)
-        self.layers = {name: slots(layer_mass[name]) for name in sorted(layer_mass)}
-        self.media = [(slots(medium.stiffness), slots(medium.mass)) for medium in media]
+        self.layers = {name: slots(part) for name, part in layers.items()}
+        self.media = [(slots(rigidity), slots(inertia)) for rigidity, inertia in regions]
+
+    @staticmethod
+    def _entries(matrix: csr_matrix[np.float64]) -> csr_matrix[np.float64]:
+        """這個零件的複本：同一格存好幾筆的先加成一筆、照列欄排好、零不留。零加上去不改值，可是聯集不收只有零的格，留著就沒有位置可放。"""
+        result = _csr(matrix.copy())
+        result.eliminate_zeros()
+        return result
+
+    @staticmethod
+    def _keys(matrix: csr_matrix[np.float64]) -> NDArray[np.int64]:
+        """每一格的「列 × 欄數 ＋ 欄」；排好的 CSR 照存放順序由小到大、不重複。"""
+        rows = np.repeat(np.arange(matrix.shape[0], dtype=np.int64), np.diff(matrix.indptr))
+        return rows * matrix.shape[1] + matrix.indices
 
     def system(self, impedances: Mapping[str, complex | None], frequency_hz: float,
                density_kg_m3: float, sound_speed_m_s: float,
@@ -364,13 +375,13 @@ class _Pattern:
         """一個頻點的 ``K - k²M + jωρ Σ B_l/Z_l``，非零位置每頻一樣；每塊介質再疊 (a−1)K−k²(m−1)M。"""
         omega = 2.0 * math.pi * frequency_hz
         data = np.zeros(len(self.indices), dtype=np.complex128)
-        np.add.at(data, self.stiffness[0], self.stiffness[1])
-        np.add.at(data, self.mass[0], -((omega / sound_speed_m_s) ** 2) * self.mass[1])
+        data[self.stiffness[0]] += self.stiffness[1]
+        data[self.mass[0]] += -((omega / sound_speed_m_s) ** 2) * self.mass[1]
         for name, (where, values) in self.layers.items():
             z = impedances[name]
             if z is not None:
-                np.add.at(data, where, (1j * omega * density_kg_m3 / z) * values)
+                data[where] += (1j * omega * density_kg_m3 / z) * values
         for (stiffness, inertia), (a, m) in zip(self.media, shifts, strict=True):
-            np.add.at(data, stiffness[0], a * stiffness[1])
-            np.add.at(data, inertia[0], -((omega / sound_speed_m_s) ** 2) * m * inertia[1])
+            data[stiffness[0]] += a * stiffness[1]
+            data[inertia[0]] += -((omega / sound_speed_m_s) ** 2) * m * inertia[1]
         return csr_matrix((data, self.indices.copy(), self.indptr.copy()), shape=self.shape)

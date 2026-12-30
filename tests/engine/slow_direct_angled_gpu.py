@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -72,14 +73,17 @@ def pids_on_card() -> frozenset[int]:
 
 
 def ours_on_card(directory: Path) -> frozenset[int]:
-    """其中工作目錄落在這一輪暫存底下的，才是這支考卷開的；別的工作不算。"""
-    found = set()
+    """其中暫存資料夾（``TMPDIR``）就是這一輪那一個的，才是這支考卷開的；別的工作不算。
+
+    這一格由 ``CommandLine`` 寫進環境，計算行程與它再開的行程一路繼承，上一層先走了也還在；工作目錄不能拿來認：
+    命令列一律從程式庫的根目錄起計算行程。"""
+    mark, found = b"TMPDIR=" + os.fsencode(directory), set()
     for pid in pids_on_card():
         try:
-            where = Path(f"/proc/{pid}/cwd").resolve(strict=True)
-        except OSError:
+            environment = Path(f"/proc/{pid}/environ").read_bytes()
+        except OSError:  # 剛結束，或是別的使用者的行程
             continue
-        found |= {pid} if where.is_relative_to(directory) else set()
+        found |= {pid} if mark in environment.split(b"\0") else set()
     return frozenset(found)
 
 
