@@ -620,45 +620,73 @@ def test_every_frequency_matches_the_cell_by_cell_sum_bit_for_bit(air: PhysicsCo
 
 
 def _cells(size: int, *cells: tuple[int, int, float]) -> csr_matrix[np.float64]:
-    """照給的次序存進同一列（同一格可以存好幾筆、可以存零、欄不必排好）：不經過會自動合併的建構方式。"""
-    rows = [[(column, value) for row, column, value in cells if row == index] for index in range(size)]
-    flat = [cell for row in rows for cell in row]
-    return csr_matrix((np.array([value for _, value in flat], dtype=np.float64),
-                       np.array([column for column, _ in flat], dtype=np.int32),
-                       np.cumsum([0, *map(len, rows)]).astype(np.int32)), shape=(size, size))
+    """照給的次序存進同一列（同一格可以存好幾筆、可以存零、欄不必排好）：不經過會自動合併的建構方式；位置是 32 位元整數。"""
+    ordered = sorted(cells, key=lambda cell: cell[0])
+    starts = np.cumsum(np.bincount([row + 1 for row, _, _ in ordered], minlength=size + 1)).astype(np.int32)
+    return csr_matrix((np.array([value for _, _, value in ordered], dtype=np.float64),
+                       np.array([column for _, column, _ in ordered], dtype=np.int32), starts), shape=(size, size))
 
 
-def _messy_parts() -> tuple[csr_matrix[np.float64], csr_matrix[np.float64], dict[str, csr_matrix[np.float64]],
-                            tuple[RegionOperators, ...]]:
-    """每一種零件都有沒合併的重複格與沒排好的欄；剛度另外存了別的零件都沒有的零（含負零、加起來剛好是零的兩對，
-    最後一對排在所有真的有值的格後面）。"""
+Parts = tuple[csr_matrix[np.float64], csr_matrix[np.float64], dict[str, csr_matrix[np.float64]], tuple[RegionOperators, ...]]
+# 每一種零件都存、可是沒有一個零件真的有值的格：零、負零、相加剛好是零的兩對；(5, 5) 排在所有有值的格後面。
+HOLES = ((0, 3, 0.0), (1, 3, -0.0), (2, 0, 0.3), (2, 0, -0.3), (3, 0, 0.0), (5, 5, 0.4), (5, 5, -0.4))
+
+
+def _messy_parts() -> Parts:
+    """剛度、質量、圖層、介質的剛度與質量各有沒合併的重複格、沒排好的欄與 ``HOLES`` 那些零，也各有至少一格是別種零件沒有的。"""
     region = MediumRegion(np.zeros(0, dtype=np.int64), (1.3 + 0.7j,), (0.9 - 0.2j,))
     return (
-        _cells(5, (0, 1, 0.1), (0, 0, 1 / 3), (0, 1, 0.7), (0, 1, 1e-17), (1, 1, 2.1), (2, 2, 0.3), (3, 3, 1.7), (3, 3, 0.1),
-               (0, 3, 0.0), (1, 3, -0.0), (2, 0, 0.3), (2, 0, -0.3), (3, 0, 0.0), (4, 4, 0.3), (4, 4, -0.3)),
-        _cells(5, (0, 0, 0.1), (0, 0, 0.2), (0, 0, 0.7), (1, 1, 0.3), (2, 2, 0.6), (3, 3, 0.1), (3, 3, 0.2)),
-        {"b": _cells(5, (1, 2, 0.1), (1, 1, 0.3), (1, 2, 0.2)), "a": _cells(5, (1, 2, 0.7), (1, 2, 0.1)), "none": _cells(5)},
-        (RegionOperators(region, _cells(5, (3, 3, 0.1), (3, 2, 0.4), (3, 3, 0.2)), _cells(5, (3, 3, 0.3), (3, 3, 0.6))),
-         RegionOperators(region, _cells(5), _cells(5))))
+        _cells(6, (0, 1, 0.1), (0, 0, 1 / 3), (0, 1, 0.7), (0, 1, 1e-17), (1, 1, 2.1), (2, 2, 0.3), (3, 3, 1.7), (3, 3, 0.1), *HOLES),
+        _cells(6, (4, 1, 0.2), (0, 0, 0.1), (0, 0, 0.2), (0, 0, 0.7), (1, 1, 0.3), (2, 2, 0.6), (3, 3, 0.1), (3, 3, 0.2), *HOLES),
+        {"b": _cells(6, (1, 2, 0.1), (1, 1, 0.3), (1, 2, 0.2), *HOLES), "a": _cells(6, (1, 2, 0.7), (1, 2, 0.1), *HOLES), "none": _cells(6)},
+        (RegionOperators(region, _cells(6, (3, 3, 0.1), (3, 2, 0.4), (3, 3, 0.2), *HOLES),
+                         _cells(6, (3, 3, 0.3), (3, 3, 0.6), (4, 0, 0.25), (4, 0, 0.1), *HOLES)),
+         RegionOperators(region, _cells(6), _cells(6))))
+
+
+def _stored_bytes(parts: Parts) -> dict[str, tuple[bytes, bytes, bytes]]:
+    """每個輸入矩陣此刻存著的數值與兩個位置陣列，逐位元組。"""
+    stiffness, mass, layers, media = parts
+    named = {"stiffness": stiffness, "mass": mass, **{f"layer {name}": matrix for name, matrix in layers.items()}}
+    for index, medium in enumerate(media):
+        named |= {f"medium {index} stiffness": medium.stiffness, f"medium {index} mass": medium.mass}
+    return {name: (matrix.data.tobytes(), matrix.indices.tobytes(), matrix.indptr.tobytes()) for name, matrix in named.items()}
 
 
 def test_unmerged_repeated_cells_and_stored_zeros_match_the_cell_by_cell_sum() -> None:
-    """零件裡同一格存了好幾筆、或存了別人都沒有的零：結果照舊逐位等於逐格累加，也不動到呼叫端的矩陣。
+    """五種零件裡同一格存了好幾筆、或存了別人都沒有的零：結果照舊逐位等於逐格累加，也不動到呼叫端的任何一個矩陣。
 
     整個零件一次寫入時，同一個位置出現兩次只留最後一筆；先證明這組輸入真的會因此算錯，免得考卷咬不到。"""
-    stiffness, mass, layers, media = _messy_parts()
-    before = stiffness.data.copy()
+    parts = _messy_parts()
+    before, stiffness = _stored_bytes(parts), parts[0]
     # 兩邊各拿一份新的輸入：舊寫法的 abs() 會把呼叫端的矩陣就地合併，共用同一份就看不出沒合併的下場。
-    actual, expected = _Pattern(stiffness, mass, layers, media), _CellByCellPattern(*_messy_parts())
-    assert np.array_equal(stiffness.data.view(np.uint64), before.view(np.uint64)) and not stiffness.has_canonical_format
+    actual, expected = _Pattern(*parts), _CellByCellPattern(*_messy_parts())
+    assert _stored_bytes(parts) == before
     for frequency in (31.7, 63.3, 117.9):
         for walls in ({"a": 410.0 - 77j, "b": 930.0 + 13j, "none": 500.0 + 0j}, {"a": None, "b": 610.0 + 0j, "none": None}):
             at = (walls, frequency, 1.2, 343.0, [(0.3 + 0.7j, -0.1 - 0.2j), (0.2 + 0j, 0.1 + 0j)])
             _assert_same_bits(actual.system(*at), expected.system(*at))
-    naive, stored = np.zeros((5, 5)), stiffness.tocoo()
+    assert _stored_bytes(parts) == before
+    naive, stored = np.zeros((6, 6)), stiffness.tocoo()
     naive[stored.row, stored.col] += stored.data
     assert naive[0, 1] == 1e-17 and actual.system({"a": None, "b": None, "none": None}, 1e-9, 1.2, 343.0,
                                                   [(0j, 0j), (0j, 0j)]).toarray()[0, 1].real == pytest.approx(0.8)
+
+
+def test_a_room_too_large_for_32_bit_cell_numbers_keeps_every_cell_in_place() -> None:
+    """十萬多個自由度的房（112 m³ 切角房的大小），「列 × 欄數 ＋ 欄」超過 32 位元整數：每一格照舊落在自己的位置。
+
+    矩陣只有幾格，位置陣列跟真的房一樣是 32 位元整數；46,340 是平方還放得進 32 位元整數的最後一個大小。"""
+    size, last = 105_568, 105_567
+    assert size**2 > np.iinfo(np.int32).max
+    stiffness = _cells(size, (0, 0, 0.1), (46_341, 46_341, 0.7), (last, 12, 1 / 3), (last, last, 2.1))
+    mass = _cells(size, (0, 0, 0.3), (30_000, last, 0.9), (last, last, 0.7))
+    wall = _cells(size, (46_341, 46_341, 0.2), (90_000, 5, 0.6))
+    assert stiffness.indices.dtype == stiffness.indptr.dtype == np.int32
+    at = ({"wall": 700.0 - 90j}, 63.3, 1.2, 343.0)
+    actual = _Pattern(stiffness, mass, {"wall": wall}).system(*at)
+    _assert_same_bits(actual, _CellByCellPattern(stiffness, mass, {"wall": wall}).system(*at))
+    assert actual.nnz == 6 and np.all(actual.data != 0.0)
 
 
 def test_changing_a_returned_system_leaves_the_next_one_alone() -> None:
