@@ -41,7 +41,7 @@ from tests.engine._directivity import DIRECTIVITY
 from tests.engine._scheme_cache import shared_json
 # 控制組住在 _scheme_control_base（#2234），新考卷直接從那裡拿；這裡照原名再匯出，舊考卷的匯入不用動。
 from tests.engine._scheme_control_base import (
-    _control_result as _control_result, _many_fem as _many_fem, _run_control as _base_run_control, _scheme as _scheme,
+    _many_fem as _many_fem, _run_control as _base_run_control, _scheme as _scheme,
     shared_control_result as shared_control_result,
 )
 from tests.engine._report_cache import (
@@ -54,6 +54,10 @@ def _run_control(scheme: Scheme, *, program_fingerprint: str = "calc-v1:" + "0" 
     """底座那一支，``_many_fem`` 照這個模組此刻的名字轉過去：有考卷換掉這裡的 ``_many_fem`` 再叫這一支
     （test_low_frequency_response_three_axis）。改成單純再匯出的話，那個替換會無聲失效。"""
     return _base_run_control(scheme, program_fingerprint=program_fingerprint, many_fem=_many_fem)
+
+
+def _control_result(candidate: str) -> SchemeResult:
+    return _run_control(_scheme(candidate))
 
 
 def shared_control_scheme_result(tmp_path_factory: pytest.TempPathFactory, worker_id: str,

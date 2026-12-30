@@ -77,15 +77,20 @@ def _moved(git: GitTree, base: str, head: str | None, old: Iterable[str], new: I
                    if item.status.startswith("R") and item.old not in same and item.new not in same.values()}
 
 
-def _tests(paths: Iterable[str]) -> dict[str, str]:
-    """考卷的模組名對路徑；pytest 也把考卷所在的資料夾放進搜尋路徑，所以只寫檔名一樣匯入得到。"""
-    found = [path for path in paths if any(PurePosixPath(path).match(shape) for shape in TEST_FILES)]
-    return {PurePosixPath(path).stem: path for path in found} | {module_name(path): path for path in found}
+def _tests(paths: Iterable[str]) -> dict[str, set[str]]:
+    """考卷的模組名對路徑；pytest 也把考卷所在的資料夾放進搜尋路徑，所以只寫檔名一樣匯入得到。
+    不同資料夾有同名的考卷時，只寫檔名講不出是哪一支，就每一支都算。"""
+    found: dict[str, set[str]] = {}
+    for path in paths:
+        if any(PurePosixPath(path).match(shape) for shape in TEST_FILES):
+            for name in (module_name(path), PurePosixPath(path).stem):
+                found.setdefault(name, set()).add(path)
+    return found
 
 
-def _borrowed(text: str, path: str, tests: Mapping[str, str]) -> set[str]:
+def _borrowed(text: str, path: str, tests: Mapping[str, set[str]]) -> set[str]:
     names = imported(ast.parse(text, filename=path), module_name(path))
-    return {tests[name] for name in names & tests.keys()} - {path}
+    return {test for name in names & tests.keys() for test in tests[name]} - {path}
 
 
 def new_borrows(root: Path, env: Mapping[str, str]) -> list[str]:
@@ -199,6 +204,14 @@ def test_each_way_to_borrow_is_red(repo: GitSandbox, name: str, text: str, test:
 def test_what_is_not_a_new_borrow_passes(repo: GitSandbox, name: str, text: str) -> None:
     write(repo, {p(name): text})
     assert new_borrows(repo.root, {}) == []
+
+
+def test_a_bare_name_shared_by_two_folders_means_every_one_of_them(repo: GitSandbox) -> None:
+    """只寫檔名、兩個資料夾都有同名的：兩支都報，跟走訪順序無關；寫全名的只算那一支。"""
+    here, there = under("room", "test_twin.py"), under("wall", "test_twin.py")
+    publish(repo, {p(here): "value = 1\n", p(there): "value = 2\n"})
+    write(repo, {p("test_new.py"): "import test_twin\n", p("test_other.py"): "from tests.engine.wall import test_twin\n"})
+    assert new_borrows(repo.root, {}) == [borrow("test_new.py", here), borrow("test_new.py", there), borrow("test_other.py", there)]
 
 
 def test_work_not_committed_yet_is_seen_from_any_folder(repo: GitSandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
