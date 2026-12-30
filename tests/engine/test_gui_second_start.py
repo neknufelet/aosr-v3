@@ -6,7 +6,7 @@ import pytest
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gui.gradient_plan import GradientRequest, SearchPlan, TargetLine
-from aosr.gui.second_start import second_start
+from aosr.gui.second_start import no_second_reason, second_start
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
 TEMPLATE = {family.id: family.template_preset for family in SETTINGS.family}
@@ -91,3 +91,15 @@ def test_same_plan_gives_the_same_second_start() -> None:
     first = TEMPLATE[ORDER[0]]
     plan = _plan((first, TEMPLATE[ORDER[2]], None), modes=("search", "search", "fixed"), allowed={"x0@1": (ORDER[2], "none")})
     assert {second_start(plan, SETTINGS) for _ in range(5)} == {(TEMPLATE[ORDER[1]], None, None)}
+
+
+def test_a_zone_the_search_never_touches_is_no_second_start() -> None:
+    """引擎不搜的那一區（房間裡沒有牆面，#2243）換了材料，兩份還是同一個搜尋：它照第 1 份、它的清單也不算；只剩它換得了就沒有第 2 份。"""
+    first, other = TEMPLATE[ORDER[0]], TEMPLATE[ORDER[1]]
+    one: dict[str, tuple[str, ...]] = {"x0@0": (ORDER[0],)}
+    assert second_start(_plan((first, first), allowed=one), SETTINGS, idle={"x0@1"}) is None
+    assert second_start(_plan((first, first), allowed=one), SETTINGS) == (first, other)
+    assert second_start(_plan((first, first)), SETTINGS, idle={"x0@1"}) == (other, first)
+    listed = _plan((first, first), allowed={"x0@1": (ORDER[0], "fixed:panel")})
+    assert second_start(listed, SETTINGS, idle={"x0@1"}) == (other, first) and second_start(listed, SETTINGS) is None
+    assert no_second_reason(listed, idle={"x0@1"}) == "沒有別的材料可換" and no_second_reason(listed) == "可用清單有指定成品"

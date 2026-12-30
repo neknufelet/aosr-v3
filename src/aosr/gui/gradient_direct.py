@@ -45,7 +45,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.direct_cuts import WallCuts, wall_cuts
-from aosr.gradient.direct_plan import SearchRoom, UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
@@ -254,8 +254,9 @@ def _check_room(room: SearchRoom, cuts: WallCuts, places: Mapping[str, str]) -> 
 
 
 def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, materials: SearchMaterials, entries: tuple[LibraryEntry, ...],
-                  places: Mapping[str, str]) -> None:
-    """跟計算行程開跑時同一支排一次設定、切面與房間輸入：排不出來就當場講是哪一區，不等按下開始才失敗。不切網格、不求解。"""
+                  places: Mapping[str, str]) -> SearchSetup:
+    """跟計算行程開跑時同一支排一次設定、切面與房間輸入：排不出來就當場講是哪一區，不等按下開始才失敗。不切網格、不求解。
+    回計算行程會看到的那一份設定。"""
     inputs = StartRequest(
         input_version="preview", scheme_path="", purpose=scheme.purpose, settings_path="", capabilities_path=str(jobs.capabilities),
         presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
@@ -264,7 +265,9 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
         fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
-        _check_room(room, wall_cuts(search_setup(room, inputs, this_run(materials, inputs, fixed))), places)
+        setup = search_setup(room, inputs, this_run(materials, inputs, fixed))
+        _check_room(room, wall_cuts(setup), places)
+        return setup
     except UnsupportedDirectScheme as error:
         if error.surface is None:
             raise
@@ -313,11 +316,11 @@ def _short(label: str) -> str:
     return label.partition("（")[0].strip() or label
 
 
-def _start_names(plan: SearchPlan, settings: MaterialGradientSettings, labels: Mapping[str, str]) -> dict[str, str]:
-    """每一片交給搜尋的從哪種材料開始（顯示名；從原本的牆開始寫不貼那個名字）。"""
+def _start_names(plan: SearchPlan, settings: MaterialGradientSettings, labels: Mapping[str, str], idle: frozenset[str]) -> dict[str, str]:
+    """每一片交給搜尋的從哪種材料開始（顯示名；從原本的牆開始寫不貼那個名字）；計算行程不會搜的（``idle``）不列。"""
     found = {}
     for surface, mode, preset in zip(plan.surfaces, plan.modes, plan.presets, strict=True):
-        if mode == "search":
+        if mode == "search" and surface not in idle:
             family = None if preset is None else settings.family_of(preset)
             code = NONE_TARGET if preset is None else preset if family is None else family.id
             found[surface] = labels.get(code, code)
@@ -364,19 +367,24 @@ def _ids(jobs: Iterable[GradientJob], runs: Sequence[PlannedRun]) -> tuple[str, 
     return tuple(sorted(job.job_id for job in jobs if job.plan.presets in wanted))
 
 
+def _idle(plan: DirectPlan, setup: SearchSetup) -> frozenset[str]:
+    """網頁上交給搜尋、計算行程卻不會搜的那幾片（房間裡沒有牆面，#2243）。"""
+    return frozenset(surface for surface, mode in zip(plan.surfaces, plan.modes, strict=True) if mode == "search") - setup.starts.keys()
+
+
 def _second(jobs: GradientJobs, found: tuple[Scheme, DirectPlan, SearchMaterials, tuple[LibraryEntry, ...]], labels: Mapping[str, str],
-            places: Mapping[str, str]) -> tuple[PlannedRun | None, str]:
+            places: Mapping[str, str], idle: frozenset[str]) -> tuple[PlannedRun | None, str]:
     """第 2 種起點，或沒有的原因。它是程式挑的：排不出來就只開第 1 種，不把整間擋掉。"""
     scheme, plan, materials, entries = found
-    presets = second_start(plan, materials.settings)
+    presets = second_start(plan, materials.settings, idle=idle)
     if presets is None:
-        return None, no_second_reason(plan)
+        return None, no_second_reason(plan, idle=idle)
     other = plan.model_copy(update={"presets": presets})
     try:
         _check_direct(jobs, scheme, other, materials, entries, places)
     except UnsupportedDirectScheme as error:
         return None, f"另一種起點排不出來：{error}"
-    return PlannedRun(plan=other, start_from=_start_names(other, materials.settings, labels)), ""
+    return PlannedRun(plan=other, start_from=_start_names(other, materials.settings, labels, idle)), ""
 
 
 def _deal(runs: Iterable[PlannedRun], cards: Iterable[int | None]) -> tuple[PlannedRun, ...]:
@@ -450,7 +458,10 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
     plan = DirectPlan.model_validate(dict(base))
     names = wall_words(scheme) | CORNER_WORDS
     places = {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces}
-    _check_direct(jobs, scheme, plan, materials, entries, places)
+    idle = _idle(plan, _check_direct(jobs, scheme, plan, materials, entries, places))
+    # 不會搜的片一律記成從原本的牆開始：只有它不同的兩份是同一個搜尋，換一種起點再開才認得出已經在跑、或跑完了。
+    plan = plan.model_copy(update={"presets": tuple(None if name in idle else preset
+                                                    for name, preset in zip(plan.surfaces, plan.presets, strict=True))})
     managed_cache_root(jobs.data_dir)  # 快取要放的位置不是自己的就先講，不等開跑
     jobs.cards.check(plan.request)
     program = program_now(jobs.capabilities)
@@ -458,12 +469,12 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         raise LaunchFailed("程式正在更新，等一下再試")
     version = input_version(text, design, entries, settings)
     targets = library_depth_targets(materials.settings, entries, read_original=reader)
-    start_from = _start_names(plan, materials.settings, targets.labels)
+    start_from = _start_names(plan, materials.settings, targets.labels, idle)
     dispatch = dispatch_fingerprint(input_version=version, scheme_id=scheme_id, plan=plan, batch=None, start_from=start_from)
     started = StartedWith(surrogate=None, program=program.fingerprint, settings=settings.full_fingerprint)
     starts, why, cards = [PlannedRun(plan=plan, start_from=start_from)], "", jobs.cards.refresh() if execution == "gpu" and asked.card is None else None
     if selectable(cards):
-        second, why = _second(jobs, (scheme, plan, materials, entries), targets.labels, places)
+        second, why = _second(jobs, (scheme, plan, materials, entries), targets.labels, places, idle)
         starts += [] if second is None else [second]
     with jobs.lock:
         before = _before(jobs, scheme_id, version, started, plan)
