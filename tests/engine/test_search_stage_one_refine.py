@@ -519,8 +519,7 @@ def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finish
     assert again.state == "done" and finals.attached(again, part) == finals.attached(finals.control, part)
 
 
-@pytest.mark.parametrize("part", ["real", "nearby"])
-@pytest.mark.parametrize("trouble", ["changed", "stop"])
+@pytest.mark.parametrize("part,trouble", [("real", "changed"), ("nearby", "stop")])  # 兩段走同一支 run_rooms，一段配一種原因
 def test_stop_beside_running_rooms_keeps_the_finished_one_and_resumes(tmp_path: Path, finished: Path, part: str,
                                                                       trouble: str) -> None:
     """第一間存好、別間還在算時按停止或程式換過：旁邊那幾間當場停掉、不記成沒算成，再跑一次只補沒算完的。"""
