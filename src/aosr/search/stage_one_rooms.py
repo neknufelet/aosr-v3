@@ -3,7 +3,8 @@
 **不併。** 每一間各叫一次計算器，送出去的分片跟一間一間算時一樣：場景恰好相同的兩間也不會被排進同一片。
 **同時幾間由計算器說。** 只有 :class:`SideBySide` 的計算器才分頭；沒說的（注入的替身、手動工具）與只准一間的（處理器），
 就在呼叫端那條執行緒一間一間來。
-**一間出事只記它自己。** 停止、程式換過、鍵盤中斷才停下全部：還在算的先停乾淨，已經算完的照樣交回去存，再往上丟原來那個錯。
+**一間出事只記它自己。** 停止、程式換過、鍵盤中斷才停下全部：哪一間先遇到，就在它自己那條執行緒當場通知其他間，不等主執行緒
+存完檔才發現；還在算的停乾淨，沒開的不再開，已經算完的照樣交回去存，再往上丟最早那個原因。
 存檔與摘要只在呼叫端那條執行緒動；背後的執行緒只跑 ``run``，各碰各的檔。
 """
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from functools import partial
-from threading import Event
+from threading import Event, Lock
 from typing import Protocol, TypeVar, runtime_checkable
 
 from aosr.search.run import CandidateJob, IdentityChanged, UserStopped
@@ -44,15 +45,45 @@ def run_rooms(numbers: Sequence[int], run: Callable[[int, StageOneComputeFunctio
     check_stop()
 
 
+class _Halt:
+    """全部停下的訊號與最早的原因。開下一間與發訊號搶同一把鎖：訊號發出之後，一間都不會再開。"""
+
+    def __init__(self) -> None:
+        self.opening = Lock()
+        self.first: BaseException | None = None
+        self._called = Event()
+
+    def called(self) -> bool:
+        return self._called.is_set()
+
+    def call(self, error: BaseException) -> BaseException:
+        """記下原因、通知其他間；已經有人先喊過就留先前那個。回最早的原因。"""
+        with self.opening:
+            if self.first is None:
+                self.first = error
+            self._called.set()
+            return self.first
+
+
 def _side_by_side(numbers: Sequence[int], run: Callable[[int, StageOneComputeFunction], _Done],
                   settle: Callable[[int, _Done | Exception], None], *, compute: SideBySide, at_once: int,
                   max_workers: int, check_stop: Callable[[], None]) -> None:
-    cancelled = Event()
-    each = compute.stopping_on(cancelled.is_set)
+    halt = _Halt()
+    each = compute.stopping_on(halt.called)
     share = max(1, max_workers // at_once)  # 同時幾間就分幾份，合起來開的子行程不超過原本准的
 
     def limited(jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed | StageOneTimedOut]:
         return each(jobs, min(workers, share))
+
+    def one(number: int) -> _Done:
+        try:
+            if halt.called():
+                raise UserStopped()  # 排進去了還沒開始就被喊停
+            return run(number, limited)
+        except BaseException as error:
+            if isinstance(error, (UserStopped, IdentityChanged)) or not isinstance(error, Exception):
+                halt.call(error)  # 其他的是這一間自己沒算成，別間照算
+            raise
 
     waiting, running = iter(numbers), dict[Future[_Done], int]()
     with ThreadPoolExecutor(max_workers=at_once, thread_name_prefix="finalist") as pool:
@@ -60,20 +91,25 @@ def _side_by_side(numbers: Sequence[int], run: Callable[[int, StageOneComputeFun
             while True:
                 while len(running) < at_once and (number := next(waiting, None)) is not None:
                     check_stop()
-                    running[pool.submit(run, number, limited)] = number
+                    with halt.opening:
+                        if halt.first is not None:
+                            raise halt.first
+                        running[pool.submit(one, number)] = number
                 if not running:
                     break
                 done, _ = wait(running, return_when=FIRST_COMPLETED)
                 for future in [item for item in running if item in done]:
                     number, found = running.pop(future), _outcome(future.result)
                     settle(number, found)
-        except BaseException:
-            cancelled.set()
+        except BaseException as error:
+            first = halt.call(error)
             wait(running)
             for future, number in running.items():
                 if future.exception() is None:
                     settle(number, future.result())
-            raise
+            if first is error or not isinstance(error, Exception):
+                raise
+            raise first  # 主執行緒先讀到的可能是被連帶停下的那一間
 
 
 def _outcome(call: Callable[[], _Done]) -> _Done | Exception:

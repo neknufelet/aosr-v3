@@ -113,6 +113,13 @@ def _checked(store: SearchStore, number: int, result: StageOneResult, seconds: f
                           axis_seat=axes[2], seconds=seconds)
 
 
+def _no_links(store: SearchStore, job: CandidateJob) -> None:
+    """要寫的三個檔名有一個是連結就不送算，免得白算一片。這裡只是先講；真正擋住誤寫的是寫入那一刻（:mod:`aosr.search.worker`）。"""
+    for path in (job.result_path, store.scheme_path_for(job.result_path), store.stderr_path_for(job.result_path)):
+        if path.is_symlink():
+            raise ComputeFailed(f"「{path.name}」是連結，可能連到別間的檔，不算也不寫")
+
+
 def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunction, seconds: float | None,
                    shell: StageOneResult) -> RealWallsCheck:
     """已核對的存檔直接用（秒數沿用上次記的），壞掉、放錯、換了一把尺或缺席才重算。停止與程式換過照舊往外丟。
@@ -123,6 +130,7 @@ def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunc
         return _checked(store, number, read_verified(store, job, shell), seconds)
     except (OSError, ValueError, ComputeFailed, IdentityChanged):
         pass
+    _no_links(store, job)
     store.refine_dir.mkdir(exist_ok=True)
     results = compute((job,), store.settings.max_workers)
     try:

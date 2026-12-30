@@ -12,13 +12,12 @@ from queue import Empty, Queue
 from threading import Lock
 from typing import TypeAlias
 
-from aosr.reporting.fem_devices import checked_fem_compute
 from aosr.reporting.result import ResultOrigin
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
 from aosr.runtime import FemCompute
 from aosr.search.store import SearchIdentity
-from aosr.search.worker import SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
+from aosr.search.worker import CardTally, SubprocessCompute, _Active, _check_exit, _stop_all, _watch, still_running, stopped_by_us
 from aosr.search.stage_one_time_limit import TimeLimitTracker
 
 
@@ -89,20 +88,20 @@ class StageOneCompute:
     def rooms_at_once(self, rooms: int, max_workers: int) -> int:
         """決賽 ``rooms`` 間同時算幾間（#2235）。顯卡一間一片，照規定表那一段准幾支上卡；處理器一間就用滿規定的核數，一間一間來。
 
-        各間各自呼叫、各自只報自己那一片，合計由這裡報給規定表核一次。"""
+        這裡只說上限，不留紀錄：有存檔的那幾間不會真的算。實際同時幾片在 :meth:`stopping_on` 那一份開片時才數、才核、才記。"""
         fem = self.processes.fem
         if fem is None or fem.device != "gpu":
             return 1
-        at_once = min(rooms, self.processes._slice_workers(max_workers))
-        checked_fem_compute(self.processes.fem_stage, device=fem.device, processes=at_once, threads_per_process=1, chosen_cpu=False)
-        return at_once
+        return min(rooms, self.processes._slice_workers(max_workers))
 
     def stopping_on(self, stop: Callable[[], bool]) -> StageOneCompute:
-        """同一套設定、多看一個停止條件的另一份；原來那一份不動。"""
+        """同一套設定、多看一個停止條件的另一份；原來那一份不動。這一份給好幾間分頭用，顯卡同時幾片由它合起來數。"""
         other, own = copy(self), self.should_stop
         other.should_stop = lambda: stop() or (own is not None and own())
         other.processes = copy(self.processes)
         other.processes.should_stop = other._is_stopped
+        if other.processes.fem is not None and other.processes.fem.device == "gpu":
+            other.processes.card_tally = CardTally(other.processes.fem_stage)
         return other
 
     def _is_stopped(self) -> bool:

@@ -2,18 +2,23 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from aosr.config.compute_devices import ComputeSpecMismatch
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.stage_one_result import run_stage_one
+from aosr.reporting.stage_one_result import load_stage_one_result, run_stage_one
+from aosr.runtime import FemCompute
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged
-from aosr.search.stage_one_worker import StageOneCompute
+from aosr.search.stage_one_worker import StageOneCompute, StageOneComputed
 from aosr.search.store import SearchIdentity, SearchStore
-from aosr.search.worker import _Active
+from aosr.search.worker import _Active, _Slice, _stop_all
 from tests.engine import _stage_one_cases as cases
 from tests.engine._search_store_cases import purpose_settings
 
@@ -34,7 +39,9 @@ if phase == 'fem-slice':
     out.write_text('{}')
 else:
     specific = root / ('template-' + args[args.index('--trial-number') + 1])
-    out.write_bytes((specific if specific.exists() else root / 'template').read_bytes())
+    fresh = out.with_name(out.name + '.new')  # 跟正式存檔一樣先寫暫存再換名
+    fresh.write_bytes((specific if specific.exists() else root / 'template').read_bytes())
+    fresh.replace(out)
 '''
 
 
@@ -131,3 +138,63 @@ def test_candidate_seconds_stop_when_the_child_exits(tmp_path: Path, monkeypatch
     now[0] = 100.
     assert next(results).seconds == 0.
     assert not list(results)
+
+
+def _neighbour(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[StageOneCompute, CandidateJob, Path, bytes]:
+    """旁邊那一席已經算完存好；回這一席的工作、旁邊那份結果與它的內容。"""
+    worker, job = setup(tmp_path, monkeypatch)
+    (done,) = worker((_second_job(tmp_path, job),), 1)
+    saved = done.job.result_path
+    return worker, job, saved, saved.read_bytes()
+
+
+@pytest.mark.parametrize("link", [os.symlink, os.link])
+def test_error_log_linked_to_a_neighbour_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    link: Callable[[Path, Path], None]) -> None:
+    """錯誤紀錄的名字其實是旁邊那一席的結果檔（符號或硬連結）：這一席報沒算成，旁邊的一個位元組都不動。"""
+    worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
+    link(saved, SearchStore.stderr_path_for(job.result_path))
+    with pytest.raises(ComputeFailed, match="result.stderr.*不寫"):
+        list(worker((job,), 1))
+    assert saved.read_bytes() == before and not job.result_path.exists()
+
+
+def test_linked_result_and_scheme_are_replaced_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """結果檔與方案檔的名字連到旁邊那一席：換掉的是連結自己，這一席照常算完，旁邊的不動。"""
+    worker, job, saved, before = _neighbour(tmp_path, monkeypatch)
+    beside = SearchStore.scheme_path_for(saved)
+    scheme = beside.read_bytes()
+    job.result_path.symlink_to(saved)
+    SearchStore.scheme_path_for(job.result_path).symlink_to(beside)
+    (done,) = worker((job,), 1)
+    assert isinstance(done, StageOneComputed)
+    assert saved.read_bytes() == before and beside.read_bytes() == scheme
+    assert not job.result_path.is_symlink() and load_stage_one_result(job.result_path) == done.result != load_stage_one_result(saved)
+
+
+def test_card_limit_is_not_a_record_and_a_fourth_slice_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    """問上限不留紀錄；分頭送的幾間合起來數，第四片照規定表擋下，算完空出來才准再開，也不重記。"""
+    worker, _ = setup(tmp_path, monkeypatch)
+    worker.processes.fem = FemCompute("gpu", 6)
+    assert [worker.rooms_at_once(rooms, 6) for rooms in (1, 2, 5)] == [1, 2, 3] and capsys.readouterr().err == ""
+    tally = worker.stopping_on(lambda: False).processes.card_tally
+    assert tally is not None and worker.processes.card_tally is None
+    opened: list[_Slice] = []
+
+    def open_one() -> None:
+        with tally.opening() as add:
+            opened.append(_Slice(0, subprocess.Popen(("sleep", "60"), start_new_session=True), tmp_path / "unused.stderr"))
+            add(opened[-1])
+    try:
+        for _ in range(3):
+            open_one()
+        with pytest.raises(ComputeSpecMismatch, match="同時最多 3 個工作"):
+            open_one()
+        assert len(opened) == 3
+        _stop_all(opened[:1])
+        open_one()
+    finally:
+        _stop_all(opened)
+    assert capsys.readouterr().err.splitlines() == [
+        f"room_search_fem 實際：{line}" for line in ("顯卡 1 張", "顯卡，同時 2 個工作", "顯卡，同時 3 個工作")]

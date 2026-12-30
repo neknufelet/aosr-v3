@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from typing import cast
 
 import pytest
@@ -455,6 +456,11 @@ def _numbers(rows: Sequence[dict[str, object]]) -> list[int]:
     return sorted(cast(int, row["number"]) for row in rows)
 
 
+def _card_lines(capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """這一次記下的「實際用什麼算」，照先後。"""
+    return [line.removeprefix("room_search_fem 實際：") for line in capsys.readouterr().err.splitlines() if "實際：" in line]
+
+
 def _one_direction_blocked(monkeypatch: pytest.MonkeyPatch, number: int) -> None:
     """那一間的「喇叭間距」擺不了，另外兩組照舊。"""
     from aosr.search.stage_one_nearby_plan import NearbyAttempt, NearbyPlan, nearby_plan
@@ -468,8 +474,8 @@ def _one_direction_blocked(monkeypatch: pytest.MonkeyPatch, number: int) -> None
     monkeypatch.setattr("aosr.search.stage_one_nearby.nearby_plan", planned)
 
 
-def test_finalists_are_computed_side_by_side_without_mixing_rooms(tmp_path: Path, finished: Path,
-                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+def test_finalists_are_computed_side_by_side_without_mixing_rooms(
+        tmp_path: Path, finished: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """真牆、附近擺位各自最多三間同時上卡；每一片只有自己那一間、自己那幾組，結果跟一間一間算的一樣。"""
     from aosr.search.stage_one_real_walls import real_walls_job
     finals = Finals(tmp_path, finished)
@@ -479,6 +485,7 @@ def test_finalists_are_computed_side_by_side_without_mixing_rooms(tmp_path: Path
     assert len(scenes) == 1  # 前提：場景逐字相同，照場景分組的話會併成一大片
     status = finals.run()
     assert status.state == "done"
+    assert _card_lines(capsys) == ["顯卡 1 張", "顯卡，同時 2 個工作", "顯卡，同時 3 個工作"] * 2  # 兩段各照真的開到幾片記
     for part, sizes in (("real", dict.fromkeys(FINALISTS, 1)), ("nearby", dict.fromkeys(FINALISTS, 3) | {blocked: 2})):
         slices, scored = finals.children("fem-slice", part), finals.children("stage-one", part)
         assert _most_at_once(slices) == CARD_LIMIT, part
@@ -501,8 +508,9 @@ def test_finalists_are_computed_side_by_side_without_mixing_rooms(tmp_path: Path
 
 
 @pytest.mark.parametrize("part", ["real", "nearby"])
-def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finished: Path, part: str) -> None:
-    """三間同時在算時其中一間壞掉：只有它記沒算成，另外四間照常存好；再跑一次只補它。"""
+def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finished: Path, part: str,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+    """三間同時在算時其中一間壞掉：只有它記沒算成，另外四間照常存好；再跑一次只補它，顯卡紀錄也只有那一片。"""
     finals = Finals(tmp_path, finished)
     bad = FINALISTS[1]
     status = finals.run(part, {bad: "fail"})
@@ -514,9 +522,12 @@ def test_one_failed_room_leaves_the_rooms_beside_it_alone(tmp_path: Path, finish
     control.pop(bad)
     assert broken["state"] == "failed" and "made-up failure" in json.dumps(broken, ensure_ascii=False)
     assert found == control
+    capsys.readouterr()
     again = finals.run()
     assert _numbers(finals.children("fem-slice", part)) == [bad]
     assert again.state == "done" and finals.attached(again, part) == finals.attached(finals.control, part)
+    assert _card_lines(capsys) == ["顯卡 1 張"]
+    assert finals.run().state == "done" and _card_lines(capsys) == []  # 全部沿用：一片都沒開，就沒有紀錄
 
 
 @pytest.mark.parametrize("part,trouble", [("real", "changed"), ("nearby", "stop")])  # 兩段走同一支 run_rooms，一段配一種原因
@@ -558,26 +569,38 @@ def test_processor_fallback_still_takes_one_room_at_a_time(tmp_path: Path, finis
         assert finals.attached(status, part) == finals.attached(finals.control, part)
 
 
+class _Together:
+    """只說同時幾間、收得到停止訊號的計算器替身；什麼都不算。"""
+
+    def __init__(self, at_once: int) -> None:
+        self.at_once = at_once
+        self.stop: Callable[[], bool] = lambda: False
+
+    def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
+        assert workers == WORKERS // self.at_once  # 原本准 6 支，幾間平分
+        yield from ()
+
+    def rooms_at_once(self, rooms: int, max_workers: int) -> int:
+        return self.at_once
+
+    def stopping_on(self, stop: Callable[[], bool]) -> StageOneComputeFunction:
+        self.stop = stop
+        return self
+
+    def stopped_within(self, seconds: float) -> bool:
+        end = time.monotonic() + seconds
+        while not self.stop() and time.monotonic() < end:
+            time.sleep(.005)
+        return self.stop()
+
+
 @pytest.mark.parametrize("error", [IdentityChanged("程式換過"), UserStopped(), KeyboardInterrupt()])
 def test_room_finishing_while_the_others_are_stopped_is_still_handed_back(error: BaseException) -> None:
     """一間要全部停下時，旁邊那間收到停止訊號、但自己剛好算完：成果照樣交回去存，往上丟的是原來那個錯，沒開的不再開。"""
-    from threading import Barrier, Event
+    from threading import Barrier
     from aosr.search.stage_one_rooms import run_rooms
     together, started, handed = Barrier(2, timeout=10), list[int](), list[tuple[int, object]]()
-
-    class Two:
-        def __init__(self) -> None:
-            self.stop: Callable[[], bool] = lambda: False
-        def __call__(self, jobs: Sequence[CandidateJob], workers: int) -> Iterator[StageOneComputed]:
-            assert workers == 3  # 原本准 6 支，兩間對分
-            yield from ()
-        def rooms_at_once(self, rooms: int, max_workers: int) -> int:
-            return 2
-        def stopping_on(self, stop: Callable[[], bool]) -> StageOneComputeFunction:
-            self.stop = stop
-            return self
-
-    compute = Two()
+    compute = _Together(2)
 
     def run(number: int, each: StageOneComputeFunction) -> str:
         started.append(number)
@@ -585,14 +608,42 @@ def test_room_finishing_while_the_others_are_stopped_is_still_handed_back(error:
         together.wait()
         if number == 1:
             raise error
-        pause = Event()
-        for _ in range(1000):
-            if compute.stop():
-                return "算完"
-            pause.wait(.01)
+        if compute.stopped_within(10):
+            return "算完"
         raise ComputeFailed("沒有收到停止")
 
     with pytest.raises(type(error)) as caught:
         run_rooms((1, 2, 3), run, lambda number, found: handed.append((number, found)), compute=compute,
                   max_workers=WORKERS, check_stop=lambda: None)
     assert caught.value is error and handed == [(2, "算完")] and sorted(started) == [1, 2]
+
+
+@pytest.mark.parametrize("rooms,error", [((1, 2, 3, 4, 5), IdentityChanged("程式換過")), ((1, 2, 3), IdentityChanged("程式換過")),
+                                         ((1, 2, 3, 4, 5), UserStopped())])
+def test_halt_reaches_the_other_rooms_while_the_main_thread_is_still_saving(rooms: tuple[int, ...], error: Exception) -> None:
+    """第一間正在存檔時第三間要全部停下：第二間當場收到、存完不再開新的，往上丟的是第三間那個，不是第二間被連帶停下的。"""
+    from threading import Event
+    from aosr.search.stage_one_rooms import run_rooms
+    compute, saving, noticed = _Together(3), Event(), list[bool]()
+    started, handed = list[int](), list[tuple[int, object]]()
+
+    def run(number: int, each: StageOneComputeFunction) -> str:
+        started.append(number)
+        if number == 1:
+            return "算完"
+        assert saving.wait(10)
+        if number == 3:
+            raise error
+        compute.stopped_within(10)
+        raise UserStopped()
+
+    def settle(number: int, found: object) -> None:
+        handed.append((number, found))
+        saving.set()
+        noticed.append(compute.stopped_within(3))
+        time.sleep(.05)  # 讓第二間也停完：兩間都有錯可讀時，仍要認得哪個是原因
+
+    with pytest.raises(type(error)) as caught:
+        run_rooms(rooms, run, settle, compute=compute, max_workers=WORKERS, check_stop=lambda: None)
+    assert noticed == [True] and sorted(started) == [1, 2, 3]
+    assert caught.value is error and handed == [(1, "算完")]
