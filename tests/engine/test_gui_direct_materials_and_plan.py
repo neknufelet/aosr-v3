@@ -28,7 +28,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.materials import library
 from aosr.reporting.scheme import Scheme
 from tests.engine._construction_cases import construction
-from tests.engine._corner_zoning_cases import plan_document, scheme as cut_scheme
+from tests.engine._corner_zoning_cases import BACK_CUT, cell, constant, plan_document, scheme as cut_scheme
 from tests.engine._direct_gui_cases import VIEW, DirectPage, _direct_data, _direct_room, _direct_serve, _flags, _refused
 from tests.engine._gradient_gui_cases import NAME, SEARCH, SETTINGS, Record, _scheme
 from tests.engine._library_entry_cases import _ENTRY, FIXED, MEASURED, _fixed, _measured
@@ -349,6 +349,45 @@ def test_the_treatment_saved_on_a_slanted_wall_is_frozen_with_the_run(tmp_path: 
         frozen = Scheme.model_validate_json((data_dir / "gradient" / job_id / "scheme.json").read_bytes())
     assert frozen.scene.plan is not None and frozen.scene.plan.corner_materials is not None
     assert frozen.scene.plan.corner_materials["front_left"].material.model_dump(mode="json") == treatment
+
+
+# ---- 整塊在切角外的分區，與排不進這間房的切面（#2243） ----
+
+def _clipped(tmp_path: Path, inside: str, outside: str = "search") -> Path:
+    """後左切一角：左牆 2.4 公尺之後那一區整塊在切角外。右牆照原本的牆不動。"""
+    plan = plan_document(cuts={"back_left": BACK_CUT}, corner_materials={"back_left": {"material": constant(5000.0)}})
+    room = cut_scheme("clipped", plan, side_wall_zones=[cell("in", (0.0, 2.4), (0.0, 1.5), 5000.0), cell("out", (2.4, 3.0), (0.0, 1.5), 5000.0)])
+    return _direct_room(tmp_path / "data", room, DesignSettings.model_validate({"scheme_id": "clipped", "zones": {
+        "y0": {"in": {"mode": inside}, "out": {"mode": outside}}}}))
+
+
+def test_a_searched_zone_outside_the_room_neither_stops_the_page_nor_searches_alone(tmp_path: Path) -> None:
+    """切角外那一區設成搜尋：房裡還有一區在搜就照開；只剩它一區，預覽當場講是哪一區、為什麼，一個服務都沒開。"""
+    with _direct_serve(_clipped(tmp_path / "some", "search")) as page:
+        assert page.start(page.shown("clipped")).status_code == 200 and len(page.launcher.launched) == 1
+    with _direct_serve(_clipped(tmp_path / "none", "keep_original")) as page:
+        said = _refused(page.plan("clipped"), 400, "unsupported")
+        assert said.startswith("左牆") and "在房間裡沒有牆面" in said and "沒有一區可以搜" in said and "y0" not in said
+        assert _nothing_opened(page)
+
+
+@pytest.mark.parametrize(("zone", "cut", "word"), [("out", (0.05,), "不在房間殼裡"), ("in", (0.1, 50.0), "超過房間那個方向的深度")])
+def test_the_preview_refuses_cuts_the_room_cannot_take(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zone: str, cut: tuple[float, ...], word: str) -> None:
+    """切面跟這間房對不上（排到沒有牆的那一區，或比房間還深）：計算一開始就會停的，預覽就要講，用牆名、不露代號。"""
+    from aosr.geometry.patch_keys import patch_key
+    from aosr.gradient import direct_cuts, direct_plan
+
+    def misplaced(setup: direct_plan.SearchSetup) -> direct_cuts.WallCuts:
+        found = direct_cuts.wall_cuts(setup)
+        return found._replace(slabs=found.slabs | {patch_key(f"y0@{zone}"): (cut, cut[-1])})
+
+    with _direct_serve(_clipped(tmp_path, "search")) as page:
+        assert page.plan("clipped").status_code == 200
+        monkeypatch.setattr("aosr.gui.gradient_direct.wall_cuts", misplaced)
+        said = _refused(page.plan("clipped"), 400, "unsupported")
+        assert "左牆" in said and word in said and not re.search(r"y0|面片|'|_", said), said
+        assert _nothing_opened(page)
 
 
 # ---- 深度上限與選料紀錄 ----

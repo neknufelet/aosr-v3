@@ -9,6 +9,8 @@
 3. 有空腔的那一片至少要三片薄層，空腔調不調都一樣，固定不搜的貼材也算。不夠就把最厚那一片等分到夠；薄到不能再分的，
    材料的面不動，改在房間那一側多留一片空氣。
 
+房間裡沒有牆面的那一片（整塊落在切角外，或窄到併進隔壁）什麼都不收：不切、沒有上限、不算有布或空腔，也不動隔壁（#2243）。
+
 排不出來（例如兩種布隔不到最小間距）就丟 :class:`~aosr.gradient.direct_plan.UnsupportedDirectScheme`，不移布、不換算法。
 這裡只算位置，不載入 JAX、不切網格。
 """
@@ -251,10 +253,10 @@ def _split(inside: list[float], short: int) -> list[float]:
 
 
 def wall_cuts(setup: SearchSetup) -> WallCuts:
-    """整間房每一片的切面；沒有任何東西佔深度的片上限是 0。"""
+    """整間房每一片的切面；沒有任何東西佔深度的片、房間裡沒有牆面的片，上限都是 0。"""
     walls, placed, targets = named_materials(setup.room.kept), setup.placed, reachable_targets(setup)
-    wants = {name: _fixed_wants(placed.get(name, walls[name])) if name in setup.fixed else _surface_wants(setup, name, targets[name], walls[name])
-             for name in setup.room.names.values()}
+    wants = {name: _NOTHING if name in setup.room.absent else _fixed_wants(placed.get(name, walls[name])) if name in setup.fixed
+             else _surface_wants(setup, name, targets[name], walls[name]) for name in setup.room.names.values()}
     slabs = {}
     for _, group in itertools.groupby(sorted(setup.room.names, key=lambda key: key[0].wall_name()), key=lambda key: key[0].wall_name()):
         keys = list(group)

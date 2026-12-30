@@ -149,21 +149,24 @@ def test_a_zone_with_one_material_has_no_second_start(two: Page) -> None:
     assert two.start(shown).status_code == 200 and len(two.launcher.launched) == 1
 
 
-def test_a_second_start_that_cannot_be_laid_out_does_not_stop_the_first(two: Page, monkeypatch: pytest.MonkeyPatch) -> None:
-    """第 2 種起點是程式挑的：它排不出來就只開第 1 種並講原因，不把整間擋掉。"""
-    from aosr.gradient.direct_cuts import wall_cuts
-    from aosr.gradient.direct_plan import UnsupportedDirectScheme
+@pytest.mark.parametrize("refused_by", ["cuts", "room"])
+def test_a_second_start_that_cannot_be_laid_out_does_not_stop_the_first(two: Page, monkeypatch: pytest.MonkeyPatch, refused_by: str) -> None:
+    """第 2 種起點是程式挑的：它排不出來（或排出來的切面跟這間房對不上，#2243）就只開第 1 種並講原因，不把整間擋掉。"""
+    from aosr.gradient.direct_cuts import WallCuts, wall_cuts
+    from aosr.gradient.direct_plan import SearchSetup, UnsupportedDirectScheme
 
     seen: list[object] = []
 
-    def second_breaks(setup: object) -> object:
+    def second_breaks(setup: SearchSetup) -> WallCuts:
         seen.append(setup)
-        if len(seen) > 1:
+        if len(seen) > 1 and refused_by == "cuts":
             raise UnsupportedDirectScheme("考卷說第二種排不出來")
-        return wall_cuts(setup)  # type: ignore[arg-type]  # expires=2027-06-26 reason=考卷只轉手，不看它的型別
+        found = wall_cuts(setup)
+        return found if len(seen) == 1 else found._replace(slabs=dict.fromkeys(found.slabs, ((50.0,), 50.0)))
     monkeypatch.setattr("aosr.gui.gradient_direct.wall_cuts", second_breaks)
     shown = two.shown()
-    assert len(seen) == 2 and _runs(shown) == [("卡 1", FIRST)] and "考卷說第二種排不出來" in str(shown["fewer_reason"])
+    word = {"cuts": "考卷說第二種排不出來", "room": "超過房間那個方向的深度"}[refused_by]
+    assert len(seen) == 2 and _runs(shown) == [("卡 1", FIRST)] and word in str(shown["fewer_reason"])
 
 
 def test_a_picked_card_or_the_processor_opens_one(two: Page) -> None:

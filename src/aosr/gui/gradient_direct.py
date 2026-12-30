@@ -41,10 +41,11 @@ from starlette.responses import JSONResponse, Response
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.gradient.direct_cuts import wall_cuts
-from aosr.gradient.direct_plan import UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.direct_cuts import WallCuts, wall_cuts
+from aosr.gradient.direct_plan import SearchRoom, UnsupportedDirectScheme, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
@@ -73,6 +74,7 @@ from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.materials.search_library import SearchMaterials, user_fixed_entries
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_coordinates import scheme_slab_room
 
 if TYPE_CHECKING:
     from aosr.gui.gradient_jobs import GradientJobs
@@ -239,9 +241,21 @@ class Prepared(NamedTuple):
     notes: tuple[str, ...]
 
 
+def _check_room(room: SearchRoom, cuts: WallCuts, places: Mapping[str, str]) -> None:
+    """切面放不放得進這間房：跟計算行程交給網格的同一道檢查（面片、切面、深度上限、喇叭與座位）。頻率軸要排好評分才知道，
+    這裡只放一個合法的數字佔位，不核。對不上的牆寫畫面上的叫法。"""
+    try:
+        scheme_slab_room(room.scheme, cuts.slabs, frequencies_hz=(FEM_GEOMETRIC_CROSSOVER_CAP_HZ,), source_version="preview")
+    except ValueError as error:
+        text = str(error)
+        for (surface, zone), name in room.names.items():
+            text = text.replace(f"面片 {surface.wall_name()} {zone!r}", places.get(name, name))
+        raise UnsupportedDirectScheme(f"切面跟這間房對不上：{text}") from error
+
+
 def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, materials: SearchMaterials, entries: tuple[LibraryEntry, ...],
                   places: Mapping[str, str]) -> None:
-    """跟計算行程開跑時同一支排一次設定與切面：排不出來就當場講是哪一區，不等按下開始才失敗。不切網格、不求解。"""
+    """跟計算行程開跑時同一支排一次設定、切面與房間輸入：排不出來就當場講是哪一區，不等按下開始才失敗。不切網格、不求解。"""
     inputs = StartRequest(
         input_version="preview", scheme_path="", purpose=scheme.purpose, settings_path="", capabilities_path=str(jobs.capabilities),
         presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
@@ -250,7 +264,7 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
         fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
-        wall_cuts(search_setup(room, inputs, this_run(materials, inputs, fixed)))
+        _check_room(room, wall_cuts(search_setup(room, inputs, this_run(materials, inputs, fixed))), places)
     except UnsupportedDirectScheme as error:
         if error.surface is None:
             raise

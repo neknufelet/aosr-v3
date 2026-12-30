@@ -17,10 +17,11 @@ from aosr.config.paths import config_path
 from aosr.config.room_shell_import import load_room_shell_import_settings
 from aosr.geometry.patch_keys import (
     FREQUENCY_UNIT, LENGTH_UNIT, BoundaryKey, CornerWall, PatchKey, PatchKeys, PointHex, SlabMeshSettings, SlabRoomInput,
-    boundary_patches, points_hex, slab_room_input, surface_id,
+    boundary_patches, points_hex, shell_patch_keys, slab_room_input, surface_id,
 )
 from aosr.geometry.plan_walls import PlanFrame, PlanWalls
 from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
+from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
@@ -135,14 +136,14 @@ def _patch_material(key: PatchKey, zones: Mapping[str, Sequence[SurfaceZone]] | 
                 if (isinstance(z, RectangleZone) and z.id == zone) or (not isinstance(z, RectangleZone) and not zone))
 
 
-def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[float], float]], *, frequencies_hz: Sequence[float],
-                     source_version: str, mesh: SlabMeshSettings | None = None) -> SlabRoomInput:
-    """方案 → 直解的幾何輸入（``SlabRoomInput.v1``）；``slabs`` 每一片給（切面離牆幾公尺, 深度上限），沒有薄層的給空的。
+def _weld_m() -> float:
+    """焊接距離：比它短的邊併進隔壁。"""
+    return load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
 
-    長方形與切角的平面都收。牆、分區、斜牆分區、網格的頻率上限、每波長格數、亂數種子與焊接距離都跟正式 04 組有限元素時同一份；
-    ``mesh`` 只給考卷換粗一點的網格用。"""
-    scene, plan = scheme.scene, scheme.scene.plan
-    weld = load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
+
+def scheme_room_shell(scheme: Scheme) -> RoomShell:
+    """方案 → 直解用的房間殼，長方形與切角的平面都收；牆、分區、斜牆分區與焊接距離都跟正式 04 組有限元素時同一份。"""
+    scene, plan, weld = scheme.scene, scheme.scene.plan, _weld_m()
     if plan is None:
         frame = PlanFrame(Wall.X0.wall_name(), scene.room_m)
         walls, limits = PlanWalls.rectangle(*frame.depth_width()), replace(plan_limits(), min_wall_m=weld)
@@ -152,14 +153,28 @@ def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[flo
              for wall, zones in (scene.surface_zones_by_wall or {}).items()}
     corners = {corner: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones)
                for corner, zones in ordered_corner_zones(None if plan is None else plan.corner_zones)}
-    shell = zoned_room_shell(walls, scene.room_m.Lz, limits, frame, {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld,
-                             corner_zones=corners)
+    return zoned_room_shell(walls, scene.room_m.Lz, limits, frame, {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld,
+                            corner_zones=corners)
+
+
+def scheme_absent_patches(scheme: Scheme) -> frozenset[PatchKey]:
+    """方案寫了、房間裡卻沒有牆面的面片：整塊落在切角外，或窄到併進隔壁。照 :func:`scheme_slab_room` 用的同一個房間殼認，
+    不另外比面積或座標。"""
+    return frozenset(scheme_patch_keys(scheme)) - shell_patch_keys(scheme_room_shell(scheme))
+
+
+def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[float], float]], *, frequencies_hz: Sequence[float],
+                     source_version: str, mesh: SlabMeshSettings | None = None) -> SlabRoomInput:
+    """方案 → 直解的幾何輸入（``SlabRoomInput.v1``）；``slabs`` 每一片給（切面離牆幾公尺, 深度上限），沒有薄層的給空的。
+
+    房間殼見 :func:`scheme_room_shell`；網格的頻率上限、每波長格數、亂數種子與焊接距離都跟正式 04 組有限元素時同一份；
+    ``mesh`` 只給考卷換粗一點的網格用。"""
     sources, receivers = scheme_points(scheme)
     return slab_room_input(
-        shell, source_version=source_version, keys=scheme_patch_keys(scheme), slabs=slabs, sources=sources, receivers=receivers,
+        scheme_room_shell(scheme), source_version=source_version, keys=scheme_patch_keys(scheme), slabs=slabs, sources=sources, receivers=receivers,
         frequencies_hz=frequencies_hz, length_unit=LENGTH_UNIT, frequency_unit=FREQUENCY_UNIT,
-        mesh=mesh or SlabMeshSettings(FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_ELEMENTS_PER_WAVELENGTH, scene.sound_speed_m_s,
-                                      FEM_MESH_RANDOM_SEED, weld))
+        mesh=mesh or SlabMeshSettings(FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_ELEMENTS_PER_WAVELENGTH, scheme.scene.sound_speed_m_s,
+                                      FEM_MESH_RANDOM_SEED, _weld_m()))
 
 
 def _patch_names[K: BoundaryKey](materials: Mapping[K, object]) -> tuple[str, ...]:
