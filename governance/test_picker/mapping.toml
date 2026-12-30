@@ -146,6 +146,13 @@ reason = "瀏覽器清理順序的考卷會掃描整棵考卷樹，新增、刪�
 scan = true
 
 [[map]]
+paths = ["tests/*.py"]
+tests = ["tests/test_no_new_test_imports.py"]
+source = "人工"
+reason = "考卷互借的守衛比整棵考卷樹的匯入，任何考卷或輔助檔的改動都要跑。"
+scan = true
+
+[[map]]
 paths = ["governance/test_picker/*"]
 tests = ["tests/test_related_tests.py"]
 source = "人工"
