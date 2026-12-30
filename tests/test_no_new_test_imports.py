@@ -283,10 +283,10 @@ def test_a_small_file_moved_and_renamed_is_matched_by_its_content(repo: GitSandb
 
 
 def test_two_files_of_one_name_are_not_paired_by_name(repo: GitSandbox) -> None:
-    """同名兩支刪、兩支增：檔名講不出誰是誰，內容又不像，就都算新的。"""
+    """同名兩支刪、兩支增：檔名講不出誰是誰，內容又不像，就都算新的。兩支舊的都借過，配錯哪一支都會少報。"""
     long = "".join(f"line_{number} = {number}\n" for number in range(40))
     first, second, third, fourth = (under(folder, "test_x.py") for folder in "abcd")
-    publish(repo, {p(first): BORROW + long, p(second): long})
+    publish(repo, {p(first): BORROW + long, p(second): BORROW + long})
     commit(repo, {p(first): None, p(second): None, p(third): BORROW, p(fourth): BORROW + "assert value\n"})
     assert new_borrows(repo.root, {}) == [borrow(third), borrow(fourth)]
 
