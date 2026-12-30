@@ -34,8 +34,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import starmap
@@ -432,16 +431,14 @@ class DeviceError(RuntimeError):
 _TRIES = 8
 
 
-def _insist(step: Callable[[], object]) -> list[BaseException]:
-    """把收尾的一步做到它好好回來為止，最多 ``_TRIES`` 次；回途中的每一個錯。交進來的都要能接著做：做過的那一半再叫不會重做。"""
-    troubles = list[BaseException]()
-    while len(troubles) < _TRIES:
+def _insist(step: Callable[[], object], troubles: list[BaseException]) -> None:
+    """把收尾的一步做到它好好回來為止，最多 ``_TRIES`` 次；途中的每一個錯都記進 ``troubles``。交進來的都要能接著做：做過的那一半再叫不會重做。"""
+    for _ in range(_TRIES):
         try:
             step()
-            break
+            return
         except BaseException as exc:
             troubles.append(exc)
-    return troubles
 
 
 def _foremost(troubles: Sequence[BaseException]) -> BaseException:
@@ -449,15 +446,40 @@ def _foremost(troubles: Sequence[BaseException]) -> BaseException:
     return next((trouble for trouble in troubles if not isinstance(trouble, Exception)), troubles[0])
 
 
-@contextmanager
-def _given_back(close: Callable[[], object]) -> Iterator[None]:
-    """裡面出了事就先 ``close`` 到完，再把原本那個錯原樣往外丟；收拾時又出錯、又被按中斷，都只附註在它後面，不蓋掉它。"""
+def _told(extra: BaseException) -> str:
+    """收拾時又遇到的那一個，附註在原本的錯後面怎麼寫。"""
+    what = "又有東西放不掉" if isinstance(extra, Exception) else "又被按中斷"
+    return "\n".join([f"收拾時{what}（{type(extra).__name__}: {extra}）", *getattr(extra, "__notes__", ())])
+
+
+def _put_away(close: Callable[[], object], failure: BaseException, troubles: list[BaseException], kept: list[list[str]]) -> None:
+    """``close`` 到完，途中遇到的全部附註在 ``failure`` 後面。被打斷就從頭再來：``close`` 接著做，附註從 ``kept``（它原本的附註）整份重寫，不會重複。"""
+    for _ in range(_TRIES):
+        try:
+            if not kept:
+                kept.append([*getattr(failure, "__notes__", ())])
+            _insist(close, troubles)
+            if troubles:
+                failure.__notes__ = [*kept[0], *map(_told, troubles)]
+            return
+        except BaseException as struck:
+            troubles.append(struck)
+
+
+def _given_back[Thing](close: Callable[[], object], work: Callable[[], Thing]) -> Thing:
+    """做 ``work``；出了事就先 ``close`` 到完，再把原本那個錯原樣往外丟；收拾時又出錯、又被按中斷，都只附註在它後面，不蓋掉它。
+
+    不寫成 ``with``：那樣一出事要先叫進 ``__exit__``，剛進去就會查中斷，那時候還沒有人接得住，丟出去的就變成中斷。這裡接到錯之後的每一次呼叫
+    都在 ``try`` 裡面，要記的兩份清單也在開工之前就備好；沒包住的只剩剛接到錯、與最後把它丟出去的那幾條，直譯器在那裡不查中斷。"""
+    troubles, kept = list[BaseException](), list[list[str]]()
     try:
-        yield
+        return work()
     except BaseException as failure:
-        for extra in _insist(close):
-            what = "又有東西放不掉" if isinstance(extra, Exception) else "又被按中斷"
-            failure.add_note("\n".join([f"收拾時{what}（{type(extra).__name__}: {extra}）", *getattr(extra, "__notes__", ())]))
+        try:
+            _put_away(close, failure, troubles, kept)
+        except BaseException as struck:
+            troubles.append(struck)
+            _put_away(close, failure, troubles, kept)
         raise
 
 
@@ -495,8 +517,7 @@ class Scope:
     def own[Thing](self, thing: Thing, release: Callable[[Thing], object]) -> Thing:
         """登記已經在手上的 ``thing`` 怎麼放，原樣交回；登記不成就當場放掉，往外丟的仍是登記不成的那個錯。"""
         back = partial(_hand_back, release, [thing])
-        with _given_back(back):
-            self.keep(back)
+        _given_back(back, partial(self.keep, back))
         return thing
 
     @property
@@ -509,7 +530,7 @@ class Scope:
         self._closed = True
         troubles = list[BaseException]()
         while self._held:
-            troubles += _insist(self._held[-1])
+            _insist(self._held[-1], troubles)
             self._held.pop()  # 放完才忘掉它：剛好在這兩步之間被打斷，再關一次還找得到
         if troubles:
             raise _foremost(troubles)
@@ -594,10 +615,13 @@ class Card:
         core = self.tools.core
         self._device = core.Device(0)
         self.enter()
-        with _given_back(self._scope.close):
+
+        def work() -> None:
             self._stream = self._scope.take(methodcaller("close"), self._device.create_stream)
             self.stream = int(self._stream.handle)
             self._kernels = self._compiled(core, _KERNELS, _KERNEL_NAMES)
+
+        _given_back(self._scope.close, work)
 
     def _usable(self) -> None:
         """隔離了的卡什麼都不再給：配置、編核心、交位址之前都先過這一關，不然新拿的那一份從此也還不掉。收尾那幾支不過，它們照舊安靜地什麼都不做。"""
@@ -612,10 +636,15 @@ class Card:
         if strict:
             _require_strict(options.as_bytes("nvrtc"), arch)
         building = Scope()
-        with _given_back(building.close):
+        self._scope.keep(building.close)  # 平常在這裡就收掉了；萬一沒收成，收那張卡的時候還找得到
+
+        def work() -> _Module:
             program = building.take(methodcaller("close"), core.Program, source, "c++", options)
             module = program.compile("cubin")
             building.close()  # 編好了才輪到它報自己放不掉；編不過或被按中斷，往外丟的是那一個
+            return module
+
+        module = _given_back(building.close, work)
         return {name: module.get_kernel(name) for name in names}
 
     def ready_exact(self) -> None:
@@ -641,7 +670,8 @@ class Card:
         也不再給人用。之後再叫就直接回，要不要放由叫的人看 ``_stranded``。"""
         if self._stranded or not self._busy:
             return
-        troubles = _insist(self.sync)
+        troubles = list[BaseException]()
+        _insist(self.sync, troubles)
         if not troubles:
             return
         trouble = _foremost(troubles)
@@ -655,9 +685,12 @@ class Card:
         """先等卡做完再放 ``scope`` 那一段：還排在工作序列裡的那幾步要用到它們。等的時候出錯或被按中斷，照樣全部放掉，往外丟的是那一個。"""
         if self._stranded or scope.done:
             return
-        with _given_back(partial(self._release_idle, scope)):
+
+        def work() -> None:
             self.sync()
             self._release_idle(scope)
+
+        _given_back(partial(self._release_idle, scope), work)
 
     def _release_idle(self, scope: Scope) -> None:
         self.settle()
@@ -692,12 +725,15 @@ class Card:
         kind, got = np.dtype(dtype), list[tuple[int, int]]()
         size, back = math.prod(shape) * kind.itemsize, partial(self._free, what, got)
         scope.keep(back)
-        with _given_back(back):
+
+        def work() -> DeviceArray:
             code, address = _fetch(got, partial(self.tools.runtime.cudaMalloc, size))
             self._must(code, f"{what}要 {size} 位元組")
             array = DeviceArray(what, int(address), kind, shape, order)
             self._live[array.address] = array
             return array
+
+        return _given_back(back, work)
 
     def _free(self, what: str, got: list[tuple[int, int]]) -> None:
         """還掉 ``got`` 裡的那一塊（配的時候回的錯誤碼與位址）；沒配成或還過的，再叫什麼都不做。卡上還有工作在排就先等到做完。"""
@@ -728,10 +764,12 @@ class Card:
 
     def _copy(self, what: str, to: int, source: int, count: int, kind: int, host: NDArray[np.generic]) -> None:
         """排進去、等搬完才回：主機那一塊回去之後可能馬上被改寫或放掉。從排進去之前就開始保護，哪一步出錯或被按中斷都等到做完才往外丟。"""
-        with _given_back(self.settle):
+        def work() -> None:
             self._lent.append(host)
             self._must(self.tools.runtime.cudaMemcpyAsync(to, source, count, kind, self.stream)[0], what)
             self.sync()
+
+        _given_back(self.settle, work)
 
     def write(self, array: DeviceArray, host: NDArray[np.generic]) -> None:
         """主機 → 顯存，整塊。"""
@@ -882,7 +920,8 @@ class _Columns:
     def build(self) -> None:
         card, matrix, columns = self._card, self._matrix, self.columns
         shape = matrix.size, columns
-        with _given_back(self.close):
+
+        def work() -> None:
             self._loads = card.empty(self._scope, "右側", np.complex128, shape)
             self.solutions = card.empty(self._scope, "解", np.complex128, shape)
             self._multiplied = card.empty(self._scope, "矩陣乘解", np.complex128, shape)
@@ -893,6 +932,8 @@ class _Columns:
             self._sums = card.empty(self._scope, "殘差的分組", np.complex128, (self._groups, columns))
             self._product = _Product(card, self._scope, matrix, self.solutions, self._multiplied)
             self._factor = _Factor(card, self._scope, matrix, self._right, self._left)
+
+        _given_back(self.close, work)
 
     def take(self, loads: NDArray[np.complex128]) -> None:
         """換一批右側（欄數一樣）。"""
@@ -1069,7 +1110,8 @@ class Contraction:
         self._bundles, self._rows, self._stored, self._pieces, self._blocks = len(packed.slices) - 1, rows, len(packed.values), pieces, blocks
         self._picked_host = np.empty((len(sampled), sources), dtype=np.complex128)
         self._products_host = np.empty((sources, seats, blocks), dtype=np.complex128)
-        with _given_back(self.close):
+
+        def work() -> None:
             card.ready_exact()
             self._sampled = card.upload(scope, "取樣的自由度", sampled)
             self._nodes = card.upload(scope, "縮約的自由度", packed.nodes)
@@ -1083,6 +1125,8 @@ class Contraction:
             self._parts = card.empty(scope, "小段的部分和", np.float64, (pieces, sources * seats, 8))
             self._picked = card.empty(scope, "取樣的解", np.complex128, (len(sampled), sources))
             self._products = card.empty(scope, "伴隨乘積", np.complex128, (sources, seats, blocks))
+
+        _given_back(self.close, work)
 
     def __call__(self, solutions: DeviceArray) -> tuple[NDArray[np.complex128], NDArray[np.complex128]]:
         """回（取樣那幾列、聲源那幾欄的解, ``[聲源, 座位, 係數]`` 的 ``uᵀ S_k w``）。
@@ -1188,19 +1232,23 @@ class ResidentSweep:
     def solve(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> SolvedColumns:
         """一個頻點全部右側的解（已經拉回主機）、逐欄殘差與修正步數。"""
         wave_number_squared, weights = self._numbers(coefficients, frequency_hz)
-        with _given_back(self.close):
+
+        def work() -> SolvedColumns:
             require_unregistered()
             with named_failure(frequency_hz):
                 found = self._solved(wave_number_squared, weights, frequency_hz)
                 solved = SolvedColumns(self._fetched(found), found.residuals, found.refinement_steps)
             require_within(solved, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
-        return solved
+            return solved
+
+        return _given_back(self.close, work)
 
     def solve_gradient(self, coefficients: NDArray[np.complex128], frequency_hz: float, wanted: Wanted) -> SolvedGradient:
         """一個頻點的聲壓要的那幾列與全部伴隨乘積：解留在顯存、就地縮約，整份解不拉回來。右側要先聲源、後座位。"""
         wave_number_squared, weights = self._numbers(coefficients, frequency_hz)
         wanted.check(self._slabs.size, len(self._names))
-        with _given_back(self.close):
+
+        def work() -> SolvedGradient:
             require_unregistered()
             with named_failure(frequency_hz):
                 contraction = self._contracting(wanted)
@@ -1208,7 +1256,9 @@ class ResidentSweep:
                 picked, products = contraction(found.solutions)
                 solved = SolvedGradient(SolvedColumns(picked, found.residuals, found.refinement_steps), products)
             require_within(solved.picked, self._names, frequency_hz=frequency_hz, limit=self.settings.max_relative_residual)
-        return solved
+            return solved
+
+        return _given_back(self.close, work)
 
     def _numbers(self, coefficients: NDArray[np.complex128], frequency_hz: float) -> tuple[float, NDArray[np.complex128]]:
         """還收不收題、組這一頻要的兩樣；都不碰卡，不合就照原樣丟，資源留著。"""
@@ -1313,7 +1363,10 @@ class ResidentSweep:
         self._closed = True
         self._loads = self._host = None
         card, self._card, self._matrix = self._card, None, None
-        with _given_back(self._scope.close):
+
+        def work() -> None:
             if card is not None:
                 card.enter()
             self._scope.close()
+
+        _given_back(self._scope.close, work)

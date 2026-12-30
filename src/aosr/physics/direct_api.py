@@ -851,8 +851,7 @@ class DirectSolver:
             if asked != held:
                 raise DirectContractError(f"{name}跟模型的不同（鍵與次序都要一樣）：收到 {asked}，模型是 {held}")
         require_supported(request.backend.backend)
-        with _given_back(partial(self.close_model, request.model_id)):
-            return model.run(request)
+        return _given_back(partial(self.close_model, request.model_id), partial(model.run, request))
 
     def close_model(self, model_id: str) -> None:
         """放掉一個模型的全部資源；已經放掉的可以再叫一次，不是這裡開的就報錯。"""

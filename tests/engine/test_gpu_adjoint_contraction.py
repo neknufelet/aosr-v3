@@ -1243,11 +1243,12 @@ type Point = tuple[CodeType, int]
 
 
 def _codes() -> list[CodeType]:
-    """``gpu_resident_sweep`` 裡管拿與放的每一支函式（連巢狀的），加上標準庫 ``with`` 的進與出。"""
+    """``gpu_resident_sweep`` 裡管拿與放的每一支函式（連巢狀的）、公開入口的那三支，加上標準庫 ``with`` 的進與出。"""
     from aosr.physics import gpu_resident_sweep as resident
 
     block = contextlib._GeneratorContextManager
-    found = [block.__enter__.__code__, block.__exit__.__code__]
+    found = [block.__enter__.__code__, block.__exit__.__code__, DirectSolver.solve.__code__, DirectSolver.close_model.__code__,
+             direct_api._OpenModel.close.__code__]
     for name, owner in vars(resident).items():
         if name in _HARMLESS or getattr(owner, "__module__", None) != resident.__name__:
             continue
@@ -1260,7 +1261,7 @@ def _codes() -> list[CodeType]:
 class _Press:
     """第 ``turn`` 次要執行 ``at`` 那一條指令之前按一次中斷；沒給 ``at`` 就只數。``when`` 說現在算不算數。
 
-    用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。
+    用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。剛進函式那一條（``RESUME``）它當成另一種事件。
 
     盯著的時候不准自動回收垃圾：上一輪被打斷的 ``with`` 要等回收才跑收尾，剛好落在這一輪，中斷就按到它身上去了。"""
 
@@ -1284,16 +1285,18 @@ class _Press:
         gc.disable()
         watch = sys.monitoring
         watch.use_tool_id(4, "test_gpu_adjoint_contraction")
-        watch.register_callback(4, watch.events.INSTRUCTION, self._before)
+        for event in (watch.events.INSTRUCTION, watch.events.PY_START):
+            watch.register_callback(4, event, self._before)
         self._codes = _codes() if self._at is None else [self._at[0]]
         for code in self._codes:
-            watch.set_local_events(4, code, watch.events.INSTRUCTION)
+            watch.set_local_events(4, code, watch.events.INSTRUCTION | watch.events.PY_START)
         return self
 
     def __exit__(self, *exc_info: object) -> None:
         for code in self._codes:
             sys.monitoring.set_local_events(4, code, 0)
-        sys.monitoring.register_callback(4, sys.monitoring.events.INSTRUCTION, None)
+        for event in (sys.monitoring.events.INSTRUCTION, sys.monitoring.events.PY_START):
+            sys.monitoring.register_callback(4, event, None)
         sys.monitoring.free_tool_id(4)
         gc.enable()
 
@@ -1407,11 +1410,30 @@ def test_an_interruption_between_getting_a_block_and_writing_it_down_loses_nothi
     assert len(clean.hits) > 30 and observed == {0, 1}
 
 
-def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """建到一半等卡失敗，收拾的時候在每一條指令前各按一次：一樣都不漏。
+# 原本的錯怎麼樣都留不住的只有這幾條：``_given_back`` 剛接到它、還沒記下它是誰；收完了、正把它原樣丟出去。直譯器在這幾條上不會去看有沒有按中斷。
+_EDGES = ("PUSH_EXC_INFO", "LOAD_GLOBAL", "CHECK_EXC_MATCH", "POP_JUMP_IF_FALSE", "STORE_FAST", "NOP",
+          "RAISE_VARARGS", "LOAD_CONST", "STORE_FAST", "DELETE_FAST", "RERAISE", "COPY", "POP_EXCEPT", "RERAISE")
+# 錯還在換成公開的名字（點名頻率、「顯卡不能用」），還沒開始收尾的那幾支。
+_NAMING = frozenset({"_GeneratorContextManager.__exit__", "ResidentSweep._contracting", "ResidentSweep._ready", "ResidentSweep.solve_gradient.<locals>.work"})
 
-    直譯器真的會去看中斷的那些位置，第一個錯也都還在：多半仍在最外層、中斷附註在後面；剛好按在收尾自己那幾條膠水指令上的，是中斷在外、第一個錯
-    在它的脈絡裡。"""
+
+def _only_the_edges_replace(first: BaseException, clean: _Press, run: Callable[[_Press], BaseException | None], when: Callable[[], bool]) -> None:
+    """出事之後跑過的每一條指令，第一次與最後一次跑到時各按一次：最外層仍是原本那個錯（型別、整句、根因），中斷剛好附註一次；例外只有 ``_EDGES``。"""
+    replaced, checked = set[Point](), _points(clean.hits, every=False)
+    for at, turns in clean.hits.items():
+        for press in [_Press(at, turn, when) for turn in {1, turns}]:
+            caught = run(press)
+            assert press.pressed and caught is not None, press.where
+            notes = "".join(note for error in _reasons(caught) for note in getattr(error, "__notes__", ()))
+            if list(map(repr, _reasons(caught))) != list(map(repr, _reasons(first))) or notes.count("按一次") != 1:
+                replaced.add(at)
+    found = [(code.co_qualname, step.opname, (code, step.offset) in checked) for code in {code for code, _ in replaced if code.co_qualname not in _NAMING}
+             for step in dis.get_instructions(code) if (code, step.offset) in replaced]
+    assert found == [("_given_back", name, False) for name in _EDGES]
+
+
+def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """建到一半等卡失敗，收拾的時候在每一條指令前各按一次：一樣都不漏，往外丟的仍是等卡那個錯。"""
     playing = list[FakeCuda]()
 
     def life(fake: FakeCuda) -> Steps:
@@ -1423,24 +1445,32 @@ def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypa
     def failed() -> bool:
         return len(playing[-1].calls) >= cast(int, playing[-1].fail_at)
 
-    clean, outside = _Press(when=failed), Counter[bool]()
+    clean = _Press(when=failed)
     first = _press_during(monkeypatch, life, clean)
-    assert "同步 失敗" in str(first) and not getattr(first, "__notes__", ())
-    checked = _points(clean.hits, every=False)
-    for at in clean.hits:
-        press = _Press(at, when=failed)
-        caught = _press_during(monkeypatch, life, press)
-        assert press.pressed and caught is not None, press.where
-        if at in checked:
-            outside[caught is not press.error] += 1
-            assert str(first) in [str(error) for error in _contexts(caught)], press.where
-            assert caught is press.error or "KeyboardInterrupt: 按一次" in "".join(caught.__notes__), press.where
-    assert outside[True] > 2 * outside[False] and len(clean.hits) > 200
+    assert first is not None and "同步 失敗" in str(first) and not getattr(first, "__notes__", ()) and len(clean.hits) > 200
+    _only_the_edges_replace(first, clean, lambda press: _press_during(monkeypatch, life, press), failed)
 
 
-def _contexts(error: BaseException) -> list[BaseException]:
-    """這個錯、丟它的時候正在處理哪一個錯，一路往前。"""
-    found = [error]
-    while (before := found[-1].__context__) is not None:
-        found.append(before)
-    return found
+@pytest.mark.parametrize("where", ["縮約算到一半", "編縮約的核心", "搬縮約的表"])
+def test_an_interruption_during_the_cleanup_never_replaces_the_public_error(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    """同一件事從公開入口看：``DirectSolver.solve`` 往外丟的仍是點名 40.0 Hz 的那個錯。後面兩種先在裡面收過一次，才換成公開的名字。"""
+    case, playing = _hand_case(), list[FakeCuda]()
+
+    def life(fake: FakeCuda) -> Steps:
+        solver = DirectSolver()
+        asked = _request(case, solver.open_model(case.fixed), need=True, backend=_formal())
+        fake.fail_at = turn
+        playing.append(fake)
+        return lambda: solver.solve(asked), solver.close
+
+    turn = 10**9
+    assert _press_during(monkeypatch, life, _Press()) is None
+    calls = playing[0].calls
+    compiled = len(calls) - calls[::-1].index("compile")
+    turn = {"縮約算到一半": calls.index("merge_pieces") + 1, "編縮約的核心": compiled, "搬縮約的表": calls.index("同步", compiled) + 1}[where]
+    clean = _Press(when=lambda: len(playing[-1].calls) >= turn)
+    first = _press_during(monkeypatch, life, clean)
+    assert isinstance(first, DirectSolveError if where == "縮約算到一半" else BackendUnavailable) and "40.0 Hz" in str(first)
+    assert isinstance(_reasons(first)[-1], LibraryFailure)
+    _only_the_edges_replace(first, clean, lambda press: _press_during(monkeypatch, life, press), lambda: len(playing[-1].calls) >= turn)
+    assert clean.hits[contextlib._GeneratorContextManager.__exit__.__code__, 0] == 1  # 整條路只剩換名字那一個 with；收尾的都不是
