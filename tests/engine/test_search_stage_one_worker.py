@@ -183,6 +183,23 @@ def test_linked_result_and_scheme_are_replaced_not_followed(tmp_path: Path, monk
     assert not job.result_path.is_symlink() and load_stage_one_result(job.result_path) == done.result != load_stage_one_result(saved)
 
 
+def test_result_swapped_for_a_link_right_before_reading_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """子行程寫完、父行程正要讀的那一刻，結果檔被換成連到別的檔的連結：不讀，這一席報沒算成。"""
+    worker, job = setup(tmp_path, monkeypatch)
+    original, planted = Path.read_text, list[Path]()
+
+    def read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        if path == job.result_path and not planted:
+            planted.append(path.replace(tmp_path / "elsewhere"))
+            job.result_path.symlink_to(planted[0])
+        return original(path, encoding, errors)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    with pytest.raises(ComputeFailed, match="結果讀回失敗"):
+        list(worker((job,), 1))
+    assert planted == [tmp_path / "elsewhere"] and job.result_path.is_symlink()
+
+
 def _sleeping_slice(tmp_path: Path) -> _Slice:
     return _Slice(0, subprocess.Popen(("sleep", "60"), start_new_session=True), tmp_path / "unused.stderr")
 

@@ -95,20 +95,16 @@ def _same_ruler(result: StageOneResult, shell: StageOneResult) -> None:
         raise ComputeFailed("三項低頻尺的量測或分數版本跟這一席的空殼驗證結果不同，不能並列")
 
 
-class LinkedResult(ComputeFailed):
-    """結果檔是連結：內容是別的檔的，那一份隨時會變或消失。"""
-
-
 def read_verified(store: SearchStore, job: CandidateJob, shell: StageOneResult, *, shown_only: bool = False) -> StageOneResult:
     """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支，附近擺位也是。
 
-    結果檔是連結就丟 :class:`LinkedResult`，由系統在打開的當下擋。``shown_only`` 只給不記帳的顯示用：每次都現讀現核、
+    結果檔是連結就不讀，由系統在打開的當下擋。``shown_only`` 只給不記帳的顯示用：每次都現讀現核、
     什麼都不存，連結指到的內容沒了當場就顯示讀不回，所以照舊看得到。"""
     try:
         result = load_stage_one_result(job.result_path if shown_only else OwnFile(job.result_path))
     except OSError as error:
         if error.errno == errno.ELOOP:
-            raise LinkedResult(f"「{job.result_path.name}」是連結，可能連到別間的檔，不讀") from error
+            raise ComputeFailed(f"「{job.result_path.name}」是連結，可能連到別間的檔，不讀") from error
         raise
     check_stage_one_result(result, job, store.search_id, store.identity)
     if result.low_frequency_axis != LowFrequencyAxis.VERIFICATION or result.scheme != job.scheme:
@@ -137,14 +133,12 @@ def _no_links(store: SearchStore, job: CandidateJob) -> None:
 def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunction, seconds: float | None,
                    shell: StageOneResult) -> RealWallsCheck:
     """已核對的存檔直接用（秒數沿用上次記的），壞掉、放錯、換了一把尺或缺席才重算。停止與程式換過照舊往外丟。
-    結果檔是連結就不沿用也不送算：它可能連到別間的錯誤紀錄，現在讀得到、等一下就沒了。
+    結果檔是連結就不沿用：它可能連到別間的錯誤紀錄，現在讀得到、等一下就沒了。連結還在就也不送算。
 
     ``shell`` 是這一席已核對的空殼驗證結果。"""
     job = real_walls_job(store, number)
     try:
         return _checked(store, number, read_verified(store, job, shell), seconds)
-    except LinkedResult:
-        raise
     except (OSError, ValueError, ComputeFailed, IdentityChanged):
         pass
     _no_links(store, job)
