@@ -39,7 +39,7 @@ from tests.engine import _corner_stage_three_cases as cases
 from tests.engine._corner_wall_stage_three_probe import WOOL, _short, six_model
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
-from tests.engine.test_material_gradient import _settings
+from tests.engine._material_gradient_cases import _settings
 from tests.engine.test_material_gradient_mount import _project
 
 type Record = dict[str, object]

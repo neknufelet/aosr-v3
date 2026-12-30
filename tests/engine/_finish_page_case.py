@@ -24,8 +24,9 @@ from aosr.physics.fem_reduced_store import manifest_path
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult, save_result
-from tests.engine.test_gui_gradient_browser import _axis_scheme, _data
-from tests.engine.test_gui_gradient_jobs import NAME, SEARCH, FakeLauncher, Record, _design, _finish, _folder, _jobs
+from tests.engine.test_gui_gradient_browser import _data
+from tests.engine._gradient_gui_cases import _axis_scheme, NAME, SEARCH, Record, _design, _finish, _folder, _jobs
+from tests.engine._fake_launcher import FakeLauncher
 
 ROOM = NAME          # 有最佳化材料紀錄的那一間
 OTHER = "demo-other"  # 別間：沒最佳化過

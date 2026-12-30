@@ -23,7 +23,7 @@ from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ, LowFrequencyAxis
 from aosr.config.material_gradient import load_material_gradient_settings, with_max_steps
 from aosr.config.paths import config_path
 from aosr.gradient import cli, endpoint_run, folder_files, result_documents, run
-from tests.engine.test_material_gradient_cli import OTHER_STEPS, PRESETS, _current_identity, _schemes
+from tests.engine._gradient_input_cases import OTHER_STEPS, PRESETS, _current_identity, _schemes
 from tests.engine.test_material_gradient_mount import _project
 
 

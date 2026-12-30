@@ -37,7 +37,7 @@ from aosr.gradient.six_category_chain import SixCategoryChainAux
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine import _material_gradient_templates_probe as probe
 from tests.engine._six_search_helpers import six_aux
-from tests.engine.test_material_gradient_templates import KEPT, OFFSETS, START
+from tests.engine._material_gradient_cases import KEPT, OFFSETS, START
 
 type Vector = NDArray[np.floating]
 type Score = Callable[[Vector], float]

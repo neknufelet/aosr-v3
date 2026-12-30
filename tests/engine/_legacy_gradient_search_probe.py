@@ -22,7 +22,7 @@ from tests.engine._gradient_probe_env import endpoint_probe_env
 
 
 def legacy_endpoint_copy(directory: Path, source: Path, name: str = 'legacy-endpoint') -> Path:
-    from tests.engine.test_material_gradient_cli import WAIT_S
+    from tests.engine._gradient_input_cases import WAIT_S
 
     target = directory / name / source.name
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("endpoint.json", "scheme-endpoint*.json"))

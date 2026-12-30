@@ -40,7 +40,7 @@ from aosr.search.store import SearchIdentity, SearchStore
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine._search_store_cases import settings_document
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_jax_compilation_cache import CACHE_SETTINGS
 
 NAME = "room"
@@ -619,7 +619,7 @@ def test_exec_constants_match_the_search_folder(tmp_path: Path) -> None:
 def test_zoned_scheme_is_flagged_before_the_form_and_taken_by_stage_two(tmp_path: Path) -> None:
     """分區牆的方案：表單前先講一句；第二階段預覽照收（窗、地毯照原樣算）。第一階段也收分區（老闆 12-04：用這間房
     自己的牆），這一份擋下它的是聲源不是全向，不是分區。"""
-    from tests.engine.test_gui_gradient_jobs import _scheme_document
+    from tests.engine._gradient_gui_cases import _scheme_document
 
     jobs = _jobs(tmp_path)
     assert jobs.facts(NAME)["zoned"] is None

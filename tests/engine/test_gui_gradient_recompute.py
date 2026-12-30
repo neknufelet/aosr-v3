@@ -26,7 +26,8 @@ from aosr.gui.gradient_jobs import ActionRefused
 from aosr.gui.jobs import JobManager
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import Record, nothing_written, write_job, write_search
-from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME, _jobs
 
 JOB, OTHER = "1" * 32, "2" * 32
 

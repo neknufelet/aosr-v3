@@ -16,7 +16,8 @@ from aosr.config.frequency_axis import FEM_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
 from aosr.gradient import material_gradient as search
 from aosr.physics.fem_reduced import BuildLedger, ReducedMatrices, ReducedModel
-from tests.engine.test_material_gradient import _designs, _objective_constants, _receivers
+from tests.engine.test_material_gradient import _objective_constants
+from tests.engine._material_gradient_cases import _designs, _receivers
 
 
 def model(rank: int = 16) -> ReducedModel:

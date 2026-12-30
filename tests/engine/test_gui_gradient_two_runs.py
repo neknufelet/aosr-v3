@@ -212,7 +212,7 @@ def test_a_different_question_is_never_joined(one: Page) -> None:
     one.finish(first)
     second = str(one.start(one.shown(family=WOOL_24, max_steps=7)).json()["job_id"])
     assert sorted(map(len, _groups(one))) == [1, 1]
-    from tests.engine.test_gui_gradient_jobs import _finish
+    from tests.engine._gradient_gui_cases import _finish
 
     _finish(one.data_dir, one.launcher, one.client.get(f"{JOBS}/{second}").json(), 1)
     one.start(one.shown(max_steps=7))

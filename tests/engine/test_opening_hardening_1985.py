@@ -38,7 +38,7 @@ from tests.engine._opening_cases import (
     CURTAIN, DOOR, GLASS, GYPSUM, OTHER_PANEL, PANEL, PLAIN, WINDOW, WOOL, Doc, design, front_zones, mounted, room, surface,
 )
 from tests.engine._zone_symmetry_room import NAME
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))
 LOCKED = "這一區是門窗，預設只准可拆的做法"

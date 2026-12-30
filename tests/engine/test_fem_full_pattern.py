@@ -24,7 +24,7 @@ from aosr.reporting.fem_reduced_scheme import export_operators
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine._parallel_full_solves_probe import _operators
+from tests.engine._full_operator_cases import _operators
 
 FREQUENCIES = (31.5, 40.0, 50.0, 63.0, 79.37)
 LIMIT = 1e-9  # 完整解殘差上限：這裡只組矩陣、不解，給多少都不影響

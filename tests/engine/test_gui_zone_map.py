@@ -17,7 +17,9 @@ from aosr.gui.zone_map import section_layers
 from aosr.materials.construction_models import Assembly, ConstantImpedance
 from aosr.physics.zone_fill import FILL_PREFIX
 from tests.engine._plan_page import plan_page
-from tests.engine.test_gui_gradient_jobs import NAME, FakeLauncher, _data, _jobs, _scheme
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME, _jobs, _scheme
+from tests.engine._fake_launcher import FakeLauncher
 
 Record = dict[str, object]
 
@@ -155,7 +157,7 @@ def test_a_fixed_zone_whose_library_entry_was_deleted_is_still_drawn_as_fixed(tm
     那一份實測板；材料庫刪掉那一筆之後，修前圖上認不出它、畫成保留原牆。"""
     from aosr.reporting.scheme import Scheme
     from tests.engine._surface_zone_cases import NEW
-    from tests.engine.test_gui_gradient_jobs import _scheme_document
+    from tests.engine._gradient_gui_cases import _scheme_document
 
     data_dir = _data(tmp_path)
     document = _scheme_document("zoned")

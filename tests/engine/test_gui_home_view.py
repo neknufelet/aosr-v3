@@ -28,7 +28,7 @@ from tests.engine._surface_zone_cases import ROOM_109, room109_quarters
 from tests.engine._input_page_steps import open_other_schemes
 from tests.engine._zone_tally_room import eight_faces
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser
-from tests.engine.test_gui_wall_words import Doc, _part2d_layout, _turned
+from tests.engine._wall_word_cases import Doc, _part2d_layout, _turned
 
 MOUNTED: dict[str, object] = {"kind": "mounted_on_wall", "layers": [
     {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 19100.0, "flow_resistivity_source": "density_table",

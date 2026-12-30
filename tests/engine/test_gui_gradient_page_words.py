@@ -19,7 +19,7 @@ from aosr.gui.systemd_launcher import LaunchFailed
 from tests.engine import _direct_page_case as case
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._old_job_case import Record
-from tests.engine.test_gui_gradient_jobs import STATUS
+from tests.engine._gradient_gui_cases import STATUS
 from tests.engine.test_gui_gradient_direct import JOBS, VIEW, _error, _served
 
 UNIT = f"aosr-gradient-{'1' * 32}-0"

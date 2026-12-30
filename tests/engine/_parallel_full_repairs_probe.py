@@ -27,8 +27,9 @@ from aosr.physics import fem_reduced_build as builder
 from aosr.physics.fem_reduced_boundary import BoundaryImpedances
 from aosr.physics.fem_full_batch import FullSolveBatch, FullSolveJob, _WorkerSolver, _init_worker, _solve_worker
 from aosr.physics.fem_reduced import FullOperators, FullSolver
+from tests.engine._full_operator_cases import WALLS, _operators
 from tests.engine._parallel_full_solves_probe import (
-    AXIS, SETTINGS, WALLS, _environment, _equal, _normal_time, _operators, _record_environment, _saved_pair,
+    AXIS, SETTINGS, _environment, _equal, _normal_time, _record_environment, _saved_pair,
 )
 
 

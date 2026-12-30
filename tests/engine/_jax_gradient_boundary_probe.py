@@ -18,7 +18,7 @@ from aosr.physics import geometric_early_jax as early, geometric_lane
 from aosr.physics.late_energy_jax import zoned_late_energy_arrays, zoned_late_energy_geometry
 from tests.engine import _geometric_early_jax_cases as case
 from tests.engine.test_late_energy_zones import ROOM, synthetic
-from tests.engine.test_material_gradient import DIFFERENCE_STEP
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP
 
 
 def late_gradients(dtype: str, quantity: str) -> dict[str, object]:

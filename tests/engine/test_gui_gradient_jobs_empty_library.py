@@ -11,7 +11,8 @@ import pytest
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gui.gradient_plan import GradientRequest
 from tests.engine._fake_launcher import FakeLauncher
-from tests.engine.test_gui_gradient_jobs import SEARCH, _data, _design, _jobs, _scheme
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import SEARCH, _design, _jobs, _scheme
 
 
 def test_empty_user_library_never_reads_the_frequency_axis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

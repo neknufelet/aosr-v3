@@ -23,7 +23,8 @@ from aosr.physics.fem_reduced import ReducedModel
 from aosr.physics.fem_reduced_jax import ReducedConstants, reduced_constants
 from aosr.scoring.gradient_objective_jax import GradientObjectiveArrays
 from tests.engine._material_gradient_gpu_probe import model
-from tests.engine.test_material_gradient import _objective_constants, _settings
+from tests.engine.test_material_gradient import _objective_constants
+from tests.engine._material_gradient_cases import _settings
 from tests.engine.test_material_gradient_mount import _project
 
 

@@ -17,7 +17,8 @@ from aosr.gui.zone_areas import draft_zone_areas
 from tests.engine import _zone_tally_room as room
 from tests.engine._plan_page import plan_page
 from tests.engine._zone_tally_room import CASES, NAME, Case, Record, Tally
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _jobs
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _jobs
 
 # 最佳化材料頁每一列自己的做法：門窗在那一頁的列裡是保留原牆（門窗另由 tally 講）。
 ROW_MODE = {"search": "search", "fixed": "fixed", "keep": "keep", "opening": "keep", "unknown": "unknown"}

@@ -12,8 +12,8 @@ from playwright.sync_api import Browser, Page, expect
 from aosr.reporting.scheme import Scheme
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _clean, _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _clean, _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, Record
 from tests.engine.test_gui_search_plan_axis_offset_browser import _centre
 from tests.engine.test_gui_search_plan_speakers_browser import _grab_left

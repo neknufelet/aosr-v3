@@ -35,7 +35,7 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._direct_case import scheme_document
 from tests.engine._finish_page_case import OTHER, ROOM, current_program
 from tests.engine._old_job_case import Record, compact, direct_job, write_job, write_search
-from tests.engine.test_gui_gradient_jobs import _finish
+from tests.engine._gradient_gui_cases import _finish
 
 
 def manager(data_dir: Path, launcher: FakeLauncher) -> GradientJobs:

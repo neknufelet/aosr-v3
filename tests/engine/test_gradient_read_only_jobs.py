@@ -38,7 +38,8 @@ from tests.engine._old_job_case import (
     OLD_TEXT, TAIL, Record, Snapshot, book, compact, nothing_written, old_header, old_job, read_only, snapshot, turn_old, write_direct_job,
     write_job, write_search,
 )
-from tests.engine.test_gui_gradient_jobs import NAME, _data, _jobs
+from tests.engine.test_gui_gradient_jobs import _data
+from tests.engine._gradient_gui_cases import NAME, _jobs
 
 FIRST, SECOND, HALF = "1" * 32, "2" * 32, "3" * 32
 BATCH = "a" * 32

@@ -33,7 +33,7 @@ from aosr.reporting.stage_three_plan import SIDE_WALL_SCATTERING_SOURCE, STAGE_T
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._six_category_plan_probe import plan_case
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._fake_launcher import FakeLauncher
 
 @pytest.fixture(scope="module")
 def capabilities() -> CapabilityTable:

@@ -19,8 +19,8 @@ from tests.engine._input_step import show_setup_tab
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve as _serve_input, browser as browser
 from tests.engine.test_gui_custom_mode_browser import _drag, _search, _sent
-from tests.engine.test_gui_gradient_browser import _clean, _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _clean, _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_input_room_section_browser import ROOM, _opened, _room, _write
 from tests.engine.test_gui_room_search import DAY, RANGE, _jobs, _mode, _mode_table, ready_project
 from tests.engine.test_gui_search_jobs import NAME, Record, _body

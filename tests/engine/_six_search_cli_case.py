@@ -17,10 +17,12 @@ from aosr.geometry.shoebox import Room
 from aosr.physics.fem_reduced import FullOperators, ReducedModel, export_room_operators
 from aosr.physics.fem_reduced_build import build_reduced_model
 from aosr.physics.fem_reduced_store import load_reduced, save_reduced
+from tests.engine._gradient_input_cases import CLI_ROOM
 from tests.engine._scheme_cache import shared_json
-from tests.engine.test_fem_reduced import AXIS, DENSITY, SEATS, SOUND_SPEED, SOURCES, TRAINING, _settings
+from tests.engine.test_fem_reduced import _settings
+from tests.engine._small_room_cases import AXIS, DENSITY, SEATS, SOUND_SPEED, SOURCES, TRAINING
 
-ROOM = Room(2.4, 1.8, 2.4)
+ROOM = CLI_ROOM
 # 終點正式 numpy 路徑需避開反射的浮點邊界；搜尋控制保留原房殼與原判準。
 ENDPOINT_ROOM = Room(2.5, 2., 2.)
 # 只給 slow_material_gradient_allowed_cli 用的情境房（#1468）。那支要三件事同時成立：①窗 20 ms 下 14 對（主位＋六個周圍點

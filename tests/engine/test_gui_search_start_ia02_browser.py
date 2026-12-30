@@ -16,8 +16,8 @@ from aosr.gui.input_setup import default_furniture
 from aosr.gui.params_view import advanced_default
 from tests.engine._search_speaker_setup_cases import flow_project
 from tests.engine.test_gui_browser import _open, browser as browser
-from tests.engine.test_gui_gradient_browser import _clean, _serve
-from tests.engine.test_gui_gradient_jobs import FakeLauncher
+from tests.engine._gradient_browser_cases import _clean, _serve
+from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_input_clear_undo_browser import _release
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_search_jobs import NAME, Record

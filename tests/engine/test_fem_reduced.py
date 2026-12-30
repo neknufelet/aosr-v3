@@ -24,13 +24,11 @@ import pytest
 from numpy.typing import NDArray
 
 from aosr.config.fem_reduced import ReducedModelSettings, load_reduced_model_settings
-from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, FEM_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
-from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.physics.fem_helmholtz import FrequencyWallImpedances, interpolate_pressure, point_source_load
+from aosr.geometry.shoebox import Point, Wall
+from aosr.physics.fem_helmholtz import interpolate_pressure, point_source_load
 from aosr.physics.fem_reduced import (
-    FullOperators, ReducedMatrices, ReducedModel, even_indices, evaluate_reduced, export_room_operators,
-    system_coefficients,
+    FullOperators, ReducedMatrices, ReducedModel, even_indices, evaluate_reduced, system_coefficients,
 )
 from aosr.physics.fem_reduced_build import build_reduced_model
 from aosr.physics import fem_reduced_store
@@ -39,48 +37,24 @@ from aosr.physics.fem_reduced_check import (
 )
 from aosr.physics.fem_reduced_store import load_reduced, manifest_path, save_reduced
 from tests.engine._fem_reduced_cache import shared_model
+from tests.engine._full_operator_cases import operators as operators
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
+from tests.engine._small_room_cases import (
+    AXIS as AXIS, DENSITY as DENSITY, ROOM as ROOM, SEATS as SEATS, SOUND_SPEED as SOUND_SPEED, SOURCES as SOURCES,
+    TRAINING as TRAINING, _materials as _materials,
+)
 
-DENSITY = 1.2
-SOUND_SPEED = 343.0
-ROOM = Room(1.6, 1.2, 1.0)
-SOURCES = {"left": Point(0.3, 0.3, 0.4), "right": Point(0.4, 0.8, 0.5)}
-SEATS = {"front": Point(1.2, 0.7, 0.6), "back": Point(1.0, 0.4, 0.3), "side": Point(1.3, 0.9, 0.5)}
-AXIS = FEM_LANE_FREQUENCIES_HZ[::2]
 TEST_STOP_RESIDUAL = 1.0e-3
 FREQUENCY_RULER = contract_value("fem_reduced_holdout_frequency_db")
 BAND_RULER = contract_value("fem_reduced_holdout_band_db")
 
 
-def _materials(seed: int, count: int) -> list[FrequencyWallImpedances]:
-    rng = np.random.default_rng(seed)
-    frequencies = np.asarray(AXIS)
-    rho_c = DENSITY * SOUND_SPEED
-    sets: list[FrequencyWallImpedances] = []
-    for _ in range(count):
-        walls: dict[Wall, tuple[complex, ...]] = {}
-        for wall in Wall.all():
-            resistance = math.exp(rng.uniform(math.log(1.5), math.log(60.0)))
-            reactance = rng.uniform(0.0, 5.0)
-            walls[wall] = tuple(complex(z) for z in rho_c * (resistance - 1j * reactance * 100.0 / frequencies))
-        sets.append(walls)
-    return sets
-
-
-TRAINING = _materials(1, 12)
 HOLDOUT = _materials(99, 2)
 
 
 def _settings() -> ReducedModelSettings:
     return load_reduced_model_settings(config_path("fem_reduced.toml")).model_copy(
         update={"stop_residual": TEST_STOP_RESIDUAL})
-
-
-@pytest.fixture(scope="module")
-def operators() -> FullOperators:
-    return export_room_operators(ROOM, SOURCES, SEATS, density_kg_m3=DENSITY, sound_speed_m_s=SOUND_SPEED,
-                                 physics_identity="phys-v1:" + "0" * 64,
-                                 max_frequency_hz=FEM_GEOMETRIC_CROSSOVER_CAP_HZ)
 
 
 @pytest.fixture(scope="module")

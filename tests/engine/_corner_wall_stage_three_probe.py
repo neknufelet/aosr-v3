@@ -44,7 +44,7 @@ from tests.engine import _corner_stage_three_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._zone_rom_case import SETTINGS
-from tests.engine.test_material_gradient import DIFFERENCE_STEP, _gradient_settings, _settings
+from tests.engine._material_gradient_cases import DIFFERENCE_STEP, _gradient_settings, _settings
 from tests.engine.test_material_gradient_mount import _project
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
 

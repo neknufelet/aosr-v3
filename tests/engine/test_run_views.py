@@ -24,7 +24,7 @@ from aosr.reporting.run_views import REFLECTION_MAX_ORDER, REFLECTION_WINDOW_MS,
 from aosr.reporting.run_views_field import FieldSolve, field_planes, listening_direction, solve_fem_with_field
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
-from tests.engine import _zone_rom_case as zone_case
+from tests.engine import _small_room_cases as zone_case
 from tests.engine.test_scheme_pipeline import _many_fem
 from tests.engine.test_three_lane_reports_batch import DENSITY, FEM_RECEIVERS, FEM_ROOM, FEM_SOURCES, SOUND_SPEED, WALLS
 

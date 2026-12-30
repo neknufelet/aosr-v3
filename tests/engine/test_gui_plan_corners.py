@@ -445,7 +445,7 @@ def _search_snapshot_back_left(tmp_path: Path, scheme_id: str) -> Doc:
 
     from aosr.config.paths import config_path
     from aosr.gui.search_jobs import SearchJobs
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     jobs = SearchJobs(tmp_path, launcher=FakeLauncher(), engine_commit="c" * 40,
                       capabilities=config_path("capabilities.toml"), scheme_lock=threading.Lock(), python="py")
@@ -801,7 +801,7 @@ def test_search_zone_non_auto_beats_auto_fills_on_preview_save_and_room_search(
     from aosr.config.paths import config_path
     from aosr.gui.app import GuiSettings, create_app
     from aosr.gui.search_jobs import SearchJobs
-    from tests.engine.test_gui_gradient_jobs import FakeLauncher
+    from tests.engine._fake_launcher import FakeLauncher
 
     scheme_id = f"priority-{'backing' if use_backing else 'mounted'}"
     doc, design_doc, expected_corner, expected_wall = _search_zone_priority_doc(scheme_id, use_backing=use_backing)

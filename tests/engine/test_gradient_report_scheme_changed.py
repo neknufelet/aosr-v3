@@ -15,7 +15,7 @@ from aosr.config.paths import config_path
 from aosr.gradient import report
 from aosr.gradient.run import GradientProject
 from tests.engine._material_gradient_zones_case import scheme
-from tests.engine.test_surrogate_original_walls import _with_wall
+from tests.engine._gradient_input_cases import _with_wall
 
 
 @pytest.mark.parametrize("edited", [False, True])

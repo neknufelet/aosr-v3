@@ -44,7 +44,8 @@ from aosr.materials import library, search_library
 from aosr.materials.construction_models import Assembly
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._opening_cases import CURTAIN
-from tests.engine.test_gui_gradient_jobs import FakeLauncher, _scheme
+from tests.engine._fake_launcher import FakeLauncher
+from tests.engine._gradient_gui_cases import _scheme
 from tests.engine.test_gui_zone_limits import PRESET, _cut
 from tests.engine.test_gui_zone_limits import _design as _limits_design
 

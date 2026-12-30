@@ -33,7 +33,7 @@ from aosr.scoring import six_category_jax as scoring
 from aosr.scoring.six_category_jax import SixCategoryConstants, six_category_costs
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._six_category_chain_probe import candidate_designs, model_for, single_measure
-from tests.engine.test_material_gradient import _settings
+from tests.engine._material_gradient_cases import _settings
 
 WHOLE, ZONE, TARGET = 'y0', 'x0@a', 'fixed:measured_no_imag'
 

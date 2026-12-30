@@ -50,7 +50,7 @@ from aosr.scoring.stage_one_objective_jax import objective_from_pressures
 from aosr.gradient import endpoint
 from aosr.gradient import material_gradient as gradient_search
 from tests.engine._full_gpu_fake import SingleFactor
-from tests.engine.test_fem_reduced import DENSITY, ROOM, SEATS, SOUND_SPEED, SOURCES
+from tests.engine._small_room_cases import DENSITY, ROOM, SEATS, SOUND_SPEED, SOURCES
 from tests.engine.test_material_gradient_endpoint import chain_operators, floor_case_pressures
 
 

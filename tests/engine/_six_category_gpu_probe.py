@@ -32,7 +32,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, six_category_costs
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._material_gradient_gpu_probe import model
-from tests.engine.test_material_gradient import _settings
+from tests.engine._material_gradient_cases import _settings
 from tests.engine.test_material_gradient_mount import _project
 
 
