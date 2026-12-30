@@ -366,6 +366,30 @@ def test_finished_real_walls_are_reused_and_only_the_missing_one_is_computed(tmp
     assert again.calls == [] and again.real_calls == [victim]
 
 
+def test_real_walls_file_linked_to_a_neighbour_is_not_computed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """真牆要寫的檔名連到旁邊那一間的結果：這一間記沒算成、不送算，旁邊那份一個位元組都不動；拿掉連結就補得回來。"""
+    store = refined_store(tmp_path, monkeypatch)
+    first = search.FakeCompute(store, monkeypatch)
+    done = refine(store, first)
+    beside, target = first.real_calls[:2]
+    saved, own = (store.refine_dir / f"refined-real-walls-trial-{number:06d}.json" for number in (beside, target))
+    before = saved.read_bytes()
+    for linked in (own, store.scheme_path_for(own), store.stderr_path_for(own)):
+        own.unlink(missing_ok=True)
+        linked.unlink(missing_ok=True)
+        linked.symlink_to(saved.name)
+        fake = search.FakeCompute(store, monkeypatch)
+        real = {seat.trial_number: seat.real_walls for seat in refine(store, fake).results}
+        check = real[target]
+        assert check is not None and check.state == "failed" and "連結" in check.reason
+        assert fake.real_calls == [] and saved.read_bytes() == before
+        assert all(item is None or item.state == "scored" for number, item in real.items() if number != target)
+        linked.unlink()
+    retry = search.FakeCompute(store, monkeypatch)
+    again = {seat.trial_number: seat.real_walls for seat in refine(store, retry).results}
+    assert retry.real_calls == [target] and again == {seat.trial_number: seat.real_walls for seat in done.results}
+
+
 @pytest.mark.parametrize("error,state", [(IdentityChanged("程式換過了"), "interrupted"), (KeyboardInterrupt(), "interrupted"),
                                          (UserStopped(), "interrupted")])
 def test_stop_and_changed_program_still_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
