@@ -53,7 +53,7 @@ expires = "2027-02-26"
 [[settings.allow]]
 path = "tests/engine/_gradient_probe_env.py"
 calls = 1
-reason = "刻意不帶：endpoint_probe_env 給終點探針用，探針要跟不繼承釘選的正式工作行程同一套指令集（#1051；test_six_category_endpoint.py::test_endpoint_probe_uses_worker_environment_without_cpu_pins 守這件事）。#1078 收尾時確認後把理由寫成這一類、另訂到期日。"
+reason = "刻意不帶：endpoint_probe_env 給終點探針用，探針要跟不繼承釘選的正式工作行程同一套指令集（#1051；test_direct_cli_worker_and_signals.py::test_endpoint_probe_uses_worker_environment_without_cpu_pins 守這件事）。#1078 收尾時確認後把理由寫成這一類、另訂到期日。"
 expires = "2027-02-26"
 
 [[settings.allow]]
@@ -105,32 +105,8 @@ reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器�
 expires = "2027-02-26"
 
 [[settings.allow]]
-path = "tests/engine/test_fem_reduced_jax.py"
-calls = 1
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_fem_reduced_zones.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_frequency_batch.py"
-calls = 1
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
 path = "tests/engine/test_geometric_early_jax.py"
 calls = 2
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_gpu_shared_constants.py"
-calls = 1
 reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
 expires = "2027-02-26"
 
@@ -177,73 +153,13 @@ reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器�
 expires = "2027-02-26"
 
 [[settings.allow]]
-path = "tests/engine/test_material_gradient.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_cli.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_endpoint.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
 path = "tests/engine/test_material_gradient_fixed_surface.py"
-calls = 2
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_gpu.py"
-calls = 2
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_loop.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_mount.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_templates.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_material_gradient_zones.py"
 calls = 1
 reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
 expires = "2027-02-26"
 
 [[settings.allow]]
 path = "tests/engine/test_mounted_on_wall.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_parallel_full_repairs.py"
-calls = 1
-reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_parallel_full_solves.py"
 calls = 1
 reason = "立卡前就在：這支檔裡至少有一處自己把三格處理器釘選帶進子行程（env.update 搭配各檔一份 _CPU_PIN_VARS 或同義寫法），但不一定每一處都帶；逐處改用共用小工具 forward_cpu_pins、刪掉自己那份在 #1078。"
 expires = "2027-02-26"
@@ -309,38 +225,8 @@ reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；�
 expires = "2027-02-26"
 
 [[settings.allow]]
-path = "tests/engine/test_six_category_chain.py"
-calls = 1
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_six_category_external_review.py"
-calls = 1
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_six_category_gpu.py"
-calls = 3
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_six_category_gpu_trace.py"
-calls = 2
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
 path = "tests/engine/test_six_category_jax.py"
 calls = 3
-reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
-expires = "2027-02-26"
-
-[[settings.allow]]
-path = "tests/engine/test_six_category_search.py"
-calls = 1
 reason = "立卡前就在：這支開的子行程沒帶三格處理器釘選；子行程的數字跟誰比、補了會不會反而讓兩邊環境不一致，要逐支看，在 #1078。"
 expires = "2027-02-26"
 

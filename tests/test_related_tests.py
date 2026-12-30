@@ -606,7 +606,7 @@ def test_change_passed_on_by_a_middle_test_reaches_the_last_caller(repo: GitSand
     assert plan["tests"] == sorted([*GOVERNANCE, SHARED, middle, last, renamed]), plan
 
 
-@pytest.mark.parametrize("name", ["gui_zone_elevation_browser", "scheme_pipeline", "gui_gradient_jobs"])
+@pytest.mark.parametrize("name", ["gui_zone_elevation_browser", "scheme_pipeline", "gui_browser"])
 def test_real_test_files_everyone_imports_run_everything(name: str) -> None:
     with GitTree(ROOT) as git, pytest.raises(tiers.Escalate, match="共用底座"):
         tiers.narrow(git, "HEAD", [entry(engine_test(name))], cloud_registry())
@@ -905,7 +905,7 @@ def test_lookalike_calls_that_write_nothing_pass_the_guard(monkeypatch: pytest.M
 
 @pytest.mark.parametrize("name", [
     "zone_design", "material_preferences", "scheme_store", "scheme_archive", "archive_delete", "scheme_view", "material_editor",
-    "gradient_records", "gradient_plan", "opening_contract", "search_openings", "stage_one_handoff", "surrogate_builds", "jobs",
+    "gradient_records", "gradient_plan", "opening_contract", "search_openings", "stage_one_handoff", "jobs",
     "result_list", "search_view", "app", "room_search", "placement_rows",
 ])
 def test_real_saved_format_files_run_everything(name: str) -> None:
