@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -43,7 +45,7 @@ from aosr.geometry.room_shell_mesh import covered_layer
 from aosr.geometry.slab_room_mesh import SlabRoomTopology
 from aosr.physics import gpu_factor
 from aosr.physics.fem_adjoint import DirectContractError as DirectContractError
-from aosr.physics.fem_adjoint import coefficient_sensitivity, gradient_differences, pressure_differences
+from aosr.physics.fem_adjoint import BasisBlock, coefficient_sensitivity, gradient_differences, pressure_differences
 from aosr.physics.fem_helmholtz import P2_PRODUCT_INTEGRATION_ORDER, POINT_SOURCE_STRENGTH
 from aosr.physics.fem_sheets import with_sheets
 from aosr.physics.fem_shell import assemble_shell_operators, facets_of, field_probe
@@ -54,7 +56,7 @@ from aosr.physics.fem_slabs import ColumnSweep, ReusedSystem, SlabSystem, Solved
 from aosr.physics.fem_slabs import DirectSolveError as DirectSolveError
 from aosr.physics.fem_slabs import SolverBackend as SolverBackend
 from aosr.physics.fem_sweep import FactorFactory
-from aosr.physics.gpu_resident_sweep import ResidentSweep
+from aosr.physics.gpu_resident_sweep import ResidentSweep, Wanted, _given_back, oversized
 
 FIXED_MODEL_VERSION = "FixedModel.v1"
 SWEEP_INPUT_VERSION = "SweepInput.v1"
@@ -707,6 +709,8 @@ def compare_along_sizes(candidate: SweepResult, reference: SweepResult, dc_dsize
 
 # ---- 求解 ----
 
+_LOG = logging.getLogger(__name__)
+
 # 匯入時就綁住：指名用這一支的，才走全程留在顯存的那一條；別的分解器只收得下主機的矩陣，照走原路。
 _CUDSS = gpu_factor.nvmath_factor
 
@@ -714,14 +718,16 @@ _CUDSS = gpu_factor.nvmath_factor
 class _OpenModel:
     """開著的模型：組裝器、右側與這一套求解的分解資源。右側另存可寫的一份，分解器的介面不收唯讀陣列。
 
-    指名正式 cuDSS 的走 :class:`~aosr.physics.gpu_resident_sweep.ResidentSweep`，矩陣在顯存裡組；其餘的在處理器組，逐頻的矩陣整場
-    重用同一張，跟分解資源一起放掉。"""
+    指名正式 cuDSS 的走 :class:`~aosr.physics.gpu_resident_sweep.ResidentSweep`，矩陣在顯存裡組、伴隨也在顯存裡縮約；其餘的在處理器
+    組，逐頻的矩陣整場重用同一張，跟分解資源一起放掉。"""
 
     def __init__(self, fixed: FixedModel) -> None:
         self.fixed = fixed
         self._system = slab_system(fixed)
         self._loads = [row.copy() for row in fixed.loads]
         self._sampling = fixed.samples.astype(np.complex128)  # 取樣每頻都要乘複數的解；先換一次，不讓每一頻各換一份
+        # 取樣碰得到哪幾個自由度也在這裡就定下來，之後一律從這一份看：交進來的陣列唯讀，形狀卻還改得動。
+        self._sampled = _frozen(np.flatnonzero(self._sampling.any(axis=0)))
         self._matrix: ReusedSystem | None = None
         self._sweep: ColumnSweep | ResidentSweep | None = None
 
@@ -745,6 +751,18 @@ class _OpenModel:
             self._matrix = ReusedSystem(self._system)
         return sweep.solve(self._matrix.at(coefficients, frequency), columns, names=names, frequency_hz=frequency)
 
+    def _on_card(self, blocks: Sequence[BasisBlock]) -> Wanted | None:
+        """伴隨留在顯存縮約要的那幾樣；回 None 就照舊把解拉回主機、用延長精度縮約，答案過同一把尺，只是慢。
+
+        退回去的有兩種：這一組一個自由度都沒碰到（沒有東西可縮），或位置表排不下（太大，或自由度的號碼超過 32 位元），後面這種留一句警告。"""
+        if not any(len(block.nodes) for block in blocks):
+            return None
+        too_big = oversized(blocks, self._sampled)
+        if too_big is not None:
+            _LOG.warning("伴隨縮約不上顯卡，退回處理器延長精度那一支（較慢）：%s", too_big)
+            return None
+        return Wanted(tuple(blocks), len(self.fixed.source_keys), self._sampled)
+
     def run(self, request: SweepInput) -> SweepResult:
         fixed, sweep = self.fixed, self._sweep_for(request.backend)
         frequencies, count = request.frequencies_hz, len(fixed.source_keys)
@@ -759,18 +777,27 @@ class _OpenModel:
             wanted = np.arange(len(whole)) if active is None else np.flatnonzero(active)
             blocks = [whole[index] for index in wanted.tolist()]
             slope = np.empty((*shape, len(blocks)), dtype=np.complex128)
+        on_card = None
         if isinstance(sweep, ResidentSweep):
             sweep.load(columns, names=names)
+            on_card = None if slope is None else self._on_card(blocks)
+        # 在卡上縮約的那條只拉回取樣碰得到的那幾列，其餘留零：取樣矩陣在那裡也是零，乘出來跟拉回整份解逐位相同。
+        forward = np.zeros((self._system.size, count) if on_card is not None else (0, 0), dtype=np.complex128)
         pressure, residual = np.empty(shape, dtype=np.complex128), np.empty((len(frequencies), len(names)))
         steps = []
         for index, frequency in enumerate(frequencies):
-            solved = self._solved(sweep, columns, names, request.coefficients[index], frequency)
-            forward, adjoint = solved.solutions[:, :count], solved.solutions[:, count:]
+            if isinstance(sweep, ResidentSweep) and on_card is not None and slope is not None:
+                solved, products = sweep.solve_gradient(request.coefficients[index], frequency, on_card)
+                forward[on_card.sampled] = solved.solutions
+                slope[index] = -self._system.scales(frequency)[wanted] * products
+            else:
+                solved = self._solved(sweep, columns, names, request.coefficients[index], frequency)
+                forward = solved.solutions[:, :count]
+                if slope is not None:
+                    slope[index] = coefficient_sensitivity(forward, solved.solutions[:, count:], blocks, self._system.scales(frequency)[wanted])
             pressure[index] = (self._sampling @ forward).T
             residual[index] = solved.residuals
             steps.append(solved.refinement_steps)
-            if slope is not None:
-                slope[index] = coefficient_sensitivity(forward, adjoint, blocks, self._system.scales(frequency)[wanted])
             if not np.all(np.isfinite(pressure[index])) or (slope is not None and not np.all(np.isfinite(slope[index]))):
                 raise DirectSolveError(f"直解出現非有限數：{frequency} Hz 的聲壓或導數")
         part = None if slope is None or active is None else ActiveDerivatives(coefficient_keys=fixed.coefficient_keys, mask=active, values=slope)
@@ -812,7 +839,7 @@ class DirectSolver:
         return model_id
 
     def solve(self, request: SweepInput) -> SweepResult:
-        """照輸入的頻率次序逐頻解。求解途中出任何事就放掉這個模型、識別作廢；輸入不合約定則只拒這一題。"""
+        """照輸入的頻率次序逐頻解。求解途中出任何事就放掉這個模型、識別作廢，往外丟的仍是那一件事；輸入不合約定則只拒這一題。"""
         model = self._models.get(request.model_id)
         if model is None:
             raise UnknownModelError("模型識別不是這裡開的，或已經關閉")
@@ -824,11 +851,7 @@ class DirectSolver:
             if asked != held:
                 raise DirectContractError(f"{name}跟模型的不同（鍵與次序都要一樣）：收到 {asked}，模型是 {held}")
         require_supported(request.backend.backend)
-        try:
-            return model.run(request)
-        except BaseException:
-            self.close_model(request.model_id)
-            raise
+        return _given_back(partial(self.close_model, request.model_id), partial(model.run, request))
 
     def close_model(self, model_id: str) -> None:
         """放掉一個模型的全部資源；已經放掉的可以再叫一次，不是這裡開的就報錯。"""
