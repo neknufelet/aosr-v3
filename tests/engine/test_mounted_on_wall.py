@@ -15,11 +15,16 @@ import sys
 from pathlib import Path
 from typing import cast
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from aosr.materials.construction_models import Assembly, ConstantImpedance, ConstructionNote, MountedOnWall, SurfaceMaterial
+from aosr.config.construction_environment import construction_environment
+from aosr.materials.construction import surface_impedance
+from aosr.materials.construction_models import (
+    AirLayer, Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, MeasuredImpedancePoint, MountedOnWall, PorousLayer, SurfaceMaterial,
+)
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._surface_zone_cases import ASSEMBLY, NEW, zone_document
@@ -180,11 +185,23 @@ def test_gradients_match_central_difference(tmp_path: Path) -> None:
         assert nonzero[name] == variables[name], (name, sorted(variables[name] - nonzero[name]))
 
 
-def test_template_is_not_rigid_and_wall_errors_are_prefixed(tmp_path: Path) -> None:
-    """樣板交給替身時不是剛性面；原牆的錯帶「原牆」前綴。"""
-    rows = cast(dict[str, object], _run("rejections", tmp_path))
-    assert cast(str, rows["bad_wall"]).startswith("原牆") and "超出手動試算範圍" in cast(str, rows["bad_wall"])
-    assert rows["rigid_mask"] == [False, True, True, True, True, True]
+def test_template_is_not_rigid_and_wall_errors_are_prefixed() -> None:
+    """原牆自己算不出來的錯帶「原牆」前綴，看得出不是新增的那幾層；同樣兩層貼在算得出的原牆上就有值。
+    （「交給替身時不是剛性面」那一半隨舊替身流程退役，#2216。）"""
+    from tests.engine import _direct_engine_cases as case
+
+    covering = Assembly.model_validate(ASSEMBLY).layers
+
+    def value(flow_resistivity: float) -> np.ndarray:
+        wall = Assembly(layers=(PorousLayer(thickness_m=.05, flow_resistivity_pa_s_m2=flow_resistivity, material_class="fibrous"),), backing="rigid")
+        air, ranges = construction_environment(density_kg_m3=1.2, sound_speed_m_s=343.)
+        frequencies = jnp.asarray(np.geomspace(20., 2000., 25))
+        return np.asarray(surface_impedance(MountedOnWall(layers=covering, wall=wall), frequencies, air=air, ranges=ranges)[0])
+
+    with case.doubles():
+        assert np.isfinite(value(10000.)).all()
+        with pytest.raises(ValueError, match="^原牆.*超出手動試算範圍"):
+            value(100.)
 
 
 @pytest.fixture(scope="module")
@@ -473,14 +490,23 @@ def test_gradient_report_material_text_has_no_codes(wall: dict[str, object]) -> 
     assert material_text(mounted).startswith("貼在原牆上的構造（房間側起 多孔層、空氣層；原牆 ")
 
 
-def test_single_precision_search_chains_keep_a_measured_wall_endpoint_inside_the_table(tmp_path: Path) -> None:
-    """Astra 補審第十批 #1121 r1-1：原牆是實測表、貼在原牆上，兩條搜尋鏈在單精度求值。表的端點在搜尋軸上、單精度捨入到表外，
-    修前原牆在端點換成底構造（x0 實部 412，既有入口 898／939）。修後梯度搜尋那一條與六類那一條（有限元素軸、報表軸、
-    無規入射的聯集軸）在兩個端點都等於既有入口（雙精度）照單精度的尺。"""
-    rows = cast(dict[str, object], _run("search_axes", tmp_path))
-    ends, start = cast(list[int], rows["ends"]), cast(int, rows["report_start"])
-    existing, existing_paris = _decode(rows["existing"]), _decode(rows["existing_paris"])
-    for key, at in (("chain", ends), ("fem", ends), ("normal", [end - start for end in ends]), ("paris", ends)):
-        value = _decode(rows[key])[at]
-        expected = (existing_paris if key == "paris" else existing)[ends]
-        np.testing.assert_allclose(value, expected, rtol=SINGLE_REL, atol=0, err_msg=key)
+def test_single_precision_search_chains_keep_a_measured_wall_endpoint_inside_the_table() -> None:
+    """Astra 補審第十批 #1121 r1-1：原牆是實測表、貼在原牆上，搜尋在單精度求值。表的兩個端點都在 1/24 倍頻程的搜尋軸上、
+    單精度會捨入到表外（下端捨小、上端捨大），修前原牆在端點換成底構造（x0 實部 412，正式入口 898／939）。
+    修後低頻、垂直、無規入射三路在兩個端點都等於正式入口（雙精度）照單精度的尺；保留整張表的那一面也是。"""
+    from tests.engine import _direct_engine_cases as case
+
+    axis = np.asarray([20. * 2. ** (k / 24.) for k in range(30)])
+    ends, start = [9, 13], 5
+    low, high = (float(axis[end]) for end in ends)
+    assert float(np.float32(low)) < low and float(np.float32(high)) > high
+    table = MeasuredImpedance(points=(MeasuredImpedancePoint(frequency_hz=low, real_pa_s_m=900., imag_pa_s_m=-100.),
+                                      MeasuredImpedancePoint(frequency_hz=high, real_pa_s_m=940., imag_pa_s_m=-50.)),
+                              base_assembly=Assembly(layers=(AirLayer(thickness_m=.1),), backing="air"), source_and_conditions="考卷假表")
+    with case.doubles():
+        found, expected = case.single_table_routes(table, axis, slice(start, 20))
+    assert set(found) == {f"{lane}:{face}" for lane in ("fem", "normal", "paris") for face in (0, 1)}
+    np.testing.assert_array_equal(expected["fem:1"][ends], [900. - 100.j, 940. - 50.j])
+    for key, value in found.items():
+        at = [end - start for end in ends] if key.startswith("normal") else ends
+        np.testing.assert_allclose(value[at], expected[key][at], rtol=SINGLE_REL, atol=0, err_msg=key)
