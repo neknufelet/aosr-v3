@@ -8,13 +8,15 @@
 ``endpoint.json`` v7。中途停下沒有 ``endpoint.json``；算好的那一份留在共用夾（:class:`aosr.gradient.formal_04.FormalStore`），重跑不重算，
 兩份工作指到同一個共用夾時同一份原牆也只算一次。
 
-匯出的方案檔（``scheme-endpoint.json``）使用者可能打開來改：寫之前先把要寫的內容摘要記在 ``scheme-endpoint-written.json``，重試時
-那個檔的內容跟收據、跟這次要寫的都不同，就停下來請人改名保留，不蓋掉（#2216）。
+匯出的方案檔（``scheme-endpoint.json``）使用者可能打開來改，所以從來不蓋（#2216）：內容就是這次要的就沿用那個檔、一個位元不動；
+檔不在才寫，而且只在那個名字還空著時落地；跟 ``scheme-endpoint-written.json``（最後一次匯出的摘要）一字不差、內容卻是舊的，先移開、
+核過移走的真的是那一份才換新的。其餘一律停下來請人改名保留。
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -22,6 +24,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, NamedTuple, cast
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,7 +50,7 @@ ORIGINAL_REPORT_FILE: Final = "stage-four-original.json"
 # 沒有指定共用夾時，算好的那一份放在搜尋資料夾裡：斷掉重試照樣沿用。
 FORMAL_DIR: Final = "formal-04"
 EXISTING_TEXT: Final = "這一份的終點已經算過；要重算請先把 endpoint.json 改名保留"
-# 匯出的方案寫出去之前記的收據。
+# 匯出的方案的收據。
 EXPORT_RECEIPT_FILE: Final = "scheme-endpoint-written.json"
 # 第一行是畫面上給人看的那一句，不放檔名（帶英文代號的整句會被畫面換成通用句）；檔名在第二行，留在每一步的紀錄裡。
 EDITED_EXPORT_TEXT: Final = f"匯出的方案跟程式寫出的內容不同，可能被改過，沒有蓋掉它；請先把那個檔改名保留，再重試終點\n要改名的檔：{EXPORTED_SCHEME_FILE}"
@@ -70,7 +73,7 @@ class EditedExport(FormalRunFailed, ValueError):
 
 
 class _ExportReceipt(BaseModel):
-    """最後一次寫出（或正要寫出）的匯出方案整份的 SHA-256。"""
+    """最後一次寫出或沿用的匯出方案整份的 SHA-256。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -137,35 +140,94 @@ def _enter(folder: Path, phase: EndpointPhaseName) -> None:
     write_json_atomic(folder / ENDPOINT_PHASE_FILE, EndpointPhase(phase=phase, started_at=now_text()))
 
 
-def _refuse_edited_export(folder: Path, scheme: Scheme) -> None:
-    """已經有匯出的方案時，只有程式自己寫的（跟收據一字不差）、或內容就是這次要寫的 ``scheme``（只差空白排版也算）才准換掉。
-    沒有收據的舊資料夾照後面那一條核。"""
+def _once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """同一層同一個鍵寫了兩次就不認：照平常的讀法前面那一個會無聲不見。"""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("同一個鍵寫了兩次")
+    return found
+
+
+def _same_scheme(content: bytes, scheme: Scheme) -> bool:
+    """這個檔寫的就是 ``scheme``，只准差空白排版與鍵的先後；比重新寫出來的字，``true``、``1``、``1.0`` 是三個不同的值。"""
+    try:
+        document = json.loads(content, object_pairs_hook=_once)
+    except (ValueError, RecursionError):
+        return False
+    return json.dumps(document, sort_keys=True) == json.dumps(scheme.model_dump(mode="json"), sort_keys=True)
+
+
+def _refuse_edited_export(folder: Path, scheme: Scheme) -> bytes | None:
+    """已經有匯出的方案時，內容就是這次要寫的 ``scheme``、或跟收據一字不差才放行，回那個檔現在的內容；沒有檔回空的。
+    沒有收據的舊資料夾只看內容。"""
     try:
         content = (folder / EXPORTED_SCHEME_FILE).read_bytes()
     except FileNotFoundError:
-        return
+        return None
     except OSError as error:
         raise EditedExport(EDITED_EXPORT_TEXT) from error
-    try:
-        if json.loads(content) == scheme.model_dump(mode="json"):
-            return
-    except ValueError:
-        pass  # 讀不懂的不是這次要寫的；還可能是收據記的那一份
+    if _same_scheme(content, scheme):
+        return content
     try:
         receipt = _ExportReceipt.model_validate_json((folder / EXPORT_RECEIPT_FILE).read_bytes())
     except (OSError, ValueError):
         receipt = None
     if receipt is None or receipt.sha256 != hashlib.sha256(content).hexdigest():
         raise EditedExport(EDITED_EXPORT_TEXT)
+    return content
+
+
+def _land(source: Path, target: Path) -> None:
+    """``source`` 改叫 ``target``，只在那個名字還空著時；被別人先占走就停，``source`` 留著。"""
+    try:
+        os.link(source, target)
+    except FileExistsError as error:
+        raise EditedExport(EDITED_EXPORT_TEXT) from error
+    source.unlink()
+
+
+def _clear_earlier_export(folder: Path, content: bytes) -> None:
+    """把程式自己寫的舊內容移走。先換名再核：移走的不是剛才核過的 ``content``（中間被人改了），就放回原位並停下。"""
+    path, aside = folder / EXPORTED_SCHEME_FILE, folder / f"scheme-endpoint-aside-{uuid4().hex}.json"
+    path.rename(aside)
+    if aside.read_bytes() != content:
+        _land(aside, path)
+        raise EditedExport(EDITED_EXPORT_TEXT)
+    aside.unlink()
+
+
+def _write_export(folder: Path, scheme: Scheme) -> None:
+    """匯出的那一份：已經有同內容的檔就沿用，沒有才落地；收據記的是這裡認過的內容，不重讀。"""
+    path, content = folder / EXPORTED_SCHEME_FILE, _refuse_edited_export(folder, scheme)
+    if content is not None and not _same_scheme(content, scheme):
+        _clear_earlier_export(folder, content)
+        content = None
+    if content is None:
+        fresh = folder / f".scheme-endpoint-{uuid4().hex}.json"
+        try:
+            write_json_atomic(fresh, scheme)
+            content = fresh.read_bytes()
+            _land(fresh, path)
+        finally:
+            fresh.unlink(missing_ok=True)
+    write_json_atomic(folder / EXPORT_RECEIPT_FILE, _ExportReceipt(sha256=hashlib.sha256(content).hexdigest()))
 
 
 def _write_scheme(folder: Path, place: _Place, scheme: Scheme) -> None:
-    """寫這一份的方案檔。匯出的那一份先核沒被改過、先記收據再寫：寫到一半斷掉，下次也認得出是不是程式寫的。"""
     if place.scheme_file == EXPORTED_SCHEME_FILE:
-        _refuse_edited_export(folder, scheme)
-        content = json.dumps(scheme.model_dump(mode="json"), ensure_ascii=False, allow_nan=False) + "\n"  # 同 write_json_atomic 寫的
-        write_json_atomic(folder / EXPORT_RECEIPT_FILE, _ExportReceipt(sha256=hashlib.sha256(content.encode("utf-8")).hexdigest()))
-    write_json_atomic(folder / place.scheme_file, scheme)
+        _write_export(folder, scheme)
+    else:
+        write_json_atomic(folder / place.scheme_file, scheme)
+
+
+def _scheme_sha256(folder: Path, place: _Place, scheme: Scheme) -> str:
+    """方案檔的摘要；那個檔這時已經不是 ``scheme`` 就停，不替別的內容背書。"""
+    content = (folder / place.scheme_file).read_bytes()
+    if not _same_scheme(content, scheme):
+        if place.scheme_file == EXPORTED_SCHEME_FILE:
+            raise EditedExport(EDITED_EXPORT_TEXT)
+        raise FormalRunFailed(f"{place.scheme_file} 在終點途中被改過，這一次不算數")
+    return hashlib.sha256(content).hexdigest()
 
 
 def _computing(folder: Path, place: _Place, found: FinalSchemes, run: RunStageFour, device: runtime.FemDevice) -> Compute:
@@ -174,7 +236,7 @@ def _computing(folder: Path, place: _Place, found: FinalSchemes, run: RunStageFo
         project = found.project
         scheme_path, report_path = folder / place.scheme_file, folder / place.report_file
         _write_scheme(folder, place, scheme)
-        given = file_sha256(scheme_path)
+        given = _scheme_sha256(folder, place, scheme)
         report_path.unlink(missing_ok=True)  # 上一次沒跑完留下的那一份，不能被當成這一次的
         arguments = stage_four_arguments(scheme_path, report_path, capabilities=Path(project.capabilities_path),
                                          engine_commit=project.engine_commit)
@@ -207,7 +269,7 @@ def _formal(folder: Path, place: _Place, scheme: Scheme, outcome: FormalOutcome)
     if outcome.reused:
         _write_scheme(folder, place, scheme)
         save_result(outcome.result, folder / place.report_file)
-    return FormalRun(scheme_file=place.scheme_file, scheme_sha256=file_sha256(folder / place.scheme_file), report_file=place.report_file,
+    return FormalRun(scheme_file=place.scheme_file, scheme_sha256=_scheme_sha256(folder, place, scheme), report_file=place.report_file,
                      report_sha256=file_sha256(folder / place.report_file), key=outcome.key, scores=formal_scores(outcome.result),
                      reused=outcome.reused)
 

@@ -27,7 +27,7 @@ from aosr.gradient import search_steps
 from aosr.gradient import template_ledger as templates
 from aosr.gradient import template_rounds as rounds
 from aosr.gradient.descent import (
-    LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT, STOP_MAX_STEPS, STOP_STEP, KinkedObjective, SolvedAux, objective_reading,
+    LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT, STOP_MAX_STEPS, STOP_STEP, KinkedObjective, SolvedAux, objective_reading,
 )
 from aosr.gradient.export_materials import material_digest
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, TEMPLATES_FILE
@@ -127,6 +127,18 @@ def test_main_ledger_rejects_tampered_rows(loops: dict[str, tuple[case.LoopCase,
     assert len({row.round for row in made.read(path)}) > 2
     with pytest.raises(ValueError):
         ledger.read_ledger(_edited(path, tmp_path / "tampered.jsonl", lambda items: _edit_rows(edit, items)))
+
+
+def test_nothing_may_follow_the_decision_that_stopped_the_search(loops: dict[str, tuple[case.LoopCase, Path]], tmp_path: Path) -> None:
+    """已經記了停止原因的決定列，後面還有列：每一格單獨看都合理，也要拒收。"""
+    _, path = loops["multi"]
+
+    def stopped_earlier(items: list[case.Record]) -> None:
+        first = next(item for item in items if item.get("phase") == "round_decision")
+        assert first is not items[-1] and first["stop_reason"] is None
+        first["stop_reason"] = LOOP_STOP_MAX_EVALUATIONS
+    with pytest.raises(ValueError, match="必須是整本帳的最後一列"):
+        ledger.read_ledger(_edited(path, tmp_path / "tampered.jsonl", stopped_earlier))
 
 
 def _contradict(name: str, items: list[case.Record]) -> None:

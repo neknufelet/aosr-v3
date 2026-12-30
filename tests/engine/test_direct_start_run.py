@@ -129,6 +129,10 @@ def test_resume_finishes_from_the_cached_model(run: _Run) -> None:
     assert header.solver == "direct" and rows[0].theta_hex == ((0.05).hex(), (0.05).hex())
     assert all(row.max_residual is not None and row.max_residual <= 1e-9 for row in rows)
     found = final_schemes(run.folder)
+    written = json.loads((run.folder / "result.json").read_bytes())
+    for book, count in (("ledger.jsonl", "evaluations"), ("templates.jsonl", "template_evaluations")):
+        last = json.loads((run.folder / book).read_bytes().splitlines()[-1])
+        assert written[count] == last["decision"]["total_evaluations"], count
     assert found.result.value <= rows[0].value and found.chosen != found.original
     assert run.stopped["ledger.jsonl"] == (run.folder / "ledger.jsonl").read_bytes()[:len(run.stopped["ledger.jsonl"])]
 

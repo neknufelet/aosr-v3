@@ -83,7 +83,11 @@
    "max_refinement_steps": 2,
    "stop_reason": "沒有可換的樣板"
   },
-  "evaluations": 5
+  "evaluations": 5,
+  "counted": [
+   1,
+   0
+  ]
  },
  "rejects": [
   {

@@ -7,6 +7,7 @@ from __future__ import annotations
 import cmath
 import json
 import math
+import os
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import cast
 import jax
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 from tests.engine._formal_case import StageFour, Tamper
 from tests.engine._old_job_case import Record, nothing_written
@@ -339,6 +341,19 @@ def _edit(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _true_for_one(text: str) -> str:
+    """喇叭的位置從 1.0 改成 ``true``：Python 裡兩個相等。"""
+    document = json.loads(text)
+    assert document["speakers"]["left"]["x"] == 1.0
+    document["speakers"]["left"]["x"] = True
+    return json.dumps(document, ensure_ascii=False)
+
+
+# 改了內容、但照平常的讀法比不出來的兩種。
+SLY: dict[str, Callable[[str], str]] = {
+    "數字改成真假值": _true_for_one, "同一個鍵寫兩次": lambda text: text.replace("{", '{"speakers":{"MY EDIT":1},', 1)}
+
+
 def _left(folder: Path) -> dict[str, bytes]:
     return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
@@ -390,6 +405,43 @@ def test_retry_never_overwrites_an_edited_export(folder: Path, broken: str, rece
     assert (folder / CHOSEN).read_bytes() != edited
 
 
+@pytest.mark.parametrize("change", SLY)
+@pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_retry_keeps_an_edit_that_compares_equal(folder: Path, broken: str, receipt: bool, change: str) -> None:
+    """改的地方讀起來跟原本相等（``true`` 對 1.0、同名鍵後面那個蓋掉前面的）也是改過：停下、04 不開、一個檔都不變。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+
+    _broken_off(folder, broken)
+    path = folder / CHOSEN
+    path.write_text(SLY[change](path.read_text(encoding="utf-8")), encoding="utf-8")
+    if not receipt:
+        (folder / RECEIPT).unlink()
+    before, run = _left(folder), StageFour()
+    with pytest.raises(ValueError, match=KEEP_FIRST):
+        run_direct_endpoint(folder, run=run)
+    assert run.asked == [] and _left(folder) == before
+
+
+@pytest.mark.parametrize("receipt", [True, False], ids=["有收據", "沒有收據"])
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_a_reformatted_export_is_used_as_it_is(folder: Path, broken: str, receipt: bool) -> None:
+    """只重排空白換行不算改：重試做得完，那個檔一個位元不動，收據與終點紀錄記的就是它。"""
+    from aosr.gradient.direct_finish import run_direct_endpoint
+    from aosr.gradient.result_documents import direct_finished, file_sha256
+
+    _broken_off(folder, broken)
+    path = folder / CHOSEN
+    path.write_text(json.dumps(json.loads(path.read_bytes()), ensure_ascii=False, indent=2) + "\n\n", encoding="utf-8")
+    if not receipt:
+        (folder / RECEIPT).unlink()
+    before = path.read_bytes()
+    record = run_direct_endpoint(folder, run=StageFour())
+    assert record.chosen.reused == (broken == ORIGINAL) and path.read_bytes() == before
+    assert json.loads((folder / RECEIPT).read_bytes())["sha256"] == record.exported_scheme_sha256 == file_sha256(path)
+    assert direct_finished(folder, endpoint=True)
+
+
 @pytest.mark.parametrize("content", [b"", b"{not json", b"\xff\xfe\x00", b'{"user": "keep my edits"}\n'], ids=["空的", "不是 JSON", "不是文字", "別的內容"])
 def test_retry_keeps_an_export_it_cannot_recognise(folder: Path, content: bytes) -> None:
     from aosr.gradient.direct_finish import run_direct_endpoint
@@ -421,6 +473,74 @@ def test_an_edit_made_while_waiting_is_kept_too(folder: Path, given: bool) -> No
         run_direct_endpoint(folder, reuse=meanwhile, run=run)
     assert len(edits) == 1 and (folder / CHOSEN).read_bytes() == edits[0] and run.asked == []
     assert not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
+
+
+@pytest.mark.parametrize("broken", [CHOSEN, ORIGINAL], ids=["重算", "沿用"])
+def test_an_edit_between_the_check_and_the_write_is_kept(folder: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
+    """核完、正在記收據的那一刻才改的也留著：不蓋掉、不拿改過的去算 04，也不替它寫 ``endpoint.json``。"""
+    from aosr.gradient import direct_finish
+    from aosr.gradient.formal_04 import FormalRunFailed
+    from aosr.gradient.result_documents import write_json_atomic
+
+    _broken_off(folder, broken)
+    edits, run = list[bytes](), StageFour()
+
+    def meanwhile(path: Path, value: BaseModel) -> None:
+        write_json_atomic(path, value)
+        if path.name == RECEIPT:
+            edits.append(_edit(folder / CHOSEN))
+    monkeypatch.setattr(direct_finish, "write_json_atomic", meanwhile)
+    with pytest.raises(FormalRunFailed, match=KEEP_FIRST):
+        direct_finish.run_direct_endpoint(folder, run=run)
+    assert len(edits) == 1 and (folder / CHOSEN).read_bytes() == edits[0]
+    assert json.loads(edits[0])["speakers"]["left"]["x"] == 1.01
+    assert run.asked == [] and not {"endpoint.json", "endpoint-phase.json"} & {path.name for path in folder.iterdir()}
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["第一次匯出", "換掉舊內容"])
+def test_a_file_that_appears_while_exporting_is_kept(folder: Path, monkeypatch: pytest.MonkeyPatch, given: bool) -> None:
+    """核的時候那個名字空著（或舊內容剛移開），落地前一刻別人放了一個檔：留著那個檔，自己停下，不留暫存檔。"""
+    from aosr.gradient import direct_finish
+    from aosr.gradient.formal_04 import FormalRunFailed
+    from aosr.gradient.result_documents import file_sha256
+
+    theirs, link = b'{"user": "keep my edits"}\n', os.link
+    if given:
+        _broken_off(folder, CHOSEN)
+        _edit(folder / CHOSEN)
+        (folder / RECEIPT).write_text(json.dumps({"sha256": file_sha256(folder / CHOSEN)}), encoding="utf-8")
+    names = {path.name for path in folder.iterdir()}
+
+    def beaten(source: Path, target: Path) -> None:
+        target.write_bytes(theirs)
+        link(source, target)
+    monkeypatch.setattr("os.link", beaten)
+    run = StageFour()
+    with pytest.raises(FormalRunFailed, match=KEEP_FIRST):
+        direct_finish.run_direct_endpoint(folder, run=run)
+    assert (folder / CHOSEN).read_bytes() == theirs and run.asked == []
+    assert {path.name for path in folder.iterdir()} - names <= {CHOSEN, "formal-04"}
+
+
+def test_an_edit_while_the_earlier_export_is_moved_away_is_put_back(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """要換掉程式自己寫的舊內容，移開的前一刻才被人改：放回原位、停下，一個字都不少。"""
+    from aosr.gradient import direct_finish
+    from aosr.gradient.formal_04 import FormalRunFailed
+    from aosr.gradient.result_documents import file_sha256
+
+    _broken_off(folder, CHOSEN)
+    _edit(folder / CHOSEN)
+    (folder / RECEIPT).write_text(json.dumps({"sha256": file_sha256(folder / CHOSEN)}), encoding="utf-8")
+    names, clear, edits = {path.name for path in folder.iterdir()}, direct_finish._clear_earlier_export, list[bytes]()
+
+    def meanwhile(where: Path, content: bytes) -> None:
+        edits.append(_edit(folder / CHOSEN))
+        clear(where, content)
+    monkeypatch.setattr(direct_finish, "_clear_earlier_export", meanwhile)
+    with pytest.raises(FormalRunFailed, match=KEEP_FIRST):
+        direct_finish.run_direct_endpoint(folder, run=StageFour())
+    assert len(edits) == 1 and (folder / CHOSEN).read_bytes() == edits[0]
+    assert {path.name for path in folder.iterdir()} - names <= {"formal-04"}
 
 
 def test_an_export_the_program_wrote_itself_may_be_replaced(folder: Path) -> None:

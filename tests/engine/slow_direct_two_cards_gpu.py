@@ -10,6 +10,8 @@ pytest 自己不碰顯卡（請帶 ``JAX_PLATFORMS=cpu``）。一張卡就能跑
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 import subprocess
@@ -85,6 +87,14 @@ def assert_same(name: str, left: Outcome, right: Outcome, control: tuple[Outcome
     sys.stderr.write(f"{name}：對照組自己就差末位，只比決定；數值不同的有 {len(moved)} 格，前幾格 {moved[:5]}\n")
 
 
+def assert_digests_match_disk(folder: Path) -> None:
+    """三格帳本摘要每跑不同、不進比較，所以各自對磁碟上那兩本帳現在的 SHA-256。"""
+    main, template = (hashlib.sha256((folder / book).read_bytes()).hexdigest() for book in BOOKS[:2])
+    result = json.loads((folder / folder_files.RESULT_FILE).read_bytes())
+    head = json.loads((folder / folder_files.TEMPLATES_FILE).read_bytes().splitlines()[0])
+    assert (result["ledger_sha256"], result["template_ledger_sha256"], head["base_ledger_sha256"]) == (main, template, main)
+
+
 def searched(directory: Path, name: str, card: int | None) -> Outcome:
     """在自己的資料夾跑一次完整搜尋；指定了卡就要講得出用哪一張，沒指定就不提。"""
     own = directory / name
@@ -101,6 +111,7 @@ def searched(directory: Path, name: str, card: int | None) -> Outcome:
     (folder,) = case.search_folders(own / "root")
     assert read_direct_project(folder).device == DEVICE
     ledger.read_ledger(folder / folder_files.LEDGER_FILE)
+    assert_digests_match_disk(folder)
     decided = [row.decision for row in templates.read_template_ledger(folder / folder_files.TEMPLATES_FILE)[1] if row.decision is not None]
     assert decided and decided[0].quick_count > 0 and decided[0].outcomes, "換樣板段沒有求值就停了，考卷的設定要換"
     assert decided[-1].total_evaluations == read_result(folder).template_evaluations

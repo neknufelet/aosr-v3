@@ -124,12 +124,13 @@ def _identity(project: DirectProject, **changes: object) -> str:
 
 
 def test_fixed_faces_and_their_materials_are_part_of_the_search_id(fixed_house: _House) -> None:
-    """固定哪一面、固定成什麼都進搜尋代號；寫的先後不算。"""
+    """固定哪一面、固定成什麼都進搜尋代號，固定成「方案自己的材料」跟沒固定也不同；寫的先後不算。"""
     def named(fixed: dict[str, str]) -> str:
         return _identity(fixed_house.project, fixed_surfaces=fixed)
 
     floor = {"floor": PLAIN24}
     assert len({named({}), named(floor), named({"floor": "glass_wool_96k_50mm"}), named({"ceiling": PLAIN24})}) == 4
+    assert len({named({}), named(floor), named({"floor": "scheme-material"})}) == 3
     assert named({**floor, "x0": "glass_wool_96k_50mm"}) == named({"x0": "glass_wool_96k_50mm", **floor})
 
 

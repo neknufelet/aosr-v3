@@ -266,7 +266,7 @@ def test_a_run_just_opened_belongs_to_the_room_the_reply_names(browser: Browser,
 # ---- 每 5 秒的更新 ----
 
 def test_an_old_empty_list_does_not_clear_the_run_just_opened(browser: Browser, tmp_path: Path) -> None:
-    """按開始之前就送出去的清單晚到、上面什麼都沒有：剛開的進度與停止照舊留著，不會又亮起「開始」。"""
+    """按開始之前就送出去的清單晚到、上面什麼都沒有：剛開的進度、停止與紀錄照舊留著，也還知道機器在忙，不會又亮起「開始」。"""
     data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
     with _direct_visit(browser, data_dir, launcher) as tab:
         page = tab.page
@@ -279,11 +279,16 @@ def test_an_old_empty_list_does_not_clear_the_run_just_opened(browser: Browser, 
         _until(page, lambda: held)
         page.locator(GO).click()
         expect(page.locator("#job-stop")).to_be_visible()
-        _direct_folder(data_dir, str(page.evaluate("selectedJob")), STATUS)
+        job = str(page.evaluate("selectedJob"))
+        listed = page.locator(f'#job-list tr[data-job="{job}"]')
+        expect(listed).to_have_count(1)  # 開跑後重問的那一份清單已經到了，紀錄裡有這一次
+        page.wait_for_function("job => machineBusy?.job_id === job", arg=job)
+        _direct_folder(data_dir, job, STATUS)
         held[0].fulfill(json=empty)
         page.evaluate("() => window.__late")
         _flush(page)
         assert page.locator("#job-stop").is_visible() and page.locator("#start").count() == 0
+        assert listed.count() == 1 and page.evaluate("machineBusy?.job_id") == job
         _polled(page)
         expect(page.locator("#plan-foot")).to_contain_text("正在最佳化材料")
         assert len(launcher.launched) == 1
