@@ -481,7 +481,7 @@ def _limited(keys: Sequence[str]) -> Record:
 
 
 def _cut_places(cuts: direct_cuts.WallCuts, wall: str) -> dict[str, tuple[tuple[float, ...], float]]:
-    return {key[1]: (tuple(round(place, 9) for place in places), round(cap, 9)) for key, (places, cap) in cuts.slabs.items() if key[0].wall_name() == wall}
+    return {key[1]: found for key, found in cuts.slabs.items() if key[0].wall_name() == wall}
 
 
 @pytest.mark.parametrize("whole", [False, True])
