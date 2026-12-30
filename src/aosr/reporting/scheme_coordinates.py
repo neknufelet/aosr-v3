@@ -19,8 +19,8 @@ from aosr.geometry.patch_keys import (
     FREQUENCY_UNIT, LENGTH_UNIT, BoundaryKey, CornerWall, PatchKey, PatchKeys, PointHex, SlabMeshSettings, SlabRoomInput,
     boundary_patches, points_hex, shell_patch_keys, slab_room_input, surface_id,
 )
-from aosr.geometry.plan_walls import PlanFrame, PlanWalls
-from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
+from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
+from aosr.geometry.plan_zones import ZoneCell, zone_layer, zoned_room_shell, zones_too_narrow
 from aosr.geometry.room_shell import RoomShell
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
@@ -141,8 +141,18 @@ def _weld_m() -> float:
     return load_room_shell_import_settings(config_path("room_shell_import.toml")).weld_m
 
 
-def scheme_room_shell(scheme: Scheme) -> RoomShell:
-    """方案 → 直解用的房間殼，長方形與切角的平面都收；牆、分區、斜牆分區與焊接距離都跟正式 04 組有限元素時同一份。"""
+class _Outline(NamedTuple):
+    """造房間殼要的平面、房高、界線、外框牆的矩形分區與焊接距離；長方形與切角的平面都收，跟正式 04 組有限元素時同一份。"""
+
+    walls: PlanWalls
+    height_m: float
+    limits: PlanLimits
+    frame: PlanFrame
+    zones: dict[str, tuple[ZoneCell, ...]]
+    weld_m: float
+
+
+def _outline(scheme: Scheme) -> _Outline:
     scene, plan, weld = scheme.scene, scheme.scene.plan, _weld_m()
     if plan is None:
         frame = PlanFrame(Wall.X0.wall_name(), scene.room_m)
@@ -151,16 +161,29 @@ def scheme_room_shell(scheme: Scheme) -> RoomShell:
         frame, walls, limits = plan.frame(scene.room_m), plan.plan_walls(scene.room_m), plan_limits()
     cells = {wall: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones if isinstance(zone, RectangleZone))
              for wall, zones in (scene.surface_zones_by_wall or {}).items()}
+    return _Outline(walls, scene.room_m.Lz, limits, frame, {wall: zones for wall, zones in cells.items() if zones}, weld)
+
+
+def scheme_room_shell(scheme: Scheme) -> RoomShell:
+    """方案 → 直解用的房間殼，長方形與切角的平面都收；牆、分區、斜牆分區與焊接距離都跟正式 04 組有限元素時同一份。"""
+    room, plan = _outline(scheme), scheme.scene.plan
     corners = {corner: tuple(ZoneCell(zone.id, zone.u_m, zone.v_m) for zone in zones)
                for corner, zones in ordered_corner_zones(None if plan is None else plan.corner_zones)}
-    return zoned_room_shell(walls, scene.room_m.Lz, limits, frame, {wall: zones for wall, zones in cells.items() if zones}, snap_m=weld,
-                            corner_zones=corners)
+    return zoned_room_shell(room.walls, room.height_m, room.limits, room.frame, room.zones, snap_m=room.weld_m, corner_zones=corners)
 
 
 def scheme_absent_patches(scheme: Scheme) -> frozenset[PatchKey]:
     """方案寫了、房間裡卻沒有牆面的面片：整塊落在切角外，或窄到併進隔壁。照 :func:`scheme_slab_room` 用的同一個房間殼認，
     不另外比面積或座標。"""
     return frozenset(scheme_patch_keys(scheme)) - shell_patch_keys(scheme_room_shell(scheme))
+
+
+def scheme_narrow_patches(scheme: Scheme) -> frozenset[PatchKey]:
+    """房間裡看得到、卻窄到撐不起貼材體積的面片：正式 04 用同一支判（:func:`~aosr.geometry.plan_zones.zones_too_narrow`），上面貼了
+    有厚度的材料它就拒收。併進隔壁的與併完還留在房間殼裡的都算；整塊落在切角外的不算。斜牆分區太窄，方案驗證自己會擋。"""
+    room, layers = _outline(scheme), {triangle.layer for triangle in scheme_room_shell(scheme).shell}
+    found = set(zones_too_narrow(room.walls, room.height_m, room.limits, room.frame, room.zones, layers, snap_m=room.weld_m))
+    return frozenset(key for key in scheme_patch_keys(scheme) if key[1] and zone_layer(key[0].wall_name(), key[1]) in found)
 
 
 def scheme_slab_room(scheme: Scheme, slabs: Mapping[PatchKey, tuple[Sequence[float], float]], *, frequencies_hz: Sequence[float],

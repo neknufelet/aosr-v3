@@ -353,10 +353,15 @@ def test_the_treatment_saved_on_a_slanted_wall_is_frozen_with_the_run(tmp_path: 
 
 # ---- 整塊在切角外的分區，與排不進這間房的切面（#2243） ----
 
-def _clipped(tmp_path: Path, inside: str, outside: str = "search") -> Path:
-    """後左切一角：左牆 2.4 公尺之後那一區整塊在切角外。右牆照原本的牆不動。"""
+def _clipped(tmp_path: Path, inside: str, outside: str = "search", *, edge: float = 2.4, pasted: bool = False) -> Path:
+    """後左切一角：左牆 2.4 公尺之後那一區整塊在切角外。右牆照原本的牆不動。``edge`` 往前一點，那一區在房裡就剩一條；
+    ``pasted``：那一區的牆上貼著 5 公分棉加 5 公分空腔。"""
     plan = plan_document(cuts={"back_left": BACK_CUT}, corner_materials={"back_left": {"material": constant(5000.0)}})
-    room = cut_scheme("clipped", plan, side_wall_zones=[cell("in", (0.0, 2.4), (0.0, 1.5), 5000.0), cell("out", (2.4, 3.0), (0.0, 1.5), 5000.0)])
+    out = cell("out", (edge, 3.0), (0.0, 1.5), 5000.0)
+    if pasted:
+        out["material"] = {"kind": "mounted_on_wall", "wall": constant(5000.0), "layers": [
+            {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 15000.0, "material_class": "fibrous"}, {"kind": "air", "thickness_m": 0.05}]}
+    room = cut_scheme("clipped", plan, side_wall_zones=[cell("in", (0.0, edge), (0.0, 1.5), 5000.0), out])
     return _direct_room(tmp_path / "data", room, DesignSettings.model_validate({"scheme_id": "clipped", "zones": {
         "y0": {"in": {"mode": inside}, "out": {"mode": outside}}}}))
 
@@ -369,6 +374,18 @@ def test_a_searched_zone_outside_the_room_neither_stops_the_page_nor_searches_al
         said = _refused(page.plan("clipped"), 400, "unsupported")
         assert said.startswith("左牆") and "在房間裡沒有牆面" in said and "沒有一區可以搜" in said and "y0" not in said
         assert _nothing_opened(page)
+
+
+def test_the_preview_refuses_a_deep_material_the_final_run_would_refuse(tmp_path: Path) -> None:
+    """左牆尾端在房裡只剩 0.05 公釐、又貼著有厚度的材料：最後的正式計算一定拒收，預覽就講是哪一區、怎麼改，一個服務都沒開。
+    同一條沒貼東西、或貼著的那一區整塊在切角外，照開。"""
+    with _direct_serve(_clipped(tmp_path, "search", "keep_original", edge=2.39995, pasted=True)) as page:
+        said = _refused(page.plan("clipped"), 400, "unsupported")
+        assert said.startswith("左牆「out」") and "在房間裡太窄" in said and "加寬" in said and not re.search(r"y0|@|weld|layer", said), said
+        assert _nothing_opened(page)
+        for edge, pasted in ((2.39995, False), (2.4, True)):
+            _clipped(tmp_path, "search", "keep_original", edge=edge, pasted=pasted)
+            assert page.plan("clipped").status_code == 200, (edge, pasted)
 
 
 @pytest.mark.parametrize(("zone", "cut", "word"), [("out", (0.05,), "不在房間殼裡"), ("in", (0.1, 50.0), "超過房間那個方向的深度")])

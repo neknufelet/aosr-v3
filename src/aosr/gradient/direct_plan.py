@@ -32,7 +32,7 @@ from aosr.materials.search_library import (
 )
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.scheme_coordinates import (
-    PairInputs, scheme_absent_patches, scheme_patch_keys, scheme_points, wall_materials_from_inputs,
+    PairInputs, scheme_absent_patches, scheme_narrow_patches, scheme_patch_keys, scheme_points, wall_materials_from_inputs,
 )
 from aosr.reporting.stage_three_plan import checked_corner_ties, pinned_corner_materials
 from aosr.reporting.validation import checked_scheme_inputs
@@ -83,7 +83,8 @@ class SearchInputs(Protocol):
 
 class SearchRoom(NamedTuple):
     """照用途核過的方案：每一對喇叭座位的輸入（鍵是「喇叭、座位」）、每一片的代號與它原本的牆。``absent`` 是方案寫了、房間裡卻
-    沒有牆面的那幾片（整塊落在切角外，或窄到併進隔壁）：不搜、不排切面（#2243）。"""
+    沒有牆面的那幾片（整塊落在切角外，或窄到併進隔壁）：不搜、不排切面（#2243）。``narrow`` 是房間裡看得到、卻窄到撐不起貼材的
+    那幾片（併進隔壁的也在內，整塊在切角外的不算）：有厚度的材料放上去，正式 04 會拒收。"""
 
     scheme: Scheme
     scored: Scheme
@@ -91,6 +92,7 @@ class SearchRoom(NamedTuple):
     names: dict[PatchKey, str]
     kept: dict[BoundaryKey, SurfaceMaterial]
     absent: frozenset[str]
+    narrow: frozenset[str]
 
 
 class SearchSetup(NamedTuple):
@@ -139,7 +141,8 @@ def checked_room(scheme: Scheme, *, capabilities: CapabilityTable, directivity: 
     _, pairs = checked_scheme_inputs(scored, capabilities=capabilities, directivity=directivity)
     kept = wall_materials_from_inputs(scored, next(iter(pairs.values()))[1])
     return SearchRoom(pinned, scored, pairs, {key: surface_id(key) for key in scheme_patch_keys(pinned)}, kept,
-                      frozenset(surface_id(key) for key in scheme_absent_patches(pinned)))
+                      frozenset(surface_id(key) for key in scheme_absent_patches(pinned)),
+                      frozenset(surface_id(key) for key in scheme_narrow_patches(pinned)))
 
 
 def scheme_surfaces(path: Path) -> list[str]:

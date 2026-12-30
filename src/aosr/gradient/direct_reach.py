@@ -25,7 +25,7 @@ from aosr.config.material_gradient import NONE_TARGET, FamilySettings, Mount, is
 from aosr.config.physics_constants import PhysicsConstants
 from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.gradient.depth_fit import ZoneRange, family_fit, fit_words, fitting_family, fixed_fit, narrowed_family
-from aosr.gradient.direct_cuts import layers_at
+from aosr.gradient.direct_cuts import layers_at, mounted_depth_m
 from aosr.gradient.surface_design import SurfaceDesign, design_template_material, designs_from_presets
 from aosr.materials.construction import lining_volume_coefficients, surface_impedance
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial, layer_depth_m
@@ -124,11 +124,6 @@ def _corners(design: SurfaceDesign, cap_m: float) -> Iterator[dict[str, float]]:
         yield values
 
 
-def _mounted_depth(material: SurfaceMaterial) -> float:
-    """貼在原牆上的那幾層佔的深度；剛背構造、固定阻抗與實測表只是牆面阻抗，不佔房間（同 04 的 ``plan_lining``）。"""
-    return math.fsum(layer_depth_m(layer) for layer in material.layers) if isinstance(material, MountedOnWall) else 0.0
-
-
 def _point(surface: str, target: str, values: Mapping[str, float], material: SurfaceMaterial, depth_m: float) -> ReachablePoint:
     return ReachablePoint(surface, target, tuple(values.items()), material, depth_m)
 
@@ -158,7 +153,7 @@ def _family_points(zone: _Zone, family: FamilySettings, preset_id: str, material
         template = design_template_material(design)
         assert template is not None
         material = template.model_copy(update={"layers": layers})
-        points.append(_point(surface, family.id, values, material, _mounted_depth(material)))
+        points.append(_point(surface, family.id, values, material, mounted_depth_m(material)))
     if not points:
         raise ReachRefused(f"{surface} 的材料 {family.id} 在上限 {zone.cap_m:g} m 之下沒有一個端點放得下")
     return points
@@ -173,7 +168,7 @@ def _fixed_point(zone: _Zone, target: str, materials: SearchMaterials) -> Reacha
         fit = fixed_fit(target, design.kept_material, zone.cap_m)
         if not fit.usable:
             raise ReachRefused(f"{zone.surface}：{fit_words(fit, zone.cap_m)}")
-    return _point(zone.surface, target, {}, design.kept_material, _mounted_depth(design.kept_material))
+    return _point(zone.surface, target, {}, design.kept_material, mounted_depth_m(design.kept_material))
 
 
 def _zone_points(zone: _Zone, start: str | None, allowed: Sequence[str] | None, materials: SearchMaterials,
@@ -198,7 +193,7 @@ def _zone_points(zone: _Zone, start: str | None, allowed: Sequence[str] | None, 
     fixed = dict.fromkeys(target for target in (*targets, *((start,) if start else ())) if is_fixed_target(target))
     points += [_fixed_point(zone, target, materials) for target in fixed]
     if NONE_TARGET in targets or start is None:
-        points.append(_point(zone.surface, NONE_TARGET, {}, zone.wall, _mounted_depth(zone.wall)))
+        points.append(_point(zone.surface, NONE_TARGET, {}, zone.wall, mounted_depth_m(zone.wall)))
     return points
 
 
@@ -224,7 +219,7 @@ def scheme_reach(scheme: Scheme, *, kept: Mapping[str, SurfaceMaterial], materia
     for surface, wall in walls.items():
         if surface not in starts:
             material = changed.get(surface, wall)
-            points.append(_point(surface, SCHEME_TARGET, {}, material, _mounted_depth(material)))
+            points.append(_point(surface, SCHEME_TARGET, {}, material, mounted_depth_m(material)))
             continue
         zone = _Zone(surface, wall, caps_m.get(surface, math.inf), narrowed.get(surface, {}))
         try:
@@ -235,7 +230,7 @@ def scheme_reach(scheme: Scheme, *, kept: Mapping[str, SurfaceMaterial], materia
             raise ReachRefused(f"{surface} 的可達材料列不出來：{exc}", surface) from exc
     plan = scheme.scene.plan
     for corner, item in ({} if plan is None else plan.corner_materials or {}).items():
-        points.append(_point(corner, SCHEME_TARGET, {}, item.material, _mounted_depth(item.material)))
+        points.append(_point(corner, SCHEME_TARGET, {}, item.material, mounted_depth_m(item.material)))
     deepest = dict[str, float]()
     for point in points:
         deepest[point.surface_id] = max(deepest.get(point.surface_id, 0.0), point.depth_m)
