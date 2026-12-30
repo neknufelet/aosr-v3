@@ -2,7 +2,6 @@
 
 真值一律用分數精確算，沒有任何捨入；處理器那一支延長精度只當比較對象，不當答案。真卡的旗標、秒數、顯存與重跑由
 ``slow_gpu_adjoint_card.py`` 驗。
-
 新名字一律在函式裡才匯入：還沒有它們的那一版逐題紅，不是整檔收不進來。
 """
 from __future__ import annotations
@@ -982,6 +981,17 @@ def test_a_contraction_that_breaks_halfway_can_be_closed_again(fake: FakeCuda) -
 
 # ---- 已經出事了，收拾時又被按中斷 ----
 
+def test_trouble_in_the_cleanup_is_noted_below_the_notes_already_there() -> None:
+    """原本的錯自己就帶著附註：收拾時每一次又出的錯都接在後面，不蓋掉它。"""
+    from aosr.physics.gpu_resident_sweep import _given_back
+
+    first = LibraryFailure("原本")
+    first.add_note("早就有的")
+    with pytest.raises(LibraryFailure, match="原本"):
+        _given_back({}.popitem, partial((_ for _ in ()).throw, first))
+    assert first.__notes__[0] == "早就有的" and {note[:10] for note in first.__notes__[1:]} == {"收拾時又有東西放不掉"}
+
+
 @pytest.mark.parametrize("then", ["同步", "放掉cuDSS 描述", "放掉cuSPARSE", "cudaFree", "放掉工作序列"])
 def test_an_interrupted_cleanup_does_not_replace_the_solve_error(fake: FakeCuda, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
     """公開入口：縮約先失敗，收拾到一半又被按中斷。往外丟的仍是點名頻率的那個求解錯，中斷附註在後面；東西照樣全部還掉。"""
@@ -1260,26 +1270,24 @@ def _codes() -> list[CodeType]:
 
 
 class _Press:
-    """第 ``turn`` 次要執行 ``at`` 那一條指令之前按一次中斷；沒給 ``at`` 就只數。``when`` 說現在算不算數。
-
+    """第 ``turn`` 次要執行 ``at`` 那一條指令之前按一次中斷，之後每次再到那裡都按、共 ``times`` 次；沒給 ``at`` 就只數。``when`` 說現在算不算數。
     用 ``sys.monitoring``，不用 ``sys.settrace``：那一個以行為單位，看不到「拿到了、還沒記下」中間那一條。剛進函式那一條（``RESUME``）它當成另一種事件。
-
     盯著的時候不准自動回收垃圾：上一輪被打斷的 ``with`` 要等回收才跑收尾，剛好落在這一輪，中斷就按到它身上去了。"""
 
-    def __init__(self, at: Point | None = None, turn: int = 1, when: Callable[[], bool] = lambda: True) -> None:
-        self._at, self._turn, self._when = at, turn, when
-        self.hits, self.error, self.pressed = Counter[Point](), KeyboardInterrupt("按一次"), False
+    def __init__(self, at: Point | None = None, turn: int = 1, when: Callable[[], bool] = lambda: True, times: int = 1) -> None:
+        self._at, self._turn, self._when, self._times = at, turn, when, times
+        self.hits, self.error, self.pressed = Counter[Point](), KeyboardInterrupt("按一次"), 0
 
     @property
     def where(self) -> str:
         return "沒有按" if self._at is None else f"{self._at[0].co_qualname} 第 {self._at[1]} 位、第 {self._turn} 次"
 
     def _before(self, code: CodeType, offset: int) -> None:
-        if self.pressed or not self._when():
+        if self.pressed == self._times or not self._when():
             return
         self.hits[code, offset] += 1
-        if (code, offset) == self._at and self.hits[code, offset] == self._turn:
-            self.pressed = True
+        if (code, offset) == self._at and self.hits[code, offset] >= self._turn:
+            self.pressed += 1
             raise self.error
 
     def __enter__(self) -> _Press:
@@ -1348,8 +1356,8 @@ def _press_during(monkeypatch: pytest.MonkeyPatch, life: Callable[[FakeCuda], St
         fake.install(patched)
         go, close = life(fake)
         try:
-            with press:
-                go()
+            with press:  # 放進產生器裡跑：按在收錯的那幾條上會弄亂「正在處理哪個錯」那一格；產生器自己有一格，亂不到下一場與考卷的回報
+                next(go() for _ in "一")
         except BaseException as error:
             caught = error
         close()
@@ -1358,10 +1366,8 @@ def _press_during(monkeypatch: pytest.MonkeyPatch, life: Callable[[FakeCuda], St
     return caught
 
 
-def _points(hits: Counter[Point], *, every: bool) -> list[Point]:
-    """每一條跑過的指令，或只挑直譯器真的會去看有沒有按中斷的那幾種：剛進函式、迴圈回頭、剛叫完一支。"""
-    if every:
-        return list(hits)
+def _points(hits: Counter[Point]) -> list[Point]:
+    """跑過的指令裡，只挑直譯器真的會去看有沒有按中斷的那幾種：剛進函式、迴圈回頭、剛叫完一支。"""
     checked = {code: {step.offset for step in dis.get_instructions(code) if step.opname in ("RESUME", "JUMP_BACKWARD")} | {
         after.offset for before, after in pairwise(dis.get_instructions(code)) if before.opname in ("CALL", "CALL_FUNCTION_EX")} for code, _ in hits}
     return [(code, offset) for code, offset in hits if offset in checked[code]]
@@ -1375,7 +1381,7 @@ def test_an_interruption_before_any_instruction_loses_nothing(monkeypatch: pytes
     _clean(monkeypatch)  # 假卡第一次用到核心才編，那一場會多走幾步標準庫；先編好，之後每一場走的才一樣
     clean = _Press()
     assert _press_during(monkeypatch, life, clean) is None
-    points = _points(clean.hits, every=every)
+    points = list(clean.hits) if every else _points(clean.hits)
     assert len(points) > 200
     for at in points:
         press = _Press(at, clean.hits[at] if last else 1)
@@ -1426,17 +1432,16 @@ _FAILURES = {
 
 
 def _replacing(first: BaseException, clean: _Press, run: Callable[[_Press], BaseException | None],
-               when: Callable[[], bool]) -> tuple[dict[str, int], tuple[str, ...]]:
-    """出事之後跑過的每一條指令，第一次與最後一次跑到時各按一次：最外層要仍是原本那個錯（型別、整句、根因），中斷剛好附註一次、放不掉的最多一次。
-
+               when: Callable[[], bool], times: int = 1) -> tuple[dict[str, int], tuple[str, ...]]:
+    """出事之後跑過的每一條指令，第一次與最後一次跑到時各按一次（寫附註的 ``_put_away`` 每一次都按）：最外層要仍是原本那個錯（型別、整句、根因），中斷附註至少一次、不多於按的次數，放不掉的最多一次。
     回做不到的是哪幾支、各有幾條真的會查中斷，與 ``_given_back`` 裡做不到的是哪幾條。"""
-    replaced, checked = set[Point](), _points(clean.hits, every=False)
+    replaced, checked = set[Point](), _points(clean.hits)
     for at, turns in clean.hits.items():
-        for press in [_Press(at, turn, when) for turn in {1, turns}]:
+        for press in [_Press(at, turn, when, times) for turn in (range(1, turns + 1) if at[0].co_qualname == "_put_away" else {1, turns})]:
             caught = run(press)
             assert press.pressed and caught is not None, press.where
             notes = "".join(note for error in _reasons(caught) for note in getattr(error, "__notes__", ()))
-            if list(map(repr, _reasons(caught))) != list(map(repr, _reasons(first))) or notes.count("按一次") != 1 or notes.count("放不掉 cuDSS") > 1:
+            if list(map(repr, _reasons(caught))) != list(map(repr, _reasons(first))) or not 1 <= notes.count("按一次") <= press.pressed or notes.count("放不掉 cuDSS") > 1:
                 replaced.add(at)
     counts = {code.co_qualname: sum((code, offset) in checked for other, offset in replaced if other is code) for code, _ in replaced}
     edges = [step.opname for code in {code for code, _ in replaced if code.co_qualname == "_given_back"} for step in dis.get_instructions(code)
@@ -1462,6 +1467,8 @@ def test_an_interruption_during_the_cleanup_never_loses_the_first_error(monkeypa
     first = _press_during(monkeypatch, life, clean)
     assert first is not None and "同步 失敗" in str(first) and not getattr(first, "__notes__", ()) and len(clean.hits) > 200
     assert _replacing(first, clean, lambda press: _press_during(monkeypatch, life, press), failed) == ({"_given_back": 0}, _EDGES)
+    # 同一個位置連按兩次：會查中斷的只剩 ``_put_away`` 剛進去那兩條留不住，第一次按掉外面那一層，第二次又按在還沒有人接的地方。
+    assert _replacing(first, clean, lambda press: _press_during(monkeypatch, life, press), failed, 2) == ({"_given_back": 0, "_put_away": 2}, _EDGES)
 
 
 @pytest.mark.parametrize("where", _FAILURES)
