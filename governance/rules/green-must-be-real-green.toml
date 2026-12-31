@@ -72,9 +72,9 @@ engine_bucket = "tests.engine."
 # 落在哪一籃由「最長符合的前綴」決定（逐段比，不是比字串前綴），不看這裡的順序。
 [[junit.bucket]]
 prefix = "tests."
-# 地板 3680：主線 3430 加 #2264 淨增 250 題；整桶治理考卷跑一次的 junit、全套清點的 tests. 名單、這個地板三個數相等。
+# 地板 3725：主線 3430 加 #2264 淨增 295 題；整桶治理考卷跑一次的 junit、全套清點的 tests. 名單、這個地板三個數相等。
 # 照 Florian 2026-12-31 19:50 於 item 162 事件 e6278 核准的「照實跑題數調齊」辦理。
-collected_floor = 3680
+collected_floor = 3725
 
 [[junit.bucket]]
 prefix = "tests.engine."
