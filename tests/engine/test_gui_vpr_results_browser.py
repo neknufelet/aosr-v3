@@ -6,13 +6,13 @@
 """
 from __future__ import annotations
 
-import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
-import httpx
 import pytest
-from playwright.sync_api import Browser, Route, expect
+from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._construction_gui_server import real_server
@@ -62,6 +62,28 @@ def _put(folder: Path, run_id: str, text: str) -> None:
     (folder / "results" / f"{run_id}.json").write_text(text, encoding="utf-8")
 
 
+def _skip_original_walls(page: Page, run_id: str) -> None:
+    """頁面讀到分區附表就會自動開算一份原牆（真的計算行程），這幾題都不看它，算起來只會搶處理器（#2201）：當場代伺服器回一份
+    「開了」，真伺服器收不到、不開算，也不留沒處理的請求。頁面自己會開原牆由 test_gui_zone_result_browser 真的走一遍守著。"""
+    page.route(f"**/api/results/{run_id}/zones/baseline", lambda route: route.fulfill(status=200, json={}))
+
+
+def _open_result(page: Page, base: str, run_id: str) -> dict[str, object]:
+    """開結果頁，等表格畫出來、附表也讀完送出原牆那一筆；回傳頁面自己收到、照著畫的那一份回覆。
+
+    不另外再跟伺服器要一次：重讀一份要重評構造，會跟頁面正在讀的附表搶同一個伺服器行程，雲端忙時超過 60 秒（#2201）。"""
+    def answers(path: str) -> Callable[[Response], bool]:
+        return lambda reply: urlsplit(reply.url).path == path
+
+    result = f"/api/results/{run_id}"
+    with page.expect_response(answers(f"{result}/zones/baseline"), timeout=READ_BACK_MS):
+        with page.expect_response(answers(result), timeout=READ_BACK_MS) as event:
+            page.goto(f"{base}/results/{run_id}", wait_until="domcontentloaded")
+            expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
+        reply = cast(dict[str, object], event.value.json())
+    return reply
+
+
 def test_a_result_with_such_a_construction_shows_the_block_above_the_table_and_tags_five_rows(
         tmp_path: Path, browser: Browser, hit_text: str,
         tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> None:
@@ -71,9 +93,8 @@ def test_a_result_with_such_a_construction_shows_the_block_above_the_table_and_t
     assert not (tmp_path / "materials").exists()
     with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
-        page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
-        expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
-        reply = httpx.get(f"{base}/api/results/{HIT_RUN}", trust_env=False, timeout=60).json()
+        _skip_original_walls(page, HIT_RUN)
+        reply = _open_result(page, base, HIT_RUN)
         served = cast(dict[str, object], reply["reference_only"])
         assert served == {"sentence": SENTENCE, "why_label": "為什麼", "why": WHY, "tag": "含 300 Hz 以下",
                           "categories": ["timbre_balance", "listening_area_stability", "low_frequency_response", "reverberation",
@@ -116,9 +137,8 @@ def test_a_result_without_such_a_construction_has_neither(
     _put(tmp_path, PLAIN_RUN, plain_text)
     with real_server(tmp_path, xdg_cache_home=shared_gui_xdg_cache_home(tmp_path_factory, worker_id)) as base, _open(browser, base) as watched:
         page = watched.page
-        page.goto(f"{base}/results/{PLAIN_RUN}", wait_until="domcontentloaded")
-        expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
-        assert "reference_only" not in json.loads(httpx.get(f"{base}/api/results/{PLAIN_RUN}", trust_env=False, timeout=60).text)
+        _skip_original_walls(page, PLAIN_RUN)
+        assert "reference_only" not in _open_result(page, base, PLAIN_RUN)
         seen = cast(dict[str, object], page.evaluate(_SEEN))
         assert seen["names"] == ROWS and seen["children"] == ["TABLE"] and seen["note"] is None
         assert seen["tags"] == [[]] * 8 and page.locator(".ref-tag, .ref-note").count() == 0
@@ -143,6 +163,7 @@ def test_a_result_with_unavailable_timbre_draws_only_the_four_tags_in_the_reply(
             reply["reference_only"]["categories"].remove("timbre_balance")
             route.fulfill(response=response, json=reply)
 
+        _skip_original_walls(page, HIT_RUN)
         page.route(f"**/api/results/{HIT_RUN}", without_timbre)
         page.goto(f"{base}/results/{HIT_RUN}", wait_until="domcontentloaded")
         expect(page.locator("#categories table")).to_be_visible(timeout=READ_BACK_MS)
