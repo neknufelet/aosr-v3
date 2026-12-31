@@ -5,6 +5,8 @@
 ``angled`` 那一間（#2077）考「每次反彈照自己的入射角取 Z(f,θ)」：後右切大角、斜牆分兩區（24K 玻璃棉 100 mm 貼一般硬牆面、
 固定阻抗），後左整面斜牆是多層構造；第一支喇叭的位置照幾何反推，讓打到 24K 那一區的一次反彈剛好 60.53°（票上那一點）。
 獨立答案（:func:`independent_products`）只用逐角材料入口與 numpy 逐路徑相乘，不經過被測的阻抗查表與反射乘積。
+
+分兩組、各開一支行程（:data:`PARTS`，#2250）：命令列收輸出檔與組名，寫出那一組的每一格。
 """
 from __future__ import annotations
 
@@ -45,6 +47,12 @@ from aosr.scoring.six_category_jax import (
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._material_gradient_cases import _settings
+
+# 哪一格由哪一組算；照本機逐段實量分成差不多長的兩半。``angles`` 是 :func:`angled` 那一份，跟 ``angled`` 那間房同一組才能共用前置。
+PARTS: dict[str, tuple[str, ...]] = {
+    "frame": ("flat", "whole", "zoned"),
+    "corners": ("furniture", "corner", "refused", "angled", "angles"),
+}
 
 CUT = {"along_end_m": 0.8, "along_side_m": 0.8}
 NO_CUT = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -287,14 +295,19 @@ def refused() -> str:
     return ''
 
 
-def main(output: Path) -> None:
-    # 長方體那一路的密軸最吃記憶體，趁行程還小先跑，不跟後面各案例留下的疊在一起。
-    flat = flat_against_box()
-    records = {name: measure(prepared(name)) for name in ('whole', 'zoned', 'furniture', 'corner')}
-    room = prepared('angled')
-    records['angled'] = measure(room)
-    output.write_text(json.dumps(dict(cases=records, refused=refused(), angled=angled(room), flat=flat), allow_nan=False))
+def main(output: Path, part: str) -> None:
+    found: dict[str, object] = {}
+    if part == 'frame':
+        # 長方體那一路的密軸最吃記憶體，趁行程還小先跑，不跟後面各案例留下的疊在一起。
+        found['flat'] = flat_against_box()
+        found |= {name: measure(prepared(name)) for name in ('whole', 'zoned')}
+    else:
+        found |= {name: measure(prepared(name)) for name in ('furniture', 'corner')}
+        room = prepared('angled')
+        found |= {'refused': refused(), 'angled': measure(room), 'angles': angled(room)}
+    assert set(found) == set(PARTS[part]), (part, sorted(found))
+    output.write_text(json.dumps(found, allow_nan=False))
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), sys.argv[2])

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -21,29 +22,55 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._heavy_probe import heavy_probe_slot
 from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
+from tests.engine._six_category_plan_probe import PARTS
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_six_category_jax import _tolerances
 from tests.engine.test_stage_one_objective_jax import _within_contract
 
 
+class Measured(dict[str, object]):
+    """探針量到的每一格；要到哪一格才跑它那一組（兩組各一支子行程，#2250），一題只等自己用到的那一組。
+    跑壞的那一組也記著：後面的題直接報同一個錯，不會每題再重跑一次。"""
+
+    def __init__(self, run: Callable[[str], dict[str, object]]) -> None:
+        super().__init__()
+        self._run = run
+        self._broken: dict[str, Exception] = {}
+
+    def __missing__(self, key: str) -> object:
+        part = {name: part for part, names in PARTS.items() for name in names}[key]
+        if part in self._broken:
+            raise self._broken[part]
+        try:
+            found = self._run(part)
+        except Exception as error:
+            self._broken[part] = error
+            raise
+        self.update(found)
+        return found[key]
+
+
 @pytest.fixture(scope='module')
 def measured(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> dict[str, object]:
-    def produce() -> str:
-        directory = tmp_path_factory.mktemp('six-category-plan')
+    def produce(part: str) -> str:
+        directory = tmp_path_factory.mktemp(f'six-category-plan-{part}')
         output = directory/'measure.json'
         env = forward_cpu_pins(child_process_env(threads=1, jax_cache_dir=probe_jax_cache_dir(tmp_path_factory, worker_id)))
         configure_jax(platforms='cpu', enable_x64=True, env=env)
         env['PYTHONPATH'] = str(Path(__file__).resolve().parents[2])
         with heavy_probe_slot():
-            run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_plan_probe', str(output)],
+            run = subprocess.run([sys.executable, '-m', 'tests.engine._six_category_plan_probe', str(output), part],
                 cwd=directory, env=env, capture_output=True, text=True, timeout=1800)
         assert run.returncode == 0, run.stdout+run.stderr
         return output.read_text()
-    return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, 'six-category-plan-measure', produce)))
+
+    def read(part: str) -> dict[str, object]:
+        return cast(dict[str, object], json.loads(shared_json(tmp_path_factory, worker_id, f'six-category-plan-measure-{part}', lambda: produce(part))))
+    return Measured(read)
 
 
 def _record(measured: dict[str, object], name: str) -> dict[str, object]:
-    return cast(dict[str, dict[str, object]], measured['cases'])[name]
+    return cast(dict[str, object], measured[name])
 
 
 @pytest.mark.parametrize('name', ('whole', 'zoned', 'furniture', 'corner', 'angled'))
@@ -132,7 +159,7 @@ SAME_FORMULA_REL = 1e-10
 
 
 def _angled(measured: dict[str, object]) -> dict[str, object]:
-    return cast(dict[str, object], measured['angled'])
+    return cast(dict[str, object], measured['angles'])
 
 
 def _speakers(measured: dict[str, object]) -> list[dict[str, object]]:
