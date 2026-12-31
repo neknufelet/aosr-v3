@@ -127,6 +127,7 @@ def test_a_result_with_such_a_construction_shows_the_block_above_the_table_and_t
         expect(note.locator("details p")).to_be_visible()
         expect(note.locator("details p")).to_have_text(WHY)
         assert summary.evaluate("node => getComputedStyle(node, '::after').content") == '" ▾"'
+        assert list((tmp_path / "runs").glob("*.json")) == []  # 原牆真的沒有開算（攔截的路徑寫錯就會有一筆）
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
@@ -144,6 +145,7 @@ def test_a_result_without_such_a_construction_has_neither(
         assert seen["tags"] == [[]] * 8 and page.locator(".ref-tag, .ref-note").count() == 0
         # 表格後面的東西照常畫完（沒有那一格時不准在半路停下來）：技術細節那張表也在。
         expect(page.locator("#category-technical table tr")).to_have_count(1 + 8)
+        assert list((tmp_path / "runs").glob("*.json")) == []  # 原牆真的沒有開算
         assert (watched.console_errors, watched.page_errors) == ([], [])
 
 
