@@ -44,6 +44,7 @@ NOTE = "注意：材料 my_wool 的空腔不調（固定 0.05 m）"
 FAILURE = "梯度搜尋接續失敗：MaterialsRefused：使用者材料庫快照被改過（SHA-256 不同），拒收"
 ELSEWHERE = f"aosr-gradient-{'9' * 32}-0-gpu0"  # 別處在卡 1 上開的搜尋
 OLD_WORDS = ("挑材料", "程式挑", "終點", "替身", "看這一跑")  # 2026-12-22 定的用語：這一頁哪裡都不出現，摺疊裡的也算
+BACK_TO_03 = "‹ 回 03 重新挑材料"  # 只有回 03 那一顆例外（#2262）：結果頁、比較頁、這一頁寫同一句
 RED, ORANGE = "rgb(232, 143, 134)", "rgb(224, 138, 60)"
 
 # 主要按鈕左邊 300 像素內、跟它同一條上看得到的其他按鈕、連結、選單與輸入格。
@@ -53,7 +54,7 @@ _NEAR = """() => { const go = document.querySelector('#plan-foot .finish-go').ge
         const top = box.width && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
         return top && node.contains(top) && !node.classList.contains('finish-go') && box.bottom > go.top && box.top < go.bottom && box.right > go.left - 300;
     }).map(node => node.id || node.textContent); }"""
-_WORDS = "() => document.getElementById('zone-page').textContent"
+_WORDS = "back => document.getElementById('zone-page').textContent.replace(back, '')"
 _GROUPS = """() => [...document.querySelectorAll('#job-list table')].map(table => [table.caption.textContent,
     [...table.tBodies[0].rows].map(row => [...row.cells].slice(1).map(cell => cell.innerText))])"""
 _KNOWN = "() => document.querySelector('#job-list tr') && !document.querySelector('#job-list').innerText.includes('讀取中')"
@@ -285,7 +286,7 @@ def test_every_state_has_one_main_button_and_records_group_by_what_is_left(brows
             expect(go).to_have_text(button)
             expect(go).to_be_enabled()
             assert page.evaluate(_NEAR) == [], name
-            assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS)], name
+            assert not [word for word in OLD_WORDS if word in page.evaluate(_WORDS, BACK_TO_03)], name
             assert (say.evaluate("node => getComputedStyle(node).color") == RED) is bad, name
             expect(page.locator("#again-line")).to_be_visible(visible=name not in ("new", "in04"))
             if name == "edited":
@@ -648,7 +649,7 @@ def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Bro
         _enter_03(page)
         page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-keys-total")).to_have_text("共 34 區")
-        expect(page.locator("#zone-page-search")).to_have_text("前往最佳化材料")
+        expect(page.locator("#zone-page-search")).to_have_text("讓程式挑材料 ›試不同材料，找更好的")
         before = dict[tuple[int, int], object]()
         for size in SIZES:
             page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -738,7 +739,7 @@ def test_going_back_opens_the_saved_room_not_a_newer_one(browser: Browser, tmp_p
         _room(data_dir, "newer-room")
         later = saved.stat().st_mtime + 5
         os.utime(data_dir / "schemes" / "newer-room.json", (later, later))
-        expect(page.locator("#back-to-input")).to_have_text("‹ 回 03 改貼法")
+        expect(page.locator("#back-to-input")).to_have_text(BACK_TO_03)
         page.locator("#back-to-input").click()
         page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=NAME)
         expect(page.locator("body")).to_have_attribute("data-step", "03")

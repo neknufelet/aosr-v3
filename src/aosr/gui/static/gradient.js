@@ -358,7 +358,7 @@ function showPreview(data, sent, bEpoch = busyEpoch) {
 
 // ---- 骨架：標頭、圖例、畫布、右欄（#2110；格子、圖例、小俯視圖跟 03 同一支：zone_frame.js、zone_mini_plan.js） ----
 
-const backLink = el("a", {id: "back-to-input", class: "g-back"}, "‹ 回 03 改貼法");
+const backLink = el("a", {id: "back-to-input", class: "g-back"}, "‹ 回 03 重新挑材料");
 {
   const page = byId("zone-page"), foot = byId("plan-foot");
   const {main} = window.zoneFrame.shell({head: byId("plan-head"), keys: byId("plan-keys"), canvas: byId("plan-canvas"), nav: byId("plan-nav"), body: byId("plan-side")});

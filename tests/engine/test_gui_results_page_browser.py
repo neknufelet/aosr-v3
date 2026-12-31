@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import NoReturn
 from urllib.parse import urlsplit
@@ -212,7 +213,7 @@ def test_newest_on_top_compare_takes_the_button_unless_finishing(browser: Browse
             page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
         expect(page.locator(HEAD)).to_have_text("勾了 2 份")
         expect(page.locator(GO)).to_have_text("比較這 2 份")
-        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'d' * 32}")
+        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'d' * 32}?scheme={ROOM}")
         expect(page.locator("#compare-go")).to_be_hidden()
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -229,7 +230,7 @@ def test_while_finishing_compare_is_a_small_link(browser: Browser, tmp_path: Pat
         for run in ("a", "c"):
             page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
         expect(page.locator("#compare-go")).to_be_visible()
-        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}")
+        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}?scheme={ROOM}")
         expect(page.locator(GO)).to_have_text("下一步：計算完整數據")
         tops = page.evaluate("""() => ['#results-pending', '#results-table', '.results-under', '#results-foot'].map(
             name => document.querySelector(name).getBoundingClientRect().top)""")
@@ -384,18 +385,18 @@ def test_picks_only_rule_the_list_they_are_visible_in(browser: Browser, tmp_path
         for run in ("c", "d"):
             expect(box(run)).to_be_enabled()
         page.locator("#scope-all").click()
-        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'b' * 32}")
+        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'b' * 32}?scheme={ROOM}")
         expect(box("c")).to_be_disabled()
         box("b").uncheck()
         page.locator("#scope-room").click()
         box("c").check()
         expect(page.locator("#compare-hint")).to_contain_text(f"已勾 A：{ROOM}")
         page.locator("#scope-all").click()
-        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}")
+        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'a' * 32}/{'c' * 32}?scheme={ROOM}")
         box("a").uncheck()
         page.locator("#scope-room").click()
         box("d").check()
-        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'c' * 32}/{'d' * 32}")
+        expect(page.locator(GO)).to_have_attribute("href", f"/compare/{'c' * 32}/{'d' * 32}?scheme={ROOM}")
         page.locator("#scheme-menu-button").click()
         page.locator("#open-other").click()
         page.locator(f'[data-scheme="{empty}"] .home-open').click()
@@ -478,4 +479,127 @@ def test_a_baseline_never_shows_up_in_a_room_that_shares_the_first_180_letters(
             if left == 2:
                 assert page.request.post(f"{base}/api/results/{'a' * 32}/archive", data={}).ok
                 put(mine)
+        assert watched.page_errors == []
+
+
+def _top(page: Page, step: str) -> None:
+    page.locator(".app-steps a").nth({"01": 0, "03": 2, "04": 3}[step]).click()
+
+
+def _picked(page: Page, *runs: str) -> None:
+    """04 清單上看得到、勾著的就是這幾份（照清單由上到下）。"""
+    page.wait_for_function("document.body.dataset.inputReady === 'true'")
+    marked = page.locator("#results-list tr:visible:has(input:checked)")
+    expect(marked).to_have_count(len(runs))
+    assert marked.evaluate_all("rows => rows.map(row => row.dataset.runId[0])") == list(runs)
+
+
+def _pick(page: Page, *runs: str) -> None:
+    for run in runs:
+        page.locator(f'#results-list tr[data-run-id="{run * 32}"] input').check()
+
+
+def _switch_room(page: Page, name: str) -> None:
+    page.evaluate("name => openScheme(name)", name)
+    page.wait_for_function("name => openedId === name && !inputBusy", arg=name)
+
+
+def test_the_compare_page_goes_back_with_the_same_two(browser: Browser, tmp_path: Path) -> None:
+    """#2262：04 勾的 A、B，去比較頁再按「‹ 回 04 結果」、從比較頁切到 01 再到 04、重新整理，都還在；比較頁記得是哪一間，
+    「回 03 重新挑材料」回那一間。"""
+    data_dir, link = two_rooms(tmp_path), f"/compare/{'b' * 32}/{'a' * 32}?scheme={ROOM}"
+    add_rooms(data_dir, ["demo-newest"])
+    os.utime(data_dir / "schemes" / "demo-newest.json", (4000000000, 4000000000))
+    with _serve(data_dir, FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: [row("a", when="2026-12-22 09:00"), row("b", when="2026-12-21 09:00")])
+        page.route(f"{base}/api/compare/**", lambda route: route.fulfill(status=404, json={"error": "考卷：不比內容"}))
+        _on_04(page, base)
+        _pick(page, "b", "a")
+        page.reload()
+        _picked(page, "a", "b")
+        expect(page.locator(GO)).to_have_attribute("href", link)
+        page.locator(GO).click()
+        back, to_03 = page.locator('#page-head a[data-room-step="04"]'), page.locator('#page-head a[data-room-step="03"]')
+        expect(back).to_have_text("‹ 回 04 結果")
+        expect(back).to_have_attribute("href", f"/?scheme={ROOM}&step=04&a={'b' * 32}&b={'a' * 32}")
+        expect(to_03).to_have_text("回 03 重新挑材料")
+        expect(to_03).to_have_attribute("href", f"/?scheme={ROOM}&step=03")
+        back.click()
+        _picked(page, "a", "b")
+        page.locator(GO).click()
+        expect(back).to_be_visible()
+        _top(page, "01")
+        page.wait_for_function("document.body.dataset.inputReady === 'true'")
+        assert page.evaluate("openedId") == ROOM
+        _top(page, "04")
+        _picked(page, "a", "b")
+        expect(page.locator(GO)).to_have_attribute("href", link)
+        assert watched.page_errors == []
+
+
+def test_compare_picks_stay_with_their_own_room(browser: Browser, tmp_path: Path) -> None:
+    """#2262：勾好切到 01 再回 04 還在；換到另一間不帶過去，換回來又是原本那一對。那一對有別間的，回來就直接列全部房間。"""
+    rows = [row("a", when="2026-12-22 09:00"), row("b", when="2026-12-21 09:00"), row("c", OTHER, when="2026-12-20 09:00")]
+    with _serve(two_rooms(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: rows)
+        _on_04(page, base)
+        _pick(page, "b", "a")
+        _switch_room(page, OTHER)
+        expect(page.locator("#compare-hint")).to_have_text("勾兩筆就能比較")
+        _picked(page)
+        _switch_room(page, ROOM)
+        _picked(page, "a", "b")
+        page.locator("#scope-all").click()
+        page.locator(f'#results-list tr[data-run-id="{'b' * 32}"] input').uncheck()
+        _pick(page, "c")
+        _top(page, "01")
+        page.wait_for_function("!location.search.includes('a=')")
+        _top(page, "04")
+        _picked(page, "a", "c")
+        expect(page.locator("#scope-all")).to_have_attribute("aria-pressed", "true")
+        assert watched.page_errors == []
+
+
+def _answer_as(page: Page, url: str, body: dict[str, object]) -> None:
+    page.route(url, lambda route: route.fulfill(json=body))
+
+
+def test_a_result_goes_back_to_the_03_of_the_room_it_came_from(browser: Browser, tmp_path: Path, result: SchemeResult) -> None:
+    """#2262：最佳化放進 04 的那一份、原牆基準的結果頁：「回 03 重新挑材料」與頂列 03 都回算出它的那一間，不是最近存的別間。
+    放進 04 的那一份自己存著，頂列 01 照舊開它；原牆基準沒存成方案，01 也回那一間。舊書籤指名原牆基準，也開那一間。"""
+    data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
+    _jobs, job_id = recalculated(data_dir, launcher)
+    adopted, newest = f"{ROOM}-search-{job_id[:8]}", "demo-newest"
+    baseline = f"{ROOM}-orig-0123abcd"
+    add_rooms(data_dir, [adopted, newest])
+    os.utime(data_dir / "schemes" / f"{newest}.json", (4000000000, 4000000000))
+    for run, name in (("a", ROOM), ("b", baseline), ("c", adopted)):
+        save_named_result(data_dir, result, name, run)
+    mark_baseline(data_dir, "b", "a")
+    save_result(result, data_dir / "results" / f"{'f' * 32}.json")
+    with _serve(data_dir, launcher) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        shown = page.request.get(f"{base}/api/results/{'f' * 32}").json()  # 結果頁的內容借一份真的，只換方案名
+        for run, name in (("b", baseline), ("c", adopted)):
+            _answer_as(page, f"{base}/api/results/{run * 32}", shown | {"scheme_id": name})
+
+        def opened(name: str) -> None:
+            page.wait_for_function("document.body.dataset.inputReady === 'true'")
+            assert page.evaluate("openedId") == name
+        for run, first in (("c", adopted), ("b", ROOM)):
+            for leave in ("#next-materials", ".app-steps a:nth-of-type(3)", ".app-steps a:nth-of-type(1)"):
+                page.goto(f"{base}/results/{run * 32}")
+                expect(page.locator("#next-materials")).to_have_text("回 03 重新挑材料")
+                expect(page.locator("body")).to_have_attribute("data-room", ROOM)
+                expect(page.locator("#next-materials")).to_have_attribute("href", f"/?scheme={ROOM}&step=03")
+                page.locator(leave).click()
+                page.wait_for_url(lambda url: "/results/" not in url)
+                opened(first if leave.endswith("(1)") else ROOM)
+                expect(page.locator("#zone-page")).to_be_visible(visible=not leave.endswith("(1)"))
+        page.goto(f"{base}/?scheme={baseline}&step=03")
+        opened(ROOM)
+        assert f"scheme={ROOM}&" in page.url
+        expect(page.locator("#open-note")).to_have_text("")
         assert watched.page_errors == []

@@ -251,13 +251,13 @@ def test_check_two_to_compare_third_is_blocked(tmp_path: Path, browser: Browser,
         expect(result_row(page, SECOND).locator(".compare-mark")).to_have_text("A")
         check_result(page, FIRST)
         expect(go).to_have_attribute("aria-disabled", "false")
-        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}")
+        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}?scheme={EXAMPLE}")
         expect(result_row(page, FIRST).locator(".compare-mark")).to_have_text("B")
         # 第三筆擋下：勾選格停用、照講怎麼換；網址不變。
         third = result_row(page, THIRD).get_by_role("checkbox")
         expect(third).to_be_disabled()
         expect(hint).to_contain_text("先取消勾選其中一筆")
-        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}")
+        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}?scheme={EXAMPLE}")
         # 取消 A：B 遞補成 A（「先勾的是 A」照字面成立，第二趟 F4）；再勾第三筆是 B。網址、標記、提示句三處一致。
         result_row(page, SECOND).get_by_role("checkbox").uncheck()
         expect(go).to_have_attribute("aria-disabled", "true")
@@ -267,11 +267,11 @@ def test_check_two_to_compare_third_is_blocked(tmp_path: Path, browser: Browser,
         check_result(page, THIRD)
         expect(result_row(page, FIRST).locator(".compare-mark")).to_have_text("A")
         expect(result_row(page, THIRD).locator(".compare-mark")).to_have_text("B")
-        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         expect(hint).to_have_text("已勾兩筆（A 是先勾的）；要換一筆，先取消勾選其中一筆")
         # 重讀清單（存檔、封存、算完都會）之後勾選照留。
         page.evaluate("() => loadResultList()")
-        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         expect(result_row(page, THIRD).get_by_role("checkbox")).to_be_checked()
         _assert_quiet(watched)
 
@@ -335,7 +335,7 @@ def test_different_scoring_settings_turn_both_rows_red(tmp_path: Path, browser: 
         expect(warning).to_be_visible()
         expect(warning).to_have_text("評分設定不同，放在一起比會不準")
         # 不擋比較。
-        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         # 取消其中一筆：紅底與那一句一起收起（審查建議 3）。
         result_row(page, THIRD).get_by_role("checkbox").uncheck()
         for run_id in (FIRST, THIRD):

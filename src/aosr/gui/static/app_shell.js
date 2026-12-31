@@ -25,7 +25,9 @@ window.durationWords = (seconds) => {
     ["/materials", "材料庫", "+"],
   ];
   // 也算在那一格的頁（網址開頭）：空白分開寫，不寫成三格的陣列（考卷照「[網址, 名字, 編號]」的樣子讀頂列清單）。
-  const ALSO = {"/?step=04": "/results/ /compare/".split(" "), "/?step=03": ["/gradient"]};
+  const ALSO = {"/?step=04": "/results/ /compare/".split(" ")};
+  // 03 後面接的那一頁（#2262）：在最佳化材料那一頁時頂列寫「03 材料 → 最佳化材料」，03 那一格不標成目前這一頁、按了回 03。
+  const AFTER_03 = {path: "/gradient", name: "最佳化材料"};
   let why = null;  // 頂列那一句「為什麼沒走」（「開新房間」右邊）；輸入頁自己有開新房間那一塊，沒有這一句
   // 「上次打開的方案」記在瀏覽器裡（localStorage，#1735 第 2 條）：頂列 01–04 點下去時頁面跟網址都不知道方案就退回這一份。
   const LAST_SCHEME = "aosr.lastScheme";
@@ -70,10 +72,16 @@ window.durationWords = (seconds) => {
     const top = document.createElement("header");
     top.className = "app-top";
     const brand = Object.assign(document.createElement("a"), {className: "brand", href: "/", textContent: "AOSR"});
-    const title = Object.assign(document.createElement("span"), {className: here ? "title" : "title shown", textContent: document.title});
+    const steps = links("app-steps", "做一間房的步驟", STEPS, here, true), under = location.pathname === AFTER_03.path;
+    if (under) {
+      const now = Object.assign(document.createElement("span"), {className: "app-under", textContent: `→ ${AFTER_03.name}`});
+      now.setAttribute("aria-current", "page");
+      [...steps.children].find(link => link.querySelector("b").textContent === "03").after(now);
+    }
+    const title = Object.assign(document.createElement("span"), {className: here || under ? "title" : "title shown", textContent: document.title});
     const slot = Object.assign(document.createElement("div"), {className: "sp"});
     const more = links("app-more", "其他頁", MORE, here, false);
-    top.append(brand, links("app-steps", "做一間房的步驟", STEPS, here, true), title, slot, more);
+    top.append(brand, steps, title, slot, more);
     body.prepend(top);
     // 頁面自己的頂列小工具（輸入頁：房間名字那顆選單、尺寸）排在材料庫左邊。
     const tools = document.querySelector("[data-top-tools]");
@@ -106,6 +114,7 @@ window.durationWords = (seconds) => {
       top.insertBefore(why, room || more);
     }
     watchGpu(top, more);
+    followResultRoom();
   }
   // ---- 房間選單（#2089）：右上角房間名那一顆，每一頁都有。輸入頁的選單寫在網頁裡、由 home.js 管（複製、刪掉就地做）；
   // 別頁這裡長一顆一樣的：第一層是這一間到哪、一顆直達；「切換別間」按了才攤開；複製、刪掉、救回帶回輸入頁做（app.js 看網址的 ?room=）。 ----
@@ -130,7 +139,7 @@ window.durationWords = (seconds) => {
 .app-top #ss-scheme-name{display:none}`;   // 02 頂列自己那個房間名：同一個字不寫兩次（元素留著，那一頁的腳本還在寫它）
   function roomName() {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
-    return opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || lastScheme();
+    return opened || new URLSearchParams(location.search).get("scheme") || resultRoom("01") || document.body?.dataset.scheme || lastScheme();
   }
   const el = (tag, className = "", textContent = "") => Object.assign(document.createElement(tag), {className, textContent});
   let roomRows = null;  // 別間清單：打開選單才問
@@ -182,7 +191,7 @@ window.durationWords = (seconds) => {
     const named = document.getElementById("ss-scheme-name");
     if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
     // 結果頁讀完才知道是哪一份（results.js 寫在 body 的 data-scheme）：寫上去的那一刻跟著換，不停在上次打開的那一間等下一次輪詢（#2237）。
-    new MutationObserver(drawRoom).observe(document.body, {attributes: true, attributeFilter: ["data-scheme"]});
+    new MutationObserver(drawRoom).observe(document.body, {attributes: true, attributeFilter: ["data-scheme", "data-room"]});
     // 頁內換房只改網址、不換頁（最佳化材料頁自己的下拉）：網址一改，頂列的房名與小方點跟著換，不等下一次輪詢或開選單。
     for (const act of ["pushState", "replaceState"]) {
       const change = history[act];
@@ -323,7 +332,8 @@ window.durationWords = (seconds) => {
     const opened = !onInput && typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     const named = onInput
       ? (openedId || null)
-      : (opened || new URLSearchParams(location.search).get("scheme") || document.body?.dataset.scheme || null);
+      : (opened || new URLSearchParams(location.search).get("scheme") || resultRoom(link.querySelector("b")?.textContent)
+        || document.body?.dataset.scheme || null);
     const name = named || (onInput ? null : lastScheme());
     if (named) rememberScheme(named);
     if (name) url.searchParams.set("scheme", name);
@@ -347,7 +357,9 @@ window.durationWords = (seconds) => {
     if (asking) return asking;
     const number = window.finishSteps?.ticket() ?? 0;  // 問之前拿號：收尾那邊送出過動作之後，更早問的這一份就不算數（#2089）
     const pending = (async () => {
-      const [search, gradient] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs")]);
+      const [search, gradient, runs] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs"),
+        onInputPage() ? null : ask("/api/runs")]);  // 輸入頁自己在問、而且問得更勤（app.js 的 poll），不重複問
+      calcSeen = {runs: runs?.running || [], at: Date.now()};
       if (search?.jobs) window.aosrSearchJobs = search.jobs;  // 04「這一間」認得出這一間搜擺位的細算結果（app.js）
       window.aosrGradientListing = [gradient, number];
       window.finishSteps?.listed(gradient, number);
@@ -434,7 +446,7 @@ window.durationWords = (seconds) => {
     const opened = typeof scheme !== "undefined" ? scheme?.scheme_id : null;
     return opened || new URLSearchParams(location.search).get("scheme") || null;
   }
-  window.aosrRedrawRunning = () => drawRunning();  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
+  window.aosrRedrawRunning = () => { drawRunning(); drawCalc(); };  // 輸入頁換了一間：照剛問到的那一份馬上重判，不等下一次輪詢
   function drawRunning() {
     // 正在最佳化材料（03）的不在頂列另寫一句、也不在 03 那格加橘點：這一間的看房間名旁的小方點與選單第一層，別間的看「切換別間」
     // 那一列（#2089 定稿第二、六節：橘色只給頁底那一顆與房間名旁的小方點）。01、02 正在算的照舊。
@@ -475,9 +487,136 @@ window.durationWords = (seconds) => {
       if (mine && !same) box.replaceChildren(words, goLink(info.href, "回去看 ▸"));
     }
   }
+  // ---- 直接算一次（一般計算，#2262）：頂列另一格，寫哪一間、已跑多久、上次約多久，停得掉、按了回那一間的 03。
+  // 只列使用者自己按的那種：原牆基準（zone_baseline_for）與「放進 04」後的整理（adopted_from_gradient_job）是程式接著算的，不列。
+  let calcSeen = {runs: [], at: 0};  // 輸入頁以外：這一頁自己問到的，與問到的時刻
+  const onInputPage = () => location.pathname === "/";
+  function calcNow() {
+    if (!onInputPage() || typeof calcSending === "undefined") return [calcSeen.runs, (Date.now() - calcSeen.at) / 1000];
+    if (calcSending > 0) return [[{sending: true, scheme_id: openedId}], 0];
+    return [followedState ? [followedState, ...activeRuns.filter(run => run.run_id !== followedState.run_id)] : activeRuns, 0];
+  }
+  // 「已跑 N 秒／上次約 M 秒」：03 頁底與頂列共用。沒有這一份或同一間量過的紀錄，寫的是後端給的參考時間，照實叫「參考」。
+  const clock = seconds => seconds < 100 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分${seconds % 60 ? ` ${seconds % 60} 秒` : ""}`;
+  window.aosrRunTime = (run, since = 0) => {
+    if (!Number.isFinite(run?.elapsed_s)) return "";
+    const ran = `已跑 ${clock(Math.floor(run.elapsed_s + since))}`;
+    if (!Number.isFinite(run.reference_s)) return ran;
+    return `${ran}／${(run.reference_label || "").includes("上一次") ? "上次" : "參考"}約 ${clock(Math.round(run.reference_s))}`;
+  };
+  async function stopCalc(event, run) {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const reply = await fetch(`/api/runs/${run.run_id}/stop`, {method: "POST", headers: {"Content-Type": "application/json"}});
+      if (!reply.ok) throw new Error();
+      if (onInputPage() && runId === run.run_id) await poll();
+      else await window.aosrRefreshRunning();
+    } catch { button.textContent = "沒停成，再按一次"; }
+    button.disabled = false;
+  }
+  function drawCalc() {
+    const top = document.querySelector(".app-top");
+    if (!top) return;
+    const [runs, since] = calcNow(), run = runs.find(item => item.sending || (item.status === "running" && !item.zone_baseline_for && !item.adopted_from_gradient_job));
+    let box = top.querySelector("#top-calc");
+    if (!run) { box?.remove(); return; }
+    const key = JSON.stringify([run.run_id || "sending", run.scheme_id]);
+    if (box?.dataset.key !== key) {  // 同一筆只換秒數，不重建：正按著停止、鍵盤停在上面的人不受影響
+      box?.remove();
+      box = Object.assign(el("span", "top-calc"), {id: "top-calc"}); box.dataset.key = key;
+      const link = goLink(`/?scheme=${encodeURIComponent(run.scheme_id)}&step=03`, "");
+      link.append(el("span", "top-calc-lead", "正在算"), el("b", "", run.scheme_id), el("span", "top-calc-time"));
+      link.addEventListener("click", event => {  // 就在輸入頁、開著的就是這一間：換到 03，不重新載入
+        if (!onInputPage() || openedId !== run.scheme_id || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault(); window.finishSteps.goStep("03", run.scheme_id);
+      });
+      box.append(link);
+      if (!run.sending) {
+        const stop = Object.assign(el("button", "", "停止"), {type: "button"});
+        stop.setAttribute("aria-label", `停止計算 ${run.scheme_id}`);
+        stop.onclick = event => stopCalc(event, run);
+        box.append(stop);
+      }
+      (top.querySelector("#top-running") || top.querySelector(".app-steps")).after(box);
+    }
+    const words = run.sending ? "送出中…" : window.aosrRunTime(run, since), time = box.querySelector(".top-calc-time");
+    if (time.textContent !== words) time.textContent = words;
+    box.firstChild.title = `正在算 ${run.scheme_id}，按了回 03 看`;
+  }
+  setInterval(drawCalc, 1000);
+  // ---- 結果頁、比較頁屬於哪一間（#2262）：03 挑材料要回到算出它的那一間，不是「放進 04」時另存的那一份，也不是存都沒存的原牆基準。
+  // 原牆基準照結果清單的 baseline_for 找到設計那一跑；放進 04 的照工作清單認（同 app.js 的 roomRowCheck）。認不出來就是它自己。 ----
+  const BASELINE_NAME = /-orig-[0-9a-f]{8}$/;
+  window.aosrRoomOf = async (name, run = null) => {
+    const [listing, results] = await Promise.all([ask("/api/schemes"), BASELINE_NAME.test(name) ? ask("/api/results") : null, newest()]);
+    const names = listing?.schemes, saved = !names || names.includes(name), rows = results?.results || [];
+    if (!names) return {room: name, saved};
+    let own = name;
+    if (!saved && BASELINE_NAME.test(name)) {
+      const mine = rows.find(row => row.run_id === run) || rows.find(row => row.scheme_id === name && row.baseline_for);
+      own = rows.find(row => mine && row.run_id === mine.baseline_for)?.scheme_id || name.replace(BASELINE_NAME, "");
+    }
+    const job = (window.aosrGradientListing?.[0]?.jobs || []).find(item => own === `${item.scheme_id.slice(0, 180)}-search-${item.job_id.slice(0, 8)}`)
+      || (window.aosrSearchJobs || []).find(item => item.search_id && own.startsWith(`${item.search_id}-`));
+    const room = [job?.scheme_id, own].find(one => names.includes(one));
+    return {room: room || name, saved};
+  };
+  // 頂列點 step 那一格時，結果頁要帶哪一間：03、04 帶算出它的那一間；這一份根本沒存（原牆基準）時每一格都帶那一間。
+  function resultRoom(step) {
+    const {room, roomFor} = document.body?.dataset || {};
+    return room && (roomFor === "all" || ["03", "04"].includes(step)) ? room : null;
+  }
+  // 比較勾的 A、B 每一間各記一份（sessionStorage，只在這個分頁）；04 清單（app.js）與比較頁共用。
+  const PICKS = "aosr.compare";
+  const allPicks = () => { try { return JSON.parse(sessionStorage.getItem(PICKS)) || {}; } catch { return {}; } };
+  window.aosrPicks = {
+    get: room => allPicks()[room] || null,
+    keep: (room, a, b) => {
+      const all = allPicks();
+      if (a) all[room] = {a, b: b || null}; else delete all[room];
+      try { sessionStorage.setItem(PICKS, JSON.stringify(all)); } catch { /* 不能用就只靠網址 */ }
+    },
+  };
+  // 頁上帶 data-room-step 的連結（結果頁、比較頁的「回 04」「回 03 重新挑材料」）指到那一間那一步；比較頁的「回 04」帶著 A、B。
+  function pointToRoom(room, picks) {
+    for (const link of document.querySelectorAll("a[data-room-step]")) {
+      const query = new URLSearchParams({scheme: room, step: link.dataset.roomStep});
+      if (picks && link.dataset.roomStep === "04") { query.set("a", picks[0]); query.set("b", picks[1]); }
+      link.href = `/?${query}`;
+    }
+  }
+  async function followResultRoom() {
+    const [, page, ...ids] = location.pathname.split("/");
+    if (page === "results") {
+      let told = "";
+      const follow = async () => {
+        const own = document.body.dataset.scheme;
+        if (!own || own === told) return;
+        told = own; pointToRoom(own);  // 先指自己那一份（沒存的那種，輸入頁開頁時會自己找到母方案），認出來再換
+        const {room, saved} = await window.aosrRoomOf(own, ids[0]);
+        if (told !== own) return;
+        document.body.dataset.roomFor = saved ? "materials" : "all";
+        document.body.dataset.room = room;
+        pointToRoom(room);
+      };
+      new MutationObserver(follow).observe(document.body, {attributes: true, attributeFilter: ["data-scheme"]});
+      follow();
+    } else if (page === "compare" && ids.length === 2) {
+      let room = new URLSearchParams(location.search).get("scheme");
+      if (!room) {  // 舊書籤、別處來的連結沒帶房間：看 A 是哪一間算的
+        const first = (await ask("/api/results"))?.results.find(row => row.run_id === ids[0]);
+        if (!first) return;
+        ({room} = await window.aosrRoomOf(first.scheme_id, ids[0]));
+        document.body.dataset.scheme = room;
+      }
+      pointToRoom(room, ids);
+      window.aosrPicks.keep(room, ...ids);
+    }
+  }
   async function watchRunning() {
     if (document.getElementById("room-list")?.hidden === false && !document.getElementById("room-menu").hidden) askRooms();  // 別間攤開著：正在算的那幾間跟著換
-    await newest(); drawRunning();
+    await newest(); drawRunning(); drawCalc();
   }
   watchRunning();
   setInterval(watchRunning, RUNNING_POLL_MS);

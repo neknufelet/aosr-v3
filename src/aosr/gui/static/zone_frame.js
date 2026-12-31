@@ -5,7 +5,9 @@
    橘色整頁只給頁底那一顆，一種狀態最多一顆；按不下去的那一顆不給橘色。 */
 (() => {
 const NS = "http://www.w3.org/2000/svg";
-const CALC = "照現在牆上貼的算一次", GO = "前往最佳化材料";
+// 頁底兩顆的字只寫在這裡（#2262）：第一行是按了會怎樣，第二行小字講差在哪。03 頁底、「尺寸表」那一層（home.js）與擋下時的提示都拿這一份。
+const WORDS = {calc: "不換材料，直接算", calcNote: "照牆上現在貼的", calcPending: "套用，不換材料直接算",
+  go: "讓程式挑材料 ›", goNote: "試不同材料，找更好的", goPending: "套用，讓程式挑材料 ›", sending: "送出中…"};
 // 四類的樣子：最佳化材料＝淺灰實心、指定＝斜線、初始材質＝細虛線不填、門窗＝雙框；看不出來的只有外框加問號。
 const SWATCH = {
   search: [["rect", {class: "zf-fill", x: .5, y: .5, width: 25, height: 13}]],
@@ -61,7 +63,8 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
   return row;
 }
 /* 頁底狀態表。facts：
-   - cutting 切區中（true 剛進來、box 有一個框還沒切、cut 切過了）；calc 直接算一次到哪（idle／running／done／failed）；calcOff 那一顆現在按不下去；
+   - cutting 切區中（true 剛進來、box 有一個框還沒切、cut 切過了）；calc 直接算一次到哪（idle／sending 按了還沒開始／running／done／failed）；
+     calcOff 那一顆現在按不下去；
    - pairs 左右成對的幾對（一句話，沒有就空的）；
    - pending 右欄改過還沒套用、cannotApply 那一份還套用不了；count 有幾區要最佳化；
    - block 擋著不准去最佳化的那一件 {head, bad（紅字，放不下）}；有還沒套用的改動時照舊不擋（套用完、存檔前會再核一次）；
@@ -70,9 +73,9 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
    回的 to04：那一句右邊要接「去看 04」。 */
 function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block = null, pending = false, cannotApply = false, cutting = false, missing = "", job = ""}) {
   const halt = pending ? null : block, stuck = pending && cannotApply;
-  const start = {act: "calc", text: pending ? "套用並算一次" : CALC, disabled: calcOff || stuck};
-  const result = {act: "result", text: "看結果"}, again = {act: "calc", text: "再算一次", disabled: calcOff};
-  const go = {text: pending ? "套用並前往最佳化材料" : GO, disabled: Boolean(halt) || stuck || !count};
+  const start = {act: "calc", text: pending ? WORDS.calcPending : WORDS.calc, note: WORDS.calcNote, disabled: calcOff || stuck};
+  const result = {act: "result", text: "看結果"}, again = {act: "calc", text: "再算一次", note: WORDS.calcNote, disabled: calcOff};
+  const go = {text: pending ? WORDS.goPending : WORDS.go, note: WORDS.goNote, disabled: Boolean(halt) || stuck || !count};
   const say = (head, orange, {left = start, note = "", bad = false, off = false, why = false} = {}) => {
     const one = {disabled: false, ...left, ...(off ? {disabled: true} : {})}, two = {...go, ...(off ? {disabled: true} : {})};
     one.go = orange === "left" && !one.disabled; two.go = orange === "right" && !two.disabled;
@@ -80,6 +83,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   };
   const either = count ? "right" : "left";  // 沒有要最佳化的，下一步就是直接算一次
   if (cutting) return say("切完或取消後即可繼續", "", {off: true, note: {box: "還有一個框沒切下來。", cut: "切好的都留著，按「切好了」。"}[cutting] ?? ""});
+  if (calc === "sending") return say("正在送出這一次計算", "", {left: {act: "sending", text: WORDS.sending}, off: true});
   if (calc === "running") return say("正在照牆上貼的算", "", {left: {act: "stop", text: "停止"}, note: "關掉網頁也會繼續。"});
   if (stuck) return say("先完成這幾區的設定", "", {why: true});
   if (pending) return say("改過，還沒套用", either, {note: "按任一顆都會先套用。"});
@@ -95,7 +99,7 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   if (job === "untidy") return {...say("最佳化好了，整理結果沒算成", "right", {bad: true, note: "原因在 04 結果。"}), to04: true};
   if (job === "unread") return say("還沒取得最佳化材料的進度", "", {note: "這一刻讀不到，不代表沒有做完。"});
   if (job === "done") return {...say("最佳化完了，在 04 結果", ""), to04: true};
-  return say(`${count} 區要最佳化材料`, "right", {note: `${pairs && `${pairs}。`}直接算一次，就照牆上現在貼的。`});
+  return say(`${count} 區要最佳化材料`, "right", {note: pairs && `${pairs}。`});
 }
 // 頁底：左邊第一行是現況句（右邊可以接 beside），底下兩行小字；小字放不下就露出「看全部」，往上展開、不把頁底撐高。
 // 右邊兩顆固定位置。whyId 有給時現況句本身就是「為什麼按不下去」，那一句掛上那個代號。
@@ -116,7 +120,9 @@ function foot({state, beside, lines, ids, whyId = "", onLeft, onRight}) {
   small.addEventListener("toggle", event => { if (event.target.open) open(true); }, true);
   top.append(head, beside, more); say.append(top, small);
   const act = (one, id, run, className = "") => {
-    const item = el("button", `zf-act${className}${one.go ? " go" : ""}`, one.text); item.type = "button"; item.id = id;
+    const item = el("button", `zf-act${className}${one.go ? " go" : ""}`); item.type = "button"; item.id = id;
+    item.append(el("span", "zf-act-word", one.text));
+    if (one.note) item.append(el("small", null, one.note));
     item.disabled = one.disabled; item.onclick = run;
     return item;
   };
@@ -129,5 +135,5 @@ function fitSay(bar) {
   const small = bar.querySelector(".zf-lines"), more = bar.querySelector(".zf-more");
   if (!bar.querySelector(".zf-say.open")) more.hidden = small.scrollHeight <= small.clientHeight + 1;
 }
-window.zoneFrame = {swatch, shell, keyRow, footState, foot, fitSay};
+window.zoneFrame = {WORDS, swatch, shell, keyRow, footState, foot, fitSay};
 })();

@@ -434,11 +434,11 @@ def test_unreadable_file_is_not_offered_a_rerun(tmp_path: Path,
 
 
 def test_compare_page_uses_the_shared_words() -> None:
-    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」），輸入頁叫方案輸入頁（回去的連結寫「回方案輸入頁」）。
+    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」），回去的兩條路寫哪一步（#2262）。
     page = (STATIC / "compare.html").read_text(encoding="utf-8")
     script = (STATIC / "compare.js").read_text(encoding="utf-8")
     assert "引擎" not in page + script
-    assert '<a href="/">回方案輸入頁</a>' in page
+    assert ">‹ 回 04 結果</a>" in page and ">回 03 重新挑材料</a>" in page
     assert "用現在的程式計算 ${side.toUpperCase()} 這一份的完整數據" in script
     # 拒收那一份不說「讀回被拒收」（老闆看不懂），瀏覽器的英文錯誤不直接印上主畫面。
     assert "讀回被拒收" not in script

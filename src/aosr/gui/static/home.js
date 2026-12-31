@@ -338,7 +338,7 @@ function renderInputBars() {
   const done = !$("result-link").hidden && $("result-stale").hidden && !dirty;
   $("calculate-action").hidden = Boolean(running || done);
   $("calculate").disabled = Boolean(locked && dirty);
-  $("calculate").textContent = failed ? "再算一次" : "照現在牆上貼的算一次";
+  $("calculate").textContent = failed ? "再算一次" : window.zoneFrame.WORDS.calc;
   const other = job && job.scheme_id !== openedId;
   const stopHome = $(other ? "followed-stop" : "current-stop");
   if ($("stop").parentNode !== stopHome) stopHome.append($("stop"));
