@@ -967,6 +967,7 @@ def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
             assert not re.search(r"[0-9a-f]{8}", page.locator("#results-list").inner_text())
             # 結果頁：標題與房名那一行都是看得懂的名字；寫備註、改備註都在原地。
             page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
             expect(page.locator("#result-overview")).to_contain_text("wall-1｜最佳化後")
             assert not re.search(r"[0-9a-f]{8}", page.locator(".rs-subhead").inner_text())
             expect(page.locator("#header-technical")).to_contain_text(names[0])
@@ -976,11 +977,19 @@ def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
             field.fill("<b>前牆加厚</b> & 換棉")
             field.press("Enter")
             expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
+            # 手機寬度：備註自己一行，不擠成一字一行。
+            wide = page.viewport_size
+            assert wide
+            page.set_viewport_size({"width": 390, "height": 844})
+            text = page.locator("#run-note .run-note-text")
+            assert text.evaluate("node => node.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(node).fontSize)")
+            page.set_viewport_size(wide)
             page.get_by_role("button", name="改備註", exact=True).click()
             page.get_by_role("textbox", name="這一次計算的備註").press("Escape")
             expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
             # 比較頁：同名就附算完時間，備註跟著；代號收在技術細節。
             page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
             for side, when in (("a", 1_700_000_000), ("b", 1_700_100_000)):
                 shown = datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M")
                 expect(page.locator(f"#identity-{side}")).to_contain_text(f"{side.upper()}：wall-1｜最佳化後（{shown} 算完）")
@@ -1011,6 +1020,7 @@ def test_changes_open_brief_and_unfold_to_the_full_table(
             _assert_quiet(watched)
             page.route("**/brief", lambda route: route.fulfill(status=400, json={"error": "簡要說明整理不出來，看下面的技術細節"}))
             page.reload(wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
             expect(page.locator("#changes-brief li")).to_have_text("簡要說明整理不出來，看下面的技術細節")
             expect(page.locator("#changes table")).to_be_visible()
 
