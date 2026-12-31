@@ -300,9 +300,10 @@ def _open_log(path: Path) -> BinaryIO:
         found = os.fstat(descriptor)
         if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
             raise ComputeFailed(f"錯誤紀錄「{path.name}」跟別的檔共用同一份內容，或不是一般檔案，不寫")
-        # 只剩一個名字，也可能是原本共用、這邊的名字剛被換走：剩下那個名字是別席的，清了就清掉它的結果。
-        if not os.path.samestat(found, path.lstat()):
-            raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被換成別的檔，不寫")
+        # 只剩一個名字，也可能是原本共用、這邊的名字剛被換走（或換走又連回來）：剩下那個名字是別席的，清了就清掉它的結果。
+        current = path.lstat()
+        if not os.path.samestat(found, current) or current.st_nlink != 1:
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被換成別的檔或連到別處，不寫")
         os.ftruncate(descriptor, 0)
         return os.fdopen(descriptor, "wb")
     except BaseException:

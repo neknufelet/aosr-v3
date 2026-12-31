@@ -225,36 +225,51 @@ def test_file_swapped_in_as_the_error_log_is_never_removed_or_emptied(tmp_path: 
     assert log.read_bytes() == (b"someone else" if kind == "read_only" else before) and saved.read_bytes() == before
 
 
-@pytest.mark.parametrize("moment", ["opened", "name_checked"])
+@pytest.mark.parametrize("moment", ["opened", "relinked", "name_checked"])
 def test_error_log_judges_the_file_it_opened_not_the_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
-    """打開到的是跟旁邊那一席共用內容的檔，才開完（或才照檔名核過）檔名就被換成一份乾淨的：旁邊的只剩一個名字，還是不准清空它。"""
+    """打開到的是跟旁邊那一席共用內容的檔，檢查途中檔名被人動過：兩次查詢都真的走到，還是不准清空旁邊的。
+
+    ``opened``：開完就換成一份乾淨的，照檔名看是別的檔。``relinked``：開完拿掉檔名、看過手上這一份之後又連回同一份，
+    照檔名看有兩個名字。``name_checked``：同上，照檔名看完再換成乾淨的，這時手上這一份又只剩一個名字。"""
     log, saved, clean = tmp_path / "a.stderr", tmp_path / "neighbour.json", tmp_path / "clean"
     saved.write_bytes(b"neighbour")
-    clean.write_bytes(b"clean")
+    clean.write_bytes(b"unrelated")  # 跟旁邊那份一樣大：只比大小分不出來
     os.link(saved, log)
-    original, original_lstat = os.open, Path.lstat
+    shared, seen = saved.stat(), list[tuple[str, bool, int]]()
+    original_open, original_fstat, original_lstat = os.open, os.fstat, Path.lstat
 
-    def swap() -> None:
-        if clean.exists():
-            clean.replace(log)
-
-    def swapped_after(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        descriptor = original(path, flags, mode, dir_fd=dir_fd)
+    def opening(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        descriptor = original_open(path, flags, mode, dir_fd=dir_fd)
         if path == log and moment == "opened":
-            swap()
+            clean.replace(log)
+        elif path == log:
+            log.unlink()
         return descriptor
 
-    def swapped_after_look(path: Path) -> os.stat_result:
-        found = original_lstat(path)
-        if path == log and moment == "name_checked":
-            swap()
+    def looking_at_the_file(descriptor: int) -> os.stat_result:
+        found = original_fstat(descriptor)
+        if os.path.samestat(found, shared):
+            seen.append(("fstat", True, found.st_nlink))
+            if moment != "opened":
+                os.link(saved, log)
         return found
 
-    monkeypatch.setattr(os, "open", swapped_after)
-    monkeypatch.setattr(Path, "lstat", swapped_after_look)
-    with pytest.raises(ComputeFailed, match="a.stderr.*不寫"):
-        _open_log(log)
-    assert saved.read_bytes() == b"neighbour" and (moment == "name_checked" or log.read_bytes() == b"clean")
+    def looking_at_the_name(path: Path) -> os.stat_result:
+        found = original_lstat(path)
+        if path == log:
+            seen.append(("lstat", os.path.samestat(found, shared), found.st_nlink))
+            if moment == "name_checked":
+                clean.replace(log)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", opening)
+        patch.setattr(os, "fstat", looking_at_the_file)
+        patch.setattr(Path, "lstat", looking_at_the_name)
+        with pytest.raises(ComputeFailed, match="a.stderr.*不寫"):
+            _open_log(log)
+    assert seen == [("fstat", True, 1), ("lstat", False, 1) if moment == "opened" else ("lstat", True, 2)]
+    assert saved.read_bytes() == b"neighbour" and log.read_bytes() == (b"neighbour" if moment == "relinked" else b"unrelated")
 
 
 def test_error_log_reuses_only_its_own_plain_file(tmp_path: Path) -> None:
