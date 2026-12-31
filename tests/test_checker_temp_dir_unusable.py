@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -101,3 +103,115 @@ def test_fenics_removes_its_temp_history_when_building_it_fails(
     monkeypatch.setattr(fenics, "_run_git", failing)
     assert run(fenics.check, ["--scan-root", str(FENICS_RANGE)], targets=fenics.targets) == TOOL_BROKEN
     assert list(tmp_path.glob("aosr-fenics-range-*")) == []
+
+
+# ── 型別警衛可以留下來的快取（#2252）：只准讓乾淨的那一跑變快，不准改變判決 ──────────────
+
+CACHE_ENV = "AOSR_MYPY_CACHE_DIR"
+TYPED_CONTROL = REPO / "governance" / "fixtures" / "type-guard" / "control"
+
+
+class CachedTree:
+    """型別警衛控制樣本的副本（補上它故意缺的那個回傳標註，變成乾淨的樹），加一個留得下來的快取目錄；
+    記下每次叫 mypy 用哪個快取、回幾。"""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.root = tmp_path / "tree"
+        shutil.copytree(TYPED_CONTROL, self.root)
+        sample = self.root / "sample_module.py"
+        planted = "def summarise(rows: list[str]):"
+        text = sample.read_text(encoding="utf-8")
+        assert text.count(planted) == 1
+        sample.write_text(text.replace(planted, planted[:-1] + " -> int:"), encoding="utf-8")
+        self.cache = tmp_path / "kept-cache"
+        self.calls: list[tuple[Path, int]] = []
+        monkeypatch.setenv(CACHE_ENV, str(self.cache))
+        real = subprocess.run
+
+        def spy(argv: list[str], cwd: Path, capture_output: bool, text: bool, timeout: int) -> subprocess.CompletedProcess[str]:
+            proc = real(argv, cwd=cwd, capture_output=capture_output, text=text, timeout=timeout)
+            self.calls.append((Path(argv[argv.index("--cache-dir") + 1]), proc.returncode))
+            return proc
+
+        monkeypatch.setattr(type_guard.subprocess, "run", spy)
+
+    def check(self) -> list[str]:
+        """跑一次型別警衛；回傳違規，``calls`` 只留這一次的。"""
+        self.calls.clear()
+        return type_guard.check(self.root, sorted(path for path in self.root.rglob("*") if path.is_file()))
+
+    def break_types(self) -> None:
+        path = self.root / "sample_module.py"
+        path.write_text(path.read_text(encoding="utf-8") + "\n\nWRONG: int = 'not a number'\n", encoding="utf-8")
+
+
+def test_first_run_is_cold_and_keeps_its_cache_for_the_next(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    assert tree.calls == [(tree.cache, 0)] and list(tree.cache.iterdir())
+
+
+def test_a_kept_cache_survives_fresh_mtimes_and_still_answers_clean_in_one_run(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """雲端每次簽出，檔案內容一樣、時間全是新的；快取照樣用得上，不必重跑第二次。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    for path in tree.root.rglob("*"):
+        os.utime(path, (2_000_000_000, 2_000_000_000))
+    assert tree.check() == [] and tree.calls == [(tree.cache, 0)]
+
+
+def test_a_type_error_is_red_with_a_kept_cache_and_judged_by_a_run_without_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """快取不准把錯吞掉；判紅的那一次是不用快取、從頭跑的那一次。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    tree.break_types()
+    hits = tree.check()
+    assert len(hits) == 1 and "[assignment]" in hits[0]
+    assert [code for _, code in tree.calls] == [1, 1]
+    assert tree.calls[0][0] == tree.cache != tree.calls[1][0] and not tree.calls[1][0].exists()
+
+
+@pytest.mark.parametrize("wrong", [False, True], ids=["乾淨的樹", "有錯的樹"])
+def test_a_damaged_cache_never_changes_the_verdict(wrong: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """還原到壞掉的快取（每個檔都被截斷塗改）：乾淨的照樣乾淨、有錯的照樣紅，不回 2 也不漏放。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    damaged = [path for path in tree.cache.rglob("*") if path.is_file()]
+    assert damaged
+    for path in damaged:
+        path.write_bytes(b"broken" * 40)
+    if wrong:
+        tree.break_types()
+    hits = tree.check()
+    assert (len(hits) == 1 and "[assignment]" in hits[0]) if wrong else hits == []
+
+
+def test_a_cached_run_that_lies_red_or_hangs_is_judged_again_without_the_cache(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """用快取那一次回紅、自己崩掉或跑超過看門狗，都不算數：從頭跑的那一次說了算。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    honest = type_guard.subprocess.run
+    for outcome in (1, 2, -11, None):
+        def lying(argv: list[str], cwd: Path, capture_output: bool, text: bool, timeout: int,
+                  outcome: int | None = outcome) -> subprocess.CompletedProcess[str]:
+            if str(tree.cache) in argv:
+                if outcome is None:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                return subprocess.CompletedProcess(argv, outcome, "x.py:1: error: made up  [assignment]\n", "")
+            return honest(argv, cwd=cwd, capture_output=capture_output, text=text, timeout=timeout)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(type_guard.subprocess, "run", lying)
+            assert tree.check() == [] and len(tree.calls) == 1 and tree.calls[0][0] != tree.cache
+
+
+@pytest.mark.parametrize("where", ["relative/cache", "{root}/.mypy_cache"], ids=["相對路徑", "被掃的樹裡面"])
+def test_a_kept_cache_must_live_outside_the_scanned_tree(where: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = CachedTree(tmp_path, monkeypatch)
+    monkeypatch.setenv(CACHE_ENV, where.format(root=tree.root))
+    with pytest.raises(ToolBroken, match=CACHE_ENV):
+        tree.check()
+    assert tree.calls == []

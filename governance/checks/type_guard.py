@@ -19,6 +19,11 @@
 
 快取刻意放在系統的暫存目錄、跑完刪掉。mypy 預設在 cwd 底下開快取目錄，而 cwd 是掃描根
 ——必紅樣本樹也是掃描根，那些目錄會變成版控樹裡的殘留（測試收尾的守衛會抓到）。
+唯一的例外（#2252）：環境變數 ``AOSR_MYPY_CACHE_DIR`` 指名一個掃描根以外的目錄時，快取留在那裡給下一跑用。
+裡面已經有東西時，**只有「乾淨」這個答案算數**；回紅、崩掉或跑太久，一律丟開快取從頭再跑一次，以那一次為準
+——壞掉的快取不准把乾淨的樹判紅，也不准讓這一步回 2。「快取讓它誤判乾淨」這一種這裡擋不住，
+靠的是主線那一跑永遠不還原快取、從頭跑再存新的（``verify.yml`` 的步驟條件，由規矩卡
+``ci-jobs-cannot-die-quietly`` 守）：誤判的合併請求一進主線就會紅，壞快取也不會一跑傳一跑。
 
 **第②層 逃生門掃描（完全不看 mypy 的旗標與輸出）**
 
@@ -72,6 +77,7 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import re
 import subprocess
 import sys
@@ -121,6 +127,8 @@ MYPY_CACHE_FLAG = "--cache-dir"
 # 只調輸出的形狀，不調嚴格度（嚴格度全部住在卡上登記的設定檔裡）。
 MYPY_OUTPUT_FLAGS = ("--show-error-codes", "--no-color-output", "--no-error-summary")
 CACHE_PREFIX = "aosr-mypy-cache-"
+# 指名一個留得下來的快取目錄（掃描根以外的絕對路徑）；沒設就照舊每次開暫存目錄、跑完刪掉。
+CACHE_DIR_ENV = "AOSR_MYPY_CACHE_DIR"
 
 # mypy 自己的離開碼協定：乾淨／找到錯誤。別的值一律當「它自己崩掉」。
 # 這兩個數字剛好跟離開碼約定重疊，但它們是 mypy 的協定不是我們的，所以另外命名、不共用。
@@ -327,36 +335,70 @@ def _tail(proc: subprocess.CompletedProcess[str]) -> str:
 def _run_mypy(
     scan_root: Path, config: Path, rels: list[str], timeout: int
 ) -> subprocess.CompletedProcess[str]:
-    """跑一次 mypy。快取放系統的暫存目錄、跑完刪掉（不准在被掃的樹裡留東西）；開不了暫存目錄回 2（#318）。"""
+    """跑一次 mypy。快取放系統的暫存目錄、跑完刪掉（不准在被掃的樹裡留東西）；開不了暫存目錄回 2（#318）。
+
+    指名了留得下來的快取目錄時：目錄是空的就用它從頭跑（順便存給下一跑）；已經有東西就先用它跑，乾淨才算數，
+    其餘一律照舊從頭重跑一次。"""
+    kept = _kept_cache(scan_root)
+    if kept is not None:
+        if not (kept.is_dir() and any(kept.iterdir())):
+            return _spawn_mypy(scan_root, config, rels, timeout, kept)
+        try:
+            proc = _spawn_mypy(scan_root, config, rels, timeout, kept)
+        except ToolBroken as exc:
+            note(f"用留下來的快取跑 mypy 沒有結果，丟開快取從頭再跑：{exc}")
+        else:
+            if proc.returncode == MYPY_EXIT_CLEAN:
+                note("第①層用了留下來的快取，回乾淨")
+                return proc
+            note(f"用留下來的快取跑 mypy 回 {proc.returncode}，不算數，丟開快取從頭再跑")
     cache = make_temp_dir(CACHE_PREFIX)
     try:
-        argv = [
-            *MYPY_ARGV,
-            MYPY_CONFIG_FLAG,
-            str(config),
-            MYPY_CACHE_FLAG,
-            str(cache),
-            *MYPY_OUTPUT_FLAGS,
-            *rels,
-        ]
-        try:
-            return subprocess.run(
-                argv, cwd=scan_root, capture_output=True, text=True, timeout=timeout
-            )
-        except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
-            raise ToolBroken(
-                f"mypy 跑不起來（{exc}）——第①層整層就是它在判，它不在的時候「型別沒問題」"
-                "這句話不算數。它登記在 pyproject.toml 的 dev 群組，`uv sync --locked` 之後"
-                "走 uv run 就在 PATH 上"
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise ToolBroken(
-                f"mypy 跑超過卡上登記的看門狗秒數（{timeout}）還沒跑完"
-                "——量到一半死掉，這一跑不算數。看門狗刻意比 job 那一層的分鐘上限早"
-                "，不然整個 job 會被硬砍，收據上看不出是誰卡住的"
-            ) from exc
+        return _spawn_mypy(scan_root, config, rels, timeout, cache)
     finally:
         remove_temp_dir(cache)
+
+
+def _kept_cache(scan_root: Path) -> Path | None:
+    """環境變數指名的快取目錄；相對路徑或落在掃描根裡面都回 2——那會在被掃的樹裡留東西。"""
+    raw = os.environ.get(CACHE_DIR_ENV, "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute() or path.resolve().is_relative_to(scan_root.resolve()):
+        raise ToolBroken(f"{CACHE_DIR_ENV}={raw!r} 必須是掃描根以外的絕對路徑，不准在被掃的樹裡留快取")
+    return path
+
+
+def _spawn_mypy(
+    scan_root: Path, config: Path, rels: list[str], timeout: int, cache: Path
+) -> subprocess.CompletedProcess[str]:
+    """用指定的快取目錄叫一次 mypy；叫不動或跑超過看門狗都是「這一跑不算數」。"""
+    argv = [
+        *MYPY_ARGV,
+        MYPY_CONFIG_FLAG,
+        str(config),
+        MYPY_CACHE_FLAG,
+        str(cache),
+        *MYPY_OUTPUT_FLAGS,
+        *rels,
+    ]
+    try:
+        return subprocess.run(
+            argv, cwd=scan_root, capture_output=True, text=True, timeout=timeout
+        )
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+        raise ToolBroken(
+            f"mypy 跑不起來（{exc}）——第①層整層就是它在判，它不在的時候「型別沒問題」"
+            "這句話不算數。它登記在 pyproject.toml 的 dev 群組，`uv sync --locked` 之後"
+            "走 uv run 就在 PATH 上"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ToolBroken(
+            f"mypy 跑超過卡上登記的看門狗秒數（{timeout}）還沒跑完"
+            "——量到一半死掉，這一跑不算數。看門狗刻意比 job 那一層的分鐘上限早"
+            "，不然整個 job 會被硬砍，收據上看不出是誰卡住的"
+        ) from exc
 
 
 def _mypy_hits(scan_root: Path, settings: dict[str, object], picked: list[Path]) -> list[str]:
