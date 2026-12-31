@@ -1,4 +1,4 @@
-"""``governance/git_range.py`` 的考卷：量一段提交範圍的差異，兩組各咬一件事。
+"""量一段提交範圍的考卷，三組各咬一件事；前兩組考 ``governance/git_range.py``。
 
 1. **讀差異**（``parse_diff``）——``git diff --name-status -z`` 的輸出怎麼讀。檔名裡有空白
    或換行照樣要讀對，改名的兩側都要收下來，截斷或認不出的狀態一律「這一跑不算數」。
@@ -6,7 +6,10 @@
    都跟 ``git_sandbox`` 要一棵暫存樹（唯一准 spawn 版控工具的那支 fixture）。
    兩點差異在這裡會出錯：主線在分支之後合進來的變更會被算到候選身上。
 
-這套零件原本是規矩卡 tests-land-with-code 檢查程式的一部分；那張卡 2026-10-29 退掉（#977），
+3. **密碼掃描在合併請求只讀新增提交的那條路**（``secrets_never_committed``，#2252）——什麼時候准少讀、
+   少讀的時候新增提交裡的假金鑰照樣要紅、起點證不了乾淨就退回全歷史。
+
+前兩組的零件原本是規矩卡 tests-land-with-code 檢查程式的一部分；那張卡 2026-10-29 退掉（#977），
 零件留給 precision-contracts-live-in-one-registry 用，考卷只留零件那兩組（判準那幾組跟卡一起退）。
 """
 from __future__ import annotations
@@ -16,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from governance import git_range
+from governance.checks import secrets_never_committed as secrets
 from governance.exit_codes import ToolBroken
 from tests.conftest import GitSandbox
 
@@ -375,3 +379,226 @@ def test_a_fixture_env_does_not_leak_the_callers_git_dir(
     assert not (set(env) & set(git_range.DROPPED_GIT_ENV)), "呼叫端的 git 環境變數漏進暫存 repo 的環境"
     assert env["GIT_AUTHOR_EMAIL"] == env["GIT_COMMITTER_EMAIL"] == git_range.FIXTURE_IDENTITY
     assert not Path(env["GIT_CONFIG_GLOBAL"]).exists(), "暫存 repo 的全域設定檔應該指到一個不存在的地方"
+
+
+# ── 第三組：密碼掃描在合併請求只讀新增提交（#2252）─────────────────────────
+
+REPO = Path(__file__).resolve().parents[1]
+SECRETS_CARD = "governance/rules/secrets-never-committed.toml"
+# 分兩截寫：這支考卷自己也在密碼掃描的掃描面裡，寫成一整串會咬到自己。
+OLD_KEY = "gh" + "p_" + "OldOldOldOldOldOldOld1"
+NEW_KEY = "gh" + "p_" + "NewNewNewNewNewNewNew2"
+
+
+class PullRequest:
+    """一段像雲端合併請求的歷史。
+
+    主線：第一顆帶一把舊金鑰、第二顆刪掉它（只有全歷史掃描看得到）→ ``clean``（當作主線整跑成功的那顆）→ ``base``。
+    分支從 ``base`` 開出去，``merge()`` 之後 HEAD 是主線與分支的合併提交，跟 GitHub 給的樹同一個形狀。"""
+
+    def __init__(self, sandbox: GitSandbox, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.sandbox, self.monkeypatch = sandbox, monkeypatch
+        _write(sandbox.root, SECRETS_CARD, (REPO / SECRETS_CARD).read_text(encoding="utf-8"))
+        self.add("old.txt", OLD_KEY)
+        self.delete("old.txt")
+        self.clean = self.add("plain.txt", "平常的內容")
+        self.base = self.add("more.txt", "主線又往前一顆")
+        sandbox.git("checkout", "-q", "-b", "topic")
+
+    def add(self, rel: str, body: str) -> str:
+        _write(self.sandbox.root, rel, body + "\n")
+        return self.commit(f"加 {rel}")
+
+    def delete(self, rel: str) -> str:
+        (self.sandbox.root / rel).unlink()
+        return self.commit(f"刪 {rel}")
+
+    def commit(self, message: str) -> str:
+        self.sandbox.git("add", "-A")
+        self.sandbox.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.sandbox.git("rev-parse", "HEAD").stdout.strip()
+
+    def merge(self, **changed: str) -> None:
+        """合出雲端那棵樹並設好那幾格環境變數；``changed`` 換掉其中幾格。"""
+        head = self.sandbox.git("rev-parse", "HEAD").stdout.strip()
+        self.sandbox.git("checkout", "-q", "main")
+        self.sandbox.git("merge", "-q", "--no-ff", "-m", "合併請求的合併提交", "topic")
+        env = {git_range.EVENT_ENV: git_range.PULL_REQUEST_EVENT, git_range.BASE_ENV: self.base,
+               git_range.HEAD_ENV: head, secrets.CLEAN_SHA_ENV: self.clean, **changed}
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+
+    def scan(self) -> list[str]:
+        root = self.sandbox.root
+        return secrets.check(root, sorted(path for path in root.rglob("*") if path.is_file() and ".git" not in path.parts))
+
+
+@pytest.fixture
+def pull_request(git_sandbox: GitSandbox, monkeypatch: pytest.MonkeyPatch) -> PullRequest:
+    return PullRequest(git_sandbox, monkeypatch)
+
+
+def test_pull_request_reads_only_new_commits_when_the_start_is_proven(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """起點證得了乾淨：舊歷史不重讀（主線那一跑讀過了），而且印得出這一跑少讀了什麼。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    assert pull_request.scan() == []
+    printed = capsys.readouterr().err
+    assert "history_mode=new-commits" in printed and pull_request.clean in printed
+
+
+def test_a_key_added_then_deleted_inside_the_pull_request_is_red(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    pull_request.add("new.txt", NEW_KEY)
+    pull_request.delete("new.txt")
+    pull_request.merge()
+    hits = pull_request.scan()
+    assert len(hits) == 1 and "new.txt" in hits[0] and "歷史 blob" in hits[0]
+    assert "history_mode=new-commits" in capsys.readouterr().err
+
+
+def test_a_key_in_the_checked_out_tree_is_red_even_if_nobody_committed_it(pull_request: PullRequest) -> None:
+    """現在這棵樹永遠整棵掃，跟歷史讀多少無關。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, "loose.txt", NEW_KEY + "\n")
+    hits = pull_request.scan()
+    assert len(hits) == 1 and "這棵樹" in hits[0] and "loose.txt" in hits[0]
+
+
+def test_a_key_that_only_the_merge_commit_carries_is_red(pull_request: PullRequest) -> None:
+    """兩個父提交都沒有、只在合併提交裡冒出來的內容，也算新增。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, "new.txt", NEW_KEY + "\n")
+    pull_request.sandbox.git("commit", "-q", "-a", "--amend", "--no-edit")
+    pull_request.delete("new.txt")
+    assert any("歷史 blob" in hit and "new.txt" in hit for hit in pull_request.scan())
+
+
+def test_known_content_moved_to_an_env_name_and_back_is_red(pull_request: PullRequest) -> None:
+    """內容主線早就有、只是換成 .env 這種檔名又刪掉：沒有新的內容，但檔名那一層照樣要看到。"""
+    pull_request.sandbox.git("mv", "plain.txt", ".env")
+    pull_request.commit("改名")
+    pull_request.delete(".env")
+    pull_request.merge()
+    assert any("[①存在性]" in hit and ".env" in hit for hit in pull_request.scan())
+
+
+@pytest.mark.parametrize("side_branch", [False, True], ids=["直接進主線", "由側枝合進主線"])
+def test_a_key_that_came_and_went_between_the_clean_start_and_the_base_is_red(
+        side_branch: bool, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """起點是「主線整跑成功的那顆」，不是合併請求的基底：兩者之間的主線提交還沒有哪一跑整段讀過，要一起讀。"""
+    git = pull_request.sandbox.git
+    git("checkout", "-q", *(["-b", "side", pull_request.clean] if side_branch else ["main"]))
+    pull_request.add("gap.txt", NEW_KEY)
+    pull_request.delete("gap.txt")
+    if side_branch:
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "側枝合進主線", "side")
+    pull_request.base = git("rev-parse", "HEAD").stdout.strip()
+    git("checkout", "-q", "-B", "topic")
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    hits = pull_request.scan()
+    assert len(hits) == 1 and "gap.txt" in hits[0] and "歷史 blob" in hits[0]
+    assert "history_mode=new-commits" in capsys.readouterr().err
+
+
+def _is_full(pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """有沒有真的讀全歷史，看舊歷史那把金鑰抓不抓得到，不是只看印出來的字。"""
+    hits = pull_request.scan()
+    assert any("old.txt" in hit for hit in hits)
+    assert "history_mode=full" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("changed", [
+    {secrets.CLEAN_SHA_ENV: ""}, {secrets.CLEAN_SHA_ENV: "HEAD"}, {secrets.CLEAN_SHA_ENV: "0" * 40},
+    {git_range.BASE_ENV: ""}, {git_range.BASE_ENV: "main"}, {git_range.BASE_ENV: "0" * 40},
+    {git_range.HEAD_ENV: ""}, {git_range.HEAD_ENV: "0" * 40},
+    {git_range.EVENT_ENV: "push"}, {git_range.EVENT_ENV: "schedule"}, {git_range.EVENT_ENV: "workflow_dispatch"},
+    {git_range.EVENT_ENV: ""},
+], ids=["沒有起點", "起點不是提交號", "起點不在庫裡", "沒有基底", "基底不是提交號", "基底不在庫裡", "沒有分支頂端",
+        "分支頂端不在庫裡", "推主線", "夜間", "手動", "本機"])
+def test_anything_unproven_reads_the_whole_history(
+        changed: dict[str, str], pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge(**changed)
+    _is_full(pull_request, capsys)
+
+
+@pytest.mark.parametrize("which", ["起點", "基底", "分支頂端"])
+def test_a_commit_outside_the_expected_line_reads_the_whole_history(
+        which: str, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """起點不是基底的祖先（例如有人拿分支自己的提交冒充）、基底或分支頂端不在這棵樹的歷史裡，都不准少讀。"""
+    branch = pull_request.add("new.txt", "分支的內容")
+    pull_request.sandbox.git("checkout", "-q", "-b", "stray", pull_request.clean)
+    stray = pull_request.add("stray.txt", "旁支")
+    pull_request.sandbox.git("checkout", "-q", "topic")
+    pull_request.merge(**{"起點": {secrets.CLEAN_SHA_ENV: branch}, "基底": {git_range.BASE_ENV: stray},
+                          "分支頂端": {git_range.HEAD_ENV: stray}}[which])
+    _is_full(pull_request, capsys)
+
+
+@pytest.mark.parametrize("rel", ["governance/exit_codes.py", ".github/workflows/verify.yml", "uv.lock", "pyproject.toml", ".python-version"])
+@pytest.mark.parametrize("reverted", [False, True], ids=["留著", "改完又改回來"])
+def test_touching_the_scanner_or_its_rules_reads_the_whole_history(
+        rel: str, reverted: bool, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    pull_request.add(rel, "動到工具")
+    if reverted:
+        pull_request.delete(rel)
+    pull_request.merge()
+    _is_full(pull_request, capsys)
+
+
+def test_an_uncommitted_change_to_the_scanner_reads_the_whole_history(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    card = pull_request.sandbox.root / SECRETS_CARD
+    card.write_text(card.read_text(encoding="utf-8") + "# 沒提交的改動\n", encoding="utf-8")
+    _is_full(pull_request, capsys)
+
+
+def test_a_pull_request_that_adds_nothing_reads_the_whole_history(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """一顆新內容都沒列到時，分不出是真的沒有還是列錯了：不宣稱掃過，改讀全歷史。"""
+    pull_request.clean = pull_request.base
+    pull_request.commit("空提交")
+    pull_request.merge()
+    _is_full(pull_request, capsys)
+
+
+def test_samples_and_shallow_clones_are_not_affected_by_the_pull_request_shortcut(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """必紅樣本永遠讀它自己宣告的整段歷史；淺 clone 照舊「這一跑不算數」。環境變數設著也一樣。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    fixtures = REPO / "governance" / "fixtures"
+    sample = fixtures / "secrets-never-committed" / "case-secret-only-in-history"
+    assert secrets.check(sample, sorted(path for path in sample.rglob("*") if path.is_file()))
+    assert "history_mode=full：樣本宣告的歷史" in capsys.readouterr().err
+    shallow = fixtures / "secrets-never-committed-tool-broken" / "case-shallow-history"
+    with pytest.raises(ToolBroken, match="淺 clone"):
+        secrets.check(shallow, sorted(path for path in shallow.rglob("*") if path.is_file()))
+
+
+@pytest.mark.parametrize("rel", ["governance/exit_codes.py", ".github/workflows/verify.yml", "uv.lock", "pyproject.toml", ".python-version"])
+def test_an_untracked_tool_file_reads_the_whole_history(
+        rel: str, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """還沒加進版控的治理檔，提交區間與 git diff 都看不到；它一樣是動到工具。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, rel, "還沒加進版控\n")
+    _is_full(pull_request, capsys)
+
+
+def test_ignored_leftovers_beside_the_tools_do_not_force_the_whole_history(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """雲端每一步都會在治理目錄底下寫收據（已列入忽略）；那不是動到工具，不然永遠少讀不了。"""
+    pull_request.add(".gitignore", "*.receipt")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, "governance/" + "step.receipt", "收據\n")
+    assert pull_request.scan() == []
+    assert "history_mode=new-commits" in capsys.readouterr().err

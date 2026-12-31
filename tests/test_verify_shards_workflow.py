@@ -422,6 +422,23 @@ def test_gmsh_libs_records_are_registered_without_verdict_lines() -> None:
             assert name in names
 
 
+def test_secrets_step_gets_only_a_proven_clean_start_and_the_whole_history() -> None:
+    """#2252：起點只收耗時前置找到的「主線整跑成功」那顆；前置退回時給空值，檢查就讀全歷史。每片照舊簽出整條歷史。"""
+    from governance.checks.secrets_never_committed import CLEAN_SHA_ENV
+
+    jobs = _jobs()
+    step = _recorded(jobs['shard-c'])['secrets_never_committed']
+    snapshot = 'fromJSON(needs.timing-history.outputs.snapshot)'
+    assert step['env'] == {CLEAN_SHA_ENV: f"${{{{ {snapshot}.timing_source == 'history' && {snapshot}.sha || '' }}}}"}
+    assert 'if' not in step
+    env = cast(dict[str, str], jobs['shard-c']['env'])
+    assert env['AOSR_RANGE_BASE'] == '${{ github.event.pull_request.base.sha }}'
+    assert env['AOSR_RANGE_HEAD'] == '${{ github.event.pull_request.head.sha }}'
+    for name in ('timing-history', *_shards()):
+        checkout = next(step for step in _steps(jobs[name]) if str(step.get('uses', '')).startswith('actions/checkout@'))
+        assert cast(dict[str, object], checkout['with'])['fetch-depth'] == 0
+
+
 def test_browser_flake_nightly_uses_the_same_gmsh_libs_steps() -> None:
     """#1112：夜跑兩個 job 也不再把整串清單交給 apt，用同一把鑰匙與同一個快取目錄。"""
     from governance.status.gmsh_libs import CACHE_SUBDIR

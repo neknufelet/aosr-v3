@@ -18,6 +18,7 @@ import tomllib
 import pytest
 import yaml
 
+from governance.checks.secrets_never_committed import CLEAN_SHA_ENV
 from governance.exit_codes import CLEAN, VIOLATION
 from governance.loader import Card
 from tests.test_fixture_runner import CARDS, REPO, _run
@@ -34,6 +35,8 @@ META_COVERED = {
         "case-missing-scan-root-returns-zero",
         "case-missing-tool-counted-as-clean",
     },
+    # 這一步的設定只決定「歷史從哪裡讀起」，不准讓任何一份樣本變成不紅（#2252）。
+    "secrets-never-committed": set(),
 }
 
 
@@ -60,10 +63,19 @@ def _step_env(card: Card) -> dict[str, str]:
     return first
 
 
+def _local_value(name: str, value: str) -> str:
+    """雲端才算得出來的值換成本機同一種東西；沒列到的算式不准照字面餵下去，那等於沒考。"""
+    if "${{" not in value:
+        return value
+    local = {CLEAN_SHA_ENV: "a" * 40}
+    assert name in local, f"{name} 的值要到雲端才算得出來，這裡沒有對應的本機值：{value}"
+    return local[name]
+
+
 @pytest.mark.parametrize("card_id", sorted(META_COVERED))
 def test_ci_step_settings_still_bite_every_sample_not_handed_to_meta_tests(card_id: str) -> None:
     card = next(card for card in CARDS if card.id == card_id)
-    env = _step_env(card)
+    env = {name: _local_value(name, value) for name, value in _step_env(card).items()}
     cases = card.negative_cases(REPO)
     control = card.control_path(REPO)
     if control.is_dir() and control not in cases:
