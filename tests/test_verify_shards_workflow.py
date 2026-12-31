@@ -15,8 +15,9 @@ from typing import cast
 import pytest
 import yaml
 
+from governance.checks import green_finalizer_mode as finalizer, green_shard_evidence as evidence
 from governance.checks.ci_command_segments import _uv_child
-from governance.loader import load_all_cards
+from governance.loader import load_all_cards, load_card
 from governance.status import build_receipt, mirror_receipts, record_step
 from governance.status.collect import VERIFY_WORKFLOW
 from governance.verify_shards import load_registry
@@ -256,6 +257,12 @@ def test_two_collectors_run_beside_the_shards_and_shards_never_collect() -> None
         sealed = shlex.split(str(records['seal']['run']))
         assert sealed[sealed.index('--') + 1:] == ['uv', 'run', 'python', '-m', 'governance.status.shard_seal', '--collector', name]
         assert list(records).index('prepare') < list(records).index('seal')
+    # 收尾要把每筆命令對回流程檔同名那一步；流程檔寫了核不了的字，本機就要紅，不是等到雲端收尾。
+    settings = finalizer.read_settings(load_card(ROOT / 'governance/rules/green-must-be-real-green.toml', ROOT))
+    assert settings is not None
+    for name in (*registry.collectors, *registry.shards):
+        commands = evidence._recorder_commands(jobs[name]['steps'], name, settings.evidence)
+        assert evidence.role_step_problems(commands, name, name, settings.evidence, registry) == []
 
 
 def test_shadow_comparison_runs_after_sealing_and_never_hides_its_exit_code() -> None:
@@ -268,6 +275,9 @@ def test_shadow_comparison_runs_after_sealing_and_never_hides_its_exit_code() ->
     assert set(step) == {'name', 'env', 'run'}
     assert str(step['run']).endswith(' -- uv run python -m governance.status.shard_shadow')
     assert step['env'] == {'AOSR_TIMING_SNAPSHOT': '${{ needs.timing-history.outputs.snapshot }}'}
+    # 少了這兩格只會每次都記「沒對成」，不會有哪裡變紅。
+    env = cast(dict[str, str], jobs['collect-1']['env'])
+    assert env['AOSR_DEFAULT_BRANCH'] == '${{ github.event.repository.default_branch }}' and 'GH_TOKEN' in env
 
 
 def test_browser_archive_cache_order_and_exact_restore() -> None:
