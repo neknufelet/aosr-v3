@@ -13,6 +13,8 @@ from aosr.gui.gradient_follow import ADOPTED_FROM
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.gui.result_choices import result_group
+from aosr.gui.run_names import display_name
+from aosr.gui.run_notes import read_note
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.evaluation import stage_one_scoped_categories
@@ -47,6 +49,8 @@ class ResultSummary(BaseModel):
     calculation_label: str = "計算結果"
     selected_label: str = ""
     baseline_for: str = ""  # 原牆基準是替哪一跑設計算的（那一跑的 run_id）；不是基準就是空字串
+    display_name: str = ""  # 給人看的方案名（run_names）；歸屬與比對一律用 scheme_id
+    note: str = ""  # 這一次計算的短備註（run_notes），沒寫是空的
 
 
 def _format_detail(version: object) -> str:
@@ -255,5 +259,6 @@ class ResultList:
             found.append(summary.model_copy(update={
                 "run_status": status.status, "status_text": status.status_text,
                 "calculation_label": label, "baseline_for": baseline_for,
+                "display_name": display_name(summary.scheme_id), "note": read_note(path.parent.parent, path.stem),
                 "scheme_text": SCHEME_CHANGED_TEXT if changed else ""}))
         return found

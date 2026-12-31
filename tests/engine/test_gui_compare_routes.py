@@ -17,6 +17,7 @@ from aosr.gui.app import STATIC
 from aosr.reporting.result import SchemeResult, save_result
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine.test_gui_compare_view import shorter_room_result
+from tests.engine.test_gui_results_routes import renamed
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 
@@ -223,6 +224,19 @@ def test_summary_csv_has_three_sections_in_server_words(
     ]
 
 
+def test_the_summary_csv_keeps_the_codes_while_the_page_gets_readable_names(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    a_id, b_id = "b" * 32, "c" * 32
+    names = ("wall-1-orig-0123abcd", "wall-1-search-89abcdef")
+    with _client(tmp_path) as client:
+        for result, name, run_id in zip(pair, names, (a_id, b_id), strict=True):
+            _files(tmp_path, renamed(result, name), run_id)
+        data = client.get(f"/api/compare/{a_id}/{b_id}").json()
+        rows = _csv_rows(client.get(f"/api/compare/{a_id}/{b_id}/export/summary"))
+    assert (data["a"].get("display_name"), data["b"].get("display_name")) == ("wall-1｜原牆", "wall-1｜最佳化後")
+    assert ["方案代號", *names] in rows
+
+
 def test_export_rejects_like_compare(
         tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
     a_id, b_id = "b" * 32, "c" * 32
@@ -263,6 +277,7 @@ def test_compare_returns_both_sides(tmp_path: Path, pair: tuple[SchemeResult, Sc
     assert _strings(data)
     assert _nulls_only_in_levels(data)
     assert data["a"]["scheme_id"] == "wall-1" and data["b"]["scheme_id"] == "wall-2"
+    assert (data["a"].get("display_name"), data["b"].get("display_name")) == ("wall-1", "wall-2")
     selected = [next(row for row in data["overlay"]["series"] if row["key"] == key)
                 for key in data["overlay"]["default_keys"]]
     assert {(row["role"], row["receiver_role"]) for row in selected} == {("left", "primary")}

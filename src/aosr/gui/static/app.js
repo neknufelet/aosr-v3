@@ -1305,7 +1305,7 @@ function runNotes(cell, item, statusLine) {
 function drawerRow(item) {
   const row = document.createElement("tr");
   row.dataset.runId = item.run_id;
-  const finished = runFinished(item);
+  const finished = runFinished(item), shownName = item.display_name || item.scheme_id;
   row.classList.toggle("not-finished", !finished);
   const pick = document.createElement("td"), main = document.createElement("td"), acts = document.createElement("td");
   const when = document.createElement("td");
@@ -1313,7 +1313,7 @@ function drawerRow(item) {
   pick.className = "res-pick"; main.className = "res-main"; acts.className = "res-acts";
   const box = document.createElement("input"), mark = document.createElement("span");
   box.type = "checkbox"; mark.className = "compare-mark";
-  box.setAttribute("aria-label", `勾來比較：${item.scheme_id}（${item.finished_text}）`);
+  box.setAttribute("aria-label", `勾來比較：${shownName}（${item.finished_text}）`);
   box.onchange = () => {
     const {a, b} = visiblePicks();
     if (![a, b].some(picked => picked?.run_id === item.run_id) && !(a && b)) { chooseCompare(item); return; }
@@ -1324,7 +1324,8 @@ function drawerRow(item) {
   when.className = "res-finished"; when.textContent = item.finished_text;
   finishedCell(when, item.finished_text);
   // 一列先講是哪一種計算；底下小字是哪一份方案、選定哪一組（這一間自己的那一份不重寫房名，home.css 藏起來）。
-  main.append(part("res-kind", item.calculation_label || "計算結果"), part("res-room", item.scheme_id));
+  main.append(part("res-kind", item.calculation_label || "計算結果"), part("res-room", shownName));
+  if (item.note) main.append(part("res-note", item.note));
   if (item.scheme_id === openedId) {
     row.classList.add("own-room");
     main.append(part("opened-mark", "（現在開著）"));
@@ -1335,7 +1336,7 @@ function drawerRow(item) {
   link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
   const archive = document.createElement("button");
   archive.type = "button"; archive.textContent = "刪掉"; archive.className = "res-archive";
-  archive.setAttribute("aria-label", `刪掉 ${item.scheme_id}（${item.finished_text}）`);
+  archive.setAttribute("aria-label", `刪掉 ${shownName}（${item.finished_text}）`);
   archive.onclick = () => action(() => moveResult(item));
   row.addEventListener("click", (event) => {
     if (event.target.closest("a, button, input, .res-pick, .res-acts") ||

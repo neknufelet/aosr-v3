@@ -458,3 +458,63 @@ def test_result_api_returns_raw_reflection_level_db_matching_display_text(
                 assert view_path["level_text"] == _fixed(view_path["level_db_raw"], 1, "dB")
                 checked += 1
     assert checked > 0
+
+
+def renamed(result: SchemeResult, scheme_id: str) -> SchemeResult:
+    """同一份結果換一個代號：方案、候選與每一類評估記的都要一起換，不然讀回核對會擋。"""
+    return SchemeResult.model_validate_json(result.model_dump_json().replace(f'"{result.scheme.scheme_id}"', f'"{scheme_id}"'))
+
+
+def test_list_and_detail_show_a_readable_name_beside_the_untouched_code(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, renamed(result, "wall-1-search-0123abcd-3"))
+        row, = client.get("/api/results").json()["results"]
+        detail = client.get(f"/api/results/{run_id}").json()
+    for data in (row, detail):
+        assert data["scheme_id"] == "wall-1-search-0123abcd-3"
+        assert data.get("display_name") == "wall-1｜最佳化後・第 3 版"
+
+
+def test_a_short_note_is_kept_beside_the_result_and_shows_up_at_once(tmp_path: Path, result: SchemeResult) -> None:
+    """寫了馬上在清單看得到；結果檔與方案檔一個位元組都不動；存空的就是拿掉。"""
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        kept = [tmp_path / "results" / f"{run_id}.json", tmp_path / "schemes" / "wall-1.json", tmp_path / "runs" / f"{run_id}.json"]
+        before = [path.read_bytes() for path in kept]
+        first = client.get(url)
+        assert first.status_code == 200 and first.json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        saved = client.put(url, json={"note": "  玻璃棉\n加厚 <b>&\"引號\"</b> 🎧 "})
+        assert saved.status_code == 200
+        text = '玻璃棉 加厚 <b>&"引號"</b> 🎧'
+        assert saved.json()["note"] == client.get(url).json()["note"] == text
+        row, = client.get("/api/results").json()["results"]
+        assert row["note"] == text and row["finished_text"] == saved.json()["finished_text"]
+        assert client.put(url, json={"note": " \t\n "}).json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert [path.read_bytes() for path in kept] == before
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == []
+
+
+def test_a_bad_note_is_refused_with_a_reason_and_keeps_the_old_one(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        assert client.put(url, json={"note": "舊的"}).status_code == 200
+        for body in ({"note": "長" * 61}, {"note": 7}, {"note": None}, {}, {"note": "x", "scheme_id": "y"}, ["x"]):
+            answer = client.put(url, json=body)
+            assert answer.status_code == 400 and re.match(r"備註", answer.json()["error"]), body
+        assert client.get(url).json()["note"] == "舊的"
+        # 控制字元、會倒轉字序的格式字元、半個代理字元：收掉，不讓整張清單壞掉。
+        odd = client.put(url, content=b'{"note": "a\\u0000b\\u202ec\\ud800d"}', headers={"Content-Type": "application/json"})
+        assert odd.status_code == 200 and odd.json()["note"] == "a bcd"
+        assert client.put(url, json={"note": "長" * 60}).json()["note"] == "長" * 60
+        # 沒有這一份結果、代號不是計算代號：不留下檔案。
+        assert client.put(f"/api/results/{'f' * 32}/note", json={"note": "x"}).status_code == 404
+        assert client.put("/api/results/..%2F..%2Fschemes%2Fwall-1/note", json={"note": "x"}).status_code in {400, 404}
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == [f"{run_id}.json"]
+        # 側檔壞掉：清單照樣打得開，當成沒有備註，重寫一次就好。
+        (tmp_path / "run-notes" / f"{run_id}.json").write_bytes(b"\xff{")
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert client.put(url, json={"note": "新的"}).json()["note"] == "新的"

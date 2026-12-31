@@ -270,7 +270,7 @@ function drawOverview() {
   const size = first.view.plan.room, build = first.zones?.build;
   const pieces = build ? build.rows.reduce((sum, row) => sum + row.patches.length, 0) : 0;
   const area = build?.lead_text.replace(/^貼\s*/, "").replace(/\s*以後$/, "");
-  const parts = [first.view.scheme_id, `${[size.Lx, size.Ly, size.Lz].map((value) => Number(value.toFixed(2))).join(" × ")} m`,
+  const parts = [first.view.display_name, `${[size.Lx, size.Ly, size.Lz].map((value) => Number(value.toFixed(2))).join(" × ")} m`,
     build ? `貼 ${pieces} 塊（${area}）` : (first.zones?.zoned ? "沒有貼東西" : "")].filter(Boolean);
   byId("result-overview").textContent = parts.join(" · ");
 }

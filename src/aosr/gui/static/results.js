@@ -366,6 +366,43 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
   if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
+// 這一次計算的短備註（#2263）：接在房名後面，按了才變成輸入格；存在伺服器另一個小檔，不動結果與方案。
+async function loadNote() {
+  const answer = await fetch(`/api/results/${resultId}/note`).then((reply) => reply.ok ? reply.json() : null).catch(() => null);
+  if (answer) drawNote(answer.note);
+}
+function drawNote(saved) {
+  const box = $("run-note") ?? Object.assign(document.createElement("span"), {id: "run-note"});
+  const shown = Object.assign(document.createElement("span"), {className: "run-note-text", textContent: saved});
+  const edit = Object.assign(document.createElement("button"),
+    {type: "button", className: "rs-deeper", textContent: saved ? "改備註" : "寫備註"});
+  edit.onclick = () => editNote(box, saved);
+  box.replaceChildren(...(saved ? [shown] : []), edit);
+  $("result-overview").after(box);
+}
+function editNote(box, saved) {
+  const form = document.createElement("form"), said = Object.assign(document.createElement("span"), {role: "status"});
+  const field = Object.assign(document.createElement("input"), {type: "text", value: saved, maxLength: 60});
+  field.setAttribute("aria-label", "這一次計算的備註");
+  const save = Object.assign(document.createElement("button"), {type: "submit", textContent: "存"});
+  const cancel = Object.assign(document.createElement("button"), {type: "button", textContent: "取消"});
+  const close = (note) => { drawNote(note); box.querySelector("button").focus(); };
+  cancel.onclick = () => close(saved);
+  field.onkeydown = (event) => { if (event.key === "Escape") close(saved); };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    const reply = await fetch(`/api/results/${resultId}/note`, {method: "PUT",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({note: field.value})}).catch(() => null);
+    const answer = await reply?.json().catch(() => null);
+    save.disabled = false;
+    if (reply?.ok && answer) { close(answer.note); return; }
+    said.textContent = answer?.error ?? "沒有存：連不上網頁伺服器";
+  };
+  form.append(field, save, cancel, said);
+  box.replaceChildren(form);
+  field.focus();
+}
 async function load() {
   let response, data;
   try {
@@ -391,9 +428,9 @@ async function load() {
   drawResultPlan();
   drawCapabilities(view);
   // 標題直接說是哪一份（#1134）；方案與日期那一行照舊，計算時間收進技術細節。
-  $("page-title").textContent = `計算結果：「${view.scheme_id}」`;
-  document.title = `計算結果：${view.scheme_id}`;
-  $("identity").textContent = `方案：${view.scheme_id}；日期：${view.run_date}`;
+  $("page-title").textContent = `計算結果：「${view.display_name}」`;
+  document.title = `計算結果：${view.display_name}`;
+  $("identity").textContent = `方案：${view.display_name}；日期：${view.run_date}`;
   $("room-line").textContent = view.room_line;
   $("speaker-setup").textContent = view.speaker_setup_line;
   $("speaker-setup").hidden = !view.speaker_setup_line;
@@ -403,7 +440,7 @@ async function load() {
   $("fingerprint-status").classList.toggle("notice", view.standing !== "current");
   $("standing-box").hidden = view.standing === "current";  // 跟現在相同就不佔第一層的位置
   // 技術細節只在讀到結果時才有東西：拒收頁不顯示這個空的摺疊區。
-  $("header-technical").textContent = `程式版本碼：${view.engine_commit_text}；物理身分前 12 碼：${view.fingerprint_text}`;
+  $("header-technical").textContent = `方案代號：${view.scheme_id}；程式版本碼：${view.engine_commit_text}；物理身分前 12 碼：${view.fingerprint_text}`;
   $("header-details").hidden = false;
   $("fingerprint-rerun").hidden = !view.rerun_url;
   if (view.rerun_url) $("fingerprint-rerun").onclick = () =>
@@ -412,6 +449,7 @@ async function load() {
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
+  loadNote();
   if (data.run_status === "running") window.setTimeout(followRun, WAITING_POLL_MS);
 }
 // 結果檔寫出來了、計算紀錄卻還是「計算中」：畫完之後照樣隔幾秒問一次，不是計算中了就整頁重讀一次、畫最後那一份；

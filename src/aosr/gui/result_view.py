@@ -15,6 +15,7 @@ from aosr.config.paths import config_path
 from aosr.gui.measured_view import MeasuredWallView, build_measured_view
 from aosr.gui.result_flutter import flutter_gap_text
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words
+from aosr.gui.run_names import display_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.construction_notes_view import construction_notes as _construction_notes
 from aosr.gui import reference_only
@@ -269,6 +270,7 @@ class ResultView(ViewModel):
     not_modeled: tuple[str, ...] = ()
     manual_checks: tuple[str, ...] = ()
     scheme_id: str
+    display_name: str  # 給人看的方案名；連結、檔名與歸屬一律用 scheme_id
     engine_commit: str
     # 主畫面只印前 7 碼，完整的留在 engine_commit。
     engine_commit_text: str
@@ -950,7 +952,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         ranking_approximation_text=furniture_ranking_note(tuple(_label(row.category) for row in categories
             if "furniture_model_approximate" in row.flags)),
         not_modeled=capabilities["not_modeled"], manual_checks=capabilities["manual_checks"],
-        scheme_id=result.scheme.scheme_id, engine_commit=result.engine_commit,
+        scheme_id=result.scheme.scheme_id, display_name=display_name(result.scheme.scheme_id), engine_commit=result.engine_commit,
         engine_commit_text=result.engine_commit[:7],
         run_date=result.run_date, timings=result.timings,
         timing_texts={name: _text(getattr(result.timings, name), "秒") for name in

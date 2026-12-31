@@ -45,7 +45,7 @@ PLAIN_WALL: Doc = {"kind": "constant_impedance", "impedance_pa_s_m": 1646.4}
 # 主線（a4952bac）結果頁排字回覆的每一個鍵（選填的三格沒有內容時不出現）。
 MAIN_KEYS = {
     "material_research_notice", "measured_walls", "speaker_setup_line", "room_line", "furniture", "furniture_reason", "furniture_notes", "construction_notes",
-    "furniture_flutter_text", "frequency_note", "ranking_approximation_text", "not_modeled", "manual_checks", "scheme_id",
+    "furniture_flutter_text", "frequency_note", "ranking_approximation_text", "not_modeled", "manual_checks", "scheme_id", "display_name",
     "engine_commit", "engine_commit_text", "run_date", "timings", "timing_texts", "labels", "speaker_names", "point_names",
     "frequency_responses", "frequency_plot_data", "ranking_status", "ranking_reasons", "missing_categories", "ranking_text",
     "ideal_source_note", "cost_note", "categories", "alerts", "flutter_groups", "reverberation", "reflections", "listening_area",

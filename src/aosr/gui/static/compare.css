@@ -40,6 +40,7 @@
 #compare-exports{align-items:center}
 /* 頁首：技術細節（計算指紋、程式提交代號）摺起來；摘要行樣子在 report_frame.css（跟結果頁同一個樣子）。 */
 #identity p{margin:.35rem 0}
+#identity p span{display:block;color:var(--soft)}
 #identity-codes{color:var(--soft);font-size:.92rem}
 /* 拒收頁、重算失敗、讀不到時的技術細節（原句、雜湊、瀏覽器錯誤）：小一號灰字，長串的碼在格子裡折行。 */
 details.technical p{color:var(--soft);font-size:.92rem;margin:.3rem 0;overflow-wrap:anywhere}

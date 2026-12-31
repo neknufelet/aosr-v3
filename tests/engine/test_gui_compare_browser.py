@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Response, Route
+from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from aosr.gui.compare_view import CATEGORY_HEADINGS, CompareView, OverlayPair, OverlaySeries
 from aosr.reporting.compare import comparison_problems
@@ -22,6 +24,7 @@ from tests.engine.test_gui_browser import (
     _assert_quiet, _assert_text_is_formatted, _open, _serve, browser)
 from tests.engine.test_gui_compare_routes import _files
 from tests.engine.test_gui_compare_view import moved_primary_result, shorter_room_result
+from tests.engine.test_gui_results_routes import renamed
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 A_ID = "b" * 32
@@ -944,6 +947,49 @@ def test_home_page_picks_a_and_b_then_opens_compare(tmp_path: Path, browser: Bro
             assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}"
             link.click()
             _has_lines(page)
+            _assert_quiet(watched)
+
+
+def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """清單、結果頁、比較頁都印看得懂的名字（#2263）：亂數代號只在技術細節；同名的兩份靠算完時間與自己寫的備註分。"""
+    names = ("wall-1-search-0123abcd", "wall-1-search-89abcdef")
+    with _serve(tmp_path) as base:
+        for result, name, run_id, when in zip(pair, names, (A_ID, B_ID), (1_700_000_000, 1_700_100_000), strict=True):
+            _files(tmp_path, renamed(result, name), run_id)
+            os.utime(tmp_path / "results" / f"{run_id}.json", (when, when))
+        with _open(browser, f"{base}/") as watched:
+            page = watched.page
+            open_results(page)
+            rows = page.locator("#results-list tr")
+            expect(rows.locator(".res-room")).to_have_text(["wall-1｜最佳化後"] * 2)
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#results-list").inner_text())
+            # 結果頁：標題與房名那一行都是看得懂的名字；寫備註、改備註都在原地。
+            page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+            expect(page.locator("#result-overview")).to_contain_text("wall-1｜最佳化後")
+            assert not re.search(r"[0-9a-f]{8}", page.locator(".rs-subhead").inner_text())
+            expect(page.locator("#header-technical")).to_contain_text(names[0])
+            page.get_by_role("button", name="寫備註", exact=True).click()
+            field = page.get_by_role("textbox", name="這一次計算的備註")
+            expect(field).to_be_focused()
+            field.fill("<b>前牆加厚</b> & 換棉")
+            field.press("Enter")
+            expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
+            page.get_by_role("button", name="改備註", exact=True).click()
+            page.get_by_role("textbox", name="這一次計算的備註").press("Escape")
+            expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
+            # 比較頁：同名就附算完時間，備註跟著；代號收在技術細節。
+            page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+            for side, when in (("a", 1_700_000_000), ("b", 1_700_100_000)):
+                shown = datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M")
+                expect(page.locator(f"#identity-{side}")).to_contain_text(f"{side.upper()}：wall-1｜最佳化後（{shown} 算完）")
+            expect(page.locator("#identity-a")).to_contain_text("備註：<b>前牆加厚</b> & 換棉")
+            expect(page.locator("#identity-b")).not_to_contain_text("備註")
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#identity").inner_text())
+            assert all(name in (page.locator("#identity-codes").text_content() or "") for name in names)
+            page.goto(f"{base}/", wait_until="domcontentloaded")
+            open_results(page)
+            expect(page.locator("#results-list .res-note")).to_have_text(["<b>前牆加厚</b> & 換棉"])
             _assert_quiet(watched)
 
 
