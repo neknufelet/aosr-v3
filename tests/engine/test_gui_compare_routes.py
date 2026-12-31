@@ -237,6 +237,26 @@ def test_the_summary_csv_keeps_the_codes_while_the_page_gets_readable_names(
     assert ["方案代號", *names] in rows
 
 
+def test_the_brief_changes_are_served_from_the_saved_schemes(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """簡要版的每一條都指得回完整那張表；使用者材料庫壞掉照樣給得出來，代號不對或檔案不在給一句白話。"""
+    a_id, b_id = "b" * 32, "c" * 32
+    with _client(tmp_path) as client:
+        _files(tmp_path, pair[0], a_id)
+        _files(tmp_path, pair[1], b_id)
+        full = client.get(f"/api/compare/{a_id}/{b_id}").json()["changes"]
+        answer = client.get(f"/api/compare/{a_id}/{b_id}/brief")
+        assert answer.status_code == 200
+        brief = answer.json()["changes"]
+        assert full and sorted(path for item in brief for path in item["paths"]) == sorted(row["path"] for row in full)
+        assert all(item["label"] and item["text"] for item in brief)
+        (tmp_path / "materials.json").write_text("{", encoding="utf-8")
+        assert client.get(f"/api/compare/{a_id}/{b_id}/brief").json()["changes"] == brief
+        for bad in (f"/api/compare/{a_id}/{'f' * 32}/brief", f"/api/compare/{a_id}/xyz/brief"):
+            refused = client.get(bad)
+            assert refused.status_code == 400 and "技術細節" in refused.json()["error"]
+
+
 def test_export_rejects_like_compare(
         tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
     a_id, b_id = "b" * 32, "c" * 32

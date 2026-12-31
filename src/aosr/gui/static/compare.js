@@ -270,8 +270,25 @@ function drawCategories() {
   }
   target.append(element);
 }
+// 「改了哪裡」先給一區一句的白話（伺服器寫好）；整理不出來就直接攤開完整那張表，不留一塊空白。
+async function drawBrief() {
+  const list = $("changes-brief"), detail = $("changes-detail");
+  detail.hidden = !view.changes.length;
+  if (!view.changes.length) { list.replaceChildren(node("li", view.no_changes_text)); return; }
+  const reply = await fetch(`/api/compare/${aId}/${bId}/brief`).catch(() => null);
+  const data = await reply?.json().catch(() => null);
+  const ready = reply?.ok && data?.changes?.length;
+  list.replaceChildren(...(ready ? data.changes.map((item) => {
+    const line = node("li", "");
+    line.append(node("b", item.label), item.text ? `：${item.text}` : "");
+    return line;
+  }) : [node("li", data?.error ?? "簡要說明讀不到，看下面的技術細節")]));
+  if (!ready) detail.open = true;
+  placeCheck();
+}
 function draw() {
   drawCapabilities(view);
+  $("changes-detail").ontoggle = placeCheck;
   $("download-png").onclick = downloadPng;
   $("download-curves").href = `/api/compare/${aId}/${bId}/export/curves`;
   $("download-summary").href = `/api/compare/${aId}/${bId}/export/summary`;
@@ -299,7 +316,8 @@ function draw() {
         }
       }
     });
-  } else $("changes").append(node("p", view.no_changes_text));
+  }
+  drawBrief();
   for (const side of ["a", "b"]) {
     drawPlan(view.plans[side], {planXY: `plan-${side}-xy`, planXZ: `plan-${side}-xz`,
       detail: $(`plan-${side}-detail`), legend: $(`plan-${side}-legend`)},

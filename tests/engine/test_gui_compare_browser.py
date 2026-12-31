@@ -269,6 +269,7 @@ def test_compare_page_draws_default_pair(tmp_path: Path, browser: Browser,
             assert data.a.fingerprint_text in page.locator("#page-head").inner_text()
             # 回去的連結跟其他頁同一套字：輸入頁叫方案輸入頁。
             assert page.get_by_role("link", name="回方案輸入頁").get_attribute("href") == "/"
+            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             assert [row.locator("td").all_inner_texts() for row in page.locator("#changes tr").all()[1:]] == [
                 [change.label, change.a_text, change.b_text] for change in data.changes]
             text = page.locator("body").inner_text()
@@ -991,6 +992,27 @@ def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
             open_results(page)
             expect(page.locator("#results-list .res-note")).to_have_text(["<b>前牆加厚</b> & 換棉"])
             _assert_quiet(watched)
+
+
+def test_changes_open_brief_and_unfold_to_the_full_table(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """「改了哪裡」先看一句一條的簡要版，按「展開技術細節」才看到完整那張表；簡要版讀不到就直接攤開表。"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            brief = page.request.get(f"{base}/api/compare/{A_ID}/{B_ID}/brief").json()["changes"]
+            assert brief
+            expect(page.locator("#changes-brief li")).to_have_text([f"{item['label']}：{item['text']}" for item in brief])
+            expect(page.locator("#changes")).to_be_hidden()
+            page.get_by_text("展開技術細節", exact=True).click()
+            expect(page.locator("#changes table")).to_be_visible()
+            _assert_quiet(watched)
+            page.route("**/brief", lambda route: route.fulfill(status=400, json={"error": "簡要說明整理不出來，看下面的技術細節"}))
+            page.reload(wait_until="domcontentloaded")
+            expect(page.locator("#changes-brief li")).to_have_text("簡要說明整理不出來，看下面的技術細節")
+            expect(page.locator("#changes table")).to_be_visible()
 
 
 def test_all_empty_category_notes_still_hide_column(tmp_path: Path, browser: Browser,

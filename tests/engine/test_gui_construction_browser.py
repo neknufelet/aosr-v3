@@ -38,6 +38,7 @@ def test_compare_keeps_plain_construction_summary(tmp_path: Path, browser: Brows
             watched.page.reload()
             table = watched.page.locator("#changes")
             watched.page.wait_for_function("document.getElementById('changes').textContent.includes('多層構造')")
+            watched.page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             text = table.inner_text()
             assert "固定阻抗" in text and "薄板層" in text and "空氣層" in text
             assert "0.15 kg/m²" in text and "0.43 m" in text
