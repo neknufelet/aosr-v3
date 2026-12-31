@@ -421,7 +421,7 @@ def _adopted_once(jobs: GradientJobs, launcher: FakeLauncher, name: str, answer:
 def test_an_adopted_result_can_be_searched_again_from_the_original_wall(tmp_path: Path, answer: str) -> None:
     """採用過的方案再搜尋、再採用：開跑快照跟第一次一樣是原牆與它自己的散射，不搜的那一區貼著的從頭到尾不動，存著的兩個檔不改；
     再採用只有一層、背後是原牆，「不貼」就是原牆，也不留上一次的散射紀錄。"""
-    data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
     source = data_dir / "schemes" / f"{NAME}.json"
     wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
     fixed = _lined(_cell(json.loads(source.read_bytes()), "r0_c1")["material"], 7000.0)
