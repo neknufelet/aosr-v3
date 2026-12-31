@@ -230,7 +230,7 @@ def test_a_click_on_a_wall_label_while_a_rename_waits_lands_in_its_box(tmp_path:
 
 def test_the_bottom_calculate_button_pressed_from_the_wall_form_on_a_narrow_window_checks_and_renames_after(
         tmp_path: Path, browser: Browser) -> None:
-    """600 寬、換名扣在牆面表單裡時，直接按頁底「照現在牆上貼的算一次」：按得到、那一下先做圖面檢查（寬 Ly 空著就不存、
+    """600 寬、換名扣在牆面表單裡時，直接按頁底「不換材料，直接算」：按得到、那一下先做圖面檢查（寬 Ly 空著就不存、
     不開算，訊息列寫原因），放開之後換名才落地。
 
     這一題原本考「按著先不換」：換名讓牆名折行、下面的鈕往下移，按下與放開之間重畫就按到別處（按的是牆面表單底下的「檢查」）。

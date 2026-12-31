@@ -648,7 +648,7 @@ def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Bro
         _enter_03(page)
         page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-keys-total")).to_have_text("共 34 區")
-        expect(page.locator("#zone-page-search")).to_have_text("前往最佳化材料")
+        expect(page.locator("#zone-page-search")).to_have_text("讓程式最佳化材料 ›試不同材料，找更好的")
         before = dict[tuple[int, int], object]()
         for size in SIZES:
             page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -738,7 +738,7 @@ def test_going_back_opens_the_saved_room_not_a_newer_one(browser: Browser, tmp_p
         _room(data_dir, "newer-room")
         later = saved.stat().st_mtime + 5
         os.utime(data_dir / "schemes" / "newer-room.json", (later, later))
-        expect(page.locator("#back-to-input")).to_have_text("‹ 回 03 改貼法")
+        expect(page.locator("#back-to-input")).to_have_text("‹ 回 03 改材料")
         page.locator("#back-to-input").click()
         page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=NAME)
         expect(page.locator("body")).to_have_attribute("data-step", "03")

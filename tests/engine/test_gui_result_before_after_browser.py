@@ -329,9 +329,10 @@ def test_clicking_a_row_opens_that_run_and_checks_only_choose_comparison(
         before = page.url
         rows.first.get_by_role("checkbox").check()
         rows.last.get_by_role("checkbox").check()
-        assert page.url == before
+        assert page.url.split("&a=")[0] == before  # 勾的 A、B 記進網址（#2262），還在同一頁
         expect(page.locator("#compare-go")).to_have_attribute(
-            "href", f"/compare/{rows.first.get_attribute('data-run-id')}/{rows.last.get_attribute('data-run-id')}")
+            "href", f"/compare/{rows.first.get_attribute('data-run-id')}/{rows.last.get_attribute('data-run-id')}"
+            f"?scheme={page.evaluate('openedId')}")
         if check_text:
             expect(rows.first).not_to_contain_text("跟現在相同")
             expect(rows.last).not_to_contain_text("物理改過")

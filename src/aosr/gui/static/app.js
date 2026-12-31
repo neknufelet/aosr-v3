@@ -18,6 +18,15 @@ window.noteFormEdit = () => { ++formEditRevision; };
 // 最近一次圖面檢查沒過時伺服器寫的問題（已照印在訊息列）；自動存檔沒存成時頁底照講同一段。
 let planProblems = "";
 const compareChoice = {a: null, b: null};
+// 「直接算一次」按下去、伺服器還沒開算的那一段（#2262）：幾處在送就是幾；頁底與頂列照它寫「送出中…」。
+// 叫一次就算開始，回的那一支叫了就算結束（叫幾次都只算一次）。
+let calcSending = 0;
+function calcIsSending() {
+  let open = true;
+  ++calcSending;
+  renderInputBars();
+  return () => { if (open) { open = false; --calcSending; renderInputBars(); } };
+}
 // 顯示名稱表（伺服器 /api/labels 給）：喇叭用聲道代號查、座位用座位代號查；查不到就顯示代號本身。
 let labels = {speakers: {}, listening_points: {}, speaker_setup: {}};
 const $ = (id) => document.getElementById(id);
@@ -204,7 +213,7 @@ function autoCheck() {
   autoCheckLater = false;
   if (!asked) action(() => refreshPlan(undefined, true));
 }
-// 頁底兩顆（「照現在牆上貼的算一次」、zone_modes.js 的 sendToSearch）按下那一刻、任何 await 之前呼叫（第三趟複查發現 1、2）：
+// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的 sendToSearch）按下那一刻、任何 await 之前呼叫（第三趟複查發現 1、2）：
 // 記下按的是哪一顆（stopAtCheck 回來時拿它比，使用者等待中把焦點移到別處就不捲、不搶焦點）；按下那一刻那一格失焦、延到放開的
 // 那一次自動檢查（含重問限制）當場做掉，不等放開後那個 setTimeout——兩顆之後等到的判決才是按下那一刻的表單問的。
 // flushed 是那一次檢查（沒有延後的就是已經好了的空等待）。
@@ -939,7 +948,7 @@ async function storeScheme(quiet = false) {
   renderInputBars();
   return {id: document.scheme_id, message: saved.message, version};
 }
-// 頁底兩顆（「照現在牆上貼的算一次」、zone_modes.js 的「交給程式最佳化 ▸」）共用（第二趟發現 4）：鎖著存檔，存成了做
+// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的「讓程式最佳化材料 ›」）共用（第二趟發現 4）：鎖著存檔，存成了做
 // after(stored, before 拿到的東西)；存之前平面圖沒過（含連不上：storeScheme 回 null）就在鎖放開之後停在平面圖問題上
 // （check_state.js 的 stopAtCheck）。兩顆不各自判；別的失敗（存檔被拒、做的事丟錯）holdInput 已經寫進訊息列，回 undefined。
 const PLAN_STOPPED = Symbol("平面圖擋下");
@@ -1218,7 +1227,34 @@ function chooseCompare(item) {
   // 兩格都滿、其中有這一頁看不到的（在「全部房間」勾的別間）：看不到的先放掉，換成現在勾的。
   if (compareChoice.a && compareChoice.b) dropCompare(picked => !compareShown.has(picked.run_id));
   compareChoice[compareChoice.a ? "b" : "a"] = item;
+  keepPicks();
   drawResultsPage();
+}
+// 勾的 A、B 每一間各記一份（#2262，app_shell.js 的 aosrPicks），停在 04 時也寫進網址：切到 01、去比較頁再回來、重新整理都還在。
+// 換了一間就換成那一間自己記的，不把這一間的帶過去。picksOf 是現在這兩格屬於哪一間；網址帶來的只認開頁那一次、那一間的。
+let picksOf = null;
+const linkPicks = (query => ({room: query.get("scheme"), a: query.get("a"), b: query.get("b")}))(new URLSearchParams(location.search));
+function keepPicks() {
+  if (picksOf === null || picksOf !== openedId) return;
+  window.aosrPicks.keep(openedId, compareChoice.a?.run_id, compareChoice.b?.run_id);
+  picksToUrl();
+}
+function picksToUrl() {
+  if (picksOf === null) return;  // 還沒認出這一間記了什麼：網址上的先不動
+  const url = new URL(location.href), here = document.body.dataset.step === "04" && picksOf === openedId;
+  for (const side of ["a", "b"]) {
+    if (here && compareChoice[side]) url.searchParams.set(side, compareChoice[side].run_id); else url.searchParams.delete(side);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
+}
+function recallPicks() {
+  if (!openedId || !resultsListed || picksOf === openedId) return;
+  picksOf = openedId;
+  const linked = linkPicks.a && (!linkPicks.room || linkPicks.room === openedId) ? {...linkPicks} : null;
+  linkPicks.a = null;
+  const kept = linked || window.aosrPicks.get(openedId) || {}, row = id => resultRows.find(item => item.run_id === id) || null;
+  [compareChoice.a, compareChoice.b] = [kept.a, kept.b].map(row).filter(Boolean).concat(null, null);
+  keepPicks();
 }
 // 放掉比較裡的筆（取消勾選、封存、重讀清單時不在了，三條路都走這裡；第三趟 G1）：只改狀態、不畫。
 // 先把符合的每一格一次清完，再做唯一一處遞補——A 空了、B 還在，B 補成 A（「先勾的是 A」照字面成立，第二趟 F4）。
@@ -1226,6 +1262,7 @@ function chooseCompare(item) {
 function dropCompare(gone) {
   for (const side of ["a", "b"]) if (compareChoice[side] && gone(compareChoice[side])) compareChoice[side] = null;
   if (!compareChoice.a && compareChoice.b) [compareChoice.a, compareChoice.b] = [compareChoice.b, null];
+  keepPicks();  // 放掉也要記（#2262）：不然重新整理又回來
 }
 // 現在看得到的那幾列裡勾了哪幾筆。只有它們管這一頁的勾選鎖、提示、評分警告與頁底那一顆；在「全部房間」勾的別間記著，
 // 回到「全部房間」才又算數（#2089：修前縮回一間、換到空房，頁底還在比看不見的那兩份）。
@@ -1233,6 +1270,10 @@ let compareShown = new Set();
 function visiblePicks() {
   const [a = null, b = null] = [compareChoice.a, compareChoice.b].filter(picked => picked && compareShown.has(picked.run_id));
   return {a, b};
+}
+// 比較頁的網址帶著現在這一間（#2262）：那一頁的「回 04」「回 03」與頂列才知道回哪一間。
+function comparePage(a, b) {
+  return `/compare/${a.run_id}/${b.run_id}${openedId ? `?scheme=${encodeURIComponent(openedId)}` : ""}`;
 }
 function drawCompareChoice() {
   const picks = visiblePicks(), {a, b} = picks, both = Boolean(a && b);
@@ -1246,7 +1287,7 @@ function drawCompareChoice() {
     row.classList.toggle("registry-differs", Boolean(differs && side));
   }
   const link = $("compare-go");
-  if (both) link.href = `/compare/${a.run_id}/${b.run_id}`; else link.removeAttribute("href");
+  if (both) link.href = comparePage(a, b); else link.removeAttribute("href");
   link.setAttribute("aria-disabled", String(!both));
   $("compare-warning").hidden = !differs;
   $("compare-hint").textContent = both ? "已勾兩筆（A 是先勾的）；要換一筆，先取消勾選其中一筆" :
@@ -1685,6 +1726,7 @@ function drawResultRows() {
   keepDrawerFocus();
 }
 // ---- 04 結果這一頁（#2089）：只列這一間（一鍵看全部房間）、最新的在最上面；頁底一次只有一顆橘色（finish_steps.js 的 resultFoot） ----
+let scopeForPicks = true;  // 這一次進 04 還沒看過記著的那一對要不要列全部房間
 let resultsFailed = false, resultScope = "room", resultsBehind = "";  // resultsBehind：放進來了、清單還沒重讀到的那一筆
 const finishSeen = new Map();  // 哪一跑 → 上次看到放進 04 了沒、那一筆算到哪
 // 自動另算的原牆基準：跟著設計那一筆一起開的，排在後面，也不當「最新一份」。
@@ -1719,13 +1761,20 @@ function drawResultsPage() {
       });
     }
   }
+  recallPicks();
   if ($("results-drawer").hidden) return;
   // 清單先讀到、方案後開好（或改開了別間）：列上「這一間」的記號照現在開著的重畫一次；重畫完會再回到這裡。
   if (resultRowsDrawn && resultRowsFor !== openedId) { drawResultRows(); return; }
   // 剛開頁、還不知道開的是哪一間：先不列。不然會閃過全部房間，頁底那一顆還指到別間的結果。
   const starting = document.body.dataset.inputStart === "loading" && !$("boot-note").classList.contains("notice");
   const opened = Boolean(openedId), all = !opened || resultScope === "all", mine = opened ? roomRowCheck() : () => true;
-  const own = resultRows.filter(mine), shown = starting ? [] : all ? resultRows : own;
+  const own = resultRows.filter(mine);
+  // 剛回到 04，記著的那一對有別間的（在「全部房間」勾的）：直接列全部房間，不然那一對看起來像掉了。
+  if (scopeForPicks && !starting && picksOf === openedId && !["unread", "reading"].includes(seen.kind)) {
+    scopeForPicks = false;
+    if (compareChoice.b && !all && [compareChoice.a, compareChoice.b].some(picked => !mine(picked))) { resultScope = "all"; drawResultsPage(); return; }
+  }
+  const shown = starting ? [] : all ? resultRows : own;
   const ids = new Set(shown.map(row => row.run_id));
   let first = null;
   for (const row of $("results-list").children) {
@@ -1753,7 +1802,7 @@ function drawResultsPage() {
     behind: Boolean(seen.run) && resultsBehind === seen.run,
     latest: latest ? {label: latest.calculation_label || "計算結果", when: latest.finished_text + (runFinished(latest) ? "" : `・${latest.status_text}`),
       href: latest.result_url} : null,
-    picks: a && b ? {href: `/compare/${a.run_id}/${b.run_id}`} : null});
+    picks: a && b ? {href: comparePage(a, b)} : null});
   $("compare-go").hidden = !foot.compareAside;
   window.finishSteps.renderFoot($("results-foot"), foot, {
     "reread-results": () => action(loadResultList), "new-room": () => window.showInputStep("01", {push: true})});
@@ -1997,6 +2046,7 @@ async function action(work) {
 const AUTO_CHECK_AREAS = ["room-fields", "speakers", "receivers", "scattering", "use-scattering", "source-model",
   "furniture-sofa-fields", "furniture-table-fields", "furniture-cloud-fields", "cabinet-fields", "walls"];
 async function bootInputPage() {
+  const linked = linkToSavedRoom().catch(() => false);  // 認不出來就照舊從範本起頭，不准拖垮開頁
   const example = await api("/api/example");
   inputDefaults = await api("/api/input-defaults");
   await loadZoneLibrary();
@@ -2012,7 +2062,11 @@ async function bootInputPage() {
   }
   $("feature-note").textContent = example.feature_match_note;
   $("rho-c").textContent = example.rho_c_label;
-  if (!await changeInputScheme(async () => example.scheme)) return;
+  // 網址指名要開哪一份、那一份也真的在（#2262）：直接開它，不先拿開機範本畫一遍、檢查一遍。其餘照舊從範本起頭：
+  // 沒指名、指名的不在、清單讀不到，後面都可能要拿範本墊著（空畫面、往下試別份）。
+  startupTemplate = example.scheme;
+  const direct = await linked;
+  if (!direct && !await loadStartupTemplate()) return;
   // 按鈕先綁：下面任一份清單載入失敗，也不能讓整頁按鈕都沒反應。
   // 表單任一格改了都重問阻抗倍數：別格空著時倍數會清掉，那一格補好就要回來。
   for (const id of ["room-fields", "walls", "scattering", "speakers", "receivers", "source-model", "use-scattering",
@@ -2057,6 +2111,9 @@ async function bootInputPage() {
     $(`shortcut-${name}`).onclick = () => action(() => (inputPreview?.room_facts?.posture === name ? null : editInput("shortcut", name)));
   }
   setInterval(() => runAutosave(), AUTOSAVE_MS);
+  // 離開 04 的那一刻：網址拿掉 A、B，下一次進來再看一次要不要列全部房間（drawResultsPage）。
+  new MutationObserver(() => { if ($("results-drawer").hidden) { scopeForPicks = true; picksToUrl(); } })
+    .observe($("results-drawer"), {attributes: true, attributeFilter: ["hidden"]});
   bindBars();
   $("new-scheme").onsubmit = event => { event.preventDefault(); action(newFromTemplate); };
   // 「開一份新的」還沒做完（newSchemePending）：那一塊 inert，頁面程式按「取消」也不關（不變式一）。
@@ -2076,6 +2133,8 @@ async function bootInputPage() {
   $("calculate").onclick = () => action(async () => {
     const press = bottomPressed();
     if (inputBusy) { say(`${busyWords}，這一次沒有開算；等它做完再按一次`, "notice"); return; }
+    const sent = calcIsSending();
+    try {
     // 鎖涵蓋「存＋開算」整段：開算的是存下去的那一份（按下那一刻表單上那一份），不是那時畫面上的。
     // 中間重讀清單也在鎖裡（跟改動前同一個順序：存、重讀清單、開算、馬上問第一次進度）。
     // 存之前那一次平面圖檢查沒過（含連不上）：沒存、沒送，storeThen 停在問題上。限制只擋搜尋，這裡不看。
@@ -2091,11 +2150,12 @@ async function bootInputPage() {
     $("run-log").open = false;
     $("result-link").hidden = true;
     $("result-stale").hidden = true;
-    renderInputBars();
+    sent();  // 開算了：同一次重畫就從「送出中」換成「已跑 N 秒」
     await follow(state.run_id);
+    } finally { sent(); }  // 沒存成、檢查擋下、伺服器不收：放掉，頁底回到原本那兩顆
   });
   $("stop").onclick = () => action(async () => { await api(`/api/runs/${runId}/stop`, "POST"); await poll(); });
-  await refreshPlan();
+  if (!direct) await refreshPlan();
   // 方案清單讀不到要記下來：不准跟「真的一份都沒有」混成同一個空清單（#1265 單元 5b）。
   let listProblem = null;
   try { await loadSchemeList(); } catch (error) { listProblem = errorText(error); }
@@ -2104,16 +2164,37 @@ async function bootInputPage() {
   // 網址帶了名字（?scheme=、?zones=）而一份方案都沒有：那一句寫在空畫面卡片上，不寫頂條「打開」旁邊——房間名字那顆
   // 在空畫面看不到（5c 第二趟，設計洞 5）。清單讀不到時不知道有沒有那一份，不講。
   if (listProblem !== null || !schemeNames.length) {
+    if (!await loadStartupTemplate()) return;
     enterEmptyStart(listProblem, [], listProblem === null ? missingFromLink() : []);
     return;
   }
   await openStartScheme();
+}
+// 開機範本：表單上還沒有任何一份時才換上（網址指名的那一份直接開，用不到它）。
+let startupTemplate = null;
+async function loadStartupTemplate() {
+  return Boolean(scheme) || changeInputScheme(async () => startupTemplate);
 }
 // 網址帶的那一份（?scheme=、?zones=；?zones= 開好之後再進「03 材料」）。
 function linkedScheme() {
   const params = new URLSearchParams(location.search);
   const zones = params.get("zones");
   return {zones, asked: zones || params.get("scheme")};
+}
+// 開頁先認網址指名的那一份在不在，回在不在。沒有存成方案的名字（原牆基準）：網址換成算出它的那一間（app_shell.js 的 aosrRoomOf），
+// 不去開最近存的別份。清單讀不到就當不知道，照舊走。
+async function linkToSavedRoom() {
+  const {zones, asked} = linkedScheme();
+  if (!asked) return false;
+  const names = await api("/api/schemes").then(data => data.schemes, () => []);
+  if (names.includes(asked)) return true;
+  const {room} = names.length ? await window.aosrRoomOf(asked) : {};
+  if (!names.includes(room)) return false;
+  const url = new URL(location.href);
+  url.searchParams.set(zones ? "zones" : "scheme", room);
+  history.replaceState(history.state, "", url);
+  window.rememberLastScheme(room);
+  return true;
 }
 // 網址帶的名字不在清單裡那一句（沒帶、或在清單裡就沒有）。
 function missingFromLink() {
@@ -2145,7 +2226,8 @@ async function openStartScheme() {
     }
     // 原因是 changeInputScheme 寫進訊息列的那一句（門關著時不帶「保留原方案」），只留原因本身。
     if (!opened) {
-      unopened.push(`沒有打開「${name}」：${$("messages").textContent.replace(/^方案與預覽換不過去：/u, "")}`);
+      unopened.push(`沒有打開「${name}」：${$("messages").textContent.replace(/^方案與預覽換不過去(，請重新載入頁面)?：/u, "")}`);
+      if (!await loadStartupTemplate()) return;  // 指名的那一份打不開：往下試別份之前先有一份墊著
       continue;
     }
     // openScheme 回來時這一份的平面圖已經回來（晚到的舊平面圖由 refreshPlan 的序號丟掉）。下面這一串中間沒有等待點：

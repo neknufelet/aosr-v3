@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Response, Route
+from playwright.sync_api import Browser, Page, Response, Route, expect
 
 from aosr.gui.compare_view import CATEGORY_HEADINGS, CompareView, OverlayPair, OverlaySeries
 from aosr.reporting.compare import comparison_problems
@@ -264,8 +264,10 @@ def test_compare_page_draws_default_pair(tmp_path: Path, browser: Browser,
             assert f"物理身分前 12 碼 {data.a.fingerprint_text}、程式提交代號 {data.a.engine_text}" in codes
             technical.locator("summary").click()
             assert data.a.fingerprint_text in page.locator("#page-head").inner_text()
-            # 回去的連結跟其他頁同一套字：輸入頁叫方案輸入頁。
-            assert page.get_by_role("link", name="回方案輸入頁").get_attribute("href") == "/"
+            # 上面兩條回去的路（#2262）：舊書籤沒帶房間，照 A 那一份的方案認；回 04 帶著這兩份。
+            room = data.a.scheme_id
+            expect(page.locator("#page-head a").first).to_have_attribute("href", f"/?scheme={room}&step=04&a={A_ID}&b={B_ID}")
+            expect(page.get_by_role("link", name="回 03 改材料")).to_have_attribute("href", f"/?scheme={room}&step=03")
             assert [row.locator("td").all_inner_texts() for row in page.locator("#changes tr").all()[1:]] == [
                 [change.label, change.a_text, change.b_text] for change in data.changes]
             text = page.locator("body").inner_text()
@@ -941,7 +943,7 @@ def test_home_page_picks_a_and_b_then_opens_compare(tmp_path: Path, browser: Bro
             assert page.locator("#compare-go").get_attribute("aria-disabled") == "true"
             rows.filter(has_text="wall-2").get_by_role("checkbox").check()
             link = page.get_by_role("link", name="比較")
-            assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}"
+            assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}?scheme={page.evaluate('openedId')}"
             link.click()
             _has_lines(page)
             _assert_quiet(watched)
