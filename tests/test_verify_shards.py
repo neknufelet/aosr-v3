@@ -229,6 +229,46 @@ def test_head_start_must_be_a_table(tmp_path: Path) -> None:
         load_registry(write_registry(tmp_path, "head_start = 3\n" + REGISTRY))
 
 
+CPU = 'AMD EPYC 7763 64-Core Processor'
+
+
+def test_cpu_speed_is_optional_and_read_as_factors(tmp_path: Path) -> None:
+    """#2252：沒寫 [cpu_speed] 就是空的（舊登記簿照讀）；寫了就依機型排好、係數換成浮點。"""
+    assert load_registry(write_registry(tmp_path)).cpu_speed == ()
+    text = REGISTRY + f'[cpu_speed]\n"{CPU}" = 1.25\n"A" = 1\n'
+    assert load_registry(write_registry(tmp_path, text)).cpu_speed == (("A", 1.0), (CPU, 1.25))
+
+
+@pytest.mark.parametrize("body", [
+    "",
+    f'"{CPU}" = 0',
+    f'"{CPU}" = -1.25',
+    f'"{CPU}" = true',
+    f'"{CPU}" = nan',
+    f'"{CPU}" = inf',
+    f'"{CPU}" = "1.25"',
+    f'"{CPU}" = 1' + "0" * 400,
+    '" " = 1.25',
+    f'" {CPU}" = 1.25',
+], ids=["empty", "zero", "negative", "bool", "nan", "inf", "string", "overflow", "blank-name", "padded-name"])
+def test_bad_cpu_speed_is_tool_broken(tmp_path: Path, body: str) -> None:
+    """#2252：係數是除數，不是有限正數就會把秒數除壞；機型名空白或帶頭尾空白永遠比不中，也不准悄悄當成沒登記。"""
+    with pytest.raises(ToolBroken, match="cpu_speed"):
+        load_registry(write_registry(tmp_path, REGISTRY + f"[cpu_speed]\n{body}\n"))
+
+
+def test_cpu_speed_must_be_a_table(tmp_path: Path) -> None:
+    with pytest.raises(ToolBroken, match="cpu_speed"):
+        load_registry(write_registry(tmp_path, "cpu_speed = 3\n" + REGISTRY))
+
+
+def test_real_registry_cpu_speed_covers_the_measured_machines() -> None:
+    """#2252：真登記簿收得到 12-31 量過的七種機型，慢機大於 1、快機小於 1；整張表被清空這一題要紅。"""
+    speed = dict(load_registry(Path("governance/verify-shards.toml")).cpu_speed)
+    assert len(speed) >= 7
+    assert speed[CPU] > 1 > speed["AMD EPYC 9V45 96-Core Processor"]
+
+
 TIERS_BLOCK = (
     '[tiers]\ndocs = ["docs/*.md"]\ngui = ["src/aosr/gui/*"]\nformats = ["src/aosr/gui/s*.py"]\nshared = ["tests/conftest.py"]\n'
     'always = "tests"\nshared_users = 20\n'

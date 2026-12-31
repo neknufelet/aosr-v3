@@ -338,6 +338,39 @@ def test_failed_base_uses_nearest_successful_ancestor_not_fallback() -> None:
         base, '起點連祖先共 1 顆主線提交都沒有已完成而且成功的主線驗證')
 
 
+SLOW, FAST = '慢機', '快機'
+SPEED = ((SLOW, 1.25), (FAST, 0.8))
+
+
+def test_seconds_measured_on_slow_and_fast_machines_become_comparable() -> None:
+    """#2252：同樣的工作量在慢機、快機量到的秒數不同，除掉機型係數後要一樣；零秒還是零秒。"""
+    slow = subject.normalise({FILES[0]: 125.0, FILES[1]: 0.0}, SLOW, SPEED)
+    fast = subject.normalise({FILES[0]: 80.0, FILES[1]: 0.0}, FAST, SPEED)
+    assert slow == pytest.approx({FILES[0]: 100.0, FILES[1]: 0.0}) and slow == pytest.approx(fast)
+
+
+@pytest.mark.parametrize(('machine', 'speed'), [(None, SPEED), ('沒登記的新機型', SPEED), (SLOW, ())],
+                         ids=['沒有機型', '新機型', '登記簿沒有這張表'])
+def test_unknown_machine_keeps_the_recorded_seconds(machine: str | None, speed: tuple[tuple[str, float], ...]) -> None:
+    """#2252：認不出機型就用 1.0，秒數原封不動，不猜、不丟、不當掉。"""
+    times = {FILES[0]: 125.0, FILES[1]: 0.003}
+    assert subject.normalise(times, machine, speed) == times
+
+
+def test_a_slow_machine_last_run_no_longer_skews_the_plan(tmp_path: Path) -> None:
+    """#2252 的病：真正的工作量是 200 加四個 100。上一跑重的那支剛好在慢機、其他在快機，
+    照原始秒數排會變成 200 對 400；除掉機型係數後兩片都是 300。"""
+    registry = replace(registry_at(tmp_path), groups=(), shards=('shard-a', 'shard-b'))
+    files = FILES[:5]
+    truth = {file: 200.0 if file == files[0] else 100.0 for file in files}
+    heavy, rest = {files[0]: 250.0}, dict.fromkeys(files[1:], 80.0)
+    def loads(times: dict[str, float]) -> list[float]:
+        owners = subject.assign(files, registry, times)
+        return sorted(sum(truth[file] for file in files if owners[file] == shard) for shard in registry.shards)
+    assert loads({**heavy, **rest}) == [200.0, 400.0]
+    assert loads({**subject.normalise(heavy, SLOW, SPEED), **subject.normalise(rest, FAST, SPEED)}) == [300.0, 300.0]
+
+
 def test_head_start_shard_starts_loaded_and_gets_fewer_seconds(tmp_path: Path) -> None:
     """先帶秒數起跑的那片，分到的考卷秒數就少那麼多；沒帶的時候跟原本一樣。"""
     registry = replace(registry_at(tmp_path), groups=())
