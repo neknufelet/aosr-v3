@@ -1,7 +1,9 @@
-"""#1032：第三階段專用範圍、第一階段控制組與排除低於下界的目標。"""
+"""#1032：第三階段專用範圍、第一階段控制組與排除低於下界的目標；梯度目標的登記數字不准寫死在程式裡。"""
 from __future__ import annotations
 
+import ast
 import dataclasses
+from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -17,6 +19,7 @@ from aosr.scoring.gradient_objective_jax import (
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings, gradient_objective_settings_from_section
 from aosr.scoring.receiver_set import primary_cross
 from aosr.scoring.stage_one_score import stage_one_score_settings, stage_one_settings_from_section
+from tests.engine._gradient_objective_rows import registry_objective
 
 PURPOSE = "dedicated_two_channel_listening_room"
 RANGE_KEY = "stage_three_gradient.scored_range_hz"
@@ -99,8 +102,6 @@ def test_stage_three_reads_both_registry_endpoints_without_changing_stage_one() 
 
 
 def test_stage_three_range_is_required_and_not_hardcoded() -> None:
-    import ast
-    from pathlib import Path
     from aosr.scoring import gradient_objective_settings as module
     section = section_with_range((30.0, 300.0))
     without = section.model_copy(update={"setting": tuple(entry for entry in section.setting if entry.key != RANGE_KEY)})
@@ -110,3 +111,27 @@ def test_stage_three_range_is_required_and_not_hardcoded() -> None:
     nodes = ast.walk(ast.parse(Path(module.__file__).read_text(encoding="utf-8")))
     assert not [node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, (float, int))
                 and node.value in (20.0, 30.0, 300.0)]
+
+
+# ---- 溫度、權重、較差參考不寫死（#561；#2249 從梯度目標大檔搬來） ----
+
+
+def _objective_sources() -> list[Path]:
+    root = Path(__file__).resolve().parents[2] / "src" / "aosr"
+    return [*sorted((root / "scoring").glob("gradient_objective*.py")), *sorted((root / "gradient").glob("*.py"))]
+
+
+def test_objective_code_has_no_hardcoded_proxy_numbers() -> None:
+    """抓溫度、權重寫死在程式裡（數字只住登記簿）：梯度目標兩支新模組與梯度搜尋整包的每一支 .py，語法樹裡沒有
+    等於登記的溫度或權重的浮點常數；兩支新模組也沒有等於代理較差參考的浮點常數。數字從登記簿讀，考卷不寫。"""
+    settings = registry_objective()
+    found = []
+    for path in _objective_sources():
+        forbidden = {settings.temperature_db, settings.proxy_weight}
+        if path.name.startswith("gradient_objective"):
+            forbidden.add(settings.worse_reference)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, float) and node.value in forbidden:
+                found.append(f"{path.name}:{node.lineno} {node.value!r}")
+    assert len(_objective_sources()) > 2
+    assert not found, found

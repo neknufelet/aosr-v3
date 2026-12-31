@@ -4,15 +4,17 @@
 所以底座搬去 ``contract_base``、未評估原因搬去 ``category_registry``，舊的入口原名再匯出。
 這一份守兩件事：舊入口拿到的是同一個物件（不是抄一份——抄的那份一改就分叉，排名層認得的
 原因碼跟評估器發的就對不上）；底座不准回頭拿 ``contract``（否則新 payload 一放進聯集就繞成一圈）。
+檔尾另有一題掃整個引擎：六類的順序只准寫一份（#1628）。
 """
 from __future__ import annotations
 
 import ast
 import inspect
+from pathlib import Path
 
 import pytest
 
-from aosr.scoring import category_registry, contract, contract_base, ranking, ranking_models
+from aosr.scoring import category_registry, contract, contract_base, ranking, ranking_models, six_category_jax
 
 
 @pytest.mark.parametrize(
@@ -80,3 +82,20 @@ def test_contract_base_takes_nothing_from_the_scoring_layer() -> None:
     }
     scoring = {module for module in imported if module.startswith("aosr.scoring")}
     assert scoring == set(), f"契約底座回頭拿了評分層：{sorted(scoring)}"
+
+
+# ---- 六類順序只有一份（#1628；原 test_surrogate_purpose_gate；#2249 從六類物理大檔搬來） ----
+
+
+ENGINE_SOURCE = Path(six_category_jax.__file__).resolve().parents[1]
+
+
+def test_the_six_category_order_is_written_once() -> None:
+    """照分數順序寫六個類名的字面值，整個引擎只准一份。"""
+    names = list(six_category_jax.CATEGORY_NAMES)
+    found = []
+    for path in sorted(ENGINE_SOURCE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.Tuple, ast.List)) and [getattr(item, "value", None) for item in node.elts] == names:
+                found.append(path.relative_to(ENGINE_SOURCE.parents[1]).as_posix())
+    assert found == ["src/aosr/scoring/_six_category_constants.py"]

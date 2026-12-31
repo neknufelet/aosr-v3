@@ -21,8 +21,6 @@ from tests.engine._probe_jax_cache import probe_jax_cache_dir
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_stage_one_objective_jax import _within_contract
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL
-import ast
-from aosr.scoring import six_category_jax
 
 CONTRACTS = ('timbre_cost_jax_vs_python', 'listening_area_cost_jax_vs_python',
              'reflections_cost_jax_vs_python', 'reverberation_cost_jax_vs_python',
@@ -210,20 +208,3 @@ def test_one_insufficient_frequency_excludes_its_whole_decay_band(
     script = 'from tests.engine.test_six_category_jax import _check_partial_decay_band; _check_partial_decay_band()'
     run = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=600)
     assert run.returncode == 0, run.stdout+run.stderr
-
-
-# ---- 六類順序只有一份（#1628；原 test_surrogate_purpose_gate） ----
-
-
-ENGINE_SOURCE = Path(six_category_jax.__file__).resolve().parents[1]
-
-
-def test_the_six_category_order_is_written_once() -> None:
-    """照分數順序寫六個類名的字面值，整個引擎只准一份。"""
-    names = list(six_category_jax.CATEGORY_NAMES)
-    found = []
-    for path in sorted(ENGINE_SOURCE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, (ast.Tuple, ast.List)) and [getattr(item, "value", None) for item in node.elts] == names:
-                found.append(path.relative_to(ENGINE_SOURCE.parents[1]).as_posix())
-    assert found == ["src/aosr/scoring/_six_category_constants.py"]
