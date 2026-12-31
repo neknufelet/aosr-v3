@@ -438,6 +438,7 @@ def test_an_adopted_result_can_be_searched_again_from_the_original_wall(tmp_path
     started = [json.loads((folder / "scheme.json").read_bytes()) for folder in (first, second)]
     assert started[0]["scene"] == started[1]["scene"] and (_cell(started[1], "r0_c0")["material"], _cell(started[1], "r0_c0")["scattering"]) == (wall, OWN)
     plans = [json.loads((folder / "job.json").read_bytes())["plan"] for folder in (first, second)]
+    # 存著的那一份逐位沒變、那一區還貼著：「照現在牆上貼的算一次」直接讀這個檔，算的還是牆上的貼層。
     assert plans[0] == plans[1] and [path.read_bytes() for path in stored] == before
 
     saved, design = _saved(data_dir, again), read_design(data_dir, again)

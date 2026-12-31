@@ -108,6 +108,17 @@ def test_left_right_symmetry_does_not_carry_wall_material_onto_the_door(
     assert ("x0@b" in plan.allowed) is (mirror is not None)
 
 
+@pytest.mark.parametrize("setting", [{}, {"allowed": [PANEL, "none"], "opening": {"panels": [PANEL]}}], ids=["沒寫清單", "說好的活動板"])
+def test_a_door_that_was_lined_is_searched_as_the_bare_door(setting: Doc) -> None:
+    """木門前面已經貼著一層、交給搜尋（#2260）：從木門本身開始，排出來的跟沒貼的那扇同一份計畫；清單寫了貼死的照舊拒收。"""
+    document = room()
+    door = front_zones(document)["a"]
+    door["material"] = mounted(PANEL, cast(Doc, door["material"]))
+    assert _plan(document, design({"mode": "search", **setting})) == _plan(room(), design({"mode": "search", **setting}))
+    with pytest.raises(PlanRefused, match="貼死"):
+        _plan(document, design({"mode": "search", "allowed": [WOOL, "none"]}))
+
+
 def test_ranges_without_a_list_on_a_door_are_narrowed_away_and_with_a_list_refused() -> None:
     """可調範圍只給可調材料：沒寫清單的舊設計設定照收窄、範圍跟著用不到；清單寫了那一種就拒收。"""
     family = SETTINGS.family_by_id(WOOL)
