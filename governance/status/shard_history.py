@@ -18,7 +18,7 @@ from typing import cast
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
 from governance.git_range import EVENT_ENV
 from governance.shard_timing import (
-    first_parent_chain, from_snapshot, history_sha, nearest_success, resolve_snapshot, select_run,
+    first_parent_chain, from_snapshot, history_sha, nearest_success, normalise, resolve_snapshot, select_run, speed_factor,
 )
 from governance.status.shard_balance import read_timing_junits
 from governance.test_picker.git_tree import GitTree
@@ -93,8 +93,9 @@ def locate(sha: str, repository: str, branch: str, *, call: Callable[[list[str]]
 
 
 def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *,
-               call: Callable[[list[str]], str] = command) -> tuple[str, dict[str, float]]:
-    """跑號、嘗試號與分片清單全部固定；漏一片或失敗都不採用局部秒數。"""
+               call: Callable[[list[str]], str] = command,
+               cpu_speed: Sequence[tuple[str, float]] = ()) -> tuple[str, dict[str, float]]:
+    """跑號、嘗試號與分片清單全部固定；漏一片或失敗都不採用局部秒數。各片秒數先除那一片機型的係數再合起來（#2252）。"""
     rows = json.loads(call(['gh', 'run', 'list', '--repo', repository, '--workflow', 'verify.yml', '--commit', sha,
                             '--branch', branch, '--event', 'push', '--status', 'success', '--limit', '100',
                             '--json', 'databaseId,headSha,headBranch,event,status,conclusion']))
@@ -119,18 +120,39 @@ def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *
         raise ToolBroken('歷史收據缺成功分片或片名重複')
     with TemporaryDirectory(prefix='aosr-shard-history-') as temporary:
         root = Path(temporary)
+        times: dict[str, float] = {}
         for shard in shards:
             out = root / 'download' / shard
             call(['gh', 'run', 'download', run_id, '--repo', repository,
                   '--name', f'receipts-{run_id}-{attempt}-{shard}', '--dir', str(out)])
             check_binding(out, run_id, attempt, shard)
-            target = root / 'history' / shard
+            target = root / 'history' / shard / shard
             target.mkdir(parents=True)
             try:
                 shutil.copyfile(out / 'shard' / 'junit.xml', target / 'junit.xml')
             except OSError as exc:
                 raise ToolBroken(f'歷史收據缺分片考卷：{shard}：{exc}') from exc
-        return run_id, read_timing_junits(root / 'history', files)
+            machine = machine_name(out)
+            note(f'{shard} 上一跑的機型 {machine or "讀不到"}，秒數除以 {speed_factor(machine, cpu_speed)}')
+            for file, seconds in normalise(read_timing_junits(root / 'history' / shard, files), machine, cpu_speed).items():
+                times[file] = times.get(file, 0.0) + seconds
+        return run_id, times
+
+
+# 考卷結束時 pytest 印的機型行（tests/conftest.py 的 machine_lines），抄寫員收在 stdout_tail。
+MACHINE = re.compile(r'機器：([^；\n]+)；avx512f：[^\n]*')
+
+
+def machine_name(out: Path) -> str | None:
+    """這一片跑在哪一型機器；舊收據沒有、讀不懂、或不是剛好一行都回空，交給係數 1.0，不讓整跑退回。"""
+    try:
+        row = json.loads((out / 'steps' / 'pytest.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    tail = row.get('stdout_tail') if isinstance(row, dict) else None
+    lines = tail if isinstance(tail, list) else tail.splitlines() if isinstance(tail, str) else []
+    found = [match[1].strip() for line in lines if isinstance(line, str) and (match := MACHINE.fullmatch(line))]
+    return found[0] or None if len(found) == 1 else None
 
 
 def check_binding(out: Path, run_id: str, attempt: int, shard: str) -> None:
@@ -166,6 +188,15 @@ def with_plan(snapshot: dict[str, object], plan: dict[str, object], files: Seque
     return narrowed
 
 
+def registered_speed() -> tuple[tuple[str, float], ...]:
+    """登記簿的機型係數；登記簿讀不開時秒數照原樣用（檔位計畫那一步會因此升全套並寫明理由）。"""
+    try:
+        return load_registry(Path('governance/verify-shards.toml')).cpu_speed
+    except ToolBroken as exc:
+        note(f'機型係數讀不到，秒數不換算：{exc}')
+        return ()
+
+
 def planned(snapshot: dict[str, object], files: Sequence[str]) -> dict[str, object]:
     """照目前這棵樹與事件算檔位；登記簿或 git 讀不到就全套，不准靠猜降級。"""
     try:
@@ -188,10 +219,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         branch = os.environ['AOSR_DEFAULT_BRANCH']
         files = tuple(sorted(path.as_posix() for path in Path('tests').rglob('test_*.py')))
         budget = RetryBudget()
+        cpu_speed = registered_speed()
         def call(argv: list[str]) -> str:
             return command(argv, budget=budget)
         def reader(sha: str) -> tuple[str, dict[str, float]]:
-            return read_cloud(sha, repository, branch, files, call=call)
+            return read_cloud(sha, repository, branch, files, call=call, cpu_speed=cpu_speed)
         def ancestor(sha: str) -> str:
             return locate(sha, repository, branch, call=call)
         snapshot = resolve_snapshot(cast(dict[str, object], event), reader, ancestor)

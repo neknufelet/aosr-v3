@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import hashlib
 import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 from governance.status import shard_history as subject
 from governance.exit_codes import ToolBroken
 
+ROOT = Path(__file__).resolve().parents[1]
 SHA = 'a' * 40
 FILES = tuple(f'tests/test_{letter}.py' for letter in 'ab')
 
@@ -43,6 +45,89 @@ def transport(argv: list[str]) -> str:
 
 def test_cloud_receipts_are_pinned_to_one_successful_attempt() -> None:
     assert subject.read_cloud(SHA, 'owner/repo', 'main', FILES, call=transport) == ('42', dict.fromkeys(FILES, 3.0))
+
+
+def with_tail(tails: dict[str, object]) -> Callable[[list[str]], str]:
+    """在合成收據的考卷紀錄上補（或弄壞）輸出尾巴；機型那一行就住在尾巴裡。"""
+    def call(argv: list[str]) -> str:
+        result = transport(argv)
+        if argv[:3] == ['gh', 'run', 'download']:
+            path = Path(argv[argv.index('--dir') + 1]) / 'steps' / 'pytest.json'
+            row = json.loads(path.read_text())
+            if row['job'] in tails:
+                path.write_text(json.dumps({**row, 'stdout_tail': tails[row['job']]}))
+        return result
+    return call
+
+
+def machine(name: str) -> list[str]:
+    """跟 tests/conftest.py 印的那一行同一種寫法（12-31 雲端收據原文）。"""
+    return ['[100%]', f'機器：{name}；avx512f：沒有', 'numpy 實際用到的向量指令：X86_V3', '1470 passed in 830.99s']
+
+
+SPEED = (('AMD EPYC 7763 64-Core Processor', 1.25), ('AMD EPYC 9V45 96-Core Processor', 0.8))
+
+
+def test_seconds_are_divided_by_the_speed_of_the_machine_that_shard_ran_on(capsys: pytest.CaptureFixture[str]) -> None:
+    """#2252：兩片各自除各自的機型係數；收據紀錄看得到每片是哪一型、除了多少。"""
+    call = with_tail({'shard-a': machine(SPEED[0][0]), 'shard-b': machine(SPEED[1][0])})
+    run_id, times = subject.read_cloud(SHA, 'owner/repo', 'main', FILES, call=call, cpu_speed=SPEED)
+    assert run_id == '42' and times == pytest.approx({FILES[0]: 3.0 / 1.25, FILES[1]: 3.0 / 0.8})
+    printed = capsys.readouterr().err
+    assert 'shard-a' in printed and SPEED[0][0] in printed and '1.25' in printed
+
+
+def test_the_official_entry_divides_by_the_registered_speeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """從正式入口 ``main`` 走到輸出的快照：係數讀真的登記簿，兩片各自除各自的機型。入口漏傳係數表這題要紅。"""
+    registered = tomllib.loads((ROOT / 'governance' / 'verify-shards.toml').read_text(encoding='utf-8'))['cpu_speed']
+    slow, fast = max(registered, key=registered.__getitem__), min(registered, key=registered.__getitem__)
+    assert registered[slow] > 1 > registered[fast], '兩片要除不同的數，漏傳或傳錯才看得出來'
+    real = {'a': 'tests/test_git_range.py', 'b': 'tests/test_shard_history.py'}
+    receipts = with_tail({'shard-a': machine(slow), 'shard-b': machine(fast)})
+
+    def call(argv: list[str], *, budget: subject.RetryBudget) -> str:
+        if argv[:2] == ['gh', 'api'] and '/commits?' in argv[2]:
+            return json.dumps([{'sha': SHA, 'parents': []}])
+        result = receipts(argv)
+        if argv[:3] == ['gh', 'run', 'download']:
+            folder = Path(argv[argv.index('--dir') + 1])
+            junit, step = folder / 'shard' / 'junit.xml', folder / 'steps' / 'pytest.json'
+            text = junit.read_text()
+            for letter, file in real.items():
+                text = text.replace(f'tests.test_{letter}"', f'tests.{Path(file).stem}"')
+            junit.write_text(text)
+            output = {'bytes': len(text.encode()), 'sha256': hashlib.sha256(text.encode()).hexdigest()}
+            step.write_text(json.dumps({**json.loads(step.read_text()), 'output': output}))
+        return result
+
+    event, output = tmp_path / 'event.json', tmp_path / 'output'
+    event.write_text(json.dumps({'before': SHA}))
+    for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_OUTPUT': str(output), 'GITHUB_EVENT_NAME': 'push',
+                       'GITHUB_REPOSITORY': 'owner/repo', 'AOSR_DEFAULT_BRANCH': 'main'}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(subject, 'command', call)
+    monkeypatch.chdir(ROOT)
+    assert subject.main([]) == 0
+    snapshot = json.loads(output.read_text().removeprefix('snapshot='))
+    assert snapshot['timing_source'] == 'history'
+    assert snapshot['times'] == pytest.approx({real['a']: 3.0 / registered[slow], real['b']: 3.0 / registered[fast]})
+
+
+def test_every_shard_on_one_machine_type_keeps_the_relative_weights() -> None:
+    call = with_tail({'shard-a': machine(SPEED[0][0]), 'shard-b': machine(SPEED[0][0])})
+    _, times = subject.read_cloud(SHA, 'owner/repo', 'main', FILES, call=call, cpu_speed=SPEED)
+    assert times == pytest.approx(dict.fromkeys(FILES, 3.0 / 1.25))
+
+
+@pytest.mark.parametrize('tail', [
+    None, [], ['1470 passed'], machine('沒登記的新機型'), machine('未知'), machine(SPEED[0][0]) * 2, 7, [None, 3],
+    ['機器：；avx512f：有'], [f'題目印出 機器：{SPEED[0][0]}；avx512f：有'],
+], ids=['空值', '空清單', '沒有機型行', '新機型', '讀不到型號', '兩行機型', '不是清單', '清單裡不是字', '型號空白', '不在行首'])
+def test_unreadable_machine_falls_back_to_the_recorded_seconds(tail: object) -> None:
+    """#2252：缺機型、認不得、不唯一，都用 1.0；另一片照樣除，不因為一片讀不到就整跑退回。"""
+    call = with_tail({'shard-a': tail, 'shard-b': machine(SPEED[1][0])})
+    _, times = subject.read_cloud(SHA, 'owner/repo', 'main', FILES, call=call, cpu_speed=SPEED)
+    assert times == pytest.approx({FILES[0]: 3.0, FILES[1]: 3.0 / 0.8})
 
 
 @pytest.mark.parametrize('broken', ['network', 'download', 'failed-run', 'missing-shard'])

@@ -101,6 +101,17 @@ def _validate_spreads(files: set[str], registry: Registry) -> list[tuple[str, fr
     return spread_sets
 
 
+def speed_factor(machine: str | None, cpu_speed: Sequence[tuple[str, float]]) -> float:
+    """這一型機器比平均慢幾倍；讀不到機型或登記簿沒有這一型就當平均機器，不猜。"""
+    return dict(cpu_speed).get(machine, 1.0) if machine is not None else 1.0
+
+
+def normalise(times: Mapping[str, float], machine: str | None, cpu_speed: Sequence[tuple[str, float]]) -> dict[str, float]:
+    """把一片在某型機器上量到的秒數換成平均機器的秒數（#2252）：上一跑剛好抽到慢機的那一片，下一跑才不會被高估。"""
+    factor = speed_factor(machine, cpu_speed)
+    return {file: seconds / factor for file, seconds in times.items()}
+
+
 def assign(files: Sequence[str], registry: Registry, times: Mapping[str, float]) -> dict[str, str]:
     """每群或單檔是一個單位；先避開同片已有同分散清單單位，再比含 head_start 的負載、檔數、片名。"""
     if not files or len(set(files)) != len(files):

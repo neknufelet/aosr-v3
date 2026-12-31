@@ -508,6 +508,10 @@ jobs:
         # 12-24 從 shard-b 搬來（#269）：它要跑約 90 秒，跟型別警衛同一片時，只改文件的那一跑全等 shard-b。
         # 這一步要整條歷史。checkout 那邊的 fetch-depth: 0 是它的前提；淺 clone 上這支檢查
         # 回 2（不准在看不到舊提交的樹上宣稱掃過全歷史）。
+        # #2252：合併請求只讀新增的提交。起點是耗時前置找到的「主線整跑成功」那一顆，前置退回時給空值；
+        # 起點證不出乾淨、不是合併請求、或動到治理程式與工具版本，檢查自己退回掃全部歷史，並在紀錄裡印出理由。
+        env:
+          AOSR_SECRETS_CLEAN_SHA: ${{ fromJSON(needs.timing-history.outputs.snapshot).timing_source == 'history' && fromJSON(needs.timing-history.outputs.snapshot).sha || '' }}
         run: uv run python -m governance.status.record_step --name secrets_never_committed --out-dir governance/receipts/steps -- uv run python -m governance.checks.secrets_never_committed --scan-root .
       # #928 老闆 10-26：只快取 Ubuntu 安裝包；25 分鐘、字型與畫面驗收不改。
       # 鑰匙區分作業系統、映像版本、架構與實裝 playwright；沒有完全相符的快取就照常下載。
