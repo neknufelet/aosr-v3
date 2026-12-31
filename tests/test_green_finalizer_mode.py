@@ -21,8 +21,10 @@ PART_A = f'{PARTS}/receipts-123-2-shard-a'
 PART_B = f'{PARTS}/receipts-123-2-shard-b'
 MANIFEST_A = f'片 shard-a {Path(PART_A) / "shard" / "manifest.json"}'
 MERGED = "2 片合併 ['shard-a', 'shard-b'] junit.xml"
-WANTED_PACKAGES = "['receipts-123-2-shard-a', 'receipts-123-2-shard-b']"
-WANTED_CASES = [(f'tests.test_{letter}', f'test_{index}') for letter in ('a', 'b') for index in range(9)]
+COLLECTED = '全套清點 expected.jsonl'
+WANTED_PACKAGES = "['receipts-123-2-collect-1', 'receipts-123-2-collect-2', 'receipts-123-2-shard-a', 'receipts-123-2-shard-b']"
+FIRST = str(Path('tests') / 'test_a.py') + '::test_'
+LAST_NODE = str(Path('tests') / 'test_b.py') + '::test_8'
 TEST_A = str(Path('tests') / 'test_a.py')
 TEST_B = str(Path('tests') / 'test_b.py')
 TEST_C = str(Path('tests') / 'test_c.py')
@@ -33,7 +35,7 @@ SHARD_ARGS_FLAG = f'@{Path("governance") / "receipts" / "shard" / "pytest.args"}
 RED_WORDS = {
     'case-five-timing-source-mismatch': ('片 shard-e 耗時來源或分配雜湊不同',),
     'case-five-assignment-hash-mismatch': ('片 shard-e 耗時來源或分配雜湊不同',),
-    'case-test-file-collected-nowhere': (f"{MERGED} 裡 {TEST_C} 一題都沒有",),
+    'case-test-file-collected-nowhere': (f"{MERGED} 裡 {TEST_C} 一題都沒有", f"{COLLECTED} 裡 {TEST_C} 一題都沒有"),
     'case-part-junit-rewritten-after-pytest': (
         f"片 shard-b {Path(PART_B) / 'steps' / 'pytest.json'}.pytest.output=",
         '正式考卷那一跑結束時的 junit 跟封存的不是同一份：中間有別的步驟重跑或改寫'),
@@ -49,7 +51,8 @@ RED_WORDS = {
     'case-shard-result-failure': ("片 shard-a needs.result='failure'，預期 'success'",),
     'case-shard-result-cancelled': ("片 shard-a needs.result='cancelled'，預期 'success'",),
     'case-shard-result-skipped': ("片 shard-a needs.result='skipped'，預期 'success'",),
-    'case-needs-lacks-registered-shard': ("needs.鍵集合=['shard-a']，預期 ['shard-a', 'shard-b']",),
+    'case-needs-lacks-registered-shard': (
+        "needs.鍵集合=['collect-1', 'collect-2', 'shard-a']，預期 ['collect-1', 'collect-2', 'shard-a', 'shard-b']",),
     'case-part-missing': (f"片 shard-a {PARTS}.缺包=None，預期 'receipts-123-2-shard-a'",),
     'case-part-only-previous-attempt': (
         f"{PARTS}.未登記的包='receipts-123-1-shard-a'，預期 {WANTED_PACKAGES}",
@@ -75,16 +78,25 @@ RED_WORDS = {
     'case-test-run-in-both-shards': (
         f"片 shard-b junit.xml.testcase('tests.test_a', 'test_0').不屬本片={TEST_A!r}，預期 {[TEST_B]!r}",
         "片 ['shard-a', 'shard-b'] junit.xml.testcase('tests.test_a', 'test_0').跨片重複=['shard-a', 'shard-b']，預期 '僅一片'"),
-    'case-test-unknown-extra': (f"片 shard-a junit.xml.不明題=('tests.test_a', 'test_unknown')，預期 {WANTED_CASES!r}",),
+    'case-test-unknown-extra': (f"片 shard-a junit.xml.不明題=('tests.test_a', 'test_unknown')，預期 '應跑清單 18 題之一'",),
     'case-part-skipped': (
         "片 shard-a junit.xml.testcase('tests.test_a', 'test_0').skipped='<skipped />'，預期 '沒有跳過'",
         f"{MERGED} 的 skipped=1，必須是 0（收集 18 個）"),
     'case-part-failure': (
         "片 shard-a junit.xml.testcase('tests.test_a', 'test_0').failure='<failure />'，預期 '沒有失敗／錯誤'",
         f"{MERGED} 裡 failures=1、errors=0，卻被當成綠"),
-    'case-union-below-floor': (f"{MERGED} 的籃子 'tests.' 只收集到 18 個測試，卡 minimal-card 上登記的地板是 19",),
+    'case-union-below-floor': (f"{MERGED} 的籃子 'tests.' 只收集到 18 個測試，卡 minimal-card 上登記的地板是 19",
+                               f"{COLLECTED} 的籃子 'tests.' 只收集到 18 個測試，卡 minimal-card 上登記的地板是 19"),
     'case-part-tests-attr-mismatch': ("片 shard-a junit.xml.tests=10，預期 9", "片 shard-b junit.xml.tests=8，預期 9"),
-    'case-parts-dir-absent': (f"片 shard-a {PARTS}: 缺包 receipts-123-2-shard-a", f"片 shard-b {PARTS}: 缺包 receipts-123-2-shard-b"),
+    'case-collectors-differ': (
+        f"清點 collect-1 與 collect-2 的逐題清單不同（18 題對 17 題）：collect-2 少 1 題 {[LAST_NODE]!r}",),
+    'case-collectors-order-differs': (
+        "清點 collect-1 與 collect-2 的逐題清單不同（18 題對 18 題）：題目相同但順序不同，"
+        f"第 1 題 {FIRST + '0'!r} 對 {FIRST + '1'!r}",),
+    'case-collector-result-failure': ("清點 collect-2 needs.result='failure'，預期 'success'",),
+    'case-collector-part-missing': (f"清點 collect-2 {PARTS}.缺包=None，預期 'receipts-123-2-collect-2'",),
+    'case-parts-dir-absent': (f"清點 collect-1 {PARTS}: 缺包 receipts-123-2-collect-1", f"清點 collect-2 {PARTS}: 缺包 receipts-123-2-collect-2",
+                              f"片 shard-a {PARTS}: 缺包 receipts-123-2-shard-a", f"片 shard-b {PARTS}: 缺包 receipts-123-2-shard-b"),
     'case-shard-args-not-own': (f"片 shard-a pytest.args.位元組={ARGS_BOTH!r}，預期 {ARGS_A!r}",),
     'case-finalizer-formal-receipt-present': ("卡 minimal-card governance/receipts/pytest.junit.xml: 收尾的正式收據在場",),
     'case-tier-forged': ("各片照檔位 'docs' 考，收尾照差異重算是 'full'",),
@@ -95,7 +107,6 @@ BROKEN_WORDS = {
     'broken-needs-json-unparseable': re.escape('needs') + '.*JSON',
     'broken-manifest-unparseable': re.escape(str(Path('shard') / 'manifest.json')) + '.*JSON',
     'broken-fixture-run-file-missing-field': re.escape('fixture-finalizer-run.json.env') + '.*' + re.escape("缺 ['GITHUB_RUN_ATTEMPT']；多 []"),
-    'broken-expected-lists-differ': re.escape('expected') + '.*逐位元組',
     'broken-expected-mapping-collision': re.escape('expected.nodeid') + '.*撞名',
     'broken-expected-list-empty': re.escape('expected') + '.*' + re.escape("清單是空的，實際 b''"),
     'broken-expected-list-unparseable': re.escape('expected') + '.*UTF-8',

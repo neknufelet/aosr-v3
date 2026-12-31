@@ -125,7 +125,8 @@ def test_finalizer_receipt_reports_the_uncollected_file() -> None:
     bad = check(root, _files(root))
     assert bad, '收尾漏接整支考卷檔未收集的判準'
     assert all(MISSING in item and '一題都沒有' in item for item in bad), bad
-    assert all("2 片合併 ['shard-a', 'shard-b'] junit.xml" in item for item in bad), bad
+    names = ("2 片合併 ['shard-a', 'shard-b'] junit.xml", '全套清點 expected.jsonl')
+    assert [next(name for name in names if name in item) for item in bad] == list(names), bad
 
 
 def test_python_files_override_is_tool_broken() -> None:

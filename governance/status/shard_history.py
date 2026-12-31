@@ -23,7 +23,7 @@ from governance.shard_timing import (
 from governance.status.shard_balance import read_timing_junits
 from governance.test_picker.git_tree import GitTree
 from governance.test_picker.tiers import FULL, decide, full
-from governance.verify_shards import Registry, load_registry
+from governance.verify_shards import Registry, exam_files, load_registry
 
 
 # 平台一時回 5xx，先再讀幾次才退回（#1531 那一跑一次 502 就退回預設分法，分片撞 30 分上限；票 #1536）。
@@ -217,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ToolBroken('事件必須是物件')
         repository = os.environ['GITHUB_REPOSITORY']
         branch = os.environ['AOSR_DEFAULT_BRANCH']
-        files = tuple(sorted(path.as_posix() for path in Path('tests').rglob('test_*.py')))
+        files = exam_files(Path())
         budget = RetryBudget()
         cpu_speed = registered_speed()
         def call(argv: list[str]) -> str:

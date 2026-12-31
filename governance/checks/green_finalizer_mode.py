@@ -20,11 +20,12 @@ from governance.loader import Card
 from governance.shard_timing import chosen, snapshot_plan, validate_snapshot
 from governance.test_picker.git_tree import GitTree
 from governance.test_picker.tiers import decide, validate_plan
-from governance.verify_shards import ENV_KEYS, Registry, _relative, _string, _table, load_registry
+from governance.verify_shards import ENV_KEYS, Registry, _relative, _string, _table, load_registry, manifest_schema
 
 EVIDENCE_KEYS = tuple(evidence.FinalizerSettings.__dataclass_fields__)
+VERSION_KEYS = tuple(key for key in EVIDENCE_KEYS if key.endswith('_schema'))
 MODE_KEYS = ('finalizer_needs_env', 'fixture_finalizer_run_file', 'shard_registry', 'parts_dir')
-# 最後一格是窄檔位的全套清點（合成的收據樹）：地板與「整支檔沒題」看清點，不看少跑的收據；全套給 None。
+# 最後一格是窄檔位的全套清點（合成的收據樹）：地板與「整支檔沒題」看清點，不看少跑的收據；給 None 就看收據自己。
 JudgeReceipt = Callable[[Card, str, ET.Element, ET.Element | None], list[str]]
 
 
@@ -61,7 +62,7 @@ def read_settings(card: Card) -> Settings | None:
         _relative(mode[key], f'settings.{key}')
     strings = {key: _string(table[key], f'settings.{key}') for key in EVIDENCE_KEYS if not key.endswith('_schema')}
     versions: dict[str, int] = {}
-    for key in ('manifest_schema', 'fragment_schema'):
+    for key in VERSION_KEYS:
         value = table[key]
         if type(value) is not int or value < 1:
             raise ToolBroken(f'settings.{key}: 預期正整數，實際 {value!r}')
@@ -69,7 +70,8 @@ def read_settings(card: Card) -> Settings | None:
     settings = evidence.FinalizerSettings(strings['artifact_root'], strings['artifact_prefix'], strings['steps_subdir'],
                                           versions['manifest_schema'], versions['fragment_schema'],
                                           strings['pytest_version'], strings['wrapper_command'], strings['pytest_command'],
-                                          strings['junit_binding_message'])
+                                          strings['junit_binding_message'], versions['collector_manifest_schema'],
+                                          strings['collect_command'])
     return Settings(**mode, evidence=settings)
 
 
@@ -184,30 +186,30 @@ def require_finalizer_trigger(scan_root: Path, settings: Settings, env: Mapping[
     if 'needs' not in job:
         return
     registry = load_registry(scan_root / settings.shard_registry)
-    if needs_set(job['needs'], f'job={job_name} needs') == set(registry.shards):
+    if needs_set(job['needs'], f'job={job_name} needs') == {*registry.collectors, *registry.shards}:
         raise ToolBroken(f'收尾 job={job_name} 沒帶觸發變數 {settings.finalizer_needs_env}，'
                          '會退回單機模式拿正式收據判綠；這一跑不算數')
 
 
 def workflow_jobs(scan_root: Path, own: Mapping[str, object], registry: Registry) -> dict[str, object]:
-    """共用同一份身分解析與 YAML 讀法後，找逐片步驟。"""
+    """共用同一份身分解析與 YAML 讀法後，找每個清點工作與每片的步驟。"""
     jobs = repository_workflow(scan_root, own)
     result: dict[str, object] = {}
-    for shard in registry.shards:
-        job = jobs.get(shard)
+    for name in (*registry.collectors, *registry.shards):
+        job = jobs.get(name)
         if not isinstance(job, dict) or 'steps' not in job:
-            raise ToolBroken(f'片 {shard} {own["workflow_path"]}.jobs.{shard}.steps: 找不到分片工作與步驟，實際 {job!r}')
-        result[shard] = job['steps']
+            raise ToolBroken(f'{evidence._who(name, registry)} {own["workflow_path"]}.jobs.{name}.steps: 找不到工作與步驟，實際 {job!r}')
+        result[name] = job['steps']
     return result
 
 
 def downloaded_parts(download: Path, registry: Registry, own: Mapping[str, object],
                      settings: evidence.FinalizerSettings) -> tuple[dict[str, Path], list[str]]:
-    """下載目錄不在是逐片缺包紅；其他種類與連結是未知輸入。"""
+    """下載目錄不在是逐包缺包紅；其他種類與連結是未知輸入。"""
     evidence._no_symlink(download, download)
     if not evidence._kind(download, Path.exists):
-        return {}, [f'片 {shard} {download}: 缺包 {settings.artifact_prefix}{own["run_id"]}-{own["run_attempt"]}-{shard}；'
-                    '請整個 workflow 重跑' for shard in registry.shards]
+        return {}, [f'{evidence._who(name, registry)} {download}: 缺包 {settings.artifact_prefix}{own["run_id"]}-{own["run_attempt"]}-{name}；'
+                    '請整個 workflow 重跑' for name in (*registry.collectors, *registry.shards)]
     if not evidence._kind(download, Path.is_dir):
         raise ToolBroken(f'{download}: parts_dir 須目錄，實際不是目錄')
     return evidence.part_dirs(download, registry, str(own['run_id']), str(own['run_attempt']), settings)
@@ -215,7 +217,7 @@ def downloaded_parts(download: Path, registry: Registry, own: Mapping[str, objec
 
 def part_problems(scan_root: Path, parts: Mapping[str, Path], registry: Registry, settings: Settings,
                   own: Mapping[str, object]) -> list[str]:
-    """先核封存出處，再核每片 workflow 列的全部抄寫步驟片段。"""
+    """先核封存出處，再核每個清點工作與每片在 workflow 列的全部抄寫步驟片段。"""
     relative = evidence._evidence_relative(registry, settings.evidence)
     bad: list[str] = []
     for shard, part in parts.items():
@@ -241,19 +243,29 @@ def plan_problems(sealed: Mapping[str, object], own_run: Run, registry: Registry
 
 def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, settings: Settings,
                      judge_receipt: JudgeReceipt, own_run: Run) -> list[str]:
-    """原始位元組逐片入裁判；覆蓋與逐片對帳收齊，最後才合併給舊判準。"""
+    """先要兩份清點完全相同，再拿它逐題核各片實跑；覆蓋與逐片對帳收齊，最後才合併給舊判準。
+
+    清點不同就沒有可信的預期清單，報完差異就停，不拿其中一份往下猜。
+    全套檔位的清點也過一次兩籃地板與整支檔沒題；窄檔位那兩條本來就看清點。
+    """
     relative = evidence._evidence_relative(registry, settings.evidence)
-    roots = {shard: part / relative for shard, part in parts.items()}
-    lists = {shard: evidence._read_bytes(root / registry.evidence.expected, root) for shard, root in roots.items()}
+    every = {name: part / relative for name, part in parts.items()}
+    lists = {name: evidence._read_bytes(every[name] / registry.evidence.expected, every[name]) for name in registry.collectors}
+    different = evidence.listing_problems(lists, registry)
+    if different:
+        return different
     expected = evidence.expected_set(lists, settings.evidence, registry)
+    roots = {shard: every[shard] for shard in registry.shards}
     trees: dict[str, ET.Element] = {}
     args: dict[str, bytes] = {}
     for shard, root in roots.items():
         trees[shard] = evidence.read_junit(evidence._read_bytes(root / registry.evidence.junit, root), shard, registry.evidence.junit)
         args[shard] = evidence._read_bytes(root / registry.evidence.args, root)
-    assignments = collected = None
+    assignments = None
+    narrow = False
+    collected = evidence.collected_tree(expected)
     bad: list[str] = []
-    if settings.evidence.manifest_schema == 3:
+    if settings.evidence.manifest_schema == manifest_schema(timed=True):
         manifests = {shard: evidence._manifest(evidence._read_bytes(root / registry.evidence.manifest, root),
                                               f'片 {shard} 耗時清單', settings.evidence) for shard, root in roots.items()}
         files = tuple(sorted({file for _, file in expected.files}))
@@ -263,13 +275,16 @@ def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, 
         plan = snapshot_plan(snapshot)
         if plan is not None:
             bad.extend(plan_problems(plan, own_run, registry))
-            collected = evidence.collected_tree(expected)
+            narrow = True
             selected, registry = chosen(files, registry, snapshot)
             expected = evidence.only(expected, selected)
+    bad.extend(evidence.assignment_problems(expected, args))
     bad.extend(evidence.coverage_problems(expected, trees, args, registry, settings.evidence, assignments))
     bad.extend(evidence.part_attr_problems(trees, registry.evidence.junit))
     name = f'{len(trees)} 片合併 {sorted(trees)} {registry.evidence.junit}'
-    bad.extend(judge_receipt(card, name, evidence.merged_receipt(trees), collected))
+    bad.extend(judge_receipt(card, name, evidence.merged_receipt(trees), collected if narrow else None))
+    if not narrow:
+        bad.extend(judge_receipt(card, f'全套清點 {registry.evidence.expected}', collected, None))
     return bad
 
 

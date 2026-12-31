@@ -1,6 +1,7 @@
-"""全套清點與互斥分片參數；子程序只在迷你暫存 repo 跑。"""
+"""各片只照檔名寫參數檔、兩個清點工作獨立清點全套；子程序只在迷你暫存 repo 跑。"""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -12,47 +13,61 @@ from typing import cast
 import pytest
 
 from governance.exit_codes import CLEAN, TOOL_BROKEN, ToolBroken
-from governance.status.shard_prepare import ENVIRONMENT_OPTIONS, Collector, collect_nodeids, prepare, render_inputs
-from governance.verify_shards import Registry, load_registry
+from governance.status.shard_collect import Collector, collect_nodeids, listing
+from governance.status.shard_prepare import ENVIRONMENT_OPTIONS, prepare
+from governance.verify_shards import exam_files, load_registry, shard_args
 from tests.test_verify_shards import REGISTRY, write_registry
 
+FILES = ('tests/test_shard_seal.py', 'tests/test_verify_shards.py')
 NODES = ('tests/test_shard_seal.py::test_z', 'tests/test_verify_shards.py::test_y', 'tests/test_verify_shards.py::test_x[escaped\\n]')
 
 
 def test_outputs_are_sorted_and_hash_partitions(tmp_path: Path) -> None:
     registry = load_registry(write_registry(tmp_path))
-    first = render_inputs(NODES, registry, 'shard-a')
-    second = render_inputs(reversed(NODES), registry, 'shard-b')
-    assert first.expected == second.expected == '\n'.join(sorted(NODES)) + '\n'
-    assert first.args == 'tests/test_verify_shards.py\n'
-    assert second.args == 'tests/test_shard_seal.py\n'
+    assert shard_args(FILES, registry, 'shard-a') == 'tests/test_verify_shards.py\n'
+    assert shard_args(reversed(FILES), registry, 'shard-b') == 'tests/test_shard_seal.py\n'
 
 
-@pytest.mark.parametrize('nodes,shard,message', [
-    ((), 'shard-a', 'nodeid'),
-    ((NODES[0], NODES[0]), 'shard-b', '重複'),
-    (('tests/test_verify_shards.py::test_x[\n]',), 'shard-a', '換行'),
-    (('tests/test_verify_shards.py::test_x[\r]',), 'shard-a', '換行'),
-    (('tests/test_shard_seal.py::test_x',), 'shard-b', '收集不到'),
-    (NODES, 'unknown', '^shard: 未登記'),
-    (('tests/test_verify_shards.py::test_x',), 'shard-b', '空'),
+@pytest.mark.parametrize('listed,shard,message', [
+    ((), 'shard-a', '一支都沒有'),
+    ((FILES[0], FILES[0]), 'shard-b', '重複'),
+    (('tests/conftest.py',), 'shard-a', '考卷檔'),
+    (('governance/loader.py',), 'shard-a', '考卷檔'),
+    ((FILES[0],), 'shard-b', '收集不到'),
+    (FILES, 'unknown', '^shard: 未登記'),
+    ((FILES[1],), 'shard-b', '空'),
 ])
-def test_bad_preparation(tmp_path: Path, nodes: tuple[str, ...], shard: str, message: str) -> None:
+def test_bad_preparation(tmp_path: Path, listed: tuple[str, ...], shard: str, message: str) -> None:
     with pytest.raises(ToolBroken, match=message):
-        render_inputs(nodes, load_registry(write_registry(tmp_path)), shard)
+        shard_args(listed, load_registry(write_registry(tmp_path)), shard)
 
 
-@pytest.mark.parametrize('nodeid', ['governance/exit_codes.py::test_x', 'tests/conftest.py::test_x', 'tests/test_verify_shards.py'])
-def test_collected_address_must_be_test_file_and_item(tmp_path: Path, nodeid: str) -> None:
-    with pytest.raises(ToolBroken, match='nodeid'):
-        render_inputs((nodeid,), load_registry(write_registry(tmp_path)), 'shard-b')
+@pytest.mark.parametrize('nodes,message', [
+    ((), '空集合'),
+    ((NODES[0], NODES[0]), '重複'),
+    (('tests/test_verify_shards.py::test_x[\n]',), '換行'),
+    (('tests/test_verify_shards.py::test_x[\r]',), '換行'),
+    (('governance/exit_codes.py::test_x',), 'nodeid'),
+    (('tests/conftest.py::test_x',), 'nodeid'),
+    (('tests/test_verify_shards.py',), 'nodeid'),
+])
+def test_listing_refuses_what_it_cannot_address(nodes: tuple[str, ...], message: str) -> None:
+    with pytest.raises(ToolBroken, match=message):
+        listing(nodes)
+
+
+def test_listing_keeps_collection_order_and_junit_address() -> None:
+    """順序照收集、一題一行；classname 與含參數的 name 就是 junit 會寫的那兩格。"""
+    nodes = ('tests/engine/test_gui_app.py::TestBox::test_b[x-1]', 'tests/test_shard_seal.py::test_a')
+    assert [json.loads(line) for line in listing(nodes).splitlines()] == [
+        {'nodeid': nodes[0], 'file': 'tests/engine/test_gui_app.py', 'classname': 'tests.engine.test_gui_app.TestBox', 'name': 'test_b[x-1]'},
+        {'nodeid': nodes[1], 'file': 'tests/test_shard_seal.py', 'classname': 'tests.test_shard_seal', 'name': 'test_a'}]
 
 
 def test_either_shard_can_have_explicit_groups(tmp_path: Path) -> None:
     registry = load_registry(write_registry(tmp_path))
     registry = replace(registry, groups=(replace(registry.groups[0], shard='shard-b'),))
-    result = render_inputs(NODES, registry, 'shard-b')
-    assert result.args == '\n'.join(sorted(('tests/test_verify_shards.py', 'tests/test_shard_seal.py'))) + '\n'
+    assert shard_args(FILES, registry, 'shard-b') == '\n'.join(sorted(('tests/test_verify_shards.py', 'tests/test_shard_seal.py'))) + '\n'
 
 
 @pytest.mark.parametrize('error', [OSError('模擬 pytest 起不來'), ImportError('模擬外掛載入失敗')], ids=['os', 'import'])
@@ -95,10 +110,10 @@ def test_collector_records_items_and_collect_arguments() -> None:
 def test_prepare_creates_outputs_and_does_not_overwrite(tmp_path: Path) -> None:
     registry = load_registry(write_registry(tmp_path))
     out = tmp_path / 'evidence'
-    prepare(NODES, registry, 'shard-a', out)
+    prepare(FILES, registry, 'shard-a', out)
     before = {file.name: file.read_bytes() for file in out.iterdir()}
     with pytest.raises(ToolBroken, match='非空'):
-        prepare(NODES, registry, 'shard-b', out)
+        prepare(FILES, registry, 'shard-b', out)
     assert {file.name: file.read_bytes() for file in out.iterdir()} == before
 
 
@@ -106,7 +121,7 @@ def test_output_directory_can_start_empty(tmp_path: Path) -> None:
     out = tmp_path / 'empty'
     out.mkdir()
     registry = load_registry(write_registry(tmp_path))
-    prepare(NODES, registry, 'shard-b', out)
+    prepare(FILES, registry, 'shard-b', out)
     assert (out / registry.evidence.args).read_bytes() == b'tests/test_shard_seal.py\n'
 
 
@@ -122,19 +137,26 @@ def _mini_repo(tmp_path: Path, addopts: str = '-n logical') -> tuple[dict[str, s
     env = {key: value for key, value in os.environ.items() if key not in ENVIRONMENT_OPTIONS}
     env['PYTHONPATH'] = os.pathsep.join(filter(None, (env.get('PYTHONPATH'), str(source))))
     env['PYTHONDONTWRITEBYTECODE'] = '1'
-    return env, [sys.executable, '-m', 'governance.status.shard_prepare', '--registry', str(registry)]
+    return env, [sys.executable, '-m', 'governance.status.shard_collect', '--collector', 'collect-1', '--registry', str(registry)]
 
 
 def test_cli_two_shards_in_mini_repo(tmp_path: Path) -> None:
-    env, command = _mini_repo(tmp_path)
+    """各片只看檔名：考卷檔一匯入就炸、環境裡沒有 pytest 可用，參數檔照樣寫得出來，也不留逐題清單。"""
+    env, _ = _mini_repo(tmp_path)
+    for file in FILES:
+        (tmp_path / file).write_text('raise SystemExit("準備階段不准匯入考卷")\n')
+    blocked = tmp_path / 'blocked'
+    blocked.mkdir()
+    (blocked / 'pytest.py').write_text('raise SystemExit("準備階段不准匯入 pytest")\n')
+    env['PYTHONPATH'] = os.pathsep.join((str(blocked), env['PYTHONPATH']))
+    command = [sys.executable, '-m', 'governance.status.shard_prepare', '--registry', str(tmp_path / 'verify-shards.toml')]
     outputs = [tmp_path / 'a', tmp_path / 'b']
     for shard, out in zip(('shard-a', 'shard-b'), outputs, strict=True):
         result = subprocess.run([*command, '--shard', shard, '--out', str(out)], cwd=tmp_path,
                                 env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert '::test_' not in result.stdout
         assert 'scan_root=' not in result.stdout
-    assert (outputs[0] / 'expected.txt').read_bytes() == (outputs[1] / 'expected.txt').read_bytes()
+        assert [path.name for path in out.iterdir()] == ['pytest.args']
     first, second = (set((out / 'pytest.args').read_text().splitlines()) for out in outputs)
     assert not first & second
     assert first | second == {'tests/test_verify_shards.py', 'tests/test_shard_seal.py'}
@@ -144,11 +166,38 @@ def test_cli_two_shards_in_mini_repo(tmp_path: Path) -> None:
     assert '非空' in again.stderr
 
 
+def test_cli_two_collectors_in_mini_repo_write_the_same_listing(tmp_path: Path) -> None:
+    """兩個清點工作各自起一個行程，清單逐位元組相同；考卷代號不灌進日誌，也不覆寫舊證據。"""
+    env, command = _mini_repo(tmp_path)
+    outputs = [tmp_path / 'one', tmp_path / 'two']
+    for index, out in enumerate(outputs, start=1):
+        result = subprocess.run([*command, '--collector', f'collect-{index}', '--out', str(out)], cwd=tmp_path,
+                                env=env | {'PYTHONHASHSEED': str(index)}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert '::test_' not in result.stdout + result.stderr
+        assert 'scan_root=' not in result.stdout
+    first, second = ((out / 'expected.jsonl').read_bytes() for out in outputs)
+    assert first == second
+    assert [json.loads(line)['nodeid'] for line in first.splitlines()] == [
+        'tests/test_shard_seal.py::test_b', 'tests/test_verify_shards.py::test_a']
+    again = subprocess.run([*command, '--out', str(outputs[0])], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert again.returncode == 2, again.stdout + again.stderr
+    assert '非空' in again.stderr
+
+
+def test_exam_files_are_every_test_module_under_tests(tmp_path: Path) -> None:
+    wanted = ('tests/engine/test_gui_app.py', 'tests/test_shard_seal.py')
+    for file in (*reversed(wanted), str(Path('tests') / 'engine' / 'slow_c.py'), 'tests/conftest.py', str(Path('other') / 'test_d.py')):
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text('')
+    assert exam_files(tmp_path) == wanted
+
+
 def test_output_path_cannot_be_a_file(tmp_path: Path) -> None:
     out = tmp_path / 'file'
     out.write_text('old')
     with pytest.raises(ToolBroken, match='out'):
-        prepare(NODES, load_registry(write_registry(tmp_path)), 'shard-a', out)
+        prepare(FILES, load_registry(write_registry(tmp_path)), 'shard-a', out)
     assert out.read_text() == 'old'
 
 
@@ -158,9 +207,9 @@ def test_collector_rejects_parent_root(tmp_path: Path) -> None:
         Collector(tmp_path).pytest_sessionstart(session)
 
 
-@pytest.mark.parametrize('bad', ['root', 'shard', 'collection'])
+@pytest.mark.parametrize('bad', ['root', 'shard', 'files', 'collector', 'collection'])
 def test_cli_tool_broken_becomes_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
-    from governance.status import shard_prepare
+    from governance.status import shard_collect, shard_prepare
     registry = write_registry(tmp_path)
     for option in ENVIRONMENT_OPTIONS:
         monkeypatch.delenv(option, raising=False)
@@ -170,25 +219,35 @@ def test_cli_tool_broken_becomes_two(tmp_path: Path, monkeypatch: pytest.MonkeyP
         (tmp_path / 'tests').mkdir()
     def collector(*, root: Path) -> tuple[str, ...]:
         raise ToolBroken('清點故障')
-    monkeypatch.setattr(shard_prepare, 'collect_nodeids', collector)
+    monkeypatch.setattr(shard_collect, 'collect_nodeids', collector)
+    if bad in ('collector', 'collection'):
+        name = 'missing' if bad == 'collector' else 'collect-1'
+        assert shard_collect.main(['--registry', str(registry), '--collector', name]) == TOOL_BROKEN
+        return
     shard = 'missing' if bad == 'shard' else 'shard-a'
     assert shard_prepare.main(['--registry', str(registry), '--shard', shard]) == TOOL_BROKEN
 
 
 def test_cli_default_out_uses_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from governance.status import shard_prepare
+    from governance.status import shard_collect, shard_prepare
     registry = load_registry(write_registry(tmp_path))
     (tmp_path / 'pyproject.toml').write_text('')
     (tmp_path / 'tests').mkdir()
+    for file in FILES:
+        (tmp_path / file).write_text('')
     for option in ENVIRONMENT_OPTIONS:
         monkeypatch.delenv(option, raising=False)
     monkeypatch.chdir(tmp_path)
     def collector(*, root: Path) -> tuple[str, ...]:
         assert root == tmp_path
         return NODES
-    monkeypatch.setattr(shard_prepare, 'collect_nodeids', collector)
+    monkeypatch.setattr(shard_collect, 'collect_nodeids', collector)
+    out = tmp_path / registry.evidence.dir
     assert shard_prepare.main(['--registry', 'verify-shards.toml', '--shard', 'shard-a']) == CLEAN
-    assert (tmp_path / registry.evidence.dir / registry.evidence.args).read_text() == 'tests/test_verify_shards.py\n'
+    assert (out / registry.evidence.args).read_text() == 'tests/test_verify_shards.py\n'
+    (out / registry.evidence.args).unlink()
+    assert shard_collect.main(['--registry', 'verify-shards.toml', '--collector', 'collect-2']) == CLEAN
+    assert (out / registry.evidence.expected).read_text() == listing(NODES)
 
 
 @pytest.mark.parametrize('addopts,environment,message', [
@@ -201,11 +260,11 @@ def test_cli_default_out_uses_registry(tmp_path: Path, monkeypatch: pytest.Monke
 ], ids=['keyword', 'deselect', 'ignore', 'positional', 'options', 'plugins'])
 def test_cli_refuses_narrowed_collection(tmp_path: Path, addopts: str, environment: dict[str, str],
                                          message: str) -> None:
-    """縮小收集面的清點兩片一樣少、實跑也一樣少，收尾看不出來，所以清點當下就回 2、不寫證據。"""
+    """縮小收集面的清點兩份一樣少、實跑也一樣少，收尾看不出來，所以清點當下就回 2、不寫證據。"""
     env, command = _mini_repo(tmp_path, addopts)
     env.update(environment)
     out = tmp_path / 'out'
-    result = subprocess.run([*command, '--shard', 'shard-a', '--out', str(out)], cwd=tmp_path,
+    result = subprocess.run([*command, '--out', str(out)], cwd=tmp_path,
                             env=env, capture_output=True, text=True)
     assert result.returncode == 2, result.stdout + result.stderr
     assert message in result.stderr

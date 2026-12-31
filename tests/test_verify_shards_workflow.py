@@ -1,4 +1,4 @@
-"""兩台分攤的 verify 契約：兩片與收尾同一份環境、每支治理檢查恰好跑一次、pytest 命令及收尾登記對帳。"""
+"""分片分攤的 verify 契約：分片、清點工作與收尾同一份環境、每支治理檢查恰好跑一次、pytest 命令及收尾登記對帳。"""
 from __future__ import annotations
 
 import argparse
@@ -91,6 +91,11 @@ def _shards() -> list[str]:
     return cast(list[str], registry['shards'])
 
 
+def _collectors() -> list[str]:
+    registry = tomllib.loads((ROOT / 'governance/verify-shards.toml').read_text(encoding='utf-8'))
+    return cast(list[str], registry['collectors'])
+
+
 def _artifact_name(step: dict[str, object], job: str, run: build_receipt.RunMeta) -> str:
     """只代換本題提供的雲端身分；未支援的運算式不當成包名。"""
     options = cast(dict[str, str], step['with'])
@@ -150,14 +155,14 @@ def test_finalizer_download_selects_exactly_registered_shard_artifacts() -> None
         options = cast(dict[str, str], step['with'])
         pattern = _artifact_name({'with': {'name': options['pattern']}}, VERIFY_WORKFLOW, run)
         selected.update(name for artifact, name in available.items() if fnmatch.fnmatchcase(artifact, pattern))
-    assert selected == set(_shards())
+    assert selected == {*_collectors(), *_shards()}
 
 
 def test_shards_and_finalizer_share_one_environment() -> None:
-    """兩片清點的環境不一致時兩份清單會對不上而回 2；三個 job 用同一份 env 與同一份鎖定環境。"""
+    """清點與分片的環境不一致時，清點到的題會跟實跑對不上；每個 job 用同一份 env 與同一份鎖定環境。"""
     jobs = _jobs()
     first, *others = _shards()
-    for shard in others:
+    for shard in (*others, *_collectors()):
         assert jobs[shard]['env'] == jobs[first]['env']
         assert _setup(jobs[shard]) == _setup(jobs[first])
     assert jobs['verify']['env'] == jobs[first]['env']
@@ -214,12 +219,48 @@ def test_shard_pytest_and_finalizer_match_registries() -> None:
     ci = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
     finalizer = jobs['verify']
     registration = ci['settings']['finalizer_jobs']['verify']
-    assert set(cast(list[str], finalizer['needs'])) == set(registry['shards'])
+    assert set(cast(list[str], finalizer['needs'])) == {*registry['collectors'], *registry['shards']}
     assert finalizer['if'] == registration['job_if']
     assert all(step['if'] == registration['step_if'] for step in _steps(finalizer))
     verdict = _recorded(finalizer)['green_must_be_real_green']
     assert verdict['run'] == registration['verdict_run']
     assert cast(dict[str, str], verdict['env'])[registration['verdict_env_name']] == registration['verdict_env_value']
+
+
+def test_two_collectors_run_beside_the_shards_and_shards_never_collect() -> None:
+    """#2264：全套清點只剩兩份、跟十二片同時起跑；命令與收尾要核的那一條一致，清單在那一步結束時就記雜湊。"""
+    jobs = _jobs()
+    green = tomllib.loads((ROOT / 'governance/rules/green-must-be-real-green.toml').read_text(encoding='utf-8'))['settings']
+    registry = load_registry(ROOT / 'governance/verify-shards.toml')
+    assert registry.collectors == ('collect-1', 'collect-2')
+    assert len(registry.collectors) + len(registry.shards) == 14, '免費額度同時 20 台，十二片加兩份清點要排得下'
+    where = [name for name, job in jobs.items() for step in _steps(job)
+             if 'governance.status.shard_collect' in str(step.get('run', '')) or '--collect-only' in str(step.get('run', ''))]
+    assert sorted(where) == ['collect-1', 'collect-2']
+    for name in registry.collectors:
+        job = jobs[name]
+        assert job['needs'] == jobs['shard-a']['needs'] == ['timing-history']
+        assert not {'if', 'strategy', 'continue-on-error'} & set(job)
+        records = _recorded(job)
+        assert 'pytest' not in records and 'install_browser' not in records
+        argv = shlex.split(str(records['prepare']['run']))
+        assert argv[argv.index('--') + 1:] == [*shlex.split(green['collect_command']), name]
+        assert argv[argv.index('--output') + 1] == f'{registry.evidence.dir}/{registry.evidence.expected}'
+        sealed = shlex.split(str(records['seal']['run']))
+        assert sealed[sealed.index('--') + 1:] == ['uv', 'run', 'python', '-m', 'governance.status.shard_seal', '--collector', name]
+        assert list(records).index('prepare') < list(records).index('seal')
+
+
+def test_shadow_comparison_runs_after_sealing_and_never_hides_its_exit_code() -> None:
+    """影子對帳只在一份清點之後跑一次；只記不擋靠程式自己收斂，不靠工作流程吞離開碼。"""
+    jobs = _jobs()
+    assert [name for name, job in jobs.items() if 'shard_shadow' in _recorded(job)] == ['collect-1']
+    records = _recorded(jobs['collect-1'])
+    assert list(records)[-2:] == ['seal', 'shard_shadow']
+    step = records['shard_shadow']
+    assert set(step) == {'name', 'env', 'run'}
+    assert str(step['run']).endswith(' -- uv run python -m governance.status.shard_shadow')
+    assert step['env'] == {'AOSR_TIMING_SNAPSHOT': '${{ needs.timing-history.outputs.snapshot }}'}
 
 
 def test_browser_archive_cache_order_and_exact_restore() -> None:
@@ -381,13 +422,13 @@ def _gmsh_sequence(steps: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 def test_gmsh_libs_cache_steps_in_every_shard() -> None:
-    """#1112：每片都在裝依賴之後、任何治理檢查與考卷之前補 gmsh 系統函式庫；命中不連套件站，5 分上限照舊。"""
+    """#1112：每片與每個清點工作都在裝依賴之後、任何治理檢查、清點與考卷之前補 gmsh 系統函式庫；命中不連套件站，5 分上限照舊。"""
     from governance.status.gmsh_libs import CACHE_SUBDIR
 
     ci = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
     jobs = _jobs()
     sequences = []
-    for shard in _shards():
+    for shard in (*_shards(), *_collectors()):
         steps = _steps(jobs[shard])
         key, restore, install, save = _gmsh_sequence(steps)
         assert key['id'] == 'gmsh_libs_key'
@@ -405,7 +446,7 @@ def test_gmsh_libs_cache_steps_in_every_shard() -> None:
             '--out-dir governance/receipts/steps -- uv run python -m governance.status.gmsh_libs install')
         assert save['if'] == GMSH_SAVE_IF == ci['settings']['allowed_required_step_ifs'][shard][save['name']]
         assert all('if' not in step for step in (key, restore, install))
-        assert steps.index(save) < steps.index(_recorded(jobs[shard])['pytest'])
+        assert steps.index(save) < steps.index(_recorded(jobs[shard])['pytest' if shard in _shards() else 'prepare'])
         assert not [step for step in steps if 'apt-get' in str(step.get('run', ''))]
         sequences.append([key, restore, install, save])
     assert all(sequence == sequences[0] for sequence in sequences)
@@ -415,7 +456,7 @@ def test_gmsh_libs_records_are_registered_without_verdict_lines() -> None:
     """#1112：新抄寫的兩步登記成不印判決行，不冒充治理判決。"""
     settings = tomllib.loads((ROOT / 'governance/rules/receipt-schema-complete.toml').read_text(encoding='utf-8'))
     names = set(settings['settings']['report_optional_names'])
-    for shard in _shards():
+    for shard in (*_shards(), *_collectors()):
         recorded = _recorded(_jobs()[shard])
         for name in ('gmsh_libs_key', 'gmsh_libs_install'):
             assert name in recorded
@@ -434,7 +475,7 @@ def test_secrets_step_gets_only_a_proven_clean_start_and_the_whole_history() -> 
     env = cast(dict[str, str], jobs['shard-c']['env'])
     assert env['AOSR_RANGE_BASE'] == '${{ github.event.pull_request.base.sha }}'
     assert env['AOSR_RANGE_HEAD'] == '${{ github.event.pull_request.head.sha }}'
-    for name in ('timing-history', *_shards()):
+    for name in ('timing-history', *_collectors(), *_shards()):
         checkout = next(step for step in _steps(jobs[name]) if str(step.get('uses', '')).startswith('actions/checkout@'))
         assert cast(dict[str, object], checkout['with'])['fetch-depth'] == 0
 
@@ -501,12 +542,11 @@ def _upload_includes(path: Path, roots: list[Path], excluded: list[Path]) -> boo
 
 
 def test_every_shard_upload_excludes_mirror_receipts_and_keeps_receipt_paths() -> None:
-    """#2071：12 片上傳收據片段皆排除歷史鏡像目錄，且不改 steps/ 與 shard/ 的相對路徑。"""
+    """#2071：12 片與兩份清點上傳收據片段皆排除歷史鏡像目錄，且不改 steps/ 與 shard/ 的相對路徑。"""
     jobs = _jobs()
     registry = tomllib.loads((ROOT / 'governance/verify-shards.toml').read_text(encoding='utf-8'))
     evidence = cast(dict[str, str], registry['evidence'])
     evidence_dir = Path(evidence['dir'])
-    evidence_files = [evidence_dir / evidence[key] for key in ('expected', 'args', 'junit', 'manifest')]
     mirror_dir = Path(mirror_receipts.DEFAULT_OUT)
     mirror_samples = (
         mirror_dir / mirror_receipts.PROVENANCE_FILE,
@@ -514,7 +554,9 @@ def test_every_shard_upload_excludes_mirror_receipts_and_keeps_receipt_paths() -
     )
     expected_root = Path('governance/receipts')
 
-    for shard in _shards():
+    for shard in (*_shards(), *_collectors()):
+        keys = ('args', 'junit', 'manifest') if shard in _shards() else ('expected', 'manifest')
+        evidence_files = [evidence_dir / evidence[key] for key in keys]
         uploads = [step for step in _steps(jobs[shard])
                    if str(step.get('uses', '')).startswith('actions/upload-artifact@')]
         assert len(uploads) == 1, f'{shard} 預期恰好有 1 個 upload-artifact 步驟，實際 {len(uploads)}'
@@ -563,8 +605,8 @@ def test_plan_job_and_finalizer_both_see_the_real_range() -> None:
 
 
 def test_every_shard_starts_in_every_tier() -> None:
-    """窄檔位不靠跳過分片省時間：分片沒有工作層條件，登記簿的每一片都照樣起跑、照樣要有包。"""
+    """窄檔位不靠跳過分片省時間：分片與清點沒有工作層條件，登記簿的每一片與每份清點都照樣起跑、照樣要有包。"""
     jobs = yaml.safe_load((ROOT / '.github/workflows/verify.yml').read_text())['jobs']
     registry = load_registry(ROOT / 'governance/verify-shards.toml')
     assert registry.tiers is not None
-    assert [name for name in registry.shards if 'if' in jobs[name]] == []
+    assert [name for name in (*registry.collectors, *registry.shards) if 'if' in jobs[name]] == []

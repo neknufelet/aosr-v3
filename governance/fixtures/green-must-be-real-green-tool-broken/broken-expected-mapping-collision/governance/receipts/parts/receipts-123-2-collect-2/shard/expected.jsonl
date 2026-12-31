@@ -1,0 +1,2 @@
+{"nodeid":"tests/test_a.py::Class.Nested::test_x","file":"tests/test_a.py","classname":"tests.test_a.Class.Nested","name":"test_x"}
+{"nodeid":"tests/test_a.py::Class::Nested::test_x","file":"tests/test_a.py","classname":"tests.test_a.Class.Nested","name":"test_x"}

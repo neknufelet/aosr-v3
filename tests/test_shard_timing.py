@@ -8,7 +8,7 @@ import pytest
 
 from governance import shard_timing as subject
 from governance.exit_codes import ToolBroken
-from governance.verify_shards import Group, Registry, Spread, load_registry, render_inputs
+from governance.verify_shards import Group, Registry, Spread, load_registry, shard_args
 from tests.test_verify_shards import write_registry
 
 FILES = tuple(f'tests/test_{letter}.py' for letter in 'abcdefghij')
@@ -48,13 +48,12 @@ def test_invalid_seconds_are_rejected(tmp_path: Path, seconds: float) -> None:
 
 def test_fallback_is_the_original_registry_and_path_hash(tmp_path: Path) -> None:
     registry = registry_at(tmp_path)
-    nodes = [f'{file}::test_one' for file in FILES]
     snapshot = subject.fallback('a' * 40, '找不到成功那一跑')
     assert snapshot['timing_source'] == 'fallback'
     assert snapshot['reason'] == '找不到成功那一跑'
     assignments = subject.from_snapshot(FILES, registry, snapshot)
     for shard in registry.shards:
-        assert render_inputs(nodes, registry, shard, assignments=assignments) == render_inputs(nodes, registry, shard)
+        assert shard_args(FILES, registry, shard, assignments=assignments) == shard_args(FILES, registry, shard)
 
 
 def test_same_snapshot_yields_same_plan_in_five_preparations(tmp_path: Path) -> None:
@@ -135,10 +134,10 @@ def test_prepare_and_seal_preserve_timing_plan(tmp_path: Path) -> None:
     hashes = set()
     for shard in registry.shards:
         out = tmp_path / shard / 'shard'
-        prepare([f'{file}::test_one' for file in FILES], registry, shard, out, timing=snapshot)
+        prepare(FILES, registry, shard, out, timing=snapshot)
         seal(registry, shard, out, env=ENV | {'GITHUB_JOB': shard}, head=lambda: 'b' * 40)
         manifest = json.loads((out / 'manifest.json').read_text())
-        assert manifest['schema'] == 3
+        assert manifest['schema'] == 5
         assert manifest['timing_source'] == 'history'
         assert manifest['timing']['run_id'] == '42'
         hashes.add(manifest['assignment_sha256'])
@@ -258,7 +257,7 @@ def test_five_shard_finalizer_rejects_upstream_failure(tmp_path: Path, result: s
     import json
     from governance.checks import green_shard_evidence as green
     registry = registry_at(tmp_path)
-    needs = {shard: {'result': 'success'} for shard in registry.shards}
+    needs = {job: {'result': 'success'} for job in (*registry.collectors, *registry.shards)}
     assert green.needs_problems(json.dumps(needs), registry) == []
     needs['shard-e']['result'] = result
     assert green.needs_problems(json.dumps(needs), registry) == [f"片 shard-e needs.result={result!r}，預期 'success'"]
@@ -278,9 +277,8 @@ def test_zero_seconds_ties_prefer_fewer_files_before_shard_name(
     assigned = subject.assign(FILES, registry, dict.fromkeys(FILES, 0.0))
     assert assigned == expected
     assert subject.assign(tuple(reversed(FILES)), registry, dict.fromkeys(reversed(FILES), 0.0)) == expected
-    nodes = [f'{file}::test_one' for file in FILES]
     for shard in registry.shards:
-        assert render_inputs(nodes, registry, shard, assignments=assigned).args.splitlines() == sorted(
+        assert shard_args(FILES, registry, shard, assignments=assigned).splitlines() == sorted(
             file for file, owner in expected.items() if owner == shard)
 
 
@@ -545,10 +543,8 @@ def test_narrow_plan_gives_every_shard_a_test_and_runs_nothing_else(tmp_path: Pa
     assigned = subject.from_snapshot(FILES, registry, narrow_snapshot(tests, source))
     assert set(assigned) == set(tests) and set(assigned.values()) == set(registry.shards)
     selected, narrow = subject.chosen(FILES, registry, narrow_snapshot(tests, source))
-    nodes = [f'{file}::test_one' for file in FILES]
-    parts = [render_inputs(nodes, narrow, shard, assignments=assigned, selected=selected) for shard in registry.shards]
-    assert sorted(file for part in parts for file in part.args.splitlines()) == sorted(tests)
-    assert {part.expected for part in parts} == {'\n'.join(sorted(nodes)) + '\n'}, '窄檔位仍要封全套清點'
+    parts = [shard_args(FILES, narrow, shard, assignments=assigned, selected=selected) for shard in registry.shards]
+    assert sorted(file for part in parts for file in part.splitlines()) == sorted(tests)
 
 
 def test_narrow_plan_keeps_selected_group_members_together(tmp_path: Path) -> None:
@@ -602,16 +598,16 @@ def reseal(part: Path, name: str, content: bytes) -> None:
     import json
     (part / 'shard' / name).write_bytes(content)
     digest = {'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
-    path = part / 'steps' / 'pytest.json' if name == 'junit.xml' else part / 'shard' / 'manifest.json'
+    path = part / 'steps' / 'pytest.json'
     row = json.loads(path.read_text())
-    row['output' if name == 'junit.xml' else 'expected'].update(digest)
+    row['output'].update(digest)
     path.write_text(json.dumps(row))
 
 
 @pytest.mark.parametrize('fault,word', [('missing', '漏題'), ('skipped', '沒有跳過'), ('failed', '沒有失敗'),
-                                        ('extra', '不明題'), ('floor', '登記的地板是 60'), ('file-gone', '一題都沒有')])
+                                        ('extra', '不明題'), ('duplicated', '片內重複'), ('floor', '登記的地板是 60'), ('file-gone', '一題都沒有')])
 def test_narrow_tier_keeps_every_green_rule(tmp_path: Path, fault: str, word: str) -> None:
-    """少跑考卷之後，少一題、跳過、失敗、多跑沒選的檔、全套清點掉到地板下、整支檔收不到，一樣都要紅。"""
+    """少跑考卷之後，少一題、跳過、失敗、多跑沒選的檔、同一題跑兩次、全套清點掉到地板下、整支檔收不到，一樣都要紅。"""
     import shutil
     from xml.etree import ElementTree as ET
     root = tmp_path / 'control'
@@ -628,6 +624,9 @@ def test_narrow_tier_keeps_every_green_rule(tmp_path: Path, fault: str, word: st
         ET.SubElement(case, 'skipped' if fault == 'skipped' else 'failure')
     elif fault == 'extra':
         ET.SubElement(suite, 'testcase', classname='tests.test_f', name=str(case.get('name')))
+        suite.set('tests', '10')
+    elif fault == 'duplicated':
+        ET.SubElement(suite, 'testcase', dict(case.attrib))
         suite.set('tests', '10')
     reseal(part, 'junit.xml', ET.tostring(tree.getroot()))
     if fault == 'floor':

@@ -1,0 +1,2 @@
+shards = ["shard-a", "shard-b", "shard-c", "shard-d", "shard-e"]
+collectors = ["collect-1", "collect-2"]
