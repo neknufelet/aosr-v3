@@ -113,7 +113,7 @@ TYPED_CONTROL = REPO / "governance" / "fixtures" / "type-guard" / "control"
 
 class CachedTree:
     """型別警衛控制樣本的副本（補上它故意缺的那個回傳標註，變成乾淨的樹），加一個留得下來的快取目錄；
-    記下每次叫 mypy 用哪個快取、回幾。"""
+    記下每次叫 mypy 時快取目錄裡有沒有舊東西（有就是接著快取跑，沒有就是從頭跑）、回幾。"""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.root = tmp_path / "tree"
@@ -124,16 +124,29 @@ class CachedTree:
         assert text.count(planted) == 1
         sample.write_text(text.replace(planted, planted[:-1] + " -> int:"), encoding="utf-8")
         self.cache = tmp_path / "kept-cache"
-        self.calls: list[tuple[Path, int]] = []
+        self.calls: list[tuple[bool, int]] = []
         monkeypatch.setenv(CACHE_ENV, str(self.cache))
+        # 第三方環境有一百多 MB，每題都算一遍摘要太慢；它有自己的兩題（下面 third_party 與 real_environment）。
+        monkeypatch.setattr(type_guard, "_environment_sources", lambda: [])
         real = subprocess.run
 
         def spy(argv: list[str], cwd: Path, capture_output: bool, text: bool, timeout: int) -> subprocess.CompletedProcess[str]:
+            warm = self.warm(argv)
             proc = real(argv, cwd=cwd, capture_output=capture_output, text=text, timeout=timeout)
-            self.calls.append((Path(argv[argv.index("--cache-dir") + 1]), proc.returncode))
+            self.calls.append((warm, proc.returncode))
             return proc
 
         monkeypatch.setattr(subprocess, "run", spy)
+
+    @staticmethod
+    def warm(argv: list[str]) -> bool:
+        cache = Path(argv[argv.index("--cache-dir") + 1])
+        return cache.is_dir() and any(cache.iterdir())
+
+    def stamp(self, when: float) -> None:
+        """樹裡每個檔的時間都改成 ``when``。"""
+        for path in self.root.rglob("*"):
+            os.utime(path, (when, when))
 
     def check(self) -> list[str]:
         """跑一次型別警衛；回傳違規，``calls`` 只留這一次的。"""
@@ -148,14 +161,14 @@ class CachedTree:
 def test_first_run_is_cold_and_keeps_its_cache_for_the_next(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tree = CachedTree(tmp_path, monkeypatch)
     assert tree.check() == []
-    assert tree.calls == [(tree.cache, 0)] and list(tree.cache.iterdir())
+    assert tree.calls == [(False, 0)] and list(tree.cache.iterdir())
 
 
 def test_first_run_that_finds_an_error_is_already_the_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """快取目錄是空的時候，那一次本來就是從頭跑：紅就是紅，不必再跑第二次。"""
     tree = CachedTree(tmp_path, monkeypatch)
     tree.break_types()
-    assert len(tree.check()) == 1 and tree.calls == [(tree.cache, 1)]
+    assert len(tree.check()) == 1 and tree.calls == [(False, 1)]
 
 
 def test_a_kept_cache_survives_fresh_mtimes_and_still_answers_clean_in_one_run(
@@ -163,9 +176,135 @@ def test_a_kept_cache_survives_fresh_mtimes_and_still_answers_clean_in_one_run(
     """雲端每次簽出，檔案內容一樣、時間全是新的；快取照樣用得上，不必重跑第二次。"""
     tree = CachedTree(tmp_path, monkeypatch)
     assert tree.check() == []
-    for path in tree.root.rglob("*"):
-        os.utime(path, (2_000_000_000, 2_000_000_000))
-    assert tree.check() == [] and tree.calls == [(tree.cache, 0)]
+    tree.stamp(2_000_000_000)
+    assert tree.check() == [] and tree.calls == [(True, 0)]
+
+
+# 同一支檔改前改後：長度一樣、只有型別不同。``use.py`` 那份從頭到尾沒動，錯出在它身上。
+USER = "from api import value\n\ncount: int = value\n"
+SAME_LENGTH = {
+    "單檔": ("extra.py", "VALUE: int = 123\n", 'VALUE: int = "x"\n', None),
+    "跨檔": ("api.py", "value: int = 123\n", 'value: str = "a"\n', USER),
+    "跨檔存根": ("api.pyi", "value: int\n", "value: str\n", USER),
+}
+
+
+@pytest.mark.parametrize("name,before,after,user", SAME_LENGTH.values(), ids=SAME_LENGTH)
+def test_same_length_same_second_change_is_red_with_a_kept_cache(
+        name: str, before: str, after: str, user: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """mypy 只看「整數秒＋位元組數」就當檔沒變；內容換了就不准接著舊快取跑，判決要跟從頭跑一樣。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    (tree.root / name).write_text(before, encoding="utf-8")
+    if user is not None:
+        (tree.root / "use.py").write_text(user, encoding="utf-8")
+    tree.stamp(1_760_000_100.1)
+    assert tree.check() == []
+    assert len(before) == len(after)
+    (tree.root / name).write_text(after, encoding="utf-8")
+    tree.stamp(1_760_000_100.8)
+    capsys.readouterr()
+    hits = tree.check()
+    assert len(hits) == 1 and "[assignment]" in hits[0] and tree.calls[-1] == (False, 1)
+    assert name in capsys.readouterr().err, "丟開快取要說得出是哪一支檔"
+    monkeypatch.delenv(CACHE_ENV)
+    assert tree.check() == hits, "跟完全不用快取的那一跑同一個判決"
+
+
+def test_the_same_tree_in_another_folder_still_compares_contents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """快取記的是相對路徑：整棵樹搬到別的資料夾，內容沒變照樣用得上，內容偷換了照樣認得出來。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    (tree.root / "extra.py").write_text("VALUE: int = 123\n", encoding="utf-8")
+    tree.stamp(1_760_000_100)
+    assert tree.check() == []
+    tree.root = tree.root.rename(tmp_path / "moved")
+    assert tree.check() == [] and tree.calls == [(True, 0)]
+    (tree.root / "extra.py").write_text('VALUE: int = "x"\n', encoding="utf-8")
+    tree.stamp(1_760_000_100)
+    assert len(tree.check()) == 1 and tree.calls == [(False, 1)]
+
+
+@pytest.mark.parametrize("manifest", [None, "{", "[]", "{}", '{"pyproject.toml": 3}', '{"pyproject.toml": []}'],
+                         ids=["沒有", "解不開", "不是表", "空表", "列不是清單", "列少了格"])
+def test_a_cache_without_a_readable_manifest_is_not_used(
+        manifest: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    path = tree.cache / type_guard.CACHE_MANIFEST
+    path.unlink()
+    if manifest is not None:
+        path.write_text(manifest, encoding="utf-8")
+    assert tree.check() == [] and tree.calls == [(False, 0)]
+
+
+def test_renaming_a_stub_to_a_module_with_the_same_bytes_drops_the_cache(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """位元組一字不差、只從存根檔改名成程式檔：空函式體在存根檔合法、在程式檔是錯；mypy 自己認不出來。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    (tree.root / "api.pyi").write_text("def value() -> int: ...\n", encoding="utf-8")
+    assert tree.check() == []
+    (tree.root / "api.pyi").rename(tree.root / "api.py")
+    hits = tree.check()
+    assert len(hits) == 1 and "[empty-body]" in hits[0]
+
+
+def test_a_third_party_file_changed_in_place_drops_the_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """第三方套件的檔不在掃描面、但 mypy 照樣讀它：同長度同時間換了內容，一樣不准接著快取跑。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    outside = tmp_path / "package.pyi"
+    monkeypatch.setattr(type_guard, "_environment_sources", lambda: [outside])
+    for body, warm in (("a: int\n", False), ("a: int\n", True), ("a: str\n", False)):
+        outside.write_text(body, encoding="utf-8")
+        os.utime(outside, (1_760_000_100, 1_760_000_100))
+        assert tree.check() == [] and tree.calls == [(warm, 0)]
+
+
+def test_the_real_environment_list_reaches_the_packages_mypy_reads() -> None:
+    """上一題把清單換掉了；真的那一份要看得到 mypy 自帶的標準庫存根檔，不然等於沒在核。"""
+    assert any(path.name == "builtins.pyi" for path in type_guard._environment_sources())
+
+
+@pytest.mark.parametrize("wrong", [False, True], ids=["乾淨的樹", "有錯的樹"])
+@pytest.mark.parametrize("where", ["唯讀的空目錄", "唯讀的上層底下還沒有", "有東西但讀不到", "其實是一個檔"])
+def test_an_unusable_cache_folder_falls_back_to_a_run_from_scratch(
+        where: str, wrong: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """快取只是可有可無的加速：讀不到、寫不進都照樣從頭跑出真判決，並印出為什麼，不准回 2。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    if wrong:
+        tree.break_types()
+    locked = tree.cache
+    if where == "其實是一個檔":
+        locked.write_text("不是目錄", encoding="utf-8")
+    else:
+        locked.mkdir()
+        if where == "有東西但讀不到":
+            (locked / "leftover").write_text("上一跑的", encoding="utf-8")
+        locked.chmod(0o000 if where == "有東西但讀不到" else 0o555)
+    if where == "唯讀的上層底下還沒有":
+        monkeypatch.setenv(CACHE_ENV, str(locked / "missing"))
+    try:
+        hits = tree.check()
+    finally:
+        locked.chmod(0o700)
+    assert (len(hits) == 1 and "[assignment]" in hits[0]) if wrong else hits == []
+    assert tree.calls == [(False, 1 if wrong else 0)]
+    said = capsys.readouterr().err
+    # 有錯的樹本來就不留快取，空目錄寫不寫得進去根本沒碰到，那一格沒有原因可印。
+    assert "快取" in said or (wrong and where in ("唯讀的空目錄", "唯讀的上層底下還沒有"))
+
+
+def test_a_read_only_cache_with_good_content_is_still_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = CachedTree(tmp_path, monkeypatch)
+    assert tree.check() == []
+    folders = [tree.cache, *(path for path in tree.cache.rglob("*") if path.is_dir())]
+    for folder in folders:
+        folder.chmod(0o555)
+    try:
+        assert tree.check() == [] and tree.calls == [(True, 0)]
+    finally:
+        for folder in folders:
+            folder.chmod(0o700)
 
 
 def test_a_type_error_is_red_with_a_kept_cache_and_judged_by_a_run_without_it(
@@ -176,8 +315,7 @@ def test_a_type_error_is_red_with_a_kept_cache_and_judged_by_a_run_without_it(
     tree.break_types()
     hits = tree.check()
     assert len(hits) == 1 and "[assignment]" in hits[0]
-    assert [code for _, code in tree.calls] == [1, 1]
-    assert tree.calls[0][0] == tree.cache != tree.calls[1][0] and not tree.calls[1][0].exists()
+    assert tree.calls == [(True, 1), (False, 1)]
 
 
 @pytest.mark.parametrize("wrong", [False, True], ids=["乾淨的樹", "有錯的樹"])
@@ -204,7 +342,7 @@ def test_a_cached_run_that_lies_red_or_hangs_is_judged_again_without_the_cache(
     for outcome in (1, 2, -11, None):
         def lying(argv: list[str], cwd: Path, capture_output: bool, text: bool, timeout: int,
                   outcome: int | None = outcome) -> subprocess.CompletedProcess[str]:
-            if str(tree.cache) in argv:
+            if tree.warm(argv):
                 if outcome is None:
                     raise subprocess.TimeoutExpired(argv, timeout)
                 return subprocess.CompletedProcess(argv, outcome, "x.py:1: error: made up  [assignment]\n", "")
@@ -212,7 +350,7 @@ def test_a_cached_run_that_lies_red_or_hangs_is_judged_again_without_the_cache(
 
         with monkeypatch.context() as patch:
             patch.setattr(subprocess, "run", lying)
-            assert tree.check() == [] and len(tree.calls) == 1 and tree.calls[0][0] != tree.cache
+            assert tree.check() == [] and tree.calls == [(False, 0)]
 
 
 @pytest.mark.parametrize("where", ["relative/cache", "{root}/.mypy_cache"], ids=["相對路徑", "被掃的樹裡面"])

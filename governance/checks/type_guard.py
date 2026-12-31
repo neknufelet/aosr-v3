@@ -19,11 +19,16 @@
 
 快取刻意放在系統的暫存目錄、跑完刪掉。mypy 預設在 cwd 底下開快取目錄，而 cwd 是掃描根
 ——必紅樣本樹也是掃描根，那些目錄會變成版控樹裡的殘留（測試收尾的守衛會抓到）。
-唯一的例外（#2252）：環境變數 ``AOSR_MYPY_CACHE_DIR`` 指名一個掃描根以外的目錄時，快取留在那裡給下一跑用。
-裡面已經有東西時，**只有「乾淨」這個答案算數**；回紅、崩掉或跑太久，一律丟開快取從頭再跑一次，以那一次為準
-——壞掉的快取不准把乾淨的樹判紅，也不准讓這一步回 2。「快取讓它誤判乾淨」這一種這裡擋不住，
-靠的是主線那一跑永遠不還原快取、從頭跑再存新的（``verify.yml`` 的步驟條件，由規矩卡
-``ci-jobs-cannot-die-quietly`` 守）：誤判的合併請求一進主線就會紅，壞快取也不會一跑傳一跑。
+唯一的例外（#2252）：環境變數 ``AOSR_MYPY_CACHE_DIR`` 指名一個掃描根以外的目錄時，從頭跑出乾淨的那份快取
+存在那裡給下一跑用，存了就不再改。mypy 每次拿的是暫存目錄裡的副本。
+
+* **接著快取跑，只有「乾淨」這個答案算數**；回紅、崩掉、跑太久，或那個目錄讀不到、寫不進，一律從頭跑，
+  以那一次為準——快取不准把乾淨的樹判紅，也不准讓這一步回 2。
+* **內容變了就不准當沒變。** mypy 2.3 只看「修改時間的整數秒＋位元組數」，兩格都一樣就不核內容（它的
+  ``--skip-cache-mtime-checks`` 管的是快取檔自己的時間，治不了這個）。所以快取旁邊另存一張清單，記下建快取時
+  每支原始檔與第三方套件檔的內容摘要；有哪一支騙得過 mypy，就整份快取不用。
+* 主線那一跑仍然永遠不還原快取、從頭跑再存新的（``verify.yml`` 的步驟條件，由規矩卡
+  ``ci-jobs-cannot-die-quietly`` 守）：還有沒想到的誤判，一進主線也會紅，壞快取不會一跑傳一跑。
 
 **第②層 逃生門掃描（完全不看 mypy 的旗標與輸出）**
 
@@ -76,9 +81,12 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tokenize
@@ -129,6 +137,9 @@ MYPY_OUTPUT_FLAGS = ("--show-error-codes", "--no-color-output", "--no-error-summ
 CACHE_PREFIX = "aosr-mypy-cache-"
 # 指名一個留得下來的快取目錄（掃描根以外的絕對路徑）；沒設就照舊每次開暫存目錄、跑完刪掉。
 CACHE_DIR_ENV = "AOSR_MYPY_CACHE_DIR"
+# 快取旁邊那張清單：建快取時每支檔的 [修改時間整數秒, 位元組數, 內容摘要]。
+CACHE_MANIFEST = "aosr-sources.json"
+Snapshot = dict[str, list[int | str]]
 
 # mypy 自己的離開碼協定：乾淨／找到錯誤。別的值一律當「它自己崩掉」。
 # 這兩個數字剛好跟離開碼約定重疊，但它們是 mypy 的協定不是我們的，所以另外命名、不共用。
@@ -337,26 +348,144 @@ def _run_mypy(
 ) -> subprocess.CompletedProcess[str]:
     """跑一次 mypy。快取放系統的暫存目錄、跑完刪掉（不准在被掃的樹裡留東西）；開不了暫存目錄回 2（#318）。
 
-    指名了留得下來的快取目錄時：目錄是空的就用它從頭跑（順便存給下一跑）；已經有東西就先用它跑，乾淨才算數，
-    其餘一律照舊從頭重跑一次。"""
+    指名了留得下來的快取目錄時：裡面的快取核得過才拿一份副本接著跑，乾淨才算數，其餘一律從頭跑；
+    從頭跑出乾淨就存一份給下一跑。mypy 只碰暫存目錄裡的副本，那個目錄讀不到、寫不進都不影響判決。"""
     kept = _kept_cache(scan_root)
     if kept is not None:
-        if not (kept.is_dir() and any(kept.iterdir())):
-            return _spawn_mypy(scan_root, config, rels, timeout, kept)
-        try:
-            proc = _spawn_mypy(scan_root, config, rels, timeout, kept)
-        except ToolBroken as exc:
-            note(f"用留下來的快取跑 mypy 沒有結果，丟開快取從頭再跑：{exc}")
-        else:
-            if proc.returncode == MYPY_EXIT_CLEAN:
-                note("第①層用了留下來的快取，回乾淨")
-                return proc
-            note(f"用留下來的快取跑 mypy 回 {proc.returncode}，不算數，丟開快取從頭再跑")
+        proc = _run_from_kept(kept, scan_root, config, rels, timeout)
+        if proc is not None:
+            return proc
+    before = _snapshot(scan_root, config, rels) if kept is not None else None
     cache = make_temp_dir(CACHE_PREFIX)
     try:
-        return _spawn_mypy(scan_root, config, rels, timeout, cache)
+        proc = _spawn_mypy(scan_root, config, rels, timeout, cache)
+        if kept is not None and before is not None and proc.returncode == MYPY_EXIT_CLEAN:
+            _keep(cache, kept, before, _snapshot(scan_root, config, rels))
+        return proc
     finally:
         remove_temp_dir(cache)
+
+
+def _run_from_kept(
+    kept: Path, scan_root: Path, config: Path, rels: list[str], timeout: int
+) -> subprocess.CompletedProcess[str] | None:
+    """拿留下來的快取接著跑；只有「乾淨」會回傳，其餘（沒有、讀不到、核不過、跑出別的答案）回 None 讓外層從頭跑。"""
+    cache = make_temp_dir(CACHE_PREFIX)
+    try:
+        try:
+            if not kept.exists() or (kept.is_dir() and not any(kept.iterdir())):
+                return None
+            why = _stale(kept, _snapshot(scan_root, config, rels), config.relative_to(scan_root).as_posix())
+            if why:
+                note(f"留下來的快取不能用，從頭跑：{why}")
+                return None
+            try:
+                shutil.copytree(kept, cache, dirs_exist_ok=True)
+            finally:
+                _own(cache)
+        except OSError as exc:
+            note(f"留下來的快取讀不到，從頭跑：{exc}")
+            return None
+        try:
+            proc = _spawn_mypy(scan_root, config, rels, timeout, cache)
+        except ToolBroken as exc:
+            note(f"用留下來的快取跑 mypy 沒有結果，丟開快取從頭再跑：{exc}")
+            return None
+        if proc.returncode != MYPY_EXIT_CLEAN:
+            note(f"用留下來的快取跑 mypy 回 {proc.returncode}，不算數，丟開快取從頭再跑")
+            return None
+        note("第①層用了留下來的快取，回乾淨")
+        return proc
+    finally:
+        remove_temp_dir(cache)
+
+
+def _own(folder: Path) -> None:
+    """副本連權限一起抄了過來，來源可能是唯讀的：改成自己寫得進、跑完刪得掉。抄到一半失敗也要改，不然收尾刪不掉。"""
+    folder.chmod(0o700)
+    for path in folder.rglob("*"):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+
+
+def _keep(cache: Path, kept: Path, before: Snapshot | None, after: Snapshot | None) -> None:
+    """把這一次從頭跑、判乾淨的快取存起來，清單最後寫（存到一半就沒有清單，下一跑不會用它）。存不成只印原因。"""
+    if before is None or before != after:
+        note("跑 mypy 的時候檔案有變動或讀不到，這一份快取不留")
+        return
+    try:
+        if kept.exists() and any(kept.iterdir()):
+            note(f"快取目錄 {kept} 裡已經有東西，不蓋掉，這一份快取不留")
+            return
+        shutil.copytree(cache, kept, dirs_exist_ok=True)
+        (kept / CACHE_MANIFEST).write_text(json.dumps(before), encoding="utf-8")
+    except OSError as exc:
+        note(f"快取存不進 {kept}，下一跑照樣從頭跑：{exc}")
+
+
+def _environment_sources() -> list[Path]:
+    """mypy 會去讀、但不在掃描面的檔：PATH 上那支 mypy 所屬環境裡的第三方套件（含它自帶的標準庫存根檔）。"""
+    found = shutil.which(MYPY_ARGV[0])
+    if found is None:
+        return []  # 沒有 mypy 的那句話由 _spawn_mypy 說
+    library = Path(found).resolve().parent.parent / "lib"
+    return sorted(
+        path
+        for packages in library.glob("python*/site-packages")
+        for path in packages.rglob("*.py*")
+        if path.suffix in (".py", ".pyi") and path.is_file()
+    )
+
+
+def _snapshot(scan_root: Path, config: Path, rels: list[str]) -> Snapshot | None:
+    """每支檔的「整數秒、位元組數、內容摘要」；前兩格就是 mypy 判斷檔沒變時看的那兩格。讀不到就回 None。
+
+    檔名照 mypy 快取裡記的那一種寫：被掃的檔是相對路徑（整棵樹換了資料夾，它照樣當同一支），第三方套件是絕對路徑。"""
+    rows: Snapshot = {}
+    named = {config.relative_to(scan_root).as_posix(): config, **{rel: scan_root / rel for rel in rels},
+             **{str(path): path for path in _environment_sources()}}
+    try:
+        for name, path in named.items():
+            stat = path.stat()
+            rows[name] = [int(stat.st_mtime), stat.st_size, hashlib.sha256(path.read_bytes()).hexdigest()]
+    except OSError as exc:
+        note(f"核不了檔案內容，不用快取：{exc}")
+        return None
+    return rows
+
+
+def _module_paths(rows: Snapshot) -> dict[str, set[str]]:
+    """同一個模組可以住在 ``x.py``、``x.pyi`` 或 ``x/__init__.py``：模組 → 它住在哪幾支檔。"""
+    modules: dict[str, set[str]] = {}
+    for name in rows:
+        modules.setdefault(name.rpartition(".")[0].removesuffix("/__init__"), set()).add(name)
+    return modules
+
+
+def _stale(kept: Path, now: Snapshot | None, config: str) -> str:
+    """留下來的快取為什麼不能用；空字串＝可以用。只挑 mypy 自己認不出來的三種，其餘的變動 mypy 會重核內容摘要。
+
+    mypy 看「整數秒＋位元組數」一樣就當檔沒變、不看內容；檔名換了但位元組相同也當沒變（#2252）。"""
+    manifest = kept / CACHE_MANIFEST
+    if now is None:
+        return "這一跑的檔案內容核不了"
+    if not manifest.is_file():
+        return f"沒有 {CACHE_MANIFEST}，不知道它是照哪些內容建的"
+    try:
+        then = json.loads(manifest.read_text(encoding="utf-8"))
+    except ValueError:
+        return f"{CACHE_MANIFEST} 解不開"
+    if not isinstance(then, dict) or not all(isinstance(row, list) and len(row) == len(now[config]) for row in then.values()):
+        return f"{CACHE_MANIFEST} 的格式不對"
+    if config not in then or then[config][-1] != now[config][-1]:
+        return "mypy 設定檔不是建快取時的那一份"
+    for name, row in now.items():
+        if name in then and then[name][:-1] == row[:-1] and then[name] != row:
+            return f"{name} 的時間與長度都沒變、內容變了"
+    modules = _module_paths(now)
+    for module, paths in _module_paths(then).items():
+        if module in modules and modules[module] != paths:
+            return f"{module} 這個模組換了住的檔"
+    return ""
 
 
 def _kept_cache(scan_root: Path) -> Path | None:

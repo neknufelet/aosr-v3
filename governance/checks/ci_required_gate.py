@@ -93,6 +93,11 @@ def job_identity_problems(
     return bad
 
 
+def _is_condition(value: object) -> bool:
+    """``if:`` 後面真的有寫東西；空白、``null`` 對 GitHub 等於沒寫，每一跑都會做。"""
+    return isinstance(value, str) and bool(value.strip())
+
+
 def step_if_problems(
     where: str, job_id: str, label: str, step: dict[str, object], allowed: object, finalizer: Finalizer | None = None,
 ) -> list[str]:
@@ -109,7 +114,8 @@ def step_if_problems(
     per_job = allowed.get(job_id)
     if not isinstance(per_job, dict):
         raise ToolBroken(f"必要 job {job_id!r} 沒在 allowed_required_step_ifs 登記")
-    if per_job.get(label) == step["if"]:
+    condition = step["if"]
+    if _is_condition(condition) and per_job.get(label) == condition:
         return []
     return [f"{where} 是必要檢查的步驟，if: {step['if']!r} 沒在卡上按 job 與步驟名登記——步驟可被跳過"]
 
@@ -119,15 +125,23 @@ def cache_write_problems(where: str, step: dict[str, object]) -> list[str]:
 
     合在一起的 ``actions/cache`` 在工作收尾才自動寫，步驟條件分不出「可以讀」跟「可以寫」；
     沒有條件的 ``actions/cache/save`` 則是每個合併請求都寫。條件的值對不對由 step_if_problems 比。
-    GitHub 不分 action 名的大小寫，這裡也不分。
+    GitHub 不分 action 名的大小寫，執行器找動作時也會丟掉多餘的斜線、照資料夾解讀 ``.`` 與 ``..``，這裡照同一套讀法；
+    ``actions/cache`` 底下只認得 ``restore`` 與 ``save``，其他一律當成讀寫合在一起的那一支。
     """
     uses = step.get("uses")
     if not isinstance(uses, str):
         return []
-    action = uses.strip().lower().partition("@")[0]
-    if action == "actions/cache":
+    folders: list[str] = []
+    for part in uses.strip().lower().partition("@")[0].replace("\\", "/").split("/"):
+        if part == "..":
+            folders = folders[:-1]
+        elif part not in ("", "."):
+            folders.append(part)
+    if folders[:2] != ["actions", "cache"] or folders[2:] == ["restore"] or uses.strip().startswith("."):
+        return []
+    if folders[2:] != ["save"]:
         return [f"{where} 用了讀寫合在一起的 actions/cache——收尾會自動寫快取，條件管不住誰能寫；要拆成 restore 與 save"]
-    if action == "actions/cache/save" and "if" not in step:
+    if not _is_condition(step.get("if")):
         return [f"{where} 存雲端快取卻沒有 if——任何合併請求都會寫快取，要寫明條件並在卡上登記"]
     return []
 

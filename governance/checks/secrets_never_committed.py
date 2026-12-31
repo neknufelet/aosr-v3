@@ -26,7 +26,7 @@
 「主線整跑成功的那顆提交」之後每一顆新提交碰過的每個檔（含合併提交、含加進來又刪掉的）：
 是 ``pull_request`` 事件、起點是主線整跑成功的提交（雲端的耗時前置工作找出來、用 ``AOSR_SECRETS_CLEAN_SHA``
 傳進來）、起點是目標分支那顆的祖先、目標分支與分支頂端都在現在這棵樹的歷史裡，而且從起點到現在
-（含還沒提交的改動）沒有人動過 :data:`TOOL_PATHS`——判準、程式或工具一變，舊歷史就要用新的尺重讀。
+（含還沒提交、還沒加進版控的）沒有人動過 :data:`TOOL_PATHS`——判準、程式或工具一變，舊歷史就要用新的尺重讀。
 少一條就讀全部，理由印在 ``history_mode=`` 那一行。現在這棵樹兩種模式都整棵掃。
 推主線、夜間、手動與本機永遠讀全部歷史；別條還沒合併的分支由它自己的合併請求與主線那一跑讀到。
 
@@ -483,7 +483,10 @@ def _proven_clean(work_tree: Path) -> tuple[str, str]:
                        what="問起點之後有沒有提交動過工具與規則")
     differs = _git_out(["diff", "--name-only", clean, "--", *TOOL_PATHS], work_tree,
                        what="比起點與現在的工具與規則")
-    if touched.strip() or differs.strip():
+    # 上面兩種都看不到還沒加進版控的檔（#2252 審查）；列入忽略的不算，雲端每一步都在治理目錄底下寫收據。
+    untracked = _git_out(["ls-files", "--others", "--exclude-standard", "--", *TOOL_PATHS], work_tree,
+                         what="問工具與規則底下有沒有還沒加進版控的檔")
+    if touched.strip() or differs.strip() or untracked.strip():
         return "", f"起點 {clean[:9]} 之後動過工具或規則（{'、'.join(TOOL_PATHS)} 之一）"
     return clean, f"起點 {clean} 是主線整跑成功的提交"
 

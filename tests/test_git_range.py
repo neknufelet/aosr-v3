@@ -486,6 +486,26 @@ def test_known_content_moved_to_an_env_name_and_back_is_red(pull_request: PullRe
     assert any("[①存在性]" in hit and ".env" in hit for hit in pull_request.scan())
 
 
+@pytest.mark.parametrize("side_branch", [False, True], ids=["直接進主線", "由側枝合進主線"])
+def test_a_key_that_came_and_went_between_the_clean_start_and_the_base_is_red(
+        side_branch: bool, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """起點是「主線整跑成功的那顆」，不是合併請求的基底：兩者之間的主線提交還沒有哪一跑整段讀過，要一起讀。"""
+    git = pull_request.sandbox.git
+    git("checkout", "-q", *(["-b", "side", pull_request.clean] if side_branch else ["main"]))
+    pull_request.add("gap.txt", NEW_KEY)
+    pull_request.delete("gap.txt")
+    if side_branch:
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "側枝合進主線", "side")
+    pull_request.base = git("rev-parse", "HEAD").stdout.strip()
+    git("checkout", "-q", "-B", "topic")
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    hits = pull_request.scan()
+    assert len(hits) == 1 and "gap.txt" in hits[0] and "歷史 blob" in hits[0]
+    assert "history_mode=new-commits" in capsys.readouterr().err
+
+
 def _is_full(pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
     """有沒有真的讀全歷史，看舊歷史那把金鑰抓不抓得到，不是只看印出來的字。"""
     hits = pull_request.scan()
@@ -562,3 +582,23 @@ def test_samples_and_shallow_clones_are_not_affected_by_the_pull_request_shortcu
     shallow = fixtures / "secrets-never-committed-tool-broken" / "case-shallow-history"
     with pytest.raises(ToolBroken, match="淺 clone"):
         secrets.check(shallow, sorted(path for path in shallow.rglob("*") if path.is_file()))
+
+
+@pytest.mark.parametrize("rel", ["governance/exit_codes.py", ".github/workflows/verify.yml", "uv.lock", "pyproject.toml", ".python-version"])
+def test_an_untracked_tool_file_reads_the_whole_history(
+        rel: str, pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """還沒加進版控的治理檔，提交區間與 git diff 都看不到；它一樣是動到工具。"""
+    pull_request.add("new.txt", "分支的內容")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, rel, "還沒加進版控\n")
+    _is_full(pull_request, capsys)
+
+
+def test_ignored_leftovers_beside_the_tools_do_not_force_the_whole_history(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
+    """雲端每一步都會在治理目錄底下寫收據（已列入忽略）；那不是動到工具，不然永遠少讀不了。"""
+    pull_request.add(".gitignore", "*.receipt")
+    pull_request.merge()
+    _write(pull_request.sandbox.root, "governance/" + "step.receipt", "收據\n")
+    assert pull_request.scan() == []
+    assert "history_mode=new-commits" in capsys.readouterr().err

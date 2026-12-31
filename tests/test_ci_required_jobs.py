@@ -143,12 +143,55 @@ def test_cache_steps_with_registered_conditions_are_green(tmp_path: Path) -> Non
     assert _scan(root) == []
 
 
-@pytest.mark.parametrize("uses", ["actions/cache@v4", "Actions/Cache@main", "actions/cache/save@v4", "ACTIONS/cache/save@v5"])
+def _with_save_step(tmp_path: Path, condition: str, uses: str = "actions/cache/save@v4") -> list[str]:
+    """樣本裡那個沒登記的儲存步驟，換上指定的條件行與動作名，整棵樹跑一次正式檢查。"""
+    import shutil
+    root = tmp_path / "tree"
+    shutil.copytree(FIXTURES / "case-cache-save-without-if", root)
+    workflow = root / ".github/workflows/acceptance.yml"
+    text = workflow.read_text(encoding="utf-8")
+    label = "        uses: actions/cache/save@v4\n"
+    assert text.count(label) == 1
+    workflow.write_text(text.replace(label, condition + f"        uses: {uses}\n"), encoding="utf-8")
+    return _scan(root)
+
+
+@pytest.mark.parametrize("value", ["", ' ""', ' "   "', " null", " ~", " !!str"])
+def test_a_blank_condition_is_not_a_condition(value: str, tmp_path: Path) -> None:
+    """``if:`` 後面什麼都沒有，GitHub 當作每次都做；沒登記的步驟不准靠空白過關。"""
+    hits = _with_save_step(tmp_path, f"        if:{value}\n")
+    assert any("存雲端快取卻沒有 if" in hit for hit in hits) and any("沒在卡上按 job 與步驟名登記" in hit for hit in hits)
+
+
+@pytest.mark.parametrize("value", ["", ' ""', " true"])
+def test_a_blank_condition_on_any_protected_step_is_red(value: str, tmp_path: Path) -> None:
+    hits = _with_save_step(tmp_path, f"        if:{value}\n", uses="actions/upload-artifact@v4")
+    assert len(hits) == 1 and "沒在卡上按 job 與步驟名登記" in hits[0]
+
+
+@pytest.mark.parametrize("uses,reason", [
+    ("actions/cache/save/@v4", "存雲端快取卻沒有 if"), ("actions/cache//save@v4", "存雲端快取卻沒有 if"),
+    ("actions/cache/@v4", "讀寫合在一起的 actions/cache"), ("actions//cache@v4", "讀寫合在一起的 actions/cache"),
+])
+def test_extra_slashes_do_not_hide_a_cache_writer(uses: str, reason: str, tmp_path: Path) -> None:
+    """GitHub 執行器會丟掉多餘的斜線，跑的是同一支動作。"""
+    hits = _with_save_step(tmp_path, "", uses)
+    assert len(hits) == 1 and reason in hits[0]
+
+
+@pytest.mark.parametrize("uses", [
+    "actions/cache@v4", "Actions/Cache@main", "actions/cache/save@v4", "ACTIONS/cache/save@v5", "/actions/cache/@v4",
+    "actions/cache/save//@v4", "actions\\cache\\save@v4", "actions/cache/./save@v4", "actions/cache/restore/../save@v4",
+    "actions/cache/restore/..@v4", "actions/cache/unknown@v4",
+])
 def test_cache_writers_are_seen_however_they_are_written(uses: str) -> None:
     """GitHub 不分 action 名大小寫；換版號、換大小寫都一樣是會寫快取的那兩支。"""
     from governance.checks.ci_required_gate import cache_write_problems
 
     assert cache_write_problems("某一步", {"uses": uses})
-    assert cache_write_problems("某一步", {"uses": "actions/cache/restore@v4"}) == []
+    for reader in ("actions/cache/restore@v4", "actions/cache/restore/@v4", "Actions/Cache//Restore@v4"):
+        assert cache_write_problems("某一步", {"uses": reader}) == []
+    for other in ("someone/actions/cache@v4", "actions/cached@v4", "./actions/cache", "docker://actions/cache"):
+        assert cache_write_problems("某一步", {"uses": other}) == []
     assert cache_write_problems("某一步", {"uses": "actions/checkout@v4"}) == []
     assert cache_write_problems("某一步", {"run": "echo actions/cache/save"}) == []

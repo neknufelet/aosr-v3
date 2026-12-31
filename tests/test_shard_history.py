@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import hashlib
 import subprocess
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 from governance.status import shard_history as subject
 from governance.exit_codes import ToolBroken
 
+ROOT = Path(__file__).resolve().parents[1]
 SHA = 'a' * 40
 FILES = tuple(f'tests/test_{letter}.py' for letter in 'ab')
 
@@ -73,6 +75,42 @@ def test_seconds_are_divided_by_the_speed_of_the_machine_that_shard_ran_on(capsy
     assert run_id == '42' and times == pytest.approx({FILES[0]: 3.0 / 1.25, FILES[1]: 3.0 / 0.8})
     printed = capsys.readouterr().err
     assert 'shard-a' in printed and SPEED[0][0] in printed and '1.25' in printed
+
+
+def test_the_official_entry_divides_by_the_registered_speeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """從正式入口 ``main`` 走到輸出的快照：係數讀真的登記簿，兩片各自除各自的機型。入口漏傳係數表這題要紅。"""
+    registered = tomllib.loads((ROOT / 'governance' / 'verify-shards.toml').read_text(encoding='utf-8'))['cpu_speed']
+    slow, fast = max(registered, key=registered.__getitem__), min(registered, key=registered.__getitem__)
+    assert registered[slow] > 1 > registered[fast], '兩片要除不同的數，漏傳或傳錯才看得出來'
+    real = {'a': 'tests/test_git_range.py', 'b': 'tests/test_shard_history.py'}
+    receipts = with_tail({'shard-a': machine(slow), 'shard-b': machine(fast)})
+
+    def call(argv: list[str], *, budget: subject.RetryBudget) -> str:
+        if argv[:2] == ['gh', 'api'] and '/commits?' in argv[2]:
+            return json.dumps([{'sha': SHA, 'parents': []}])
+        result = receipts(argv)
+        if argv[:3] == ['gh', 'run', 'download']:
+            folder = Path(argv[argv.index('--dir') + 1])
+            junit, step = folder / 'shard' / 'junit.xml', folder / 'steps' / 'pytest.json'
+            text = junit.read_text()
+            for letter, file in real.items():
+                text = text.replace(f'tests.test_{letter}"', f'tests.{Path(file).stem}"')
+            junit.write_text(text)
+            output = {'bytes': len(text.encode()), 'sha256': hashlib.sha256(text.encode()).hexdigest()}
+            step.write_text(json.dumps({**json.loads(step.read_text()), 'output': output}))
+        return result
+
+    event, output = tmp_path / 'event.json', tmp_path / 'output'
+    event.write_text(json.dumps({'before': SHA}))
+    for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_OUTPUT': str(output), 'GITHUB_EVENT_NAME': 'push',
+                       'GITHUB_REPOSITORY': 'owner/repo', 'AOSR_DEFAULT_BRANCH': 'main'}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(subject, 'command', call)
+    monkeypatch.chdir(ROOT)
+    assert subject.main([]) == 0
+    snapshot = json.loads(output.read_text().removeprefix('snapshot='))
+    assert snapshot['timing_source'] == 'history'
+    assert snapshot['times'] == pytest.approx({real['a']: 3.0 / registered[slow], real['b']: 3.0 / registered[fast]})
 
 
 def test_every_shard_on_one_machine_type_keeps_the_relative_weights() -> None:
