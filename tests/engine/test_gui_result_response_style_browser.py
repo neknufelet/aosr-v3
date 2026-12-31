@@ -632,6 +632,21 @@ def test_smoothing_only_changes_the_drawn_line_and_says_so(treated_page: Page) -
     assert page.evaluate("window.drawn.at(-1)") == before
 
 
+def test_going_back_to_a_result_never_shows_a_smoothing_the_chart_does_not_use(treated_page: Page) -> None:
+    """選了平滑、離開、按瀏覽器的上一頁回來（#2262 讓人在幾頁之間來回）：圖重畫成原始，選單也要是「原始」，不能還寫著 1/3。"""
+    page = treated_page
+    select = page.locator("#result-response-controls").get_by_label("平滑")
+    select.select_option("1/3")
+    expect(page.locator("#rs-pane .smoothing-note")).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    page.goto(page.url.split("/results/")[0] + "/")
+    page.go_back()
+    expect(page.locator("#content")).to_be_visible()
+    page.wait_for_load_state("load")
+    page.wait_for_timeout(300)  # 瀏覽器把舊的選擇填回去，在這一格長出來之後
+    expect(page.locator("#rs-pane .smoothing-note")).to_have_count(0)
+    expect(select).to_have_value("")
+
+
 def test_r4_frequency_details_default_to_both_channels(treated_page: Page) -> None:
     chart = treated_page.locator("#chart .u-legend")
     buttons = treated_page.locator("#speaker-buttons button")

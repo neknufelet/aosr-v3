@@ -67,6 +67,7 @@ function smoothingControl(redraw) {
   const label = document.createElement("label"), select = document.createElement("select");
   label.className = "smoothing-control";
   select.append(...SMOOTHING_CHOICES.map(([value, textContent]) => Object.assign(document.createElement("option"), {value, textContent})));
+  select.autocomplete = "off";  // 按上一頁回來時瀏覽器不要自己填回舊的選擇：圖已經重畫成原始
   select.value = smoothing.width;
   select.onchange = () => pickSmoothing(select.value);
   label.append("平滑", select);
