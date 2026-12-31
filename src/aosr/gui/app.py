@@ -999,7 +999,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/results/{run_id}/scheme-note", handlers.result_scheme_note),
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
-        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir), *reading_routes(handlers.data_dir),
+        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir), *reading_routes(handlers.data_dir, handlers._result_scheme),
         *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_preference_routes(handlers.data_dir),
         *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),

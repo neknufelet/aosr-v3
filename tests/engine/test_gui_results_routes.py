@@ -561,6 +561,7 @@ def test_2261_result_zones_and_compare_pages_read_each_file_once(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
     routes = (f"/api/results/{DESIGN}", f"/api/results/{DESIGN}/zones", f"/api/results/{DESIGN}/scheme-note",
               f"/api/results/{ORIGINAL_WALLS}", f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}",
+              f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/brief",  # 比較頁的「改了哪裡」簡要版（#2263）也不另外讀檔
               f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/export/summary")
     raw: dict[str, LoadedResult] = {}
 
@@ -865,6 +866,26 @@ def test_a_short_note_is_kept_beside_the_result_and_shows_up_at_once(tmp_path: P
         assert client.get("/api/results").json()["results"][0]["note"] == ""
         assert [path.read_bytes() for path in kept] == before
         assert [path.name for path in (tmp_path / "run-notes").iterdir()] == []
+
+
+def test_notes_change_at_once_while_the_results_themselves_come_from_memory(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    """共用讀回（#2261）留著兩份時寫、改、刪短備註（#2263）：清單、結果頁與比較頁問到的都是剛寫的那一句，結果檔一次都不重讀。"""
+    pages = (f"/api/results/{DESIGN}", f"/api/results/{DESIGN}/zones", f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}",
+             f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/brief")
+    loads = _count_loads(monkeypatch)
+    with _zoned_client(tmp_path, zoned_pair) as client:
+        before = [client.get(page).content for page in pages]
+        client.get("/api/results")  # 清單自己的摘要也先留好
+        reads = _count_file_reads(monkeypatch)
+        for design, walls in (("加厚玻璃棉", ""), ("加厚玻璃棉", "原牆對照"), ("改成 10 公分", "原牆對照"), ("", "原牆對照"), ("", "")):
+            for run_id, text in ((DESIGN, design), (ORIGINAL_WALLS, walls)):
+                assert client.put(f"/api/results/{run_id}/note", json={"note": text}).json()["note"] == text
+            assert {row["run_id"]: row["note"] for row in client.get("/api/results").json()["results"]} == {
+                DESIGN: design, ORIGINAL_WALLS: walls}
+            assert [client.get(f"/api/results/{run_id}/note").json()["note"] for run_id in (DESIGN, ORIGINAL_WALLS)] == [design, walls]
+            assert [client.get(page).content for page in pages] == before
+    assert sorted(loads) == [DESIGN, ORIGINAL_WALLS] and reads == []
 
 
 def test_a_bad_note_is_refused_with_a_reason_and_keeps_the_old_one(tmp_path: Path, result: SchemeResult) -> None:

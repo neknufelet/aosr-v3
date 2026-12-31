@@ -1,7 +1,7 @@
 """結果頁與比較頁「看得懂」那幾樣的入口（#2263）：每次計算的短備註、「改了哪裡」的簡要版、頻響圖的顯示平滑。只給畫面用，不碰結果檔、方案與計分。"""
 from __future__ import annotations
 
-import json
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -13,7 +13,6 @@ from starlette.routing import Route
 from aosr.gui.compare_brief import brief_changes
 from aosr.gui.display_smoothing import smoothed_document
 from aosr.gui.material_editor import user_library_path
-from aosr.gui.result_views import RUN_ID
 from aosr.gui.run_notes import read_note, write_note
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
 from aosr.reporting.scheme import Scheme
@@ -34,19 +33,13 @@ def _library(data_dir: Path) -> tuple[LibraryEntry, ...]:
         return builtin_entries()
 
 
-def _scheme(data_dir: Path, run_id: str) -> Scheme:
-    if not RUN_ID.fullmatch(run_id):
-        raise ValueError("計算代號無效")
-    document = json.loads((data_dir / "results" / f"{run_id}.json").read_text(encoding="utf-8"))
-    return Scheme.model_validate(document["scheme"])
-
-
-def _brief(data_dir: Path, a: str, b: str) -> list[dict[str, object]]:
-    changes = brief_changes(_scheme(data_dir, a), _scheme(data_dir, b), _library(data_dir))
+def _brief(data_dir: Path, scheme_of: Callable[[str], Scheme], a: str, b: str) -> list[dict[str, object]]:
+    changes = brief_changes(scheme_of(a), scheme_of(b), _library(data_dir))
     return [item.model_dump(mode="json") for item in changes]
 
 
-def reading_routes(data_dir: Path) -> list[Route]:
+def reading_routes(data_dir: Path, scheme_of: Callable[[str], Scheme]) -> list[Route]:
+    """``scheme_of`` 回那一份結果帶的方案：比較頁剛讀好的那一份直接拿，不再把兩個大檔各讀一次（#2261）；代號不對、檔不在就丟錯。"""
     async def note(request: Request) -> Response:
         run_id = request.path_params["run_id"]
         try:
@@ -66,7 +59,7 @@ def reading_routes(data_dir: Path) -> list[Route]:
 
     async def brief(request: Request) -> Response:
         try:
-            changes = await run_in_threadpool(_brief, data_dir, request.path_params["a"], request.path_params["b"])
+            changes = await run_in_threadpool(_brief, data_dir, scheme_of, request.path_params["a"], request.path_params["b"])
             return JSONResponse({"changes": changes})
         except (KeyError, TypeError, ValueError, OSError):  # 頁面退回完整那張表，不擋比較
             return JSONResponse({"error": "簡要說明整理不出來，看下面的技術細節"}, status_code=400)
