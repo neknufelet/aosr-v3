@@ -1,0 +1,25 @@
+name: acceptance
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv sync --locked
+      - name: 還原範例快取
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/example-cache
+          key: example-${{ github.sha }}
+      - run: uv run python -m governance.status.record_step --name style_guard --out-dir governance/receipts/steps -- uv run python -m governance.checks.style_guard --scan-root .
+      - name: 順手存快取
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/example-cache
+          key: example-${{ github.sha }}

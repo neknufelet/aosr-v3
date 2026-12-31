@@ -76,6 +76,9 @@
    必須有 ``on.pull_request``，且不能有卡上禁用的路徑或分支過濾鍵；事件類型必須包含卡上
    為該 job 登記的全部事件。名單中的 job 沒在卡上登記就回 2。PyYAML 把 ``on`` 讀成布林
    ``True`` 時也照樣讀到；這個語法差異不能讓整條規矩失效。
+   步驟的 ``if:`` 只准是卡上按工作與步驟名登記的整串值；登記了的步驟把 ``if:`` 拿掉一樣紅。
+   寫雲端快取的步驟（``actions/cache/save``）一定要有條件，讀寫合在一起的 ``actions/cache`` 不准用（#2252）——
+   不然合併請求寫得到大家共用的快取，或主線那一跑悄悄改吃快取。
 
 8. **同一層不准有重複的鍵**——YAML 剖析器遇到同一張表裡兩個同名的鍵，靜靜只留最後一個。
    #326 實見：新步驟插進別一步的 ``name:`` 與 ``run:`` 之間，那一步有兩個 ``run:``、前一步
@@ -125,7 +128,7 @@ from governance.checks.ci_command_segments import (
     _receipt_step_problems,
 )
 from governance.checks.ci_required_gate import (
-    FINALIZER_FIELDS, FINALIZER_KEY, PREPARATION_FIELDS, Finalizer, finalizer_registry_paths,
+    FINALIZER_FIELDS, FINALIZER_KEY, PREPARATION_FIELDS, Finalizer, cache_write_problems, finalizer_registry_paths,
     finalizer_problems, job_identity_problems, protected_ids_unique, read_finalizers,
     required_trigger_problems, step_if_problems, upload_overwrite_problems,
 )
@@ -657,6 +660,7 @@ def _job_problems(
         bad += _continue_problems(step_where, step)
         if is_receipt_job:
             bad += step_if_problems(step_where, name, label, step, settings[STEP_IF_KEY], finalizers.get(name))
+            bad += cache_write_problems(step_where, step)
         bad += _push_attempts_problems(step_where, step, settings)
         bad += _step_shape_problems(step_where, step)
 
