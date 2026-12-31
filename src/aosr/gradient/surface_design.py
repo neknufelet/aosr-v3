@@ -13,6 +13,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
@@ -273,6 +274,30 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
         extras=extras, fixed_depth_m=family.fixed_depth_m,
         # 使用者可最佳化材料自己帶的散射：放上它的那一片評分與匯出用它（逐塊審主線第二步高 2-04）；內建家族沒有這一格。
         scattering=preset.scattering if isinstance(preset, LibraryPreset) else None)
+
+
+def _document_zones(document: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """方案文件（``Scheme.model_dump()``）裡每一區的那一格，鍵是面片代號：六面外框（整面一區就是牆名），接著切了分區的斜牆。"""
+    scene = cast(Mapping[str, object], document["scene"])
+    plan = cast(Mapping[str, object], scene.get("plan") or {})
+    walls = [*cast(Mapping[str, Sequence[dict[str, object]]], scene.get("surface_zones_by_wall") or {}).items(),
+             *cast(Mapping[str, Sequence[dict[str, object]]], plan.get("corner_zones") or {}).items()]
+    return {f"{wall}@{zone['id']}" if zone["area"] == "rectangle" else str(wall): zone for wall, zones in walls for zone in zones}
+
+
+def lined_surfaces(document: Mapping[str, object]) -> tuple[str, ...]:
+    """方案文件裡已經貼著一層（貼在原牆上）的那幾片。"""
+    return tuple(name for name, zone in _document_zones(document).items()
+                 if cast(Mapping[str, object], zone["material"])["kind"] == "mounted_on_wall")
+
+
+def take_linings_off(document: Mapping[str, object], walls: Mapping[str, MaterialScattering | None]) -> None:
+    """就地改這一份方案文件：``walls`` 點名的片拆掉貼上去的那一層、換回背後那面原牆（#2260）；值是原牆自己的散射係數
+    （貼著的時候那一片帶的是貼層的），None 是沒帶。只拆一層，沒點名的片一格都不動；點到沒貼東西的片就是程式接錯。"""
+    zones = _document_zones(document)
+    for name, scattering in walls.items():
+        zones[name].update(material=cast(Mapping[str, object], zones[name]["material"])["wall"],
+                           scattering=None if scattering is None else scattering.model_dump())
 
 
 def _backing(surface_id: str, material: Assembly, mount: Mount,

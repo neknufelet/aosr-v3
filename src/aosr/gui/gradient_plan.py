@@ -61,8 +61,8 @@ from aosr.config.material_gradient import (
 )
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
-from aosr.gradient.direct_plan import lined_surfaces, without_linings
 from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
+from aosr.gradient.surface_design import lined_surfaces, take_linings_off
 from aosr.gui.depth_refusal import refused_words
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
@@ -86,6 +86,7 @@ from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entr
 from aosr.materials.search_library import PresetMaterial
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_coordinates import scheme_absent_patches
 
 if TYPE_CHECKING:
     from aosr.gradient.surface_design import SurfaceDesign
@@ -206,19 +207,26 @@ def zone_of(surface: str) -> tuple[str, str]:
 def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, DesignSettings | None]:
     """搜尋從哪一份開始：最佳化材料的區已經貼著一層時，換回背後那面原牆與它自己的散射（設計設定記的那一份，沒記就不帶）。
     那一格紀錄跟著拿掉：牆露出來了，散射就在那一區上，採用時照那一區重記；結果是「不貼」也不留過期的紀錄。
-    沒有要拆的，兩份都是原本的物件。只算、不寫檔。"""
+    房間裡沒有牆面的區不會搜，貼著的不拆（同引擎 ``direct_plan.bare_start``）。沒有要拆的，兩份都是原本的物件。只算、不寫檔。"""
     if design is None:
         return scheme, None
-    lined = {surface: cell for surface in lined_surfaces(scheme) for wall, zone in (zone_of(surface),)
+    document = scheme.model_dump()
+    lined = {surface: cell for surface in lined_surfaces(document) for wall, zone in (zone_of(surface),)
              if (cell := design.zones.get(wall, {}).get(zone)) is not None and cell.mode == "search"}
+    if lined:
+        try:
+            absent = surface_ids(tuple(scheme_absent_patches(scheme)))
+        except ValueError:  # 房間殼排不出來：後面核方案那一步自己會講原因
+            absent = ()
+        lined = {surface: cell for surface, cell in lined.items() if surface not in absent}
     if not lined:
         return scheme, design
     zones = {wall: dict(cells) for wall, cells in design.zones.items()}
     for surface, cell in lined.items():
         wall, zone = zone_of(surface)
         zones[wall][zone] = cell.model_copy(update={"mounted_wall_scattering": None})
-    return (without_linings(scheme, {surface: cell.mounted_wall_scattering for surface, cell in lined.items()}),
-            design.model_copy(update={"zones": zones}))
+    take_linings_off(document, {surface: cell.mounted_wall_scattering for surface, cell in lined.items()})
+    return Scheme.model_validate(document), design.model_copy(update={"zones": zones})
 
 
 def _refuse_backing_mount(design: DesignSettings | None, request: GradientRequest) -> None:
