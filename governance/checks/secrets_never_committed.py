@@ -474,8 +474,9 @@ def _proven_clean(work_tree: Path) -> tuple[str, str]:
     clean, base, head = named.values()
     for older, newer in ((clean, base), (base, "HEAD"), (head, "HEAD")):
         # 0 是祖先、1 不是；128 是那顆物件不在這裡，一樣證不出來。
-        if _git(["merge-base", "--is-ancestor", older, newer], work_tree,
-                what=f"問 {older[:9]} 是不是 {newer[:9]} 的祖先", allow=(0, 1, 128)).returncode:
+        asked = _git(["merge-base", "--is-ancestor", older, newer], work_tree,
+                     what=f"問 {older[:9]} 是不是 {newer[:9]} 的祖先", allow=(0, 1, 128))
+        if asked.returncode != 0:
             return "", f"證不出 {older[:9]} 是 {newer[:9]} 的祖先"
     # 兩種都問：逐顆提交（改完又改回來也算），以及起點跟現在工作樹的差（合併提交自己帶的、還沒提交的）。
     touched = _git_out(["rev-list", "--full-history", f"{clean}..HEAD", "--", *TOOL_PATHS], work_tree,
