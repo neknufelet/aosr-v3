@@ -826,3 +826,107 @@ def test_2261_checks_and_previews_do_not_hold_up_other_requests(
             return labels.status_code == 200 and answered_first
 
     assert asyncio.run(ask())
+
+
+# ---- #2263：看得懂的方案名、短備註與顯示平滑 ----
+
+def renamed(result: SchemeResult, scheme_id: str) -> SchemeResult:
+    """同一份結果換一個代號：方案、候選與每一類評估記的都要一起換，不然讀回核對會擋。"""
+    return SchemeResult.model_validate_json(result.model_dump_json().replace(f'"{result.scheme.scheme_id}"', f'"{scheme_id}"'))
+
+
+def test_list_and_detail_show_a_readable_name_beside_the_untouched_code(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, renamed(result, "wall-1-search-0123abcd-3"))
+        row, = client.get("/api/results").json()["results"]
+        detail = client.get(f"/api/results/{run_id}").json()
+    for data in (row, detail):
+        assert data["scheme_id"] == "wall-1-search-0123abcd-3"
+        assert data.get("display_name") == "wall-1｜最佳化後・第 3 版"
+
+
+def test_a_short_note_is_kept_beside_the_result_and_shows_up_at_once(tmp_path: Path, result: SchemeResult) -> None:
+    """寫了馬上在清單看得到；結果檔與方案檔一個位元組都不動；存空的就是拿掉。"""
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        kept = [tmp_path / "results" / f"{run_id}.json", tmp_path / "schemes" / "wall-1.json", tmp_path / "runs" / f"{run_id}.json"]
+        before = [path.read_bytes() for path in kept]
+        first = client.get(url)
+        assert first.status_code == 200 and first.json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        saved = client.put(url, json={"note": "  玻璃棉\n加厚 <b>&\"引號\"</b> 🎧 "})
+        assert saved.status_code == 200
+        text = '玻璃棉 加厚 <b>&"引號"</b> 🎧'
+        assert saved.json()["note"] == client.get(url).json()["note"] == text
+        row, = client.get("/api/results").json()["results"]
+        assert row["note"] == text and row["finished_text"] == saved.json()["finished_text"]
+        assert client.put(url, json={"note": " \t\n "}).json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert [path.read_bytes() for path in kept] == before
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == []
+
+
+def test_a_bad_note_is_refused_with_a_reason_and_keeps_the_old_one(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        assert client.put(url, json={"note": "舊的"}).status_code == 200
+        for body in ({"note": "長" * 61}, {"note": 7}, {"note": None}, {}, {"note": "x", "scheme_id": "y"}, ["x"]):
+            answer = client.put(url, json=body)
+            assert answer.status_code == 400 and re.match(r"備註", answer.json()["error"]), body
+        assert client.get(url).json()["note"] == "舊的"
+        # 控制字元、會倒轉字序的格式字元、半個代理字元：收掉，不讓整張清單壞掉。
+        odd = client.put(url, content=b'{"note": "a\\u0000b\\u202ec\\ud800d"}', headers={"Content-Type": "application/json"})
+        assert odd.status_code == 200 and odd.json()["note"] == "a bcd"
+        assert client.put(url, json={"note": "長" * 60}).json()["note"] == "長" * 60
+        # 沒有這一份結果、代號不是計算代號：不留下檔案。
+        assert client.put(f"/api/results/{'f' * 32}/note", json={"note": "x"}).status_code == 404
+        assert client.put("/api/results/..%2F..%2Fschemes%2Fwall-1/note", json={"note": "x"}).status_code in {400, 404}
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == [f"{run_id}.json"]
+        # 側檔壞掉：清單照樣打得開，當成沒有備註，重寫一次就好。
+        (tmp_path / "run-notes" / f"{run_id}.json").write_bytes(b"\xff{")
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert client.put(url, json={"note": "新的"}).json()["note"] == "新的"
+
+
+def _smoothed(client: TestClient, width: str, frequencies: list[float], *curves: list[float | None]) -> list[list[float | None]]:
+    answer = client.post("/api/frequency-smoothing", json={"width": width, "frequencies_hz": frequencies, "curves": list(curves)})
+    assert answer.status_code == 200, answer.text
+    found: list[list[float | None]] = answer.json()["curves"]
+    return found
+
+
+@pytest.mark.parametrize(("width", "octave"), [("1/24", 1 / 24), ("1/12", 1 / 12), ("1/6", 1 / 6), ("1/3", 1 / 3)])
+def test_the_drawn_smoothing_is_the_scoring_one(tmp_path: Path, width: str, octave: float) -> None:
+    """圖上的平滑逐點等於計分那一支算的（能量域、對數頻率）；併軸時別條線才有的頻率空著，不參加平均。"""
+    import numpy as np
+    from aosr.scoring.timbre import _smooth_energy
+
+    rng = np.random.default_rng(2263)
+    frequencies = [float(value) for value in 20.0 * 2.0 ** (np.arange(480) / 48.0)]
+    levels = [float(value) for value in -40.0 + 12.0 * rng.standard_normal(480)]
+    expected = 10.0 * np.log10(_smooth_energy(np.log2(np.asarray(frequencies)), 10.0 ** (np.asarray(levels) / 10.0), octave))
+    flat: list[float | None] = [-31.5] * 480
+    with _client(tmp_path) as client:
+        smoothed, same = _smoothed(client, width, frequencies, list(levels), flat)
+        assert np.allclose(np.asarray(smoothed, dtype=float), expected, rtol=0, atol=1e-9)
+        assert np.allclose(np.asarray(same, dtype=float), -31.5, rtol=0, atol=1e-9)
+        # 兩條線併軸：每隔一點才有自己的取樣。
+        sparse: list[float | None] = [value if index % 2 == 0 else None for index, value in enumerate(levels)]
+        merged, = _smoothed(client, width, frequencies, sparse)
+        own, = _smoothed(client, width, frequencies[::2], list(levels[::2]))
+        assert merged[::2] == own and set(merged[1::2]) == {None}
+        assert _smoothed(client, width, frequencies[:3], [None, None, None]) == [[None, None, None]]
+    assert max(value for value in smoothed[1:-1] if value is not None) < max(levels)  # 真的有變平
+
+
+@pytest.mark.parametrize("changed", [
+    {"width": ""}, {"width": "1/2"}, {"width": 0.5}, {"frequencies_hz": [100, 50, 200]}, {"frequencies_hz": [0, 50, 200]},
+    {"frequencies_hz": [50, None, 200]}, {"curves": [[1, 2]]}, {"curves": [[1, 2, "3"]]}, {"curves": [[1, 2, True]]},
+    {"curves": 7}, {"curves": [[0, 0, 1e300]]}, {"extra": 1}])
+def test_a_bad_smoothing_request_is_refused_in_plain_words(tmp_path: Path, changed: dict[str, object]) -> None:
+    with _client(tmp_path) as client:
+        body = {"width": "1/6", "frequencies_hz": [50, 100, 200], "curves": [[1, 2, 3]]} | changed
+        answer = client.post("/api/frequency-smoothing", json=body)
+        assert answer.status_code == 400 and answer.json()["error"].startswith("平滑")

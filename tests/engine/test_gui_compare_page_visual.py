@@ -96,6 +96,7 @@ def test_narrow_screen_stacks_summary_changes_then_chart(
             buttons = page.locator("#position-buttons button").all()
             assert all(cast(dict[str, float], button.bounding_box())["x"]
                        + cast(dict[str, float], button.bounding_box())["width"] <= 390 for button in buttons)
+            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             # 分項表不擠成一字一行：表頭與各格都只佔一行，放不下就在那一塊裡左右捲，整頁不橫捲。
             # 「改了哪裡」也一樣：項目名不被 A、B 兩欄擠成一字一行。
             lines = cast(list[list[object]], page.evaluate(
@@ -183,6 +184,7 @@ def test_check_card_goes_where_the_two_columns_come_out_most_even(
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
             page = watched.page
             _has_lines(page)
+            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             sweep = cast(list[dict[str, object]], page.evaluate(PLACEMENT_SWEEP_JS, 30))
             for item in sweep:
                 gaps = cast(list[float], item["gaps"])
@@ -221,6 +223,7 @@ def test_cards_keep_their_own_height_when_many_things_changed(
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
             page = watched.page
             _has_lines(page)
+            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             measured = cast(dict[str, object], page.evaluate(NATURAL_HEIGHT_JS, 26))
             assert measured["where"] == "compare-left"
             shown, natural = cast(list[float], measured["shown"]), cast(list[float], measured["natural"])

@@ -89,6 +89,8 @@ def test_real_furniture_compare_page_exports_and_plain_control(
                 page = watched.page
                 page.wait_for_selector("#content", state="visible")
                 _has_lines(page)
+                if furnished:
+                    page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
                 text = page.locator("body").inner_text()
                 assert page.locator("#overlay-furniture-note").is_visible() == furnished
                 assert not page.locator("#ranking-approximation").is_visible()

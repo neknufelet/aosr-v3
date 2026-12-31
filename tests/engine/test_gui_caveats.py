@@ -82,3 +82,51 @@ def test_result_view_carries_merged_caveats(result: SchemeResult) -> None:
     assert ranks == sorted(ranks) and len(set(ranks)) == len(KIND_ORDER)
     unvalidated = next(item for item in view.caveats if item.code == "unvalidated")
     assert unvalidated.categories == tuple(row.category for row in view.categories if "unvalidated" in row.flags)
+
+
+# #2263 第 10 題：每一份都有的模型與設定假設收在「每次都適用的計算假設」，這一份自己觸發的才算進表頭。
+ASSUMPTIONS = {"unvalidated", "baseline_settings", "analytic_directivity_unvalidated", "no_directivity",
+               "furniture_model_approximate", "furniture_parallel_flutter_not_assessed", "ideal_source"}
+
+
+def _every_uncertainty() -> list[dict[str, object]]:
+    """登記表裡每一條「不確定」都出一次，照結果頁送出去的樣子。"""
+    flags = [code for code, item in FLAG_CAVEATS.items() if item.kind == "uncertainty"]
+    extra = [result_caveat(code, band="300", lower="200") for code in RESULT_CAVEATS]
+    return [item.model_dump() for item in result_caveats([("timbre_balance", flags)], extra)]
+
+
+def test_every_uncertainty_sits_in_one_layer_and_none_is_dropped() -> None:
+    items = _every_uncertainty()
+    assert {str(item["code"]) for item in items} == {
+        code for code, entry in (*FLAG_CAVEATS.items(), *RESULT_CAVEATS.items()) if entry.kind == "uncertainty"}
+    assert {item["code"] for item in items if item.get("layer") == "assumption"} == ASSUMPTIONS
+    assert {item["code"] for item in items if item.get("layer") == "attention"} == {
+        "data_coverage_short", "partial_frequency_overlap", "listening_area_peer_group_missing", "crossover_band",
+        "feature_narrower_than_axis", "vpr_low_frequency", "komatsu_range", "construction_notes"}
+
+
+def test_every_uncertainty_says_its_own_reason_impact_and_what_to_do() -> None:
+    items = _every_uncertainty()
+    for key in ("impact", "advice"):
+        texts = [str(item.get(key) or "") for item in items]
+        assert all(texts) and len(set(texts)) == len(texts), key
+    # 整句由各段帶進來的三條，登記表不自己編原因；其餘每一條都要有。
+    assert {item["code"] for item in items if not item.get("why")} == {"vpr_low_frequency", "komatsu_range", "construction_notes"}
+
+
+def test_findings_and_details_carry_no_layer() -> None:
+    items = result_caveats([("timbre_balance", ["reflection_front_above_threshold", "feature_too_narrow"])])
+    assert [item.model_dump().get("layer", "沒有這一格") for item in items] == [None, None]
+
+
+def test_the_full_sentences_are_carried_word_for_word(result: SchemeResult) -> None:
+    """理想聲源那一句、VPR 300 Hz 那兩句、小松與牆面材料提醒：點開看到的跟原本各段印的一字不差。"""
+    ideal = "未加入實際喇叭的低頻衰減，排名只適用於本次理想聲源基準；換播放系統後可能不同"
+    view = build_result_view(result, quality_targets_path=config_path("quality_targets.toml"))
+    assert view.ideal_source_note == ideal
+    codes = {item.code: item.model_dump() for item in view.caveats}
+    assert codes["ideal_source"].get("why") == (f"{ideal}。",)
+    crossing = [band.center_text for band in view.reverberation.bands if band.schroeder_position == "crossing"]
+    if "crossover_band" in codes:
+        assert crossing and all(text in "".join(codes["crossover_band"].get("why", ())) for text in crossing)

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -22,6 +24,7 @@ from tests.engine.test_gui_browser import (
     _assert_quiet, _assert_text_is_formatted, _open, _serve, browser)
 from tests.engine.test_gui_compare_routes import _files
 from tests.engine.test_gui_compare_view import moved_primary_result, shorter_room_result
+from tests.engine.test_gui_results_routes import renamed
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 A_ID = "b" * 32
@@ -268,6 +271,7 @@ def test_compare_page_draws_default_pair(tmp_path: Path, browser: Browser,
             room = data.a.scheme_id
             expect(page.locator("#page-head a").first).to_have_attribute("href", f"/?scheme={room}&step=04&a={A_ID}&b={B_ID}")
             expect(page.get_by_role("link", name="回 03 改材料")).to_have_attribute("href", f"/?scheme={room}&step=03")
+            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
             assert [row.locator("td").all_inner_texts() for row in page.locator("#changes tr").all()[1:]] == [
                 [change.label, change.a_text, change.b_text] for change in data.changes]
             text = page.locator("body").inner_text()
@@ -946,6 +950,117 @@ def test_home_page_picks_a_and_b_then_opens_compare(tmp_path: Path, browser: Bro
             assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}?scheme={page.evaluate('openedId')}"
             link.click()
             _has_lines(page)
+            _assert_quiet(watched)
+
+
+def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """清單、結果頁、比較頁都印看得懂的名字（#2263）：亂數代號只在技術細節；同名的兩份靠算完時間與自己寫的備註分。"""
+    names = ("wall-1-search-0123abcd", "wall-1-search-89abcdef")
+    with _serve(tmp_path) as base:
+        for result, name, run_id, when in zip(pair, names, (A_ID, B_ID), (1_700_000_000, 1_700_100_000), strict=True):
+            _files(tmp_path, renamed(result, name), run_id)
+            os.utime(tmp_path / "results" / f"{run_id}.json", (when, when))
+        with _open(browser, f"{base}/") as watched:
+            page = watched.page
+            open_results(page)
+            rows = page.locator("#results-list tr")
+            expect(rows.locator(".res-room")).to_have_text(["wall-1｜最佳化後"] * 2)
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#results-list").inner_text())
+            # 結果頁：標題與房名那一行都是看得懂的名字；寫備註、改備註都在原地。
+            page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            expect(page.locator("#result-overview")).to_contain_text("wall-1｜最佳化後")
+            assert not re.search(r"[0-9a-f]{8}", page.locator(".rs-subhead").inner_text())
+            expect(page.locator("#header-technical")).to_contain_text(names[0])
+            page.get_by_role("button", name="寫備註", exact=True).click()
+            field = page.get_by_role("textbox", name="這一次計算的備註")
+            expect(field).to_be_focused()
+            field.fill("<b>前牆加厚</b> & 換棉")
+            field.press("Enter")
+            expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
+            # 手機寬度：備註自己一行，不擠成一字一行。
+            wide = page.viewport_size
+            assert wide
+            page.set_viewport_size({"width": 390, "height": 844})
+            text = page.locator("#run-note .run-note-text")
+            assert text.evaluate("node => node.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(node).fontSize)")
+            page.set_viewport_size(wide)
+            page.get_by_role("button", name="改備註", exact=True).click()
+            page.get_by_role("textbox", name="這一次計算的備註").press("Escape")
+            expect(page.locator("#run-note .run-note-text")).to_have_text("<b>前牆加厚</b> & 換棉")
+            # 比較頁：同名就附算完時間，備註跟著；代號收在技術細節。
+            page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            for side, when in (("a", 1_700_000_000), ("b", 1_700_100_000)):
+                shown = datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M")
+                expect(page.locator(f"#identity-{side}")).to_contain_text(f"{side.upper()}：wall-1｜最佳化後（{shown} 算完）")
+            expect(page.locator("#identity-a")).to_contain_text("備註：<b>前牆加厚</b> & 換棉")
+            expect(page.locator("#identity-b")).not_to_contain_text("備註")
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#identity").inner_text())
+            assert all(name in (page.locator("#identity-codes").text_content() or "") for name in names)
+            page.goto(f"{base}/", wait_until="domcontentloaded")
+            open_results(page)
+            expect(page.locator("#results-list .res-note")).to_have_text(["<b>前牆加厚</b> & 換棉"])
+            _assert_quiet(watched)
+
+
+def test_changes_open_brief_and_unfold_to_the_full_table(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """「改了哪裡」先看一句一條的簡要版，按「展開技術細節」才看到完整那張表；簡要版讀不到就直接攤開表。"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            brief = page.request.get(f"{base}/api/compare/{A_ID}/{B_ID}/brief").json()["changes"]
+            assert brief
+            expect(page.locator("#changes-brief li")).to_have_text([f"{item['label']}：{item['text']}" for item in brief])
+            expect(page.locator("#changes")).to_be_hidden()
+            page.get_by_text("展開技術細節", exact=True).click()
+            expect(page.locator("#changes table")).to_be_visible()
+            _assert_quiet(watched)
+            page.route("**/brief", lambda route: route.fulfill(status=400, json={"error": "簡要說明整理不出來，看下面的技術細節"}))
+            page.reload(wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            expect(page.locator("#changes-brief li")).to_have_text("簡要說明整理不出來，看下面的技術細節")
+            expect(page.locator("#changes table")).to_be_visible()
+
+
+def _drawn_data(page: Page) -> list[list[float | None]]:
+    """圖上真的畫的數字：頻率、A、B。"""
+    return cast(list[list[float | None]], page.evaluate("() => plot.data.map((line) => Array.from(line))"))
+
+
+def test_compare_curves_can_be_smoothed_for_reading_only(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """疊圖的「平滑」：預設原始；選了兩條線一起變、旁邊標計分照原始；下載的圖片帶同一句、CSV 照舊是原始數字。"""
+    texts = """() => { window.said = []; const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { window.said.push(text); return fill.call(this, text, ...rest); }; }"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            _has_lines(page)
+            before, csv_url = _drawn_data(page), f"{base}/api/compare/{A_ID}/{B_ID}/export/curves"
+            saved, note = page.request.get(csv_url).body(), page.locator("#chart .smoothing-note")
+            select = page.locator("#compare-chart").get_by_label("平滑")
+            expect(select).to_have_value("")
+            expect(note).to_have_count(0)
+            select.select_option("1/6")
+            expect(note).to_have_text("1/6 八度 · 顯示平滑，計分照原始曲線")
+            after = _drawn_data(page)
+            assert after[0] == before[0] and all(new != old for new, old in zip(after[1:], before[1:], strict=True))
+            assert [[value is None for value in line] for line in after] == [[value is None for value in line] for line in before]
+            page.evaluate(texts)
+            with page.expect_download():
+                page.locator("#download-png").click()
+            assert "1/6 八度 · 顯示平滑，計分照原始曲線" in page.evaluate("window.said")
+            assert page.request.get(csv_url).body() == saved
+            select.select_option("")
+            expect(note).to_have_count(0)
+            assert _drawn_data(page) == before
             _assert_quiet(watched)
 
 

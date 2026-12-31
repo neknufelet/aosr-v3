@@ -290,3 +290,30 @@ def test_a_catalogue_floor_is_the_original_surface_not_an_absorber() -> None:
     floor = next(entry for entry in catalog_entries() if entry.id == "concrete_floor")
     assert treated(fixed_surface(floor)) is False
     assert treated(MeasuredImpedance.model_validate(MEASURED)) is True
+
+
+@pytest.mark.parametrize(("scheme_id", "shown"), [
+    ("書房-search-0123abcd", "書房｜最佳化後"), ("書房-search-0123abcd-3", "書房｜最佳化後・第 3 版"),
+    ("書房-search-0123abcd-12", "書房｜最佳化後・第 12 版"), ("書房-orig-0123abcd", "書房｜原牆"),
+    ("書房-search-0123abcd-orig-89abcdef", "書房｜原牆"), ("書房-search-0123abcd-3-orig-89abcdef", "書房｜原牆（對照第 3 版）"),
+    ("書房-recalc-0123abcd", "書房｜最佳化後（重新計算）"), ("書房-search-0123abcd-2-search-89abcdef", "書房｜再最佳化後"),
+    # 打開原牆那一份改過再另存：已經不是原牆，不能照叫原牆。
+    ("書房-orig-0123abcd-2", "書房｜從原牆改的第 2 版"),
+    (f"{'a' * 32}-trial-000012-verification", "擺位搜尋｜第 12 號候選"), (f"{'a' * 32}-baseline-verification", "擺位搜尋｜原本擺法"),
+    # 使用者自己取的，長得像也照原樣：不是 8 碼十六進位、大寫、自己打的 -2、電腦不會取的 -1。
+    ("書房", "書房"), ("study-2", "study-2"), ("room-orig-notahash", "room-orig-notahash"),
+    ("room-search-0123ABCD", "room-search-0123ABCD"), ("room-search-0123abcd-1", "room-search-0123abcd-1"),
+    ("-search-0123abcd", "-search-0123abcd"), ("（結果檔讀不出方案代號）", "（結果檔讀不出方案代號）")])
+def test_shown_names_say_the_stage_instead_of_the_code(scheme_id: str, shown: str) -> None:
+    from aosr.gui.run_names import display_name
+
+    assert display_name(scheme_id) == shown
+
+
+def test_the_stage_words_are_the_ones_the_program_really_writes() -> None:
+    """名字那一支抄了三個字（匯入正本會繞成一圈）：正本改字這裡就紅。"""
+    from aosr.gui import gradient_follow, run_names, zone_result
+
+    assert run_names.display_name(gradient_follow.adopted_name("書房", "0123abcd" * 4)) == "書房｜最佳化後"
+    assert run_names.display_name(gradient_follow.recomputed_name("書房", "0123abcd" * 8)) == "書房｜最佳化後（重新計算）"
+    assert run_names.SUFFIX == zone_result.SUFFIX

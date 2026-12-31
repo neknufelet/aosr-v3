@@ -205,7 +205,7 @@ def test_categories_hide_technical_details_and_show_short_commit(tmp_path: Path,
         assert page.locator("#header-details").is_visible() and _open_flags(page.locator("#header-details")) == [False]
         page.locator("#header-details summary").click()
         technical = page.locator("#header-technical").inner_text()
-        assert technical == f"程式版本碼：e53bfae；物理身分前 12 碼：{data['fingerprint_text']}"
+        assert technical == f"方案代號：{data['scheme_id']}；程式版本碼：e53bfae；物理身分前 12 碼：{data['fingerprint_text']}"
         assert commit not in page.locator("body").inner_text()
         # 排名那一行照伺服器的白話；不再說「缺的類：無」，尚未評估的每一類都寫明不算進總代價。
         ranking = page.locator("#ranking-state").inner_text()

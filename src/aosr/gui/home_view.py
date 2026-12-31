@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Protocol
@@ -31,15 +30,13 @@ from aosr.gui.modal_jobs import scheme_snapshot
 from aosr.gui.problem_text import checked_scheme
 from aosr.gui.result_list import ResultSummary
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words, treated_zones
+from aosr.gui.run_names import ADOPTED as _ADOPTED, BASELINE as _BASELINE, REFINED as _REFINED
 from aosr.gui.wall_words import FACING, LEFT_OF, front_wall, wall_words
-from aosr.gui.zone_result import SUFFIX, material_facts
+from aosr.gui.zone_result import material_facts
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
 
-_BASELINE: Final = re.compile(rf"(?P<name>.+){re.escape(SUFFIX)}[0-9a-f]{{8}}\Z")
-_ADOPTED: Final = re.compile(rf"(?P<name>.+)-{ADOPTED_WORD}-[0-9a-f]{{8}}\Z")
-_REFINED: Final = re.compile(r"[0-9a-f]{32}-(?:baseline|trial-(?P<trial>[0-9]+))-verification\Z")
 MATERIALS_NOTE: Final = "每一面牆、每一區：指定材料哪一種、不貼，或交給程式最佳化；設好再從那一頁開始最佳化材料"
 # 方案那一列的「設定每一區貼什麼」單元 3 拿掉了（#1265）：指頂條真的有的兩樣（房間名字選單的「打開別間」、導覽列「03 材料」）。
 NO_SCHEME_MATERIALS_NOTE: Final = "先按頂條的房間名字、從「打開別間」打開一份方案，再按頂上的「03 材料」"

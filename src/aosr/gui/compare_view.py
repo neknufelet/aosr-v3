@@ -36,6 +36,7 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.compare_plan import ScatteringCell, ZoneCell, collect_plan, plan_missing_text
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
+from aosr.gui.run_names import display_name
 from aosr.reporting.scheme import RoomPlacement, Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_cost import comparison_support
@@ -47,6 +48,7 @@ from aosr.scoring.stage_one_low_frequency_contract import IDEAL_SOURCE_ASSUMPTIO
 class SideIdentity(ViewModel):
     run_id: str
     scheme_id: str
+    display_name: str  # 給人看的方案名；匯出的 CSV 照舊寫 scheme_id
     # 程式提交代號前 7 碼與物理身分前 12 碼：頁面只放在摺起來的技術細節，主畫面寫「物理：兩份相同／不同」。
     engine_text: str
     fingerprint_text: str
@@ -877,6 +879,7 @@ def _fingerprints(a: SchemeResult, b: SchemeResult) -> tuple[FingerprintCheck, .
 
 def _side(run_id: str, result: SchemeResult, view: ResultView, status: ResultStatus) -> SideIdentity:
     return SideIdentity(run_id=run_id, scheme_id=result.scheme.scheme_id,
+                        display_name=display_name(result.scheme.scheme_id),
                         engine_text=result.engine_commit[:7],
                         fingerprint_text=short_fingerprint(result.physics_identity),
                         run_date=result.run_date.isoformat(),

@@ -1,8 +1,9 @@
 """04 用聲道顏色與線型分辨主位頻響，總覽與不確定仍有各自的內容。"""
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -564,6 +565,71 @@ def test_r4_reflection_channels_filter_stems_in_the_shared_toolbar(treated_page:
     expect(right).to_be_disabled()
     expect(treated_page.locator('#reflect-chart g[data-channel="left"]')).to_have_count(0)
     expect(treated_page.locator('#reflect-chart g[data-channel="right"]').first).to_be_visible()
+
+
+# 記下圖上真的畫了哪些數字：uPlot 收到的那一份。
+PLOTTED = """() => {
+    const original = window.uPlot;
+    window.drawn = [];
+    window.uPlot = class extends original { constructor(options, data, target) { super(options, data, target); window.drawn.push(data); } };
+}"""
+
+
+def _rough(curve: Sequence[float | None]) -> float:
+    """一條線上相鄰兩點差的總和：越平越小。"""
+    known = [value for value in curve if value is not None]
+    return math.fsum(abs(a - b) for a, b in zip(known, known[1:], strict=False))
+
+
+def _picked(page: Page, choose: Callable[[], object]) -> list[list[float | None]]:
+    """做一個動作，等圖重畫，回最後一張圖的資料。"""
+    page.evaluate("window.drawn = []")
+    choose()
+    page.wait_for_function("window.drawn.length > 0")
+    data: list[list[float | None]] = page.evaluate("window.drawn.at(-1)")
+    return data
+
+
+def test_smoothing_only_changes_the_drawn_line_and_says_so(treated_page: Page) -> None:
+    """頻響圖的「平滑」：開頁是原始、逐點等於伺服器給的；選了寬度線變平、標「計分照原始曲線」；選回原始逐點還原（#2263）。"""
+    page = treated_page
+    view = page.request.get(page.url.replace("/results/", "/api/results/")).json()
+    raw = [curve for data in view["frequency_plot_data"].values() for curve in data[1:]]
+    page.evaluate(PLOTTED)
+    controls, note = page.locator("#result-response-controls"), page.locator("#rs-pane .smoothing-note")
+    select = controls.get_by_label("平滑")
+    expect(select).to_have_value("")
+    expect(select.locator("option")).to_have_text(["原始", "1/24 八度", "1/12 八度", "1/6 八度", "1/3 八度"])
+    before = _picked(page, lambda: page.get_by_role("tab", name="頻響", exact=True).click())
+    assert before[1:] and all(curve in raw for curve in before[1:])
+    expect(note).to_have_count(0)
+    select.select_option("1/3")
+    expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    after: list[list[float]] = page.evaluate("window.drawn.at(-1)")
+    assert after[0] == before[0] and after[1:] != before[1:]
+    assert all(_rough(new) < _rough(old) for new, old in zip(after[1:], before[1:], strict=True))
+    # 數字那幾格不因此改變；相減用的聽位、反射沒有這個選單，低頻有、照樣標；全部明細那張圖跟著同一個選擇。
+    page.get_by_role("tab", name="低頻", exact=True).click()
+    expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    for name in ("反射", "聽位"):
+        page.get_by_role("tab", name=name, exact=True).click()
+        expect(select).to_be_hidden()
+        expect(note).to_have_count(0)
+    page.get_by_role("tab", name="頻響", exact=True).click()
+    page.locator('#rs-pane [data-more="response-section"]').click()
+    expect(page.locator("#chart .smoothing-note")).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    page.locator("#response-section").get_by_label("平滑").select_option("")
+    expect(select).to_have_value("")
+    expect(page.locator(".smoothing-note")).to_have_count(0)
+    page.locator("#result-more-close").click()
+    again = _picked(page, lambda: page.get_by_role("tab", name="頻響", exact=True).click())
+    assert again == before
+    # 伺服器算不出來：退回原始、照實說，不留一張空圖。
+    page.route("**/api/frequency-smoothing", lambda route: route.fulfill(status=400, json={"error": "平滑"}))
+    select.select_option("1/6")
+    expect(note).to_have_text("平滑算不出來，畫的是原始曲線")
+    expect(select).to_have_value("")
+    assert page.evaluate("window.drawn.at(-1)") == before
 
 
 def test_r4_frequency_details_default_to_both_channels(treated_page: Page) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -18,6 +19,8 @@ from aosr.gui.compare_view import (
     scheme_differences, summary_csv)
 from aosr.gui.labels import DIRECTIONS, LISTENING_POINTS, SPEAKERS
 from aosr.gui.problem_text import field_name
+from aosr.materials.construction_models import AirLayer, MountedOnWall, SurfaceMaterial
+from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.result import SchemeResult
@@ -26,6 +29,8 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking_models import RankableRow
 from aosr.scoring.recommendation import ReviewStatus
+from tests.engine._zone_result_cases import mounted, original_x0
+from tests.engine._zoned_report_cases import split_x0, with_x0
 from tests.engine.test_scheme_pipeline import (
     _scheme, shared_control_result, shared_control_scheme_result)
 
@@ -227,6 +232,54 @@ def test_change_labels_use_display_names(pair: tuple[SchemeResult, SchemeResult]
     assert labels["receiver_set.points.sofa-2"] == "座位 sofa-2"
     assert not [label for label in labels.values()
                 if re.search(rf"\b({channel.speaker_id}|{point.receiver_id})\b", label)]
+
+
+def _brief(a: Scheme, b: Scheme, library: Sequence[LibraryEntry] | None = None) -> list[str]:
+    """簡要版印出來的樣子：「哪裡：改了什麼」。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    return [f"{item.label}：{item.text}" for item in brief_changes(a, b, builtin_entries() if library is None else library)]
+
+
+def _pasted(thickness_m: float, gap_m: float = 0.0, flow: float = 19100.0) -> MountedOnWall:
+    """貼在小房原牆上的一層棉；流阻 19100 就是材料庫的 48K 玻璃棉。"""
+    plain = mounted(original_x0(), thickness_m)
+    porous = plain.layers[0].model_copy(update={"flow_resistivity_pa_s_m2": flow, "flow_resistivity_source": "density_table"})
+    return plain.model_copy(update={"layers": (porous, *((AirLayer(thickness_m=gap_m),) if gap_m else ()))})
+
+
+def _front(a: SurfaceMaterial, b: SurfaceMaterial) -> Scheme:
+    """前牆切 a、b 兩區各貼什麼的小房。"""
+    return with_x0(split_x0(a, b))
+
+
+def test_the_brief_says_one_plain_sentence_per_changed_zone() -> None:
+    """派工單的例子：原牆 → 玻璃棉 10 公分，離牆 2 公分；沒變的區不印，搜尋留下的浮點尾巴不印。"""
+    wall = original_x0()
+    before, after = _front(wall, wall), _front(_pasted(0.09999999999999998, 0.01999999999999999), wall)
+    assert _brief(before, after) == ["前牆 a：原牆 → 48K 玻璃棉 10 公分，離牆 2 公分"]
+    assert _brief(after, before) == ["前牆 a：48K 玻璃棉 10 公分，離牆 2 公分 → 原牆"]
+    assert _brief(after, after) == []
+    assert _brief(_front(_pasted(0.1), wall), _front(_pasted(0.1, 0.05), _pasted(0.05))) == [
+        "前牆 a：48K 玻璃棉 10 公分，直接貼牆 → 48K 玻璃棉 10 公分，離牆 5 公分", "前牆 b：原牆 → 48K 玻璃棉 5 公分，直接貼牆"]
+    # 對不到材料庫的寫種類與公分；自己材料庫的照自己取的名字；收位後看不出差別的照實說。
+    assert _brief(before, _front(_pasted(0.08, flow=23456.0), wall)) == ["前牆 a：原牆 → 纖維棉 8 公分，直接貼牆"]
+    assert _brief(_front(_pasted(0.05), wall), _front(_pasted(0.0500001), wall)) == [
+        "前牆 a：48K 玻璃棉 5 公分，直接貼牆 → 48K 玻璃棉 5 公分，直接貼牆（只差細部參數，看技術細節）"]
+
+
+def test_the_brief_covers_resplit_walls_zone_moves_and_points() -> None:
+    wall = original_x0()
+    split = _front(_pasted(0.1, 0.02), wall)
+    document = split.model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["x0"] = [{"area": "whole_wall", "material": wall.model_dump(mode="json")}]
+    assert _brief(Scheme.model_validate(document), split) == [
+        "前牆：整面一區 → 分成 2 區（b 沒換材料）", "前牆 a：原牆 → 48K 玻璃棉 10 公分，離牆 2 公分"]
+    speaker = next(iter(split.speakers))
+    spot = split.speakers[speaker]
+    moved = split.model_copy(update={"speakers": {**split.speakers, speaker: Point(spot.x + 0.1, spot.y + 0.3000000000000001, spot.z)}})
+    line, = _brief(split, moved)
+    assert re.fullmatch(r"\S+：x [0-9.]{1,5} → [0-9.]{1,5} 公尺、y [0-9.]{1,5} → [0-9.]{1,5} 公尺", line), line
 
 
 def test_changed_keys_follow_position_changes(pair: tuple[SchemeResult, SchemeResult]) -> None:

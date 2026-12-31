@@ -500,6 +500,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #results-list .res-main{overflow-wrap:anywhere}
 #results-list .res-main span{margin-right:10px;color:var(--soft);font-size:12.5px}
 #results-list .res-main .res-kind{display:block;margin:0;color:var(--ink);font-size:15px;font-weight:600}
+#results-list .res-main .res-note{color:var(--ink)}
 #results-panel[data-scope=room] .own-room :is(.res-room,.opened-mark){display:none}   /* 只列這一間時，標頭已經寫了房名 */
 #results-list .res-finished{color:var(--soft);font-variant-numeric:tabular-nums}
 #results-list .res-acts{text-align:right;white-space:nowrap}

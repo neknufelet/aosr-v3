@@ -66,6 +66,7 @@ from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_opening_treat import zone_change_routes
 from aosr.gui.result_views import result_views_routes
+from aosr.gui.result_reading import reading_routes
 from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
@@ -998,7 +999,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/results/{run_id}/scheme-note", handlers.result_scheme_note),
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
-        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
+        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir), *reading_routes(handlers.data_dir),
         *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_preference_routes(handlers.data_dir),
         *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),

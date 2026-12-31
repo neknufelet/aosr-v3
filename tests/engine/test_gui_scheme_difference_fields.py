@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from copy import deepcopy
 import math
+import re
 from dataclasses import fields, is_dataclass
 from typing import TypeAlias, cast, get_args, get_origin
 
 from pydantic import BaseModel
 import pytest
 
-from aosr.gui.compare_view import scheme_differences
+from aosr.gui.compare_view import SchemeChange, scheme_differences
+from aosr.materials.library import builtin_entries
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.scheme import Scheme
 from tests.engine._bonded_backing_cases import MELAMINE_BONDED, STEEL_2_5MM
@@ -55,6 +57,16 @@ EXEMPTIONS = {
     "scene.plan.corner_zones[][].material.wall.fill_rule": "同牆面分區：原牆是實測表時 Literal 只收第一版補值規則，預設值隨方案保存。",
     "scene.plan.corner_zones[][].material.wall.base_assembly.kind": "同牆面分區：原牆是實測表時底構造只收 Assembly。",
 }
+
+
+def _compared(a: Scheme, b: Scheme) -> tuple[SchemeChange, ...]:
+    """逐欄比較；順便核比較頁的簡要版（#2263）：每一條改動剛好落在一句裡，不漏、不重複，字裡沒有浮點尾巴。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    rows, brief = scheme_differences(a, b), brief_changes(a, b, builtin_entries())
+    assert sorted(path for item in brief for path in item.paths) == sorted(row.path for row in rows)
+    assert not [item for item in brief if re.search(r"[0-9]\.[0-9]{7,}", item.text)]
+    return rows
 
 
 def _leaves(annotation: object, prefix: str = "") -> set[str]:
@@ -117,7 +129,7 @@ def test_every_scheme_model_field_is_compared_or_has_named_reason(scheme_pair: t
         "furniture[].material": (("furniture", 0, "material"), "leather"),
     }
     for name, (path, value) in cases.items():
-        changes = scheme_differences(scheme, _change(document, path, value))
+        changes = _compared(scheme, _change(document, path, value))
         assert changes and all(row.path != "other_settings" for row in changes), name
         seen.add(name)
     seen.update(_numeric_fields(scheme, document))
@@ -147,10 +159,10 @@ def _plan_fields(document: dict[str, Json]) -> set[str]:
               for leg in ("end", "side")}
     for name in names:
         value: Json = "y0" if name == "front_wall" else 0.6
-        rows = scheme_differences(original, _change(data, ("scene", "plan", *name.split(".")), value))
+        rows = _compared(original, _change(data, ("scene", "plan", *name.split(".")), value))
         assert {row.path for row in rows} == {f"scene.plan.{name}"}, name
         assert all("未設定" not in row.a_text + row.b_text for row in rows), name
-    rows = scheme_differences(Scheme.model_validate(document), original)
+    rows = _compared(Scheme.model_validate(document), original)
     assert {row.path for row in rows} == {f"scene.plan.{name}" for name in names}
     assert {row.a_text for row in rows} == {"長方形（不推不切）"}
     return {f"scene.plan.{name}" for name in names}
@@ -173,7 +185,7 @@ def _corner_material_fields(document: dict[str, Json]) -> set[str]:
     one = _change(data, corner, {"back_left": {"material": board}})
     one_document = cast(dict[str, Json], one.model_dump(mode="json"))
     left = "scene.plan.corner_materials.back_left"
-    rows = scheme_differences(bare, one)
+    rows = _compared(bare, one)
     assert [(row.path, row.a_text) for row in rows] == [(f"{left}.material", "跟側牆一樣")]
     cases: tuple[tuple[tuple[str | int, ...], Json, set[str]], ...] = (
         ((*corner, "back_left", "material", "layers", 1, "thickness_m"), 0.2, {f"{left}.material"}),
@@ -183,14 +195,14 @@ def _corner_material_fields(document: dict[str, Json]) -> set[str]:
         ((*corner, "back_right"), {"material": board}, {"scene.plan.corner_materials.back_right.material"}),
     )
     for path, value, expected in cases:
-        rows = scheme_differences(one, _change(one_document, path, value))
+        rows = _compared(one, _change(one_document, path, value))
         assert {row.path for row in rows} == expected, path
         assert all(row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text for row in rows), path
     banded = _change(one_document, (*corner, "back_left", "scattering"),
                      {"bands": [{"frequency_hz": 500.0, "value": 0.2}, {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
     moved = _change(cast(dict[str, Json], banded.model_dump(mode="json")),
                     (*corner, "back_left", "scattering", "bands", 1, "frequency_hz"), 4000.0)
-    assert {row.path for row in scheme_differences(banded, moved)} == {f"{left}.scattering"}
+    assert {row.path for row in _compared(banded, moved)} == {f"{left}.scattering"}
     return {leaf for leaf in _leaves(Scheme) if leaf.startswith("scene.plan.corner_materials[].")}
 
 
@@ -224,12 +236,12 @@ def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
     split = _change(data, zones, {"back_left": two("u", width / 2)})
     left = "scene.plan.corner_zones.back_left"
     # 一邊沒分區：分區那幾列在另一邊寫「跟側牆一樣」（那一角沒有自己的材質）。
-    rows = scheme_differences(bare, split)
+    rows = _compared(bare, split)
     assert [(row.path, row.a_text) for row in rows] == [(f"{left}.a", "跟側牆一樣"), (f"{left}.b", "跟側牆一樣")]
     # 整面一種材質（corner_materials）對分區（area 能換的另一種）：整面那一列寫「分區（見各區）」，分區那幾列寫「整面一種材質」。
     whole = _change(data, ("scene", "plan", "corner_materials"), {"back_left": {"material": board}})
     for one, other, ours, theirs in ((whole, split, "a_text", "b_text"), (split, whole, "b_text", "a_text")):
-        rows_by_path = {row.path: row for row in scheme_differences(one, other)}
+        rows_by_path = {row.path: row for row in _compared(one, other)}
         assert set(rows_by_path) == {"scene.plan.corner_materials.back_left.material", f"{left}.a", f"{left}.b"}
         assert getattr(rows_by_path["scene.plan.corner_materials.back_left.material"], theirs) == "分區（見各區）"
         assert {getattr(rows_by_path[f"{left}.{zone}"], ours) for zone in ("a", "b")} == {"整面一種材質"}
@@ -250,7 +262,7 @@ def _corner_zone_fields(document: dict[str, Json]) -> set[str]:
     for start, path, value, expected in cases:
         changed = _change(cast(dict[str, Json], start.model_dump(mode="json")), path, value)
         for one, other in ((start, changed), (changed, start)):
-            rows = scheme_differences(one, other)
+            rows = _compared(one, other)
             assert {row.path for row in rows} == expected, path
             assert all(row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text for row in rows), path
     _corner_zone_scattering(split, f"{left}.a.scattering")
@@ -263,7 +275,7 @@ def _corner_zone_scattering(split: Scheme, row_path: str) -> None:
     document = cast(dict[str, Json], split.model_dump(mode="json"))
     cell: tuple[str | int, ...] = ("scene", "plan", "corner_zones", "back_left", 0, "scattering")
     one = _change(document, cell, {"value": 0.3, "source": "考卷"})
-    assert [(row.path, row.a_text) for row in scheme_differences(split, one)] == [(row_path, "沒帶（照側牆）")]
+    assert [(row.path, row.a_text) for row in _compared(split, one)] == [(row_path, "沒帶（照側牆）")]
     banded = _change(document, cell, {"bands": [{"frequency_hz": 500.0, "value": 0.2},
                                                 {"frequency_hz": 2000.0, "value": 0.6}], "source": "考卷"})
     one_document = cast(dict[str, Json], one.model_dump(mode="json"))
@@ -272,7 +284,7 @@ def _corner_zone_scattering(split: Scheme, row_path: str) -> None:
                                                (one, one_document, (*cell, "source"), "考卷二"),
                                                (banded, banded_document, (*cell, "bands", 1, "value"), 0.7),
                                                (banded, banded_document, (*cell, "bands", 1, "frequency_hz"), 4000.0)):
-        rows = scheme_differences(start, _change(start_document, path, value))
+        rows = _compared(start, _change(start_document, path, value))
         assert [row.path for row in rows] == [row_path], path
         assert rows[0].a_text != rows[0].b_text, path
 
@@ -300,7 +312,7 @@ def _rectangle_fields(scheme: Scheme) -> set[str]:
                     "u_m": {"x0.r0_c0", "x0.r0_c1", "x0.r1_c0", "x0.r1_c1"},
                     "v_m": {"x0.r0_c0", "x0.r0_c1", "x0.r1_c0", "x0.r1_c1"}, "material": {"x0.r1_c1"}}[field]
         for left, right in ((base, changed), (changed, base)):
-            changes = scheme_differences(left, right)
+            changes = _compared(left, right)
             assert {row.path for row in changes} == {f"scene.{NEW}.{key}" for key in expected}, field
             assert all(row.material and row.a_text != row.b_text and "未設定" not in row.a_text + row.b_text
                        for row in changes), field
@@ -325,10 +337,10 @@ def _zone_scattering_fields() -> set[str]:
                  (banded, _change(cast(dict[str, Json], banded.model_dump(mode="json")),
                                   (*cell, "bands", 1, "frequency_hz"), 4000.0)))
         for left, right in cases:
-            rows = scheme_differences(left, right)
+            rows = _compared(left, right)
             assert [row.path for row in rows] == [f"scene.zone_scattering.{key}"], (key, rows)
             assert rows[0].a_text != rows[0].b_text
-        assert "沒帶" in scheme_differences(plain, one)[0].a_text
+        assert "沒帶" in _compared(plain, one)[0].a_text
     return {f"scene.{NEW}[][].scattering.{name}" for name in ("value", "source", "bands[].frequency_hz", "bands[].value")}
 
 
@@ -353,7 +365,7 @@ def _speaker_fields(scheme: Scheme) -> set[str]:
             other = Scheme.model_validate(changed)
         else:
             other = _change(document, ("speaker_setup", *name.split(".")), value)
-        rows = {row.path: row for row in scheme_differences(original, other)}
+        rows = {row.path: row for row in _compared(original, other)}
         assert f"speaker_setup.{name}" in rows
         assert "other_settings" not in rows
     return {f"speaker_setup.{name}" for name in cases}
@@ -371,7 +383,7 @@ def _numeric_fields(scheme: Scheme, document: dict[str, Json]) -> set[str]:
             value = _child(value, key)
         assert isinstance(value, float | int)
         changed = _change(document, path, value + (90 if path[-1] == "yaw_deg" else 0.01))
-        changes = scheme_differences(scheme, changed)
+        changes = _compared(scheme, changed)
         assert changes and all(row.path != "other_settings" for row in changes), name
     return {name for name, _ in paths}
 
@@ -384,10 +396,10 @@ def _cloud_fields(scheme: Scheme) -> set[str]:
     cloud = Scheme.model_validate(document)
     cases: tuple[tuple[str, Json], ...] = (("bottom_center_m", [2.1, 3.0, 2.0]), ("yaw_deg", 90), ("tilt_deg", 8.0))
     for field, value in cases:
-        changes = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", field), value))
+        changes = _compared(cloud, _change(document, ("furniture", 0, "placement", field), value))
         assert {row.path for row in changes} == {f"furniture.seat.placement.{field}"}
     # 水平那份存檔沒有 tilt_deg 這一格，比較照樣列成 0 對 8，不寫「未設定」（#695）。
-    tilt, = scheme_differences(cloud, _change(document, ("furniture", 0, "placement", "tilt_deg"), 8.0))
+    tilt, = _compared(cloud, _change(document, ("furniture", 0, "placement", "tilt_deg"), 8.0))
     assert "未設定" not in tilt.a_text + tilt.b_text
     return {"furniture[].placement.bottom_center_m", "furniture[].placement.yaw_deg", "furniture[].placement.tilt_deg"}
 
@@ -410,7 +422,7 @@ def _surface_fields(scheme: Scheme) -> set[str]:
         "layers[].kind": (("floor", 0, "material", "layers", 0), {"kind": "air", "thickness_m": 0.1}),
     }
     for name, (path, value) in cases.items():
-        changes = scheme_differences(original, _change(document, ("scene", NEW, *path), value))
+        changes = _compared(original, _change(document, ("scene", NEW, *path), value))
         assert changes and all(row.path != "other_settings" for row in changes), name
     porous: Json = {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 10000.0,
                     "model": "wilson_2015", "material_class": "fibrous", "porosity": 0.98, "tortuosity": 1.1}
@@ -420,11 +432,11 @@ def _surface_fields(scheme: Scheme) -> set[str]:
                                   "porosity": 0.97, "tortuosity": 1.2}
     for name, value in parameters.items():
         changed = _change(porous_document, ("scene", NEW, "floor", 0, "material", "layers", 0, name), value)
-        assert {row.path for row in scheme_differences(porous_scheme, changed)} == {f"scene.{NEW}.floor"}
+        assert {row.path for row in _compared(porous_scheme, changed)} == {f"scene.{NEW}.floor"}
     miki: Json = {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 10000.0,
                   "model": "miki", "material_class": "fibrous"}
     changed = _change(porous_document, ("scene", NEW, "floor", 0, "material", "layers", 0), miki)
-    assert {row.path for row in scheme_differences(porous_scheme, changed)} == {f"scene.{NEW}.floor"}
+    assert {row.path for row in _compared(porous_scheme, changed)} == {f"scene.{NEW}.floor"}
     names = set(cases) | {f"layers[].{name}" for name in parameters} | {"layers[].model"}
     names |= {f"layers[].{name}" for name in _facing_fields(document, ("scene", NEW, "floor", 0, "material", "layers"))}
     return {f"scene.{NEW}[][].material.{name}" for name in names} | _measured_surface_fields(document) | _mounted_surface_fields(document)
@@ -457,14 +469,14 @@ def _facing_fields(document: dict[str, Json], layers: tuple[str | int, ...]) -> 
         original = _change(document, (*layers, 0), start)
         data = cast(dict[str, Json], original.model_dump(mode="json"))
         for name, value in changes.items():
-            rows = scheme_differences(original, _change(data, (*layers, 0, name), value))
+            rows = _compared(original, _change(data, (*layers, 0, name), value))
             assert {row.path for row in rows} == {f"scene.{NEW}.floor"}, name
             names.add(name)
     # #1171 黏住鋼板的背襯：位置規則要它最後一層、緊接薄板，所以整串換成「鋼板＋黏住的背襯」再逐格改。
     original = _change(document, layers, cast(Json, [STEEL_2_5MM, MELAMINE_BONDED]))
     data = cast(dict[str, Json], original.model_dump(mode="json"))
     for name, value in {"frame_compression_modulus_pa": 60000., "frame_loss_factor": .1}.items():
-        rows = scheme_differences(original, _change(data, (*layers, 1, name), value))
+        rows = _compared(original, _change(data, (*layers, 1, name), value))
         assert {row.path for row in rows} == {f"scene.{NEW}.floor"}, name
         names.add(name)
     return names
@@ -495,19 +507,19 @@ def _mounted_surface_fields(document: dict[str, Json]) -> set[str]:
         "layers[].kind": (("layers", 0), {"kind": "air", "thickness_m": 0.1}),
     }
     for name, (path, value) in cases.items():
-        rows = scheme_differences(original, _change(data, (*wall, *path), value))
+        rows = _compared(original, _change(data, (*wall, *path), value))
         assert {row.path for row in rows} == {f"scene.{NEW}.floor"}, name
     porous_scheme = _change(data, (*wall, "layers", 0), porous)
     porous_data = cast(dict[str, Json], porous_scheme.model_dump(mode="json"))
     parameters: dict[str, Json] = {"flow_resistivity_pa_s_m2": 12000.0, "material_class": "foam", "porosity": 0.97, "tortuosity": 1.2}
     for name, value in parameters.items():
-        rows = scheme_differences(porous_scheme, _change(porous_data, (*wall, "layers", 0, name), value))
+        rows = _compared(porous_scheme, _change(porous_data, (*wall, "layers", 0, name), value))
         assert {row.path for row in rows} == {f"scene.{NEW}.floor"}, name
     miki: Json = {"kind": "porous", "thickness_m": 0.1, "flow_resistivity_pa_s_m2": 10000.0, "model": "miki", "material_class": "fibrous"}
-    rows = scheme_differences(porous_scheme, _change(porous_data, (*wall, "layers", 0), miki))
+    rows = _compared(porous_scheme, _change(porous_data, (*wall, "layers", 0), miki))
     assert {row.path for row in rows} == {f"scene.{NEW}.floor"}
     constant = _change(data, wall, {"kind": "constant_impedance", "impedance_pa_s_m": 2000.0})
-    rows = scheme_differences(constant, _change(cast(dict[str, Json], constant.model_dump(mode="json")), (*wall, "impedance_pa_s_m"), 2100.0))
+    rows = _compared(constant, _change(cast(dict[str, Json], constant.model_dump(mode="json")), (*wall, "impedance_pa_s_m"), 2100.0))
     assert {row.path for row in rows} == {f"scene.{NEW}.floor"}
     names = set(cases) | {f"layers[].{name}" for name in parameters} | {"impedance_pa_s_m", "layers[].model"}
     names |= {f"layers[].{name}" for name in _facing_fields(data, (*wall, "layers"))}
@@ -546,7 +558,7 @@ def _measured_surface_fields(document: dict[str, Json],
             'thickness_m': .05, 'flow_resistivity_pa_s_m2': 19100., 'material_class': 'fibrous'}),
     }
     for name, (path, value) in cases.items():
-        rows = scheme_differences(original, _change(data, (*prefix, *path), value))
+        rows = _compared(original, _change(data, (*prefix, *path), value))
         assert {row.path for row in rows} == {f'scene.{NEW}.floor'}, name
     names = set(cases) | {f'base_assembly.layers[].{name}' for name in _facing_fields(data, (*prefix, 'base_assembly', 'layers'))}
     return {f'scene.{NEW}[][].material.{name}' for name in names}
@@ -563,7 +575,7 @@ def test_zone_scattering_that_differs_past_six_digits_still_shows_up() -> None:
     nudged = _change(cast(dict[str, Json], left.model_dump(mode="json")), (*cell, "value"), 0.12345672)
     right = _change(cast(dict[str, Json], nudged.model_dump(mode="json")), ("speakers", "left", "x"),
                     nudged.speakers["left"].x + 0.1)
-    rows = {row.path: row for row in scheme_differences(left, right)}
+    rows = {row.path: row for row in _compared(left, right)}
     assert set(rows) == {"scene.zone_scattering.ceiling", "speakers.left.x"}, rows
     assert rows["scene.zone_scattering.ceiling"].a_text != rows["scene.zone_scattering.ceiling"].b_text
 
@@ -587,6 +599,6 @@ def test_corner_scattering_that_differs_past_six_digits_still_shows_up() -> None
     right = _change(cast(dict[str, Json], nudged.model_dump(mode="json")), ("speakers", "left", "x"),
                     nudged.speakers["left"].x + 0.1)
     path = "scene.plan.corner_materials.back_left.scattering"
-    rows = {row.path: row for row in scheme_differences(left, right)}
+    rows = {row.path: row for row in _compared(left, right)}
     assert set(rows) == {path, "speakers.left.x"}, rows
     assert rows[path].a_text != rows[path].b_text

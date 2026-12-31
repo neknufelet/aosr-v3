@@ -3,7 +3,9 @@ const $ = (id) => document.getElementById(id);
 let view;
 let plot;
 let currentPair;
+let chartNote = "";  // 現在這張圖是不是平滑過的；下載的圖片照樣寫上去
 const [aId, bId] = location.pathname.split("/").slice(-2);
+const runNotes = {a: {}, b: {}};  // 每一份的短備註與算完時間，另外問；問不到就不寫
 // A、B 兩條線的顏色與線型（只為分得出哪一條）；圖上與匯出圖片的圖例共用這一份。
 // 不讀 uPlot 畫完的 series.stroke：畫完後那一格被換成函式，拿去當顏色會退回黑色。
 const LINE_COLORS = [FREQUENCY_COLORS.left, FREQUENCY_COLORS.right];
@@ -45,7 +47,9 @@ function drawChart(pair) {
     series: [{}, ...lines.map((item, index) => ({
       label: item.legend_text, stroke: LINE_COLORS[index], width: 1.5,
       dash: LINE_DASHES[index], spanGaps: true}))]},
-    [view.overlay.frequency_hz, ...lines.map((item) => item.levels_db)], $("chart"));
+    [view.overlay.frequency_hz, ...lines.map((item) => smoothedLevels(view.overlay.frequency_hz, item.levels_db))], $("chart"));
+  chartNote = smoothingNote(...lines.map((item) => item.levels_db));
+  if (chartNote) $("chart").append(Object.assign(node("p", chartNote), {className: "smoothing-note"}));
 }
 function choiceButtons(target, choices, onPick) {
   target.replaceChildren();
@@ -111,11 +115,11 @@ function downloadPng() {
   // 先量好每一段要幾行，再定畫布高度（改高度會清掉畫布與字型設定，所以量完才設）。
   const lines = selected(currentPair);
   context.font = font(16);
-  const titleLines = wrapLines(context, `A：${view.a.scheme_id}　B：${view.b.scheme_id}　${currentPair.label}`, room);
+  const titleLines = wrapLines(context, `A：${shownName("a")}　B：${shownName("b")}　${currentPair.label}`, room);
   const noticeLines = (view.run_notices || []).flatMap((text) => wrapLines(context, text, room));
   const legendLines = lines.map((item) => wrapLines(context, item.legend_text, room - 54 * scale));
   context.font = font(12);
-  const noteLines = [view.level_note, view.overlay_note].filter(Boolean)
+  const noteLines = [chartNote, view.level_note, view.overlay_note].filter(Boolean)
     .flatMap((text) => wrapLines(context, text, room));
   const titleHeight = (20 + 22 * titleLines.length) * scale;
   const noticeHeight = noticeLines.length ? (10 + 22 * noticeLines.length) * scale : 0;
@@ -169,15 +173,28 @@ function downloadPng() {
 }
 // 頁首：主畫面只寫哪個方案、哪天算的、花多久，物理相同或不同由伺服器判；
 // 物理身分與程式提交代號收進摺起來的技術細節。
-function identity(side, letter) {
-  return `${letter}：${side.scheme_id}；計算日期 ${side.run_date}；計算時間（全程）${side.total_text}`;
+// 兩份叫同一個名字時（同一間最佳化兩次）附上各自算完的時間，不然分不出哪一份。
+function shownName(side) {
+  const name = view[side].display_name, time = runNotes[side].finished_text;
+  return view.a.display_name === view.b.display_name && time ? `${name}（${time} 算完）` : name;
+}
+function identity(side) {
+  return `${side.toUpperCase()}：${shownName(side)}；計算日期 ${view[side].run_date}；計算時間（全程）${view[side].total_text}`;
+}
+async function loadNotes() {
+  await Promise.all([["a", aId], ["b", bId]].map(async ([side, id]) => {
+    const reply = await fetch(`/api/results/${id}/note`).catch(() => null);
+    if (reply?.ok) runNotes[side] = await reply.json().catch(() => ({}));
+  }));
 }
 function drawIdentity() {
-  $("identity-a").textContent = identity(view.a, "A");
-  $("identity-b").textContent = identity(view.b, "B");
+  for (const side of ["a", "b"]) {
+    $(`identity-${side}`).textContent = identity(side);
+    if (runNotes[side].note) $(`identity-${side}`).append(node("span", `備註：${runNotes[side].note}`));
+  }
   $("version-text").textContent = view.version_text;
   $("identity-codes").textContent = ["a", "b"].map((side) =>
-    `${side.toUpperCase()}：物理身分前 12 碼 ${view[side].fingerprint_text}、程式提交代號 ${view[side].engine_text}`).join("；");
+    `${side.toUpperCase()}：方案代號 ${view[side].scheme_id}、物理身分前 12 碼 ${view[side].fingerprint_text}、程式提交代號 ${view[side].engine_text}`).join("；");
   $("identity").hidden = false;
 }
 function drawSummary() {
@@ -256,8 +273,25 @@ function drawCategories() {
   }
   target.append(element);
 }
+// 「改了哪裡」先給一區一句的白話（伺服器寫好）；整理不出來就直接攤開完整那張表，不留一塊空白。
+async function drawBrief() {
+  const list = $("changes-brief"), detail = $("changes-detail");
+  detail.hidden = !view.changes.length;
+  if (!view.changes.length) { list.replaceChildren(node("li", view.no_changes_text)); return; }
+  const reply = await fetch(`/api/compare/${aId}/${bId}/brief`).catch(() => null);
+  const data = await reply?.json().catch(() => null);
+  const ready = reply?.ok && data?.changes?.length;
+  list.replaceChildren(...(ready ? data.changes.map((item) => {
+    const line = node("li", "");
+    line.append(node("b", item.label), item.text ? `：${item.text}` : "");
+    return line;
+  }) : [node("li", data?.error ?? "簡要說明讀不到，看下面的技術細節")]));
+  if (!ready) detail.open = true;
+  placeCheck();
+}
 function draw() {
   drawCapabilities(view);
+  $("changes-detail").ontoggle = placeCheck;
   $("download-png").onclick = downloadPng;
   $("download-curves").href = `/api/compare/${aId}/${bId}/export/curves`;
   $("download-summary").href = `/api/compare/${aId}/${bId}/export/summary`;
@@ -267,6 +301,7 @@ function draw() {
   $("overlay-furniture-note").textContent = view.overlay_note;
   $("overlay-furniture-note").hidden = !view.overlay_note;
   $("content").hidden = false;
+  $("chart").before(smoothingControl(() => { if (currentPair) drawChart(currentPair); }));
   drawSwitch();
   if (view.changes.length) {
     table($("changes"), ["項目", "A", "B"],
@@ -285,7 +320,8 @@ function draw() {
         }
       }
     });
-  } else $("changes").append(node("p", view.no_changes_text));
+  }
+  drawBrief();
   for (const side of ["a", "b"]) {
     drawPlan(view.plans[side], {planXY: `plan-${side}-xy`, planXZ: `plan-${side}-xz`,
       detail: $(`plan-${side}-detail`), legend: $(`plan-${side}-legend`)},
@@ -299,8 +335,8 @@ function draw() {
     table($("fingerprints"), ["項目", "兩份比對"], view.fingerprints.map((item) => [item.label, item.text]));
   }
   const outdated = Object.entries(view.outdated_schemes || {});
-  for (const [side, scheme] of outdated) {
-    $("fingerprints").append(node("p", `${side.toUpperCase()}（${scheme}）存下的物理結果跟現在不同，要再計算完整數據`));
+  for (const [side] of outdated) {
+    $("fingerprints").append(node("p", `${side.toUpperCase()}（${view[side].display_name}）存下的物理結果跟現在不同，要再計算完整數據`));
   }
   // 比得成就代表兩份指紋相同；兩份都舊時要說清楚：彼此能比，跟現在算的不能比。
   if (outdated.length > 1) {
@@ -446,6 +482,7 @@ async function load() {
   $("run-notices").hidden = !(data.run_notices || []).length;
   if (!response.ok) { reject(response, data); return; }
   view = data; draw();
+  loadNotes().then(drawIdentity);
 }
 // 視窗寬度變了，圖跟著區塊寬度重畫（高度不變就不重畫）；核對那一卡重新挑擺法。
 window.addEventListener("resize", () => {
