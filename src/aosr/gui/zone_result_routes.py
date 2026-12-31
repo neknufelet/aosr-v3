@@ -16,8 +16,9 @@
 開的、代號尾巴「-orig-<內容雜湊>」相同的別份名字；#1128），取最新一筆；算好的還要讀回核對：方案（除代號）逐欄等於
 這一次推出來的基準、物理身分等於設計那一份，才拿來比。
 
-讀檔分兩層：狀態判斷只照格式讀結果檔（方案、物理身分、計算時間；不重評）；真的要比的那一刻，兩份才走跟結果頁
-同一條讀回（重驗輸入、重評、判物理），被拒收就照講。109 那種結果一份重評要好幾秒，不能每次查都做。
+讀檔分兩層：狀態判斷只看存檔那一份（方案、物理身分、計算時間）；真的要比的那一刻，兩份才看跟結果頁同一條讀回
+（重驗輸入、重評、判物理），被拒收就照講。109 那種結果一份重評要好幾秒，不能每次查都做：兩層都從結果頁共用的快取拿
+（:mod:`~aosr.gui.result_cache`，#2261），同一版檔案只讀回、重評一次；讀回被拒收時，存檔那一份才另外照格式讀。
 """
 from __future__ import annotations
 
@@ -38,13 +39,14 @@ from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
-from aosr.config.quality_targets import load_quality_targets
+from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.gui.build_list import BuildList, build_list
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import plain_error, user_library_path
 from aosr.gui.modal_jobs import scheme_snapshot
+from aosr.gui.result_cache import OpenedResult
 from aosr.gui.result_summary import ResultSummary, build_summary
-from aosr.gui.result_view import FrequencyResponse, _frequency_plot_data, build_result_view
+from aosr.gui.result_view import FrequencyResponse, ResultView, _frequency_plot_data, build_result_view
 from aosr.gui.zone_construction import OriginalProblem, read_original_document, resolve_original_walls
 from aosr.gui.zone_design import DesignSettings, read_design
 from aosr.gui.zone_result import (
@@ -83,6 +85,8 @@ class ZoneResultDeps:
     server_stale: Callable[[], bool]
     stale_response: Callable[[], JSONResponse]
     load_result: Callable[[Path, Path], LoadedResult]
+    # 跟結果頁、比較頁共用的讀回快取（#2261）；不給就每次自己讀。
+    open_result: Callable[[Path, Path], OpenedResult] | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,27 @@ class BaselineDeps:
     capabilities: CapabilityTable
     directivity: DirectivityDefaults
     physics_identity: str
+
+
+def _open(deps: ZoneResultDeps, path: Path) -> OpenedResult:
+    """跟結果頁同一條讀回；拒收、讀不動照原樣丟出去。"""
+    targets = config_path("quality_targets.toml")
+    if deps.open_result is not None:
+        return deps.open_result(path, targets)
+    return OpenedResult(deps.load_result(path, targets), targets)
+
+
+def _saved(deps: ZoneResultDeps, path: Path) -> SchemeResult:
+    """存檔那一份（候選包是存下的，不是重評的）。共用快取的讀回拿得到就用它；讀回被拒收或存下的候選包過不了核對，
+    就照格式自己讀一次，成敗與原因都跟直接讀檔一樣。"""
+    if deps.open_result is not None:
+        try:
+            saved = _open(deps, path).saved()
+        except Exception:  # 重評那一條怎麼失敗都不算：這裡只要存檔那一份，下面自己讀
+            saved = None
+        if saved is not None:
+            return saved
+    return SchemeResult.model_validate_json(path.read_bytes())
 
 
 class BaselinePreview(BaseModel):
@@ -282,7 +307,7 @@ def _find(deps: ZoneResultDeps, baseline: Baseline) -> Found | None:
         return None if state is None else Found(state)
     path = deps.data_dir / "results" / f"{state['run_id']}.json"
     try:
-        result = SchemeResult.model_validate_json(path.read_bytes())
+        result = _saved(deps, path)
     except (ValueError, OSError) as exc:
         return Found(state, path, rejected=str(exc))
     if result.scheme.model_copy(update={"scheme_id": baseline.scheme.scheme_id}) != baseline.scheme:
@@ -327,32 +352,37 @@ def _status(deps: ZoneResultDeps, design: SchemeResult, baseline: Baseline) -> t
 def _compare(deps: ZoneResultDeps, view: ZoneResultView, design_path: Path, baseline_path: Path,
              attempts: int) -> ZoneResultView:
     """兩份走結果頁同一條讀回再比；讀回被拒收、或比較檢查不過，照講原因、不出數字。"""
-    targets = config_path("quality_targets.toml")
     try:
-        design = deps.load_result(design_path, targets).result
+        designed = _open(deps, design_path)
     except (ValueError, ValidationError, json.JSONDecodeError, OSError) as exc:
         return view.model_copy(update={"state": "cannot_compare", "state_text": f"設計結果讀回時被拒收，不比：{exc}"})
     try:
-        baseline = deps.load_result(baseline_path, targets).result
+        opened = _open(deps, baseline_path)
     except (ValueError, ValidationError, json.JSONDecodeError, OSError) as exc:
         return view.model_copy(update={"state": "baseline_rejected", "can_start": True,
                                        "auto_start": attempts < AUTO_ATTEMPTS,
                                        "state_text": f"原牆基準的結果讀回時被拒收，不比：{exc}"})
+    design, baseline = designed.loaded.result, opened.loaded.result
     problems = comparison_problems((design, baseline))
     if problems:
         return view.model_copy(update={"state": "cannot_compare", "state_text": "比不得：" + "；".join(problems)})
-    registry = load_quality_targets(targets)
-    changes = improvement(design, baseline, registry)
+    registry = load_quality_targets(config_path("quality_targets.toml"))
+    changes = designed.derived("improvement", lambda: improvement(design, baseline, registry), other=opened)
+    preview: BaselinePreview | None
     try:
-        baseline_view = build_result_view(baseline, quality_targets_path=targets)
-        responses = tuple(item for item in baseline_view.frequency_responses if item.receiver_role == "primary")
-        preview = BaselinePreview(summary=build_summary(baseline, baseline_view, registry), frequency_responses=responses,
-                                  frequency_plot_data=_frequency_plot_data(responses))
+        baseline_view = opened.view(build_result_view)
+        preview = opened.derived("baseline_preview", lambda: _baseline_preview(baseline, baseline_view, registry))
     except (OSError, ValueError):
         # 改善表已驗過，仍照出。原牆的個別明細由原入口講讀不出的原因。
         preview = None
     return view.model_copy(update={"improvement": changes, "baseline_preview": preview,
                                    "verdict": wall_verdict(design, baseline, changes, registry)})
+
+
+def _baseline_preview(baseline: SchemeResult, view: ResultView, registry: QualityTargets) -> BaselinePreview:
+    responses = tuple(item for item in view.frequency_responses if item.receiver_role == "primary")
+    return BaselinePreview(summary=build_summary(baseline, view, registry), frequency_responses=responses,
+                           frequency_plot_data=_frequency_plot_data(responses))
 
 
 def with_verdict(view: ZoneResultView, origin: str) -> ZoneResultView:
@@ -621,24 +651,30 @@ class ZoneResultHandlers:
     def __init__(self, deps: ZoneResultDeps) -> None:
         self.deps = deps
 
-    def _design(self, run_id: str) -> tuple[Path, Scheme]:
+    def _design(self, run_id: str) -> tuple[Path, SchemeResult | None]:
+        """設計那一份；沒有分區的不必整份讀得過，回 ``None``。"""
         if len(run_id) != RUN_ID_LENGTH or any(char not in "0123456789abcdef" for char in run_id):
             raise ValueError("計算代號無效")
         path = self.deps.data_dir / "results" / f"{run_id}.json"
         if not path.is_file():
             raise FileNotFoundError(f"沒有這一份結果：{run_id}")
-        return path, scheme_snapshot(path)
+        try:
+            design = _saved(self.deps, path)
+        except ValueError:
+            if not is_zoned(scheme_snapshot(path)):
+                return path, None
+            raise
+        return path, design if is_zoned(design.scheme) else None
 
     def _view(self, run_id: str) -> tuple[ZoneResultView, Baseline | None]:
-        path, scheme = self._design(run_id)
-        if not is_zoned(scheme):
+        path, design = self._design(run_id)
+        if design is None:
             return ZoneResultView(zoned=False), None
-        design = SchemeResult.model_validate_json(path.read_bytes())
         view, baseline = _build(self.deps, path, design)
         return with_verdict(view, design.origin.kind), baseline
 
     async def item(self, request: Request) -> Response:
-        if self.deps.server_stale():
+        if await run_in_threadpool(self.deps.server_stale):
             return self.deps.stale_response()
         try:
             view, _ = await run_in_threadpool(self._view, request.path_params["run_id"])
@@ -675,7 +711,7 @@ class ZoneResultHandlers:
                 baseline.scheme.model_dump_json(), baseline.scheme.scheme_id, job_fields=fields)
 
     async def start(self, request: Request) -> Response:
-        if self.deps.server_stale():
+        if await run_in_threadpool(self.deps.server_stale):
             return self.deps.stale_response()
         try:
             sent: object = await request.json() if await request.body() else {}
