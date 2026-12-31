@@ -393,7 +393,7 @@ def shadow_manifest(raw: bytes) -> dict[str, object]:
 
 
 def shadow_platform(raw: bytes, *, artifacts: tuple[dict[str, object], ...] = ({'expired': False},),
-                    manifest: Mapping[str, object] | None = None, calls: list[list[str]] | None = None,
+                    manifest: Mapping[str, object] | str | None = None, calls: list[list[str]] | None = None,
                     prior: Mapping[str, object] = PRIOR) -> Callable[[list[str]], str]:
     """合成平台：上一跑第 2 次嘗試、collect-1 的包；manifest 與那一跑的狀態可換成壞的。"""
     sealed = shadow_manifest(raw) if manifest is None else manifest
@@ -407,7 +407,7 @@ def shadow_platform(raw: bytes, *, artifacts: tuple[dict[str, object], ...] = ({
         folder = Path(argv[argv.index('--dir') + 1]) / 'shard'
         folder.mkdir(parents=True)
         (folder / 'expected.jsonl').write_bytes(raw)
-        (folder / 'manifest.json').write_text(json.dumps(sealed))
+        (folder / 'manifest.json').write_text(sealed if isinstance(sealed, str) else json.dumps(sealed))
         return ''
     return call
 
@@ -520,7 +520,8 @@ def test_shadow_refuses_a_run_that_is_no_longer_a_successful_mainline(tmp_path: 
 @pytest.mark.parametrize('field,value', [
     ('repository', 'other/repo'), ('event', 'pull_request'), ('workflow_ref', 'refs/heads/topic'), ('run_id', '41'),
     ('run_attempt', '1'), ('run_attempt', 2), ('job', 'collect-2'), ('collector', 'collect-2'), ('github_sha', 'b' * 40),
-    ('tested_sha', 'b' * 40), ('expected.path', 'other.jsonl'), ('expected.bytes', 1), ('expected.sha256', '0' * 64)])
+    ('tested_sha', 'b' * 40), ('workflow_path', 'owner/repo/' + str(Path('.github') / 'workflows' / 'other.yml')),
+    ('workflow_path', str(Path('.github') / 'workflows' / 'verify.yml')), ('expected.path', 'other.jsonl'), ('expected.bytes', 1), ('expected.sha256', '0' * 64)])
 def test_shadow_refuses_a_package_with_any_wrong_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                           field: str, value: object) -> None:
     """包裡的封存檔每一格都要是那一次嘗試、那個工作、那顆提交，大小與雜湊也要對；錯一格就不比。"""
@@ -532,15 +533,93 @@ def test_shadow_refuses_a_package_with_any_wrong_identity(tmp_path: Path, monkey
         sealed[field] = value
     record = run_shadow(tmp_path, monkeypatch, shadow_platform(raw, manifest=sealed))
     assert record['status'] == 'error' and 'baskets' not in record, record
-    assert f'{field}={value!r}' in str(record['reason']) and '對不上' in str(record['reason'])
+    if (field, value) == ('run_attempt', 2):
+        assert 'run_attempt: 預期非空單行字串，實際 2' in str(record['reason']), record
+    else:
+        assert f'{field}={value!r}' in str(record['reason']) and '對不上' in str(record['reason'])
+
+
+@pytest.mark.parametrize('change,word', [
+    ('no-workflow-path', "缺 ['workflow_path']"), ('no-schema', "缺 ['schema']"), ('schema-999', '預期整數 1，實際 999'),
+    ('schema-true', '預期整數 1，實際 True'), ('extra-key', "多 ['shard']"), ('repeated-job', "JSON 鍵 'job' 重複"),
+    ('repeated-digest', "JSON 鍵 'sha256' 重複")])
+def test_shadow_reads_the_package_as_strictly_as_the_finalizer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                               change: str, word: str) -> None:
+    """缺來源、沒見過的版本、多出來的格、同一個鍵寫兩次而且互相矛盾：後寫的那個就算對，也不比。"""
+    raw = listing_of(BEFORE)
+    sealed = shadow_manifest(raw)
+    if change.startswith('no-'):
+        del sealed[change.removeprefix('no-').replace('-', '_')]
+    elif change.startswith('schema-'):
+        sealed['schema'] = 999 if change == 'schema-999' else True
+    elif change == 'extra-key':
+        sealed['shard'] = 'shard-a'
+    text = json.dumps(sealed)
+    if change == 'repeated-job':
+        text = '{"job": "collect-2", ' + text[1:]
+    elif change == 'repeated-digest':
+        text = text.replace('"sha256": ', '"sha256": "' + '0' * 64 + '", "sha256": ', 1)
+    record = run_shadow(tmp_path, monkeypatch, shadow_platform(raw, manifest=text))
+    assert record['status'] == 'error' and 'baskets' not in record and word in str(record['reason']), record
+
+
+@pytest.mark.parametrize('name,status', [('verify.yml', 'compared'), ('verify.yml@main', 'compared'), ('other.yml', 'error')])
+def test_shadow_checks_which_workflow_the_platform_says_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, status: str) -> None:
+    """平台回應有寫是哪一支工作流程就一起核。"""
+    prior = {**PRIOR, 'path': str(Path('.github') / 'workflows' / name)}
+    assert run_shadow(tmp_path, monkeypatch, shadow_platform(listing_of(BEFORE), prior=prior))['status'] == status
+
+
+@pytest.mark.parametrize('case', ['symlink', 'hardlink', 'dangling', 'file', 'folder-link', 'parent-link'])
+def test_shadow_never_writes_over_anything_that_is_already_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 capsys: pytest.CaptureFixture[str], case: str) -> None:
+    """輸出檔先被接到封存好的清單（符號連結、硬連結、整個資料夾接過去）：清單一個位元組都不准變，日誌要講沒寫，照樣回 0。"""
+    from governance.status import shard_shadow
+    receipts = tmp_path / 'governance' / 'receipts'
+    sealed = receipts / 'shard' / 'expected.jsonl'
+    sealed.parent.mkdir(parents=True)
+    sealed.write_bytes(listing_of(AFTER))
+    (tmp_path / 'governance/verify-shards.toml').write_text(SHADOW_REGISTRY, encoding='utf-8')
+    target = tmp_path / shard_shadow.OUT
+    if case == 'folder-link':
+        target.parent.symlink_to('shard', target_is_directory=True)
+    elif case == 'parent-link':
+        receipts.rename(tmp_path / 'elsewhere')
+        receipts.symlink_to(tmp_path / 'elsewhere', target_is_directory=True)
+    else:
+        target.parent.mkdir()
+    if case == 'symlink':
+        target.symlink_to(Path('..') / 'shard' / 'expected.jsonl')
+    elif case == 'hardlink':
+        target.hardlink_to(sealed)
+    elif case == 'dangling':
+        target.symlink_to('nowhere')
+    elif case == 'file':
+        target.write_text('舊的')
+    before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
+    monkeypatch.chdir(tmp_path)
+    assert shard_shadow.main([], env=shadow_env('fallback'), call=shadow_platform(b'')) == CLEAN
+    assert {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()} == before
+    assert '寫不進收據（只記不擋）' in (err := capsys.readouterr().err) and '不覆寫' in err
+
+
+# 題號少一段，手算的地址也跟著空一段：四格彼此對得上，還是沒有這一題。
+EMPTY_NAMES = tuple({'nodeid': f'{GOVERNANCE_FILE}::{tail}', 'file': GOVERNANCE_FILE, 'classname': f'tests.test_shard_seal{group}', 'name': name}
+                    for tail, group, name in (('TestClass::', '.TestClass', ''), ('::test_x', '.', 'test_x'), ('[x]', '', '[x]'), (' ', '', ' ')))
+
+
+def test_shadow_refuses_a_row_that_repeats_a_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = listing_of(BEFORE).replace(b'{', b'{"name":"test_other",', 1)
+    record = run_shadow(tmp_path, monkeypatch, shadow_platform(broken))
+    assert record['status'] == 'error' and "JSON 鍵 'name' 重複" in str(record['reason']), record
 
 
 @pytest.mark.parametrize('side', ['before', 'now'])
 @pytest.mark.parametrize('row', [
     {'nodeid': None}, {'classname': None}, {'name': None}, {'file': None}, {'nodeid': 7}, {'classname': ['tests']}, {'name': ''},
-    {'classname': 'tests.test_other'}, {'file': 'tests/test_verify_shards.py'}, {'extra': 'x'}, None, 'text'],
+    {'classname': 'tests.test_other'}, {'file': 'tests/test_verify_shards.py'}, {'extra': 'x'}, None, 'text', *EMPTY_NAMES],
     ids=['null-nodeid', 'null-classname', 'null-name', 'null-file', 'number', 'list', 'empty', 'other-class', 'other-file', 'extra-key',
-         'not-a-row', 'plain-text'])
+         'not-a-row', 'plain-text', 'no-name', 'no-class', 'only-parameter', 'blank-name'])
 def test_shadow_refuses_rows_that_do_not_name_a_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: object, side: str) -> None:
     """合法 JSON 但欄位空的、型別錯、或跟題號矛盾：不能記成刪掉一題叫 None 的題。"""
     good = listing_of(BEFORE)

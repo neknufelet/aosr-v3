@@ -263,6 +263,14 @@ def test_two_collectors_run_beside_the_shards_and_shards_never_collect() -> None
     for name in (*registry.collectors, *registry.shards):
         commands = evidence._recorder_commands(jobs[name]['steps'], name, settings.evidence)
         assert evidence.role_step_problems(commands, name, name, settings.evidence, registry) == []
+        # 每一步該跑哪個程式手寫在這裡，不從流程檔反推；整個工作裡這三個程式各只准出現在自己那一步。
+        first, flag = ('shard_collect', '--collector') if name in registry.collectors else ('shard_prepare', '--shard')
+        for step, program in (('prepare', first), ('seal', 'shard_seal')):
+            assert commands[step] == ['uv', 'run', 'python', '-m', f'governance.status.{program}', flag, name], f'{name}.{step}'
+        names = list(commands)
+        assert names.index('prepare') < names.index('seal') and ('pytest' not in names or names.index('prepare') < names.index('pytest') < names.index('seal'))
+        runs = '\n'.join(str(step.get('run', '')) for step in _steps(jobs[name]))
+        assert re.findall(r'shard_(?:collect|prepare|seal)\b', runs) == [first, 'shard_seal'], name
 
 
 def test_shadow_comparison_runs_after_sealing_and_never_hides_its_exit_code() -> None:
@@ -277,7 +285,8 @@ def test_shadow_comparison_runs_after_sealing_and_never_hides_its_exit_code() ->
     assert step['env'] == {'AOSR_TIMING_SNAPSHOT': '${{ needs.timing-history.outputs.snapshot }}'}
     # 少了這兩格只會每次都記「沒對成」，不會有哪裡變紅。
     env = cast(dict[str, str], jobs['collect-1']['env'])
-    assert env['AOSR_DEFAULT_BRANCH'] == '${{ github.event.repository.default_branch }}' and 'GH_TOKEN' in env
+    assert env['AOSR_DEFAULT_BRANCH'] == '${{ github.event.repository.default_branch }}'
+    assert env['GH_TOKEN'] == '${{secrets.GITHUB_TOKEN}}'
 
 
 def test_browser_archive_cache_order_and_exact_restore() -> None:

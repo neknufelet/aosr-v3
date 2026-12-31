@@ -29,6 +29,7 @@ WRAPPER = 'uv run python -m governance.status.record_step'
 RUN_PYTEST = (f'uv run pytest @{Path("governance") / "receipts" / "shard" / "pytest.args"}'
               f' --junitxml={Path("governance") / "receipts" / "shard" / "junit.xml"}')
 SEAL = 'uv run python -m governance.status.shard_seal'
+PREPARE = 'uv run python -m governance.status.shard_prepare'
 
 
 def recorder(name: str, command: str) -> dict[str, str]:
@@ -40,7 +41,7 @@ def steps_of(job: str) -> list[dict[str, str]]:
     """這個工作在流程檔該有的抄寫步驟，命令手寫。"""
     if job.startswith('collect'):
         return [recorder('prepare', f'{COLLECT} {job}'), recorder('seal', f'{SEAL} --collector {job}')]
-    return [recorder('prepare', f'uv run python -m governance.status.shard_prepare --shard {job}'),
+    return [recorder('prepare', f'{PREPARE} --shard {job}'),
             recorder('pytest', RUN_PYTEST), recorder('seal', f'{SEAL} --shard {job}')]
 
 
@@ -352,7 +353,9 @@ def test_each_step_must_have_run_its_own_command(bundle: Bundle, job: str, name:
 @pytest.mark.parametrize('job,command', [
     ('collect-1', f'{COLLECT} collect-1'), ('collect-1', f'{COLLECT} collect-2'), ('collect-2', f'{SEAL} --collector collect-2'),
     ('shard-a', f'{COLLECT} collect-1'), ('shard-a', f'{SEAL} --shard shard-a'),
-    ('collect-1', 'uv run python ' + str(Path('governance') / 'status' / 'shard_collect.py') + ' --collector collect-1')])
+    ('collect-1', f'{PREPARE} --shard shard-a'), ('collect-2', f'{PREPARE} --collector collect-2'), ('shard-a', f'{PREPARE} --shard shard-a'),
+    ('collect-1', 'uv run python ' + str(Path('governance') / 'status' / 'shard_collect.py') + ' --collector collect-1'),
+    ('shard-a', 'uv run --directory ' + str(Path('governance') / 'status') + ' python shard_seal.py --shard shard-a')])
 def test_collecting_and_sealing_live_only_in_their_own_step(bundle: Bundle, job: str, command: str) -> None:
     """流程檔真的多寫一步也不行：清點與封存只准在自己那一步。"""
     (bundle.parts[job] / 'steps' / 'again.json').write_text(json.dumps(plain_fragment(job, 'again', command)))
@@ -386,6 +389,45 @@ def test_workflow_must_give_each_job_its_own_prepare_and_seal(bundle: Bundle, jo
         path.write_text(path.read_text().replace(f'"--shard", "{job}"', f'"--shard", "{other}"').replace(
             f'"--collector", "{job}"', f'"--collector", "{other}"'))
     assert any(f'workflow.{name}.命令=' in item for item in step_problems(bundle, job, steps))
+
+
+# 流程檔與片段一起寫錯：每筆彼此都對得上，只有固定的角色表看得出用途反了。
+@pytest.mark.parametrize('job,prepare,seal', [
+    ('shard-a', f'{SEAL} --shard shard-a', f'{PREPARE} --shard shard-a'), ('shard-b', f'{SEAL} --shard shard-b', f'{SEAL} --shard shard-b'),
+    ('shard-a', f'{PREPARE} --shard shard-a', f'{PREPARE} --shard shard-a'), ('shard-a', f'{PREPARE} --shard shard-a --help', f'{SEAL} --shard shard-a'),
+    ('shard-a', 'uv run echo governance.status.shard_prepare --shard shard-a', f'{SEAL} --shard shard-a'),
+    ('shard-a', f'{COLLECT} shard-a', f'{SEAL} --shard shard-a'), ('collect-2', f'{SEAL} --collector collect-2', f'{COLLECT} collect-2'),
+    ('collect-1', f'{COLLECT} collect-1', f'{PREPARE} --collector collect-1'), ('collect-1', f'{COLLECT} collect-1', f'{SEAL} --shard collect-1'),
+], ids=['swapped', 'sealed-twice', 'prepared-twice', 'help', 'echo', 'shard-collects', 'collector-swapped', 'collector-prepares', 'wrong-flag'])
+def test_role_steps_are_fixed_even_when_workflow_and_records_agree(bundle: Bundle, job: str, prepare: str, seal: str) -> None:
+    changed = {'prepare': prepare, 'seal': seal}
+    steps = [step for step in steps_of(job) if '--name pytest ' in step['run']]
+    for name, command in changed.items():
+        path = bundle.parts[job] / 'steps' / f'{name}.json'
+        path.write_text(json.dumps(json.loads(path.read_text()) | {'argv': command.split()}))
+        steps.append(recorder(name, command))
+    bad = step_problems(bundle, job, steps)
+    right = {name: next(step['run'] for step in steps_of(job) if f'--name {name} ' in step['run']).partition(' -- ')[2] for name in changed}
+    for name, command in changed.items():
+        assert any(f'workflow.{name}.命令={command.split()!r}，預期 {right[name].split()!r}' in item for item in bad) == (command != right[name]), bad
+
+
+def test_only_the_record_names_swapped_is_red(bundle: Bundle) -> None:
+    """命令照原來的順序跑，只把兩筆記錄的名字對調，流程檔也一起改。"""
+    folder = bundle.parts['shard-a'] / 'steps'
+    rows = {name: json.loads((folder / f'{name}.json').read_text()) for name in ('prepare', 'seal')}
+    for name, other in (('prepare', 'seal'), ('seal', 'prepare')):
+        (folder / f'{name}.json').write_text(json.dumps(rows[other] | {'name': name}))
+    swap = {'--name prepare ': '--name seal ', '--name seal ': '--name prepare '}
+    steps = [{'run': next((step['run'].replace(old, new) for old, new in swap.items() if old in step['run']), step['run'])} for step in STEPS]
+    bad = step_problems(bundle, 'shard-a', steps)
+    assert [name for name in rows if any(f'workflow.{name}.命令=' in item for item in bad)] == ['prepare', 'seal'], bad
+
+
+def test_registered_collect_command_must_be_the_fixed_one(bundle: Bundle) -> None:
+    """卡上登記的清點命令改指別的程式，流程檔與片段也一起改：固定角色表照樣紅。"""
+    bundle.settings = replace(bundle.settings, collect_command='uv run python -m governance.status.other_collect --collector')
+    assert any('settings.collect_command' in item for item in collect_problems(bundle))
 
 
 @pytest.mark.parametrize('second,words', [

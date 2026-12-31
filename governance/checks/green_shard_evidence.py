@@ -24,7 +24,8 @@ from governance.checks.ci_command_segments import (
 )
 from governance.exit_codes import ToolBroken, note
 from governance.verify_shards import (
-    Registry, _relative, _string, _table, collected_file, junit_address, manifest_schema, run_identity, shard_args,
+    Registry, _relative, _string, _table, collected_file, collector_manifest_schema, junit_address, manifest_schema, run_identity,
+    shard_args,
 )
 from governance.shard_timing import assignment_hash, from_snapshot, validate_snapshot
 
@@ -35,8 +36,13 @@ TIMING_KEYS = frozenset({'timing_source', 'timing', 'assignment_sha256'})
 LISTING_KEYS = frozenset({'nodeid', 'file', 'classname', 'name'})
 FRAGMENT_KEYS = frozenset({'schema', 'name', 'argv', 'started', 'seconds', 'exit_code', 'signal', 'report',
                            'stdout_tail', 'stderr_tail', 'run_id', 'run_attempt', 'job', 'output'})
-# 清點工作與分片都有的兩步：先備料（清點或寫參數檔）、最後封存；命令最後兩段是「角色旗標、自己的工作名」。
-ROLE_STEPS = ('prepare', 'seal')
+# 清點工作與分片都有的兩步：先備料（清點或寫參數檔）、最後封存。哪一步跑哪個程式固定寫在這裡，不從受驗的流程檔反推；
+# 整條命令是「開頭、程式、角色旗標、自己的工作名」。
+ROLE_PREFIX = ('uv', 'run', 'python', '-m')
+COLLECTOR_STEPS = {'prepare': 'governance.status.shard_collect', 'seal': 'governance.status.shard_seal'}
+SHARD_STEPS = {'prepare': 'governance.status.shard_prepare', 'seal': 'governance.status.shard_seal'}
+# 這三個程式只准出現在自己那一步；模組寫法、檔案路徑、換資料夾跑都算，test_shard_seal 這種考卷檔名不算。
+ROLE_PROGRAM_RE = re.compile(r'(?<![A-Za-z0-9_])shard_(?:collect|prepare|seal)(?![A-Za-z0-9_])')
 # 抄寫員記的是 shell 展開之後的參數；子命令裡有這些字元就對不回流程檔寫的字。
 SHELL_EXPANSION = frozenset('$`*?[~<>')
 
@@ -251,10 +257,18 @@ def _manifest(raw: bytes, where: str, settings: FinalizerSettings, *, collector:
     """manifest 頂層與封存檔那一格的鍵、型別全部嚴格核對；清點工作與分片各有各的形狀。"""
     role, sealed = ('collector', 'expected') if collector else ('shard', 'args')
     schema = settings.collector_manifest_schema if collector else settings.manifest_schema
-    keys = IDENTITY_KEYS | {'schema', role, sealed}
-    if not collector and settings.manifest_schema == manifest_schema(timed=True):
-        keys |= TIMING_KEYS
-    row = _table(_json(raw, where), where, keys)
+    timed = not collector and settings.manifest_schema == manifest_schema(timed=True)
+    return _sealed_manifest(raw, where, schema, role, sealed, TIMING_KEYS if timed else frozenset())
+
+
+def collector_manifest(raw: bytes, where: str) -> dict[str, object]:
+    """清點工作的封存檔，跟收尾同一支嚴格解析：重複鍵、未知版本、缺格、多格、型別錯都拒收；給沒有卡設定的影子版用。"""
+    return _sealed_manifest(raw, where, collector_manifest_schema(), 'collector', 'expected', frozenset())
+
+
+def _sealed_manifest(raw: bytes, where: str, schema: int, role: str, sealed: str, extra: frozenset[str]) -> dict[str, object]:
+    """身分、版本、角色與封存檔那一格；鍵要恰好相同。"""
+    row = _table(_json(raw, where), where, IDENTITY_KEYS | {'schema', role, sealed} | extra)
     _schema(row, where, schema)
     for key in IDENTITY_KEYS | {role}:
         _string(row[key], f'{where}.{key}')
@@ -402,7 +416,7 @@ def step_fragment_problems(steps: object, part: Path, shard: str, own: Mapping[s
         bad.append(_problem(f'{who} {directory}', '缺片段', sorted(wanted.keys() - found.keys()), sorted(wanted)))
     if found.keys() - wanted.keys():
         bad.append(_problem(f'{who} {directory}', '多片段', sorted(found.keys() - wanted.keys()), sorted(wanted)))
-    bad.extend(command_problems(found, wanted, settings))
+    bad.extend(command_problems(found, wanted))
     pytest_rows = {name: row for name, row in found.items() if is_pytest_argv(row[1], settings.wrapper_command)}
     if shard in registry.collectors:
         collect_argv = [*shlex.split(settings.collect_command), shard]
@@ -418,33 +432,28 @@ def step_fragment_problems(steps: object, part: Path, shard: str, own: Mapping[s
 
 def role_step_problems(commands: Mapping[str, list[str]], job: str, where: str, settings: FinalizerSettings,
                        registry: Registry) -> list[str]:
-    """流程檔這個工作的備料與封存兩步都在，而且指自己：清點工作備料就是登記的清點命令，封存帶自己的角色與工作名。"""
+    """流程檔這個工作的備料與封存兩步都在，整條命令恰好是固定角色表寫的那一條；清點的備料另要等於卡上登記的清點命令。"""
     collector = job in registry.collectors
-    role = ['--collector' if collector else '--shard', job]
-    bad: list[str] = []
-    for name in ROLE_STEPS:
-        argv = commands.get(name)
-        if argv is None or argv[-len(role):] != role:
-            bad.append(_problem(where, f'{name}.命令', argv, f'最後兩段是 {role!r}'))
-    if collector and commands.get('prepare') != [*shlex.split(settings.collect_command), job]:
-        bad.append(_problem(where, 'prepare.命令', commands.get('prepare'), [*shlex.split(settings.collect_command), job]))
+    modules, flag = (COLLECTOR_STEPS, '--collector') if collector else (SHARD_STEPS, '--shard')
+    wanted = {name: [*ROLE_PREFIX, module, flag, job] for name, module in modules.items()}
+    bad = [_problem(where, f'{name}.命令', commands.get(name), argv) for name, argv in wanted.items() if commands.get(name) != argv]
+    registered = [*shlex.split(settings.collect_command), job]
+    if collector and registered != wanted['prepare']:
+        bad.append(_problem(where, 'settings.collect_command', registered, wanted['prepare']))
     return bad
 
 
-def command_problems(found: Mapping[str, tuple[str, list[str]]], wanted: Mapping[str, list[str]],
-                     settings: FinalizerSettings) -> list[str]:
+def command_problems(found: Mapping[str, tuple[str, list[str]]], wanted: Mapping[str, list[str]]) -> list[str]:
     """片段記的命令逐字等於流程檔同名那一步寫的；清點、備料與封存的程式不准出現在別的步驟。
 
     只核「命令有沒有出現過」不夠：第二份清點的封存步驟可以換成第一份的命令，兩份獨立清點就只剩一份。
     """
     bad = [_problem(where, 'argv', argv, wanted[name]) + '；片段的命令要跟流程檔同名那一步一字不差'
            for name, (where, argv) in found.items() if name in wanted and argv != wanted[name]]
-    # 命令的形狀是「…、程式、角色旗標、工作名」；卡上登記的清點命令少最後一段。
-    home = {module: name for name in ROLE_STEPS for module in wanted.get(name, [])[-3:-2]}
-    home.setdefault(shlex.split(settings.collect_command)[-2], '清點工作的 prepare')
     for name, (where, argv) in found.items():
-        bad.extend(_problem(where, 'argv', argv, f'{module} 只准在 {role} 那一步') for module, role in home.items()
-                   if name != role and any(form in token for token in argv for form in (module, module.replace('.', '/'))))
+        programs = sorted({match for token in argv for match in ROLE_PROGRAM_RE.findall(token)})
+        if name not in SHARD_STEPS and programs:
+            bad.append(_problem(where, 'argv', argv, f'{programs!r} 只准在 {sorted(SHARD_STEPS)!r} 這兩步'))
     return bad
 
 
@@ -493,7 +502,7 @@ def pytest_output_problems(output: object, where: str, part: Path,
 
 
 def listed_nodes(raw: bytes, where: str) -> tuple[str, ...]:
-    """逐題清單：UTF-8、最後有 LF、非空、一行一題的 JSON，照收集順序；檔名與 junit 地址由題號重算，對不上不判。"""
+    """逐題清單：UTF-8、最後有 LF、非空、一行一題的 JSON，四格都是非空字串，照收集順序；檔名與 junit 地址由題號重算，對不上不判。"""
     try:
         text = raw.decode('utf-8')
     except UnicodeError as exc:
@@ -510,7 +519,12 @@ def listed_nodes(raw: bytes, where: str) -> tuple[str, ...]:
         if not line:
             raise ToolBroken(f'{at}: 不准空行')
         row = _table(_json(line, at), at, LISTING_KEYS)
-        node = _string(row['nodeid'], f'{at}.nodeid')
+        for key in sorted(LISTING_KEYS):
+            _string(row[key], f'{at}.{key}')
+        node = cast(str, row['nodeid'])
+        # 參數從第一個 [ 起算；前面的檔名、類別與題名少一段，換算出來的地址會跟著空，兩邊都空也算相等。
+        if any(not part.strip() for part in node.partition('[')[0].split('::')):
+            raise ToolBroken(f'{at}.nodeid: 檔名、類別或題名有空的一段，實際 {node!r}')
         classname, name = junit_address(node)
         wanted = {'nodeid': node, 'file': collected_file(node), 'classname': classname, 'name': name}
         if row != wanted:

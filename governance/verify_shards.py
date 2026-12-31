@@ -282,6 +282,11 @@ def manifest_schema(*, timed: bool) -> int:
     return 5 if timed else 4
 
 
+def collector_manifest_schema() -> int:
+    """清點工作封存檔的版本；封存時寫這一版，影子版讀上一跑時也只認這一版。"""
+    return 1
+
+
 def _test_file(file: str) -> bool:
     """標準拼法的 tests/ 底下 test_*.py。"""
     path = PurePosixPath(file)

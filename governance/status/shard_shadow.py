@@ -12,12 +12,13 @@ import signal
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import FrameType
+from typing import cast
 
-from governance.checks.green_shard_evidence import listed_nodes
+from governance.checks.green_shard_evidence import IDENTITY_KEYS, collector_manifest, listed_nodes
 from governance.exit_codes import ToolBroken, note
 from governance.shard_timing import validate_snapshot
 from governance.status.shard_history import RetryBudget, command, successful_attempt
@@ -31,6 +32,8 @@ SHOWN = 20
 DEADLINE_SECONDS = 180
 OUT = Path('governance/receipts') / 'shadow' / 'tests.json'
 SKIPPED = '首跑／舊格式略過對照'
+# 上一跑要是這一支工作流程；封存檔記的路徑前面多一段倉庫名。
+WORKFLOW = '.github/workflows/verify.yml'
 
 
 class NoHistory(Exception):
@@ -81,7 +84,10 @@ def previous_listing(snapshot: Mapping[str, object], repository: str, branch: st
         raise NoHistory(f"共用快照沒有上一跑：{snapshot['reason']}")
     run_id, sha, collector = str(snapshot['run_id']), str(snapshot['sha']), registry.collectors[0]
     endpoint = f'repos/{repository}/actions/runs/{run_id}'
-    attempt = successful_attempt(json.loads(call(['gh', 'api', endpoint])), sha, branch)
+    run = json.loads(call(['gh', 'api', endpoint]))
+    attempt = successful_attempt(run, sha, branch)
+    if str(run.get('path', WORKFLOW)).partition('@')[0] != WORKFLOW:
+        raise ToolBroken(f"上一跑 {run_id} 的工作流程是 {run['path']!r}，預期 {WORKFLOW!r}")
     artifact = f'receipts-{run_id}-{attempt}-{collector}'
     rows = json.loads(call(['gh', 'api', f'{endpoint}/artifacts?name={artifact}']))['artifacts']
     if not [row for row in rows if not row['expired']]:
@@ -92,21 +98,21 @@ def previous_listing(snapshot: Mapping[str, object], repository: str, branch: st
         folder = out / Path(registry.evidence.dir).name
         try:
             raw = (folder / registry.evidence.expected).read_bytes()
-            manifest = json.loads((folder / registry.evidence.manifest).read_text(encoding='utf-8'))
-            sealed = manifest['expected']
-            # 舊格式沒有這幾格，在這裡就停；有格但值不對的才是身分不符。
-            actual = {key: manifest[key] for key in ('repository', 'event', 'workflow_ref', 'run_id', 'run_attempt', 'job',
-                                                     'collector', 'github_sha', 'tested_sha')}
-            actual |= {f'expected.{key}': sealed[key] for key in ('path', 'bytes', 'sha256')}
+            sealed = (folder / registry.evidence.manifest).read_bytes()
+            old = json.loads(sealed)
+            # 舊格式沒有這幾格，在這裡就停；其餘不合一律當壞包（記 error），不當舊格式。
+            for key in (*sorted(IDENTITY_KEYS - {'workflow_path'}), 'collector', 'expected'):
+                old[key]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise NoHistory(f'上一跑 {run_id} 的清點收據是別種格式：{type(exc).__name__}: {exc}') from exc
+    manifest = collector_manifest(sealed, f'上一跑 {run_id} 的清點封存檔')
+    actual = manifest | {f'expected.{key}': value for key, value in cast(dict[str, object], manifest['expected']).items()}
     wanted: dict[str, object] = {
-        'repository': repository, 'event': 'push', 'workflow_ref': f'refs/heads/{branch}', 'run_id': run_id,
-        'run_attempt': str(attempt), 'job': collector, 'collector': collector, 'github_sha': sha, 'tested_sha': sha,
+        'repository': repository, 'event': 'push', 'workflow_path': f'{repository}/{WORKFLOW}', 'workflow_ref': f'refs/heads/{branch}',
+        'run_id': run_id, 'run_attempt': str(attempt), 'job': collector, 'collector': collector, 'github_sha': sha, 'tested_sha': sha,
         'expected.path': registry.evidence.expected, 'expected.bytes': len(raw),
         'expected.sha256': hashlib.sha256(raw).hexdigest()}
-    wrong = [f'{key}={actual[key]!r}，預期 {value!r}' for key, value in wanted.items()
-             if type(actual[key]) is not type(value) or actual[key] != value]
+    wrong = [f'{key}={actual[key]!r}，預期 {value!r}' for key, value in wanted.items() if actual[key] != value]
     if wrong:
         raise ToolBroken(f'上一跑 {run_id} 的清點收據身分或封存對不上：{"；".join(wrong)}')
     return {'run_id': run_id, 'run_attempt': attempt, 'sha': sha}, raw
@@ -141,6 +147,23 @@ def shadow(root: Path, env: Mapping[str, str], call: Callable[[list[str]], str])
         return {**record, 'status': 'skipped', 'reason': f'{SKIPPED}：{exc}'}
 
 
+def write_new(root: Path, content: bytes) -> None:
+    """只新建輸出檔：一層一層開資料夾，遇到符號連結不跟；檔案已經在（普通檔、符號連結、硬連結都算）就丟錯，絕不覆寫封存好的證據。"""
+    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in OUT.parent.parts:
+            with suppress(FileExistsError):
+                os.mkdir(name, dir_fd=folder)
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        target = os.open(OUT.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(target, 'wb') as stream:
+        stream.write(content)
+
+
 def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = None,
          call: Callable[[list[str]], str] | None = None, seconds: int = DEADLINE_SECONDS) -> int:
     """永遠回 0。任何意外都是一筆紀錄，不是一個離開碼：這一步紅了會把清點工作、再把收尾一起弄紅。"""
@@ -152,16 +175,16 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
             record = shadow(root, os.environ if env is None else env,
                             call if call is not None else lambda words: command(words, budget=budget))
     except Exception as exc:  # 只記不擋：這一層刻意接住全部，原因原文進紀錄
-        record = {'status': 'error', 'reason': f'對照沒做成（只記不擋）：{type(exc).__name__}: {str(exc)[:500]}'}
+        text = str(exc)
+        text = text if len(text) <= 600 else f'{text[:300]} …… {text[-300:]}'  # 缺哪一格寫在最後面，頭尾都留
+        record = {'status': 'error', 'reason': f'對照沒做成（只記不擋）：{type(exc).__name__}: {text}'}
     try:
         baskets = record.get('baskets')
         lines = summary(baskets) if isinstance(baskets, dict) else [str(record['reason'])]
         note('影子版逐題對帳（只記不擋）：\n' + '\n'.join(lines))
-        target = root / OUT
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(record, ensure_ascii=False, sort_keys=True, indent=1) + '\n', encoding='utf-8')
+        write_new(root, (json.dumps(record, ensure_ascii=False, sort_keys=True, indent=1) + '\n').encode())
     except (OSError, ValueError) as exc:
-        note(f'影子版逐題對帳寫不進收據（只記不擋）：{exc}')
+        note(f'影子版逐題對帳寫不進收據（只記不擋）：{OUT} 只新建，已經在就略過、不覆寫、不跟符號連結，實際 {type(exc).__name__}: {exc}')
     return 0
 
 

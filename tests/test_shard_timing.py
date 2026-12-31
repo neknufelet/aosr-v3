@@ -751,9 +751,9 @@ def test_full_that_the_rules_really_ask_for_is_green(tmp_path: Path, why: str) -
 
 
 @pytest.mark.parametrize('tier', ['full', 'gui', 'docs'])
-@pytest.mark.parametrize('case', ['short', 'ghost', 'present', 'uncollected'])
+@pytest.mark.parametrize('case', ['short', 'ghost', 'present', 'uncollected', 'nameless'])
 def test_collected_files_must_be_the_real_exam_tree(tmp_path: Path, tier: str, case: str) -> None:
-    """地板看全套清點：兩份清點一起多列不存在的檔，不准替少掉的題補數；真的補了那支檔才算。"""
+    """地板看全套清點：兩份清點一起多列不存在的檔、或真的檔底下沒有題名的一題，都不准替少掉的題補數；真的補了那支檔才算。"""
     import json
     root = tier_tree(tmp_path, 'gui' if tier == 'full' else tier)
     listed = (root / 'governance/receipts/parts' / 'receipts-123-2-collect-1' / 'shard' / 'expected.jsonl').read_bytes().splitlines(keepends=True)
@@ -762,6 +762,9 @@ def test_collected_files_must_be_the_real_exam_tree(tmp_path: Path, tier: str, c
     assert len(kept) == 49
     if case in ('ghost', 'present'):
         kept.append(kept[0].replace(b'test_a', b'test_z'))
+    if case == 'nameless':
+        kept.append(json.dumps({'nodeid': f"{Path('tests') / 'test_f.py'}::TestClass::", 'file': str(Path('tests') / 'test_f.py'),
+                                'classname': 'tests.test_f.TestClass', 'name': ''}, separators=(',', ':')).encode() + b'\n')
     if case in ('present', 'uncollected'):
         (root / 'tests' / 'test_z.py').write_text('def test_0():\n    pass\n')
     for collector in ('collect-1', 'collect-2'):
@@ -770,6 +773,10 @@ def test_collected_files_must_be_the_real_exam_tree(tmp_path: Path, tier: str, c
         path = root / 'governance' / 'fixture-finalizer-run.json'
         path.write_text(json.dumps(json.loads(path.read_text()) | {'plan': CLAIM}))
         declare(root, sealed_snapshot(root) | {'plan': CLAIM})
+    if case == 'nameless':
+        with pytest.raises(ToolBroken, match='第 50 行.name: 預期非空單行字串'):
+            finalize(root)
+        return
     bad = finalize(root)
     stranger = str(Path('tests') / 'test_z.py')
     if case == 'present':

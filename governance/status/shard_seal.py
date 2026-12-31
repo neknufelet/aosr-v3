@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.verify_shards import Registry, load_registry, manifest_schema, run_identity
+from governance.verify_shards import Registry, collector_manifest_schema, load_registry, manifest_schema, run_identity
 from governance.shard_timing import validate_snapshot
 
 def _file_evidence(out: Path, name: str) -> dict[str, object]:
@@ -46,7 +46,7 @@ def seal_collector(registry: Registry, collector: str, out: Path, *, env: Mappin
     target = out / registry.evidence.manifest
     if target.exists():
         raise ToolBroken(f'manifest: 已經存在 {str(target)!r}')
-    _write_manifest(target, {'schema': 1, 'collector': collector, **run_identity(env, head),
+    _write_manifest(target, {'schema': collector_manifest_schema(), 'collector': collector, **run_identity(env, head),
                              'expected': _file_evidence(out, registry.evidence.expected)})
 
 
