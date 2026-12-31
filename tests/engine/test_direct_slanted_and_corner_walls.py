@@ -286,6 +286,7 @@ def test_the_scattering_of_a_corner_zone_is_the_one_of_the_exported_scheme(scatt
 
 HARD_PA_S_M: Final = 411.6 * 500.0  # 很硬的牆：交接頻率停在上限，差分裡就沒有權重跟著材料動的那一份
 WOOL_ZONE: Final = "back_right@a"
+FRAME_ZONES: Final = ("x0@a", "x0@b")
 
 
 class Slanted(NamedTuple):
@@ -329,8 +330,8 @@ class Sweep(NamedTuple):
     version: str = "SweepResult.v1"
 
 
-@pytest.fixture(scope="module")
-def slanted() -> Slanted:
+def _slanted_room(frame: Record, tuned: str) -> Slanted:
+    """六類考卷那間小房切後兩角；``frame`` 是外框六面怎麼給（整面或分區），``tuned`` 那一區貼 24K 棉、厚度可調，其餘照原牆。"""
     document = six_cases.scheme_case("whole").model_dump(mode="json")
     hard: Record = {"kind": "constant_impedance", "impedance_pa_s_m": HARD_PA_S_M}
     cut, scene = {"along_end_m": 1.0, "along_side_m": 1.0}, document["scene"]
@@ -338,14 +339,29 @@ def slanted() -> Slanted:
                            for zone, span in (("a", [0.0, 0.9]), ("b", [0.9, 2.0**0.5]))]
     scene["plan"] = plan_document(cuts={"back_left": cut, "back_right": cut}, corner_materials={"back_left": {"material": hard}},
                                   corner_zones={"back_right": zones})
-    scene.pop("surface_zones_by_wall", None)
-    scene |= {"impedance_pa_s_per_m_by_wall": dict.fromkeys(FRAME, HARD_PA_S_M), "low_frequency_axis": "search_octave_24", "reflection_order_k": 1}
+    for field in ("surface_zones_by_wall", "impedance_pa_s_per_m_by_wall"):  # 兩種寫法只准給一種
+        scene.pop(field, None)
+    scene |= {**frame, "low_frequency_axis": "search_octave_24", "reflection_order_k": 1}
     scheme = Scheme.model_validate(document)
-    plan = direct_start.search_plan(scheme, _asked(_names(scheme), {WOOL_ZONE: PLAIN24}), source_version="0" * 64)
-    assert design_names(plan.designs) == (f"{WOOL_ZONE}.layer1.thickness_m",) and tuple(map(str, plan.six.fixed_patch_ids)) == ("back_left",)
+    plan = direct_start.search_plan(scheme, _asked(_names(scheme), {tuned: PLAIN24}), source_version="0" * 64)
+    assert design_names(plan.designs) == (f"{tuned}.layer1.thickness_m",) and tuple(map(str, plan.six.fixed_patch_ids)) == ("back_left",)
     routes = route_evaluator(four_route_impedances(plan.designs, plan.six, air=plan.air, ranges=plan.ranges), plan.six)
     objective = DirectObjective(plan.six, receivers=tuple(point.receiver_id for point in scheme.receiver_set.points))
     return Slanted(plan, objective, _pressure(plan.six), cast("Callable[..., tuple[tuple[jax.Array, ...], Callable[..., NDArray[np.float64]]]]", routes))
+
+
+@pytest.fixture(scope="module")
+def slanted() -> Slanted:
+    return _slanted_room({"impedance_pa_s_per_m_by_wall": dict.fromkeys(FRAME, HARD_PA_S_M)}, WOOL_ZONE)
+
+
+@pytest.fixture(scope="module")
+def zoned_frame() -> Slanted:
+    """同一間斜牆房，外框的前牆 x0 也切兩區、兩區材料不同；貼棉、厚度可調的是外框那一區。"""
+    walls: dict[str, list[Record]] = {name: [{"area": "whole_wall", "material": constant(HARD_PA_S_M)}] for name in FRAME}
+    walls["x0"] = [{"area": "rectangle", "id": zone, "u_m": span, "v_m": [0.0, 2.6], "material": constant(value)}
+                   for zone, span, value in (("a", [0.0, 0.9], HARD_PA_S_M), ("b", [0.9, 3.5], 0.6 * HARD_PA_S_M))]
+    return _slanted_room({"surface_zones_by_wall": walls}, FRAME_ZONES[0])
 
 
 def _pressure(c: SixCategoryConstants) -> Complex:
@@ -435,6 +451,59 @@ def test_the_gradient_flows_through_the_impedance_at_each_angle(slanted: Slanted
         return slanted.score([moved[2] if place == 2 else route for place, route in enumerate(held)]).objective_total
 
     central = (early_only(thickness + step) - early_only(thickness - step)) / (2.0 * step) * thickness
+    tolerance = GRADIENT_ABS + GRADIENT_REL * abs(central)
+    assert abs(automatic - central) <= tolerance and abs(automatic) > 1e3 * tolerance, (automatic, central)
+
+
+def _only(room: Slanted, routes: Sequence[Complex], zone: str) -> FourRoutes:
+    """四路阻抗只留 ``zone`` 那一片，其他片都是零；逐角那一路照它自己那幾個角的欄取。"""
+    place = [str(name) for name in room.six.patch_ids].index(zone)
+    columns = slice(*(int(edge) for edge in room.six.angle_offsets[place:place + 2]))
+    kept = [np.zeros_like(route) for route in routes]
+    for index, route in enumerate(routes):
+        own = (slice(None), columns) if index == 2 else (slice(place, place + 1),)
+        kept[index][own] = route[own]
+    return FourRoutes(*kept)
+
+
+def test_a_zoned_frame_wall_of_a_slanted_room_agrees_with_a_central_difference(zoned_frame: Slanted) -> None:
+    """抓：斜牆房的外框牆也分區時，有一路或有一區斷了梯度（#2250，接回 #2216 拿掉的那間分區房）。四路阻抗各自的大小、聲壓的起伏，
+    再加外框 x0 兩區各自單獨動四路：總分的偏導跟中央差分在同一把梯度尺之內，而且外框每一區真的影響總分；交接頻率停在上限。"""
+    room, c = zoned_frame, zoned_frame.six
+    assert [name for name in map(str, c.patch_ids) if "@" in name] == [*FRAME_ZONES, "back_right@a", "back_right@b"]
+    routes = room.at(0.1)
+    ripple = room.pressure * np.sin(np.log2(c.fem_frequencies_hz))[:, None, None]
+    score = room.score(routes, slope=ripple[..., None])
+    assert bool(score.aux.categories.capped_by_upper_limit) and score.partials is not None
+    still = [np.zeros_like(route) for route in routes]
+    moves = {name: FourRoutes(*(route if index == place else still[index] for index, route in enumerate(routes)))
+             for place, name in enumerate(("fem", "normal", "early", "paris"))}
+    moves |= {"ripple": FourRoutes(*still)} | {zone: _only(room, routes, zone) for zone in FRAME_ZONES}
+    names, frequencies = tuple(moves), tuple(c.fem_frequencies_hz.tolist())
+    pushed = np.zeros((len(frequencies), 1, len(names)), dtype=np.complex128)
+    pushed[:, 0, names.index("ripple")] = 1.0
+    slopes = FourRoutes(*(np.stack([np.asarray(move[place]) for move in moves.values()], axis=-1) for place in range(len(routes))))
+    automatic = score.partials.gradient(ParameterMap(frequencies, ("ripple",), names, pushed, dense_pullback(slopes))).total
+
+    def total(name: str, step: float) -> float:
+        moved = [route + step * np.asarray(slope) for route, slope in zip(routes, moves[name], strict=True)]
+        return room.score(moved, room.pressure + step * ripple if name == "ripple" else None).objective_total
+
+    central = np.asarray([(total(name, DIFFERENCE_STEP) - total(name, -DIFFERENCE_STEP)) / (2.0 * DIFFERENCE_STEP) for name in names])
+    assert np.all(np.isfinite(automatic) & (np.abs(automatic - central) <= GRADIENT_ABS + GRADIENT_REL * np.abs(central))), (names, automatic, central)
+    seen = dict(zip(names, np.abs(central).tolist(), strict=True))
+    assert all(seen[name] > 1e3 * GRADIENT_ABS for name in ("normal", "early", "paris", "ripple", *FRAME_ZONES)), seen
+
+
+def test_the_gradient_reaches_the_wool_on_a_zone_of_the_frame(zoned_frame: Slanted) -> None:
+    """外框 x0@a 貼的棉：厚度 → 四路阻抗 → 總分整條走產品的反傳，偏導不是零，跟中央差分在梯度尺之內。"""
+    thickness = 0.1
+    routes, pull = zoned_frame.routes(jnp.asarray([thickness]))
+    score = zoned_frame.score([np.asarray(route) for route in routes], slope=np.zeros((*zoned_frame.pressure.shape, 1), dtype=np.complex128))
+    assert score.partials is not None and bool(score.aux.categories.capped_by_upper_limit)
+    automatic, step = float(pull(score.partials.d_routes)[0]) * thickness, DIFFERENCE_STEP * thickness
+    above, below = (zoned_frame.score(zoned_frame.at(thickness + move)).objective_total for move in (step, -step))
+    central = (above - below) / (2.0 * step) * thickness
     tolerance = GRADIENT_ABS + GRADIENT_REL * abs(central)
     assert abs(automatic - central) <= tolerance and abs(automatic) > 1e3 * tolerance, (automatic, central)
 
