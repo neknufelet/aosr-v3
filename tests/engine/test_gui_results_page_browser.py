@@ -562,6 +562,25 @@ def test_compare_picks_stay_with_their_own_room(browser: Browser, tmp_path: Path
         assert watched.page_errors == []
 
 
+def test_an_unticked_result_stays_unticked_after_a_reload(browser: Browser, tmp_path: Path) -> None:
+    """#2262：取消勾選也要記：重新整理、切到 01 再回 04，拿掉的那一筆不會自己回來，網址上也沒有它。"""
+    rows = [row("a", when="2026-12-22 09:00"), row("b", when="2026-12-21 09:00")]
+    with _serve(two_rooms(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: rows)
+        _on_04(page, base)
+        _pick(page, "b", "a")
+        for gone, left in (("b", ("a",)), ("a", ())):
+            page.locator(f'#results-list tr[data-run-id="{gone * 32}"] input').uncheck()
+            page.reload()
+            _picked(page, *left)
+            assert gone * 32 not in page.url
+            _top(page, "01")
+            _top(page, "04")
+            _picked(page, *left)
+        assert watched.page_errors == []
+
+
 def _answer_as(page: Page, url: str, body: dict[str, object]) -> None:
     page.route(url, lambda route: route.fulfill(json=body))
 

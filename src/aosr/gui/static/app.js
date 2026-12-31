@@ -1262,6 +1262,7 @@ function recallPicks() {
 function dropCompare(gone) {
   for (const side of ["a", "b"]) if (compareChoice[side] && gone(compareChoice[side])) compareChoice[side] = null;
   if (!compareChoice.a && compareChoice.b) [compareChoice.a, compareChoice.b] = [compareChoice.b, null];
+  keepPicks();  // 放掉也要記（#2262）：不然重新整理又回來
 }
 // 現在看得到的那幾列裡勾了哪幾筆。只有它們管這一頁的勾選鎖、提示、評分警告與頁底那一顆；在「全部房間」勾的別間記著，
 // 回到「全部房間」才又算數（#2089：修前縮回一間、換到空房，頁底還在比看不見的那兩份）。
@@ -1709,7 +1710,6 @@ function drawResultRows() {
   const fresh = picked => resultRows.find(row => row.run_id === picked.run_id);
   dropCompare(picked => !fresh(picked));
   for (const side of ["a", "b"]) if (compareChoice[side]) compareChoice[side] = fresh(compareChoice[side]);
-  keepPicks();
   noteDrawerFocus();
   // 列只照清單與現在開著哪一份（「現在開著」那一註）畫：跟上一次畫的一樣就不換列（換到 04 那一下重讀，第 34 列；
   // #1653 同一個洞），勾選與 A／B 由下面 drawResultsPage 照記的那兩筆就地改。內容變了照舊整張換。
@@ -2046,7 +2046,7 @@ async function action(work) {
 const AUTO_CHECK_AREAS = ["room-fields", "speakers", "receivers", "scattering", "use-scattering", "source-model",
   "furniture-sofa-fields", "furniture-table-fields", "furniture-cloud-fields", "cabinet-fields", "walls"];
 async function bootInputPage() {
-  const linked = linkToSavedRoom();
+  const linked = linkToSavedRoom().catch(() => false);  // 認不出來就照舊從範本起頭，不准拖垮開頁
   const example = await api("/api/example");
   inputDefaults = await api("/api/input-defaults");
   await loadZoneLibrary();
