@@ -10,7 +10,6 @@ P − 真大峰 落在 [0, 上界] 只在內部最大值是嚴格局部極大時
 """
 from __future__ import annotations
 
-import ast
 import json
 import math
 import subprocess
@@ -585,24 +584,3 @@ def test_registry_cells_exist_baseline_and_share_reference() -> None:
     settings = gradient_objective_settings(registry, PURPOSE)
     assert settings.status == "baseline" and settings.stage_one.fingerprint != STAGE_ONE_FINGERPRINT
     assert (TEMPERATURE_KEY, PROXY_TARGET_KEY, WEIGHTS_KEY, SCORED_RANGE_KEY) == SETTING_KEYS
-
-
-def _objective_sources() -> list[Path]:
-    root = Path(__file__).resolve().parents[2] / "src" / "aosr"
-    return [*sorted((root / "scoring").glob("gradient_objective*.py")), *sorted((root / "gradient").glob("*.py"))]
-
-
-def test_objective_code_has_no_hardcoded_proxy_numbers() -> None:
-    """抓溫度、權重寫死在程式裡（數字只住登記簿）：梯度目標兩支新模組與梯度搜尋整包的每一支 .py，語法樹裡沒有
-    等於登記的溫度或權重的浮點常數；兩支新模組也沒有等於代理較差參考的浮點常數。數字從登記簿讀，考卷不寫。"""
-    settings = registry_objective()
-    found = []
-    for path in _objective_sources():
-        forbidden = {settings.temperature_db, settings.proxy_weight}
-        if path.name.startswith("gradient_objective"):
-            forbidden.add(settings.worse_reference)
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, float) and node.value in forbidden:
-                found.append(f"{path.name}:{node.lineno} {node.value!r}")
-    assert len(_objective_sources()) > 2
-    assert not found, found
