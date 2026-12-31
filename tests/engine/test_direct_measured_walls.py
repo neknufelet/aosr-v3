@@ -439,13 +439,14 @@ def test_a_measured_original_wall_goes_from_start_to_the_formal_run(tmp_path: Pa
         assert row[axis.index(point.frequency_hz)] == complex(point.real_pa_s_m, point.imag_pa_s_m)
 
 
-def test_a_lining_already_on_a_measured_wall_is_not_a_bare_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """地板本來就在實測牆上貼好了棉：剛背安裝照樣開得成、匯出原樣交回；要再貼一層在它上面的才拒收，講明是已經貼著材料。"""
+def test_a_lining_already_on_a_measured_wall_is_not_a_bare_table(tmp_path: Path) -> None:
+    """地板本來就在實測牆上貼好了棉：剛背安裝照樣開得成、匯出原樣交回；貼在原牆上的搜尋先拆回那張實測表（#2260），
+    匯出的不是「不貼」的原表，就是只貼一層、背後是原表，不會貼在舊的那一層上。"""
     mounted = MountedOnWall(layers=Assembly.model_validate(FLOOR_TABLE["base_assembly"]).layers, wall=MeasuredImpedance.model_validate(FLOOR_TABLE))
     floor = cast(Record, mounted.model_dump(mode="json"))
     folder = case.searched_house(_measured_floor(tmp_path / "rigid", "rigid", floor), {"floor->glass_wool_48k": 5.0})
     assert case.scheme_cells(direct_start.final_schemes(folder).chosen)["floor"].material == mounted
-    staging = _measured_floor(tmp_path / "mounted", "on_wall", floor)
-    with case.hand_engine(lambda project: case.house_problem(project, {}), worker):
-        assert worker.run_worker(staging, "start") == worker.EXIT_FAILED
-    assert "這裡已經貼著材料，不能再貼一層" in capsys.readouterr().err
+    for name, offset in (("bare", 5.0), ("lined", -5.0)):
+        again = case.searched_house(_measured_floor(tmp_path / name, "on_wall", floor), {"floor->glass_wool_48k": offset})
+        chosen = case.scheme_cells(direct_start.final_schemes(again).chosen)["floor"].material
+        assert (chosen == mounted.wall) if name == "bare" else (isinstance(chosen, MountedOnWall) and chosen.wall == mounted.wall and chosen != mounted)

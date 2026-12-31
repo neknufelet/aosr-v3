@@ -101,6 +101,27 @@ def test_start_materials_of_corner_zones_are_their_own_zone_materials() -> None:
             assert kept[(CornerWall(corner), cell.id)] == cell.material
 
 
+def test_a_lined_corner_zone_starts_from_the_wall_behind_it() -> None:
+    """斜牆分區貼著一層、要搜：換回那一區自己的原牆，跟從沒貼過的那一份同一組設定；隔壁不搜的那一區貼著的不動（#2260）。"""
+    from aosr.geometry.patch_keys import CornerWall
+    from aosr.materials.construction_models import MountedOnWall, PorousLayer
+
+    item = cases.mixed()
+
+    def lined(*zones: str) -> Scheme:
+        document = item.model_dump(mode="json")
+        for zone in document["scene"]["plan"]["corner_zones"]["front_left"]:
+            if zone["id"] in zones:
+                layer = PorousLayer(thickness_m=0.05, flow_resistivity_pa_s_m2=16000.0, material_class="fibrous").model_dump(mode="json")
+                zone["material"] = {"kind": "mounted_on_wall", "layers": [layer], "wall": zone["material"]}
+        return type(item).model_validate(document)
+
+    found = _planned(lined("a", "b"), ["front_left@a"])
+    assert found == _planned(lined("b"), ["front_left@a"])
+    assert isinstance(found.placed["front_left@b"], MountedOnWall)
+    assert found.room.kept[(CornerWall("front_left"), "a")] == _planned(item, ["front_left@a"]).room.kept[(CornerWall("front_left"), "a")]
+
+
 # ---- 左右對稱綁定 ----
 
 def test_corner_ties_accept_mirrored_pairs_and_refuse_the_rest() -> None:

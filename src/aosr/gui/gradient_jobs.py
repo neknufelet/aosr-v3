@@ -73,7 +73,7 @@ from aosr.gui.gradient_page import page_busy, page_run
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
-    gpu_arguments, library_depth_targets, plan_search,
+    gpu_arguments, library_depth_targets, plan_search, wall_start,
 )
 from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
 from aosr.gui.material_curves import range_check
@@ -299,6 +299,7 @@ class GradientJobs:
         return load_material_gradient_settings(self.settings_path or config_path("material_gradient.toml"))
 
     def inputs(self, scheme_id: str) -> tuple[str, Scheme, DesignSettings | None]:
+        """開跑要交出去的那一份：快照文字、方案、設計設定。存著的兩個檔只讀，補的、拆的都只在這一份裡。"""
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
         with self.scheme_lock:
@@ -315,9 +316,11 @@ class GradientJobs:
         if moved:
             # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
             raise ValueError("設計設定跟方案對不上（" + "；".join(moved_text(*pair) for pair in moved) + "），先在立面圖重存每一區的做法")
+        # 最佳化材料的區已經貼著一層（放進 04 過的方案）：開跑快照照背後那面原牆寫（#2260），所以斜牆跟側牆補的也是原牆。
+        bare, design = wall_start(scheme, design)
         # 沒填低頻軸補正式擺位搜尋軸、斜牆照側牆補材質（:mod:`aosr.gui.scheme_snapshot`，03 頁底的草稿也走這一套）；
         # 都不用補就是同一個物件，快照照原檔位元組。方案檔本身不改。
-        if (snapshot := snapshot_scheme(scheme, self.capabilities)) is not scheme:
+        if (snapshot := snapshot_scheme(bare, self.capabilities)) is not scheme:
             scheme, text = snapshot, snapshot.model_dump_json()
         return text, scheme, design
 

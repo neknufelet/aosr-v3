@@ -110,6 +110,55 @@ def test_a_check_that_cannot_run_pairs_nothing_and_never_starts_untied(tmp_path:
         plan_search(scheme, design, DirectRequest(), SETTINGS, tie_inputs=broken)
 
 
+def _lined(document: Doc, *zones: tuple[str, str, float]) -> Doc:
+    """``zones`` 那幾區（牆、區代號、流阻率）在自己的原牆上各貼一層，朝房間的散射是貼層的。"""
+    walls = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    for wall, name, sigma in zones:
+        zone, = (item for item in walls[wall] if item["id"] == name)
+        layer = {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": sigma}
+        zone.update(material={"kind": "mounted_on_wall", "wall": zone["material"], "layers": [layer]}, scattering={"value": 0.9, "source": "考卷自編"})
+    return document
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_zones_lined_by_an_earlier_result_pair_and_plan_as_bare_walls(tmp_path: Path, switch: str) -> None:
+    """放進 04 過的方案（左右各調各的，兩邊貼的不一樣，有一區還沒貼）再開一次：配對、計畫、開跑參數都跟從沒貼過的那一份相同，
+    對稱開著關著都收；分區頁還沒存的草稿算出來的配對也一樣。"""
+    document = searching(ALL_ZONES, **({} if switch == "on" else {"left_right_symmetry": "off"}))
+    adopted = _lined(symmetry_document(ALL_CUTS), ("x0", "b", 9000.0), ("x0", "a", 16000.0), ("y0", "s", 12000.0), ("ceiling", "c", 9000.0))
+    scheme, design = Scheme.model_validate(adopted), _design(document)
+    plan, bare = (plan_search(item, design, DirectRequest(), SETTINGS) for item in (scheme, _scheme()))
+    assert plan == bare and [f"{first}={second}" for first, second in plan.ties] == (TIES if switch == "on" else [])
+    assert plan_symmetry(scheme, design, plan, SETTINGS) == plan_symmetry(_scheme(), design, bare, SETTINGS)
+    with _direct_serve(_direct_room(tmp_path / "data", scheme, design)) as page:
+        drafts = [page.client.post("/api/zone-limits", json={"scheme": item, "design": document}).json()["symmetry"]
+                  for item in (adopted, symmetry_document(ALL_CUTS))]
+        assert drafts[0] == drafts[1] and len(drafts[0]["pairs"]) == (2 if switch == "on" else 0)
+        assert page.start(page.shown(NAME)).status_code == 200
+        assert _flags(page.command(), "--tie") == (TIES if switch == "on" else [])
+
+
+def test_the_symmetry_check_passes_on_the_reason_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """開跑前檢查說得出白話原因時，原因跟著講、點名畫面上的那一區，不露面片代號；講的是程式的話（英文、路徑）就照舊只講沒過。"""
+    from aosr.gradient import start_config
+
+    scheme, design = _scheme(), _design()
+
+    def refused(text: str) -> str:
+        def broken(*_: object, **__: object) -> object:
+            raise ValueError(text)
+
+        monkeypatch.setattr(start_config, "start_configuration", broken)
+        with pytest.raises(PlanRefused, match="左右對稱開著") as caught:
+            plan_search(scheme, design, DirectRequest(), SETTINGS)
+        return str(caught.value)
+
+    said = refused("面 x0@a 方案原本的牆已經是貼在原牆上的構造，不能再貼一層")
+    assert "前牆「a」方案原本的牆已經是貼在原牆上的構造，不能再貼一層" in said and "@" not in said
+    for text in ("面 x0@a 的 layer1.thickness_m 不對", "讀不到 /srv/房間/表", "preset id 不認識：x"):
+        assert refused(text) == "左右對稱開著，但這份設定開跑前檢查沒過，先看不了兩區的設定一不一樣；先改好再開"
+
+
 # 命令列照產品跑到要起計算行程那一步，換成就地核那一份輸入（跟計算行程開跑時同一支），核過了就停，不切網格、不求解。
 _CLI = f"""
 import sys

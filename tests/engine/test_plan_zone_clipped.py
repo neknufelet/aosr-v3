@@ -153,6 +153,25 @@ def test_the_engine_lays_out_what_the_page_planned_around_a_zero_area_zone(hung:
     assert list(setup.starts) == ["x0"] and {surface_id(key) for key, (places, _) in cuts.slabs.items() if places} == {"x0"}
 
 
+def test_a_lining_on_a_zone_with_no_wall_in_the_room_is_left_alone() -> None:
+    """房外那一區不會搜：上面貼著的不當成要換掉的舊貼層，連同房裡一起貼著、要搜的那一面時，只拆房裡那一面（#2260）。"""
+    from aosr.gradient.direct_plan import lined_surfaces
+    from aosr.gui.gradient_plan import wall_start
+    from aosr.gui.zone_design import DesignSettings
+
+    scheme = _outside_ceiling(PASTED_100MM)
+    design = DesignSettings.model_validate({"scheme_id": "clipped-out", "zones": {
+        "x0": {"whole_wall": {"mode": "search"}}, "ceiling": {"a": {"mode": "search"}}}})
+    assert wall_start(scheme, design) == (scheme, design)
+    document = scheme.model_dump(mode="json")
+    zone, = document["scene"]["surface_zones_by_wall"]["x0"]
+    wall, zone["material"] = zone["material"], {**PASTED_100MM, "wall": zone["material"]}
+    lined = type(scheme).model_validate(document)
+    assert lined_surfaces(lined) == ("x0",)
+    found = wall_start(lined, design)[0].model_dump(mode="json")["scene"]["surface_zones_by_wall"]
+    assert found["x0"][0]["material"] == wall and found["ceiling"] == document["scene"]["surface_zones_by_wall"]["ceiling"]
+
+
 def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None:
     """房外搜尋區的範圍不交給命令列重核，房內搜尋區的範圍照帶。"""
     from aosr.config.material_gradient import load_material_gradient_settings

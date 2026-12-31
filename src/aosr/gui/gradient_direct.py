@@ -45,7 +45,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.direct_cuts import WallCuts, wall_cuts
-from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, bare_start, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
@@ -262,7 +262,7 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
         device=plan.request.device, max_steps=plan.request.max_steps, allowed_targets=plan.allowed, ties=plan.ties, ranges=plan.ranges)
     try:
-        room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
+        room = checked_room(bare_start(scheme, inputs), capabilities=load_capabilities(jobs.capabilities),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
         fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
         setup = search_setup(room, inputs, this_run(materials, inputs, fixed))

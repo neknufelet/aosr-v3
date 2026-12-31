@@ -3,12 +3,15 @@
 命令列開跑、接續、終點與網頁預覽都走 :func:`search_setup` 這一支，所以四個地方看到的是同一組設定。起跑設計、准用清單、可調範圍、
 深度上限與左右成對照 :func:`aosr.gradient.start_config.start_configuration`，這裡不另寫規則。
 
+要搜的片牆上已經貼著一層時（採用過一次最佳化的方案），先拆回背後那面原牆再開始（:func:`bare_start`，#2260）：新材料取代舊的那一層，
+不往上再疊。固定的片原樣留著；方案檔不改。
+
 網頁行程在預覽時就叫這一支，所以**不准載入 JAX**，也不切網格、不求解。
 """
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, Protocol
 
@@ -27,9 +30,11 @@ from aosr.gradient.start_config import presets_table, start_configuration
 from aosr.gradient.surface_design import SurfaceDesign, design_template_material
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry
+from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import (
     PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
 )
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.reporting.scheme import Scheme, load_scheme
 from aosr.reporting.scheme_coordinates import (
     PairInputs, scheme_absent_patches, scheme_narrow_patches, scheme_patch_keys, scheme_points, wall_materials_from_inputs,
@@ -131,6 +136,59 @@ def product_tables(capabilities_path: Path) -> tuple[CapabilityTable, Directivit
     return load_capabilities(capabilities_path), load_directivity_defaults(config_path("directivity_defaults.toml"))
 
 
+def _zones_of(scheme: Scheme) -> dict[str, SurfaceZone]:
+    """面片代號 → 方案那一區：六面外框（整面一區就是牆名），接著切了分區的斜牆。"""
+    plan = scheme.scene.plan
+    walls: list[tuple[str, Sequence[SurfaceZone]]] = [*(scheme.scene.surface_zones_by_wall or {}).items()]
+    walls += [] if plan is None else [(str(corner), cells) for corner, cells in (plan.corner_zones or {}).items()]
+    return {f"{wall}@{zone.id}" if isinstance(zone, RectangleZone) else wall: zone for wall, zones in walls for zone in zones}
+
+
+def lined_surfaces(scheme: Scheme) -> tuple[str, ...]:
+    """方案裡已經貼著一層（貼在原牆上）、房間裡也真的有牆面的那幾片。沒有牆面的（整塊在切角外、窄到併進隔壁）交給搜尋也不會搜，
+    照固定的片辦（:func:`_tables_in_room`）：貼著的不拆，撐不起貼材的窄區照舊在開跑前點名。"""
+    lined = [name for name, zone in _zones_of(scheme).items() if isinstance(zone.material, MountedOnWall)]
+    if not lined:
+        return ()
+    try:
+        absent = {surface_id(key) for key in scheme_absent_patches(scheme)}
+    except ValueError:  # 房間殼排不出來：後面核方案那一步自己會講原因
+        absent = set()
+    return tuple(name for name in lined if name not in absent)
+
+
+def without_linings(scheme: Scheme, walls: Mapping[str, MaterialScattering | None]) -> Scheme:
+    """``walls`` 點名的片拆掉貼上去的那一層、換回背後那面原牆；值是原牆自己的散射係數（貼著的時候那一片帶的是貼層的），None 是沒帶。
+    只拆一層，沒點名的片一格都不動；沒有可拆的就交回同一個物件。"""
+    found = _zones_of(scheme)
+    bare = {name: zone.model_copy(update={"material": zone.material.wall, "scattering": walls[name]})
+            for name, zone in found.items() if name in walls and isinstance(zone.material, MountedOnWall)}
+    if not bare:
+        return scheme
+
+    def laid(wall: str, zones: Sequence[SurfaceZone]) -> tuple[SurfaceZone, ...]:
+        return tuple(bare.get(f"{wall}@{zone.id}" if isinstance(zone, RectangleZone) else wall, zone) for zone in zones)
+
+    scene, plan = scheme.scene, scheme.scene.plan
+    changes: dict[str, object] = {"surface_zones_by_wall": {
+        wall: laid(wall, zones) for wall, zones in (scene.surface_zones_by_wall or {}).items()} or None}
+    if plan is not None and plan.corner_zones:
+        changes["plan"] = plan.model_copy(update={"corner_zones": {
+            corner: laid(str(corner), cells) for corner, cells in plan.corner_zones.items()}})
+    # 整份重新驗過：拆完六面都是固定阻抗時，方案格式自己折回六個數字，跟從沒貼過的那一份同一種寫法。
+    return Scheme.model_validate(scheme.model_copy(update={"scene": scene.model_copy(update=changes)}).model_dump())
+
+
+def bare_start(scheme: Scheme, inputs: SearchInputs) -> Scheme:
+    """貼在原牆上的搜尋從哪一份方案開始：要搜的片已經貼著一層就拆回原牆，固定的片原樣。不用拆就是同一個物件。
+    方案檔沒寫貼層背後那面牆自己的散射，拆回來的照那一面牆的；網頁另有紀錄，先照紀錄放回再叫這一支（``gradient_plan.wall_start``）。"""
+    lined = lined_surfaces(scheme) if inputs.mount == MOUNT_ON_WALL else ()
+    if not lined:
+        return scheme
+    fixed = expanded_fixed_surfaces(inputs.fixed_surfaces, tuple(surface_id(key) for key in scheme_patch_keys(scheme)))
+    return without_linings(scheme, {name: None for name in lined if name not in fixed})
+
+
 def checked_room(scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults, purpose: str) -> SearchRoom:
     """方案照正式評分的驗證核過，讀出每一片原本的牆。切了角卻沒給材料的斜牆照那一側側牆補上，跟網頁存方案那一支同一條。"""
     pinned = pinned_corner_materials(scheme, capabilities=capabilities, directivity=directivity)
@@ -224,9 +282,9 @@ def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMateri
 
 
 def planned(scheme: Scheme, inputs: SearchInputs) -> SearchSetup:
-    """方案＋輸入 → 設定，兩步一次做完。"""
+    """方案＋輸入 → 設定，一次做完：要搜的片先拆回原牆（:func:`bare_start`），再核方案、排設定。"""
     capabilities, directivity = product_tables(Path(inputs.capabilities_path))
-    return search_setup(checked_room(scheme, capabilities=capabilities, directivity=directivity, purpose=inputs.purpose), inputs,
+    return search_setup(checked_room(bare_start(scheme, inputs), capabilities=capabilities, directivity=directivity, purpose=inputs.purpose), inputs,
                         snapshot_materials(inputs))
 
 
