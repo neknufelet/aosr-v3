@@ -21,6 +21,15 @@
   --batch`` 讀內容，路徑取 rev-list 記的那一個。刪掉檔案不會讓歷史裡那一顆消失，所以
   歷史那一筆**紅不掉**（主線 ruleset 不准改寫歷史），只能具名放行。
 
+**合併請求可以只讀新增的提交（#2252），其他一律讀全部歷史。** 全歷史要跑近兩分鐘，而同一段歷史主線那一跑
+已經整段讀過。所以只有 :func:`_proven_clean` 逐條證得出來的時候，歷史那一層才改成只讀
+「主線整跑成功的那顆提交」之後每一顆新提交碰過的每個檔（含合併提交、含加進來又刪掉的）：
+是 ``pull_request`` 事件、起點是主線整跑成功的提交（雲端的耗時前置工作找出來、用 ``AOSR_SECRETS_CLEAN_SHA``
+傳進來）、起點是目標分支那顆的祖先、目標分支與分支頂端都在現在這棵樹的歷史裡，而且從起點到現在
+（含還沒提交的改動）沒有人動過 :data:`TOOL_PATHS`——判準、程式或工具一變，舊歷史就要用新的尺重讀。
+少一條就讀全部，理由印在 ``history_mode=`` 那一行。現在這棵樹兩種模式都整棵掃。
+推主線、夜間、手動與本機永遠讀全部歷史；別條還沒合併的分支由它自己的合併請求與主線那一跑讀到。
+
 **淺 clone 一律回 2。** ``git rev-parse --is-shallow-repository`` 是 true，就代表這一跑根本
 看不到舊提交——實測過：一個「加進來又刪掉」的金鑰，在完整的樹裡 ``rev-list --objects --all``
 列得出那顆 blob，在 ``--depth 1`` 的淺 clone 裡整顆不見。這種時候「掃過全歷史」是假話，
@@ -61,6 +70,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from governance.exit_codes import TEMP_REPO_QUIET_CONFIG, ToolBroken, make_temp_dir, note, run
+from governance.git_range import BASE_ENV, EVENT_ENV, HEAD_ENV, PULL_REQUEST_EVENT
 from governance.loader import EXEMPTION_KEYS, RULES_DIR
 
 # 這張卡的 id。名單與樣式只從「id 是這個」的那張卡讀（為什麼不用 check 欄，見模組說明）。
@@ -115,6 +125,15 @@ DROPPED_GIT_ENV = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
 FIXTURE_DATE = "2026-01-01T00:00:00+00:00"
+
+# 主線整跑成功、所以全歷史已經掃乾淨的那顆提交；只有雲端的合併請求會帶（#2252，verify.yml 密碼掃描那一步）。
+CLEAN_SHA_ENV = "AOSR_SECRETS_CLEAN_SHA"
+FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+# 從乾淨起點到現在動過這些，就等於換了一把尺（判準、這支程式與它用到的零件、起點怎麼找、直譯器與套件）。
+# 刻意整個資料夾算，不列「這支檢查用到哪幾支」的清單：清單漏一支就是一個安靜的洞。
+TOOL_PATHS = ("governance", ".github", "uv.lock", "pyproject.toml", ".python-version")
+# git 的樹裡，子模組那一種項目指的是別的 repo 的提交，不是內容。
+GITLINK_MODE = "160000"
 
 # 報告用的標籤：這一筆命中是在現在這棵樹，還是在歷史裡。
 WHERE_TREE = "這棵樹"
@@ -441,8 +460,35 @@ def _assert_not_shallow(work_tree: Path) -> None:
         )
 
 
-def _history_blobs(work_tree: Path) -> list[tuple[str, str, bytes]]:
-    """歷史裡每一顆帶路徑的 blob：(sha, 路徑, 內容)。同一顆只算一次。"""
+def _proven_clean(work_tree: Path) -> tuple[str, str]:
+    """合併請求准不准只讀新增提交：准就回（起點提交號, 說明），不准就回（空字串, 為什麼）。
+
+    每一條都是「證得出來才准」：環境變數缺、不是完整提交號、物件不在、順序不對，全部退回讀全歷史。"""
+    event = os.environ.get(EVENT_ENV, "").strip()
+    if event != PULL_REQUEST_EVENT:
+        return "", f"不是合併請求（事件 {event or '沒有'}）"
+    named = {name: os.environ.get(name, "").strip() for name in (CLEAN_SHA_ENV, BASE_ENV, HEAD_ENV)}
+    for name, value in named.items():
+        if not FULL_SHA_RE.fullmatch(value):
+            return "", f"{name} 不是完整的提交號（{value!r}）"
+    clean, base, head = named.values()
+    for older, newer in ((clean, base), (base, "HEAD"), (head, "HEAD")):
+        # 0 是祖先、1 不是；128 是那顆物件不在這裡，一樣證不出來。
+        if _git(["merge-base", "--is-ancestor", older, newer], work_tree,
+                what=f"問 {older[:9]} 是不是 {newer[:9]} 的祖先", allow=(0, 1, 128)).returncode:
+            return "", f"證不出 {older[:9]} 是 {newer[:9]} 的祖先"
+    # 兩種都問：逐顆提交（改完又改回來也算），以及起點跟現在工作樹的差（合併提交自己帶的、還沒提交的）。
+    touched = _git_out(["rev-list", "--full-history", f"{clean}..HEAD", "--", *TOOL_PATHS], work_tree,
+                       what="問起點之後有沒有提交動過工具與規則")
+    differs = _git_out(["diff", "--name-only", clean, "--", *TOOL_PATHS], work_tree,
+                       what="比起點與現在的工具與規則")
+    if touched.strip() or differs.strip():
+        return "", f"起點 {clean[:9]} 之後動過工具或規則（{'、'.join(TOOL_PATHS)} 之一）"
+    return clean, f"起點 {clean} 是主線整跑成功的提交"
+
+
+def _all_objects(work_tree: Path) -> list[tuple[str, str]]:
+    """全部歷史裡每一顆帶路徑的物件：(sha, 路徑)。同一顆只算一次，路徑取第一個。"""
     listing = _git_out(
         ["rev-list", "--objects", "--all"], work_tree, what="列舉歷史裡走得到的每一顆物件"
     )
@@ -458,16 +504,51 @@ def _history_blobs(work_tree: Path) -> list[tuple[str, str, bytes]]:
             f"{work_tree} 的歷史裡一顆帶路徑的物件都沒有"
             "——沒掃到任何歷史，「歷史裡沒有機密」這句話不算數"
         )
-    order = sorted(paths)
+    return sorted(paths.items())
+
+
+def _new_objects(work_tree: Path, clean: str) -> list[tuple[str, str]]:
+    """起點之後每一顆提交、對它每一個父提交，新增或改過的每個檔：(sha, 路徑)。
+
+    刻意逐顆提交比，不用「起點走不到的物件」那種列法：舊內容換成 ``.env`` 這種檔名時沒有新物件，
+    那種列法看不到。合併提交對每個父提交都比，所以只在合併時冒出來的內容也在裡面。"""
+    commits = _git_out(["rev-list", f"{clean}..HEAD"], work_tree, what="列舉起點之後的提交")
+    raw = _git(["diff-tree", "--stdin", "--no-commit-id", "--root", "-r", "-m", "--raw", "--no-renames", "-z"], work_tree,
+               what="列舉起點之後每顆提交碰過的檔", stdin=commits).stdout.decode("utf-8", "replace")
+    fields = raw.split("\0")
+    if fields.pop() or len(fields) % 2:
+        raise ToolBroken("起點之後的提交差異讀到一半就斷了，我沒看懂就不出結論")
+    found: set[tuple[str, str]] = set()
+    for meta, rel in zip(fields[::2], fields[1::2], strict=True):
+        parts = meta.removeprefix(":").split(" ")
+        if not meta.startswith(":") or len(parts) != len(("舊型別", "新型別", "舊", "新", "狀態")) or not rel:
+            raise ToolBroken(f"起點之後的提交差異有一筆我沒看懂：{meta!r}")
+        if set(parts[3]) != {"0"} and parts[1] != GITLINK_MODE:  # 新的那一邊全零是刪除，沒有內容可掃
+            found.add((parts[3], rel))
+    return sorted(found)
+
+
+def _history_blobs(work_tree: Path, *, declared: bool) -> list[tuple[str, str, bytes]]:
+    """歷史那一層要掃的內容：(sha, 路徑, 內容)。樣本宣告的歷史（``declared``）永遠整段讀，不看環境變數。"""
+    clean, why = ("", "樣本宣告的歷史") if declared else _proven_clean(work_tree)
+    objects = _new_objects(work_tree, clean) if clean else []
+    if clean and not objects:
+        clean, why = "", f"起點 {clean[:9]} 之後一個檔都沒列到，分不出是真的沒有還是列錯了"
+    note(f"history_mode={'new-commits' if clean else 'full'}：{why}")
+    return _blob_bodies(work_tree, objects if clean else _all_objects(work_tree))
+
+
+def _blob_bodies(work_tree: Path, objects: list[tuple[str, str]]) -> list[tuple[str, str, bytes]]:
+    """一次讀完那些物件的內容，留下 blob。``objects`` 要照 sha 排好；同一顆可以帶好幾個路徑。"""
     raw = _git(
         ["cat-file", "--batch"],
         work_tree,
         what="讀歷史裡那些物件的內容",
-        stdin="\n".join(order) + "\n",
+        stdin="\n".join(sha for sha, _ in objects) + "\n",
     ).stdout
     out: list[tuple[str, str, bytes]] = []
     position = 0
-    for sha in order:
+    for sha, rel in objects:
         newline = raw.find(b"\n", position)
         if newline < 0:
             raise ToolBroken(f"讀 {sha[:9]} 的時候 cat-file 的輸出斷在半路，我沒看懂就不出結論")
@@ -482,7 +563,7 @@ def _history_blobs(work_tree: Path) -> list[tuple[str, str, bytes]]:
         body = raw[position : position + size]
         position += size + len("\n")
         if header[1] == "blob":
-            out.append((sha, paths[sha], body))
+            out.append((sha, rel, body))
     return out
 
 
@@ -681,7 +762,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     work_tree, cleanup = _resolve_history(scan_root)
     try:
         _assert_not_shallow(work_tree)
-        blobs = _history_blobs(work_tree)
+        blobs = _history_blobs(work_tree, declared=work_tree != scan_root)
         for sha, rel, body in blobs:
             if any(rel.startswith(prefix) for prefix in exempt):
                 continue
