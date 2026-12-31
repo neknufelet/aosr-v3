@@ -30,7 +30,7 @@ from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._direct_gui_cases import (
     JOBS, NEVER_MATCHES, RUNS, DirectTab, _direct_computing, _direct_data, _direct_ended, _direct_exported, _direct_folder, _direct_follow, _direct_jobs,
     _direct_open, _direct_press, _direct_recalculated, _direct_room, _direct_searched, _direct_site, _direct_stopped, _direct_tab, _direct_visit,
-    _direct_zone, _flags, _hold, _pause, _polled, _release, _reply_from, _same_path, _until, browser as browser,
+    _direct_zone, _flags, _flush, _hold, _pause, _polled, _release, _reply_from, _same_path, _until, browser as browser,
 )
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, SEARCH, STATUS, Record, _design, _scheme
@@ -172,6 +172,24 @@ def test_a_whole_day_from_start_to_the_result_page(browser: Browser, tmp_path: P
         assert [len(tab.sent(action)) for action in ("start", "resume", "endpoint", "adopt")] == [1, 2, 1, 1]
 
 
+def test_the_room_name_on_a_result_page_changes_the_moment_its_scheme_is_known(browser: Browser, tmp_path: Path) -> None:
+    """結果頁右上角的房間名：頂列早就問完、這一筆結果最後才回，也在知道是哪一份的那一刻就換，不停在上次打開的那一間等下一次更新。"""
+    run, name = "f" * 32, "another-room"
+    with _direct_visit(browser, _direct_data(tmp_path), FakeLauncher(), missed=(404,)) as tab:  # 404：下面扣住的那一筆
+        page, shown = tab.page, tab.page.locator("#room-menu-button .room-name")
+        page.route(_same_path(f"/api/runs/{run}"), lambda route: route.fulfill(json={"scheme_id": name}))
+        held = _hold(page, f"/api/results/{run}")
+        page.goto(f"{tab.base}/results/{run}")
+        _until(page, lambda: held)
+        page.clock.pause_at(cast(float, page.evaluate("Date.now()")) / 1000 + 1)  # 之後不會再有更新來順手重畫
+        for _ in range(2):
+            _flush(page)
+            _until(page, lambda: tab.waiting == {held[0].request})
+        expect(shown).to_have_text(NAME)
+        held[0].fulfill(status=404, json={"run_failed": True, "error": "考卷：沒有寫出結果"})
+        expect(shown).to_have_text(name)
+
+
 def test_going_on_by_itself_is_on_by_default_and_the_page_says_doing(browser: Browser, tmp_path: Path) -> None:
     """自動接著做預設勾著、送得出去；兩步之間寫「正在做」、右下角還是只有那一顆、紀錄在「正在跑」；機器在兩步中間重開就講沒接下去；
     取消勾選就不送。"""
@@ -272,6 +290,8 @@ def test_every_state_has_one_main_button_and_records_group_by_what_is_left(brows
             expect(page.locator("#again-line")).to_be_visible(visible=name not in ("new", "in04"))
             if name == "edited":
                 expect(page.locator(SMALL)).to_contain_text("03 後來改過，這次照當時的貼法收尾")
+            if name == "in04":
+                _until(page, lambda: tab.missed)  # 跟原牆比的那一問回完才換頁：還在路上就走，瀏覽器會收掉它（#2237）
             if name == "failed":
                 expect(page.locator(SMALL)).to_contain_text("計算途中出錯，沒算成。")
                 page.locator("#plan-foot .finish-log").click()
@@ -462,10 +482,13 @@ def test_the_card_that_blocks_is_named_and_the_chosen_card_survives_a_failed_upd
         card.select_option("1")
         pick_record(page, old)
         expect(page.locator("#job-resume")).to_be_enabled()
+        _pause(page)
+        tab.settled()  # 選卡、點紀錄時問的清單與預覽都回完：還在路上的那一份會先說卡 1 忙，鈕就先停用了（#2237）
         launcher.active.add(ELSEWHERE)  # 別處剛開，這一頁還不知道
         page.locator("#job-resume").click()
         expect(page.locator("#job-message")).to_have_text(re.compile(r"卡 1 .*等它做完或先停掉"))
         assert len(launcher.launched) == 1
+        page.clock.resume()
         launcher.active.clear()
         _polled(page)
         back_to_map(page)  # 剛才已經說要另開一次，回到圖就是開始前

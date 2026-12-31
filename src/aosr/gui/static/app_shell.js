@@ -181,6 +181,8 @@ window.durationWords = (seconds) => {
     // 02 換讀別份方案不換頁：那一頁把名字寫進 #ss-scheme-name 的那一刻跟著換。
     const named = document.getElementById("ss-scheme-name");
     if (named) new MutationObserver(drawRoom).observe(named, {childList: true, characterData: true, subtree: true});
+    // 結果頁讀完才知道是哪一份（results.js 寫在 body 的 data-scheme）：寫上去的那一刻跟著換，不停在上次打開的那一間等下一次輪詢（#2237）。
+    new MutationObserver(drawRoom).observe(document.body, {attributes: true, attributeFilter: ["data-scheme"]});
     // 頁內換房只改網址、不換頁（最佳化材料頁自己的下拉）：網址一改，頂列的房名與小方點跟著換，不等下一次輪詢或開選單。
     for (const act of ["pushState", "replaceState"]) {
       const change = history[act];
