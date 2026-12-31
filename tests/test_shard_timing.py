@@ -8,7 +8,7 @@ import pytest
 
 from governance import shard_timing as subject
 from governance.exit_codes import ToolBroken
-from governance.verify_shards import Group, Registry, Spread, load_registry, render_inputs
+from governance.verify_shards import Group, Registry, Spread, load_registry, shard_args
 from tests.test_verify_shards import write_registry
 
 FILES = tuple(f'tests/test_{letter}.py' for letter in 'abcdefghij')
@@ -48,13 +48,12 @@ def test_invalid_seconds_are_rejected(tmp_path: Path, seconds: float) -> None:
 
 def test_fallback_is_the_original_registry_and_path_hash(tmp_path: Path) -> None:
     registry = registry_at(tmp_path)
-    nodes = [f'{file}::test_one' for file in FILES]
     snapshot = subject.fallback('a' * 40, '找不到成功那一跑')
     assert snapshot['timing_source'] == 'fallback'
     assert snapshot['reason'] == '找不到成功那一跑'
     assignments = subject.from_snapshot(FILES, registry, snapshot)
     for shard in registry.shards:
-        assert render_inputs(nodes, registry, shard, assignments=assignments) == render_inputs(nodes, registry, shard)
+        assert shard_args(FILES, registry, shard, assignments=assignments) == shard_args(FILES, registry, shard)
 
 
 def test_same_snapshot_yields_same_plan_in_five_preparations(tmp_path: Path) -> None:
@@ -135,10 +134,10 @@ def test_prepare_and_seal_preserve_timing_plan(tmp_path: Path) -> None:
     hashes = set()
     for shard in registry.shards:
         out = tmp_path / shard / 'shard'
-        prepare([f'{file}::test_one' for file in FILES], registry, shard, out, timing=snapshot)
+        prepare(FILES, registry, shard, out, timing=snapshot)
         seal(registry, shard, out, env=ENV | {'GITHUB_JOB': shard}, head=lambda: 'b' * 40)
         manifest = json.loads((out / 'manifest.json').read_text())
-        assert manifest['schema'] == 3
+        assert manifest['schema'] == 5
         assert manifest['timing_source'] == 'history'
         assert manifest['timing']['run_id'] == '42'
         hashes.add(manifest['assignment_sha256'])
@@ -258,7 +257,7 @@ def test_five_shard_finalizer_rejects_upstream_failure(tmp_path: Path, result: s
     import json
     from governance.checks import green_shard_evidence as green
     registry = registry_at(tmp_path)
-    needs = {shard: {'result': 'success'} for shard in registry.shards}
+    needs = {job: {'result': 'success'} for job in (*registry.collectors, *registry.shards)}
     assert green.needs_problems(json.dumps(needs), registry) == []
     needs['shard-e']['result'] = result
     assert green.needs_problems(json.dumps(needs), registry) == [f"片 shard-e needs.result={result!r}，預期 'success'"]
@@ -278,9 +277,8 @@ def test_zero_seconds_ties_prefer_fewer_files_before_shard_name(
     assigned = subject.assign(FILES, registry, dict.fromkeys(FILES, 0.0))
     assert assigned == expected
     assert subject.assign(tuple(reversed(FILES)), registry, dict.fromkeys(reversed(FILES), 0.0)) == expected
-    nodes = [f'{file}::test_one' for file in FILES]
     for shard in registry.shards:
-        assert render_inputs(nodes, registry, shard, assignments=assigned).args.splitlines() == sorted(
+        assert shard_args(FILES, registry, shard, assignments=assigned).splitlines() == sorted(
             file for file, owner in expected.items() if owner == shard)
 
 
@@ -545,10 +543,8 @@ def test_narrow_plan_gives_every_shard_a_test_and_runs_nothing_else(tmp_path: Pa
     assigned = subject.from_snapshot(FILES, registry, narrow_snapshot(tests, source))
     assert set(assigned) == set(tests) and set(assigned.values()) == set(registry.shards)
     selected, narrow = subject.chosen(FILES, registry, narrow_snapshot(tests, source))
-    nodes = [f'{file}::test_one' for file in FILES]
-    parts = [render_inputs(nodes, narrow, shard, assignments=assigned, selected=selected) for shard in registry.shards]
-    assert sorted(file for part in parts for file in part.args.splitlines()) == sorted(tests)
-    assert {part.expected for part in parts} == {'\n'.join(sorted(nodes)) + '\n'}, '窄檔位仍要封全套清點'
+    parts = [shard_args(FILES, narrow, shard, assignments=assigned, selected=selected) for shard in registry.shards]
+    assert sorted(file for part in parts for file in part.splitlines()) == sorted(tests)
 
 
 def test_narrow_plan_keeps_selected_group_members_together(tmp_path: Path) -> None:
@@ -602,16 +598,18 @@ def reseal(part: Path, name: str, content: bytes) -> None:
     import json
     (part / 'shard' / name).write_bytes(content)
     digest = {'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
-    path = part / 'steps' / 'pytest.json' if name == 'junit.xml' else part / 'shard' / 'manifest.json'
-    row = json.loads(path.read_text())
-    row['output' if name == 'junit.xml' else 'expected'].update(digest)
-    path.write_text(json.dumps(row))
+    changes = [('steps', 'pytest', 'output')] if name == 'junit.xml' else [('steps', 'prepare', 'output'), ('shard', 'manifest', 'expected')]
+    for folder, stem, key in changes:
+        path = part / folder / f'{stem}.json'
+        row = json.loads(path.read_text())
+        row[key].update(digest)
+        path.write_text(json.dumps(row))
 
 
 @pytest.mark.parametrize('fault,word', [('missing', '漏題'), ('skipped', '沒有跳過'), ('failed', '沒有失敗'),
-                                        ('extra', '不明題'), ('floor', '登記的地板是 60'), ('file-gone', '一題都沒有')])
+                                        ('extra', '不明題'), ('duplicated', '片內重複'), ('floor', '登記的地板是 60'), ('file-gone', '一題都沒有')])
 def test_narrow_tier_keeps_every_green_rule(tmp_path: Path, fault: str, word: str) -> None:
-    """少跑考卷之後，少一題、跳過、失敗、多跑沒選的檔、全套清點掉到地板下、整支檔收不到，一樣都要紅。"""
+    """少跑考卷之後，少一題、跳過、失敗、多跑沒選的檔、同一題跑兩次、全套清點掉到地板下、整支檔收不到，一樣都要紅。"""
     import shutil
     from xml.etree import ElementTree as ET
     root = tmp_path / 'control'
@@ -628,6 +626,9 @@ def test_narrow_tier_keeps_every_green_rule(tmp_path: Path, fault: str, word: st
         ET.SubElement(case, 'skipped' if fault == 'skipped' else 'failure')
     elif fault == 'extra':
         ET.SubElement(suite, 'testcase', classname='tests.test_f', name=str(case.get('name')))
+        suite.set('tests', '10')
+    elif fault == 'duplicated':
+        ET.SubElement(suite, 'testcase', dict(case.attrib))
         suite.set('tests', '10')
     reseal(part, 'junit.xml', ET.tostring(tree.getroot()))
     if fault == 'floor':
@@ -649,3 +650,139 @@ def test_plan_tests_must_match_in_every_shard(tmp_path: Path) -> None:
     row['timing']['plan'].update(tier='full', tests=[])
     path.write_text(json.dumps(row))
     assert any('shard-c 耗時來源或分配雜湊不同' in item for item in finalize(root))
+
+
+# ── 收據邊界（#2264 退修）：巢狀假題、自稱全套、清點灌水 ──
+
+def tier_tree(tmp_path: Path, tier: str) -> Path:
+    """三種檔位各一棵本來是綠的樹；docs 由 gui 那棵把兩端的檔位一起改名。"""
+    import json
+    import shutil
+    root = tmp_path / tier
+    shutil.copytree(FIXTURES / 'green-must-be-real-green-green' / ('five-history' if tier == 'full' else 'five-gui'), root)
+    if tier == 'docs':
+        for path in (root / 'governance' / 'fixture-finalizer-run.json', *(root / 'governance/receipts/parts').glob('*shard-*/*/manifest.json')):
+            row = json.loads(path.read_text())
+            row.get('timing', row)['plan'].update(tier='docs', reason='docs only')
+            path.write_text(json.dumps(row))
+    assert finalize(root) == []
+    return root
+
+
+@pytest.mark.parametrize('tier', ['full', 'gui', 'docs'])
+def test_testcase_inside_output_cannot_replace_a_run_test(tmp_path: Path, tier: str) -> None:
+    """一題從 testsuite 直屬搬進輸出欄、題數屬性照報：等於少考一題，三種檔位都要紅。"""
+    from xml.etree import ElementTree as ET
+    root = tier_tree(tmp_path, tier)
+    part = root / 'governance/receipts/parts' / 'receipts-123-2-shard-a'
+    tree = ET.parse(part / 'shard' / 'junit.xml')
+    suite = next(tree.iter('testsuite'))
+    case = next(suite.iter('testcase'))
+    suite.remove(case)
+    ET.SubElement(suite, 'system-out').append(case)
+    reseal(part, 'junit.xml', ET.tostring(tree.getroot()))
+    bad = finalize(root)
+    assert any('testcase 位置' in item for item in bad) and any('漏題' in item for item in bad), bad
+
+
+def declare(root: Path, snapshot: dict[str, object]) -> None:
+    """各片一致改用這份快照：分配、參數檔、實跑與雜湊全部照它重做，只留檔位是不是真的這一格要判。"""
+    import hashlib
+    import json
+    from xml.etree import ElementTree as ET
+    registry = load_registry(root / 'governance/verify-shards.toml')
+    parts = root / 'governance/receipts/parts'
+    rows = [json.loads(line) for line in (parts / 'receipts-123-2-collect-1' / 'shard' / 'expected.jsonl').read_text().splitlines()]
+    assigned = subject.from_snapshot(tuple(sorted({row['file'] for row in rows})), registry, snapshot)
+    for shard in registry.shards:
+        part = parts / f'receipts-123-2-{shard}'
+        mine = [row for row in rows if assigned.get(row['file']) == shard]
+        args = ''.join(f'{file}\n' for file in sorted({row['file'] for row in mine})).encode()
+        (part / 'shard' / 'pytest.args').write_bytes(args)
+        path = part / 'shard' / 'manifest.json'
+        manifest = json.loads(path.read_text()) | {'timing': snapshot, 'assignment_sha256': subject.assignment_hash(assigned)}
+        manifest['args'].update(sha256=hashlib.sha256(args).hexdigest(), bytes=len(args))
+        path.write_text(json.dumps(manifest))
+        suite = ET.Element('testsuite', tests=str(len(mine)), failures='0', errors='0', skipped='0')
+        for row in mine:
+            ET.SubElement(suite, 'testcase', classname=row['classname'], name=row['name'])
+        reseal(part, 'junit.xml', ET.tostring(suite))
+
+
+def sealed_snapshot(root: Path) -> dict[str, object]:
+    import json
+    path = root / 'governance/receipts/parts' / 'receipts-123-2-shard-a' / 'shard' / 'manifest.json'
+    return dict(json.loads(path.read_text())['timing'])
+
+
+CLAIM = {'tier': 'full', 'reason': '自稱全套', 'tests': []}
+
+
+@pytest.mark.parametrize('tier', ['docs', 'gui'])
+def test_claiming_full_when_the_plan_is_narrow_is_red(tmp_path: Path, tier: str) -> None:
+    """差異該走窄檔位，各片卻一致自稱全套、連沒選中的檔也考了：收尾重算不成立就紅。"""
+    root = tier_tree(tmp_path, tier)
+    declare(root, sealed_snapshot(root) | {'plan': CLAIM})
+    bad = finalize(root)
+    assert len(bad) == 1 and "各片自稱檔位 'full'" in bad[0] and f'重算是 {tier!r}' in bad[0], bad
+
+
+@pytest.mark.parametrize('why', ['diff', 'no-seconds', 'too-few', 'unreadable', 'absent-plan'])
+def test_full_that_the_rules_really_ask_for_is_green(tmp_path: Path, why: str) -> None:
+    """正式升全套的條件都照舊放行：差異命中全套、選中的檔沒有歷史秒數、不夠每片一支、差異讀不到；沒帶計畫照全套判。"""
+    import json
+    root = tier_tree(tmp_path, 'gui')
+    snapshot = sealed_snapshot(root) | {'plan': CLAIM}
+    path = root / 'governance' / 'fixture-finalizer-run.json'
+    row = json.loads(path.read_text())
+    if why == 'diff':
+        row['plan'] = {'tier': 'full', 'reason': '升全套：改到共用底座', 'tests': []}
+    elif why == 'no-seconds':
+        snapshot['times'] = {str(Path('tests') / 'test_f.py'): 1.0}
+    elif why == 'too-few':
+        row['plan']['tests'] = row['plan']['tests'][:4]
+    elif why == 'unreadable':
+        del row['plan']
+    else:
+        del snapshot['plan']
+    path.write_text(json.dumps(row))
+    declare(root, snapshot)
+    assert finalize(root) == []
+
+
+@pytest.mark.parametrize('tier', ['full', 'gui', 'docs'])
+@pytest.mark.parametrize('case', ['short', 'ghost', 'present', 'uncollected', 'nameless'])
+def test_collected_files_must_be_the_real_exam_tree(tmp_path: Path, tier: str, case: str) -> None:
+    """地板看全套清點：兩份清點一起多列不存在的檔、或真的檔底下沒有題名的一題，都不准替少掉的題補數；真的補了那支檔才算。"""
+    import json
+    root = tier_tree(tmp_path, 'gui' if tier == 'full' else tier)
+    listed = (root / 'governance/receipts/parts' / 'receipts-123-2-collect-1' / 'shard' / 'expected.jsonl').read_bytes().splitlines(keepends=True)
+    kept = [line for line in listed if b'test_f' not in line]
+    kept += [line for line in listed if b'test_f' in line][:4]
+    assert len(kept) == 49
+    if case in ('ghost', 'present'):
+        kept.append(kept[0].replace(b'test_a', b'test_z'))
+    if case == 'nameless':
+        kept.append(json.dumps({'nodeid': f"{Path('tests') / 'test_f.py'}::TestClass::", 'file': str(Path('tests') / 'test_f.py'),
+                                'classname': 'tests.test_f.TestClass', 'name': ''}, separators=(',', ':')).encode() + b'\n')
+    if case in ('present', 'uncollected'):
+        (root / 'tests' / 'test_z.py').write_text('def test_0():\n    pass\n')
+    for collector in ('collect-1', 'collect-2'):
+        reseal(root / 'governance/receipts/parts' / f'receipts-123-2-{collector}', 'expected.jsonl', b''.join(kept))
+    if tier == 'full':
+        path = root / 'governance' / 'fixture-finalizer-run.json'
+        path.write_text(json.dumps(json.loads(path.read_text()) | {'plan': CLAIM}))
+        declare(root, sealed_snapshot(root) | {'plan': CLAIM})
+    if case == 'nameless':
+        with pytest.raises(ToolBroken, match='第 50 行.name: 預期非空單行字串'):
+            finalize(root)
+        return
+    bad = finalize(root)
+    stranger = str(Path('tests') / 'test_z.py')
+    if case == 'present':
+        assert bad == []
+    elif case == 'short':
+        assert bad and all('登記的地板是 50' in item for item in bad), bad
+    else:
+        word = '考卷樹沒有這支檔' if case == 'ghost' else '清點一題都沒有'
+        assert len(bad) == 1 and f'{word} {[stranger]!r}' in bad[0], bad

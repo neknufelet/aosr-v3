@@ -15,7 +15,10 @@ import pytest
 from governance.checks import green_shard_evidence as green
 from governance.exit_codes import ToolBroken
 from tests.test_green_shard_evidence import bundle as bundle
-from tests.test_green_shard_evidence import EXPECTED, STEPS, Bundle, args_bytes, expected, fragment, provenance, roots, rewrite_manifest
+from tests.test_green_shard_evidence import (
+    EXPECTED, NODES, STEPS, Bundle, args_bytes, both, expected, fragment, listing, provenance, recorder, rewrite_manifest,
+    roots,
+)
 
 
 @pytest.mark.parametrize('raw', ['{', '[]', 'null', '{"shard-a": {}}', '{"shard-a": {"result": 0}}'])
@@ -28,7 +31,7 @@ def test_needs_malformed(bundle: Bundle, raw: str) -> None:
 @pytest.mark.parametrize('target', ['download', 'part', 'evidence', 'file', 'other-subtree', 'steps'])
 def test_symlinks_never_followed(bundle: Bundle, tmp_path: Path, target: str) -> None:
     path = {'download': bundle.download, 'part': bundle.parts['shard-a'], 'evidence': bundle.root(),
-            'file': bundle.root() / 'expected.txt', 'other-subtree': bundle.parts['shard-a'] / 'cloud',
+            'file': bundle.root() / 'pytest.args', 'other-subtree': bundle.parts['shard-a'] / 'cloud',
             'steps': bundle.parts['shard-a'] / 'steps'}[target]
     real = tmp_path / 'real'
     if path.exists():
@@ -113,7 +116,7 @@ def test_download_unreadable(bundle: Bundle) -> None:
 
 
 def test_expected_filename_is_directory(bundle: Bundle) -> None:
-    path = bundle.root() / 'expected.txt'
+    path = bundle.root('collect-1') / 'expected.jsonl'
     path.unlink()
     path.mkdir()
     with pytest.raises(ToolBroken, match='一般檔案'):
@@ -135,7 +138,7 @@ def test_manifest_unreadable(bundle: Bundle) -> None:
 
 
 @pytest.mark.parametrize('field,value', [('schema', 0), ('schema', 1), ('schema', 3), ('schema', True), ('job', 7),
-                                        ('expected', []), ('expected', {'path': 'x', 'bytes': 0, 'sha256': 7})])
+                                        ('args', []), ('args', {'path': 'x', 'bytes': 0, 'sha256': 7})])
 def test_manifest_field_shape_or_schema(bundle: Bundle, field: str, value: object) -> None:
     rewrite_manifest(bundle, field, value)
     with pytest.raises(ToolBroken, match=field):
@@ -188,22 +191,26 @@ def test_steps_shape_cannot_be_guessed(bundle: Bundle, steps: object) -> None:
 
 @pytest.mark.parametrize('raw,word', [(b'', '空'), (b'\xff\n', 'UTF-8'), (EXPECTED.replace(b'\n', b'\r\n'), 'CR'),
                                     (EXPECTED[:-1], '換行'), (b'\n' + EXPECTED, '空行'),
-                                    (EXPECTED + EXPECTED, '重複'), (b'\n'.join(reversed(EXPECTED.splitlines())) + b'\n', '排序')])
+                                    (EXPECTED + EXPECTED, '重複'), (NODES[0].encode() + b'\n', 'JSON'),
+                                    (EXPECTED.replace(b'"name":"test_b"', b'"name":"test_c"'), '對不上'),
+                                    (EXPECTED.replace(b'"file":"tests/test_shard_seal.py"', b'"file":"tests/test_verify_shards.py"'), '對不上'),
+                                    (EXPECTED.replace(b',"name":"test_b"', b''), '鍵')])
 def test_expected_bad_format(bundle: Bundle, raw: bytes, word: str) -> None:
     with pytest.raises(ToolBroken, match=word):
-        green.expected_set({'shard-a': raw, 'shard-b': raw}, bundle.settings, bundle.registry)
+        green.expected_set(both(raw), bundle.settings, bundle.registry)
 
 
-def test_expected_lists_differ_bytewise(bundle: Bundle) -> None:
-    with pytest.raises(ToolBroken, match='逐位元組'):
-        green.expected_set({'shard-a': EXPECTED, 'shard-b': EXPECTED + b'x\n'}, bundle.settings, bundle.registry)
+def test_one_unreadable_listing_is_broken_not_just_different(bundle: Bundle) -> None:
+    """兩份不同而且有一份讀不懂，回工具自壞，不拿讀得懂的那一份代替。"""
+    with pytest.raises(ToolBroken, match='清點 collect-2 expected 第 3 行.*JSON'):
+        green.listing_problems({'collect-1': EXPECTED, 'collect-2': EXPECTED + b'x\n'}, bundle.registry)
 
 
 def test_expected_mapping_collision(bundle: Bundle) -> None:
-    raw = ('\n'.join(('tests/test_verify_shards.py::TestCase.Nested::test_a',
-                      'tests/test_verify_shards.py::TestCase::Nested::test_a')) + '\n').encode()
+    raw = listing(*((f'tests/test_verify_shards.py::{name}::test_a', 'tests/test_verify_shards.py',
+                     'tests.test_verify_shards.TestCase.Nested', 'test_a') for name in ('TestCase.Nested', 'TestCase::Nested')))
     with pytest.raises(ToolBroken, match='撞'):
-        green.expected_set({'shard-a': raw, 'shard-b': raw}, bundle.settings, bundle.registry)
+        green.expected_set(both(raw), bundle.settings, bundle.registry)
 
 
 def test_pytest_version_must_be_revalidated(bundle: Bundle, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,10 +275,10 @@ def test_no_suites_in_memory_is_also_broken(bundle: Bundle) -> None:
 
 @pytest.mark.parametrize('value', ['0', True, -1])
 def test_manifest_file_bytes_wrong_type(bundle: Bundle, value: object) -> None:
-    raw = json.loads((bundle.root() / 'manifest.json').read_text())['expected']
+    raw = json.loads((bundle.root() / 'manifest.json').read_text())['args']
     raw['bytes'] = value
-    rewrite_manifest(bundle, 'expected', raw)
-    with pytest.raises(ToolBroken, match='expected.bytes'):
+    rewrite_manifest(bundle, 'args', raw)
+    with pytest.raises(ToolBroken, match='args.bytes'):
         provenance(bundle)
 
 
@@ -286,7 +293,8 @@ def test_duplicate_json_keys_cannot_hide_evidence(bundle: Bundle, raw: str) -> N
                                         ('artifact_prefix', 'a/b'), ('manifest_schema', True),
                                         ('fragment_schema', 0), ('pytest_version', ''), ('wrapper_command', ''), ('pytest_command', ''),
                                         ('pytest_command', '"'), ('pytest_command', 'echo pytest'),
-                                        ('wrapper_command', '"')])
+                                        ('wrapper_command', '"'), ('collector_manifest_schema', 0),
+                                        ('collect_command', ''), ('collect_command', '"')])
 def test_invalid_settings_are_broken(bundle: Bundle, field: str, value: object) -> None:
     construct = cast(Callable[..., green.FinalizerSettings], replace)
     with pytest.raises(ToolBroken, match=f'settings.{field}'):
@@ -313,15 +321,22 @@ def test_fragment_path_is_not_a_regular_file(bundle: Bundle) -> None:
         green.step_fragment_problems(STEPS, bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry)
 
 
+@pytest.mark.parametrize('child', ['', 'uv run pytest $EXTRA', 'uv run pytest `args`', 'uv run pytest tests/*.py', 'uv run pytest > log'])
+def test_child_command_that_cannot_be_compared_is_broken(bundle: Bundle, child: str) -> None:
+    """片段記的是展開後的命令；流程檔寫了變數、萬用字元或導向就對不回去，講不出來就不判。"""
+    with pytest.raises(ToolBroken, match='子命令是空的或帶 shell 展開字元'):
+        green.step_fragment_problems([recorder('pytest', child)], bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry)
+
+
 def test_duplicate_recorder_names_are_ambiguous(bundle: Bundle) -> None:
     with pytest.raises(ToolBroken, match='同名'):
         green.step_fragment_problems(STEPS + STEPS, bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry)
 
 
 def test_expected_nodeid_without_item_is_broken(bundle: Bundle) -> None:
-    raw = b'tests/test_verify_shards.py\n'
+    raw = listing(('tests/test_verify_shards.py', 'tests/test_verify_shards.py', 'tests', 'test_verify_shards.py'))
     with pytest.raises(ToolBroken, match='nodeid'):
-        green.expected_set({'shard-a': raw, 'shard-b': raw}, bundle.settings, bundle.registry)
+        green.expected_set(both(raw), bundle.settings, bundle.registry)
 
 
 def test_empty_junit_part_attributes_are_broken() -> None:
@@ -358,12 +373,12 @@ def test_step_fragment_own_identity_shape(bundle: Bundle, change: str) -> None:
 
 
 @pytest.mark.parametrize('change', ['missing', 'extra'])
-def test_expected_keys_equal_registered_shards(bundle: Bundle, change: str) -> None:
-    """只送一片或多送外片，都不能宣稱讀懂全套。"""
-    lists = {shard: EXPECTED for shard in bundle.registry.shards}
+def test_expected_keys_equal_registered_collectors(bundle: Bundle, change: str) -> None:
+    """只送一份清點或多送外人的清單，都不能宣稱讀懂全套。"""
+    lists = both(EXPECTED)
     if change == 'missing':
-        lists.pop('shard-b')
+        lists.pop('collect-2')
     else:
-        lists['shard-x'] = EXPECTED
+        lists['shard-a'] = EXPECTED
     with pytest.raises(ToolBroken, match='expected.*鍵集合'):
         green.expected_set(lists, bundle.settings, bundle.registry)

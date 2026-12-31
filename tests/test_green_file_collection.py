@@ -124,8 +124,7 @@ def test_finalizer_receipt_reports_the_uncollected_file() -> None:
     root = FIXTURES / 'green-must-be-real-green' / 'case-test-file-collected-nowhere'
     bad = check(root, _files(root))
     assert bad, '收尾漏接整支考卷檔未收集的判準'
-    assert all(MISSING in item and '一題都沒有' in item for item in bad), bad
-    assert all("2 片合併 ['shard-a', 'shard-b'] junit.xml" in item for item in bad), bad
+    assert len(bad) == 1 and f'考卷樹裡有、清點一題都沒有 {[MISSING]!r}' in bad[0], bad
 
 
 def test_python_files_override_is_tool_broken() -> None:

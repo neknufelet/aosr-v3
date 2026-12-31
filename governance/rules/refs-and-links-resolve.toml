@@ -109,7 +109,7 @@ reason = "刻意指向 repo 外、2026-10-14 已刪除的備份：清空重來�
 path = "/etc/apt/sources.list.d"
 reason = "雲端執行器預裝套件源目錄（停用微軟套件源步驟的工作目錄，執行器外部絕對路徑，#1324）。"
 [by_design.cited_in]
-".github/workflows/verify.yml" = 12
+".github/workflows/verify.yml" = 14
 ".github/workflows/browser-flake-nightly.yml" = 2
 
 
@@ -133,8 +133,14 @@ reason = "分片正式考卷的執行期產物，抄寫員在結束當下綁定�
 ".github/workflows/verify.yml" = 24
 
 [[by_design]]
+path = "governance/receipts/shard/expected.jsonl"
+reason = "兩個獨立清點工作（#2264）的執行期產物：逐題清單，抄寫員在清點結束當下綁定雜湊，收尾要兩份逐位元組相同；不進版控；拿掉清點工作時 verify 不再引它，這一筆就會紅、要連卡一起改。"
+[by_design.cited_in]
+".github/workflows/verify.yml" = 2
+
+[[by_design]]
 path = "governance/receipts/shard/pytest.args"
-reason = "分片清點當下產生的考卷參數檔，執行期由清點工具新建，收尾重算逐位元組核對；不進版控；切換或取消分片時 verify 不再引它，這一筆就會紅、要連卡一起改。"
+reason = "分片準備當下產生的考卷參數檔，執行期由準備工具新建，收尾重算逐位元組核對；不進版控；切換或取消分片時 verify 不再引它，這一筆就會紅、要連卡一起改。"
 [by_design.cited_in]
 ".github/workflows/verify.yml" = 12
 

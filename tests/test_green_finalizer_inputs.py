@@ -25,7 +25,12 @@ WORKFLOW_PATH = Path('.github') / 'workflows' / 'verify-shards.yml'
 RUN_PATH = 'governance/fixture-finalizer-run.json'
 KEYS = ('finalizer_needs_env', 'fixture_finalizer_run_file', 'shard_registry', 'parts_dir',
         'artifact_root', 'artifact_prefix', 'steps_subdir', 'manifest_schema', 'fragment_schema',
-        'pytest_version', 'wrapper_command', 'pytest_command', 'junit_binding_message')
+        'pytest_version', 'wrapper_command', 'pytest_command', 'junit_binding_message',
+        'collector_manifest_schema', 'collect_command')
+# 上游每一包：兩份清點與兩片，各自要交的證據檔。
+JOBS = {'collect-1': '清點', 'collect-2': '清點', 'shard-a': '片', 'shard-b': '片'}
+PACKAGES = [f'receipts-123-2-{job}' for job in JOBS]
+EVIDENCE = {'清點': ['expected.jsonl', 'manifest.json'], '片': ['junit.xml', 'manifest.json', 'pytest.args']}
 
 
 def part_path(root: Path, shard: str) -> Path:
@@ -63,7 +68,7 @@ def test_setting_blank_string_is_broken(control: Path, key: str, value: str) -> 
         subject.check(control, files(control))
 
 
-@pytest.mark.parametrize('key', ['manifest_schema', 'fragment_schema'])
+@pytest.mark.parametrize('key', ['manifest_schema', 'fragment_schema', 'collector_manifest_schema'])
 @pytest.mark.parametrize('value', ['0', '-1', 'true', '1.5'])
 def test_setting_schema_requires_positive_integer(control: Path, key: str, value: str) -> None:
     rewrite_setting(control, key, value)
@@ -182,7 +187,7 @@ def test_empty_trigger_enters_finalizer_then_is_broken(git_sandbox: GitSandbox, 
     resolved = finalizer.resolve_run(git_sandbox.root, settings)
     assert resolved is not None
     with pytest.raises(ToolBroken, match='needs.*JSON'):
-        finalizer.judge(load_card(control / SETTINGS_PATH, control), control, settings, resolved, subject._judge_receipt)
+        finalizer.judge(load_card(control / SETTINGS_PATH, control), control, settings, resolved, subject._judge_receipt, ())
 
 
 @pytest.mark.parametrize('field,value,word', [('top', [], '頂層'), ('extra', 'x', '鍵'), ('env', [], 'env'),
@@ -252,8 +257,8 @@ def test_workflow_path_must_be_within_repository(control: Path, value: str) -> N
 
 
 @pytest.mark.parametrize('content,word', [('[', 'YAML'), ('[]', '表'), ('jobs: []', 'jobs'),
-                                       ('jobs: {elsewhere: {steps: []}}', 'shard-a.*steps'),
-                                       ('jobs: {shard-a: {steps: 7}, shard-b: {steps: []}}', 'shard-a.*steps')])
+                                       ('jobs: {elsewhere: {steps: []}}', '清點 collect-1.*steps'),
+                                       ('jobs: {collect-1: {steps: []}, collect-2: {steps: []}, shard-a: {steps: 7}, shard-b: {steps: []}}', 'shard-a.*steps')])
 def test_workflow_cannot_be_guessed(control: Path, content: str, word: str) -> None:
     (control / WORKFLOW_PATH).write_text(content)
     with pytest.raises(ToolBroken, match=word):
@@ -286,7 +291,8 @@ def test_finalizer_input_read_error_is_broken(control: Path, monkeypatch: pytest
     paths = {'card': control / SETTINGS_PATH, 'fixture': control / RUN_PATH,
              'registry': control / 'governance/verify-shards.toml',
              'fragment': part_path(control, 'shard-a') / 'steps' / 'pytest.json'}
-    for key, filename in [('expected', 'expected.txt'), ('args', 'pytest.args'), ('junit', 'junit.xml'), ('manifest', 'manifest.json')]:
+    paths['expected'] = part_path(control, 'collect-2') / 'shard' / 'expected.jsonl'
+    for key, filename in [('args', 'pytest.args'), ('junit', 'junit.xml'), ('manifest', 'manifest.json')]:
         paths[key] = part_path(control, 'shard-a') / 'shard' / filename
     original_bytes, original_text = Path.read_bytes, Path.read_text
     def read_bytes(path: Path) -> bytes:
@@ -300,10 +306,11 @@ def test_finalizer_input_read_error_is_broken(control: Path, monkeypatch: pytest
     # 卡載入器本來會跳過壞卡；單獨讀設定才能驗出此一讀檔邊界。
     from governance.checks import green_finalizer_mode as finalizer
     card = load_card(control / SETTINGS_PATH, control)
+    exams = sorted(path.relative_to(control).as_posix() for path in (control / 'tests').rglob('test_*.py'))
     monkeypatch.setattr(Path, 'read_bytes', read_bytes)
     monkeypatch.setattr(Path, 'read_text', read_text)
     with pytest.raises(ToolBroken, match=paths[target].name + '.*(讀不開|讀不到)'):
-        finalizer.finalizer_problems(card, control, subject._judge_receipt)
+        finalizer.finalizer_problems(card, control, subject._judge_receipt, exams)
 
 
 @pytest.mark.parametrize('change', ['missing', 'not-json'])
@@ -340,27 +347,29 @@ def test_head_read_failure_is_broken(git_sandbox: GitSandbox, monkeypatch: pytes
 
 
 @pytest.mark.parametrize('field', ['repository', 'workflow_path', 'workflow_ref', 'event', 'run_id',
-                                 'run_attempt', 'job', 'shard', 'github_sha', 'tested_sha'])
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
+                                 'run_attempt', 'job', 'role', 'github_sha', 'tested_sha'])
+@pytest.mark.parametrize('shard', JOBS)
 def test_manifest_each_identity_field_compares_to_this_run(control: Path, field: str, shard: str) -> None:
     path = part_path(control, shard) / 'shard' / 'manifest.json'
     row = json.loads(path.read_text())
+    if field == 'role':
+        field = 'collector' if shard.startswith('collect') else 'shard'
     row[field] = 'other-identity'
     path.write_text(json.dumps(row))
     bad = subject.check(control, files(control))
-    assert bad and all(f'片 {shard} {path}.{field}=' in item for item in bad), bad
+    assert bad and all(f'{JOBS[shard]} {shard} {path}.{field}=' in item for item in bad), bad
 
 
-@pytest.mark.parametrize('file', ['expected', 'args'])
 @pytest.mark.parametrize('field', ['sha256', 'bytes'])
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
-def test_finalizer_recomputes_each_file_seal(control: Path, file: str, field: str, shard: str) -> None:
+@pytest.mark.parametrize('shard', JOBS)
+def test_finalizer_recomputes_each_file_seal(control: Path, field: str, shard: str) -> None:
+    file = 'expected' if shard.startswith('collect') else 'args'
     path = part_path(control, shard) / 'shard' / 'manifest.json'
     row = json.loads(path.read_text())
     row[file][field] = 'b' * 64 if field == 'sha256' else 0
     path.write_text(json.dumps(row))
     bad = subject.check(control, files(control))
-    assert bad and all(f'片 {shard} {path}.{file}.{field}=' in item for item in bad), bad
+    assert bad and all(f'{JOBS[shard]} {shard} {path}.{file}.{field}=' in item for item in bad), bad
 
 
 def test_registry_is_in_targets(control: Path) -> None:
@@ -434,10 +443,10 @@ def test_junit_plain_shapes_still_read(raw: str) -> None:
     assert ET.tostring(evidence.read_junit(raw.encode(), 'shard-a', 'junit.xml')) == ET.tostring(ET.fromstring(raw))
 
 
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
+@pytest.mark.parametrize('shard', JOBS)
 @pytest.mark.parametrize('result', ['failure', 'cancelled', 'skipped'])
 def test_needs_each_shard_requires_success(control: Path, shard: str, result: str) -> None:
-    """另一片成功不能蓋掉本片的上游失敗、取消或跳過。"""
+    """清點工作跟分片一樣要成功；別的工作成功不能蓋掉本片的上游失敗、取消或跳過。"""
     path = control / RUN_PATH
     row = json.loads(path.read_text())
     needs = json.loads(row['env']['AOSR_FINALIZER_NEEDS'])
@@ -445,37 +454,36 @@ def test_needs_each_shard_requires_success(control: Path, shard: str, result: st
     row['env']['AOSR_FINALIZER_NEEDS'] = json.dumps(needs)
     path.write_text(json.dumps(row))
     bad = subject.check(control, files(control))
-    assert set(bad) == {f'片 {shard} needs.result={result!r}，預期 \'success\''}, bad
+    assert set(bad) == {f'{JOBS[shard]} {shard} needs.result={result!r}，預期 \'success\''}, bad
 
 
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
+@pytest.mark.parametrize('shard', JOBS)
 def test_each_shard_missing_package_is_red(control: Path, shard: str) -> None:
     """只缺本片；略過第二片的包清點會讓這題不再報缺包。"""
     shutil.rmtree(part_path(control, shard))
     bad = subject.check(control, files(control))
-    assert set(bad) == {f"片 {shard} {control / PARTS_PATH}.缺包=None，預期 'receipts-123-2-{shard}'；請整個 workflow 重跑"}, bad
+    assert set(bad) == {f"{JOBS[shard]} {shard} {control / PARTS_PATH}.缺包=None，預期 'receipts-123-2-{shard}'；請整個 workflow 重跑"}, bad
 
 
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
+@pytest.mark.parametrize('shard', JOBS)
 def test_each_shard_previous_attempt_is_not_current(control: Path, shard: str) -> None:
     """只把本片改成上一次嘗試：未登記舊包與本次缺包要同時指出。"""
     part_path(control, shard).rename(control / PARTS_PATH / f'receipts-123-1-{shard}')
     bad = subject.check(control, files(control))
     assert set(bad) == {
-        f"{control / PARTS_PATH}.未登記的包='receipts-123-1-{shard}'，預期 ['receipts-123-2-shard-a', 'receipts-123-2-shard-b']",
-        f"片 {shard} {control / PARTS_PATH}.缺包=None，預期 'receipts-123-2-{shard}'；請整個 workflow 重跑",
+        f"{control / PARTS_PATH}.未登記的包='receipts-123-1-{shard}'，預期 {PACKAGES!r}",
+        f"{JOBS[shard]} {shard} {control / PARTS_PATH}.缺包=None，預期 'receipts-123-2-{shard}'；請整個 workflow 重跑",
     }, bad
 
 
-@pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
-@pytest.mark.parametrize('filename', ['expected.txt', 'manifest.json'])
+@pytest.mark.parametrize('shard,filename', [(job, file) for job, role in JOBS.items() for file in EVIDENCE[role]])
 def test_each_shard_missing_evidence_is_red(control: Path, shard: str, filename: str) -> None:
     """包目錄在，但本片少證據，應先回缺證據紅而非繼續開不存在的檔回 2。"""
     directory = part_path(control, shard) / 'shard'
     (directory / filename).unlink()
     bad = subject.check(control, files(control))
     assert set(bad) == {
-        f"片 {shard} {directory}.缺證據={[filename]!r}，預期 ['expected.txt', 'junit.xml', 'manifest.json', 'pytest.args']",
+        f"{JOBS[shard]} {shard} {directory}.缺證據={[filename]!r}，預期 {EVIDENCE[JOBS[shard]]!r}",
     }, bad
 
 
@@ -525,18 +533,21 @@ def test_each_shard_tests_attribute_is_checked(control: Path, shard: str) -> Non
 
 @pytest.mark.parametrize('shard', ['shard-a', 'shard-b'])
 def test_each_shard_args_bytes_are_checked(control: Path, shard: str) -> None:
-    """只改本片參數檔並重封；雜湊正確仍須與清點重算的本片參數逐位元組相同。"""
+    """只改本片參數檔並重封；雜湊正確仍須與清點重算的本片參數逐位元組相同，多出來的檔也要指名。"""
     directory = part_path(control, shard) / 'shard'
     args = directory / 'pytest.args'
     wanted = args.read_bytes()
-    raw = wanted + (str(Path('tests') / 'test_unknown.py') + '\n').encode()
+    unknown = str(Path('tests') / 'test_unknown.py')
+    raw = wanted + (unknown + '\n').encode()
     args.write_bytes(raw)
     manifest = directory / 'manifest.json'
     row = json.loads(manifest.read_text())
     row['args'].update(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
     manifest.write_text(json.dumps(row))
     bad = subject.check(control, files(control))
-    assert set(bad) == {f'片 {shard} pytest.args.位元組={raw!r}，預期 {wanted!r}'}, bad
+    assert set(bad) == {
+        f'片 {shard} pytest.args.位元組={raw!r}，預期 {wanted!r}',
+        f'分片參數檔合起來跟清點的檔名不同：清點有、沒分給任何一片 []；分給了某一片、清點卻沒有 {[unknown]!r}'}, bad
 
 
 @pytest.mark.parametrize('shard,module', [('shard-a', 'tests.test_a'), ('shard-b', 'tests.test_b')])
@@ -577,15 +588,71 @@ def test_each_shard_fragment_signal_is_checked(control: Path, shard: str) -> Non
 
 def test_expected_blank_line_is_broken(control: Path) -> None:
     """清點清單裡的空行跟空清單是兩種錯：空行另有專屬訊息。"""
-    for shard in ('shard-a', 'shard-b'):
-        directory = part_path(control, shard) / 'shard'
-        (directory / 'expected.txt').write_bytes(b'\n')
-        manifest = directory / 'manifest.json'
-        row = json.loads(manifest.read_text())
-        row['expected'].update(sha256=hashlib.sha256(b'\n').hexdigest(), bytes=1)
-        manifest.write_text(json.dumps(row))
-    with pytest.raises(ToolBroken, match=re.escape("不准空行，實際 ('',)")):
+    for collector in ('collect-1', 'collect-2'):
+        rewrite_listing(control, collector, b'\n')
+    with pytest.raises(ToolBroken, match='清點 collect-1 expected 第 1 行: 不准空行'):
         subject.check(control, files(control))
+
+
+def rewrite_listing(root: Path, collector: str, raw: bytes) -> None:
+    """換掉一份清點清單，封存檔與清點那一步的雜湊一起改對：要紅的是內容，不是位元組對不上。"""
+    part = part_path(root, collector)
+    (part / 'shard' / 'expected.jsonl').write_bytes(raw)
+    for path, key in ((part / 'shard' / 'manifest.json', 'expected'), (part / 'steps' / 'prepare.json', 'output')):
+        row = json.loads(path.read_text())
+        row[key].update(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+        path.write_text(json.dumps(row))
+
+
+@pytest.mark.parametrize('change,words', [
+    ('missing', ('少 1 題', 'test_0')), ('repeated', ('多 1 題', 'test_0')), ('order', ('順序不同', 'test_0'))])
+def test_sealed_but_different_collections_are_red(control: Path, change: str, words: tuple[str, ...]) -> None:
+    """兩份清點各自封得好好的、實跑也全過，只要逐題清單不是同一份就紅。"""
+    lines = (part_path(control, 'collect-2') / 'shard' / 'expected.jsonl').read_bytes().splitlines(keepends=True)
+    changed = {'missing': lines[1:], 'repeated': [*lines, lines[0]], 'order': [lines[1], lines[0], *lines[2:]]}[change]
+    rewrite_listing(control, 'collect-2', b''.join(changed))
+    bad = subject.check(control, files(control))
+    assert len(bad) == 1 and all(word in bad[0] for word in ('清點 collect-1 與 collect-2 的逐題清單不同', *words)), bad
+
+
+@pytest.mark.parametrize('change,word', [('dropped', '不明題'), ('added', '漏題'), ('file', '清點有、沒分給任何一片')])
+def test_run_must_equal_what_both_collections_agree_on(control: Path, change: str, word: str) -> None:
+    """兩份清點一起少一題、多一題、多一支檔：地板還過得去，實跑跟清點差一題照樣紅。"""
+    lines = (part_path(control, 'collect-1') / 'shard' / 'expected.jsonl').read_bytes().splitlines(keepends=True)
+    if change == 'dropped':
+        lines = lines[1:]
+    elif change == 'added':
+        lines.append(lines[0].replace(b'test_0', b'test_new'))
+    else:
+        lines.append(lines[0].replace(b'test_a', b'test_z'))
+        (control / 'tests' / 'test_z.py').write_text('def test_0():\n    pass\n')
+    for collector in ('collect-1', 'collect-2'):
+        rewrite_listing(control, collector, b''.join(lines))
+    bad = subject.check(control, files(control))
+    assert any(word in item for item in bad), bad
+    assert all('登記的地板是' not in item for item in bad), bad
+
+
+@pytest.mark.parametrize('change', ['relabel', 'duplicate-collect'])
+def test_second_collection_cannot_be_a_copy_of_the_first(control: Path, change: str) -> None:
+    """第一份整包複製改標成第二份、或第二份的封存步驟其實又清點了第一份：片段名與雜湊都對得上，也只算一份清點。"""
+    first, second = part_path(control, 'collect-1'), part_path(control, 'collect-2')
+    if change == 'relabel':
+        shutil.copytree(first, second, dirs_exist_ok=True)
+        for path in second.rglob('*.json'):
+            row = json.loads(path.read_text())
+            row['job'] = 'collect-2'
+            if 'collector' in row:
+                row['collector'] = 'collect-2'
+            if path.name == 'prepare.json':
+                row['argv'][-1] = 'collect-2'
+            path.write_text(json.dumps(row))
+    else:
+        path = second / 'steps' / 'seal.json'
+        argv = json.loads((first / 'steps' / 'prepare.json').read_text())['argv']
+        path.write_text(json.dumps(json.loads(path.read_text()) | {'argv': argv}))
+    bad = subject.check(control, files(control))
+    assert bad and all('清點 collect-2' in item and 'seal.json.argv=' in item for item in bad), bad
 
 
 @pytest.mark.parametrize(('job', 'trigger', 'broken'), [
@@ -619,7 +686,7 @@ def test_real_git_root_finalizer_and_shard_modes(
         'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '2',
     }
     if trigger:
-        env[settings.finalizer_needs_env] = '{"shard-a":{"result":"success"},"shard-b":{"result":"success"}}'
+        env[settings.finalizer_needs_env] = json.dumps({name: {'result': 'success'} for name in JOBS})
     monkeypatch.setattr(finalizer, 'process_env', lambda: env)
     monkeypatch.setattr(finalizer, 'git_head', lambda scan_root: head)
     if broken:
