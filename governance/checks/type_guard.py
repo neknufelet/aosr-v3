@@ -454,7 +454,7 @@ def _snapshot(scan_root: Path, config: Path, rels: list[str]) -> Snapshot | None
 
 
 def _module_paths(rows: Snapshot) -> dict[str, set[str]]:
-    """同一個模組可以住在 ``x.py``、``x.pyi`` 或 ``x/__init__.py``：模組 → 它住在哪幾支檔。"""
+    """同一個模組可以住在程式檔、存根檔或同名資料夾的 ``__init__`` 檔：模組 → 它住在哪幾支檔。"""
     modules: dict[str, set[str]] = {}
     for name in rows:
         modules.setdefault(name.rpartition(".")[0].removesuffix("/__init__"), set()).add(name)
