@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
 from aosr.gui.app import GuiSettings, create_app
 
@@ -85,3 +86,15 @@ def test_2261_every_page_answers_304_and_other_replies_are_left_alone(tmp_path: 
         code, headers, body = _plain(client, SCRIPT, accept_encoding="gzip", range="bytes=0-9")
         assert code == 206 and len(body) == 10 and "content-encoding" not in headers
         assert _plain(client, f"/static/{'none.js'}", accept_encoding="gzip", if_none_match="*")[0] == 404
+
+
+def test_2261_a_server_that_offers_to_read_files_itself_still_gets_the_content(tmp_path: Path) -> None:
+    """有些伺服器宣告「只給路徑、我自己讀檔」：照樣交出壓好的內容，不能只剩一個沒有開頭的回應。"""
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path))
+
+    async def offering(scope: Scope, receive: Receive, send: Send) -> None:
+        await app({**scope, "extensions": {"http.response.pathsend": {}}} if scope["type"] == "http" else scope, receive, send)
+
+    with TestClient(offering, base_url="http://localhost") as client:
+        code, headers, body = _plain(client, SCRIPT, accept_encoding="gzip")
+    assert code == 200 and headers["content-encoding"] == "gzip" and gzip.decompress(body)

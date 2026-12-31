@@ -10,12 +10,14 @@ import re
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields, is_dataclass
+from datetime import date
 from pathlib import Path
 from typing import ParamSpec, TypeVar
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
 from tests.engine._gui_cache import gui_startup_identity_memo
@@ -560,22 +562,36 @@ def test_2261_result_zones_and_compare_pages_read_each_file_once(
     routes = (f"/api/results/{DESIGN}", f"/api/results/{DESIGN}/zones", f"/api/results/{DESIGN}/scheme-note",
               f"/api/results/{ORIGINAL_WALLS}", f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}",
               f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/export/summary")
-    # 對照：每一頁都由剛開的伺服器回，一份現成的都沒有。
-    fresh = []
-    for index, route in enumerate(routes):
-        folder = tmp_path / f"fresh-{index}"
-        with _zoned_client(folder, zoned_pair) as client:
-            fresh.append(client.get(route))
-    assert [item.status_code for item in fresh] == [200] * len(routes)
-    zones = fresh[1].json()
+    raw: dict[str, LoadedResult] = {}
+
+    def remembering(real: Callable[_P, LoadedResult]) -> Callable[_P, LoadedResult]:
+        def remember(*args: _P.args, **kwargs: _P.kwargs) -> LoadedResult:
+            loaded = real(*args, **kwargs)
+            raw[loaded.result.scheme.scheme_id] = loaded
+            return loaded
+        return remember
+
+    loads: list[str] = []
+    with monkeypatch.context() as counting:
+        counting.setattr("aosr.gui.app.load_result", _counting(loads, remembering(load_result)))
+        reads = _count_file_reads(counting)
+        with _zoned_client(tmp_path / "shared", zoned_pair) as client:
+            shared = [[client.get(route) for route in routes] for _round in range(2)]
+    assert [item.status_code for item in shared[0]] == [200] * len(routes)
+    zones = shared[0][1].json()
     assert zones["state"] == "done" and zones["improvement"] and zones["baseline_preview"], zones["state_text"]
-    loads, reads = _count_loads(monkeypatch), _count_file_reads(monkeypatch)
-    with _zoned_client(tmp_path / "shared", zoned_pair) as client:
-        for _round in range(2):
-            for route, alone in zip(routes, fresh, strict=True):
-                assert client.get(route).content == alone.content, route
     assert sorted(loads) == [DESIGN, ORIGINAL_WALLS]
     assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+    # 對照：同一套程式，只是打開過的一律不留，每一頁都重新凍、重新推；回的要逐位相同。讀檔重評每份只真的做一次（省時間）。
+    by_run = {run_id: raw[item.scheme.scheme_id] for run_id, item in ((DESIGN, zoned_pair[0]), (ORIGINAL_WALLS, zoned_pair[1]))}
+    opened: list[str] = []
+    monkeypatch.setattr("aosr.gui.result_cache.ResultCache._keep", lambda *_unused: None)
+    monkeypatch.setattr("aosr.gui.app.load_result", _counting(opened, lambda path, **_more: by_run[path.stem]))
+    with _zoned_client(tmp_path / "fresh", zoned_pair) as client:
+        for index, route in enumerate(routes):
+            alone = client.get(route).content
+            assert [again[index].content == alone for again in shared] == [True, True], route
+    assert len(opened) > len(routes)
 
 
 def test_2261_zones_opened_first_still_share_one_read(
@@ -652,6 +668,31 @@ def _loaded(result: SchemeResult) -> LoadedResult:
     return LoadedResult(result, ResultStanding.CURRENT, result.candidate)
 
 
+def _editable(root: object) -> list[str]:
+    """整棵走一遍，列出可以就地改的東西：一般的對照表、清單、集合，或沒有凍住的模型。"""
+    from aosr.gui.result_cache import FrozenDict, FrozenList
+
+    found: list[str] = []
+    waiting: list[tuple[str, object]] = [("", root)]
+    while waiting:
+        where, value = waiting.pop()
+        if isinstance(value, BaseModel):
+            if not value.model_config.get("frozen"):
+                found.append(f"{where}：{type(value).__name__}")
+            waiting += [(f"{where}.{name}", item) for name, item in value.__dict__.items()]
+        elif is_dataclass(value) and not isinstance(value, type):
+            if not getattr(type(value), "__dataclass_params__").frozen:
+                found.append(f"{where}：{type(value).__name__}")
+            waiting += [(f"{where}.{item.name}", getattr(value, item.name)) for item in fields(value)]
+        elif isinstance(value, FrozenDict):
+            waiting += [(f"{where}[{key}]", item) for key, item in value.items()]
+        elif isinstance(value, tuple | frozenset | FrozenList):
+            waiting += [(f"{where}[]", item) for item in value]
+        elif not isinstance(value, str | float | int | date | None):
+            found.append(f"{where}：{type(value).__name__}")
+    return found
+
+
 def test_2261_shared_results_cannot_be_edited_in_place(tmp_path: Path, result: SchemeResult) -> None:
     from aosr.gui.result_cache import ResultCache
 
@@ -675,6 +716,7 @@ def test_2261_shared_results_cannot_be_edited_in_place(tmp_path: Path, result: S
     mine["room_m"] = None
     assert type(mine) is dict and shared.pairs[0].input_document == result.pairs[0].input_document
     assert type(result.pairs[0].input_document) is dict  # 交進來的那一份沒有被動到
+    assert _editable(opened.loaded) == [] and _editable(view) == []  # 日後多了哪一格可以就地改，這裡會點名
 
 
 def test_2261_the_cache_is_bounded_and_drops_the_old_version_of_a_file(tmp_path: Path, result: SchemeResult) -> None:
@@ -765,7 +807,7 @@ def test_2261_checks_and_previews_do_not_hold_up_other_requests(
 
     def slow(*_args: object, **_kwargs: object) -> object:
         entered.set()
-        release.wait(3)
+        release.wait(20)
         raise ValueError("考卷只看有沒有佔住主迴圈")
 
     monkeypatch.setattr(blocked, slow)

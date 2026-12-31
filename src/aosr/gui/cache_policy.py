@@ -85,7 +85,9 @@ class FileDelivery:
                 if not message.get("more_body", False):
                     await self._send_file(Headers(scope=scope), held, bytes(body), send)
 
-        await self.app(scope, receive, deliver)
+        # 有些伺服器准應用程式只交路徑、自己去讀檔：那樣這裡就看不到內容，所以不往裡面傳這一項。
+        extensions = {name: value for name, value in (scope.get("extensions") or {}).items() if name != "http.response.pathsend"}
+        await self.app({**scope, "extensions": extensions}, receive, deliver)
 
     async def _send_file(self, asked: Headers, start: Message, body: bytes, send: Send) -> None:
         digest = hashlib.sha256(body).hexdigest()
