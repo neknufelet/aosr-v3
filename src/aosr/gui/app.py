@@ -34,6 +34,7 @@ from aosr.gui.archive_delete import ArchiveDelete, delete_response
 from aosr.gui.cache_policy import FileDelivery, ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GpuCards, GradientJobs, Launcher, SystemdLauncher, gradient_routes
+from aosr.gui.gradient_resumable import _WEIGHING
 from aosr.gui.search_job_routes import SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus
@@ -218,6 +219,15 @@ def _result_paths(data_dir: Path) -> list[Path]:
     return sorted((path for path in (data_dir / "results").glob("*.json")
                    if RUN_ID.fullmatch(path.stem)),
                   key=lambda item: item.stat().st_mtime_ns, reverse=True)
+
+
+def _load_jax_whole() -> str:
+    """第一次讀回結果會載入 JAX（要一兩秒）。拿著量程式身分的那把鎖先載完：別的請求那時去量，會看到載到一半的 JAX、
+    當成量不出來，最佳化材料那一頁就停在「程式正在更新」（#2261 把讀回提早到一開頁，正好撞上）。回載到的版本。"""
+    with _WEIGHING:
+        import jax
+
+        return jax.__version__
 
 
 class GuiHandlers:
@@ -803,6 +813,7 @@ class GuiHandlers:
         return statuses, notices, ({"run_notices": notices} if notices else {})
 
     def _load_result(self, path: Path, targets: Path) -> LoadedResult:
+        _load_jax_whole()
         return load_result(path, capabilities=self.capabilities, directivity=self.directivity,
                            quality_targets_path=targets, physics_identity=self.startup_physics_identity)
 

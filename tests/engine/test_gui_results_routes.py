@@ -7,6 +7,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -827,6 +829,46 @@ def test_2261_checks_and_previews_do_not_hold_up_other_requests(
             return labels.status_code == 200 and answered_first
 
     assert asyncio.run(ask())
+
+
+_HALF_LOADED = """
+import sys, threading
+from pathlib import Path
+from aosr.config.paths import config_path
+from aosr.gui import app as gui
+from aosr.gui.gradient_resumable import program_now
+
+handlers = gui.GuiHandlers(gui.GuiSettings(engine_commit="a" * 40, data_dir=Path(sys.argv[1])))
+half, weighed = threading.Event(), threading.Event()
+
+class Half:
+    def find_spec(self, name, path=None, target=None):
+        if name.startswith("jax."):
+            sys.meta_path.remove(self)
+            half.set()
+            weighed.wait(1)
+
+def first_read(*_args, **_more):
+    import jax.numpy
+
+assert "jax" not in sys.modules
+sys.meta_path.insert(0, Half())
+gui.load_result = first_read
+reading = threading.Thread(target=handlers._load_result, args=(Path("a.json"), Path("b.toml")))
+reading.start()
+assert half.wait(60)
+found = program_now(config_path("capabilities.toml"))
+weighed.set()
+reading.join()
+print("量到了" if found is not None else "量不出來")
+"""
+
+
+def test_2261_opening_a_result_first_does_not_make_the_program_look_like_it_is_changing(tmp_path: Path) -> None:
+    """伺服器剛開、第一次讀回結果正在載入計算函式庫（JAX）：同一刻去量程式身分的（工作清單、最佳化材料那一頁）等它載完，
+    不會看到載到一半的樣子，就跟使用者說「程式正在更新」。要一個還沒載過 JAX 的行程，所以另開一支。"""
+    ran = subprocess.run([sys.executable, "-c", _HALF_LOADED, str(tmp_path)], capture_output=True, text=True, timeout=120, check=True)
+    assert ran.stdout.strip() == "量到了", ran.stderr
 
 
 # ---- #2263：看得懂的方案名、短備註與顯示平滑 ----
