@@ -548,7 +548,7 @@ def test_the_drawn_smoothing_is_the_scoring_one(tmp_path: Path, width: str, octa
         own, = _smoothed(client, width, frequencies[::2], list(levels[::2]))
         assert merged[::2] == own and set(merged[1::2]) == {None}
         assert _smoothed(client, width, frequencies[:3], [None, None, None]) == [[None, None, None]]
-    assert max(smoothed[1:-1]) < max(levels)  # type: ignore[type-var]  # 真的有變平
+    assert max(value for value in smoothed[1:-1] if value is not None) < max(levels)  # 真的有變平
 
 
 @pytest.mark.parametrize("changed", [

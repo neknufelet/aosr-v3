@@ -98,10 +98,11 @@ def _size(zone: RectangleZone) -> str:
 def _faces(scheme: Scheme) -> dict[str, Cells]:
     """每一面牆、每一面斜牆各有哪幾區；六面只給阻抗的舊方案一面一區。"""
     scene, plan = scheme.scene, scheme.scene.plan
-    zoned = {**(scene.surface_zones_by_wall or {}), **((plan.corner_zones if plan is not None else None) or {})}
-    faces: dict[str, Cells] = {str(face): {zone.id if isinstance(zone, RectangleZone) else "":
-                                           (zone.material, zone if isinstance(zone, RectangleZone) else None)
-                                           for zone in zones} for face, zones in zoned.items()}
+    faces: dict[str, Cells] = {}
+    for zoned in (scene.surface_zones_by_wall, plan.corner_zones if plan is not None else None):
+        for face, zones in (zoned or {}).items():
+            faces[str(face)] = {zone.id if isinstance(zone, RectangleZone) else "":
+                                (zone.material, zone if isinstance(zone, RectangleZone) else None) for zone in zones}
     for corner, item in ((plan.corner_materials if plan is not None else None) or {}).items():
         faces[str(corner)] = {"": (item.material, None)}
     if scene.surface_zones_by_wall is None:

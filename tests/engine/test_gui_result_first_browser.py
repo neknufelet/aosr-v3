@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import httpx
 from playwright.sync_api import Browser, ConsoleMessage, Page, expect
@@ -58,7 +57,7 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             page.locator('#result-tabs [data-tab="reflect"]').click()
             expect(page.locator("#reflect-chart")).to_be_visible()
             expect(page.locator("#reflect-chart [data-selected=true]")).to_have_count(1)
-            _open_one_caveat(page, unsure)
+            _open_one_caveat(page, [CaveatItem.model_validate(item) for item in unsure])
             # 「逐條路徑 ▸」：打開明細與反射那一摺、捲到它；重新整理還是開著、還在反射分頁；「收起明細」收回去。
             page.locator('#rs-pane [data-more="reflections-fold"]').click()
             expect(page.locator("#result-more")).to_be_visible()
@@ -104,16 +103,16 @@ def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> No
     expect(page.locator("#unsure-assumptions li .rs-tag")).to_have_text([f"N{unsure.index(item) + 1}" for item in assumed])
 
 
-def _open_one_caveat(page: Page, unsure: list[dict[str, Any]]) -> None:
+def _open_one_caveat(page: Page, unsure: list[CaveatItem]) -> None:
     """點哪一條就只開那一條：看到它自己的原因、影響範圍、改善方向，不跳到明細；計算假設預設收著（#2263）。"""
     expect(page.locator("#unsure-assumptions")).not_to_have_attribute("open", "")
     expect(page.locator("#unsure-assumptions li").first).to_be_hidden()
-    first = next(item for item in unsure if item["layer"] == "attention")
+    first = next(item for item in unsure if item.layer == "attention")
     page.locator("#unsure-list .rs-why").first.click()
-    shown = page.locator(f'#unsure-section .rs-caveat[data-code="{first["code"]}"] dl')
+    shown = page.locator(f'#unsure-section .rs-caveat[data-code="{first.code}"] dl')
     expect(shown).to_be_visible()
     expect(shown.locator("dt")).to_have_text(["原因", "影響範圍", "改善方向"])
-    for text in (*first["why"], first["impact"], first["advice"]):
+    for text in (*first.why, first.impact, first.advice):
         expect(shown).to_contain_text(text)
     expect(page.locator("#unsure-section .rs-caveat[open]")).to_have_count(1)
     expect(page.locator("#result-more")).to_be_hidden()

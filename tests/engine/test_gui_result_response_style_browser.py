@@ -1,8 +1,9 @@
 """04 用聲道顏色與線型分辨主位頻響，總覽與不確定仍有各自的內容。"""
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -574,6 +575,12 @@ PLOTTED = """() => {
 }"""
 
 
+def _rough(curve: Sequence[float | None]) -> float:
+    """一條線上相鄰兩點差的總和：越平越小。"""
+    known = [value for value in curve if value is not None]
+    return math.fsum(abs(a - b) for a, b in zip(known, known[1:], strict=False))
+
+
 def _picked(page: Page, choose: Callable[[], object]) -> list[list[float | None]]:
     """做一個動作，等圖重畫，回最後一張圖的資料。"""
     page.evaluate("window.drawn = []")
@@ -600,8 +607,7 @@ def test_smoothing_only_changes_the_drawn_line_and_says_so(treated_page: Page) -
     expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
     after: list[list[float]] = page.evaluate("window.drawn.at(-1)")
     assert after[0] == before[0] and after[1:] != before[1:]
-    rough = lambda curve: sum(abs(a - b) for a, b in zip(curve, curve[1:], strict=False))
-    assert all(rough(new) < rough(old) for new, old in zip(after[1:], before[1:], strict=True))
+    assert all(_rough(new) < _rough(old) for new, old in zip(after[1:], before[1:], strict=True))
     # 數字那幾格不因此改變；相減用的聽位、反射沒有這個選單，低頻有、照樣標；全部明細那張圖跟著同一個選擇。
     page.get_by_role("tab", name="低頻", exact=True).click()
     expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
