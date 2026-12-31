@@ -151,8 +151,15 @@ def test_finalizer_download_selects_exactly_registered_shard_artifacts() -> None
     available = {_artifact_name(step, name, run): name for name, job in jobs.items() for step in _steps(job)
                  if str(step.get('uses', '')).startswith('actions/upload-artifact@')}
     selected: set[str] = set()
+    # 收尾只讀卡上登記的這一個目錄；下載到別處，本機檢查全過、雲端卻到收尾才發現整批缺包。
+    card = tomllib.loads((ROOT / 'governance/rules/green-must-be-real-green.toml').read_text(encoding='utf-8'))
+    parts = card['settings']['parts_dir']
+    assert parts == str(Path('governance') / 'receipts' / 'parts')
+    assert len(downloads) == 2
     for step in downloads:
         options = cast(dict[str, str], step['with'])
+        assert options.get('path') == parts, f'{options}：證據包要下載到收尾讀的 {parts}'
+        assert options.keys() == {'pattern', 'path'}, f'{options}：合併成一包或換別的選法，收尾就認不出各包'
         pattern = _artifact_name({'with': {'name': options['pattern']}}, VERIFY_WORKFLOW, run)
         selected.update(name for artifact, name in available.items() if fnmatch.fnmatchcase(artifact, pattern))
     assert selected == {*_collectors(), *_shards()}

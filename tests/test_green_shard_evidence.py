@@ -26,8 +26,26 @@ ROWS = ('{"nodeid":"tests/test_verify_shards.py::test_a","file":"tests/test_veri
 EXPECTED = ''.join(ROWS).encode()
 COLLECT = 'uv run python -m governance.status.shard_collect --collector'
 WRAPPER = 'uv run python -m governance.status.record_step'
-STEPS = [{'run': WRAPPER + ' --name pytest --out-dir receipts -- uv run pytest'}]
-COLLECT_STEPS = [{'run': WRAPPER + ' --name prepare --out-dir receipts -- ' + COLLECT + ' collect-1'}]
+RUN_PYTEST = (f'uv run pytest @{Path("governance") / "receipts" / "shard" / "pytest.args"}'
+              f' --junitxml={Path("governance") / "receipts" / "shard" / "junit.xml"}')
+SEAL = 'uv run python -m governance.status.shard_seal'
+
+
+def recorder(name: str, command: str) -> dict[str, str]:
+    """流程檔裡一個抄寫步驟。"""
+    return {'run': f'{WRAPPER} --name {name} --out-dir receipts -- {command}'}
+
+
+def steps_of(job: str) -> list[dict[str, str]]:
+    """這個工作在流程檔該有的抄寫步驟，命令手寫。"""
+    if job.startswith('collect'):
+        return [recorder('prepare', f'{COLLECT} {job}'), recorder('seal', f'{SEAL} --collector {job}')]
+    return [recorder('prepare', f'uv run python -m governance.status.shard_prepare --shard {job}'),
+            recorder('pytest', RUN_PYTEST), recorder('seal', f'{SEAL} --shard {job}')]
+
+
+STEPS = steps_of('shard-a')
+COLLECT_STEPS = steps_of('collect-1')
 
 
 @dataclass
@@ -62,6 +80,11 @@ def collect_fragment(collector: str = 'collect-1', content: bytes = EXPECTED) ->
         'name': 'prepare', 'argv': ['uv', 'run', 'python', '-m', 'governance.status.shard_collect', '--collector', collector],
         'output': {'path': str(Path('governance') / 'receipts' / 'shard' / 'expected.jsonl'),
                    'sha256': hashlib.sha256(content).hexdigest(), 'bytes': len(content)}}
+
+
+def plain_fragment(job: str, name: str, command: str) -> dict[str, object]:
+    """不交輸出的那幾步：只有名字與命令不同。"""
+    return fragment(job) | {'name': name, 'argv': command.split(), 'output': None}
 
 
 def listing(*nodes: tuple[str, str, str, str]) -> bytes:
@@ -105,6 +128,9 @@ def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bundle:
         steps = part / settings.steps_subdir
         steps.mkdir()
         (steps / 'pytest.json').write_text(json.dumps(fragment(shard)))
+        (steps / 'prepare.json').write_text(json.dumps(plain_fragment(
+            shard, 'prepare', f'uv run python -m governance.status.shard_prepare --shard {shard}')))
+        (steps / 'seal.json').write_text(json.dumps(plain_fragment(shard, 'seal', f'{SEAL} --shard {shard}')))
         parts[shard] = part
     for collector in registry.collectors:
         part = download / f'receipts-123-2-{collector}'
@@ -115,6 +141,7 @@ def bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bundle:
             'expected': {'path': 'expected.jsonl', 'sha256': hashlib.sha256(EXPECTED).hexdigest(), 'bytes': len(EXPECTED)}}))
         (part / 'steps').mkdir()
         (part / 'steps' / 'prepare.json').write_text(json.dumps(collect_fragment(collector)))
+        (part / 'steps' / 'seal.json').write_text(json.dumps(plain_fragment(collector, 'seal', f'{SEAL} --collector {collector}')))
         parts[collector] = part
     monkeypatch.setattr(metadata, 'version', lambda package: '9.1.1')
     return Bundle(registry, settings, download, parts, own)
@@ -153,9 +180,15 @@ def rewrite_manifest(bundle: Bundle, key: str, value: object, job: str = 'shard-
     path.write_text(json.dumps(raw))
 
 
+def step_problems(bundle: Bundle, job: str, steps: list[dict[str, str]] | None = None) -> list[str]:
+    """拿這個工作自己的步驟核它的片段。"""
+    return green.step_fragment_problems(steps_of(job) if steps is None else steps, bundle.parts[job], job, bundle.own,
+                                        bundle.settings, bundle.registry)
+
+
 def collect_problems(bundle: Bundle, collector: str = 'collect-1') -> list[str]:
     """只考清點工作的步驟片段。"""
-    return green.step_fragment_problems(COLLECT_STEPS, bundle.parts[collector], collector, bundle.own, bundle.settings, bundle.registry)
+    return step_problems(bundle, collector)
 
 
 def judge_card(tmp_path: Path) -> Card:
@@ -173,7 +206,7 @@ def test_all_legal_evidence_is_clean(bundle: Bundle, tmp_path: Path) -> None:
     assert bad == []
     for shard in bundle.registry.shards:
         assert green.provenance_problems(bundle.own, shard, bundle.root(shard), bundle.registry, bundle.settings) == []
-        assert green.step_fragment_problems(STEPS, parts[shard], shard, bundle.own, bundle.settings, bundle.registry) == []
+        assert step_problems(bundle, shard) == []
     for collector in bundle.registry.collectors:
         assert provenance(bundle, collector) == []
         assert collect_problems(bundle, collector) == []
@@ -195,9 +228,8 @@ def test_symlink_above_download_root_is_runner_path(bundle: Bundle, tmp_path: Pa
     parts, bad = green.part_dirs(alias / 'download', bundle.registry, '123', '2', bundle.settings)
     assert bad == []
     for shard, part in parts.items():
-        steps = COLLECT_STEPS if shard in bundle.registry.collectors else STEPS
         assert green.provenance_problems(bundle.own, shard, part / 'shard', bundle.registry, bundle.settings) == []
-        assert green.step_fragment_problems(steps, part, shard, bundle.own, bundle.settings, bundle.registry) == []
+        assert green.step_fragment_problems(steps_of(shard), part, shard, bundle.own, bundle.settings, bundle.registry) == []
 
 
 def test_settings_are_frozen_and_not_defaults(bundle: Bundle) -> None:
@@ -296,6 +328,64 @@ def test_collector_listing_must_come_from_its_own_collection(bundle: Bundle, cha
         (part / 'steps' / 'pytest.json').write_text(json.dumps(fragment('collect-1')))
     (part / 'steps' / 'prepare.json').write_text(json.dumps(row))
     assert any('清點 collect-1' in item and word in item for item in collect_problems(bundle))
+
+
+@pytest.mark.parametrize('job,name,command', [
+    ('collect-2', 'seal', f'{SEAL} --collector collect-1'),
+    ('collect-2', 'seal', f'{COLLECT} collect-1'),
+    ('collect-2', 'seal', f'{COLLECT} collect-2'),
+    ('collect-2', 'seal', f'{SEAL} --shard collect-2'),
+    ('collect-2', 'prepare', f'{SEAL} --collector collect-2'),
+    ('shard-b', 'prepare', 'uv run python -m governance.status.shard_prepare --shard shard-a'),
+    ('shard-b', 'seal', f'{SEAL} --shard shard-a'),
+    ('shard-b', 'seal', f'{COLLECT} collect-1'),
+    ('shard-b', 'pytest', 'true'),
+], ids=['relabel', 'duplicate-collect', 'collect-twice', 'wrong-role', 'swapped', 'other-args', 'other-seal', 'shard-collects', 'no-exam'])
+def test_each_step_must_have_run_its_own_command(bundle: Bundle, job: str, name: str, command: str) -> None:
+    """命令要綁在自己的步驟：第二份清點拿第一份的封存或清點命令來充數，片段名稱齊全也要紅。"""
+    path = bundle.parts[job] / 'steps' / f'{name}.json'
+    path.write_text(json.dumps(json.loads(path.read_text()) | {'argv': command.split()}))
+    bad = step_problems(bundle, job)
+    assert any(job in item and f'{name}.json.argv=' in item and repr(command.split()) in item for item in bad), bad
+
+
+@pytest.mark.parametrize('job,command', [
+    ('collect-1', f'{COLLECT} collect-1'), ('collect-1', f'{COLLECT} collect-2'), ('collect-2', f'{SEAL} --collector collect-2'),
+    ('shard-a', f'{COLLECT} collect-1'), ('shard-a', f'{SEAL} --shard shard-a'),
+    ('collect-1', 'uv run python ' + str(Path('governance') / 'status' / 'shard_collect.py') + ' --collector collect-1')])
+def test_collecting_and_sealing_live_only_in_their_own_step(bundle: Bundle, job: str, command: str) -> None:
+    """流程檔真的多寫一步也不行：清點與封存只准在自己那一步。"""
+    (bundle.parts[job] / 'steps' / 'again.json').write_text(json.dumps(plain_fragment(job, 'again', command)))
+    bad = step_problems(bundle, job, [*steps_of(job), recorder('again', command)])
+    assert any('again.json.argv=' in item and '只准在' in item for item in bad), bad
+
+
+def test_optional_recorded_step_is_allowed(bundle: Bundle) -> None:
+    """影子對帳這種多出來的步驟：流程檔有寫、命令相同就放行；命令不同就紅。"""
+    shadow = 'uv run python -m governance.status.shard_shadow'
+    path = bundle.parts['collect-1'] / 'steps' / 'shard_shadow.json'
+    path.write_text(json.dumps(plain_fragment('collect-1', 'shard_shadow', shadow)))
+    steps = [*steps_of('collect-1'), recorder('shard_shadow', shadow)]
+    assert step_problems(bundle, 'collect-1', steps) == []
+    path.write_text(json.dumps(plain_fragment('collect-1', 'shard_shadow', 'true')))
+    assert any('shard_shadow.json.argv=' in item for item in step_problems(bundle, 'collect-1', steps))
+
+
+@pytest.mark.parametrize('job', ['collect-2', 'shard-b'])
+@pytest.mark.parametrize('name', ['prepare', 'seal'])
+@pytest.mark.parametrize('change', ['gone', 'other-job'])
+def test_workflow_must_give_each_job_its_own_prepare_and_seal(bundle: Bundle, job: str, name: str, change: str) -> None:
+    """流程檔自己寫錯、片段照抄也不行：每個工作都要有備料與封存，而且指自己。"""
+    other = 'collect-1' if job == 'collect-2' else 'shard-a'
+    steps = [step if f'--name {name} ' not in step['run'] else {'run': step['run'].replace(job, other)} for step in steps_of(job)
+             if change == 'other-job' or f'--name {name} ' not in step['run']]
+    path = bundle.parts[job] / 'steps' / f'{name}.json'
+    if change == 'gone':
+        path.unlink()
+    else:
+        path.write_text(path.read_text().replace(f'"--shard", "{job}"', f'"--shard", "{other}"').replace(
+            f'"--collector", "{job}"', f'"--collector", "{other}"'))
+    assert any(f'workflow.{name}.命令=' in item for item in step_problems(bundle, job, steps))
 
 
 @pytest.mark.parametrize('second,words', [
@@ -398,13 +488,16 @@ def test_fragment_names_match_workflow(bundle: Bundle, extra: bool) -> None:
 
 
 def test_recorder_uses_shared_shell_segmentation(bundle: Bundle) -> None:
-    steps = [{'run': '# ' + WRAPPER + ' --name imaginary\n' + WRAPPER + ' \\\n --name "pytest" --out-dir receipts -- uv run pytest && echo "--name foreign"'}]
-    assert green.step_fragment_problems(steps, bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry) == []
+    prepare, _, seal = STEPS
+    steps = [prepare, {'run': '# ' + WRAPPER + ' --name imaginary\n' + WRAPPER + ' \\\n --name "pytest" --out-dir receipts -- '
+                       + RUN_PYTEST + ' && echo "--name foreign"'}, seal]
+    assert step_problems(bundle, 'shard-a', steps) == []
 
 
 def test_child_recorder_string_is_not_another_step(bundle: Bundle) -> None:
-    steps = [{'run': WRAPPER + ' --name pytest --out-dir receipts -- uv run python -m governance.status.record_step --name imaginary'}]
-    assert green.step_fragment_problems(steps, bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry) == []
+    child = 'uv run python -m governance.status.record_step --name imaginary'
+    (bundle.parts['shard-a'] / 'steps' / 'inner.json').write_text(json.dumps(plain_fragment('shard-a', 'inner', child)))
+    assert step_problems(bundle, 'shard-a', [*STEPS, recorder('inner', child)]) == []
 
 
 @pytest.mark.parametrize('change', ['missing', 'unknown', 'within', 'across', 'wrong-shard', 'args', 'args-extra', 'args-empty'])
@@ -443,6 +536,26 @@ def test_collection_error_in_shard_is_red_not_broken(bundle: Bundle) -> None:
     assert 'error' in bad[0] and 'collection failure' in bad[0]
     assert any('不明題' in item for item in bad)
     assert any('漏題' in item and 'test_a' in item for item in bad)
+
+
+@pytest.mark.parametrize('place', ['system-out', 'system-err', 'properties', 'testcase', 'suite-in-output'])
+def test_testcase_outside_its_suite_is_not_a_run_test(bundle: Bundle, tmp_path: Path, place: str) -> None:
+    """埋在輸出欄、屬性或別題裡的 testcase 不是考過的題：不計數，而且自己就是一條紅。"""
+    trees = roots(bundle)
+    first = next(trees['shard-a'].iter('testsuite'))
+    case = next(first.iter('testcase'))
+    first.remove(case)
+    if place == 'suite-in-output':
+        holder = ET.SubElement(ET.SubElement(first, 'system-out'), 'testsuite', tests='0')
+    else:
+        holder = ET.SubElement(first, place, classname='tests.test_verify_shards', name='test_holder')
+    holder.append(case)
+    bad = green.coverage_problems(expected(bundle), trees, args_bytes(bundle), bundle.registry, bundle.settings)
+    assert any('漏題' in item and 'test_a' in item for item in bad), bad
+    assert any('testcase 位置' in item and "('tests.test_verify_shards', 'test_a')" in item for item in bad), bad
+    if place != 'testcase':
+        assert any('tests=1，預期 0' in item for item in green.part_attr_problems(trees, 'junit.xml'))
+    assert any('testcase 位置' in item for item in _judge_receipt(judge_card(tmp_path), 'single', trees['shard-a']))
 
 
 @pytest.mark.parametrize('option', ['-k test_absent', '--deselect=tests/test_verify_shards.py::test_a'])

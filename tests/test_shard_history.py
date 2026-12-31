@@ -333,7 +333,7 @@ def test_all_reads_of_a_run_share_one_retry_budget() -> None:
 
 
 def test_snapshot_carries_the_plan_and_only_the_seconds_it_needs(tmp_path: Path) -> None:
-    from governance.shard_timing import validate_snapshot
+    from governance.shard_timing import validate_snapshot, with_plan
     from governance.verify_shards import load_registry
     from tests.test_verify_shards import write_registry
     registry = load_registry(write_registry(tmp_path))
@@ -342,11 +342,11 @@ def test_snapshot_carries_the_plan_and_only_the_seconds_it_needs(tmp_path: Path)
                                    'times': dict.fromkeys(files, 3.0)}
     chosen = sorted(files[:4])
     plan: dict[str, object] = {'tier': 'gui', 'reason': '測試', 'tests': chosen}
-    packed = subject.with_plan(snapshot, plan, files, registry)
+    packed = with_plan(snapshot, plan, files, registry)
     assert validate_snapshot(packed) and packed['plan'] == plan and packed['times'] == dict.fromkeys(chosen, 3.0)
     # 分不出每片一支、或計畫指到不存在的考卷，都要升全套並寫明理由，秒數原樣留著。
     for tests in ([files[1]], sorted([*files[:3], f'{files[1]}.gone'])):
-        raised = subject.with_plan(snapshot, {**plan, 'tests': tests}, files, registry)
+        raised = with_plan(snapshot, {**plan, 'tests': tests}, files, registry)
         got = raised['plan']
         assert isinstance(got, dict) and got['tier'] == 'full' and '升全套' in got['reason'], raised
         assert raised['times'] == snapshot['times']
@@ -377,19 +377,32 @@ def listing_of(nodes: Iterable[str]) -> bytes:
 def shadow_env(source: str = 'history') -> dict[str, str]:
     snapshot: dict[str, object] = ({'timing_source': 'history', 'run_id': '42', 'sha': SHA, 'reason': '', 'times': {FILES[0]: 1.0}} if source == 'history'
                 else {'timing_source': 'fallback', 'run_id': None, 'sha': SHA, 'reason': '沒有成功主線', 'times': {}})
-    return {'AOSR_TIMING_SNAPSHOT': json.dumps(snapshot), 'GITHUB_REPOSITORY': 'owner/repo'}
+    return {'AOSR_TIMING_SNAPSHOT': json.dumps(snapshot), 'GITHUB_REPOSITORY': 'owner/repo', 'AOSR_DEFAULT_BRANCH': 'main'}
+
+
+# 平台回的上一跑：第 2 次嘗試、主線推送、已完成成功。
+PRIOR = {'run_attempt': 2, 'head_sha': SHA, 'head_branch': 'main', 'event': 'push', 'status': 'completed', 'conclusion': 'success'}
+
+
+def shadow_manifest(raw: bytes) -> dict[str, object]:
+    """上一跑 collect-1 的封存檔，手寫全部欄位。"""
+    return {'schema': 1, 'repository': 'owner/repo', 'workflow_path': str(Path('owner/repo') / '.github' / 'workflows' / 'verify.yml'),
+            'workflow_ref': 'refs/heads/main', 'event': 'push', 'run_id': '42', 'run_attempt': '2', 'job': 'collect-1',
+            'collector': 'collect-1', 'github_sha': SHA, 'tested_sha': SHA,
+            'expected': {'path': 'expected.jsonl', 'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw)}}
 
 
 def shadow_platform(raw: bytes, *, artifacts: tuple[dict[str, object], ...] = ({'expired': False},),
-                    manifest: Mapping[str, object] | None = None, calls: list[list[str]] | None = None) -> Callable[[list[str]], str]:
-    """合成平台：上一跑第 2 次嘗試、collect-1 的包；manifest 可換成壞的。"""
-    sealed = {'run_id': '42', 'collector': 'collect-1', 'expected': {'sha256': hashlib.sha256(raw).hexdigest()}} if manifest is None else manifest
+                    manifest: Mapping[str, object] | None = None, calls: list[list[str]] | None = None,
+                    prior: Mapping[str, object] = PRIOR) -> Callable[[list[str]], str]:
+    """合成平台：上一跑第 2 次嘗試、collect-1 的包；manifest 與那一跑的狀態可換成壞的。"""
+    sealed = shadow_manifest(raw) if manifest is None else manifest
 
     def call(argv: list[str]) -> str:
         if calls is not None:
             calls.append(argv)
         if argv[:2] == ['gh', 'api']:
-            return json.dumps({'artifacts': list(artifacts)} if 'artifacts?name=receipts-42-2-collect-1' in argv[2] else {'run_attempt': 2})
+            return json.dumps({'artifacts': list(artifacts)} if 'artifacts?name=receipts-42-2-collect-1' in argv[2] else dict(prior))
         assert argv[:4] == ['gh', 'run', 'download', '42'] and argv[argv.index('--name') + 1] == 'receipts-42-2-collect-1'
         folder = Path(argv[argv.index('--dir') + 1]) / 'shard'
         folder.mkdir(parents=True)
@@ -441,7 +454,7 @@ def test_shadow_prints_a_few_names_and_keeps_all_of_them(tmp_path: Path, monkeyp
     assert err.count(f'刪除 {GOVERNANCE_FILE}::test_') == SHOWN and '刪除還有 5 題' in err
 
 
-@pytest.mark.parametrize('case', ['fallback', 'no-artifact', 'expired', 'old-format', 'old-lines'])
+@pytest.mark.parametrize('case', ['fallback', 'no-artifact', 'expired', 'old-format'])
 def test_shadow_without_usable_history_is_a_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                  capsys: pytest.CaptureFixture[str], case: str) -> None:
     """第一次上線、收據過期、舊格式：都標「首跑／舊格式略過對照」並附原因，這一跑清點了幾題照樣記。"""
@@ -453,16 +466,14 @@ def test_shadow_without_usable_history_is_a_note(tmp_path: Path, monkeypatch: py
         call = shadow_platform(raw, artifacts=({'expired': True},))
     elif case == 'old-format':
         call = shadow_platform(raw, manifest={'schema': 2, 'run_id': '42', 'shard': 'shard-a'})
-    elif case == 'old-lines':
-        call = shadow_platform('\n'.join(BEFORE).encode())
     record = run_shadow(tmp_path, monkeypatch, call, env=shadow_env('fallback' if case == 'fallback' else 'history'))
     assert record['status'] == 'skipped' and record['collected'] == {'tests.engine.': 1, 'tests.': 2}
     assert str(record['reason']).startswith('首跑／舊格式略過對照：') and str(record['reason']) in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('case,word', [
-    ('network', '歷史收據平台讀取失敗'), ('html', 'JSONDecodeError'), ('tampered', '封存對不上'), ('no-env', 'KeyError'),
-    ('own-listing', '逐題清單讀不懂'), ('hang', '對照超過 1 秒')])
+    ('network', '歷史收據平台讀取失敗'), ('html', 'JSONDecodeError'), ('tampered', '身分或封存對不上'), ('no-env', 'KeyError'),
+    ('own-listing', '這一跑的逐題清單 第 1 行: JSON 解不開'), ('hang', '對照超過 1 秒')])
 def test_shadow_never_turns_a_failure_into_an_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                         capsys: pytest.CaptureFixture[str], case: str, word: str) -> None:
     """平台斷線、回的不是資料、上一跑清單被改過、環境缺格、自己的清單壞掉、整個卡住：記下原因，回 0。"""
@@ -475,7 +486,9 @@ def test_shadow_never_turns_a_failure_into_an_exit_code(tmp_path: Path, monkeypa
         def call(argv: list[str]) -> str:
             return '<html>'
     elif case == 'tampered':
-        call = shadow_platform(listing_of(BEFORE), manifest={'run_id': '42', 'collector': 'collect-1', 'expected': {'sha256': '0' * 64}})
+        sealed = shadow_manifest(listing_of(BEFORE))
+        sealed['expected'] = {'path': 'expected.jsonl', 'bytes': len(listing_of(BEFORE)), 'sha256': '0' * 64}
+        call = shadow_platform(listing_of(BEFORE), manifest=sealed)
     elif case == 'no-env':
         env = {}
     elif case == 'own-listing':
@@ -486,8 +499,75 @@ def test_shadow_never_turns_a_failure_into_an_exit_code(tmp_path: Path, monkeypa
             time.sleep(30)
             return ''
     record = run_shadow(tmp_path, monkeypatch, call, env=env, now=now, seconds=seconds)
-    assert record['status'] == 'failed' and word in str(record['reason']), record
+    assert record['status'] == 'error' and word in str(record['reason']), record
     assert '只記不擋' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('change', [
+    {'status': 'in_progress', 'conclusion': None}, {'conclusion': 'failure'}, {'conclusion': 'cancelled'}, {'head_sha': 'b' * 40},
+    {'head_branch': 'topic'}, {'event': 'pull_request'}, {'run_attempt': '2'}, {'run_attempt': 0}],
+    ids=['rerun-in-progress', 'rerun-failed', 'rerun-cancelled', 'other-commit', 'other-branch', 'not-a-push', 'attempt-text', 'attempt-zero'])
+def test_shadow_refuses_a_run_that_is_no_longer_a_successful_mainline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                      change: dict[str, object]) -> None:
+    """快照記下那一跑之後有人重跑：新嘗試的清點包已上傳、整跑還沒成功，就不能拿來當主線基準，也不下載。"""
+    calls: list[list[str]] = []
+    record = run_shadow(tmp_path, monkeypatch, shadow_platform(listing_of(BEFORE), prior={**PRIOR, **change}, calls=calls))
+    assert record['status'] == 'error' and 'baskets' not in record, record
+    assert ('嘗試號格式錯' if 'run_attempt' in change else '已非該提交完成成功的主線推送') in str(record['reason'])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('field,value', [
+    ('repository', 'other/repo'), ('event', 'pull_request'), ('workflow_ref', 'refs/heads/topic'), ('run_id', '41'),
+    ('run_attempt', '1'), ('run_attempt', 2), ('job', 'collect-2'), ('collector', 'collect-2'), ('github_sha', 'b' * 40),
+    ('tested_sha', 'b' * 40), ('expected.path', 'other.jsonl'), ('expected.bytes', 1), ('expected.sha256', '0' * 64)])
+def test_shadow_refuses_a_package_with_any_wrong_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                          field: str, value: object) -> None:
+    """包裡的封存檔每一格都要是那一次嘗試、那個工作、那顆提交，大小與雜湊也要對；錯一格就不比。"""
+    raw = listing_of(BEFORE)
+    sealed = shadow_manifest(raw)
+    if field.startswith('expected.'):
+        cast(dict[str, object], sealed['expected'])[field.removeprefix('expected.')] = value
+    else:
+        sealed[field] = value
+    record = run_shadow(tmp_path, monkeypatch, shadow_platform(raw, manifest=sealed))
+    assert record['status'] == 'error' and 'baskets' not in record, record
+    assert f'{field}={value!r}' in str(record['reason']) and '對不上' in str(record['reason'])
+
+
+@pytest.mark.parametrize('side', ['before', 'now'])
+@pytest.mark.parametrize('row', [
+    {'nodeid': None}, {'classname': None}, {'name': None}, {'file': None}, {'nodeid': 7}, {'classname': ['tests']}, {'name': ''},
+    {'classname': 'tests.test_other'}, {'file': 'tests/test_verify_shards.py'}, {'extra': 'x'}, None, 'text'],
+    ids=['null-nodeid', 'null-classname', 'null-name', 'null-file', 'number', 'list', 'empty', 'other-class', 'other-file', 'extra-key',
+         'not-a-row', 'plain-text'])
+def test_shadow_refuses_rows_that_do_not_name_a_test(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: object, side: str) -> None:
+    """合法 JSON 但欄位空的、型別錯、或跟題號矛盾：不能記成刪掉一題叫 None 的題。"""
+    good = listing_of(BEFORE)
+    lines = good.splitlines(keepends=True)
+    first = json.dumps({**json.loads(lines[0]), **row} if isinstance(row, dict) else row).encode() + b'\n'
+    broken = first + b''.join(lines[1:])
+    record = run_shadow(tmp_path, monkeypatch, shadow_platform(broken if side == 'before' else good), now=broken if side == 'now' else None)
+    assert record['status'] == 'error' and 'baskets' not in record, record
+    assert ('上一跑 42 的逐題清單 第 1 行' if side == 'before' else '這一跑的逐題清單 第 1 行') in str(record['reason'])
+
+
+def test_shadow_counts_its_own_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """影子只准重讀 1 次：平台一直回 503 時實際叫兩次，紀錄寫的次數要跟真的一樣。"""
+    from governance.status import shard_shadow
+    seen, run = _replies(*[(1, 'gh: HTTP 503')] * 9)
+
+    def command(argv: list[str], *, budget: subject.RetryBudget) -> str:
+        return subject.command(argv, run=run, sleep=lambda seconds: None, budget=budget)
+    monkeypatch.setattr(shard_shadow, 'command', command)
+    (tmp_path / 'governance/receipts/shard').mkdir(parents=True)
+    (tmp_path / 'governance/verify-shards.toml').write_text(SHADOW_REGISTRY, encoding='utf-8')
+    (tmp_path / 'governance/receipts/shard' / 'expected.jsonl').write_bytes(listing_of(AFTER))
+    monkeypatch.chdir(tmp_path)
+    assert shard_shadow.main([], env=shadow_env()) == CLEAN
+    record = json.loads((tmp_path / shard_shadow.OUT).read_text(encoding='utf-8'))
+    assert record['status'] == 'error' and '整跑重讀 1 次已用完' in record['reason'], record
+    assert len(seen) == 2
 
 
 def test_shadow_that_cannot_write_its_receipt_still_returns_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

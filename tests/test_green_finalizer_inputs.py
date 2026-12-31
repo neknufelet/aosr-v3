@@ -187,7 +187,7 @@ def test_empty_trigger_enters_finalizer_then_is_broken(git_sandbox: GitSandbox, 
     resolved = finalizer.resolve_run(git_sandbox.root, settings)
     assert resolved is not None
     with pytest.raises(ToolBroken, match='needs.*JSON'):
-        finalizer.judge(load_card(control / SETTINGS_PATH, control), control, settings, resolved, subject._judge_receipt)
+        finalizer.judge(load_card(control / SETTINGS_PATH, control), control, settings, resolved, subject._judge_receipt, ())
 
 
 @pytest.mark.parametrize('field,value,word', [('top', [], '頂層'), ('extra', 'x', '鍵'), ('env', [], 'env'),
@@ -306,10 +306,11 @@ def test_finalizer_input_read_error_is_broken(control: Path, monkeypatch: pytest
     # 卡載入器本來會跳過壞卡；單獨讀設定才能驗出此一讀檔邊界。
     from governance.checks import green_finalizer_mode as finalizer
     card = load_card(control / SETTINGS_PATH, control)
+    exams = sorted(path.relative_to(control).as_posix() for path in (control / 'tests').rglob('test_*.py'))
     monkeypatch.setattr(Path, 'read_bytes', read_bytes)
     monkeypatch.setattr(Path, 'read_text', read_text)
     with pytest.raises(ToolBroken, match=paths[target].name + '.*(讀不開|讀不到)'):
-        finalizer.finalizer_problems(card, control, subject._judge_receipt)
+        finalizer.finalizer_problems(card, control, subject._judge_receipt, exams)
 
 
 @pytest.mark.parametrize('change', ['missing', 'not-json'])
@@ -624,11 +625,34 @@ def test_run_must_equal_what_both_collections_agree_on(control: Path, change: st
         lines.append(lines[0].replace(b'test_0', b'test_new'))
     else:
         lines.append(lines[0].replace(b'test_a', b'test_z'))
+        (control / 'tests' / 'test_z.py').write_text('def test_0():\n    pass\n')
     for collector in ('collect-1', 'collect-2'):
         rewrite_listing(control, collector, b''.join(lines))
     bad = subject.check(control, files(control))
     assert any(word in item for item in bad), bad
-    assert all('地板' not in item for item in bad), bad
+    assert all('登記的地板是' not in item for item in bad), bad
+
+
+@pytest.mark.parametrize('change', ['relabel', 'duplicate-collect'])
+def test_second_collection_cannot_be_a_copy_of_the_first(control: Path, change: str) -> None:
+    """第一份整包複製改標成第二份、或第二份的封存步驟其實又清點了第一份：片段名與雜湊都對得上，也只算一份清點。"""
+    first, second = part_path(control, 'collect-1'), part_path(control, 'collect-2')
+    if change == 'relabel':
+        shutil.copytree(first, second, dirs_exist_ok=True)
+        for path in second.rglob('*.json'):
+            row = json.loads(path.read_text())
+            row['job'] = 'collect-2'
+            if 'collector' in row:
+                row['collector'] = 'collect-2'
+            if path.name == 'prepare.json':
+                row['argv'][-1] = 'collect-2'
+            path.write_text(json.dumps(row))
+    else:
+        path = second / 'steps' / 'seal.json'
+        argv = json.loads((first / 'steps' / 'prepare.json').read_text())['argv']
+        path.write_text(json.dumps(json.loads(path.read_text()) | {'argv': argv}))
+    bad = subject.check(control, files(control))
+    assert bad and all('清點 collect-2' in item and 'seal.json.argv=' in item for item in bad), bad
 
 
 @pytest.mark.parametrize(('job', 'trigger', 'broken'), [

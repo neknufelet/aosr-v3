@@ -6,7 +6,7 @@ import re
 import subprocess
 import tomllib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -17,9 +17,9 @@ from governance.checks.ci_jobs_cannot_die_quietly import YAML_IMPORT_ERROR, _wor
 from governance.exit_codes import ToolBroken, note
 from governance.git_range import EVENT_ENV
 from governance.loader import Card
-from governance.shard_timing import chosen, snapshot_plan, validate_snapshot
+from governance.shard_timing import chosen, snapshot_plan, validate_snapshot, with_plan
 from governance.test_picker.git_tree import GitTree
-from governance.test_picker.tiers import decide, validate_plan
+from governance.test_picker.tiers import FULL, decide, validate_plan
 from governance.verify_shards import ENV_KEYS, Registry, _relative, _string, _table, load_registry, manifest_schema
 
 EVIDENCE_KEYS = tuple(evidence.FinalizerSettings.__dataclass_fields__)
@@ -241,11 +241,30 @@ def plan_problems(sealed: Mapping[str, object], own_run: Run, registry: Registry
             f"{gap}。檔位只認收尾重算的，不准判綠"]
 
 
+def full_claim_problems(snapshot: Mapping[str, object], own_run: Run, registry: Registry, files: Sequence[str]) -> list[str]:
+    """各片帶了計畫而且寫全套：收尾照差異與同一份歷史秒數重算，升全套的條件要真的成立；該走窄檔位卻自稱全套就紅。
+
+    重算跟前置工作同一套規矩：差異或登記簿讀不到就是全套。沒帶計畫的快照不歸這裡，一律照全套判。
+    """
+    try:
+        wanted = own_run.replan(registry)
+    except (OSError, ToolBroken) as exc:
+        note(f'檔位 {FULL}：收尾重算不出檔位，照讀不到就全套判：{exc}')
+        return []
+    bare = {key: value for key, value in snapshot.items() if key != 'plan'}
+    official = cast(dict[str, object], with_plan(bare, dict(wanted), files, registry)['plan'])
+    if official['tier'] == FULL:
+        note(f"檔位 {FULL}：收尾重算相同，理由 {official['reason']}")
+        return []
+    return [f"各片自稱檔位 {FULL!r}，收尾照差異重算是 {official['tier']!r}（{official['reason']}），"
+            f"該考 {len(cast(list[str], official['tests']))} 支；升全套的條件不成立，不准判綠"]
+
+
 def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, settings: Settings,
-                     judge_receipt: JudgeReceipt, own_run: Run) -> list[str]:
+                     judge_receipt: JudgeReceipt, own_run: Run, test_files: Sequence[str]) -> list[str]:
     """先要兩份清點完全相同，再拿它逐題核各片實跑；覆蓋與逐片對帳收齊，最後才合併給舊判準。
 
-    清點不同就沒有可信的預期清單，報完差異就停，不拿其中一份往下猜。
+    清點不同、或清點的檔跟考卷樹對不上，就沒有可信的預期清單，報完就停，不往下猜。
     全套檔位的清點也過一次兩籃地板與整支檔沒題；窄檔位那兩條本來就看清點。
     """
     relative = evidence._evidence_relative(registry, settings.evidence)
@@ -255,6 +274,9 @@ def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, 
     if different:
         return different
     expected = evidence.expected_set(lists, settings.evidence, registry)
+    strangers = evidence.tree_problems(expected, test_files)
+    if strangers:
+        return strangers
     roots = {shard: every[shard] for shard in registry.shards}
     trees: dict[str, ET.Element] = {}
     args: dict[str, bytes] = {}
@@ -278,6 +300,8 @@ def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, 
             narrow = True
             selected, registry = chosen(files, registry, snapshot)
             expected = evidence.only(expected, selected)
+        elif 'plan' in snapshot:
+            bad.extend(full_claim_problems(snapshot, own_run, registry, files))
     bad.extend(evidence.assignment_problems(expected, args))
     bad.extend(evidence.coverage_problems(expected, trees, args, registry, settings.evidence, assignments))
     bad.extend(evidence.part_attr_problems(trees, registry.evidence.junit))
@@ -288,7 +312,8 @@ def receipt_problems(card: Card, parts: Mapping[str, Path], registry: Registry, 
     return bad
 
 
-def judge(card: Card, scan_root: Path, settings: Settings, own_run: Run, judge_receipt: JudgeReceipt) -> list[str]:
+def judge(card: Card, scan_root: Path, settings: Settings, own_run: Run, judge_receipt: JudgeReceipt,
+          test_files: Sequence[str]) -> list[str]:
     """編排次序固定；包清點有紅就停，之後各組違規全部收齊。"""
     registry = load_registry(scan_root / settings.shard_registry)
     bad = evidence.needs_problems(own_run.env[settings.finalizer_needs_env], registry)
@@ -297,22 +322,22 @@ def judge(card: Card, scan_root: Path, settings: Settings, own_run: Run, judge_r
     if inventory:
         return bad
     bad.extend(part_problems(scan_root, parts, registry, settings, own_run.own))
-    bad.extend(receipt_problems(card, parts, registry, settings, judge_receipt, own_run))
+    bad.extend(receipt_problems(card, parts, registry, settings, judge_receipt, own_run, test_files))
     formal = scan_root / card.junit_path
     if evidence._kind(formal, Path.exists) or evidence._kind(formal, Path.is_symlink):
         bad.append(f'卡 {card.id} {card.junit_path}: 收尾的正式收據在場；收尾不跑 pytest，不准帶入單機收據')
     return bad
 
 
-def finalizer_problems(card: Card, scan_root: Path, judge_receipt: JudgeReceipt) -> list[str] | None:
-    """None 是單機模式；空清單則是收尾判綠，兩者不混用。"""
+def finalizer_problems(card: Card, scan_root: Path, judge_receipt: JudgeReceipt, test_files: Sequence[str]) -> list[str] | None:
+    """None 是單機模式；空清單則是收尾判綠，兩者不混用。test_files 是考卷樹裡的全部考卷檔。"""
     settings = read_settings(card)
     if settings is None:
         return None
     own_run = resolve_run(scan_root, settings)
     if own_run is None:
         return None
-    return judge(card, scan_root, settings, own_run, judge_receipt)
+    return judge(card, scan_root, settings, own_run, judge_receipt, test_files)
 
 
 @dataclass(frozen=True)

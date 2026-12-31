@@ -18,11 +18,11 @@ from typing import cast
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
 from governance.git_range import EVENT_ENV
 from governance.shard_timing import (
-    first_parent_chain, from_snapshot, history_sha, nearest_success, normalise, resolve_snapshot, select_run, speed_factor,
+    first_parent_chain, history_sha, nearest_success, normalise, resolve_snapshot, select_run, speed_factor, with_plan,
 )
 from governance.status.shard_balance import read_timing_junits
 from governance.test_picker.git_tree import GitTree
-from governance.test_picker.tiers import FULL, decide, full
+from governance.test_picker.tiers import decide, full
 from governance.verify_shards import Registry, exam_files, load_registry
 
 
@@ -39,6 +39,7 @@ class RetryBudget:
     """整跑共用的重讀次數；每個讀取各自的等法照 PLATFORM_RETRY_WAITS，但總數不超過這一份。"""
 
     def __init__(self, retries: int = PLATFORM_RETRY_BUDGET) -> None:
+        self.total = retries
         self.left = retries
 
 
@@ -59,7 +60,7 @@ def command(argv: list[str], *, run: Callable[..., subprocess.CompletedProcess[s
         if wait is None:
             raise ToolBroken(f'{failure}（重讀 {len(PLATFORM_RETRY_WAITS)} 次仍失敗）')
         if shared.left <= 0:
-            raise ToolBroken(f'{failure}（整跑重讀 {PLATFORM_RETRY_BUDGET} 次已用完）')
+            raise ToolBroken(f'{failure}（整跑重讀 {shared.total} 次已用完）')
         shared.left -= 1
         _clear_download(argv)
         sleep(wait)
@@ -92,6 +93,18 @@ def locate(sha: str, repository: str, branch: str, *, call: Callable[[list[str]]
     return nearest_success(first_parent_chain(commits, sha, ANCESTOR_LIMIT), rows, branch)
 
 
+def successful_attempt(run: object, sha: str, branch: str) -> int:
+    """平台回的那一跑，最新一次嘗試仍是這顆提交完成而且成功的主線推送，才給嘗試號；重跑中或重跑失敗都拒收。"""
+    wanted = {'head_sha': sha, 'head_branch': branch, 'event': 'push', 'status': 'completed', 'conclusion': 'success'}
+    if not isinstance(run, dict) or any(run.get(key) != value for key, value in wanted.items()):
+        actual = {key: run.get(key) for key in (*wanted, 'run_attempt')} if isinstance(run, dict) else run
+        raise ToolBroken(f'歷史收據那一跑已非該提交完成成功的主線推送：{actual!r}'[:300])
+    attempt = run.get('run_attempt')
+    if type(attempt) is not int or attempt < 1:
+        raise ToolBroken('歷史收據嘗試號格式錯')
+    return attempt
+
+
 def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *,
                call: Callable[[list[str]], str] = command,
                cpu_speed: Sequence[tuple[str, float]] = ()) -> tuple[str, dict[str, float]]:
@@ -103,14 +116,7 @@ def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *
         raise ToolBroken('歷史收據跑清單格式錯')
     run_id = select_run(rows, sha, branch)
     endpoint = f'repos/{repository}/actions/runs/{run_id}'
-    run = json.loads(call(['gh', 'api', endpoint]))
-    if not isinstance(run, dict) or any(run.get(key) != value for key, value in
-                                       [('head_sha', sha), ('head_branch', branch), ('event', 'push'),
-                                        ('status', 'completed'), ('conclusion', 'success')]):
-        raise ToolBroken('歷史收據那一跑已非該提交完成成功的主線推送')
-    attempt = run.get('run_attempt')
-    if type(attempt) is not int or attempt < 1:
-        raise ToolBroken('歷史收據嘗試號格式錯')
+    attempt = successful_attempt(json.loads(call(['gh', 'api', endpoint])), sha, branch)
     jobs = json.loads(call(['gh', 'api', f'{endpoint}/attempts/{attempt}/jobs?per_page=100']))
     if not isinstance(jobs, dict) or not isinstance(jobs.get('jobs'), list):
         raise ToolBroken('歷史收據工作清單格式錯')
@@ -169,23 +175,6 @@ def check_binding(out: Path, run_id: str, attempt: int, shard: str) -> None:
     output = row['output']
     if output.get('bytes') != len(content) or output.get('sha256') != hashlib.sha256(content).hexdigest():
         raise ToolBroken('歷史收據綁定位元組不同')
-
-
-def with_plan(snapshot: dict[str, object], plan: dict[str, object], files: Sequence[str],
-              registry: Registry) -> dict[str, object]:
-    """把檔位計畫併進共用快照；窄檔位只留用得到的秒數，而且要先分得出每片一支，分不出就升全套。"""
-    if plan['tier'] == FULL:
-        return {**snapshot, 'plan': plan}
-    tests = set(cast(list[str], plan['tests']))
-    times = {file: value for file, value in cast(dict[str, float], snapshot['times']).items() if file in tests}
-    narrowed = dict(snapshot, times=times, plan=plan)
-    if snapshot['timing_source'] == 'history' and not times:
-        return {**snapshot, 'plan': full('升全套：挑到的考卷都沒有歷史秒數')}
-    try:
-        from_snapshot(files, registry, narrowed)
-    except ToolBroken as exc:
-        return {**snapshot, 'plan': full(f'升全套：窄檔位分不成片：{exc}'[:500])}
-    return narrowed
 
 
 def registered_speed() -> tuple[tuple[str, float], ...]:

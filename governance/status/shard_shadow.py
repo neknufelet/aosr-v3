@@ -17,10 +17,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import FrameType
 
+from governance.checks.green_shard_evidence import listed_nodes
 from governance.exit_codes import ToolBroken, note
 from governance.shard_timing import validate_snapshot
-from governance.status.shard_history import RetryBudget, command
-from governance.verify_shards import Registry, load_registry
+from governance.status.shard_history import RetryBudget, command, successful_attempt
+from governance.verify_shards import Registry, junit_address, load_registry
 
 # 兩籃照最長符合的前綴分；只用來分開報數，地板住在綠燈卡上，這裡不判。
 BASKETS = ('tests.engine.', 'tests.')
@@ -36,19 +37,10 @@ class NoHistory(Exception):
     """沒有可比的上一跑：第一次有清點工作、舊格式，或退回快照。"""
 
 
-def read_listing(raw: bytes) -> Counter[tuple[str, str]]:
-    """逐題清單讀成 (籃子, 題號) 的多重集合；題號相同而出現次數不同也看得到。"""
-    rows: Counter[tuple[str, str]] = Counter()
-    try:
-        for line in raw.decode('utf-8').splitlines():
-            row = json.loads(line)
-            classname, nodeid = row['classname'], row['nodeid']
-            rows[next((name for name in BASKETS if f'{classname}.'.startswith(name)), '其他'), str(nodeid)] += 1
-    except (ValueError, KeyError, TypeError) as exc:
-        raise NoHistory(f'逐題清單讀不懂：{type(exc).__name__}: {exc}') from exc
-    if not rows:
-        raise NoHistory('逐題清單是空的')
-    return rows
+def read_listing(raw: bytes, where: str) -> Counter[tuple[str, str]]:
+    """逐題清單讀成 (籃子, 題號) 的多重集合；格式跟收尾同一支嚴格解析器，缺欄、空值、跟題號對不上都拒收。"""
+    return Counter((next((name for name in BASKETS if f'{junit_address(node)[0]}.'.startswith(name)), '其他'), node)
+                   for node in listed_nodes(raw, where))
 
 
 def compare(now: Counter[tuple[str, str]], before: Counter[tuple[str, str]]) -> dict[str, dict[str, object]]:
@@ -79,14 +71,17 @@ def summary(result: Mapping[str, Mapping[str, object]]) -> list[str]:
     return lines
 
 
-def previous_listing(snapshot: Mapping[str, object], repository: str, registry: Registry,
+def previous_listing(snapshot: Mapping[str, object], repository: str, branch: str, registry: Registry,
                      call: Callable[[list[str]], str]) -> tuple[dict[str, object], bytes]:
-    """共用快照記的那一跑成功主線、第一個清點工作交的逐題清單；雜湊與跑號對不上就不拿來比。"""
+    """共用快照記的那一跑成功主線、第一個清點工作交的逐題清單。
+
+    快照之後那一跑可能被重跑，所以當場重核最新一次嘗試仍是成功主線，並固定用它的嘗試號；包的身分、大小與雜湊對不上就不比。
+    """
     if snapshot['timing_source'] != 'history':
         raise NoHistory(f"共用快照沒有上一跑：{snapshot['reason']}")
-    run_id, collector = str(snapshot['run_id']), registry.collectors[0]
+    run_id, sha, collector = str(snapshot['run_id']), str(snapshot['sha']), registry.collectors[0]
     endpoint = f'repos/{repository}/actions/runs/{run_id}'
-    attempt = json.loads(call(['gh', 'api', endpoint]))['run_attempt']
+    attempt = successful_attempt(json.loads(call(['gh', 'api', endpoint])), sha, branch)
     artifact = f'receipts-{run_id}-{attempt}-{collector}'
     rows = json.loads(call(['gh', 'api', f'{endpoint}/artifacts?name={artifact}']))['artifacts']
     if not [row for row in rows if not row['expired']]:
@@ -98,12 +93,23 @@ def previous_listing(snapshot: Mapping[str, object], repository: str, registry: 
         try:
             raw = (folder / registry.evidence.expected).read_bytes()
             manifest = json.loads((folder / registry.evidence.manifest).read_text(encoding='utf-8'))
-            sealed = (manifest['run_id'], manifest['collector'], manifest['expected']['sha256'])
+            sealed = manifest['expected']
+            # 舊格式沒有這幾格，在這裡就停；有格但值不對的才是身分不符。
+            actual = {key: manifest[key] for key in ('repository', 'event', 'workflow_ref', 'run_id', 'run_attempt', 'job',
+                                                     'collector', 'github_sha', 'tested_sha')}
+            actual |= {f'expected.{key}': sealed[key] for key in ('path', 'bytes', 'sha256')}
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise NoHistory(f'上一跑 {run_id} 的清點收據是別種格式：{type(exc).__name__}: {exc}') from exc
-    if sealed != (run_id, collector, hashlib.sha256(raw).hexdigest()):
-        raise ToolBroken(f'上一跑 {run_id} 的清點清單跟它自己的封存對不上')
-    return {'run_id': run_id, 'run_attempt': attempt, 'sha': snapshot['sha']}, raw
+    wanted: dict[str, object] = {
+        'repository': repository, 'event': 'push', 'workflow_ref': f'refs/heads/{branch}', 'run_id': run_id,
+        'run_attempt': str(attempt), 'job': collector, 'collector': collector, 'github_sha': sha, 'tested_sha': sha,
+        'expected.path': registry.evidence.expected, 'expected.bytes': len(raw),
+        'expected.sha256': hashlib.sha256(raw).hexdigest()}
+    wrong = [f'{key}={actual[key]!r}，預期 {value!r}' for key, value in wanted.items()
+             if type(actual[key]) is not type(value) or actual[key] != value]
+    if wrong:
+        raise ToolBroken(f'上一跑 {run_id} 的清點收據身分或封存對不上：{"；".join(wrong)}')
+    return {'run_id': run_id, 'run_attempt': attempt, 'sha': sha}, raw
 
 
 @contextmanager
@@ -123,13 +129,14 @@ def deadline(seconds: int) -> Iterator[None]:
 def shadow(root: Path, env: Mapping[str, str], call: Callable[[list[str]], str]) -> dict[str, object]:
     """讀這一跑封存好的清單，跟上一跑比；沒有上一跑就只記略過的原因。"""
     registry = load_registry(root / 'governance/verify-shards.toml')
-    now = read_listing((root / registry.evidence.dir / registry.evidence.expected).read_bytes())
+    now = read_listing((root / registry.evidence.dir / registry.evidence.expected).read_bytes(), '這一跑的逐題清單')
     record: dict[str, object] = {'collected': {name: sum(count for (basket, _), count in now.items() if basket == name)
                                                for name in BASKETS}}
     try:
         snapshot = validate_snapshot(json.loads(env['AOSR_TIMING_SNAPSHOT']))
-        previous, raw = previous_listing(snapshot, env['GITHUB_REPOSITORY'], registry, call)
-        return {**record, 'status': 'compared', 'previous': previous, 'baskets': compare(now, read_listing(raw))}
+        previous, raw = previous_listing(snapshot, env['GITHUB_REPOSITORY'], env['AOSR_DEFAULT_BRANCH'], registry, call)
+        before = read_listing(raw, f"上一跑 {previous['run_id']} 的逐題清單")
+        return {**record, 'status': 'compared', 'previous': previous, 'baskets': compare(now, before)}
     except NoHistory as exc:
         return {**record, 'status': 'skipped', 'reason': f'{SKIPPED}：{exc}'}
 
@@ -145,7 +152,7 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
             record = shadow(root, os.environ if env is None else env,
                             call if call is not None else lambda words: command(words, budget=budget))
     except Exception as exc:  # 只記不擋：這一層刻意接住全部，原因原文進紀錄
-        record = {'status': 'failed', 'reason': f'對照沒做成（只記不擋）：{type(exc).__name__}: {str(exc)[:500]}'}
+        record = {'status': 'error', 'reason': f'對照沒做成（只記不擋）：{type(exc).__name__}: {str(exc)[:500]}'}
     try:
         baskets = record.get('baskets')
         lines = summary(baskets) if isinstance(baskets, dict) else [str(record['reason'])]

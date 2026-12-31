@@ -16,7 +16,8 @@ from governance.checks import green_shard_evidence as green
 from governance.exit_codes import ToolBroken
 from tests.test_green_shard_evidence import bundle as bundle
 from tests.test_green_shard_evidence import (
-    EXPECTED, NODES, STEPS, Bundle, args_bytes, both, expected, fragment, listing, provenance, rewrite_manifest, roots,
+    EXPECTED, NODES, STEPS, Bundle, args_bytes, both, expected, fragment, listing, provenance, recorder, rewrite_manifest,
+    roots,
 )
 
 
@@ -318,6 +319,13 @@ def test_fragment_path_is_not_a_regular_file(bundle: Bundle) -> None:
     path.mkdir()
     with pytest.raises(ToolBroken, match='pytest.json.*JSON 一般檔案'):
         green.step_fragment_problems(STEPS, bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry)
+
+
+@pytest.mark.parametrize('child', ['', 'uv run pytest $EXTRA', 'uv run pytest `args`', 'uv run pytest tests/*.py', 'uv run pytest > log'])
+def test_child_command_that_cannot_be_compared_is_broken(bundle: Bundle, child: str) -> None:
+    """片段記的是展開後的命令；流程檔寫了變數、萬用字元或導向就對不回去，講不出來就不判。"""
+    with pytest.raises(ToolBroken, match='子命令是空的或帶 shell 展開字元'):
+        green.step_fragment_problems([recorder('pytest', child)], bundle.parts['shard-a'], 'shard-a', bundle.own, bundle.settings, bundle.registry)
 
 
 def test_duplicate_recorder_names_are_ambiguous(bundle: Bundle) -> None:

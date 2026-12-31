@@ -35,6 +35,10 @@ TIMING_KEYS = frozenset({'timing_source', 'timing', 'assignment_sha256'})
 LISTING_KEYS = frozenset({'nodeid', 'file', 'classname', 'name'})
 FRAGMENT_KEYS = frozenset({'schema', 'name', 'argv', 'started', 'seconds', 'exit_code', 'signal', 'report',
                            'stdout_tail', 'stderr_tail', 'run_id', 'run_attempt', 'job', 'output'})
+# 清點工作與分片都有的兩步：先備料（清點或寫參數檔）、最後封存；命令最後兩段是「角色旗標、自己的工作名」。
+ROLE_STEPS = ('prepare', 'seal')
+# 抄寫員記的是 shell 展開之後的參數；子命令裡有這些字元就對不回流程檔寫的字。
+SHELL_EXPANSION = frozenset('$`*?[~<>')
 
 
 @dataclass(frozen=True)
@@ -64,7 +68,8 @@ class FinalizerSettings:
                 tokens = shlex.split(getattr(self, key))
             except ValueError as exc:
                 raise ToolBroken(f'settings.{key}: 命令解不開，實際 {getattr(self, key)!r}') from exc
-            if not tokens or (key == 'pytest_command' and not is_pytest_argv(tokens, self.wrapper_command)):
+            if not tokens or (key == 'pytest_command' and not is_pytest_argv(tokens, self.wrapper_command)) or (
+                    key == 'collect_command' and (len(tokens) < 2 or not tokens[-1].startswith('--'))):
                 raise ToolBroken(f'settings.{key}: 預期可辨識的命令前綴，實際 {getattr(self, key)!r}')
         if '/' in self.artifact_prefix or '\\' in self.artifact_prefix:
             raise ToolBroken(f'settings.artifact_prefix: 預期檔名前綴，實際 {self.artifact_prefix!r}')
@@ -321,11 +326,11 @@ def _fragment(raw: bytes, where: str, settings: FinalizerSettings) -> dict[str, 
     return row
 
 
-def _recorder_names(steps: object, who: str, settings: FinalizerSettings) -> set[str]:
-    """共用 ci 第⑤條的斷行、切段與開頭判讀；只從抄寫員自己的參數取 --name。"""
+def _recorder_commands(steps: object, who: str, settings: FinalizerSettings) -> dict[str, list[str]]:
+    """每個抄寫步驟的名字與它包的子命令；共用 ci 第⑤條的斷行、切段與開頭判讀，--name 只從抄寫員自己的參數取。"""
     if not isinstance(steps, list):
         raise ToolBroken(f'{who} workflow.steps: 預期清單，實際 {steps!r}')
-    names: set[str] = set()
+    commands: dict[str, list[str]] = {}
     for index, step in enumerate(steps):
         where = f'{who} workflow.steps[{index}]'
         if not isinstance(step, dict) or ('run' not in step and 'uses' not in step):
@@ -338,15 +343,15 @@ def _recorder_names(steps: object, who: str, settings: FinalizerSettings) -> set
             for command in _split_outside_quotes(_command_text(line), SEGMENT_SEP_RE):
                 if not _is_wrapped(command, settings.wrapper_command):
                     continue
-                name = _recorder_name(command, settings.wrapper_command, where)
-                if name in names:
+                name, child = _recorder_command(command, settings.wrapper_command, where)
+                if name in commands:
                     raise ToolBroken(f'{where}.name: 同名抄寫步驟無法區分，實際 {name!r}')
-                names.add(name)
-    return names
+                commands[name] = child
+    return commands
 
 
-def _recorder_name(command: str, wrapper: str, where: str) -> str:
-    """只剖 wrapper 之後、子程序 -- 之前；不把子程序裡的字樣當抄寫員。"""
+def _recorder_command(command: str, wrapper: str, where: str) -> tuple[str, list[str]]:
+    """名字只剖 wrapper 之後、-- 之前，不把子程序裡的字樣當抄寫員；-- 之後逐段就是片段該記的命令。"""
     try:
         tokens = shlex.split(command[len(wrapper):])
     except ValueError as exc:
@@ -360,53 +365,86 @@ def _recorder_name(command: str, wrapper: str, where: str) -> str:
             names.append(token.partition('=')[2])
     if len(names) != 1 or re.fullmatch(r'[A-Za-z0-9_.-]+', names[0]) is None:
         raise ToolBroken(f'{where}.name: 預期一個合法 --name，實際 {names!r}，命令 {command!r}')
-    return names[0]
+    child = tokens[len(parent) + 1:]
+    if not child or any(SHELL_EXPANSION & set(token) for token in child):
+        raise ToolBroken(f'{where}.{names[0]}: 子命令是空的或帶 shell 展開字元，跟片段逐字核不了，實際 {command!r}')
+    return names[0], child
 
 
 def step_fragment_problems(steps: object, part: Path, shard: str, own: Mapping[str, object],
                            settings: FinalizerSettings, registry: Registry) -> list[str]:
-    """yaml 每個抄寫步驟都有恰好一片、身分正確、離開碼零的證據；清點工作另核清單由登記的命令當場產生。"""
+    """yaml 每個抄寫步驟都有恰好一片、命令逐字相同、身分正確、離開碼零的證據；清點工作另核清單由登記的命令當場產生。"""
     own = _own_identity(own)
     who = _who(shard, registry)
-    wanted = _recorder_names(steps, who, settings)
+    wanted = _recorder_commands(steps, who, settings)
     directory = part / settings.steps_subdir
     _no_symlink(directory, part)
     paths = _children(directory, part) if _kind(directory, Path.exists) else []
-    bad: list[str] = []
-    found: set[str] = set()
-    pytest_rows: list[tuple[str, list[str]]] = []
-    outputs: list[object] = []
-    collected: list[tuple[str, object]] = []
-    collect_argv = [*shlex.split(settings.collect_command), shard]
+    bad = role_step_problems(wanted, shard, f'{who} workflow', settings, registry)
+    found: dict[str, tuple[str, list[str]]] = {}
+    outputs: dict[str, object] = {}
     for path in paths:
         where = f'{who} {path}'
         _no_symlink(path, part)
         if path.suffix != '.json' or not _kind(path, Path.is_file):
             raise ToolBroken(f'{where}: 片段須 JSON 一般檔案，實際 {path.name!r}')
         name = path.stem
-        found.add(name)
         row = _fragment(_read_bytes(path, part), where, settings)
-        argv = cast(list[str], row['argv'])
-        if is_pytest_argv(argv, settings.wrapper_command):
-            pytest_rows.append((where, argv))
-            outputs.append(row['output'])
-        elif argv == collect_argv:
-            collected.append((where, row['output']))
+        found[name] = (where, cast(list[str], row['argv']))
+        outputs[name] = row['output']
         for key, expected in (('name', name), ('exit_code', 0), ('run_id', own['run_id']),
                               ('run_attempt', own['run_attempt']), ('job', shard)):
             if row[key] != expected:
                 bad.append(_problem(where, key, row[key], expected))
         if row['signal'] is not None:
             bad.append(_problem(where, 'signal', row['signal'], None) + f'；離開碼記 {row["exit_code"]!r}，被訊號殺掉不是跑完')
-    if wanted - found:
-        bad.append(_problem(f'{who} {directory}', '缺片段', sorted(wanted - found), sorted(wanted)))
-    if found - wanted:
-        bad.append(_problem(f'{who} {directory}', '多片段', sorted(found - wanted), sorted(wanted)))
+    if wanted.keys() - found.keys():
+        bad.append(_problem(f'{who} {directory}', '缺片段', sorted(wanted.keys() - found.keys()), sorted(wanted)))
+    if found.keys() - wanted.keys():
+        bad.append(_problem(f'{who} {directory}', '多片段', sorted(found.keys() - wanted.keys()), sorted(wanted)))
+    bad.extend(command_problems(found, wanted, settings))
+    pytest_rows = {name: row for name, row in found.items() if is_pytest_argv(row[1], settings.wrapper_command)}
     if shard in registry.collectors:
-        return bad + collect_fragment_problems(collected, pytest_rows, f'{who} {directory}', collect_argv, part, settings, registry)
-    bad.extend(pytest_fragment_problems(pytest_rows, shard, directory, settings, registry))
+        collect_argv = [*shlex.split(settings.collect_command), shard]
+        collected = [(where, outputs[name]) for name, (where, argv) in found.items() if argv == collect_argv]
+        return bad + collect_fragment_problems(collected, list(pytest_rows.values()), f'{who} {directory}', collect_argv,
+                                               part, settings, registry)
+    bad.extend(pytest_fragment_problems(list(pytest_rows.values()), shard, directory, settings, registry))
     if len(pytest_rows) == 1:
-        bad.extend(pytest_output_problems(outputs[0], pytest_rows[0][0], part, settings, registry))
+        name, (where, _) = next(iter(pytest_rows.items()))
+        bad.extend(pytest_output_problems(outputs[name], where, part, settings, registry))
+    return bad
+
+
+def role_step_problems(commands: Mapping[str, list[str]], job: str, where: str, settings: FinalizerSettings,
+                       registry: Registry) -> list[str]:
+    """流程檔這個工作的備料與封存兩步都在，而且指自己：清點工作備料就是登記的清點命令，封存帶自己的角色與工作名。"""
+    collector = job in registry.collectors
+    role = ['--collector' if collector else '--shard', job]
+    bad: list[str] = []
+    for name in ROLE_STEPS:
+        argv = commands.get(name)
+        if argv is None or argv[-len(role):] != role:
+            bad.append(_problem(where, f'{name}.命令', argv, f'最後兩段是 {role!r}'))
+    if collector and commands.get('prepare') != [*shlex.split(settings.collect_command), job]:
+        bad.append(_problem(where, 'prepare.命令', commands.get('prepare'), [*shlex.split(settings.collect_command), job]))
+    return bad
+
+
+def command_problems(found: Mapping[str, tuple[str, list[str]]], wanted: Mapping[str, list[str]],
+                     settings: FinalizerSettings) -> list[str]:
+    """片段記的命令逐字等於流程檔同名那一步寫的；清點、備料與封存的程式不准出現在別的步驟。
+
+    只核「命令有沒有出現過」不夠：第二份清點的封存步驟可以換成第一份的命令，兩份獨立清點就只剩一份。
+    """
+    bad = [_problem(where, 'argv', argv, wanted[name]) + '；片段的命令要跟流程檔同名那一步一字不差'
+           for name, (where, argv) in found.items() if name in wanted and argv != wanted[name]]
+    # 命令的形狀是「…、程式、角色旗標、工作名」；卡上登記的清點命令少最後一段。
+    home = {module: name for name in ROLE_STEPS for module in wanted.get(name, [])[-3:-2]}
+    home.setdefault(shlex.split(settings.collect_command)[-2], '清點工作的 prepare')
+    for name, (where, argv) in found.items():
+        bad.extend(_problem(where, 'argv', argv, f'{module} 只准在 {role} 那一步') for module, role in home.items()
+                   if name != role and any(form in token for token in argv for form in (module, module.replace('.', '/'))))
     return bad
 
 
@@ -454,7 +492,7 @@ def pytest_output_problems(output: object, where: str, part: Path,
     return [_problem(where, 'pytest.output', output, wanted) + '；' + settings.junit_binding_message]
 
 
-def _expected_nodes(raw: bytes, where: str) -> tuple[str, ...]:
+def listed_nodes(raw: bytes, where: str) -> tuple[str, ...]:
     """逐題清單：UTF-8、最後有 LF、非空、一行一題的 JSON，照收集順序；檔名與 junit 地址由題號重算，對不上不判。"""
     try:
         text = raw.decode('utf-8')
@@ -490,7 +528,7 @@ def listing_problems(lists: Mapping[str, bytes], registry: Registry) -> list[str
     for other in others:
         if lists[other] == lists[base]:
             continue
-        ours, theirs = (_expected_nodes(lists[name], f'清點 {name} expected') for name in (base, other))
+        ours, theirs = (listed_nodes(lists[name], f'清點 {name} expected') for name in (base, other))
         lost, extra = Counter(ours) - Counter(theirs), Counter(theirs) - Counter(ours)
         facts = [f'{other} 少 {sum(lost.values())} 題 {sorted(lost)[:5]!r}'] if lost else []
         facts += [f'{other} 多 {sum(extra.values())} 題 {sorted(extra)[:5]!r}'] if extra else []
@@ -520,7 +558,7 @@ def expected_set(lists: Mapping[str, bytes], settings: FinalizerSettings, regist
     if listing_problems(lists, registry):
         raise ToolBroken('expected: 清點不一致，沒有可信的預期清單')
     where = f'清點 {registry.collectors[0]} expected'
-    nodes = _expected_nodes(lists[registry.collectors[0]], where)
+    nodes = listed_nodes(lists[registry.collectors[0]], where)
     repeated = sorted(node for node, count in Counter(nodes).items() if count > 1)
     if repeated:
         raise ToolBroken(f'{where}: 不准重複，實際 {repeated[:5]!r}')
@@ -583,15 +621,29 @@ def _suites(root: ET.Element, where: str) -> list[ET.Element]:
     return suites
 
 
+def direct_cases(root: ET.Element, where: str) -> tuple[list[ET.Element], list[str]]:
+    """testsuite 直屬的 testcase，與埋在別處的違規；pytest 只寫直屬的，輸出欄裡的同名標籤不是考過的題。
+
+    testsuite 自己也只認根或根的直屬，整個 testsuite 抄進輸出欄一樣不算。
+    """
+    suites = [root] if root.tag == 'testsuite' else root.findall('testsuite')
+    cases = [case for suite in suites for case in suite.findall('testcase')]
+    direct = {id(case) for case in cases}
+    stray = [(case.get('classname'), case.get('name')) for case in root.iter('testcase') if id(case) not in direct]
+    return cases, [_problem(where, 'testcase 位置', stray[:5], 'testsuite 直屬') + f'；共 {len(stray)} 個不算考過'] if stray else []
+
+
 def _cases(root: ET.Element, where: str) -> tuple[Counter[TestKey], list[str]]:
     """逐題取多重集合；failure／error／skipped 逐片逐題先記，避免重複題遮住真正失敗、也讓合併後的跳過指得出是哪一片。
+
+    只有 testsuite 直屬的 testcase 算跑過；埋在輸出欄或別題裡的一律紅，也不計數。
 
     收集期爆掉的檔，pytest 交 classname 是空字串的 testcase：那是紅（不明題＋error），不是讀不懂。
     """
     _suites(root, where)
     counts: Counter[TestKey] = Counter()
-    bad: list[str] = []
-    for case in root.iter('testcase'):
+    cases, bad = direct_cases(root, where)
+    for case in cases:
         classname = case.get('classname')
         if classname is None:
             raise ToolBroken(f'{where}.testcase.classname: 缺屬性，實際 {ET.tostring(case, encoding="unicode")!r}')
@@ -656,6 +708,15 @@ def coverage_problems(expected: Expected, roots: Mapping[str, ET.Element], args:
     return bad
 
 
+def tree_problems(expected: Expected, test_files: Collection[str]) -> list[str]:
+    """清點到的考卷檔必須恰好是考卷樹裡的檔；多一支不存在的檔就能替地板灌水，窄檔位縮小前就要核。"""
+    listed, present = {file for _, file in expected.files}, set(test_files)
+    if listed == present:
+        return []
+    return [f'清點的考卷檔跟考卷樹不同：考卷樹裡有、清點一題都沒有 {sorted(present - listed)[:5]!r}；'
+            f'清點裡有、考卷樹沒有這支檔 {sorted(listed - present)[:5]!r}']
+
+
 def assignment_problems(expected: Expected, args: Mapping[str, bytes]) -> list[str]:
     """各片參數檔合起來的檔名，必須就是清點裡這一跑該考的檔名；分片沒有自己清點，漏檔與多檔在這裡指名。"""
     listed = {file for _, file in expected.files}
@@ -693,7 +754,7 @@ def part_attr_problems(roots: Mapping[str, ET.Element], filename: str) -> list[s
                 declared += int(value)
             except ValueError as exc:
                 raise ToolBroken(f'{where}.tests: 數字讀不懂，實際 {exc}') from exc
-        actual = sum(1 for _ in root.iter('testcase'))
+        actual = len(direct_cases(root, where)[0])
         if declared != actual:
             bad.append(_problem(where, 'tests', declared, actual))
     return bad

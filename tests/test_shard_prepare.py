@@ -64,6 +64,42 @@ def test_listing_keeps_collection_order_and_junit_address() -> None:
         {'nodeid': nodes[1], 'file': 'tests/test_shard_seal.py', 'classname': 'tests.test_shard_seal', 'name': 'test_a'}]
 
 
+def test_listing_writes_each_collection_order_as_it_came(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一支檔裡 test_z 先收就先寫。排過序的話，兩台收集順序不同會被抹成同一份，收尾就看不到；答案手寫，不拿受測函式產。"""
+    from governance.status import shard_collect
+    rows = {name: ('{"nodeid":"tests/test_shard_seal.py::' + name + '","file":"tests/test_shard_seal.py",'
+                   '"classname":"tests.test_shard_seal","name":"' + name + '"}\n') for name in ('test_z', 'test_a')}
+    registry = write_registry(tmp_path)
+    (tmp_path / 'pyproject.toml').write_text('')
+    (tmp_path / 'tests').mkdir()
+    for option in ENVIRONMENT_OPTIONS:
+        monkeypatch.delenv(option, raising=False)
+    monkeypatch.chdir(tmp_path)
+    written: list[str] = []
+    for index, order in enumerate((('test_z', 'test_a'), ('test_a', 'test_z')), start=1):
+        nodes = tuple(f'tests/test_shard_seal.py::{name}' for name in order)
+
+        def collected(*, root: Path, nodes: tuple[str, ...] = nodes) -> tuple[str, ...]:
+            return nodes
+        monkeypatch.setattr(shard_collect, 'collect_nodeids', collected)
+        out = tmp_path / f'out{index}'
+        assert shard_collect.main(['--registry', str(registry), '--collector', f'collect-{index}', '--out', str(out)]) == CLEAN
+        written.append((out / 'expected.jsonl').read_text())
+        assert written[-1] == rows[order[0]] + rows[order[1]]
+    assert written[0] != written[1]
+
+
+def test_real_collection_keeps_definition_order(tmp_path: Path) -> None:
+    """真的起 pytest 清點：檔裡先寫 test_z 再寫 test_a，清單就照這個順序。"""
+    env, command = _mini_repo(tmp_path)
+    (tmp_path / 'tests' / 'test_shard_seal.py').write_text('def test_z():\n    pass\n\n\ndef test_a():\n    pass\n')
+    out = tmp_path / 'out'
+    result = subprocess.run([*command, '--out', str(out)], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [json.loads(line)['nodeid'] for line in (out / 'expected.jsonl').read_text().splitlines()] == [
+        'tests/test_shard_seal.py::test_z', 'tests/test_shard_seal.py::test_a', 'tests/test_verify_shards.py::test_a']
+
+
 def test_either_shard_can_have_explicit_groups(tmp_path: Path) -> None:
     registry = load_registry(write_registry(tmp_path))
     registry = replace(registry, groups=(replace(registry.groups[0], shard='shard-b'),))

@@ -35,7 +35,7 @@ SHARD_ARGS_FLAG = f'@{Path("governance") / "receipts" / "shard" / "pytest.args"}
 RED_WORDS = {
     'case-five-timing-source-mismatch': ('片 shard-e 耗時來源或分配雜湊不同',),
     'case-five-assignment-hash-mismatch': ('片 shard-e 耗時來源或分配雜湊不同',),
-    'case-test-file-collected-nowhere': (f"{MERGED} 裡 {TEST_C} 一題都沒有", f"{COLLECTED} 裡 {TEST_C} 一題都沒有"),
+    'case-test-file-collected-nowhere': (f"考卷樹裡有、清點一題都沒有 {[TEST_C]!r}；清點裡有、考卷樹沒有這支檔 []",),
     'case-part-junit-rewritten-after-pytest': (
         f"片 shard-b {Path(PART_B) / 'steps' / 'pytest.json'}.pytest.output=",
         '正式考卷那一跑結束時的 junit 跟封存的不是同一份：中間有別的步驟重跑或改寫'),

@@ -10,7 +10,7 @@ from statistics import median
 from typing import cast
 
 from governance.exit_codes import ToolBroken
-from governance.test_picker.tiers import FULL, narrowed, validate_plan
+from governance.test_picker.tiers import FULL, full, narrowed, validate_plan
 from governance.verify_shards import Registry, unregistered_shard
 
 
@@ -230,6 +230,23 @@ def from_snapshot(files: Sequence[str], registry: Registry, raw: object) -> dict
         for group in registry.groups:
             assigned.update((file, group.shard) for file in group.files)
     return dict(sorted(assigned.items())) if snapshot_plan(snapshot) is None else fill_empty(assigned, registry)
+
+
+def with_plan(snapshot: dict[str, object], plan: dict[str, object], files: Sequence[str],
+              registry: Registry) -> dict[str, object]:
+    """把檔位計畫併進共用快照；窄檔位只留用得到的秒數，而且要先分得出每片一支，分不出就升全套。"""
+    if plan['tier'] == FULL:
+        return {**snapshot, 'plan': plan}
+    tests = set(cast(list[str], plan['tests']))
+    times = {file: value for file, value in cast(dict[str, float], snapshot['times']).items() if file in tests}
+    trimmed = dict(snapshot, times=times, plan=plan)
+    if snapshot['timing_source'] == 'history' and not times:
+        return {**snapshot, 'plan': full('升全套：挑到的考卷都沒有歷史秒數')}
+    try:
+        from_snapshot(files, registry, trimmed)
+    except ToolBroken as exc:
+        return {**snapshot, 'plan': full(f'升全套：窄檔位分不成片：{exc}'[:500])}
+    return trimmed
 
 
 def assignment_hash(assigned: Mapping[str, str]) -> str:

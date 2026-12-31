@@ -67,6 +67,11 @@ def test_registered_prefix_drives_runtime(topology: Path, shard: str) -> None:
         row = json.loads(path.read_text())
         row['argv'] = ['python3', '-m', 'pytest', ARGS, JUNIT]
         path.write_text(json.dumps(row))
+    value = jobs(topology)
+    for name in SHARDS:
+        step = pytest_step(value[name])
+        step['run'] = step['run'].replace('-- uv run pytest ', '-- python3 -m pytest ')
+    save_jobs(topology, value)
     assert subject.check(topology, files(topology)) == []
     path = part_path(topology, shard) / 'steps' / 'pytest.json'
     row = json.loads(path.read_text())
