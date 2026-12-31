@@ -76,9 +76,11 @@ def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path
         page.locator("#room-max-Lx").fill("8.5")
         expect(go).to_have_text("確認，開始搜房型")
         expect(budget).to_have_value("150")  # 進階參數清單的預設
-        expect(page.locator("#room-search-eta")).to_have_text("約 7 小時")  # 150 × 2.9 分鐘
-        budget.fill("40")
-        expect(page.locator("#room-search-eta")).to_have_text("約 2 小時")
+        eta = page.locator("#room-search-eta")
+        expect(eta).to_have_text("約 2 小時")  # 150 × 0.75 分鐘（#2235）
+        expect(eta).to_have_attribute("title", "依單張顯卡估計，含最後細算；房間越大越久，改用處理器會明顯更慢")
+        budget.fill("50")
+        expect(eta).to_have_text("約 40 分鐘")
         sent: list[object] = []
 
         def fake(route: Route) -> None:
@@ -88,7 +90,7 @@ def test_button_follows_the_range_and_sends_the_whole_room_search(tmp_path: Path
         page.route("**/room-search", fake)
         go.click()
         expect(page.locator("#messages")).to_contain_text("考卷攔下")
-        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 40, "seat_rear_min_m": 1}]  # 座位離後牆至少的預設（#1414）
+        assert sent == [{"room_range": {"Lx": {"low": 7, "high": 8.5}}, "budget": 50, "seat_rear_min_m": 1}]  # 座位離後牆至少的預設（#1414）
         assert watched.page_errors == []
         assert all("409" in text for text in watched.console_errors), watched.console_errors  # 只有考卷攔下的那一次
 

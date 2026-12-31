@@ -311,6 +311,7 @@ def test_fixed_room_button_says_what_it_computes(tmp_path: Path, browser: Browse
         go, eta = page.locator("#room-search"), page.locator("#room-search-eta")
         expect(go).to_have_text("計算目前設定")
         expect(eta).to_have_text("要算 7 × 6 × 3.2 m")
+        expect(eta).to_have_attribute("title", "")  # 固定房不是估時，不掛估時的說明
         expect(page.locator("#room-search-viewing")).to_be_hidden()
         # 改一個固定的邊：要算的尺寸跟著換。
         page.locator("#room-max-Lx").fill("7.6")

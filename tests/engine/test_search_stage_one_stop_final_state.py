@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import IO
+from typing import IO, BinaryIO
 
 import pytest
 
@@ -344,16 +344,11 @@ def _make_spawn_open_hook(
     wave1_snapshot: list[bytes],
     stops: list[str],
 ) -> object:
-    def open_stderr_and_stop(
-        path: Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> IO[str] | IO[bytes]:
-        handle = _open_file(path, mode, buffering, encoding, errors, newline)
-        if cut == "stderr_open" and mode == "wb" and len(spawned_processes) == 1 and path.is_relative_to(tmp_path):
+    original_open = worker_module._open_log
+
+    def open_stderr_and_stop(path: Path) -> BinaryIO:
+        handle = original_open(path)
+        if cut == "stderr_open" and len(spawned_processes) == 1 and path.is_relative_to(tmp_path):
             wave1_snapshot.append(first_scheme.read_bytes())
             _trigger_cli_stop(store)
             stops.append(cut)
@@ -476,8 +471,8 @@ def _install_spawn_hooks(
 
     monkeypatch.setattr(worker.processes, "_child_env", child_env_and_stop)
     monkeypatch.setattr(
-        Path,
-        "open",
+        worker_module,
+        "_open_log",
         _make_spawn_open_hook(
             tmp_path, store, first_scheme, cut=cut,
             spawned_processes=spawned_processes, wave1_snapshot=wave1_snapshot, stops=stops,

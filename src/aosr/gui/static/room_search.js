@@ -515,7 +515,8 @@ function renderGo() {
   line.textContent = words ? words.text : fixed ? formSize() : eta(Number(budget.value));
   line.dataset.kind = !words && fixed ? "size" : "";  // 自訂房沒有橘鈕，要算的尺寸也不寫（app.css）
   line.title = words && job.state === "searching"
-    ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間" : "";
+    ? "約剩多久照這一場每題實際平均花的時間估，是搜到題數上限的時間；分數一直沒進步會提早停，搜完還要細算前幾間"
+    : !words && !fixed && line.textContent ? "依單張顯卡估計，含最後細算；房間越大越久，改用處理器會明顯更慢" : "";
   const link = byId("to-step-02"), row = rooms?.rooms?.[chosen], other = aside === null ? null : rooms?.others?.[aside];
   link.textContent = other ? "只供比較" : row && row.placed ? `用第 ${chosen + 1} 間到 02` : "下一步";
   const viewing = byId("room-search-viewing");

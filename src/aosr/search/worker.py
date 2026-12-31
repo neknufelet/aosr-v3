@@ -9,25 +9,28 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import math
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Collection, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
-from typing import BinaryIO, IO, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, BinaryIO, IO, Literal, TypeVar, overload
 from uuid import uuid4
 
-from aosr.config.compute_devices import checked_reflections, stage_gpu_processes
+from aosr.config.compute_devices import ActualCompute, checked_compute, checked_reflections, stage_gpu_processes
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.room_prep_name import room_prep_name
@@ -239,6 +242,100 @@ class _SliceRun:
             self.settle(finished)
 
 
+class CardTally:
+    """幾個呼叫端分頭送片上同一張卡時，合起來真的開著幾片（#2235）；上限仍由規定表說。
+
+    開一片之前先數還活著的，加上這一片照規定表核，超過就不開。記的是另一個數：這一片開起來之後再數一次，
+    比先前都多才記一行；開檔那段時間別片剛好算完，就不算同時。沒開片就沒有紀錄。算好的片（合分那一段）不上卡，不算在內。
+    """
+
+    def __init__(self, stage: FemStage) -> None:
+        self.stage: FemStage = stage
+        self.most = 0
+        self._lock = Lock()
+        self._slices: list[_Slice] = []
+
+    @contextmanager
+    def opening(self) -> Iterator[Callable[[_Slice], None]]:
+        """開一片：進來時核過才放行，開好把那一片交回來登記。一次只准一片在開，數到的才不會是舊的。
+        沒交回來（沒開成、忘了登記）或中途出錯就沒有紀錄；多交一片當場報錯，它沒核過上限。"""
+        with self._lock:
+            self._slices = [item for item in self._slices if still_running(item)]
+            checked_compute(self.stage, ActualCompute("gpu", len(self._slices) + 1, 1))
+            earlier = tuple(self._slices)
+
+            def add(item: _Slice) -> None:
+                if len(self._slices) > len(earlier):
+                    raise RuntimeError("開一片一次只核一片，不能多登記")
+                self._slices.append(item)
+
+            yield add
+            if len(self._slices) == len(earlier):
+                return
+            alive = 1 + sum(still_running(item) for item in earlier)  # 這一片開起來了，先前的還活著才是真的同時
+            if alive > self.most:
+                self.most = alive
+                checked_fem_compute(self.stage, device="gpu", processes=alive, threads_per_process=1, chosen_cpu=False)
+
+
+def _own_place(path: Path) -> Path:
+    """絕對路徑，但檔名那一格不跟連結走：換名寫入時換掉的是這個名字本身，不會寫到連結指的那個檔。
+    上層資料夾照舊解析（搜尋資料夾可以是使用者放的連結）。"""
+    return path.parent.resolve() / path.name
+
+
+def _open_log(path: Path) -> BinaryIO:
+    """開子行程的錯誤紀錄：先開、看過開到的是哪一份，才清空它。從頭到尾不刪檔名，所以什麼時候換進來的檔都還在。
+
+    開檔時不清空，由系統當場擋下符號連結與唯讀檔；開好之後看的、清的都是手上這一份。
+    開到的跟別的檔名共用內容（硬連結）、不是一般檔案，或檔名剛被換掉，一個位元組都不動，照實報錯。"""
+    try:
+        # O_NONBLOCK：同名的是管道也不會卡在這裡等人來讀；對一般檔案沒有作用。
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o666)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」是連結，可能蓋掉別的檔，不寫") from error
+        raise
+    try:
+        found = os.fstat(descriptor)
+        if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」跟別的檔共用同一份內容，或不是一般檔案，不寫")
+        # 只剩一個名字，也可能是原本共用、這邊的名字剛被換走（或換走又連回來）：剩下那個名字是別席的，清了就清掉它的結果。
+        current = path.lstat()
+        if not os.path.samestat(found, current) or current.st_nlink != 1:
+            raise ComputeFailed(f"錯誤紀錄「{path.name}」剛被換成別的檔或連到別處，不寫")
+        os.ftruncate(descriptor, 0)
+        return os.fdopen(descriptor, "wb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+_OPEN_FLAGS = {"r": os.O_RDONLY, "r+": os.O_RDWR, "w": os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+               "a": os.O_WRONLY | os.O_CREAT | os.O_APPEND, "x": os.O_WRONLY | os.O_CREAT | os.O_EXCL}
+
+
+class OwnFile(Path):
+    """打開時由系統當場拒絕符號連結的檔名（``OSError``，``ELOOP``）：先看是不是連結再開，中間被換掉就擋不住。
+
+    ``read_text``、``write_text``、``open`` 照舊用。只管檔名那一格，上層資料夾照舊可以是連結；從它推出來的別的路徑是普通路徑。"""
+
+    if not TYPE_CHECKING:  # 呼叫的樣子跟 Path 完全一樣，型別不重抄一遍
+        def with_segments(self, *pathsegments):
+            return Path(*pathsegments)
+
+        def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+            kind = mode.replace("b", "").replace("t", "")
+            if kind not in _OPEN_FLAGS:
+                raise ValueError(f"認不得的開檔模式：{mode}")
+            descriptor = os.open(self, _OPEN_FLAGS[kind] | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
+            try:
+                return os.fdopen(descriptor, mode, buffering, encoding, errors, newline)
+            except BaseException:
+                os.close(descriptor)
+                raise
+
+
 def _snapshot_existing(path: Path) -> tuple[Path | None, bytes | None]:
     """換名前保留既有正式方案檔的同目錄硬連結（失敗時改留原位元組），讓換名後查到停止時能原狀還原。"""
     backup = path.parent / f".{path.name}.{uuid4().hex}.bak"
@@ -429,6 +526,8 @@ class SubprocessCompute:
         self.room_prep_root = room_prep_root
         self.physics_identity = physics_identity
         self.room_prep_runner = tuple(room_prep_runner)
+        # 幾個執行緒共用這一份、分頭送片時才給（#2235）；不給就是一個呼叫端自己開、自己報。
+        self.card_tally: CardTally | None = None
 
     def _child_fem(self) -> FemCompute | None:
         """每支子行程拿到的裝置設定：顯卡照原樣；處理器每支一核（同時開幾支由父行程排）。"""
@@ -463,9 +562,9 @@ class SubprocessCompute:
     def _spawn(self, command: Sequence[str], stderr_path: Path) -> subprocess.Popen[bytes]:
         env = self._child_env()
         if self.fem is not None and self.fem.device == "gpu":
-            env["AOSR_FEM_LOCK_WAIT_PATH"] = str(stderr_path.with_suffix(".gpu-wait").resolve())
+            env["AOSR_FEM_LOCK_WAIT_PATH"] = str(_own_place(stderr_path.with_suffix(".gpu-wait")))
         _raise_if_stopped(self.should_stop)
-        with stderr_path.open("wb") as stderr:
+        with _open_log(stderr_path) as stderr:
             _raise_if_stopped(self.should_stop)
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr,
                                        env=env, start_new_session=True,
@@ -504,7 +603,7 @@ class SubprocessCompute:
     def _start(self, job: CandidateJob, parts: Sequence[Path] = (), room_prep: Path | None = None) -> _Active:
         _raise_if_stopped(self.should_stop)
         # 子行程的工作目錄是 repo 根，相對路徑在那裡會指到別處，一律先轉成絕對路徑。
-        result_path = job.result_path.resolve()
+        result_path = _own_place(job.result_path)
         scheme_path = SearchStore.scheme_path_for(result_path)
         stderr_path = SearchStore.stderr_path_for(result_path)
         self._write_scheme(scheme_path, job)
@@ -532,7 +631,7 @@ class SubprocessCompute:
     def _slice_commands(self, jobs: Sequence[CandidateJob], max_workers: int
                         ) -> tuple[tuple[Path, ...], tuple[tuple[str, ...], ...]]:
         """為一組場景寫方案並規劃命令；版面、軸預設與分片公式沿用單組行為。"""
-        schemes = tuple(SearchStore.scheme_path_for(job.result_path.resolve()) for job in jobs)
+        schemes = tuple(SearchStore.scheme_path_for(_own_place(job.result_path)) for job in jobs)
         for job, path in zip(jobs, schemes, strict=True):
             _raise_if_stopped(self.should_stop)
             self._write_scheme(path, job)
@@ -604,18 +703,21 @@ class SubprocessCompute:
                       stop_check: Callable[[], bool] | None) -> None:
         stderr_path = SearchStore.stderr_path_for(part)
         started = _clock() if observe is not None else None
-        _raise_if_stopped(stop_check)
-        process = self._spawn(command, stderr_path)
-        try:
+        with nullcontext() if self.card_tally is None else self.card_tally.opening() as opened:
             _raise_if_stopped(stop_check)
-        except BaseException:
-            _kill_new_process(process)
-            raise
-        item = _Slice(index, process, stderr_path)
+            process = self._spawn(command, stderr_path)
+            try:
+                _raise_if_stopped(stop_check)
+            except BaseException:
+                _kill_new_process(process)
+                raise
+            item = _Slice(index, process, stderr_path)
+            run.add(item, key)  # 先進收場名單，後面登記或寫紀錄出錯也收得掉
+            if opened is not None:
+                opened(item)
         item.started = started
         if observe is not None and self.fem is not None and self.fem.device == "gpu":
             item.lock_wait_path = stderr_path.with_suffix(".gpu-wait")
-        run.add(item, key)
         if observe is not None:
             observe(group, group_slices, item)
         _watch(item, completed, order)
@@ -633,8 +735,8 @@ class SubprocessCompute:
         by_job, parts_by_key, commands = self._plan_parts(jobs, max_workers, observe, should_stop=stop_check)
         keys = tuple(job.scheme.scene.model_dump_json() for job in jobs)
         limit = self._slice_workers(max_workers)
-        if self.fem is not None:
-            # 開分片的是這一層，排版由這一層報（#1639）：同時活著的分片數 × 每支緒數。
+        if self.fem is not None and self.card_tally is None:
+            # 開分片的是這一層，排版由這一層報（#1639）：同時活著的分片數 × 每支緒數。幾個呼叫端分頭送時改由 card_tally 照實數。
             checked_fem_compute(self.fem_stage, device=self.fem.device, processes=min(limit, len(commands)),
                                 threads_per_process=1, chosen_cpu=self.fem.device == "cpu")
         pending = iter(commands)

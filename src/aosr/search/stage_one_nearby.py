@@ -31,6 +31,7 @@ from aosr.search.stage_one_real_walls import RealWallsCheck, read_verified, rule
 from aosr.search.stage_one_refine_record import read_stage_one_refined_result, write_atomic
 from aosr.search.stage_one_worker import StageOneComputed, StageOneComputeFunction, StageOneTimedOut
 from aosr.search.store import SearchStore
+from aosr.search.worker import OwnFile
 
 PREFIX = "refined-nearby-"
 NO_BASELINE = "同一間原擺位換回真牆沒有三項數字，不算差值"
@@ -45,7 +46,8 @@ class OutsideFolder(ValueError):
 def own_path(root: Path, path: Path) -> Path:
     """``path`` 要真的在 ``root`` 底下：``root`` 以下每一層都不是連結，解析後也還在裡面；不是就丟 :class:`OutsideFolder`。
 
-    ``root`` 自己可以是使用者放的連結，只管它裡面有沒有往外連。還不存在的檔也核得了，寫之前就用這一支。"""
+    ``root`` 自己可以是使用者放的連結，只管它裡面有沒有往外連。還不存在的檔也核得了，寫之前就用這一支。
+    交回的是 :class:`OwnFile`：核完之後那個檔名才被換成連結，打開時照樣由系統擋下。"""
     if not path.is_relative_to(root) or ".." in path.parts:
         raise OutsideFolder("要讀寫的位置不在自己的資料夾裡，不讀也不寫")
     here = root
@@ -55,7 +57,7 @@ def own_path(root: Path, path: Path) -> Path:
             raise OutsideFolder(f"「{part}」是連結，可能連到別處，不讀也不寫")
     if not path.resolve().is_relative_to(root.resolve()):
         raise OutsideFolder("要讀寫的位置解析後落在自己的資料夾外面，不讀也不寫")
-    return path
+    return OwnFile(path)
 
 
 def without_paths(text: str) -> str:
@@ -189,6 +191,8 @@ def _received(store: SearchStore, job: CandidateJob, shell: StageOneResult, item
         saved = _usable(read_verified(store, job, shell))
         if saved != item.result:
             raise ComputeFailed("交回結果與存檔不同")
+    except IdentityChanged:  # 它也是一種 ComputeFailed，要先放行，別間才停得下來
+        raise
     except (OSError, ValueError, ComputeFailed) as error:
         return _Outcome(problem=f"結果不能用：{error}", seconds=item.seconds)
     return _Outcome(saved, seconds=item.seconds)
@@ -230,7 +234,7 @@ def _record(store: SearchStore, number: int, plan: NearbyPlan, outcomes: dict[Ne
 
 def _saved_record(store: SearchStore, number: int) -> NearbyPlacements | None:
     try:
-        return NearbyPlacements.model_validate_json(nearby_record_path(store, number).read_bytes())
+        return NearbyPlacements.model_validate_json(OwnFile(nearby_record_path(store, number)).read_bytes())
     except (OSError, ValueError):
         return None
 
@@ -261,7 +265,7 @@ def shown_nearby(store: SearchStore, number: int, recorded: NearbyPlacements | N
         return recorded
     try:
         _own_files(store, number)
-        saved = NearbyPlacements.model_validate_json(nearby_record_path(store, number).read_bytes())
+        saved = NearbyPlacements.model_validate_json(OwnFile(nearby_record_path(store, number)).read_bytes())
         if saved != recorded:
             raise ValueError("附件存檔跟細算摘要記的不同（細算後被換過），要重跑細算")
         shell, plan = read_stage_one_refined_result(store, number), nearby_plan(store, number)

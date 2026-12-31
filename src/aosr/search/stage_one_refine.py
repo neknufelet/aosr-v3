@@ -1,4 +1,4 @@
-"""固定選席的驗證軸細算：先算統一空殼那一批，再把前 N 席逐間換回真牆重算對照，最後補兩份只提醒的附件（#1991）。
+"""固定選席的驗證軸細算：先算統一空殼那一批，再把前 N 席各自換回真牆重算對照，最後補兩份只提醒的附件（#1991）。
 
 第一階段狀態與搜尋狀態分開保存；真牆對照與兩份附件都不進名次、分層與比較身分。"""
 from __future__ import annotations
@@ -23,6 +23,7 @@ from aosr.search.stage_one_refine_record import (PENDING_CHECK, RefinedSeat, Sta
 from aosr.search.stage_one_refine_stop import StageOneRefineStopped
 from aosr.search.stage_one_reflections import failed_reflections, pending_reflections, run_reflections
 from aosr.search.stage_one_reflections_record import ReflectionDigest
+from aosr.search.stage_one_rooms import run_rooms
 from aosr.search.stage_one_selection import select_stage_one_candidates
 from aosr.search.stage_one_selection_contract import big_peak
 from aosr.search.stage_one_trial import reject_single_score
@@ -183,23 +184,23 @@ def _stop_if_marked(store: SearchStore, keep_stop_marker: bool) -> None:
 
 def _compute_real_walls(runner: _Refiner, compute: StageOneComputeFunction, previous: StageOneRefineStatus | None, *,
                         keep_stop_marker: bool) -> None:
-    """前 N 席逐間換回真牆；一間一次計算，哪一間沒算成只記在它自己那一席。停止與程式換過不算「沒算成」，照舊中斷。"""
+    """前 N 席各自換回真牆；一間一次計算、幾間分頭送（#2235），哪一間沒算成只記在它自己那一席。停止與程式換過不算「沒算成」，照舊中斷。"""
     spent = {seat.trial_number: seat.real_walls.seconds for seat in previous.results if seat.real_walls} if previous else {}
-    for number in runner.finalists():
-        _stop_if_marked(runner.store, keep_stop_marker)
-        try:
-            runner.real[number] = run_real_walls(runner.store, number, compute, spent.get(number), runner.records[number])
-        except (UserStopped, IdentityChanged):
-            raise
-        except Exception as error:
-            runner.real[number] = failed_check(runner.store, number, error)
+
+    def run(number: int, each: StageOneComputeFunction) -> RealWallsCheck:
+        return run_real_walls(runner.store, number, each, spent.get(number), runner.records[number])
+
+    def settle(number: int, found: RealWallsCheck | Exception) -> None:
+        runner.real[number] = failed_check(runner.store, number, found) if isinstance(found, Exception) else found
         runner.save("selected", "空殼細算完成，正在換回真牆重算對照")
-    _stop_if_marked(runner.store, keep_stop_marker)
+
+    run_rooms(runner.finalists(), run, settle, compute=compute, max_workers=runner.store.settings.max_workers,
+              check_stop=lambda: _stop_if_marked(runner.store, keep_stop_marker))
 
 
 def _compute_attachments(runner: _Refiner, compute: StageOneComputeFunction, previous: StageOneRefineStatus | None, *,
                          keep_stop_marker: bool) -> None:
-    """前 N 席補兩份只提醒的附件（#1991）：先全部算純幾何的早反射（毫秒級），再逐間送附近擺位，一間一次計算。
+    """前 N 席補兩份只提醒的附件（#1991）：先全部算純幾何的早反射（毫秒級），再送附近擺位，一間一次計算、幾間分頭送。
 
     任何一間沒算成只記在它自己那一份；停止與程式換過照舊中斷，已經存好的下次直接沿用。"""
     results = previous.results if previous else ()
@@ -213,17 +214,17 @@ def _compute_attachments(runner: _Refiner, compute: StageOneComputeFunction, pre
             runner.reflections[number] = failed_reflections(runner.store, number, f"早反射提醒沒算成：{type(error).__name__}：{plain_reason(error)}")
     progress = "真牆對照與早反射提醒完成，正在算附近擺位（只提醒）"
     runner.save("selected", progress)
-    for number in runner.finalists():
-        _stop_if_marked(runner.store, keep_stop_marker)
-        try:
-            runner.nearby[number] = run_nearby(runner.store, number, compute, shell=runner.records[number],
-                                               real=runner.real.get(number), previous=before.get(number))
-        except (UserStopped, IdentityChanged):
-            raise
-        except Exception as error:
-            runner.nearby[number] = failed_nearby(runner.store, number, plain_reason(error))
+
+    def run(number: int, each: StageOneComputeFunction) -> NearbyPlacements:
+        return run_nearby(runner.store, number, each, shell=runner.records[number], real=runner.real.get(number),
+                          previous=before.get(number))
+
+    def settle(number: int, found: NearbyPlacements | Exception) -> None:
+        runner.nearby[number] = failed_nearby(runner.store, number, plain_reason(found)) if isinstance(found, Exception) else found
         runner.save("selected", progress)
-    _stop_if_marked(runner.store, keep_stop_marker)
+
+    run_rooms(runner.finalists(), run, settle, compute=compute, max_workers=runner.store.settings.max_workers,
+              check_stop=lambda: _stop_if_marked(runner.store, keep_stop_marker))
 
 
 def _compute_batch(runner: _Refiner, jobs: list[CandidateJob], compute: StageOneComputeFunction, *,

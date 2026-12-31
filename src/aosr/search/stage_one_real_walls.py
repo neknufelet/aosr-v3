@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import errno
 from collections.abc import Generator
 from pathlib import Path
 from typing import Literal, Self
@@ -18,6 +19,7 @@ from aosr.search.stage_one_pareto import Axes, axes_text, stage_one_axes
 from aosr.search.stage_one_trial import real_walls_scheme
 from aosr.search.stage_one_worker import StageOneComputeFunction, StageOneTimedOut, check_stage_one_result
 from aosr.search.store import SearchStore, refine_scheme_id
+from aosr.search.worker import OwnFile
 
 PREFIX = "refined-real-walls-"
 
@@ -93,9 +95,17 @@ def _same_ruler(result: StageOneResult, shell: StageOneResult) -> None:
         raise ComputeFailed("三項低頻尺的量測或分數版本跟這一席的空殼驗證結果不同，不能並列")
 
 
-def read_verified(store: SearchStore, job: CandidateJob, shell: StageOneResult) -> StageOneResult:
-    """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支，附近擺位也是。"""
-    result = load_stage_one_result(job.result_path)
+def read_verified(store: SearchStore, job: CandidateJob, shell: StageOneResult, *, shown_only: bool = False) -> StageOneResult:
+    """存檔要是這一間、這一份真牆方案、這個程式、同一把三項尺算的；對不上就不收。讀顯示、沿用、新算都走這一支，附近擺位也是。
+
+    結果檔是連結就不讀，由系統在打開的當下擋。``shown_only`` 只給不記帳的顯示用：每次都現讀現核、
+    什麼都不存，連結指到的內容沒了當場就顯示讀不回，所以照舊看得到。"""
+    try:
+        result = load_stage_one_result(job.result_path if shown_only else OwnFile(job.result_path))
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ComputeFailed(f"「{job.result_path.name}」是連結，可能連到別間的檔，不讀") from error
+        raise
     check_stage_one_result(result, job, store.search_id, store.identity)
     if result.low_frequency_axis != LowFrequencyAxis.VERIFICATION or result.scheme != job.scheme:
         raise ComputeFailed("真牆結果的驗證軸或方案跟工作不同")
@@ -113,9 +123,17 @@ def _checked(store: SearchStore, number: int, result: StageOneResult, seconds: f
                           axis_seat=axes[2], seconds=seconds)
 
 
+def _no_links(store: SearchStore, job: CandidateJob) -> None:
+    """要寫的三個檔名有一個是連結就不送算，免得白算一片。這裡只是先講；真正擋住誤讀誤寫的是打開檔案那一刻（:mod:`aosr.search.worker`）。"""
+    for path in (job.result_path, store.scheme_path_for(job.result_path), store.stderr_path_for(job.result_path)):
+        if path.is_symlink():
+            raise ComputeFailed(f"「{path.name}」是連結，可能連到別間的檔，不算也不寫")
+
+
 def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunction, seconds: float | None,
                    shell: StageOneResult) -> RealWallsCheck:
     """已核對的存檔直接用（秒數沿用上次記的），壞掉、放錯、換了一把尺或缺席才重算。停止與程式換過照舊往外丟。
+    結果檔是連結就不沿用：它可能連到別間的錯誤紀錄，現在讀得到、等一下就沒了。連結還在就也不送算。
 
     ``shell`` 是這一席已核對的空殼驗證結果。"""
     job = real_walls_job(store, number)
@@ -123,6 +141,7 @@ def run_real_walls(store: SearchStore, number: int, compute: StageOneComputeFunc
         return _checked(store, number, read_verified(store, job, shell), seconds)
     except (OSError, ValueError, ComputeFailed, IdentityChanged):
         pass
+    _no_links(store, job)
     store.refine_dir.mkdir(exist_ok=True)
     results = compute((job,), store.settings.max_workers)
     try:
@@ -144,7 +163,7 @@ def shown_real_walls(store: SearchStore, number: int, recorded: RealWallsCheck |
     if recorded is None or recorded.state not in ("scored", "unassessed"):
         return recorded
     try:
-        result = read_verified(store, real_walls_job(store, number), read_stage_one_refined_result(store, number))
+        result = read_verified(store, real_walls_job(store, number), read_stage_one_refined_result(store, number), shown_only=True)
         if _checked(store, number, result, recorded.seconds) != recorded:
             raise ValueError("存檔跟細算摘要記的三項不同（細算後被換過），要重跑細算")
     except (OSError, ValueError, KeyError, ComputeFailed, IdentityChanged) as error:
