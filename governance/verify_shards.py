@@ -64,6 +64,8 @@ class Registry:
     # 選填的 [[spread]]：同一清單內的單位在歷史耗時分配時優先分落不同分片，退回路徑雜湊時不看。
     spread: tuple[Spread, ...] = ()
     tiers: Tiers | None = None
+    # 選填的 [cpu_speed]：機型 → 相對耗時係數（平均機器是 1.0，越大越慢）；讀歷史秒數時拿來除，沒登記的機型當 1.0。
+    cpu_speed: tuple[tuple[str, float], ...] = ()
 
 
 def _table(raw: object, field: str, keys: frozenset[str]) -> dict[str, object]:
@@ -164,6 +166,7 @@ def load_registry(path: Path) -> Registry:
     head_start_raw = raw.pop('head_start', None) if isinstance(raw, dict) else None
     spread_raw = raw.pop('spread', None) if isinstance(raw, dict) else None
     tiers_raw = raw.pop('tiers', None) if isinstance(raw, dict) else None
+    speed_raw = raw.pop('cpu_speed', None) if isinstance(raw, dict) else None
     table = _table(raw, 'registry', frozenset({'schema', 'shards', 'unregistered', 'evidence', 'group'}))
     schema = table['schema']
     if type(schema) is not int or schema != 2:
@@ -176,7 +179,8 @@ def load_registry(path: Path) -> Registry:
                     _evidence(table['evidence']), _groups(table['group'], shards),
                     () if head_start_raw is None else _head_start(head_start_raw, shards),
                     () if spread_raw is None else _spread(spread_raw),
-                    None if tiers_raw is None else _tiers(tiers_raw))
+                    None if tiers_raw is None else _tiers(tiers_raw),
+                    () if speed_raw is None else _cpu_speed(speed_raw))
 
 
 def _tiers(raw: object) -> Tiers:
@@ -216,17 +220,29 @@ def _head_start(raw: object, shards: tuple[str, ...]) -> tuple[tuple[str, float]
     """選填的 [head_start]：片名必須出自 shards，秒數是有限的正數；寫了就不准是空表。"""
     if not isinstance(raw, dict) or not raw:
         raise ToolBroken(f"head_start: 預期非空的「片名 = 秒數」表，實際 {raw!r}")
-    items: list[tuple[str, float]] = []
-    for name, seconds in sorted(raw.items()):
-        shard = _member(name, 'head_start', shards)
-        try:  # 超大整數在 TOML 合法，換浮點會溢位；照樣當壞登記，不讓它變成追蹤訊息
-            value = float(seconds) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else math.nan
-        except OverflowError:
-            value = math.nan
-        if not math.isfinite(value) or value <= 0:
-            raise ToolBroken(f"head_start.{shard}: 預期有限的正秒數，實際 {seconds!r}")
-        items.append((shard, value))
-    return tuple(items)
+    return tuple((_member(name, 'head_start', shards), _positive(seconds, f'head_start.{name}'))
+                 for name, seconds in sorted(raw.items()))
+
+
+def _positive(raw: object, field: str) -> float:
+    """有限的正數；超大整數在 TOML 合法，換浮點會溢位，照樣當壞登記，不讓它變成追蹤訊息。"""
+    try:
+        value = float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else math.nan
+    except OverflowError:
+        value = math.nan
+    if not math.isfinite(value) or value <= 0:
+        raise ToolBroken(f"{field}: 預期有限的正數，實際 {raw!r}")
+    return value
+
+
+def _cpu_speed(raw: object) -> tuple[tuple[str, float], ...]:
+    """選填的 [cpu_speed]：機型原文 → 係數；寫了就不准是空表，名字不准帶頭尾空白（收據那一行去過空白，帶了永遠比不中）。"""
+    if not isinstance(raw, dict) or not raw:
+        raise ToolBroken(f"cpu_speed: 預期非空的「機型 = 係數」表，實際 {raw!r}")
+    for name in raw:
+        if _string(name, 'cpu_speed') != name.strip():
+            raise ToolBroken(f"cpu_speed: 機型名不准帶頭尾空白，實際 {name!r}")
+    return tuple((name, _positive(factor, f'cpu_speed.{name}')) for name, factor in sorted(raw.items()))
 
 
 ENV_KEYS = ('GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF', 'GITHUB_EVENT_NAME', 'GITHUB_RUN_ID',
