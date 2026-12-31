@@ -165,7 +165,10 @@ def test_the_block_sits_beside_the_rows_and_changes_nothing_else(plain: SchemeRe
     caveats = cast(list[Doc], real["caveats"])
     added = [item for item in caveats if item["code"] == "vpr_low_frequency"]
     assert [item for item in caveats if item["code"] != "vpr_low_frequency"] == off["caveats"]
-    assert len(added) == 1 and added[0]["categories"] == cast(Doc, real["reference_only"])["categories"]
+    block = cast(Doc, real["reference_only"])
+    assert len(added) == 1 and added[0]["categories"] == block["categories"]
+    # 點開那一條看到的就是表上方那一句與「為什麼」，一字不差（#2263）；它是這一間自己觸發的，住第一層。
+    assert (added[0].get("layer"), added[0].get("why")) == ("attention", [_sentence("後牆"), WHY])
 
 
 def test_on_the_whole_page_a_category_the_saved_result_could_not_estimate_is_not_marked(plain: SchemeResult) -> None:

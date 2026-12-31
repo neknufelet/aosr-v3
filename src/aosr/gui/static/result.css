@@ -120,9 +120,20 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-key .rs-swatch{display:inline-block;width:24px;height:0;vertical-align:middle}
 .rs-key .rs-swatch-band{height:9px}
 .rs-unsure ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.rs-unsure li{display:flex;gap:10px;align-items:center}
-.app .rs-why{box-shadow:none !important;background:none;border:0;color:var(--ink);font:inherit;font-size:15px;text-align:left;padding:0;cursor:pointer}
+.rs-unsure li{display:flex;gap:10px;align-items:flex-start}
+.rs-unsure .rs-tag{flex:none;margin-top:2px}
+.app .rs-caveat{flex:1;min-width:0;margin:0}
+.app .rs-why{color:var(--ink);font-size:15px;font-weight:400;padding:0;cursor:pointer;list-style:none}
+.rs-why::-webkit-details-marker{display:none}
+.rs-why::after{content:" ▸";color:var(--faint)}
+.rs-caveat[open]>.rs-why::after{content:" ▾"}
 .app .rs-why:hover{text-decoration:underline;text-underline-offset:3px}
+.rs-caveat dl{margin:6px 0 4px;font-size:13px;line-height:1.6}
+.rs-caveat dt{color:var(--faint);margin:6px 0 0}
+.rs-caveat dd{color:var(--soft);margin:0;overflow-wrap:anywhere}
+.app .rs-assumptions{margin:16px 0 0}
+.app .rs-assumptions>summary{color:var(--soft);font-size:13px;font-weight:400;padding:4px 0;cursor:pointer}
+.app .rs-assumptions>ol{margin-top:10px}
 .app .rs-deeper{box-shadow:none !important;background:none;border:0;color:var(--fix);font:inherit;font-size:13px;padding:0;margin-right:18px;cursor:pointer}
 .app .rs-deeper:hover{color:var(--ink)}
 .rs-big{display:flex;gap:6px 22px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px}

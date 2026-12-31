@@ -1,5 +1,5 @@
 // 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 貼後）加原牆那一行，
-// 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
+// 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「這一間要注意 N 處」與收起來的計算假設）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
 // 施工表沿用 results.js 的 tableElement。
@@ -123,6 +123,9 @@ function unsure() { return (first.view.caveats || []).filter((item) => item.kind
 function tagsFor(category) {
   return unsure().map((item, index) => ({item, index})).filter(({item}) => item.categories.includes(category));
 }
+// 兩層（#2263）：這一份自己觸發的先列、算進標題的數字；每次都適用的假設收成一組。沒寫層次的（舊格式）算要注意，不藏。
+const isAssumption = (item) => item.layer === "assumption";
+const attentionCount = () => unsure().filter((item) => !isAssumption(item)).length;
 function tag(index) { return element("span", "rs-tag", `N${index + 1}`); }
 
 // 原牆算好了：數字寫成「原牆 → 貼後」（原牆那個小一號、淡一點）；還沒算好只寫貼後，原牆的狀態只在原牆那一格講一次。
@@ -178,9 +181,9 @@ function drawFigures() {
   byId("result-figures").replaceChildren(...figures.map((figure) =>
     figureCard(figure, was.find((item) => item.key === figure.key))), byId("baseline-box"));
   byId("result-headline").textContent = headline();
-  const count = pickedChoice ? 0 : unsure().length, link = byId("unsure-button");
-  link.hidden = !count;
-  link.textContent = `${count} 處可能不準 ▸`;
+  const count = attentionCount(), link = byId("unsure-button");
+  link.hidden = Boolean(pickedChoice) || !unsure().length;
+  link.textContent = count ? `這一間要注意 ${count} 處 ▸` : "計算假設 ▸";
 }
 function drawChoiceScope() {
   const selection = byId("result-choice-context");
@@ -272,16 +275,38 @@ function drawOverview() {
   byId("result-overview").textContent = parts.join(" · ");
 }
 
+// 一條不確定：點開只看它自己的原因、影響範圍、改善方向；開著的那幾條重畫後照樣開著。
+const openedCaveats = new Set();
+function caveatRow(item, index) {
+  const line = element("li"), fold = element("details", "rs-caveat");
+  fold.dataset.code = item.code;
+  fold.open = openedCaveats.has(item.code);
+  fold.ontoggle = () => { if (fold.open) openedCaveats.add(item.code); else openedCaveats.delete(item.code); };
+  const names = item.categories.map((category) => first.view.labels[category] ?? category).join("、");
+  const about = element("dl");
+  for (const [title, texts] of [["原因", item.why ?? []], ["影響範圍", [item.impact, names ? `相關項目：${names}。` : "整份結果都適用。"]],
+                                ["改善方向", [item.advice]]]) {
+    const said = texts.filter(Boolean);
+    if (said.length) about.append(element("dt", "", title), ...said.map((text) => element("dd", "", text)));
+  }
+  fold.append(element("summary", "rs-why", item.short), about);
+  line.append(tag(index), fold);
+  return line;
+}
 function drawUnsure() {
-  const items = unsure();
-  byId("unsure-title").textContent = items.length ? `${items.length} 處可能不準` : "沒有可能不準的地方";
-  byId("unsure-list").replaceChildren(...items.map((item, index) => {
-    const line = element("li");
-    const why = element("button", "rs-why", `${item.short} ▸`);
-    why.type = "button"; why.onclick = () => goMore("categories");
-    line.append(tag(index), why);
-    return line;
-  }));
+  const items = unsure().map((item, index) => ({item, row: caveatRow(item, index)}));
+  const count = attentionCount(), assumed = items.filter(({item}) => isAssumption(item));
+  byId("unsure-title").textContent = count ? `這一間要注意 ${count} 處` : "這一間沒有另外要注意的地方";
+  byId("unsure-list").replaceChildren(...items.filter(({item}) => !isAssumption(item)).map(({row}) => row));
+  let fold = byId("unsure-assumptions");
+  if (!fold) {
+    fold = element("details", "rs-assumptions"); fold.id = "unsure-assumptions";
+    fold.append(element("summary"), element("ol"));
+    byId("unsure-section").append(fold);
+  }
+  fold.hidden = !assumed.length;
+  fold.firstElementChild.textContent = `每次都適用的計算假設（${assumed.length}）`;
+  fold.lastElementChild.replaceChildren(...assumed.map(({row}) => row));
 }
 
 // 施工：依厚度與做法分行（分區附表的 build）；總表＝第三層的逐區表；匯出一份 CSV。
