@@ -462,14 +462,12 @@ def _module_paths(rows: Snapshot) -> dict[str, set[str]]:
 
 
 def _stale(kept: Path, now: Snapshot | None, config: str) -> str:
-    """留下來的快取為什麼不能用；空字串＝可以用。只挑 mypy 自己認不出來的三種，其餘的變動 mypy 會重核內容摘要。
+    """留下來的快取為什麼不能用；空字串＝可以用（清單不在或讀不到就讓 OSError 往外拋，呼叫端一樣從頭跑）。只挑 mypy 自己認不出來的三種，其餘的變動 mypy 會重核內容摘要。
 
     mypy 看「整數秒＋位元組數」一樣就當檔沒變、不看內容；檔名換了但位元組相同也當沒變（#2252）。"""
     manifest = kept / CACHE_MANIFEST
     if now is None:
         return "這一跑的檔案內容核不了"
-    if not manifest.is_file():
-        return f"沒有 {CACHE_MANIFEST}，不知道它是照哪些內容建的"
     try:
         then = json.loads(manifest.read_text(encoding="utf-8"))
     except ValueError:

@@ -125,22 +125,18 @@ def cache_write_problems(where: str, step: dict[str, object]) -> list[str]:
 
     合在一起的 ``actions/cache`` 在工作收尾才自動寫，步驟條件分不出「可以讀」跟「可以寫」；
     沒有條件的 ``actions/cache/save`` 則是每個合併請求都寫。條件的值對不對由 step_if_problems 比。
-    GitHub 不分 action 名的大小寫，執行器找動作時也會丟掉多餘的斜線、照資料夾解讀 ``.`` 與 ``..``，這裡照同一套讀法；
-    ``actions/cache`` 底下只認得 ``restore`` 與 ``save``，其他一律當成讀寫合在一起的那一支。
+    GitHub 不分 action 名的大小寫，執行器找動作時也會丟掉多餘的斜線，這裡照同一套讀法；``actions/cache`` 底下只認得
+    ``restore`` 與 ``save``，其他寫法（含 ``..``）認不出會不會寫，有沒有條件都紅。
     """
     uses = step.get("uses")
     if not isinstance(uses, str):
         return []
-    folders: list[str] = []
-    for part in uses.strip().lower().partition("@")[0].replace("\\", "/").split("/"):
-        if part == "..":
-            folders = folders[:-1]
-        elif part not in ("", "."):
-            folders.append(part)
+    path = uses.strip().lower().partition("@")[0].replace("\\", "/")
+    folders = [part for part in path.split("/") if part not in ("", ".")]
     if folders[:2] != ["actions", "cache"] or folders[2:] == ["restore"] or uses.strip().startswith("."):
         return []
     if folders[2:] != ["save"]:
-        return [f"{where} 用了讀寫合在一起的 actions/cache——收尾會自動寫快取，條件管不住誰能寫；要拆成 restore 與 save"]
+        return [f"{where} 用了讀寫合在一起的 actions/cache（或認不出的寫法）——收尾會自動寫快取，條件管不住誰能寫；要拆成 restore 與 save"]
     if not _is_condition(step.get("if")):
         return [f"{where} 存雲端快取卻沒有 if——任何合併請求都會寫快取，要寫明條件並在卡上登記"]
     return []

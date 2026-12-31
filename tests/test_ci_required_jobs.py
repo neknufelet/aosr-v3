@@ -189,6 +189,9 @@ def test_cache_writers_are_seen_however_they_are_written(uses: str) -> None:
     from governance.checks.ci_required_gate import cache_write_problems
 
     assert cache_write_problems("某一步", {"uses": uses})
+    # 有寫條件時只有 save 這一支可以；讀寫合在一起的、認不出的，有條件也不准。
+    plain_save = uses.lower().replace("\\", "/").replace("/./", "/").replace("//", "/").startswith("actions/cache/save")
+    assert bool(cache_write_problems("某一步", {"uses": uses, "if": "github.event_name == 'push'"})) is not plain_save
     for reader in ("actions/cache/restore@v4", "actions/cache/restore/@v4", "Actions/Cache//Restore@v4"):
         assert cache_write_problems("某一步", {"uses": reader}) == []
     for other in ("someone/actions/cache@v4", "actions/cached@v4", "./actions/cache", "docker://actions/cache"):
