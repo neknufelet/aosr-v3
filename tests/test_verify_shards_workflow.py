@@ -422,6 +422,53 @@ def test_gmsh_libs_records_are_registered_without_verdict_lines() -> None:
             assert name in names
 
 
+TYPE_CACHE_KEY = ("mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'uv.lock', 'pyproject.toml', "
+                  "'governance/rules/type-guard.toml', 'governance/checks/type_guard.py') }}-")
+
+
+def test_type_cache_is_written_only_by_mainline_and_read_only_by_pull_requests() -> None:
+    """#2252：主線那一跑從頭跑、只寫不讀；合併請求只讀不寫；型別檢查那一步自己沒有條件，有沒有快取都照跑。"""
+    from governance.checks.type_guard import CACHE_DIR_ENV
+
+    jobs = _jobs()
+    steps = _steps(jobs['shard-b'])
+    guard = _recorded(jobs['shard-b'])['type_guard']
+    at = steps.index(guard)
+    restore, save = steps[at - 1], steps[at + 1]
+    path = '${{ runner.temp }}/mypy-cache'
+    assert restore['uses'] == 'actions/cache/restore@v4' and save['uses'] == 'actions/cache/save@v4'
+    assert restore['if'] == "github.event_name == 'pull_request'"
+    assert save['if'] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    assert restore['with'] == {'path': path, 'key': TYPE_CACHE_KEY + '${{ github.sha }}', 'restore-keys': TYPE_CACHE_KEY}
+    assert save['with'] == {'path': path, 'key': TYPE_CACHE_KEY + '${{ github.sha }}'}
+    assert guard['env'] == {CACHE_DIR_ENV: path} and 'if' not in guard
+    for name in ('.python-version', 'uv.lock', 'pyproject.toml', 'governance/rules/type-guard.toml', 'governance/checks/type_guard.py'):
+        assert (ROOT / name).is_file(), f'鑰匙裡的 {name} 不在：雲端算雜湊時會靜靜略過它'
+    card = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
+    registered = card['settings']['allowed_required_step_ifs']['shard-b']
+    assert (registered[restore['name']], registered[save['name']]) == (restore['if'], save['if'])
+    others = [step for job in jobs.values() for step in _steps(job) if step not in (restore, save)
+              and 'mypy' in str(cast(dict[str, object], step.get('with') or {}))]
+    assert not others, '型別快取只准這兩步碰'
+
+
+def test_secrets_step_gets_only_a_proven_clean_start_and_the_whole_history() -> None:
+    """#2252：起點只收耗時前置找到的「主線整跑成功」那顆；前置退回時給空值，檢查就讀全歷史。每片照舊簽出整條歷史。"""
+    from governance.checks.secrets_never_committed import CLEAN_SHA_ENV
+
+    jobs = _jobs()
+    step = _recorded(jobs['shard-c'])['secrets_never_committed']
+    snapshot = 'fromJSON(needs.timing-history.outputs.snapshot)'
+    assert step['env'] == {CLEAN_SHA_ENV: f"${{{{ {snapshot}.timing_source == 'history' && {snapshot}.sha || '' }}}}"}
+    assert 'if' not in step
+    env = cast(dict[str, str], jobs['shard-c']['env'])
+    assert env['AOSR_RANGE_BASE'] == '${{ github.event.pull_request.base.sha }}'
+    assert env['AOSR_RANGE_HEAD'] == '${{ github.event.pull_request.head.sha }}'
+    for name in ('timing-history', *_shards()):
+        checkout = next(step for step in _steps(jobs[name]) if str(step.get('uses', '')).startswith('actions/checkout@'))
+        assert cast(dict[str, object], checkout['with'])['fetch-depth'] == 0
+
+
 def test_browser_flake_nightly_uses_the_same_gmsh_libs_steps() -> None:
     """#1112：夜跑兩個 job 也不再把整串清單交給 apt，用同一把鑰匙與同一個快取目錄。"""
     from governance.status.gmsh_libs import CACHE_SUBDIR

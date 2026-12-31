@@ -133,7 +133,7 @@ class CachedTree:
             self.calls.append((Path(argv[argv.index("--cache-dir") + 1]), proc.returncode))
             return proc
 
-        monkeypatch.setattr(type_guard.subprocess, "run", spy)
+        monkeypatch.setattr(subprocess, "run", spy)
 
     def check(self) -> list[str]:
         """跑一次型別警衛；回傳違規，``calls`` 只留這一次的。"""
@@ -149,6 +149,13 @@ def test_first_run_is_cold_and_keeps_its_cache_for_the_next(tmp_path: Path, monk
     tree = CachedTree(tmp_path, monkeypatch)
     assert tree.check() == []
     assert tree.calls == [(tree.cache, 0)] and list(tree.cache.iterdir())
+
+
+def test_first_run_that_finds_an_error_is_already_the_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """快取目錄是空的時候，那一次本來就是從頭跑：紅就是紅，不必再跑第二次。"""
+    tree = CachedTree(tmp_path, monkeypatch)
+    tree.break_types()
+    assert len(tree.check()) == 1 and tree.calls == [(tree.cache, 1)]
 
 
 def test_a_kept_cache_survives_fresh_mtimes_and_still_answers_clean_in_one_run(
@@ -193,7 +200,7 @@ def test_a_cached_run_that_lies_red_or_hangs_is_judged_again_without_the_cache(
     """用快取那一次回紅、自己崩掉或跑超過看門狗，都不算數：從頭跑的那一次說了算。"""
     tree = CachedTree(tmp_path, monkeypatch)
     assert tree.check() == []
-    honest = type_guard.subprocess.run
+    honest = subprocess.run
     for outcome in (1, 2, -11, None):
         def lying(argv: list[str], cwd: Path, capture_output: bool, text: bool, timeout: int,
                   outcome: int | None = outcome) -> subprocess.CompletedProcess[str]:
@@ -204,7 +211,7 @@ def test_a_cached_run_that_lies_red_or_hangs_is_judged_again_without_the_cache(
             return honest(argv, cwd=cwd, capture_output=capture_output, text=text, timeout=timeout)
 
         with monkeypatch.context() as patch:
-            patch.setattr(type_guard.subprocess, "run", lying)
+            patch.setattr(subprocess, "run", lying)
             assert tree.check() == [] and len(tree.calls) == 1 and tree.calls[0][0] != tree.cache
 
 

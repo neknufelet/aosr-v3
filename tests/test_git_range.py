@@ -550,13 +550,15 @@ def test_a_pull_request_that_adds_nothing_reads_the_whole_history(
     _is_full(pull_request, capsys)
 
 
-def test_samples_and_shallow_clones_are_not_affected_by_the_pull_request_shortcut(pull_request: PullRequest) -> None:
+def test_samples_and_shallow_clones_are_not_affected_by_the_pull_request_shortcut(
+        pull_request: PullRequest, capsys: pytest.CaptureFixture[str]) -> None:
     """必紅樣本永遠讀它自己宣告的整段歷史；淺 clone 照舊「這一跑不算數」。環境變數設著也一樣。"""
     pull_request.add("notes/new.txt", "分支的內容")
     pull_request.merge()
     fixtures = REPO / "governance" / "fixtures"
     sample = fixtures / "secrets-never-committed" / "case-secret-only-in-history"
     assert secrets.check(sample, sorted(path for path in sample.rglob("*") if path.is_file()))
+    assert "history_mode=full：樣本宣告的歷史" in capsys.readouterr().err
     shallow = fixtures / "secrets-never-committed-tool-broken" / "case-shallow-history"
     with pytest.raises(ToolBroken, match="淺 clone"):
         secrets.check(shallow, sorted(path for path in shallow.rglob("*") if path.is_file()))

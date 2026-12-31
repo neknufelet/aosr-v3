@@ -108,3 +108,47 @@ def test_unregistered_required_job_returns_two_before_on_shape() -> None:
             frozenset({"acceptance"}),
             {"required_pull_request_events": {}, "forbidden_pull_request_filters": ["paths"]},
         )
+
+
+FIXTURES = ROOT / "governance/fixtures/ci-jobs-cannot-die-quietly"
+CACHE_CASES = {
+    "case-cache-save-without-if": "存雲端快取卻沒有 if",
+    "case-cache-save-if-widened": "沒在卡上按 job 與步驟名登記",
+    "case-registered-step-if-removed": "卡上登記了條件卻沒寫 if",
+    "case-cache-combined-action": "讀寫合在一起的 actions/cache",
+}
+
+
+def _scan(root: Path) -> list[str]:
+    return ci.check(root, sorted(path for path in root.rglob("*") if path.is_file()))
+
+
+@pytest.mark.parametrize("case,reason", CACHE_CASES.items())
+def test_cache_fixture_names_its_only_fault(case: str, reason: str) -> None:
+    """#2252：合併請求寫得到共用快取、或把登記的條件拿掉，都只紅這一條，不是靠別的毛病紅的。"""
+    hits = _scan(FIXTURES / case)
+    assert len(hits) == 1 and reason in hits[0]
+
+
+def test_cache_steps_with_registered_conditions_are_green(tmp_path: Path) -> None:
+    """同一棵樣本把條件補回登記的值就全綠：上面四份的紅只來自條件。"""
+    import shutil
+    root = tmp_path / "tree"
+    shutil.copytree(FIXTURES / "case-registered-step-if-removed", root)
+    workflow = root / ".github/workflows/acceptance.yml"
+    text = workflow.read_text(encoding="utf-8")
+    label = "      - name: 還原型別快取\n"
+    assert text.count(label) == 1
+    workflow.write_text(text.replace(label, label + "        if: github.event_name == 'pull_request'\n"), encoding="utf-8")
+    assert _scan(root) == []
+
+
+@pytest.mark.parametrize("uses", ["actions/cache@v4", "Actions/Cache@main", "actions/cache/save@v4", "ACTIONS/cache/save@v5"])
+def test_cache_writers_are_seen_however_they_are_written(uses: str) -> None:
+    """GitHub 不分 action 名大小寫；換版號、換大小寫都一樣是會寫快取的那兩支。"""
+    from governance.checks.ci_required_gate import cache_write_problems
+
+    assert cache_write_problems("某一步", {"uses": uses})
+    assert cache_write_problems("某一步", {"uses": "actions/cache/restore@v4"}) == []
+    assert cache_write_problems("某一步", {"uses": "actions/checkout@v4"}) == []
+    assert cache_write_problems("某一步", {"run": "echo actions/cache/save"}) == []
