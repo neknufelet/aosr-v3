@@ -108,6 +108,25 @@ def test_only_an_uncomputable_wall_speaks_up_in_a_search_zone() -> None:
     assert "komatsu_flow_below_samples" in _codes(zone_limits(document, cases.design({"mode": "fixed"}), check), "x0", "a")
 
 
+def test_judging_a_search_zone_leaves_the_precision_of_the_process_alone() -> None:
+    """搜尋區原本的牆一律用雙精度核，核完行程原本的精度不變：單精度進來就單精度出去，雙精度也是。"""
+    import jax
+    import jax.numpy as jnp
+    from tests.engine import _opening_cases as cases
+
+    seen: list[str] = []
+
+    def check(material: SurfaceMaterial) -> dict[str, object]:
+        seen.append(str(jnp.asarray(0.0).dtype))
+        return {"status": "drawn", "warnings": []}
+
+    for doubles, outside in ((False, "float32"), (True, "float64")):
+        with jax.enable_x64(doubles):
+            zone_limits(cases.room(cases.mounted(cases.PANEL, _BAD_WALL)), cases.design({"mode": "search"}), check)
+            assert str(jnp.asarray(0.0).dtype) == outside
+    assert seen == ["float64", "float64"]
+
+
 def _same_as_original(document: Doc) -> ComparisonWalls:
     from aosr.gui.zone_construction import comparison_walls
     return comparison_walls(_scheme(deepcopy(document) | {"scheme_id": "original"}))
