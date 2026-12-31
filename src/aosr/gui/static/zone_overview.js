@@ -41,7 +41,7 @@ const openingPanel = zoneOpeningPanel({
   },
 });
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
-let keptSaid = "";              // 「讓程式挑材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
+let keptSaid = "";              // 「讓程式最佳化材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
 let pairing = null;             // 最近一次整理好的左右對稱配對（readPairing）
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
@@ -1393,7 +1393,7 @@ async function applyMethod(items, method, written = () => {}) {
   written();
   changing += 1; showChanging();
   try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
-  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用，讓程式挑材料」一次就送（#1334）。
+  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用，讓程式最佳化材料」一次就送（#1334）。
   return true;
 }
 // 一區照 method 改過之後的那一份（寫進去之前還要過 setZoneSetting 的收法）；套用與套用前的範圍檢查都用這一支。
@@ -3858,7 +3858,7 @@ function refreshFoot() {
   if (focused) $(focused)?.focus({preventScroll: true});
 }
 window.refreshZoneFoot = refreshFoot;
-// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「讓程式挑材料」為什麼按不下去。
+// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「讓程式最佳化材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
   const red = limitsRedCount(), stuck = stuckZoneNames();
@@ -4251,7 +4251,7 @@ function openFace(wall, id = null) {
   if (id) toggleSelected(id); else renderZoneOverview();
 }
 function closeFace() { faceOpen = null; if (selected.length && !hasPendingDraft()) select([]); else { selectionCleared++; renderZoneOverview(); } }
-// 「讓程式挑材料」跳走那一刻（zone_modes.js 的 leaveForSearch）記下單面正在看哪一面，回到同一間的 03 打開它，用過就丟（#2116）。
+// 「讓程式最佳化材料」跳走那一刻（zone_modes.js 的 leaveForSearch）記下單面正在看哪一面，回到同一間的 03 打開它，用過就丟（#2116）。
 // 只在這個分頁、只記這一趟（沒開單面、或 name 是 null 就清掉）；3D 還是展開圖另外記在這台瀏覽器（zone_3d.js）。
 const LEFT_FACE = "aosr.zoneLeftFace";
 window.zoneLeaveFace = name => {
@@ -4353,7 +4353,7 @@ window.openZoneOverview = id => {
 };
 // 輸入頁訊息列每寫一句（app.js 的 say）就叫一次：警示照抄到這一頁，換成成功的一句就拿掉。
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
-// 方案與每一區的做法都存進檔案了（自動存檔，或「讓程式挑材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
+// 方案與每一區的做法都存進檔案了（自動存檔，或「讓程式最佳化材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
 // 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
 // 右欄有沒套用的改動（換方案、離頁前要問；逐塊審主線第五步 H4）。
 window.zoneDraftPending = () => hasPendingDraft() || Boolean(cutting?.box);  // 切區收著、還沒切下來的框也算
@@ -4375,7 +4375,7 @@ window.zonePageSay = (text, kind) => {
   pageSaid = next;
   if (cutting) refreshCutFoot(); else renderZoneOverview();
 };
-// 「讓程式挑材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
+// 「讓程式最佳化材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。
 // 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click，落在控制項上；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
 // 那一下什麼都按不到（點擊落在頁面底層），那一批也還在路上，這時清掉、落地後就看不到了。換方案也清（重畫時看做法換過幾次）；

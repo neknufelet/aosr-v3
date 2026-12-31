@@ -35,7 +35,7 @@ def test_search_press_blocks_other_clicks_while_limits_are_pending(
         _apply(page)
         page.locator("#zone-list-by-wall").click()
         search = page.locator("#zone-page-search")
-        expect(search).to_have_text("讓程式挑材料 ›試不同材料，找更好的")
+        expect(search).to_have_text("讓程式最佳化材料 ›試不同材料，找更好的")
         expect(page.locator(opened)).to_be_hidden()
 
         saved: list[str] = []

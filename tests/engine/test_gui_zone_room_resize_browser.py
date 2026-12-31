@@ -171,7 +171,7 @@ def _write_newer_scheme(tmp_path: Path, target: str) -> None:
 
 def _returned(page: Page, name: str = SAMPLE, *, step: str = "01") -> None:
     """按返回，開的是存的那一份：結果頁回 01，最佳化材料頁回 03（#2110）；回到哪一步都核房名、三軸尺寸與選單。"""
-    back = page.locator("#back-to-input")  # 結果頁寫「回 01 改方案」、最佳化材料頁寫「‹ 回 03 重新挑材料」，同一個代號
+    back = page.locator("#back-to-input")  # 結果頁寫「回 01 改方案」、最佳化材料頁寫「‹ 回 03 改材料」，同一個代號
     href = f"/?scheme={quote(name, safe='')}" + ("" if step == "01" else f"&step={step}")
     expect(back).to_have_attribute("href", href)
     destination = urljoin(page.url, href)

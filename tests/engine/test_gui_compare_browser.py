@@ -267,7 +267,7 @@ def test_compare_page_draws_default_pair(tmp_path: Path, browser: Browser,
             # 上面兩條回去的路（#2262）：舊書籤沒帶房間，照 A 那一份的方案認；回 04 帶著這兩份。
             room = data.a.scheme_id
             expect(page.locator("#page-head a").first).to_have_attribute("href", f"/?scheme={room}&step=04&a={A_ID}&b={B_ID}")
-            expect(page.get_by_role("link", name="回 03 重新挑材料")).to_have_attribute("href", f"/?scheme={room}&step=03")
+            expect(page.get_by_role("link", name="回 03 改材料")).to_have_attribute("href", f"/?scheme={room}&step=03")
             assert [row.locator("td").all_inner_texts() for row in page.locator("#changes tr").all()[1:]] == [
                 [change.label, change.a_text, change.b_text] for change in data.changes]
             text = page.locator("body").inner_text()

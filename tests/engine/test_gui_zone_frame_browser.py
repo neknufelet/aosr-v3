@@ -313,8 +313,8 @@ def test_legend_says_so_while_the_answer_is_missing(shared: tuple[str, Watched],
 IDLE: dict[str, object] = {"calc": "idle", "count": 14}
 BLOCKED = {"head": "A-1 放不下任何一種材料", "bad": True}
 STUCK = {"head": "清單有紅框要先處理", "bad": False}
-CALC, GO = "不換材料，直接算", "讓程式挑材料 ›"
-CALC_FIRST, GO_FIRST = "套用，不換材料直接算", "套用，讓程式挑材料 ›"
+CALC, GO = "不換材料，直接算", "讓程式最佳化材料 ›"
+CALC_FIRST, GO_FIRST = "套用，不換材料直接算", "套用，讓程式最佳化材料 ›"
 STATES: dict[str, tuple[dict[str, object], tuple[str, bool, str, bool, str, bool, str]]] = {
     "平常": ({}, ("14 區要最佳化材料", False, CALC, True, GO, True, "right")),
     "改過沒套用": ({"pending": True}, ("改過，還沒套用", False, CALC_FIRST, True, GO_FIRST, True, "right")),
@@ -372,7 +372,7 @@ def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[
         page.locator('#zone-map [data-wall="x0"][data-zone="z1"] .zv-fill').click()
         page.locator("#zone-panel-option-keep_original").click()
         expect(page.locator("#zone-foot-head")).to_have_text("改過，還沒套用")
-        expect(page.locator("#zone-page-search")).to_have_text("套用，讓程式挑材料 ›試不同材料，找更好的")
+        expect(page.locator("#zone-page-search")).to_have_text("套用，讓程式最佳化材料 ›試不同材料，找更好的")
         expect(page.locator("#zone-page-calc")).to_have_text("套用，不換材料直接算照牆上現在貼的")
         assert page.evaluate(_ORANGE, ORANGE) == ["zone-page-search"]
         page.locator("#zone-panel-option-fixed").click()  # 還沒挑哪一種：兩顆都按不下去

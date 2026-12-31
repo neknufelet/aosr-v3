@@ -391,7 +391,7 @@ def test_the_page_is_locked_while_send_to_search_is_saving_and_what_is_stored_is
         _click_zone(page, "y0/auto2")
         page.locator("#zone-panel-mode-search").check()
         page.locator("#zone-panel-mode-keep_original").check()
-        expect(page.locator("#zone-page-search")).to_have_text("讓程式挑材料 ›試不同材料，找更好的")
+        expect(page.locator("#zone-page-search")).to_have_text("讓程式最佳化材料 ›試不同材料，找更好的")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         other = page.locator("#zone-map [data-wall='xL'][data-zone='auto1'] .zv-fill").bounding_box()
         button = page.locator("#zone-panel-apply").bounding_box()

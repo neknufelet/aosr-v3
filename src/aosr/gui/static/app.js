@@ -948,7 +948,7 @@ async function storeScheme(quiet = false) {
   renderInputBars();
   return {id: document.scheme_id, message: saved.message, version};
 }
-// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的「讓程式挑材料 ›」）共用（第二趟發現 4）：鎖著存檔，存成了做
+// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的「讓程式最佳化材料 ›」）共用（第二趟發現 4）：鎖著存檔，存成了做
 // after(stored, before 拿到的東西)；存之前平面圖沒過（含連不上：storeScheme 回 null）就在鎖放開之後停在平面圖問題上
 // （check_state.js 的 stopAtCheck）。兩顆不各自判；別的失敗（存檔被拒、做的事丟錯）holdInput 已經寫進訊息列，回 undefined。
 const PLAN_STOPPED = Symbol("平面圖擋下");

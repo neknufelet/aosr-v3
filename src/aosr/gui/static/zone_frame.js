@@ -7,7 +7,7 @@
 const NS = "http://www.w3.org/2000/svg";
 // 頁底兩顆的字只寫在這裡（#2262）：第一行是按了會怎樣，第二行小字講差在哪。03 頁底、「尺寸表」那一層（home.js）與擋下時的提示都拿這一份。
 const WORDS = {calc: "不換材料，直接算", calcNote: "照牆上現在貼的", calcPending: "套用，不換材料直接算",
-  go: "讓程式挑材料 ›", goNote: "試不同材料，找更好的", goPending: "套用，讓程式挑材料 ›", sending: "送出中…"};
+  go: "讓程式最佳化材料 ›", goNote: "試不同材料，找更好的", goPending: "套用，讓程式最佳化材料 ›", sending: "送出中…"};
 // 四類的樣子：最佳化材料＝淺灰實心、指定＝斜線、初始材質＝細虛線不填、門窗＝雙框；看不出來的只有外框加問號。
 const SWATCH = {
   search: [["rect", {class: "zf-fill", x: .5, y: .5, width: 25, height: 13}]],

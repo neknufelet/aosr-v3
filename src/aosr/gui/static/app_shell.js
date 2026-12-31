@@ -545,7 +545,7 @@ window.durationWords = (seconds) => {
     box.firstChild.title = `正在算 ${run.scheme_id}，按了回 03 看`;
   }
   setInterval(drawCalc, 1000);
-  // ---- 結果頁、比較頁屬於哪一間（#2262）：03 挑材料要回到算出它的那一間，不是「放進 04」時另存的那一份，也不是存都沒存的原牆基準。
+  // ---- 結果頁、比較頁屬於哪一間（#2262）：回 03 要回到算出它的那一間，不是「放進 04」時另存的那一份，也不是存都沒存的原牆基準。
   // 原牆基準照結果清單的 baseline_for 找到設計那一跑；放進 04 的照工作清單認（同 app.js 的 roomRowCheck）。認不出來就是它自己。 ----
   const BASELINE_NAME = /-orig-[0-9a-f]{8}$/;
   window.aosrRoomOf = async (name, run = null) => {
@@ -578,7 +578,7 @@ window.durationWords = (seconds) => {
       try { sessionStorage.setItem(PICKS, JSON.stringify(all)); } catch { /* 不能用就只靠網址 */ }
     },
   };
-  // 頁上帶 data-room-step 的連結（結果頁、比較頁的「回 04」「回 03 重新挑材料」）指到那一間那一步；比較頁的「回 04」帶著 A、B。
+  // 頁上帶 data-room-step 的連結（結果頁、比較頁的「回 04」「回 03 改材料」）指到那一間那一步；比較頁的「回 04」帶著 A、B。
   function pointToRoom(room, picks) {
     for (const link of document.querySelectorAll("a[data-room-step]")) {
       const query = new URLSearchParams({scheme: room, step: link.dataset.roomStep});

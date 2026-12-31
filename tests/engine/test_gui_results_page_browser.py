@@ -506,7 +506,7 @@ def _switch_room(page: Page, name: str) -> None:
 
 def test_the_compare_page_goes_back_with_the_same_two(browser: Browser, tmp_path: Path) -> None:
     """#2262：04 勾的 A、B，去比較頁再按「‹ 回 04 結果」、從比較頁切到 01 再到 04、重新整理，都還在；比較頁記得是哪一間，
-    「回 03 重新挑材料」回那一間。"""
+    「回 03 改材料」回那一間。"""
     data_dir, link = two_rooms(tmp_path), f"/compare/{'b' * 32}/{'a' * 32}?scheme={ROOM}"
     add_rooms(data_dir, ["demo-newest"])
     os.utime(data_dir / "schemes" / "demo-newest.json", (4000000000, 4000000000))
@@ -523,7 +523,7 @@ def test_the_compare_page_goes_back_with_the_same_two(browser: Browser, tmp_path
         back, to_03 = page.locator('#page-head a[data-room-step="04"]'), page.locator('#page-head a[data-room-step="03"]')
         expect(back).to_have_text("‹ 回 04 結果")
         expect(back).to_have_attribute("href", f"/?scheme={ROOM}&step=04&a={'b' * 32}&b={'a' * 32}")
-        expect(to_03).to_have_text("回 03 重新挑材料")
+        expect(to_03).to_have_text("回 03 改材料")
         expect(to_03).to_have_attribute("href", f"/?scheme={ROOM}&step=03")
         back.click()
         _picked(page, "a", "b")
@@ -586,7 +586,7 @@ def _answer_as(page: Page, url: str, body: dict[str, object]) -> None:
 
 
 def test_a_result_goes_back_to_the_03_of_the_room_it_came_from(browser: Browser, tmp_path: Path, result: SchemeResult) -> None:
-    """#2262：最佳化放進 04 的那一份、原牆基準的結果頁：「回 03 重新挑材料」與頂列 03 都回算出它的那一間，不是最近存的別間。
+    """#2262：最佳化放進 04 的那一份、原牆基準的結果頁：「回 03 改材料」與頂列 03 都回算出它的那一間，不是最近存的別間。
     放進 04 的那一份自己存著，頂列 01 照舊開它；原牆基準沒存成方案，01 也回那一間。舊書籤指名原牆基準，也開那一間。"""
     data_dir, launcher = two_rooms(tmp_path), FakeLauncher()
     _jobs, job_id = recalculated(data_dir, launcher)
@@ -610,7 +610,7 @@ def test_a_result_goes_back_to_the_03_of_the_room_it_came_from(browser: Browser,
         for run, first in (("c", adopted), ("b", ROOM)):
             for leave in ("#next-materials", ".app-steps a:nth-of-type(3)", ".app-steps a:nth-of-type(1)"):
                 page.goto(f"{base}/results/{run * 32}")
-                expect(page.locator("#next-materials")).to_have_text("回 03 重新挑材料")
+                expect(page.locator("#next-materials")).to_have_text("回 03 改材料")
                 expect(page.locator("body")).to_have_attribute("data-room", ROOM)
                 expect(page.locator("#next-materials")).to_have_attribute("href", f"/?scheme={ROOM}&step=03")
                 page.locator(leave).click()

@@ -231,7 +231,7 @@ def test_opening_a_saved_scheme_does_not_autosave_the_startup_edit_while_loading
 
 def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, browser: Browser,
                                                                result: SchemeResult) -> None:
-    """結果頁「回 03 重新挑材料」（#2262）：每一份結果都有，按下去進那一份的 03。"""
+    """結果頁「回 03 改材料」（#2262）：每一份結果都有，按下去進那一份的 03。"""
     name = result.scheme.scheme_id
     _prepare(tmp_path, None)
     _write(tmp_path, result.scheme.model_dump(mode="json"))
@@ -249,7 +249,7 @@ def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, b
         page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
         link = page.locator("#next-materials")
         expect(link).to_be_visible()
-        expect(link).to_have_text("回 03 重新挑材料")
+        expect(link).to_have_text("回 03 改材料")
         expect(link).to_have_attribute("href", f"/?scheme={name}&step=03")
         assert _inside(page, "#next-materials")
         link.click()
