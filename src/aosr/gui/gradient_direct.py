@@ -449,7 +449,7 @@ def _card_label(card: int | None) -> str | None:
 
 def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepared:
     """讀現在的輸入排一份計畫；收不下就丟原因。不寫檔、不切網格、不求解。"""
-    text, scheme, design = jobs.inputs(scheme_id)
+    text, scheme, design, recorded = jobs.start_inputs(scheme_id)
     settings, execution = _timed(jobs.search_settings(), asked.template_hours), _runs_on(asked)
     request = DirectRequest(family=asked.family, mount=DEFAULT_MOUNT, device="gpu" if execution == "gpu" else "cpu", max_steps=asked.max_steps,
                             max_depths=asked.max_depths, gpu_index=asked.card)
@@ -483,7 +483,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
         started_with=started, finished=_ids(before.finished, starts), ended=_ids(before.ended, starts), offers=choice.offers,
         fewer_reason=choice.fewer_reason, scheme=text,
-        design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
+        design=None if recorded is None else recorded.model_dump_json(), library=dump_user_library(entries) if entries else None)
     return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
 
 

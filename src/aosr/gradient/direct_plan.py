@@ -18,7 +18,7 @@ from typing import Final, NamedTuple, Protocol
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import DirectivityDefaults, load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
+    MOUNT_ON_WALL, NONE_TARGET, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.geometry.patch_keys import BoundaryKey, PatchKey, surface_id
@@ -27,7 +27,7 @@ from aosr.gradient.fixed_surfaces import (
     expanded_allowed_targets, expanded_fixed_surfaces, expanded_max_depths, expanded_ranges, fixed_targets_of,
 )
 from aosr.gradient.start_config import presets_table, start_configuration
-from aosr.gradient.surface_design import SurfaceDesign, design_template_material, lined_surfaces, take_linings_off
+from aosr.gradient.surface_design import SurfaceDesign, absent_as_fixed, design_template_material, lined_surfaces, take_linings_off
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
@@ -213,12 +213,8 @@ def _tables_in_room(absent: frozenset[str], inputs: SearchInputs, names: tuple[s
         return _Tables(inputs.fixed_surfaces, inputs.max_depths, inputs.allowed_targets, inputs.ranges)
     if len(fixed) + len(gone) == len(names):
         raise UnsupportedDirectScheme(NOTHING_IN_ROOM_TEXT, gone[0])
-
-    def kept[V](table: dict[str, V]) -> dict[str, V]:
-        return {name: value for name, value in table.items() if name not in gone}
-
-    return _Tables(fixed | dict.fromkeys(gone, SCHEME_MATERIAL), kept(expanded_max_depths(inputs.max_depths, names)),
-                   kept(expanded_allowed_targets(inputs.allowed_targets, names)), kept(expanded_ranges(inputs.ranges, names)))
+    return _Tables(*absent_as_fixed(gone, fixed, expanded_max_depths(inputs.max_depths, names),
+                                    expanded_allowed_targets(inputs.allowed_targets, names), expanded_ranges(inputs.ranges, names)))
 
 
 def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMaterials) -> SearchSetup:

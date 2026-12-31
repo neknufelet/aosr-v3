@@ -21,7 +21,8 @@
   跟准用清單認代號那一支 :func:`zone_targets` 放在一起）——不是可最佳化材料、超出材料頁的範圍（只准收窄，要放寬到材料頁改）、
   棉厚不是產品厚度、空腔超出或材料不調空腔、收窄後放不進材料自己的總深，都紅；有上限時寫了範圍的那一組照收窄後的判，
   放不下就紅（``depth_fit.ranged_misfits``，開跑前檢查同一把），不像沒寫範圍的組只列「不可用」。沒寫範圍時一個字都不多。
-- 可信範圍（固定區的材料參數，跟材料頁同一個出處 ``material_curves.range_check``）：物理拒算的標紅；照算但醒目提醒的
+- 已經貼著一層的搜尋區照貼層背後那面牆判（#2260）：開跑是從那面牆重新排的，門窗的鎖、扣掉背後那一筆的深度與底下的可信範圍都用它。
+- 可信範圍（固定區的材料參數，跟材料頁同一個出處 ``material_curves.range_check``；搜尋區只問原本的牆算不算得出來，換過背後的照固定區那樣列）：物理拒算的標紅；照算但醒目提醒的
   標「警告」、不擋（計畫段 2-2b 寫的是「超出可信範圍警告」，物理那邊也照算）。沒傳檢查函式就不判這一項；
   網頁的限制檢查、開跑預覽、開跑與建替身都傳材料頁那一支（正式入口開機釘中央處理器＋雙精度）。
 
@@ -713,6 +714,17 @@ def zone_limits(document: Mapping[str, object], design_value: object = None,
             "caps": caps, "red": len(refusals), "refusals": refusals}
 
 
+def _in_doubles(check: RangeCheck) -> RangeCheck:
+    """這一次檢查用雙精度算：沒開雙精度的行程查不了可信範圍，算不出來的牆會被當成沒事（正式入口本來就開著，結果不變）。"""
+    def judged(material: SurfaceMaterial) -> dict[str, object]:
+        from aosr.runtime import double_precision
+
+        with double_precision():
+            return check(material)
+
+    return judged
+
+
 def _judge_face(face: Face, design: DesignSettings | None, catalog: _ZoneCatalog, found: dict[str, list[Problem]],
                 caps: dict[str, dict[str, dict[str, object]]], judging: Judging) -> None:
     """一面逐區的深度、做法、門窗與可信範圍幾條，寫進 ``found``（區 → 幾條）與 ``caps``（每區生效上限）。"""
@@ -730,6 +742,10 @@ def _judge_face(face: Face, design: DesignSettings | None, catalog: _ZoneCatalog
         construction = catalog.construction(room, wall, key, entry, current, setting, lines)
         if catalog.outside(wall, key, mode, current, construction, lines):
             continue
+        # 最佳化材料的區已經貼著一層：搜尋從背後那面牆重新排（同開跑的 ``gradient_plan.wall_start``），底下幾條都照那面牆判（#2260）。
+        # 固定的區照舊連貼層一起判；上面 ``construction`` 回給畫面的照舊是現在貼著的。房間殼外的區（開跑不拆）前一行已經跳過。
+        if mode == "search" and isinstance(material, MountedOnWall):
+            material = material.wall
         # 門窗那一區預設只准可拆的做法（#1979）：貼死的標紅，排在深度那幾條前面。
         setting = catalog.opening(room, wall, key, _zone_bounds(room, wall, entry), material, setting, lines)
         cap = front_cap(design, wall, key, material)
@@ -749,6 +765,9 @@ def _judge_face(face: Face, design: DesignSettings | None, catalog: _ZoneCatalog
         backing_set = mode == "search" and setting is not None and setting.backing_entry is not None
         if range_check is not None and material is not None and (mode == "fixed" or backing_set):
             lines.extend(range_lines(range_check, material, checked))
+        elif range_check is not None and material is not None and mode == "search":
+            # 沒換背後的最佳化材料區：原本的牆算不出來，開跑之後一定拒收，先標紅（#2260）；算得出來的照舊不多講。
+            lines.extend(line for line in range_lines(_in_doubles(range_check), material, checked) if line.level == "red")
 
 
 @dataclass

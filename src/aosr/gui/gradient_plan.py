@@ -62,7 +62,7 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
-from aosr.gradient.surface_design import lined_surfaces, take_linings_off
+from aosr.gradient.surface_design import absent_as_fixed, lined_surfaces, take_linings_off
 from aosr.gui.depth_refusal import refused_words
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
@@ -204,6 +204,14 @@ def zone_of(surface: str) -> tuple[str, str]:
     return wall, zone if separator else WHOLE_WALL_KEY
 
 
+def _absent_surfaces(scheme: Scheme) -> frozenset[str]:
+    """方案寫了、房間裡卻沒有牆面的那幾片（同引擎 ``direct_plan`` 認的那一份）；房間殼排不出來就當沒有，核方案那一步自己會講原因。"""
+    try:
+        return frozenset(surface_ids(tuple(scheme_absent_patches(scheme))))
+    except ValueError:
+        return frozenset()
+
+
 def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, DesignSettings | None]:
     """搜尋從哪一份開始：最佳化材料的區已經貼著一層時，換回背後那面原牆與它自己的散射（設計設定記的那一份，沒記就不帶）。
     那一格紀錄跟著拿掉：牆露出來了，散射就在那一區上，採用時照那一區重記；結果是「不貼」也不留過期的紀錄。
@@ -214,10 +222,7 @@ def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, D
     lined = {surface: cell for surface in lined_surfaces(document) for wall, zone in (zone_of(surface),)
              if (cell := design.zones.get(wall, {}).get(zone)) is not None and cell.mode == "search"}
     if lined:
-        try:
-            absent = surface_ids(tuple(scheme_absent_patches(scheme)))
-        except ValueError:  # 房間殼排不出來：後面核方案那一步自己會講原因
-            absent = ()
+        absent = _absent_surfaces(scheme)
         lined = {surface: cell for surface, cell in lined.items() if surface not in absent}
     if not lined:
         return scheme, design
@@ -491,7 +496,9 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
 
     起跑配置用命令列開跑同一支（``start_config.start_configuration``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
     沒有位置對上或只差一點的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
-    （不是這一對設定不一樣；例外原文進伺服器記錄，講得成白話的那一句也接在後面，:func:`_start_reason`）。"""
+    （不是這一對設定不一樣；例外原文進伺服器記錄，講得成白話的那一句也接在後面，:func:`_start_reason`）。
+    房間裡沒有牆面的片照開跑那一條當固定（``surface_design.absent_as_fixed``，#2260）：它貼著什麼都不擋別的區，自己也不配對。"""
+    absent = _absent_surfaces(scheme)
     built: list[tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]], dict[str, dict[str, ZoneRange]]] | Unchecked] = []
 
     def check(first: str, second: str) -> str | Unchecked | None:
@@ -503,6 +510,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
+        if first in absent or second in absent:
+            return "其中一區整塊在房間外面，程式不會調它"
         if not built:
             try:
                 table = presets_table() if inputs.presets is None else inputs.presets
@@ -513,10 +522,10 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
                 original = scene_wall_materials(
                     scheme, capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
                     directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
-                designs, expanded = start_configuration(
-                    original, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
-                    caps=dict(plan.max_depths), allowed=dict(plan.allowed), ranges=plan.ranges)
-                built.append((designs, expanded, expanded_ranges(plan.ranges, [design.surface_id for design in designs])))
+                fixed, caps, allowed, ranges = absent_as_fixed(absent, plan.fixed_surfaces, plan.max_depths, plan.allowed, plan.ranges)
+                designs, expanded = start_configuration(original, settings, table, plan.presets, mount=plan.request.mount,
+                                                        fixed=fixed, caps=caps, allowed=allowed, ranges=ranges)
+                built.append((designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs])))
             except (ValueError, OSError) as error:  # 引擎拒收，或檢查要的檔讀不到：都不讓分區頁的限制檢查整支倒掉
                 # 原文是程式的話（代號、路徑），只進伺服器記錄，不上畫面。
                 _LOG.warning("左右對稱：建不出開跑那一組起跑配置，核不了綁定：%s", error)

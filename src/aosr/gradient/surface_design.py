@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -19,8 +19,8 @@ import numpy as np
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.material_gradient import (
-    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, WOOL_FIELDS, ExtraVariableSettings, FamilySettings,
-    MaterialGradientSettings, Mount, is_fixed_target,
+    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, SCHEME_MATERIAL, WOOL_FIELDS, ExtraVariableSettings,
+    FamilySettings, MaterialGradientSettings, Mount, is_fixed_target,
 )
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import (
@@ -274,6 +274,19 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
         extras=extras, fixed_depth_m=family.fixed_depth_m,
         # 使用者可最佳化材料自己帶的散射：放上它的那一片評分與匯出用它（逐塊審主線第二步高 2-04）；內建家族沒有這一格。
         scattering=preset.scattering if isinstance(preset, LibraryPreset) else None)
+
+
+def absent_as_fixed[R](absent: Collection[str], fixed: Mapping[str, str], caps: Mapping[str, float],
+                       allowed: Mapping[str, tuple[str, ...]], ranges: Mapping[str, R],
+                       ) -> tuple[dict[str, str], dict[str, float], dict[str, tuple[str, ...]], dict[str, R]]:
+    """交給搜尋、房間裡卻沒有牆面的片（``absent``）改成固定在方案的材料。固定的片不准有上限、清單與範圍，那三張表也拿掉它。
+    四張表都要先展開到面片。命令列開跑（``direct_plan``）與網頁核左右對稱（``gradient_plan``）用這同一條（#2260）。"""
+    gone = [name for name in absent if name not in fixed]
+
+    def kept[V](table: Mapping[str, V]) -> dict[str, V]:
+        return {name: value for name, value in table.items() if name not in gone}
+
+    return {**fixed, **dict.fromkeys(gone, SCHEME_MATERIAL)}, kept(caps), kept(allowed), kept(ranges)
 
 
 def _document_zones(document: Mapping[str, object]) -> dict[str, dict[str, object]]:

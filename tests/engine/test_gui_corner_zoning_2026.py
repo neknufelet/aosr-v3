@@ -107,6 +107,31 @@ def _post(client: TestClient, path: str, body: object) -> tuple[int, dict[str, o
 
 # ---- 設計設定、面積、配對（a–i 共用的那幾格與 d、e） ----
 
+@pytest.mark.parametrize("lined", [False, True])
+@pytest.mark.parametrize(("right_flow", "right_mode", "paired"), [(None, "search", True), (10888.0, "search", False), (None, "fixed", False)],
+                         ids=["同代號同實料", "同代號異實料", "單側固定"])
+def test_corner_zones_pair_only_when_the_piece_behind_is_really_the_same(lined: bool, right_flow: float | None, right_mode: str, paired: bool) -> None:
+    """左右斜牆各一區，背後記的是同一個材料代號（#2260）：方案裡存的那一塊真的一樣才綁；流阻不同就各自調，跟六面同一條規則。
+    前面有沒有貼著上一次的都一樣。"""
+    from aosr.gui.gradient_plan import library_depth_targets
+    from tests.engine import _opening_cases as cases
+
+    doc, design = _treated(), _design().model_dump(mode="json")
+    for corner in ("front_left", "front_right"):
+        zone, item, piece = _cells(doc, corner)[1], design["zones"][corner]["auto1"], cases.surface(cases.PANEL)
+        if corner == "front_right" and right_flow is not None:
+            cast(list[Doc], piece["layers"])[0]["flow_resistivity_pa_s_m2"] = right_flow
+        zone["material"] = cases.mounted(cases.OTHER_PANEL, piece) if lined else piece
+        item.update(backing_wall=cases.PLAIN, backing_entry=cases.PANEL, max_depth_m=0.4)
+    if right_mode == "fixed":
+        design["zones"]["front_right"]["auto1"] = {"mode": "fixed"}
+    targets = library_depth_targets(SETTINGS, [])
+    plan = plan_search(Scheme.model_validate(doc), DesignSettings.model_validate(design), GradientRequest(mount="on_wall"), SETTINGS,
+                       frozenset(targets.fixed), depth_targets=targets)
+    assert plan.ties == ((("front_left@auto1", "front_right@auto1"),) if paired else ())
+    assert plan.max_depths["front_left@auto1"] == pytest.approx(0.35)
+
+
 def test_design_lists_each_corner_zone_and_unset_ones_stay_fixed(tmp_path: Path) -> None:
     """切了分區的斜牆每一區一格（鍵是角名、區代號照方案），接在六面後面；沒設的照方案固定；兩角的做法存得進去、
     讀得回來；位置紀錄也收斜牆（換方案時才認得出哪一區搬過）。"""

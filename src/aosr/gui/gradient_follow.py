@@ -54,8 +54,8 @@ from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
-from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
-from aosr.gui.gradient_plan import PlanRefused, wall_start
+from aosr.gui.gradient_jobs import JOB_ID, NAME_ROOM, ActionRefused, GradientJobs, bare_room_name, public_coverage_failure
+from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
@@ -85,9 +85,9 @@ NONE_WORDS: Final = "不貼（保留原牆）"
 FIXED_WORDS: Final = "（固定，整塊選或不選）"
 TUNABLE_WORDS: Final = "（可調）"
 TUNABLE_MARK: Final = "可調"
-NAME_ROOM: Final = 180  # 方案代號上限 200 字，留給「-search-」與 8 碼
 ADOPTED_WORD: Final = "search"
 RECOMPUTED_WORD: Final = "recalc"
+MAX_ROUNDS: Final = 100  # 從採用過的方案再搜尋，往回找第一次的原牆最多找幾輪（紀錄壞成一圈時停得下來）
 SNAPSHOT_ABSENT: Final = "沒有存下來"
 SNAPSHOT_UNREADABLE: Final = "存了但讀不進來"
 
@@ -487,22 +487,61 @@ class GradientFollow:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
             return
 
-    def _peeled_start(self, scheme_id: str, design: DesignSettings, started_scheme_path: Path) -> bool:
-        """這一跑是不是把來源方案貼著的那一層拆掉才開始的（來源開跑之後沒改過，#2260）。是的話來源在那幾區放的是舊的貼層、
-        不是原牆，不能自動指成原方案；不指時結果頁照貼層背後那面牆與記著的散射還原，跟來源自己那一頁同一種比法。"""
-        try:
-            text, _, _ = self.gradient.inputs(scheme_id)
-            source = Scheme.model_validate_json((self.gradient.data_dir / "schemes" / f"{scheme_id}.json").read_bytes())
-            return started_scheme_path.read_bytes() == text.encode("utf-8") and wall_start(source, design)[0] is not source
-        except (OSError, ValueError):
-            return False
+    def _original_room(self, scheme_id: str, design: DesignSettings, started_scheme_path: Path) -> tuple[str | None, bytes | None]:
+        """採用要替新方案指的原方案（不用換是 None），與要封存成這一跑原牆的那幾個位元組（None 是照指的那一份現在的檔）。
+        只看開跑那一刻記下的，不拿來源方案現在的檔回頭推（#2260）：
 
-    def _freeze_start_original(self, run_id: str, adopted_scheme_id: str, source_scheme_id: str,
-                               started_scheme_path: Path) -> None:
-        """開跑設計快照沒指原方案時，把開跑那一刻的房間快照位元組放進這一跑的 ORIGINAL_SNAPSHOT，
-        之後原方案改動或刪掉時結果頁原牆仍對回開跑那一刻的房間。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
-        if not started_scheme_path.is_file():
-            return
+        - 沒指原方案：指來源，封存開跑快照（#1742）。
+        - 來源貼著一層、拆掉才開跑：來源不是原牆，把開跑快照存成另一份方案、指它；開跑時已經把名字記在設計設定裡。
+        - 開跑前就指了的照帶；那一份是前一次採用自動指的，就沿用前一次封存的房間，之後改過的不算。"""
+        try:
+            started = started_scheme_path.read_bytes()
+        except OSError:
+            started = None
+        named = design.original_scheme_id
+        if named is None:
+            return scheme_id, started
+        if started is not None and named == bare_room_name(scheme_id, started.decode("utf-8")):
+            room = Scheme.model_validate_json(started).model_copy(update={"scheme_id": named}).model_dump_json()
+            _create_new(self.gradient.data_dir / "schemes" / f"{named}.json", room)
+            return None, room.encode("utf-8")
+        return None, self._earlier_original(scheme_id, named)
+
+    def _earlier_original(self, scheme_id: str, named: str) -> bytes | None:
+        """``scheme_id`` 是放進 04 存成的、``named`` 又是那時（或再前面幾次）自動指的：回那一次封存的原牆房間。
+        人自己指的、或那一次的紀錄不在了，回 None（照指的那一份現在的檔）。"""
+        found: bytes | None = None
+        for _ in range(MAX_ROUNDS):
+            adoption = next((item for item in map(self._read_adoption, sorted(self.gradient.root.glob(f"{scheme_id[-8:]}*/{ADOPTED_FILE}")))
+                             if item is not None and item.scheme_id == scheme_id), None)
+            if adoption is None:
+                return None
+            run_folder, job_folder = self.gradient.data_dir / "runs" / adoption.run_id, self._job_dir(adoption.job_id)
+            try:
+                kept = DesignSettings.model_validate_json((run_folder / DESIGN_SNAPSHOT).read_bytes())
+                asked = DesignSettings.model_validate_json((job_folder / "design.json").read_bytes()).original_scheme_id
+                room, started = (run_folder / ORIGINAL_SNAPSHOT).read_bytes(), (job_folder / "scheme.json").read_text(encoding="utf-8")
+                source = self.gradient._job(adoption.job_id).scheme_id
+            except (OSError, ValueError, ReadOnlyJob):
+                return None
+            if kept.original_scheme_id != named or not room:
+                return None
+            found = room if found is None else found
+            if asked is None or asked == bare_room_name(source, started):
+                return found
+            scheme_id = source
+        return None
+
+    @staticmethod
+    def _read_adoption(path: Path) -> Adoption | None:
+        try:
+            return Adoption.model_validate_json(path.read_bytes())
+        except (OSError, ValueError):
+            return None
+
+    def _freeze_original(self, run_id: str, adopted_scheme_id: str, original_scheme_id: str | None, room: bytes) -> None:
+        """把原牆的房間放進這一跑的 ORIGINAL_SNAPSHOT，之後原方案改動或刪掉時結果頁原牆仍對回那一份。
+        新方案的設計設定現在指的不是 ``original_scheme_id``（人改過）就不放。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
         run_folder = self.gradient.data_dir / "runs" / run_id
         if (run_folder / DESIGN_SNAPSHOT).exists():
             return
@@ -512,10 +551,10 @@ class GradientFollow:
             saved = DesignSettings.model_validate_json(design_bytes)
         except (OSError, ValueError):
             return
-        if saved.original_scheme_id != source_scheme_id:
+        if saved.original_scheme_id != original_scheme_id:
             return
         run_folder.mkdir(parents=True, exist_ok=True)
-        _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
+        _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, room)
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
     def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
@@ -579,36 +618,34 @@ class GradientFollow:
         scheme = Scheme.model_validate(document)
         job_design = self._adopt_design(job_id, name)
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
-        auto_original = job_design.original_scheme_id is None and not self._peeled_start(scheme_id, job_design, started_scheme_path)
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
         if not _create_new(path, scheme.model_dump_json()) and \
                 Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
             raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
+        link, room = self._original_room(scheme_id, job_design, started_scheme_path)
+        original_id = link or job_design.original_scheme_id
         # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
         # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
         if not (self.gradient.data_dir / design_relative(name)).exists():
             design = _own_scattering(job_design, scheme, started_scheme_path)
-            updates: dict[str, object] = {"scheme_id": name}
-            if auto_original:
-                updates["original_scheme_id"] = scheme_id
-            write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
+            write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name, "original_scheme_id": original_id}), scheme)
         run_id = self._started_run(name, job_id)
         if run_id is None:
             planned_run_id = uuid.uuid4().hex
-            if auto_original:
-                # 一般計算啟動前就先把開跑快照落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
-                self._freeze_start_original(planned_run_id, name, scheme_id, started_scheme_path)
+            if room is not None:
+                # 一般計算啟動前就先把原牆的房間落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
+                self._freeze_original(planned_run_id, name, original_id, room)
             try:
                 run_id = str(self.jobs.start(
                     path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id}, run_id=planned_run_id,
                 )["run_id"])
             except BaseException:
-                if auto_original and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
+                if room is not None and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
                     for snap in (DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT):
                         (self.gradient.data_dir / "runs" / planned_run_id / snap).unlink(missing_ok=True)
                 raise
-        elif auto_original:
-            self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
+        elif room is not None:
+            self._freeze_original(run_id, name, original_id, room)
         self._start_baseline(scheme, run_id)
         return run_id
 

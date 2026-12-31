@@ -119,6 +119,25 @@ def test_a_door_that_was_lined_is_searched_as_the_bare_door(setting: Doc) -> Non
         _plan(document, design({"mode": "search", "allowed": [WOOL, "none"]}))
 
 
+@pytest.mark.parametrize("code", [DOOR, WINDOW])
+@pytest.mark.parametrize("setting", [{}, {"allowed": [PANEL, "none"], "opening": {"panels": [PANEL]}}, {"allowed": [WOOL, "none"]}],
+                         ids=["沒寫清單", "說好的活動板", "清單寫了貼死的"])
+def test_the_zone_page_judges_a_lined_opening_by_the_bare_one_when_it_is_searched(code: str, setting: Doc) -> None:
+    """門、窗前面已經貼著一層固定貼死的、交給搜尋（#2260）：分區頁逐格跟沒貼的那扇一樣（紅字、候選、門窗記號），該拒收的照舊拒收；
+    同一扇設成固定，就照現在貼著的判，照舊標紅。"""
+    lined, bare = room(mounted(OTHER_PANEL, surface(code))), room(surface(code))
+    found, same = (zone_limits(document, design({"mode": "search", **setting}), depth_targets=lambda: TARGETS, include_candidate_rows=True)
+                   for document in (lined, bare))
+    assert found == same and found["red"] == (1 if WOOL in cast(list[str], setting.get("allowed", [])) else 0), found["refusals"]
+    if found["red"]:
+        _refused(lined, design({"mode": "search", **setting}), "48K 玻璃棉", "貼死")
+    else:
+        assert _plan(lined, design({"mode": "search", **setting})) == _plan(bare, design({"mode": "search", **setting}))
+    for mode in ("fixed", "keep_original"):
+        kept = _red(lined, design({"mode": mode}))
+        assert len(kept) == 1 and "現在放的" in kept[0] and LOCKED in kept[0], kept
+
+
 def test_ranges_without_a_list_on_a_door_are_narrowed_away_and_with_a_list_refused() -> None:
     """可調範圍只給可調材料：沒寫清單的舊設計設定照收窄、範圍跟著用不到；清單寫了那一種就拒收。"""
     family = SETTINGS.family_by_id(WOOL)

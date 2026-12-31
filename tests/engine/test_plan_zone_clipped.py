@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -168,6 +170,69 @@ def test_a_lining_on_a_zone_with_no_wall_in_the_room_is_left_alone() -> None:
     lined = type(scheme).model_validate(document)
     found = wall_start(lined, design)[0].model_dump(mode="json")["scene"]["surface_zones_by_wall"]
     assert found["x0"][0]["material"] == wall and found["ceiling"] == document["scene"]["surface_zones_by_wall"]["ceiling"]
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+@pytest.mark.parametrize("inside", [False, True], ids=["房裡沒貼", "房裡也貼著"])
+def test_a_lining_outside_the_room_does_not_stop_a_mirrored_search(tmp_path: Path, switch: str, inside: bool) -> None:
+    """房外兩塊天花（左右各一、互為鏡像）貼著一層又設成搜尋，前牆左右兩塊在房裡（#2260）：左右對稱開著關著都開得了，跟房外沒貼的
+    那一份同一組參數；房外的原樣留在快照、不配對，前牆照樣配成一對。要搜的全在房外時，照講房外那個原因。"""
+    from aosr.gui.zone_design import DesignSettings
+    from tests.engine._direct_gui_cases import _direct_room, _direct_serve
+    from tests.engine._zone_symmetry_room import searching
+
+    def room(lined: bool) -> Scheme:
+        document = zone_document() | {"scheme_id": "clipped-out"}
+        # 借來的房間喇叭與座位偏左 10 公分，移到正中，左右才照得出鏡像。
+        for speaker in cast(dict[str, dict[str, float]], document["speakers"]).values():
+            speaker["y"] += 0.1
+        for point in cast(list[dict[str, list[float]]], cast(dict[str, object], document["receiver_set"])["points"]):
+            point["position_m"][1] += 0.1
+        zones = cast(dict[str, list[dict[str, object]]], cast(dict[str, object], document["scene"])[NEW])
+        out = PASTED_100MM if lined else GOOD
+        cells = [("a", (5.6, 6.0), (0.0, 0.2), out), ("d", (5.6, 6.0), (3.8, 4.0), out), ("b", (0.0, 5.6), (0.0, 4.0), GOOD),
+                 ("c", (5.6, 6.0), (0.2, 3.8), GOOD)]
+        zones["ceiling"] = [{"area": "rectangle", "id": name, "u_m": u, "v_m": v, "material": material} for name, u, v, material in cells]
+        zones["x0"] = [{"area": "rectangle", "id": name, "u_m": u, "v_m": (0.0, 3.0), "material": PASTED_100MM if inside and name == "l" else GOOD}
+                       for name, u in (("l", (0.0, 2.0)), ("r", (2.0, 4.0)))]
+        return _with_plan(Scheme.model_validate(document), _plan(back_left=BACK_CUT, back_right=BACK_CUT, corner_materials={
+            corner: {"material": GOOD} for corner in ("back_left", "back_right")}))
+
+    def asked(zones: dict[str, list[str]]) -> DesignSettings:
+        return DesignSettings.model_validate(searching(zones, scheme_id="clipped-out", **({} if switch == "on" else {"left_right_symmetry": "off"})))
+
+    plans = []
+    for lined in (True, False):
+        with _direct_serve(_direct_room(tmp_path / str(lined), room(lined), asked({"x0": ["l", "r"], "ceiling": ["a", "d"]}))) as page:
+            answer = page.plan("clipped-out")
+            assert answer.status_code == 200, answer.text
+            job_id = page.start(answer.json()).json()["job_id"]
+            plans.append(json.loads((page.data_dir / "gradient" / job_id / "job.json").read_bytes())["plan"])
+            kept = json.loads((page.data_dir / "gradient" / job_id / "scheme.json").read_bytes())["scene"][NEW]
+            assert kept["ceiling"] == room(lined).model_dump(mode="json")["scene"][NEW]["ceiling"]
+            assert [zone["material"]["kind"] for zone in kept["x0"]] == ["constant_impedance"] * 2
+    assert plans[0] == plans[1] and plans[0].get("ties") == ([["x0@l", "x0@r"]] if switch == "on" else None)
+    with _direct_serve(_direct_room(tmp_path / "nothing", room(True), asked({"ceiling": ["a", "d"]}))) as page:
+        refused = page.plan("clipped-out")
+        assert refused.status_code == 400 and "沒有一區可以搜" in refused.json()["error"]["message"], refused.text
+        assert "左右對稱" not in refused.json()["error"]["message"]
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_a_lining_on_a_zone_too_narrow_to_hold_it_is_still_named(tmp_path: Path, switch: str) -> None:
+    """切角只留一絲在房裡、貼著一層的搜尋區（#2260 不放寬）：左右對稱開著關著都照舊點名太窄拒收，不說成對稱的問題。"""
+    from aosr.gui.zone_design import DesignSettings
+    from tests.engine._direct_gui_cases import _direct_room, _direct_serve
+    from tests.engine._zone_symmetry_room import searching
+    from tests.engine.test_direct_slanted_and_corner_walls import CLOTH_70MM, NARROW, _cut_room
+
+    cut, wall, cells = NARROW["tail"]
+    scheme = _cut_room({wall: cells}, {f"{wall}@out": CLOTH_70MM}, cut=cut)
+    design = searching({wall: ["in", "out"]}, scheme_id=scheme.scheme_id, **({} if switch == "on" else {"left_right_symmetry": "off"}))
+    with _direct_serve(_direct_room(tmp_path / "data", scheme, DesignSettings.model_validate(design))) as page:
+        refused = page.plan(scheme.scheme_id)
+    said = refused.json()["error"]["message"]
+    assert refused.status_code == 400 and "「out」" in said and "在房間裡太窄" in said and "左右對稱" not in said, said
 
 
 def test_a_zero_area_search_zone_does_not_hand_its_range_to_the_engine() -> None:

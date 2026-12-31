@@ -1,16 +1,19 @@
 """分區背材的可信範圍、原牆深度豁免與候選適用牆面。"""
 from copy import deepcopy
+from pathlib import Path
 from typing import cast
 
 import pytest
 
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_targets, plan_search
 from aosr.gui.zone_construction import ComparisonWalls
+from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_limits import zone_limits
 from aosr.materials import library
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import builtin_entries
 from tests.engine._construction_cases import construction
+from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._surface_zone_cases import room109_document
 from tests.engine.test_gui_zone_limits import (
     Doc, SETTINGS, _ENTRY, _SURFACE, _codes, _cut, _design, _fake, _lines, _scheme, _zones,
@@ -33,6 +36,76 @@ def test_a_search_zone_backing_is_range_checked_like_a_fixed_zone() -> None:
     assert len(calls) == 1, calls
     assert [line["code"] for line in _lines(result, "x0", "whole_wall")] == ["range_uncomputable"]
     assert cast(int, result["red"]) >= 1
+
+
+_BAD_WALL: Doc = {"kind": "assembly", "backing": "rigid", "layers": [
+    {"kind": "porous", "thickness_m": 0.05, "model": "komatsu", "material_class": "fibrous",
+     "flow_resistivity_pa_s_m2": 1000.0, "flow_resistivity_source": "density_table"}]}
+
+
+@pytest.mark.parametrize(("cap", "left"), [(0.3, 0.199), (0.13, 0.029)])
+def test_a_lined_search_zone_shows_the_depth_left_in_front_of_its_backing(cap: float, left: float) -> None:
+    """背後換過一筆（101 mm）、前面又已經貼著一層的搜尋區（#2260）：分區頁寫的可用深度、放不放得下，跟還沒貼時逐格一樣，
+    都扣掉背後那一筆、不扣前面那一層；同一區設成固定，照舊量貼著的那一層。"""
+    from tests.engine import _opening_cases as cases
+
+    behind = cases.surface(FITTED_VPR_IDS[0])
+    backed: Doc = {"mode": "search", "backing_entry": FITTED_VPR_IDS[0], "backing_wall": cases.PLAIN, "max_depth_m": cap,
+                   "allowed": [cases.WOOL, "none"]}
+    targets, settings = library_depth_targets(SETTINGS, []), DesignSettings.model_validate(cases.design(backed))
+    lined, bare = cases.room(cases.mounted(cases.PANEL, behind)), cases.room(behind)
+    found, same = (zone_limits(document, cases.design(backed), depth_targets=lambda: targets) for document in (lined, bare))
+    shown = cast(dict[str, dict[str, dict[str, object]]], found["caps"])["x0"]["a"]
+    assert found == same and shown["value_m"] == pytest.approx(left) and shown["backing_m"] == pytest.approx(0.101)
+    assert _codes(found, "x0", "a") == ([] if left > 0.05 else ["depth_no_group"])
+    if found["red"]:
+        with pytest.raises(PlanRefused, match="太淺，至少要 0.151 公尺"):
+            plan_search(_scheme(lined), settings, GradientRequest(), SETTINGS, frozenset(targets.fixed), depth_targets=targets, pair=False)
+    else:
+        plan = plan_search(_scheme(lined), settings, GradientRequest(), SETTINGS, frozenset(targets.fixed), depth_targets=targets, pair=False)
+        assert plan.max_depths["x0@a"] == pytest.approx(cast(float, shown["value_m"]))
+    fixed = zone_limits(lined, cases.design({"mode": "fixed", "max_depth_m": 0.04}), depth_targets=lambda: targets)
+    assert _codes(fixed, "x0", "a") == ["depth_over"]
+
+
+@pytest.mark.parametrize("lined", [True, False])
+def test_a_search_zone_whose_own_wall_cannot_be_computed_is_refused_before_starting(tmp_path: Path, lined: bool) -> None:
+    """搜尋區原本的牆（拆掉貼著的那一層之後）流阻低到材料模型算不出來、又沒有寫背後換過哪一筆（#2260）：分區頁標紅、預覽與開跑都用
+    同一句拒收，不收下一定失敗的工作；剛好在範圍邊上的照開。用材料頁那一支真的算。"""
+    from tests.engine import _opening_cases as cases
+    from tests.engine._direct_gui_cases import _direct_room, _direct_serve
+    from tests.engine._zone_symmetry_room import NAME as ROOM
+
+    def room(flow: float) -> Doc:
+        wall = deepcopy(_BAD_WALL)
+        cast(list[Doc], wall["layers"])[0]["flow_resistivity_pa_s_m2"] = flow
+        return cases.room(cases.mounted(cases.PANEL, wall) if lined else wall)
+
+    settings = cases.design({"mode": "search"})
+    with _direct_serve(_direct_room(tmp_path / "data", _scheme(room(4000.0)), DesignSettings.model_validate(settings))) as page:
+        shown = page.shown(ROOM)
+        fine = page.client.post("/api/zone-limits", json={"scheme": room(4000.0), "design": settings}).json()
+        assert fine["red"] == 0 and _lines(fine, "x0", "a") == [], fine["zones"]
+        (page.data_dir / "schemes" / f"{ROOM}.json").write_text(_scheme(room(1000.0)).model_dump_json(), encoding="utf-8")
+        red = page.client.post("/api/zone-limits", json={"scheme": room(1000.0), "design": settings}).json()
+        line, = _lines(red, "x0", "a")
+        assert line["code"] == "range_uncomputable" and "4000" in line["text"] and red["red"] == 1
+        plan, start = page.plan(ROOM), page.start(shown)
+        assert plan.status_code == 400 and line["text"] in plan.json()["error"]["message"], plan.text
+        assert start.status_code in (400, 409) and not page.launcher.launched, start.text
+
+
+def test_only_an_uncomputable_wall_speaks_up_in_a_search_zone() -> None:
+    """搜尋區原本的牆只是超出研究樣品（照算、只提醒）：不紅，分區頁照舊一個字不多；固定區照舊講那一句。"""
+    from tests.engine import _opening_cases as cases
+
+    calls: list[SurfaceMaterial] = []
+    check = _fake("drawn", calls, warnings=[{"level": "strong", "code": "komatsu_flow_below_samples", "text": "流阻低於原研究樣品範圍"}])
+    document = cases.room(cases.mounted(cases.PANEL, _BAD_WALL))
+    searched = zone_limits(document, cases.design({"mode": "search"}), check)
+    assert _lines(searched, "x0", "a") == [] and [call.model_dump(mode="json")["layers"] for call in calls] == [
+        _SURFACE.validate_python(_BAD_WALL).model_dump(mode="json")["layers"]]
+    assert "komatsu_flow_below_samples" in _codes(zone_limits(document, cases.design({"mode": "fixed"}), check), "x0", "a")
 
 
 def _same_as_original(document: Doc) -> ComparisonWalls:
