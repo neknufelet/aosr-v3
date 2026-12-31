@@ -423,7 +423,7 @@ def test_gmsh_libs_records_are_registered_without_verdict_lines() -> None:
 
 
 TYPE_CACHE_KEY = ("mypy-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'uv.lock', 'pyproject.toml', "
-                  "'governance/rules/type-guard.toml', 'governance/checks/type_guard.py') }}-")
+                  "'governance/rules/type-guard.toml', 'governance/checks/type_guard.*') }}-")
 
 
 def test_type_cache_is_written_only_by_mainline_and_read_only_by_pull_requests() -> None:
@@ -442,8 +442,12 @@ def test_type_cache_is_written_only_by_mainline_and_read_only_by_pull_requests()
     assert restore['with'] == {'path': path, 'key': TYPE_CACHE_KEY + '${{ github.sha }}', 'restore-keys': TYPE_CACHE_KEY}
     assert save['with'] == {'path': path, 'key': TYPE_CACHE_KEY + '${{ github.sha }}'}
     assert guard['env'] == {CACHE_DIR_ENV: path} and 'if' not in guard
-    for name in ('.python-version', 'uv.lock', 'pyproject.toml', 'governance/rules/type-guard.toml', 'governance/checks/type_guard.py'):
-        assert (ROOT / name).is_file(), f'鑰匙裡的 {name} 不在：雲端算雜湊時會靜靜略過它'
+    named = {'.python-version': '.python-version', 'uv.lock': 'uv.lock', 'pyproject.toml': 'pyproject.toml',
+             'governance/rules/type-guard.toml': 'governance/rules/type-guard.toml',
+             'governance/checks/type_guard.*': 'governance/checks/type_guard.py'}
+    for pattern, only in named.items():
+        assert f"'{pattern}'" in TYPE_CACHE_KEY
+        assert [str(p.relative_to(ROOT)) for p in ROOT.glob(pattern)] == [only], f'鑰匙裡的 {pattern} 沒有剛好對到 {only}：雲端算雜湊時對不到會靜靜略過'
     card = tomllib.loads((ROOT / 'governance/rules/ci-jobs-cannot-die-quietly.toml').read_text(encoding='utf-8'))
     registered = card['settings']['allowed_required_step_ifs']['shard-b']
     assert (registered[restore['name']], registered[save['name']]) == (restore['if'], save['if'])
