@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let view;
 let detailRoles = new Set();
+$("speaker-buttons").after(smoothingControl(() => { if (view) drawChart(); }));
 const showDetailChannels = setupResultChannels($("speaker-buttons"), drawDetailedFrequency, "明細頻響聲道");
 let selectedPair;
 let plot;
@@ -53,7 +54,7 @@ function button(target, caption, handler) {
 const hasDetailedResponse = (item) => item.receiver_role === "primary" || item.receiver_role === "surrounding";
 function drawChart() {
   const lines = resultFrequencyCurves(view, (item) => detailRoles.has(item.role) && hasDetailedResponse(item) &&
-    (!selectedPair || item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id));
+    (!selectedPair || item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id), Infinity, true);
   if (plot) plot.destroy();
   plot = null;
   $("chart").replaceChildren();
@@ -70,6 +71,8 @@ function drawChart() {
       label: `${speakerName(item.role)} → ${pointName(item.receiver_id)}`,
       stroke: frequencyStroke(item.role), width: 1.5}))]},
     resultPlotData(lines), $("chart"));
+  const note = smoothingNote(...lines.map((line) => line.raw));
+  if (note) $("chart").append(Object.assign(node("p", note), {className: "note smoothing-note"}));
 }
 function drawPair() {
   $("pair-detail").replaceChildren();

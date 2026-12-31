@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 let view;
 let plot;
 let currentPair;
+let chartNote = "";  // 現在這張圖是不是平滑過的；下載的圖片照樣寫上去
 const [aId, bId] = location.pathname.split("/").slice(-2);
 const runNotes = {a: {}, b: {}};  // 每一份的短備註與算完時間，另外問；問不到就不寫
 // A、B 兩條線的顏色與線型（只為分得出哪一條）；圖上與匯出圖片的圖例共用這一份。
@@ -46,7 +47,9 @@ function drawChart(pair) {
     series: [{}, ...lines.map((item, index) => ({
       label: item.legend_text, stroke: LINE_COLORS[index], width: 1.5,
       dash: LINE_DASHES[index], spanGaps: true}))]},
-    [view.overlay.frequency_hz, ...lines.map((item) => item.levels_db)], $("chart"));
+    [view.overlay.frequency_hz, ...lines.map((item) => smoothedLevels(view.overlay.frequency_hz, item.levels_db))], $("chart"));
+  chartNote = smoothingNote(...lines.map((item) => item.levels_db));
+  if (chartNote) $("chart").append(Object.assign(node("p", chartNote), {className: "smoothing-note"}));
 }
 function choiceButtons(target, choices, onPick) {
   target.replaceChildren();
@@ -116,7 +119,7 @@ function downloadPng() {
   const noticeLines = (view.run_notices || []).flatMap((text) => wrapLines(context, text, room));
   const legendLines = lines.map((item) => wrapLines(context, item.legend_text, room - 54 * scale));
   context.font = font(12);
-  const noteLines = [view.level_note, view.overlay_note].filter(Boolean)
+  const noteLines = [chartNote, view.level_note, view.overlay_note].filter(Boolean)
     .flatMap((text) => wrapLines(context, text, room));
   const titleHeight = (20 + 22 * titleLines.length) * scale;
   const noticeHeight = noticeLines.length ? (10 + 22 * noticeLines.length) * scale : 0;
@@ -298,6 +301,7 @@ function draw() {
   $("overlay-furniture-note").textContent = view.overlay_note;
   $("overlay-furniture-note").hidden = !view.overlay_note;
   $("content").hidden = false;
+  $("chart").before(smoothingControl(() => { if (currentPair) drawChart(currentPair); }));
   drawSwitch();
   if (view.changes.length) {
     table($("changes"), ["項目", "A", "B"],

@@ -38,11 +38,13 @@ function setupResultChannels(holder, onChange, groupLabel = "看哪一支喇叭"
 }
 
 // 頻響：每支喇叭到某些位置的曲線（照 results.js 對齊好的那一份）；upTo 只留這個頻率以下。
-function resultFrequencyCurves(view, keep, upTo = Infinity) {
+// smooth：這張圖要不要照「平滑」選單畫；相減用的（聽位）一律拿原始的。整條先平滑再截頻率，截斷處才不會失真。
+function resultFrequencyCurves(view, keep, upTo = Infinity, smooth = false) {
   const out = [];
   for (const role of new Set(view.frequency_responses.map((item) => item.role))) {
     const all = view.frequency_responses.filter((item) => item.role === role), data = view.frequency_plot_data[role];
-    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], y: data[index + 1]}); });
+    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], raw: data[index + 1],
+      y: smooth ? smoothedLevels(data[0], data[index + 1]) : data[index + 1]}); });
   }
   if (upTo === Infinity) return out;
   return out.map((curve) => {
@@ -54,7 +56,8 @@ function resultFrequencyCurves(view, keep, upTo = Infinity) {
 function resultScoredCurves(view, keep, upTo) {
   return view.summary.low_frequency.curves.filter(keep).map((item) => {
     const last = item.frequencies_hz.findLastIndex((value) => value <= upTo) + 1;
-    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), y: item.level_db.slice(0, last)};
+    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), raw: item.level_db,
+      y: smoothedLevels(item.frequencies_hz, item.level_db).slice(0, last)};
   });
 }
 const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
@@ -83,6 +86,7 @@ let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const showMainChannels = setupResultChannels(byId("result-channels"), drawPane);
+let smoothingPicker = null;  // 「平滑」選單，頁面備妥時建
 
 function svg(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
@@ -568,20 +572,26 @@ function chartWithOriginal(pane, box, after, upTo, {height = 320} = {}) {
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
   const before = baseline && byId("result-overlay").checked
-    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
+    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo, true) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
   chart(box, [...after.map((curve) => responseLine(curve, false)),
     ...matching.map((curve) => responseLine(curve, true))], height);
+  noteSmoothing(box, [...after, ...matching]);
   if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (before.length !== matching.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
+}
+
+function noteSmoothing(box, curves) {
+  const text = smoothingNote(...curves.map((curve) => curve.raw));
+  if (text) box.append(element("p", "rs-cap smoothing-note", text));
 }
 
 function panePrimaryResponse(pane) {
   const overview = first.tab === "overview";
   const read = pickedChoice?.preview || first.view;
   const upTo = overview && responseRange === "low" ? 300 : Infinity;
-  const lines = resultFrequencyCurves(read, isPrimary, upTo).filter((curve) => curve.x.length > 1);
+  const lines = resultFrequencyCurves(read, isPrimary, upTo, true).filter((curve) => curve.x.length > 1);
   const roles = showMainChannels(lines.map((curve) => curve.role));
   const after = lines.filter((curve) => roles.has(curve.role));
   const box = element("div", "rs-chart");
@@ -678,6 +688,7 @@ function paneLow(pane) {
     range: lowRange([...resultScoredCurves(first.view, () => true, upTo), ...every]),
     places: low.places.filter((place) => place.marked && place.roles.every((role) => roles.has(role))),
   });
+  noteSmoothing(box, [...groups.flatMap(({main, others}) => bands ? [main, ...others] : [main]), ...(original ? before : [])]);
   if (!groups.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (original && every.filter((curve) => roles.has(curve.role)).length !== before.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
@@ -858,6 +869,7 @@ function drawPane() {
   pane.dataset.pane = first.tab;
   const controls = byId("result-response-controls");
   controls.hidden = first.tab === "decay" || first.tab === "build";
+  if (smoothingPicker) smoothingPicker.hidden = first.tab === "reflect" || first.tab === "seats";
   for (const id of ["result-overlay-label", "result-split-label", "result-bands-label"]) byId(id).hidden = true;
   for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
   byId("result-stability").hidden = first.tab !== "overview";
@@ -1057,6 +1069,8 @@ window.addEventListener("DOMContentLoaded", () => {
   byId("result-opened").onclick = () => pickChoice(null);
   for (const id of ["result-overlay", "result-split", "result-bands"]) byId(id).onchange = drawPane;
   const controls = byId("result-response-controls");
+  smoothingPicker = smoothingControl(() => { if (first.view) drawPane(); });
+  controls.append(smoothingPicker);
   const ranges = controls.querySelectorAll("[data-range]");
   for (const button of ranges) {
     button.onclick = () => {

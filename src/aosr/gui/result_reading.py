@@ -1,4 +1,4 @@
-"""結果頁與比較頁「看得懂」那幾樣的入口（#2263）：每次計算的短備註、「改了哪裡」的簡要版。只給畫面用，不碰結果檔、方案與計分。"""
+"""結果頁與比較頁「看得懂」那幾樣的入口（#2263）：每次計算的短備註、「改了哪裡」的簡要版、頻響圖的顯示平滑。只給畫面用，不碰結果檔、方案與計分。"""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from aosr.gui.compare_brief import brief_changes
+from aosr.gui.display_smoothing import smoothed_document
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.result_views import RUN_ID
 from aosr.gui.run_notes import read_note, write_note
@@ -70,5 +71,13 @@ def reading_routes(data_dir: Path) -> list[Route]:
         except (KeyError, TypeError, ValueError, OSError):  # 頁面退回完整那張表，不擋比較
             return JSONResponse({"error": "簡要說明整理不出來，看下面的技術細節"}, status_code=400)
 
+    async def smoothing(request: Request) -> Response:
+        try:
+            document: object = await request.json()
+            return JSONResponse({"curves": await run_in_threadpool(smoothed_document, document)})
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     return [Route("/api/results/{run_id}/note", note, methods=["GET", "PUT"]),
-            Route("/api/compare/{a}/{b}/brief", brief)]
+            Route("/api/compare/{a}/{b}/brief", brief),
+            Route("/api/frequency-smoothing", smoothing, methods=["POST"])]

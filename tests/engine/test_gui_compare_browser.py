@@ -1015,6 +1015,43 @@ def test_changes_open_brief_and_unfold_to_the_full_table(
             expect(page.locator("#changes table")).to_be_visible()
 
 
+def _drawn_data(page: Page) -> list[list[float | None]]:
+    """圖上真的畫的數字：頻率、A、B。"""
+    return cast(list[list[float | None]], page.evaluate("() => plot.data.map((line) => Array.from(line))"))
+
+
+def test_compare_curves_can_be_smoothed_for_reading_only(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """疊圖的「平滑」：預設原始；選了兩條線一起變、旁邊標計分照原始；下載的圖片帶同一句、CSV 照舊是原始數字。"""
+    texts = """() => { window.said = []; const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { window.said.push(text); return fill.call(this, text, ...rest); }; }"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            _has_lines(page)
+            before, csv_url = _drawn_data(page), f"{base}/api/compare/{A_ID}/{B_ID}/export/curves"
+            saved, note = page.request.get(csv_url).body(), page.locator("#chart .smoothing-note")
+            select = page.locator("#compare-chart").get_by_label("平滑")
+            expect(select).to_have_value("")
+            expect(note).to_have_count(0)
+            select.select_option("1/6")
+            expect(note).to_have_text("1/6 八度 · 顯示平滑，計分照原始曲線")
+            after = _drawn_data(page)
+            assert after[0] == before[0] and all(new != old for new, old in zip(after[1:], before[1:], strict=True))
+            assert [[value is None for value in line] for line in after] == [[value is None for value in line] for line in before]
+            page.evaluate(texts)
+            with page.expect_download():
+                page.locator("#download-png").click()
+            assert "1/6 八度 · 顯示平滑，計分照原始曲線" in page.evaluate("window.said")
+            assert page.request.get(csv_url).body() == saved
+            select.select_option("")
+            expect(note).to_have_count(0)
+            assert _drawn_data(page) == before
+            _assert_quiet(watched)
+
+
 def test_all_empty_category_notes_still_hide_column(tmp_path: Path, browser: Browser,
                                                      pair: tuple[SchemeResult, SchemeResult]) -> None:
     # 原本「全部說明為空就不畫說明欄」的分支保留；只把伺服器資料中的說明清空。

@@ -518,3 +518,45 @@ def test_a_bad_note_is_refused_with_a_reason_and_keeps_the_old_one(tmp_path: Pat
         (tmp_path / "run-notes" / f"{run_id}.json").write_bytes(b"\xff{")
         assert client.get("/api/results").json()["results"][0]["note"] == ""
         assert client.put(url, json={"note": "新的"}).json()["note"] == "新的"
+
+
+def _smoothed(client: TestClient, width: str, frequencies: list[float], *curves: list[float | None]) -> list[list[float | None]]:
+    answer = client.post("/api/frequency-smoothing", json={"width": width, "frequencies_hz": frequencies, "curves": list(curves)})
+    assert answer.status_code == 200, answer.text
+    found: list[list[float | None]] = answer.json()["curves"]
+    return found
+
+
+@pytest.mark.parametrize(("width", "octave"), [("1/24", 1 / 24), ("1/12", 1 / 12), ("1/6", 1 / 6), ("1/3", 1 / 3)])
+def test_the_drawn_smoothing_is_the_scoring_one(tmp_path: Path, width: str, octave: float) -> None:
+    """圖上的平滑逐點等於計分那一支算的（能量域、對數頻率）；併軸時別條線才有的頻率空著，不參加平均。"""
+    import numpy as np
+    from aosr.scoring.timbre import _smooth_energy
+
+    rng = np.random.default_rng(2263)
+    frequencies = [float(value) for value in 20.0 * 2.0 ** (np.arange(480) / 48.0)]
+    levels = [float(value) for value in -40.0 + 12.0 * rng.standard_normal(480)]
+    expected = 10.0 * np.log10(_smooth_energy(np.log2(np.asarray(frequencies)), 10.0 ** (np.asarray(levels) / 10.0), octave))
+    flat: list[float | None] = [-31.5] * 480
+    with _client(tmp_path) as client:
+        smoothed, same = _smoothed(client, width, frequencies, list(levels), flat)
+        assert np.allclose(np.asarray(smoothed, dtype=float), expected, rtol=0, atol=1e-9)
+        assert np.allclose(np.asarray(same, dtype=float), -31.5, rtol=0, atol=1e-9)
+        # 兩條線併軸：每隔一點才有自己的取樣。
+        sparse: list[float | None] = [value if index % 2 == 0 else None for index, value in enumerate(levels)]
+        merged, = _smoothed(client, width, frequencies, sparse)
+        own, = _smoothed(client, width, frequencies[::2], list(levels[::2]))
+        assert merged[::2] == own and set(merged[1::2]) == {None}
+        assert _smoothed(client, width, frequencies[:3], [None, None, None]) == [[None, None, None]]
+    assert max(smoothed[1:-1]) < max(levels)  # type: ignore[type-var]  # 真的有變平
+
+
+@pytest.mark.parametrize("changed", [
+    {"width": ""}, {"width": "1/2"}, {"width": 0.5}, {"frequencies_hz": [100, 50, 200]}, {"frequencies_hz": [0, 50, 200]},
+    {"frequencies_hz": [50, None, 200]}, {"curves": [[1, 2]]}, {"curves": [[1, 2, "3"]]}, {"curves": [[1, 2, True]]},
+    {"curves": 7}, {"curves": [[0, 0, 1e300]]}, {"extra": 1}])
+def test_a_bad_smoothing_request_is_refused_in_plain_words(tmp_path: Path, changed: dict[str, object]) -> None:
+    with _client(tmp_path) as client:
+        body = {"width": "1/6", "frequencies_hz": [50, 100, 200], "curves": [[1, 2, 3]]} | changed
+        answer = client.post("/api/frequency-smoothing", json=body)
+        assert answer.status_code == 400 and answer.json()["error"].startswith("平滑")
