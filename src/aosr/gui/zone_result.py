@@ -45,7 +45,7 @@ from aosr.gui.zone_result_corners import (
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, fixed_surface, impedance_basis
+from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, impedance_basis
 from aosr.physics.report_io import solver_inputs
 from aosr.geometry.plan_walls import CORNERS
 from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits, plan_zone_text
@@ -450,11 +450,24 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
     return tuple(found)
 
 
+def finished_products(library: Sequence[LibraryEntry]) -> tuple[LibraryEntry, ...]:
+    """材料庫裡換上去才有的那幾筆（#2260）：內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算，同 ``zone_modes`` 認原牆那一條（#2025）：
+    開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``）；在 03 換上去的另有選料紀錄
+    （``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。"""
+    builtin = {entry.id for entry in builtin_entries()}
+    return tuple(entry for entry in library if not (entry.id in builtin and catalog_stand_in(fixed_surface(entry))))
+
+
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
     """沒指原方案時結果頁會當成沒動、其實是整個換成材料庫材料的區（#1128）：材料不是貼在原牆上的層、而且逐位等於
     材料庫的一筆固定材料（看起來是從材料庫選上去的，不是方案原本的牆）。固定區是使用者選的；交給搜尋的區是搜尋整塊
-    換成固定材料候選（存成的方案那一區直接放那份材料）；保留原牆的區不算。斜牆切了分區的每一區同一套（#2260）。每一區一句
-    「左牆 z1「材料名」」；指了原方案是空的；六面是六個數字時只看斜牆。只看方案與設計設定，不算物理。"""
+    換成固定材料候選（存成的方案那一區直接放那份材料）；保留原牆的區不算，除非設計設定記著那一塊是選上去的（哪一種做法都可以帶）。
+
+    貼著一層的區（#2260）看貼層背後那一塊，不管哪一種做法：記著是選上去的、或它是成品（:func:`finished_products`），拆掉貼層拿到的
+    就不是原牆；背後是原有牆面（一般硬牆面、磚牆…）又沒有紀錄的拆得回來，不算。房間裡沒有牆面的區貼著的不算。
+
+    斜牆切了分區的每一區同一套。每一區一句「左牆 z1「材料名」」；指了原方案是空的；六面是六個數字時只看斜牆。只看方案與設計設定，
+    不算物理。"""
     if settings is not None and settings.original_scheme_id is not None:
         return ()
     modes, names = effective_modes(settings, scheme), wall_words(scheme) | CORNER_WORDS
@@ -463,16 +476,20 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
         rows = () if scheme.scene.surface_zones_by_wall is None else derive_baseline(scheme, settings=settings).zones
     except BaselineRefused:  # 基準推不出來：結果頁自己講原因，這一句不點名（不讓第三階段頁跟著壞掉）
         return ()
-    # 基準還是同一份材料的才是當成沒動的：拆得下貼層、或記著換之前那一面的都推得回原牆。
-    same = [(row.wall, row.zone_id, row.design) for row in rows if row.source == "unchanged"]
-    same += [(row.corner, row.zone_id, row.design) for row in corner_zone_baselines(scheme, settings) if row.design == row.baseline]
-    for wall, zone_id, design in same:
+    # 基準那一塊（貼著一層的是貼層背後那一塊）就是找得到的原牆；記著換之前那一面的，下面照紀錄略過。
+    looked = [(row.wall, row.zone_id, row.design, row.baseline) for row in rows
+              if not isinstance(row.design, MountedOnWall) or row.area_m2 > 0.0 or not row.area_known]
+    looked += [(row.corner, row.zone_id, row.design, row.baseline) for row in corner_zone_baselines(scheme, settings)]
+    products = finished_products(library)
+    for wall, zone_id, design, behind in looked:
         setting = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
-        if modes.get(wall, {}).get(zone_id) == "keep_original" or (setting is not None and setting.backing_wall is not None):
-            continue
+        lined = isinstance(design, MountedOnWall)
         recorded = (setting.replaced_entry or setting.picked_entry) if setting is not None else None
+        kept = modes.get(wall, {}).get(zone_id) == "keep_original" and recorded is None and not lined
+        if kept or (setting is not None and setting.backing_wall is not None):
+            continue
         entry = (next((item for item in library if item.id == recorded), None) if recorded is not None
-                 else registered_entry(design, library))
+                 else registered_entry(behind, products if lined else library))
         label = entry.label if entry is not None else recorded
         if label is not None:
             found.append(f"{names.get(wall, wall)} {_zone_name(zone_id)}「{label}」")

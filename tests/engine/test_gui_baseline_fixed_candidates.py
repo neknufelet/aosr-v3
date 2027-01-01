@@ -2,22 +2,29 @@
 
 固定材料（准用清單裡材料庫的固定材料）是整塊取代那一區的牆：搜尋選上它，存成的方案那一區就是那份材料本身，結果頁找不到
 原牆、當成沒動，改善與施工清單都算不進來。修前第三階段頁的提醒只看方案現在的材料（開跑前那一區還是原牆），一句都沒講。
-期望值手寫。後半兩題（#2260 第 1 輪退修）從開跑走到放進 04：成品不當原牆，新房間預設的硬牆面才是。
+期望值手寫。後半（#2260 退修）：成品、或 03 記著是選上去的那一塊，外面貼了一層照樣不當原牆；新房間預設的硬牆面才是。
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from aosr.gui import gradient_direct
 from aosr.gui.gradient_jobs import GradientJobs
+from aosr.gui.gradient_plan import source_treated
 from aosr.gui.input_setup import NEW_ROOM_SURFACE, on_hard_walls
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.wall_words import wall_words
+from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design, write_design
-from aosr.gui.zone_result import baseline_warning, candidate_unseen, candidate_unseen_text
-from aosr.materials.library import FixedEntry, builtin_entries, dump_user_library
+from aosr.gui.zone_result import baseline_warning, candidate_unseen, candidate_unseen_text, replaced_unseen, replaced_unseen_note, replaced_unseen_text
+from aosr.gui.zone_result_routes import UNWRAP_NOTE, unwrap_notes
+from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
+from aosr.materials.library import FixedEntry, builtin_entries, catalog_stand_in, dump_user_library
 from aosr.reporting.scheme import Scheme
+from tests.engine._corner_zoning_2026_room import corner_design, treated_document, wool
 from tests.engine._direct_gui_cases import (
     _direct_answer_zone, _direct_data, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_zone,
 )
@@ -81,22 +88,113 @@ def _pasted(wall: object) -> Record:
         {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 9000.0}]}
 
 
+LIBRARY = (*builtin_entries(), _fixed())
+SURFACES = {entry.id: entry.surface_material() for entry in LIBRARY if isinstance(entry, FixedEntry)}
+
+
+def _layered(wall: SurfaceMaterial) -> MountedOnWall:
+    return MountedOnWall.model_validate(_pasted(wall.model_dump(mode="json")))
+
+
+def _marked(material: SurfaceMaterial, **setting: object) -> tuple[Scheme, DesignSettings]:
+    """小房 x0 的 a 放 ``material``、做法照 ``setting``；b 是原本的牆。"""
+    zones = {"x0": {"a": ZoneDesign.model_validate({"mode": "fixed", **setting}), "b": ZoneDesign(mode="fixed")}}
+    return with_x0(split_x0(material, original_x0())), DesignSettings(scheme_id="plain", zones=zones)
+
+
+CURTAIN, CONCRETE, PRODUCT = "curtain_heavy_cotton_draped", "concrete_smooth", _fixed().id
+MODES = ("fixed", "search", "keep_original")
+REPLACED: list[tuple[bool, str, dict[str, str]]] = [  # （貼著一層嗎、那一塊是哪一筆、設計設定那一區）
+    *((True, PRODUCT, {"mode": mode}) for mode in MODES),
+    *((True, CONCRETE, {"mode": mode, "replaced_entry": CONCRETE}) for mode in MODES),
+    (True, CONCRETE, {"mode": "fixed", "picked_entry": CONCRETE}),
+    (True, CONCRETE, {"mode": "fixed", "replaced_entry": "deleted_one"}),
+    (False, CURTAIN, {"mode": "keep_original", "replaced_entry": CURTAIN}),
+]
+
+
+@pytest.mark.parametrize(("lined", "code", "setting"), REPLACED,
+                         ids=[" ".join([code, *(f"{key}={value}" for key, value in setting.items())]) for _, code, setting in REPLACED])
+def test_a_replaced_wall_is_named_under_a_lining_and_when_the_zone_keeps_its_wall(lined: bool, code: str, setting: dict[str, str]) -> None:
+    """抓（#2260 第 2 輪退修）：成品、或記著是選上去的那一塊（內建牆面也算，那一筆刪了印代號）外面貼一層就不點名；保留原牆的區不看
+    選料紀錄。不管哪一種做法，預覽那一句、04 附註都點名，也都算動過牆。"""
+    scheme, design = _marked(_layered(SURFACES[code]) if lined else SURFACES[code], **setting)
+    named = setting.get("replaced_entry", code)
+    expected = (f"{wall_words(scheme)['x0']} a「{next((entry.label for entry in LIBRARY if entry.id == named), named)}」",)
+    assert replaced_unseen(scheme, design, LIBRARY) == expected
+    assert baseline_warning(scheme, design, rigid=False, library=LIBRARY) == replaced_unseen_text(expected)
+    assert unwrap_notes(None, scheme, design, LIBRARY) == [UNWRAP_NOTE, replaced_unseen_note(expected)]
+    assert source_treated(scheme, design, (_fixed(),))
+
+
+def test_an_original_wall_under_a_lining_or_kept_as_it_is_stays_quiet() -> None:
+    """對照：內建的原有牆面（13 筆）外面貼一層又沒有選料紀錄、沒有紀錄的保留原牆、記著背後換之前那一面、指了原方案，都不點名；
+    只是保留原牆也不算動過牆。"""
+    standing = [surface for surface in SURFACES.values() if catalog_stand_in(surface)]
+    assert len(standing) == 13
+    for surface in standing:
+        for mode in MODES:
+            assert replaced_unseen(*_marked(_layered(surface), mode=mode), LIBRARY) == ()
+    hard, product = SURFACES[NEW_ROOM_SURFACE], _layered(SURFACES[PRODUCT])
+    scheme, design = _marked(hard, mode="keep_original")
+    assert replaced_unseen(scheme, design, LIBRARY) == () and not source_treated(scheme, design, (_fixed(),))
+    assert replaced_unseen(*_marked(product, mode="search", backing_entry=PRODUCT, backing_wall=hard.model_dump(mode="json")), LIBRARY) == ()
+    scheme, design = _marked(product)
+    assert replaced_unseen(scheme, design.model_copy(update={"original_scheme_id": "room"}), LIBRARY) == ()
+
+
+def test_a_lined_product_outside_the_room_is_not_named() -> None:
+    """切角房前牆那一角外面的一小塊天花（面積 0）：那裡沒有牆面，成品外面貼一層也不點名；同一塊放到房裡就點名。"""
+    document = treated_document("x0", "front")
+    scene = cast(Record, document["scene"])
+    zones, room = cast(Record, scene["surface_zones_by_wall"]), cast(dict[str, float], scene["room_m"])
+    hard, lined = (item.model_dump(mode="json") for item in (SURFACES[NEW_ROOM_SURFACE], _layered(SURFACES[PRODUCT])))
+    for inside in (False, True):
+        cells = [("a", (0.0, 0.2), (0.0, 0.2), hard if inside else lined), ("b", (0.2, room["Lx"]), (0.0, 0.2), hard),
+                 ("c", (0.0, room["Lx"]), (0.2, room["Ly"]), lined if inside else hard)]
+        zones["ceiling"] = [{"area": "rectangle", "id": key, "u_m": u, "v_m": v, "material": material} for key, u, v, material in cells]
+        scheme = Scheme.model_validate(document)
+        assert not zone_has_area(zone_areas(scheme), "ceiling", "a") and zone_has_area(zone_areas(scheme), "ceiling", "c")
+        assert list(replaced_unseen(scheme, None, (_fixed(),))) == ([f"天花 c「{_fixed().label}」"] if inside else [])
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("code", [PRODUCT, CONCRETE, NEW_ROOM_SURFACE])
+def test_a_corner_zone_lined_over_a_replaced_wall_is_named_too(code: str, mode: str) -> None:
+    """斜牆切了分區的那一區同一套：貼層背後是成品、或記著是選上去的（混凝土）才點名；背後是一般硬牆面、沒有紀錄的不點。"""
+    document, asked = treated_document("x0", "front"), corner_design("front")
+    corners = cast(dict[str, list[Record]], cast(Record, cast(Record, document["scene"])["plan"])["corner_zones"])
+    zone, = (item for item in corners["front_left"] if item["id"] == "auto1")
+    zone["material"] = {**wool(document), "wall": SURFACES[code].model_dump(mode="json")}
+    record = {"replaced_entry": code} if code == CONCRETE else {}
+    cast(dict[str, dict[str, Record]], asked["zones"])["front_left"]["auto1"] = {"mode": mode, **record}
+    found = replaced_unseen(Scheme.model_validate(document), DesignSettings.model_validate(asked), LIBRARY)
+    label = next(entry.label for entry in LIBRARY if entry.id == code)
+    assert [item for item in found if item.startswith("左前斜牆 auto1")] == ([] if code == NEW_ROOM_SURFACE else [f"左前斜牆 auto1「{label}」"])
+
+
 def test_a_finished_product_is_still_named_after_the_next_search_covers_it(tmp_path: Path) -> None:
-    """來源唯一的貼層第一輪換成整區成品，第二輪又在成品外面貼一層：成品不是原牆，不自動指回去；預覽、明細、採用的回覆與採用之後
-    講同一句、點名那一區的成品。人指了原方案才不講。"""
+    """來源唯一的貼層第一輪換成整區成品，第二輪又在成品外面貼一層，第三輪固定那一區、改搜旁邊那一區：成品不是原牆，不自動指回去；
+    預覽、明細、採用的回覆與採用之後講同一句、點名那一區的成品，04 也點名。人指了原方案才不講。"""
     jobs, launcher, source = _room(tmp_path, {"r0_c0": "search"})
     follow, name, product = _direct_follow(jobs), NAME, _fixed().surface_material().model_dump(mode="json")
     _direct_zone(source, "x0", "r0_c0", material=_pasted({"kind": "constant_impedance", "impedance_pa_s_m": 1646.4}))
-    warned: object = None
-    for answer in (product, _pasted(product)):
-        warned, job_id = _preview(jobs, name)["baseline_warning"], _direct_press(jobs, name)
-        _direct_answer_zone(_direct_recalculated(jobs, launcher, job_id), "x0", "r0_c0", material=answer, scattering=None)
+    for turn, (zone, answer) in enumerate((("r0_c0", product), ("r0_c0", _pasted(product)), ("r0_c1", _pasted(original_x0().model_dump(mode="json")))), 1):
+        if turn == 3:
+            design, scheme = _stored(jobs.data_dir, name)
+            cells = {"r0_c0": design.zones["x0"]["r0_c0"].model_copy(update={"mode": "fixed"}), zone: ZoneDesign(mode="search")}
+            write_design(jobs.data_dir, design.model_copy(update={"zones": {"x0": cells}}), scheme)
+        shown, job_id = _preview(jobs, name), _direct_press(jobs, name)
+        _direct_answer_zone(_direct_recalculated(jobs, launcher, job_id), "x0", zone, material=answer, scattering=None)
         before, reply = follow.detail(job_id)["baseline_warning"], follow.adopt(job_id)
         name = str(cast(Record, reply["adopted"])["scheme_id"])
-        assert _stored(jobs.data_dir, name)[0].original_scheme_id is None
-    assert str(warned).startswith("設計設定沒有指原方案") and f"前牆 r0_c0「{_fixed().label}」" in str(warned)
-    assert [before, reply["baseline_warning"], follow.detail(job_id)["baseline_warning"]] == [warned] * 3
-    design, scheme = _stored(jobs.data_dir, name)
+        design, scheme = _stored(jobs.data_dir, name)
+        assert design.original_scheme_id is None and cast(Record, shown["plan"])["source_was_treated"] is True
+        if turn > 1:
+            warned = str(shown["baseline_warning"])
+            assert warned.startswith("設計設定沒有指原方案") and f"前牆 r0_c0「{_fixed().label}」" in warned, turn
+            assert [before, reply["baseline_warning"], follow.detail(job_id)["baseline_warning"]] == [warned] * 3, turn
+        assert f"前牆 r0_c0「{_fixed().label}」" in unwrap_notes(None, scheme, design, LIBRARY)[-1], turn
     write_design(jobs.data_dir, design.model_copy(update={"original_scheme_id": NAME}), scheme)
     assert follow.detail(job_id)["baseline_warning"] is None
 

@@ -77,7 +77,7 @@ from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
-from aosr.gui.zone_result import BaselineRefused, replaced_unseen
+from aosr.gui.zone_result import BaselineRefused, finished_products, replaced_unseen
 from aosr.gui.zone_targets import catalog_candidates, catalog_refusal, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.gui.zone_symmetry_corners import corner_projections
@@ -244,14 +244,6 @@ def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, D
         zones[wall][zone] = cell.model_copy(update={"mounted_wall_scattering": None})
     take_linings_off(document, {surface: cell.mounted_wall_scattering for surface, cell in lined.items()})
     return Scheme.model_validate(document), design.model_copy(update={"zones": zones})
-
-
-def finished_products(library: Sequence[LibraryEntry]) -> tuple[LibraryEntry, ...]:
-    """材料庫裡換上去才有的那幾筆（#2260）：內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算，同 ``zone_modes`` 認原牆那一條（#2025）：
-    開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``）；在 03 換上去的另有選料紀錄
-    （``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。"""
-    builtin = {entry.id for entry in builtin_entries()}
-    return tuple(entry for entry in library if not (entry.id in builtin and catalog_stand_in(fixed_surface(entry))))
 
 
 def source_treated(scheme: Scheme, design: DesignSettings | None, entries: Sequence[LibraryEntry]) -> bool:

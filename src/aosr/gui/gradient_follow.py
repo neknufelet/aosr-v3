@@ -64,7 +64,7 @@ from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
-from aosr.gui.gradient_plan import DirectPlan, PlanRefused, finished_products
+from aosr.gui.gradient_plan import DirectPlan, PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
@@ -72,9 +72,7 @@ from aosr.gui.zone_design import (
     WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, corner_zone_cells, design_relative, read_design, unfinished_words, write_design,
 )
 from aosr.gui import reference_only
-from aosr.gui.zone_result import (
-    RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning, replaced_unseen, replaced_unseen_text,
-)
+from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
@@ -419,10 +417,7 @@ class GradientFollow:
 
         材料庫跟著方案走（#1188）：還沒存成方案比的是開跑時的方案快照，用開跑時的材料庫（同代號之後改了，逐位就比不到、
         那一句會默默不見），快照讀不進來才退回現在的材料庫（只比內建會少點名）；存成方案之後用現在的材料庫，跟結果頁同一份
-        （``zone_result_routes._names``），兩頁講同一句。
-
-        開跑時就是整區成品、搜尋在它外面又貼了一層的區（#2260）：存成的方案拆回來的是那個成品、不是原牆，所以照開跑那一刻的
-        方案接著點名，不因為放進 04 就不講。原有牆面（:func:`~aosr.gui.gradient_plan.finished_products`）外面貼一層拆得回來，不在此列。"""
+        （``zone_result_routes._names``），兩頁講同一句。"""
         plan = view["plan"]
         request = plan.get("request") if isinstance(plan, dict) else None
         rigid = isinstance(request, dict) and request.get("mount") == MOUNT_RIGID
@@ -445,20 +440,7 @@ class GradientFollow:
         # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
         allowed = plan.get("allowed") if isinstance(plan, dict) else None
         planned = {} if adoption is not None else _planned_targets(allowed)
-        said = baseline_warning(scheme, design, rigid=rigid, library=library, planned=planned)
-        if adoption is None:
-            return said
-        try:
-            began = Scheme.model_validate_json(self._scheme_path(job_id, None).read_bytes())
-        except (OSError, ValueError):
-            return said
-        products = finished_products(library)
-        before, now, covered = ({zone.partition("「")[0]: zone for zone in replaced_unseen(item, design, known)}
-                                for item, known in ((began, library), (scheme, library), (began, products)))
-        if covered.keys() <= now.keys():
-            return said
-        named = {place: zone for place, zone in (before | now).items() if place in now or place in covered}
-        return (RIGID_BASELINE_WARNING if rigid else "") + replaced_unseen_text(tuple(named.values()))
+        return baseline_warning(scheme, design, rigid=rigid, library=library, planned=planned)
 
     def detail(self, job_id: str) -> dict[str, object]:
         view = self.gradient.get(job_id)

@@ -39,7 +39,7 @@ from aosr.reporting.result import RESULT_SCHEMA_VERSION, PairResult, PurposeSett
 from aosr.reporting.scheme import Scheme, expected_pairs, pair_input_document
 from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
 from tests.engine._direct_gui_cases import (
-    RUNS, DirectPage, _current_program, _direct_answer_zone, _direct_data, _direct_exported, _direct_folder, _direct_follow, _direct_forget_original,
+    RUNS, VIEW, DirectPage, _current_program, _direct_answer_zone, _direct_data, _direct_exported, _direct_folder, _direct_follow, _direct_forget_original,
     _direct_jobs, _direct_press, _direct_recalculated, _direct_serve, _direct_zone,
 )
 from tests.engine._fake_launcher import FakeLauncher
@@ -654,6 +654,28 @@ def test_a_zone_the_search_swapped_for_a_finished_product_is_named_after_adoptin
     _direct_forget_original(follow.gradient.data_dir, name)
     warning = str(follow.detail(job_id)["baseline_warning"])
     assert "r0_c0" in warning and f"「{entry.label}」" in warning
+
+
+def test_a_wall_picked_in_03_is_not_an_original_even_when_the_zone_keeps_it(tmp_path: Path) -> None:
+    """03 把 r0_c0 換成厚吸音窗簾，之後那一區改成「保留原牆」、選料紀錄留著（#2260 第 2 輪退修）：預覽、採用、04 都點名，不自動指回去，
+    04 不把窗簾封存成原牆。"""
+    data_dir, curtain = _direct_data(tmp_path, design={"x0": {"r0_c0": "fixed", "r0_c1": "search"}}), "curtain_heavy_cotton_draped"
+    source = data_dir / "schemes" / f"{NAME}.json"
+    with _direct_serve(data_dir) as page:
+        picked = page.client.post("/api/zone-material", headers=VIEW, json={
+            "scheme": json.loads(source.read_bytes()), "wall": "x0", "zone": "r0_c0", "choice": "fixed", "material_id": curtain}).json()
+        _direct_zone(source, "x0", "r0_c0", material=picked["material"])
+        design = _linked(data_dir, NAME).model_dump(mode="json")
+        design["zones"]["x0"]["r0_c0"] = {"mode": "keep_original", "replaced_entry": picked["replaced_entry"]}
+        assert page.client.put(f"/api/designs/{NAME}", json=design, headers=VIEW).status_code == 200
+        shown = page.shown()
+        job_id, warned = str(page.start(shown).json()["job_id"]), str(shown["baseline_warning"])
+        _direct_recalculated(page.jobs, page.launcher, job_id)
+        reply = page.adopt(job_id).json()
+        name, run_id = reply["adopted"]["scheme_id"], reply["adopted"]["run_id"]
+        assert "前牆 r0_c0「厚吸音窗簾" in warned and reply["baseline_warning"] == warned
+        assert _linked(data_dir, name).original_scheme_id is None and not (data_dir / "runs" / run_id / ORIGINAL_SNAPSHOT).exists()
+        assert "前牆 r0_c0「厚吸音窗簾" in _notes(_zones(page, run_id, _saved(data_dir, name)))
 
 
 @pytest.mark.parametrize("broken", [False, True])
