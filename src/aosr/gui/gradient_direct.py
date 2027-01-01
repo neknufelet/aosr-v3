@@ -45,7 +45,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.direct_cuts import WallCuts, wall_cuts
-from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, bare_start, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
@@ -56,7 +56,8 @@ from aosr.gui.gradient_launch import (
 )
 from aosr.gui.gradient_page import without_codes
 from aosr.gui.gradient_plan import (
-    DEFAULT_MOUNT, DepthTooShallow, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
+    DEFAULT_MOUNT, DepthTooShallow, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, source_treated, start_arguments,
+    zone_of,
 )
 from aosr.gui.gradient_progress import StopAsks
 from aosr.gui.gradient_records import (
@@ -262,7 +263,7 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
         device=plan.request.device, max_steps=plan.request.max_steps, allowed_targets=plan.allowed, ties=plan.ties, ranges=plan.ranges)
     try:
-        room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
+        room = checked_room(bare_start(scheme, inputs), capabilities=load_capabilities(jobs.capabilities),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
         fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
         setup = search_setup(room, inputs, this_run(materials, inputs, fixed))
@@ -336,9 +337,10 @@ class _Before(NamedTuple):
 
 
 def _question(plan: DirectPlan) -> str:
-    """同一題：除了從哪種材料開始、用哪張卡，其餘搜尋參數都一樣。步數比真的會跑的那個數字：沒填跟明寫預設值是同一題。"""
+    """同一題：除了從哪種材料開始、用哪張卡，其餘搜尋參數都一樣。步數比真的會跑的那個數字：沒填跟明寫預設值是同一題。
+    來源動過牆沒有、設計設定的雜湊（#2260）都從輸入那一版算得出來，不另外比：以前開的工作沒記這兩格，照樣認得出是同一題。"""
     request = plan.request.model_copy(update={"gpu_index": None, "family": None, "max_steps": None})
-    return _digest(plan.model_copy(update={"presets": (), "family": "", "request": request}).model_dump(mode="json"))
+    return _digest(plan.model_copy(update={"presets": (), "family": "", "request": request, "source_was_treated": False, "design_sha256": ""}).model_dump(mode="json"))
 
 
 def _before(jobs: GradientJobs, scheme_id: str, version: str, started: StartedWith, plan: DirectPlan) -> _Before:
@@ -449,13 +451,17 @@ def _card_label(card: int | None) -> str | None:
 
 def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepared:
     """讀現在的輸入排一份計畫；收不下就丟原因。不寫檔、不切網格、不求解。"""
-    text, scheme, design = jobs.inputs(scheme_id)
+    text, scheme, design, peeled = jobs.start_inputs(scheme_id)
     settings, execution = _timed(jobs.search_settings(), asked.template_hours), _runs_on(asked)
     request = DirectRequest(family=asked.family, mount=DEFAULT_MOUNT, device="gpu" if execution == "gpu" else "cpu", max_steps=asked.max_steps,
                             max_depths=asked.max_depths, gpu_index=asked.card)
     reader, notes = cache(jobs._read_original), list[str]()  # 一次預覽只讀一份原方案
     base, materials, entries = jobs.plan(scheme, design, request, settings=settings, read_original=reader, material_warnings=notes)
-    plan = DirectPlan.model_validate(dict(base))
+    kept_design = None if design is None else design.model_dump_json()
+    plan = DirectPlan.model_validate({
+        **dict(base), "source_was_peeled": bool(peeled), "peeled_surfaces": peeled,
+        "source_was_treated": bool(peeled) or source_treated(scheme, design, entries),
+        "design_sha256": hashlib.sha256((kept_design or "").encode("utf-8")).hexdigest()})
     names = wall_words(scheme) | CORNER_WORDS
     places = {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces}
     idle = _idle(plan, _check_direct(jobs, scheme, plan, materials, entries, places))
@@ -483,7 +489,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
         started_with=started, finished=_ids(before.finished, starts), ended=_ids(before.ended, starts), offers=choice.offers,
         fewer_reason=choice.fewer_reason, scheme=text,
-        design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
+        design=kept_design, library=dump_user_library(entries) if entries else None)
     return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
 
 
