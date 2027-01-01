@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import TypeGuard
 
 from governance.cloud_receipts import is_int, table
 from governance.exit_codes import ToolBroken
@@ -56,12 +57,27 @@ TITLE_BREAK = re.compile(r"[，,、；;。/／＋+]")
 LEADING = re.compile(rf"\s*((?:{NUMBER.pattern}\s*)+)([^#]*)")
 ABOUT_SOURCE = re.compile(r"後續|另票|留尾|留下|剩下|查出|follow[- ]?up", re.IGNORECASE)
 POINTS_AWAY = re.compile(r"來源|參考|參照")
-# GitHub 認得的關票字樣（只認每個字樣後面緊接的那一個號碼，跟 GitHub 一樣）。
-CLOSES = re.compile(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+{NUMBER.pattern}", re.IGNORECASE)
-# 內文裡不算數的：圍欄程式碼（沒關的一路算到最後）、行內程式碼（不跨空行）、註解。
-FENCED = re.compile(r"^[ \t>]*(?:[-*+][ \t]+)?(`{3,}(?=[^`\n]*$)|~{3,}).*?(?:^[ \t>]*\1[`~]*[ \t]*$|\Z)", re.DOTALL | re.MULTILINE)
-INLINE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
-COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# GitHub 認得的關票字樣（只認每個字樣後面緊接的那一個號碼，跟 GitHub 一樣）。中間最多換一次行，不跨空行。
+CLOSES = re.compile(
+    rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?(?:[^\S\n]+(?:\n[^\S\n]*)?|\n[^\S\n]*){NUMBER.pattern}", re.IGNORECASE
+)
+FENCE_MARK = r"`{3,}(?=[^`\n]*$)|~{3,}"
+LIST_MARK = r"(?:[-*+]|[0-9]{1,9}[.)])[ \t]"
+# 內文裡不算數的東西，由前往後只掃一遍，誰先開誰算。分幾輪各換各的會出錯：前一輪留下的記號會被下一輪拿去配對。
+NOT_TEXT = re.compile(
+    rf"""
+    # 圍欄程式碼：開在引言裡的到那段引言為止，開在清單裡的到那一項為止，都沒關就一路算到最後。
+    ^(?:[ \t]|(?P<quote>>)|(?P<item>{LIST_MARK}))*(?P<fence>{FENCE_MARK})(?s:.*?)
+    (?:(?(quote)^(?![ \t]*>)|(?(item)^(?![ \t]|$)|(?!)))|^(?(quote)[ \t>]*|[ \t]*)(?P=fence)[`~]*[ \t]*$|\Z)
+    # 註解
+    | <!--(?s:.*?)(?:-->|\Z)
+    # 行內程式碼：可以換行，但不跨空行、標題、清單的下一項與圍欄。
+    | (?P<ticks>`++)(?:[^\n]|\n(?![ \t>]*(?:$|\#{{1,6}}[ \t]|{LIST_MARK}|{FENCE_MARK})))+?(?<!`)(?P=ticks)(?!`)
+    # 跳脫的記號、配不成對的反引號：只是普通文字，整串跳過才不會被拆開當成行內程式碼的開頭。
+    | \\[\\`<]|`+
+    """,
+    re.MULTILINE | re.VERBOSE,
+)
 
 OPEN = "open"
 CLOSED = "closed"
@@ -77,6 +93,11 @@ class Pull:
     closed: datetime | None  # 還開著就是 None
     titled: frozenset[int]
     closes: frozenset[int]
+
+
+def is_filled(value: object) -> TypeGuard[str]:
+    """有內容的字串；空字串與只有空白的都不算。票與合併請求的標題、網址都用這一條。"""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def when(text: object, what: str) -> datetime:
@@ -175,10 +196,9 @@ def title_tickets(title: str) -> frozenset[int]:
 
 
 def body_closes(body: str) -> frozenset[int]:
-    """內文會關的票。程式碼與註解裡的只是範例，先換成一個擋住前後文的記號。"""
-    for pattern in (FENCED, INLINE, COMMENT):
-        body = pattern.sub("`", body)
-    return frozenset(int(number) for number in CLOSES.findall(body))
+    """內文會關的票。程式碼與註解裡的只是範例，換成空行：前後文不會接成一句，也不會多出能配對的記號。"""
+    lines = re.sub(r"\r\n?", "\n", body)  # GitHub 存的內文兩種換行都可能
+    return frozenset(int(number) for number in CLOSES.findall(NOT_TEXT.sub("\n\n", lines)))
 
 
 def read_pull(raw: object) -> Pull:
@@ -188,7 +208,7 @@ def read_pull(raw: object) -> Pull:
     if missing:
         raise ToolBroken(f"合併請求這一列缺必要欄位：{sorted(missing)}")
     number, title, url, state, body = row["number"], row["title"], row["html_url"], row["state"], row["body"]
-    if not is_int(number) or number < 1 or not isinstance(title, str) or not isinstance(url, str) or not url:
+    if not is_int(number) or number < 1 or not is_filled(title) or not is_filled(url):
         raise ToolBroken(f"合併請求的號碼、標題或網址看不懂：{number!r}、{title!r}、{url!r}")
     what = f"合併請求 #{number}"
     if body is not None and not isinstance(body, str):
@@ -198,8 +218,8 @@ def read_pull(raw: object) -> Pull:
     merged = None if row["merged_at"] is None else when(row["merged_at"], f"{what} 合併")
     if state not in (OPEN, CLOSED) or (state == CLOSED) != (closed is not None) or (merged and closed is None):
         raise ToolBroken(f"{what} 的狀態跟時間對不起來：{state!r}、關 {row['closed_at']!r}、合 {row['merged_at']!r}")
-    if closed is not None and closed < opened:
-        raise ToolBroken(f"{what} 關掉的時間比開的還早")
+    if any(moment is not None and moment < opened for moment in (closed, merged)):
+        raise ToolBroken(f"{what} 關掉或合併的時間比開的還早")
     return Pull(
         ref=PullRef(number=number, url=url, state=MERGED if merged else str(state)),
         opened=opened,

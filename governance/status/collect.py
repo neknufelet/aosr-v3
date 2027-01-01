@@ -413,7 +413,7 @@ def ticket_basics(row: Mapping[str, object]) -> tuple[int, str, str]:
     number, title, url = row.get("number"), row.get("title"), row.get("html_url")
     if isinstance(number, bool) or not isinstance(number, int) or number < 1:
         raise ToolBroken(f"一張票的號碼看不懂：{number!r}")
-    if not isinstance(title, str) or not title.strip() or not isinstance(url, str) or not url:
+    if not rule_monitors.is_filled(title) or not rule_monitors.is_filled(url):
         raise ToolBroken(f"票 #{number} 的標題或網址看不懂：{title!r}、{url!r}")
     if "pull_request" in row and not isinstance(row["pull_request"], dict):
         raise ToolBroken(f"票 #{number} 分不出是不是合併請求：{row['pull_request']!r}")
