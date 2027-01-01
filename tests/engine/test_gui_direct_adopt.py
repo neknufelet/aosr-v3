@@ -965,6 +965,11 @@ def test_untrusted_records_answer_409_and_the_history_stays_readable(tmp_path: P
             if kept is not None:
                 place.write_bytes(kept)
         assert page.job_ids() == [job_id] and page.plan("source").status_code == 200
+        plans = data_dir / gradient_direct.PLANS_DIR
+        plans.rename(data_dir / "plans-aside")
+        plans.write_text("這裡該是資料夾", encoding="utf-8")  # 預覽自己也寫不進去：一樣是 409 與白話
+        answer = page.plan("source")
+        assert answer.status_code == 409 and "助理檢查權限" in answer.json()["error"]["message"] and str(data_dir) not in answer.text, answer.text
 
 
 def test_adopting_checks_what_the_start_wrote_down_before_saving_anything(tmp_path: Path) -> None:
@@ -1037,8 +1042,14 @@ def test_an_adopt_that_cannot_finish_writing_leaves_nothing_behind(tmp_path: Pat
         assert _stored(data_dir) == before
         adopted = page.adopt(job_id)
         assert adopted.status_code == 200, adopted.text
-    new = set(_stored(data_dir)) - set(before)
-    assert {f"schemes/{name}.json", f"designs/{name}.json", f"{AUTO_ORIGINAL_DIR}/{name}.json"} <= new and len(_rooms(data_dir)) == 1
+        new = set(_stored(data_dir)) - set(before)
+        assert {f"schemes/{name}.json", f"designs/{name}.json", f"{AUTO_ORIGINAL_DIR}/{name}.json"} <= new and len(_rooms(data_dir)) == 1
+        # 採用紀錄沒寫成、幾份檔都在，紀錄的資料夾又被換成連結：再按一次也不照外面那一份接著算
+        (data_dir / "gradient" / job_id / ADOPTED_FILE).unlink()
+        records.rename(outside / "moved")
+        records.symlink_to(outside / "moved", target_is_directory=True)
+        again = page.adopt(job_id)
+        assert again.status_code == 400 and "是連結" in again.json()["error"] and page.detail(job_id)["adopted"] is None, again.text
 
 
 # ---- 「結果頁會把哪些區當成沒動」 ----
