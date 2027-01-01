@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
@@ -20,13 +21,13 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design, write_design
 from aosr.gui.zone_result import baseline_warning, candidate_unseen, candidate_unseen_text, replaced_unseen, replaced_unseen_note, replaced_unseen_text
-from aosr.gui.zone_result_routes import UNWRAP_NOTE, unwrap_notes
+from aosr.gui.zone_result_routes import ORIGINAL_SNAPSHOT, UNWRAP_NOTE, unwrap_notes
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry, builtin_entries, catalog_stand_in, dump_user_library
 from aosr.reporting.scheme import Scheme
 from tests.engine._corner_zoning_2026_room import corner_design, treated_document, wool
 from tests.engine._direct_gui_cases import (
-    _direct_answer_zone, _direct_data, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_zone,
+    VIEW, _direct_answer_zone, _direct_data, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_serve, _direct_zone,
 )
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, Record, _scheme
@@ -197,6 +198,28 @@ def test_a_finished_product_is_still_named_after_the_next_search_covers_it(tmp_p
         assert f"前牆 r0_c0「{_fixed().label}」" in unwrap_notes(None, scheme, design, LIBRARY)[-1], turn
     write_design(jobs.data_dir, design.model_copy(update={"original_scheme_id": NAME}), scheme)
     assert follow.detail(job_id)["baseline_warning"] is None
+
+
+def test_a_wall_picked_in_03_is_not_an_original_even_when_the_zone_keeps_it(tmp_path: Path) -> None:
+    """走網址：03 把 r0_c0 換成厚吸音窗簾，之後那一區改成「保留原牆」、選料紀錄留著（#2260 第 2 輪退修）：預覽、採用、04 附註都點名，
+    不自動指回去，也不把窗簾封存成原牆。"""
+    data_dir = _direct_data(tmp_path, design={"x0": {"r0_c0": "fixed", "r0_c1": "search"}})
+    source = data_dir / "schemes" / f"{NAME}.json"
+    with _direct_serve(data_dir) as page:
+        picked = page.client.post("/api/zone-material", headers=VIEW, json={
+            "scheme": json.loads(source.read_bytes()), "wall": "x0", "zone": "r0_c0", "choice": "fixed", "material_id": CURTAIN}).json()
+        _direct_zone(source, "x0", "r0_c0", material=picked["material"])
+        design = _stored(data_dir, NAME)[0].model_dump(mode="json")
+        design["zones"]["x0"]["r0_c0"] = {"mode": "keep_original", "replaced_entry": picked["replaced_entry"]}
+        assert page.client.put(f"/api/designs/{NAME}", json=design, headers=VIEW).status_code == 200
+        shown = page.shown()
+        job_id, warned = str(page.start(shown).json()["job_id"]), str(shown["baseline_warning"])
+        _direct_recalculated(page.jobs, page.launcher, job_id)
+        reply = page.adopt(job_id).json()
+    kept, scheme = _stored(data_dir, reply["adopted"]["scheme_id"])
+    assert "前牆 r0_c0「厚吸音窗簾" in warned and reply["baseline_warning"] == warned
+    assert "前牆 r0_c0「厚吸音窗簾" in unwrap_notes(None, scheme, kept, LIBRARY)[-1]
+    assert kept.original_scheme_id is None and not (data_dir / "runs" / reply["adopted"]["run_id"] / ORIGINAL_SNAPSHOT).exists()
 
 
 def test_a_new_room_of_ordinary_hard_walls_is_still_its_own_original(tmp_path: Path) -> None:
