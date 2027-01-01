@@ -16,6 +16,7 @@ from starlette.types import Message
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.jobs import JobManager, ResultMoveConflict
+from aosr.gui.archive_delete import ArchiveDelete
 from aosr.gui.scheme_archive import ArchivePackage, SchemeArchive
 from aosr.gui import zone_design
 from aosr.gui.zone_design import DesignHandlers, DesignSettings, mismatches, moved_zones, write_design, zone_places
@@ -227,6 +228,9 @@ def test_a_reused_name_never_keeps_or_gets_back_someone_elses_original(tmp_path:
     assert set(archive.archive(NAME, []).paths) == set(first)
     archive.restore(later.package_id)
     assert _named_files(tmp_path) == second
+    last = archive.archive(NAME, []).package_id
+    ArchiveDelete(archive).package(last)  # 永久刪掉的也連紀錄一起，不留在別處
+    assert not (archive.packages_dir / last).exists() and _named_files(tmp_path) == {}
 
 
 @pytest.mark.parametrize("by", ["person", "program"])
@@ -260,7 +264,7 @@ def test_a_record_that_leads_outside_is_neither_written_nor_moved(tmp_path: Path
 
 
 def test_the_pages_refuse_to_save_through_a_linked_record_folder(tmp_path: Path) -> None:
-    """從網頁存（單獨存做法、跟方案一起存）也一樣：不回 200，方案與做法都沒換。"""
+    """從網頁存（單獨存做法、跟方案一起存）、封存、救回也一樣：不回 200，方案與做法都沒換、沒搬。"""
     _run(tmp_path / "data", lambda client: _linked_saves(tmp_path, client))
 
 
@@ -269,12 +273,18 @@ async def _linked_saves(tmp_path: Path, client: httpx.AsyncClient) -> None:
     outside.mkdir()
     _write_scheme(data, rectangle_document())
     assert (await client.put(f"/api/designs/{NAME}", json=_design({}))).status_code == 200
-    (data / "designs" / "chosen-original").symlink_to(outside, target_is_directory=True)
+    package, folder = (await client.post(f"/api/schemes/{NAME}/archive", json={})).json()["package_id"], data / "designs" / "chosen-original"
+    folder.symlink_to(outside, target_is_directory=True)
+    restored = await client.post(f"/api/archive/packages/{package}/restore", json={})
+    assert restored.status_code == 400 and "是連結" in restored.json()["error"] and not _named_files(data), restored.text
+    folder.unlink()
+    assert (await client.post(f"/api/archive/packages/{package}/restore", json={})).status_code == 200
+    folder.symlink_to(outside, target_is_directory=True)
     before, body = _named_files(data), _design({}) | {"original_scheme_id": "room-a"}
     alone = await client.put(f"/api/designs/{NAME}", json=body)
     together = await client.put(f"/api/schemes/{NAME}", json=recut_ceiling() | {
         "scheme_id": NAME, "zone_design": {"settings": body, "version": None}})
-    for answer in (alone, together):
+    for answer in (alone, together, await client.post(f"/api/schemes/{NAME}/archive", json={})):
         assert answer.status_code == 400 and "是連結" in answer.json()["error"], answer.text
     assert _named_files(data) == before and not list(outside.iterdir())
 

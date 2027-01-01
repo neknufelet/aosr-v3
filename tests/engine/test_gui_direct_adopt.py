@@ -973,7 +973,8 @@ def test_untrusted_records_answer_409_and_the_history_stays_readable(tmp_path: P
 
 
 def test_adopting_checks_what_the_start_wrote_down_before_saving_anything(tmp_path: Path) -> None:
-    """開跑時另外記的原牆不見了、半份、整份換成別的牆：放進 04 回 409、一個檔都不多，明細照樣看得到；放回去就收。"""
+    """開跑時另外記的原牆不見了、半份、整份換成別的牆，或新名字底下留著一份信不過的：
+    放進 04 回 409、一個檔都不多，明細照樣看得到；放回去就收。"""
     data_dir = _direct_data(tmp_path)
     _lined_source(data_dir)
     with _direct_serve(data_dir) as page:
@@ -991,6 +992,16 @@ def test_adopting_checks_what_the_start_wrote_down_before_saving_anything(tmp_pa
             assert answer.status_code == 409 and "原牆" in answer.json()["error"], (text, answer.text)
             assert _stored(data_dir) == before and page.detail(job_id)["adopted"] is None and page.view(job_id)["state"] == "done"
         place.write_text(whole, encoding="utf-8")
+        name = adopted_name(NAME, job_id)
+        left = data_dir / AUTO_ORIGINAL_DIR / f"{name}.json"  # 新名字底下留著一份（上次做到一半），但信不過
+        left.parent.mkdir()
+        unnamed = AutoOriginal(scheme_id=name, original_scheme_id=None, room=json.dumps(room | {"scheme_id": name}))
+        for text in ("{}", whole, unnamed.model_dump_json()):
+            left.write_text(text, encoding="utf-8")
+            before = _stored(data_dir)
+            answer = page.adopt(job_id)
+            assert answer.status_code == 409 and "原牆" in answer.json()["error"] and _stored(data_dir) == before, (text, answer.text)
+        left.unlink()
         assert page.adopt(job_id).status_code == 200
 
 
