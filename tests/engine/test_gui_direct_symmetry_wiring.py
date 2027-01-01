@@ -10,11 +10,12 @@ from typing import cast
 
 import pytest
 
-from aosr.gui.gradient_plan import DirectPlan, DirectRequest, PlanRefused, TieInputs, plan_search, plan_symmetry, start_arguments
+from aosr.gui.gradient_plan import DirectPlan, DirectRequest, PlanRefused, TieInputs, draft_symmetry, plan_search, plan_symmetry, start_arguments
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import Symmetry
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
+from tests.engine._corner_zoning_2026_room import corner_design, treated_document
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_gui_cases import DirectPage, _direct_room, _direct_serve, _flags
 from tests.engine._gradient_gui_cases import SETTINGS
@@ -108,6 +109,77 @@ def test_a_check_that_cannot_run_pairs_nothing_and_never_starts_untied(tmp_path:
         assert not any(secret in item.summary + item.reason + item.detail for secret in secrets)
     with pytest.raises(PlanRefused, match="左右對稱開著"):
         plan_search(scheme, design, DirectRequest(), SETTINGS, tie_inputs=broken)
+
+
+def _lined(document: Doc, *zones: tuple[str, str, float]) -> Doc:
+    """``zones`` 那幾區（牆、區代號、流阻率）在自己的原牆上各貼一層，朝房間的散射是貼層的。"""
+    walls = cast(dict[str, list[Doc]], cast(Doc, document["scene"])["surface_zones_by_wall"])
+    for wall, name, sigma in zones:
+        zone, = (item for item in walls[wall] if item["id"] == name)
+        layer = {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": sigma}
+        zone.update(material={"kind": "mounted_on_wall", "wall": zone["material"], "layers": [layer]}, scattering={"value": 0.9, "source": "考卷自編"})
+    return document
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_zones_lined_by_an_earlier_result_pair_and_plan_as_bare_walls(switch: str) -> None:
+    """放進 04 過的方案（左右各調各的，兩邊貼的不一樣，有一區還沒貼）再開一次：配對、計畫都跟從沒貼過的那一份相同，
+    對稱開著關著都收；分區頁還沒存的草稿算出來的配對也一樣。"""
+    document = searching(ALL_ZONES, **({} if switch == "on" else {"left_right_symmetry": "off"}))
+    adopted = _lined(symmetry_document(ALL_CUTS), ("x0", "b", 9000.0), ("x0", "a", 16000.0), ("y0", "s", 12000.0), ("ceiling", "c", 9000.0))
+    scheme, design = Scheme.model_validate(adopted), _design(document)
+    plan, bare = (plan_search(item, design, DirectRequest(), SETTINGS) for item in (scheme, _scheme()))
+    assert plan == bare and [f"{first}={second}" for first, second in plan.ties] == (TIES if switch == "on" else [])
+    assert plan_symmetry(scheme, design, plan, SETTINGS) == plan_symmetry(_scheme(), design, bare, SETTINGS)
+    drafts = [draft_symmetry(item, document, lambda asked, wanted: (plan_search(asked, wanted, DirectRequest(), SETTINGS, pair=False), SETTINGS, TieInputs()))
+              for item in (adopted, symmetry_document(ALL_CUTS))]
+    assert drafts[0] == drafts[1] and len(cast(list[object], drafts[0]["pairs"])) == (2 if switch == "on" else 0)
+
+
+@pytest.mark.parametrize("lined", [False, True])
+@pytest.mark.parametrize(("right_flow", "right_mode", "paired"), [(None, "search", True), (10888.0, "search", False), (None, "fixed", False)],
+                         ids=["同代號同實料", "同代號異實料", "單側固定"])
+def test_corner_zones_pair_only_when_the_piece_behind_is_really_the_same(lined: bool, right_flow: float | None, right_mode: str, paired: bool) -> None:
+    """左右斜牆各一區，背後記的是同一個材料代號（#2260）：方案裡存的那一塊真的一樣才綁；流阻不同就各自調，跟六面同一條規則。
+    前面有沒有貼著上一次的都一樣。"""
+    from aosr.gui.gradient_plan import library_depth_targets
+    from tests.engine import _opening_cases as cases
+
+    doc, design = treated_document("x0", "front"), DesignSettings.model_validate(corner_design("front")).model_dump(mode="json")
+    corners = cast(dict[str, list[Doc]], cast(Doc, cast(Doc, doc["scene"])["plan"])["corner_zones"])
+    for corner in ("front_left", "front_right"):
+        zone, item, piece = corners[corner][1], design["zones"][corner]["auto1"], cases.surface(cases.PANEL)
+        if corner == "front_right" and right_flow is not None:
+            cast(list[Doc], piece["layers"])[0]["flow_resistivity_pa_s_m2"] = right_flow
+        zone["material"] = cases.mounted(cases.OTHER_PANEL, piece) if lined else piece
+        item.update(backing_wall=cases.PLAIN, backing_entry=cases.PANEL, max_depth_m=0.4)
+    if right_mode == "fixed":
+        design["zones"]["front_right"]["auto1"] = {"mode": "fixed"}
+    targets = library_depth_targets(SETTINGS, [])
+    plan = plan_search(Scheme.model_validate(doc), DesignSettings.model_validate(design), DirectRequest(), SETTINGS,
+                       frozenset(targets.fixed), depth_targets=targets)
+    assert plan.ties == ((("front_left@auto1", "front_right@auto1"),) if paired else ())
+    assert plan.max_depths["front_left@auto1"] == pytest.approx(0.35)
+
+
+def test_the_symmetry_check_passes_on_the_reason_it_was_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """開跑前檢查說得出白話原因時，原因跟著講、點名畫面上的那一區，不露面片代號；講的是程式的話（英文、路徑）就照舊只講沒過。"""
+    from aosr.gradient import start_config
+
+    scheme, design = _scheme(), _design()
+
+    def refused(text: str) -> str:
+        def broken(*_: object, **__: object) -> object:
+            raise ValueError(text)
+
+        monkeypatch.setattr(start_config, "start_configuration", broken)
+        with pytest.raises(PlanRefused, match="左右對稱開著") as caught:
+            plan_search(scheme, design, DirectRequest(), SETTINGS)
+        return str(caught.value)
+
+    said = refused("面 x0@a 方案原本的牆已經是貼在原牆上的構造，不能再貼一層")
+    assert "前牆「a」方案原本的牆已經是貼在原牆上的構造，不能再貼一層" in said and "@" not in said
+    assert refused("面 x0@a 的 layer1.thickness_m 不對") == "左右對稱開著，但這份設定開跑前檢查沒過，先看不了兩區的設定一不一樣；先改好再開"
 
 
 # 命令列照產品跑到要起計算行程那一步，換成就地核那一份輸入（跟計算行程開跑時同一支），核過了就停，不切網格、不求解。

@@ -805,12 +805,31 @@ def _on_wall(zones: dict[str, list[Record]]) -> None:
     zones["x0"][1]["material"] = mounted().model_dump(mode="json")
 
 
-def test_a_zone_that_already_has_something_on_it_is_refused_in_words(page: Page) -> None:
-    """要搜的那一區已經貼著材料：400、講哪一面哪一區；沒有預覽存檔、沒有工作、不改走別的算法。"""
+def test_a_zone_that_already_has_something_on_it_starts_from_the_wall_behind(page: Page) -> None:
+    """要搜的那一區已經貼著材料（放進 04 過的方案，#2260）：預覽、開跑都收，搜尋參數、輸入版本與交給命令列的那一份方案都跟
+    從沒貼過的相同，只多記「來源的貼層拆掉過」；存著的兩個檔一個位元組都沒動，也不會因此說「開跑之後改過」。
+    拿沒貼時的那份預覽去開，要重新預覽；那一格事後被拿掉，工作就只准看。"""
+    _scheme(page, lambda zones: None)
+    bare = page.shown()
     _scheme(page, _on_wall)
-    message = str(_error(page.plan(), 400, "unsupported")["message"])
-    assert "前牆" in message and "已經貼著材料" in message and "x0@a" not in message
-    assert not (page.data_dir / "gradient-plans").exists() and page.launcher.launched == []
+    stored = [page.data_dir / kind / f"{ROOM}.json" for kind in ("schemes", "designs")]
+    before = [path.read_bytes() for path in stored]
+    shown = page.shown()
+    assert shown["input_version"] == bare["input_version"] and shown["plan"] == cast(Record, bare["plan"]) | {"source_was_peeled": True}
+    _error(page.start(bare), 409, "plan_changed")
+    job_id = str(page.start(shown).json()["job_id"])
+    snapshot_, on_disk = (json.loads(raw)["scene"]["surface_zones_by_wall"] for raw in (
+        (page.data_dir / "gradient" / job_id / "scheme.json").read_bytes(), before[0]))
+    assert on_disk["x0"][1]["material"]["kind"] == "mounted_on_wall"
+    assert snapshot_["x0"][1]["material"] == on_disk["x0"][1]["material"]["wall"]
+    assert {wall: zones for wall, zones in snapshot_.items() if wall != "x0"} == {wall: zones for wall, zones in on_disk.items() if wall != "x0"}
+    assert [path.read_bytes() for path in stored] == before
+    assert page.client.get(f"{JOBS}/{job_id}").json()["edited_since"] is False
+    record = page.data_dir / "gradient" / job_id / "job.json"
+    document = json.loads(record.read_bytes())
+    assert document["plan"].pop("source_was_peeled") is True
+    record.write_text(json.dumps(document), encoding="utf-8")
+    assert _items(page)[job_id]["read_only"] is True
 
 
 def _fixed_slab(zones: dict[str, list[Record]]) -> None:

@@ -15,6 +15,13 @@
   當時匯出的方案，沒有終點的照選定結果重建一份，存成新方案 ``<原方案>-recalc-<來源識別前 8 碼>`` 再開一般計算；鎖與收據都在
   新位置（``gradient-04/<來源識別>/``），同一份來源按幾次都是同一筆。資料不全只列缺哪幾樣，不回填舊終點。
 
+放進 04 時新方案要不要指原方案，只看這一跑開跑那一刻記在自己工作資料夾裡的兩件事，不回頭讀可能已經改過的來源檔（#2260）：
+
+- 開跑時已經指了原方案：照指（多輪搜尋都對到同一間原房）；
+- 沒指、來源要搜的區沒有貼著東西：來源就是原牆，自動指它並封存開跑那一刻的房間（#1742）；
+- 沒指、來源要搜的區本來就貼著一層、拆掉才開跑（``DirectPlan.source_was_peeled``）：來源不是原牆，不指它。貼著的區照舊拆貼層
+  找原牆，整區換成成品的拆不出來，就照下一段點名提醒。
+
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
 #1128；預覽同一句），不替使用者猜原牆：存成方案照舊只帶設計設定的原方案，不退回指搜尋起點那一份（那一份已經放了
@@ -55,12 +62,12 @@ from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
-from aosr.gui.gradient_plan import PlanRefused
+from aosr.gui.gradient_plan import DirectPlan, PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
-    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design, unfinished_words, write_design,
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, corner_zone_cells, design_relative, read_design, unfinished_words, write_design,
 )
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
@@ -508,6 +515,11 @@ class GradientFollow:
         _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
+    def _started_peeled(self, job_id: str) -> bool:
+        """這一跑是不是拆掉來源的貼層才開始的（開跑那一刻記在工作紀錄裡，#2260）；舊流程的工作沒有這回事。"""
+        plan = self.gradient._job(job_id).plan
+        return isinstance(plan, DirectPlan) and plan.source_was_peeled
+
     def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
         """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的兩種情況。"""
         snapshot = self._job_dir(job_id) / "design.json"
@@ -568,7 +580,7 @@ class GradientFollow:
             raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
         scheme = Scheme.model_validate(document)
         job_design = self._adopt_design(job_id, name)
-        auto_original = job_design.original_scheme_id is None
+        auto_original = job_design.original_scheme_id is None and not self._started_peeled(job_id)
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
         if not _create_new(path, scheme.model_dump_json()) and \
@@ -628,7 +640,8 @@ class GradientFollow:
 
 
 def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
-    walls = scheme.scene.surface_zones_by_wall or {}
+    """（牆, 區代號）→ 那一區；切了分區的斜牆也算，鍵是（角名, 區代號）。"""
+    walls: dict[str, tuple[SurfaceZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}), **dict(corner_zone_cells(scheme))}
     return {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): zone
             for wall, zones in walls.items() for zone in zones}
 
@@ -636,7 +649,8 @@ def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
 def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path) -> DesignSettings:
     """終點在搜尋區貼了一層：那一區朝房間的散射換成貼上去那一層的，原牆自己帶的散射記進 ``mounted_wall_scattering``
     （沒指原方案時拆掉貼層的原牆基準照它放回；修前沒記，掉回整面或預設值。Fable 第三批 L4）。
-    開跑那一刻那一區本來就是貼層、或設計設定已記了背後原牆或原牆散射的，照原樣。"""
+    從這份方案再搜尋一次時也照它放回（#2260），所以背後換過的區也記：記的是背後那一筆自己的散射，原牆的在 ``backing_scattering``。
+    開跑那一刻那一區本來就是貼層、或設計設定已記了原牆散射的，照原樣。"""
     try:
         started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -646,7 +660,7 @@ def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path)
     for wall, cells in zones.items():
         for zone_id, cell in cells.items():
             now, was = adopted_zones.get((wall, zone_id)), started.get((wall, zone_id))
-            if (cell.backing_wall is None and cell.mounted_wall_scattering is None and now is not None and was is not None
+            if (cell.mounted_wall_scattering is None and now is not None and was is not None
                     and isinstance(now.material, MountedOnWall) and not isinstance(was.material, MountedOnWall)
                     and was.scattering is not None):
                 cells[zone_id] = cell.model_copy(update={"mounted_wall_scattering": was.scattering})

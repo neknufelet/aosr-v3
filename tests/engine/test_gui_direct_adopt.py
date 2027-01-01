@@ -24,7 +24,7 @@ from aosr.gui.gradient_carry import ADOPTED_FILE
 from aosr.gui.gradient_follow import ADOPTED_FROM, GradientFollow, adopted_name
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, read_design, write_design
+from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, DesignSettings, read_design, write_design
 from aosr.gui.zone_result import derive_baseline
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials import library
@@ -357,13 +357,16 @@ def test_an_unchanged_source_without_a_low_frequency_axis_is_not_called_changed(
         assert "開算之後改過" in _notes(_zones(page, adopted["run_id"], new))
 
 
-def test_adopt_keeps_the_original_scheme_the_design_points_at(tmp_path: Path) -> None:
-    """設計設定本來就指了原方案：照帶過去，不改成開跑那一份。"""
+@pytest.mark.parametrize("lined", [False, True], ids=["bare source", "lined source"])
+def test_adopt_keeps_the_original_scheme_the_design_points_at(tmp_path: Path, lined: bool) -> None:
+    """設計設定本來就指了原方案：照帶過去，不改成開跑那一份；來源那一區已經貼著一層也一樣（#2260）。"""
     data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    if lined:
+        _lined_source(data_dir)
     (data_dir / "schemes" / "manual-room.json").write_text(_scheme().model_copy(update={"scheme_id": "manual-room"}).model_dump_json(), encoding="utf-8")
     design = read_design(data_dir, NAME)
     assert design is not None
-    write_design(data_dir, design.model_copy(update={"original_scheme_id": "manual-room"}), _scheme())
+    write_design(data_dir, design.model_copy(update={"original_scheme_id": "manual-room"}), _saved(data_dir, NAME))
     jobs = _direct_jobs(data_dir, launcher)
     job_id = _direct_press(jobs)
     _direct_recalculated(jobs, launcher, job_id)
@@ -390,6 +393,143 @@ def test_adopt_remembers_the_wall_scattering_under_the_layer_the_search_put_on(t
     assert carried is not None and carried.zones["x0"]["r0_c0"].mounted_wall_scattering == MaterialScattering.model_validate(own)
     row, = (row for row in derive_baseline(_saved(data_dir, name), settings=carried).zones if (row.wall, row.zone_id) == ("x0", "r0_c0"))
     assert row.baseline_scattering == MaterialScattering.model_validate(own)
+
+
+# ---- 從採用過的方案再搜尋一次（#2260） ----
+
+OWN: Record = {"value": 0.42, "source": "考卷自填"}
+LINING: Record = {"value": 0.9, "source": "考卷自填"}
+KEPT = "固定阻抗；阻抗 1,646.4 Pa·s/m"
+
+
+def _lined(wall: object, sigma: float, model: str = "komatsu") -> Record:
+    layer = {"kind": "porous", "model": model, "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": sigma}
+    return {"kind": "mounted_on_wall", "wall": wall, "layers": [layer]}
+
+
+def _cell(path: Path, zone_id: str = "r0_c0") -> Record:
+    """一份方案檔裡前牆那一區。"""
+    zones = json.loads(path.read_bytes())["scene"]["surface_zones_by_wall"]["x0"]
+    return cast(Record, next(zone for zone in zones if zone["id"] == zone_id))
+
+
+def _lined_source(data_dir: Path) -> object:
+    """來源方案 r0_c0 本來就貼著一層（散射是貼層的，原牆自己的記在設計設定裡）。回那一區背後的原牆。"""
+    source, design = data_dir / "schemes" / f"{NAME}.json", read_design(data_dir, NAME)
+    wall = _cell(source)["material"]
+    assert design is not None
+    _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 16000.0), scattering=LINING)
+    cell = design.zones["x0"]["r0_c0"].model_copy(update={"mounted_wall_scattering": MaterialScattering.model_validate(OWN)})
+    zones = {**design.zones, "x0": {**design.zones["x0"], "r0_c0": cell}}
+    write_design(data_dir, design.model_copy(update={"zones": zones}), _saved(data_dir, NAME))
+    return wall
+
+
+def _answered(jobs: GradientJobs, launcher: FakeLauncher, job_id: str, **answer: object) -> Path:
+    """搜尋與重算做完，前牆 r0_c0 換成 ``answer``；回工作資料夾。"""
+    folder = _direct_recalculated(jobs, launcher, job_id)
+    _direct_answer_zone(folder, "x0", "r0_c0", **answer)
+    return folder.parents[1]
+
+
+def _linked(data_dir: Path, name: str) -> DesignSettings:
+    design = read_design(data_dir, name)
+    assert design is not None
+    return design
+
+
+def test_an_adopted_result_can_be_searched_again_and_again_from_the_original_wall(tmp_path: Path) -> None:
+    """從沒貼過、沒指原方案的房間連做三輪（貼一層、換貼別的、最後不貼）：每一輪開跑都是原牆與它自己的散射、同一組搜尋參數，不搜的那一區
+    貼著的不動，存著的檔不改；採用的最多一層，三份都指著最初那一間，「不貼」也不留上一次的散射紀錄。"""
+    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
+    source = data_dir / "schemes" / f"{NAME}.json"
+    wall, fixed = _cell(source)["material"], _lined(_cell(source, "r0_c1")["material"], 7000.0, "miki")
+    _direct_zone(source, "x0", "r0_c0", scattering=OWN)
+    _direct_zone(source, "x0", "r0_c1", material=fixed, scattering=LINING)
+    jobs, name, seen = _direct_jobs(data_dir, launcher), NAME, list[tuple[object, Record]]()
+    for material, scattering in ((_lined(wall, 16000.0), LINING), (_lined(wall, 9000.0), LINING), (wall, OWN)):
+        stored = [data_dir / kind / f"{name}.json" for kind in ("schemes", "designs")]
+        before = [path.read_bytes() for path in stored]
+        folder = _answered(jobs, launcher, _direct_press(jobs, name), material=material, scattering=scattering)
+        assert (_cell(folder / "scheme.json")["material"], _cell(folder / "scheme.json")["scattering"]) == (wall, OWN)
+        plan = json.loads((folder / "job.json").read_bytes())["plan"]
+        assert plan.pop("source_was_peeled", False) is (name != NAME)
+        seen.append((json.loads((folder / "scheme.json").read_bytes())["scene"], plan))
+        name = str(cast(Record, _direct_follow(jobs).adopt(folder.name)["adopted"])["scheme_id"])
+        # 來源逐位沒變、那一區還貼著：「照現在牆上貼的算一次」直接讀那個檔，算的還是牆上的貼層。
+        assert [path.read_bytes() for path in stored] == before
+        saved, design = data_dir / "schemes" / f"{name}.json", _linked(data_dir, name)
+        assert _cell(saved)["material"] == material and _cell(saved, "r0_c1")["material"] == fixed and design.original_scheme_id == NAME
+        assert design.zones["x0"]["r0_c0"].mounted_wall_scattering == (MaterialScattering.model_validate(OWN) if material != wall else None)
+    assert seen[0] == seen[1] == seen[2]
+
+
+def test_a_lined_source_never_becomes_the_original_wall(tmp_path: Path) -> None:
+    """來源那一區本來就貼著一層、沒指原方案，連做兩輪（#2260）：每一輪都不自動指回來源，04 照背後那面原牆與它的散射比、講明沒指原方案。
+    第一輪開跑之後來源改成固定、隔壁換材料、那一區換貼別的，第二輪開跑之後它的來源（第一輪存成的）整份封存，都一樣；沒有多存別的方案。"""
+    data_dir = _direct_data(tmp_path)
+    source, wall = data_dir / "schemes" / f"{NAME}.json", _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        folders, name = {path.name for path in data_dir.iterdir()}, NAME
+        for turn in (1, 2):
+            job_id = str(page.start(page.shown(name)).json()["job_id"])
+            folder = _answered(page.jobs, page.launcher, job_id, material=_lined(wall, 9000.0 + 1000.0 * turn), scattering=LINING)
+            assert (_cell(folder / "scheme.json")["material"], _cell(folder / "scheme.json")["scattering"]) == (wall, OWN)
+            if turn == 1:
+                design = _linked(data_dir, NAME)
+                write_design(data_dir, design.model_copy(update={"zones": {**design.zones, "x0": {
+                    key: cell.model_copy(update={"mode": "fixed"}) for key, cell in design.zones["x0"].items()}}}), _saved(data_dir, NAME))
+                _direct_zone(source, "x0", "r1_c0", material=_constant(8888.0))
+                _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 30000.0))
+            else:
+                assert page.client.post(f"/api/schemes/{name}/archive", json={}).status_code == 200
+            before = page.client.get(f"{RUNS}/{job_id}/detail").json()["baseline_warning"]
+            reply = page.adopt(job_id).json()
+            name = str(reply["adopted"]["scheme_id"])
+            design = _linked(data_dir, name)
+            assert design.original_scheme_id is None and before is None and reply["baseline_warning"] is None
+            assert design.zones["x0"]["r0_c0"].mounted_wall_scattering == MaterialScattering.model_validate(OWN)
+            shown = _zones(page, str(reply["adopted"]["run_id"]), _saved(data_dir, name))
+            row, = (row for row in cast(list[Record], shown["rows"]) if row["zone"] == "r0_c0" and row["changed"])
+            assert row["baseline_detail"] == KEPT and "沒有指原方案" in _notes(shown) and "開算之後改過" not in _notes(shown), turn
+        assert {path.stem for path in (data_dir / "schemes").glob("*.json")} == {NAME, name}
+        assert {path.name for path in data_dir.iterdir()} - folders <= {"gradient-plans", "runs", "results", "archive"}
+
+
+def test_a_lined_source_swapped_for_a_finished_product_says_the_wall_is_unknown(tmp_path: Path) -> None:
+    """來源那一區貼著一層、沒指原方案，搜尋把它整塊換成指定成品：成品拆不出原牆，存成的那一份照現有那一句點名、請人指原方案，
+    04 也講沒指；不拿舊的貼層、也不拿來源當原牆。"""
+    data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    _lined_source(data_dir)
+    jobs, product = _direct_jobs(data_dir, launcher), next(item for item in library.builtin_entries() if isinstance(item, library.FixedEntry))
+    job_id = _direct_press(jobs)
+    _answered(jobs, launcher, job_id, material=product.surface_material().model_dump(mode="json"), scattering=None)
+    reply = _direct_follow(jobs).adopt(job_id)
+    name, warning = str(cast(Record, reply["adopted"])["scheme_id"]), str(reply["baseline_warning"])
+    assert warning.startswith("設計設定沒有指原方案") and "r0_c0" in warning and f"「{product.label}」" in warning
+    row, = (row for row in derive_baseline(_saved(data_dir, name), settings=_linked(data_dir, name)).zones if row.zone_id == "r0_c0" and row.wall == "x0")
+    assert row.source == "unchanged" and _linked(data_dir, name).original_scheme_id is None
+
+
+def test_a_backing_piece_keeps_its_own_scattering_for_the_next_search(tmp_path: Path) -> None:
+    """背後換過材料庫一筆的區（#1330、#2260）：貼上去之後，那一筆自己的散射也記得住，下一輪從它開始；換之前的原牆照舊另記，04 照原牆比。"""
+    data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    source, piece = data_dir / "schemes" / f"{NAME}.json", {"value": 0.61, "source": "背後那一筆"}
+    wall, entry = _cell(source)["material"], _fixed()
+    user_library_path(data_dir).write_text(library.dump_user_library((entry,)), encoding="utf-8")
+    behind = entry.surface_material().model_dump(mode="json")
+    _direct_zone(source, "x0", "r0_c0", material=behind, scattering=piece)
+    document = _linked(data_dir, NAME).model_dump(mode="json")
+    document["zones"]["x0"]["r0_c0"].update(backing_entry=entry.id, backing_wall=wall, backing_scattering=OWN)
+    write_design(data_dir, DesignSettings.model_validate(document), _saved(data_dir, NAME))
+    jobs = _direct_jobs(data_dir, launcher)
+    folder = _answered(jobs, launcher, _direct_press(jobs), material=_lined(behind, 16000.0), scattering=LINING)
+    name = str(cast(Record, _direct_follow(jobs).adopt(folder.name)["adopted"])["scheme_id"])
+    again = tmp_path / "again.json"
+    again.write_text(jobs.inputs(name)[0], encoding="utf-8")
+    assert (_cell(again)["material"], _cell(again)["scattering"]) == (_cell(folder / "scheme.json")["material"], piece)
+    row, = (row for row in derive_baseline(_saved(data_dir, name), settings=_linked(data_dir, name)).zones if (row.wall, row.zone_id) == ("x0", "r0_c0"))
+    assert row.baseline_scattering == MaterialScattering.model_validate(OWN) and row.baseline.model_dump(mode="json") == wall
 
 
 # ---- 「結果頁會把哪些區當成沒動」 ----

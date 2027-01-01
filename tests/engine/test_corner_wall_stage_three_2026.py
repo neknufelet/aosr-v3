@@ -101,6 +101,27 @@ def test_start_materials_of_corner_zones_are_their_own_zone_materials() -> None:
             assert kept[(CornerWall(corner), cell.id)] == cell.material
 
 
+def test_a_lined_corner_zone_starts_from_the_wall_behind_it() -> None:
+    """斜牆分區貼著一層、要搜：換回那一區自己的原牆，跟從沒貼過的那一份同一組設定；隔壁不搜的那一區貼著的不動（#2260）。"""
+    from aosr.geometry.patch_keys import CornerWall
+    from aosr.materials.construction_models import MountedOnWall, PorousLayer
+
+    item = cases.mixed()
+
+    def lined(*zones: str) -> Scheme:
+        document = item.model_dump(mode="json")
+        for zone in document["scene"]["plan"]["corner_zones"]["front_left"]:
+            if zone["id"] in zones:
+                layer = PorousLayer(thickness_m=0.05, flow_resistivity_pa_s_m2=16000.0, material_class="fibrous").model_dump(mode="json")
+                zone["material"] = {"kind": "mounted_on_wall", "layers": [layer], "wall": zone["material"]}
+        return type(item).model_validate(document)
+
+    found = _planned(lined("a", "b"), ["front_left@a"])
+    assert found == _planned(lined("b"), ["front_left@a"])
+    assert isinstance(found.placed["front_left@b"], MountedOnWall)
+    assert found.room.kept[(CornerWall("front_left"), "a")] == _planned(item, ["front_left@a"]).room.kept[(CornerWall("front_left"), "a")]
+
+
 # ---- 左右對稱綁定 ----
 
 def test_corner_ties_accept_mirrored_pairs_and_refuse_the_rest() -> None:
@@ -220,6 +241,37 @@ def test_scheme_corner_walls_name_the_side_wall_of_each_zoned_corner() -> None:
     assert scheme_corner_walls(cases.six_scheme()) == {"back_left": "y0", "back_right": "yL"}
     assert scheme_corner_walls(cases.all_zoned()) == {"front_left": "y0", "front_right": "yL",
                                                       "back_left": "y0", "back_right": "yL"}
+
+
+def test_an_adopted_corner_zone_starts_again_from_its_own_scattering(tmp_path: Path) -> None:
+    """網頁把結果放進 04 再搜尋一次（#2260）：切了分區的斜牆跟六面同一套，第一輪貼上去時記住那一區原牆自己的散射，第二輪開跑放得回來。"""
+    import json
+
+    from aosr.gui.zone_design import DesignSettings
+    from aosr.reporting.scheme import Scheme
+    from tests.engine._corner_zoning_2026_room import corner_design, treated_document
+    from tests.engine._direct_gui_cases import _direct_exported, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_room
+    from tests.engine._fake_launcher import FakeLauncher
+
+    def corner(document: dict[str, object]) -> dict[str, object]:
+        plan = cast(dict[str, object], cast(dict[str, object], document["scene"])["plan"])
+        return next(zone for zone in cast(dict[str, list[dict[str, object]]], plan["corner_zones"])["front_left"] if zone["id"] == "auto1")
+
+    scheme, launcher = Scheme.model_validate(treated_document("x0", "front")), FakeLauncher()
+    document, own = scheme.model_dump(mode="json"), {"value": 0.42, "source": "考卷自填"}
+    corner(document).update(scattering=own)
+    wall = corner(document)["material"]
+    lined = {"kind": "mounted_on_wall", "wall": wall, "layers": [
+        {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 16000.0}]}
+    jobs = _direct_jobs(_direct_room(tmp_path / "data", Scheme.model_validate(document), DesignSettings.model_validate(corner_design("front"))), launcher)
+    job_id = _direct_press(jobs, scheme.scheme_id)
+    folder = _direct_recalculated(jobs, launcher, job_id)
+    corner(document).update(material=lined, scattering={"value": 0.9, "source": "考卷自填"})
+    _direct_exported(folder, scene=document["scene"])
+    name = str(cast(dict[str, object], _direct_follow(jobs).adopt(job_id)["adopted"])["scheme_id"])
+    assert corner(json.loads((jobs.data_dir / "schemes" / f"{name}.json").read_bytes()))["material"] == lined
+    started = corner(json.loads(jobs.inputs(name)[0]))
+    assert (started["material"], started["scattering"]) == (wall, own)
 
 
 # ---- 探針：小房真的完整模型與替身 ----

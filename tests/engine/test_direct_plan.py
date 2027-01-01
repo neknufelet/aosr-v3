@@ -219,12 +219,62 @@ def test_what_a_zone_can_reach_follows_its_list_its_cap_and_its_ranges() -> None
 
 
 @pytest.mark.parametrize(("zones", "changes", "said"), [
-    ({"a": case.mounted()}, {}, "已經貼著材料，不能再貼一層"), (None, {"presets": (START,)}, "7 片"),
+    (None, {"presets": (START,)}, "7 片"),
     (None, {"materials_path": "x.json"}, "一起給"), (None, {"allowed_targets": {"x0@a": ("glass_wool_24k",)}}, "glass_wool_48k")],
-    ids=["牆上已經貼了東西", "起跑清單片數不對", "快照沒給摘要", "起跑的不在准用清單"])
+    ids=["起跑清單片數不對", "快照沒給摘要", "起跑的不在准用清單"])
 def test_setups_that_cannot_run_are_refused_with_a_reason(zones: dict[str, SurfaceMaterial] | None, changes: Record, said: str) -> None:
     with pytest.raises(ValueError, match=said):
         _setup(_scheme(zones), **changes)
+
+
+OLD_LINING = MountedOnWall(layers=(case.wool(9000.0),), wall=WALL)
+
+
+def _with_scattering(scheme: Scheme, **zones: float) -> Scheme:
+    """前牆那幾區各自帶散射係數（採用過的那一區帶的是貼層的）。"""
+    document = scheme.model_dump(mode="json")
+    for zone in document["scene"]["surface_zones_by_wall"]["x0"]:
+        if zone["id"] in zones:
+            zone["scattering"] = {"value": zones[zone["id"]], "source": "考卷自編"}
+    return type(scheme).model_validate(document)
+
+
+@pytest.mark.parametrize("changes", [
+    {}, {"searched": {"x0@a": None}, "allowed_targets": {"x0@a": ("glass_wool_24k", "none")}, "max_depths": {"x0@a": 0.12}}],
+    ids=["從材料開始", "從原牆開始"])
+def test_a_lined_search_zone_starts_from_the_wall_behind_it(changes: Record) -> None:
+    """要搜的那一區已經貼著一層（採用過的方案，#2260）：起點、底牆、候選、切面、評分用的方案都跟從沒貼過的那一份相同；
+    不搜的那一區貼著的原樣留著；交進去的方案沒被改。"""
+    fixed = case.mounted(8000.0)
+    lined = _with_scattering(_scheme({"a": OLD_LINING, "b": fixed}), a=0.9, b=0.4)
+    before = lined.model_dump_json()
+    found, bare = _setup(lined, **changes), _setup(_with_scattering(_scheme({"b": fixed}), b=0.4), **changes)
+    assert found == bare and _cuts(found) == _cuts(bare)
+    assert found.room.kept[(Wall.X0, "a")] == WALL and found.placed["x0@b"] == fixed
+    assert lined.model_dump_json() == before
+
+
+def test_a_whole_wall_lining_comes_off_the_same_way() -> None:
+    """整面一區的牆也一樣：右牆整面貼著、要搜，換回那一面原牆，別的面不動。"""
+    lined = _scheme().model_dump(mode="json")
+    zone, = lined["scene"]["surface_zones_by_wall"]["yL"]
+    zone["material"] = MountedOnWall(layers=(case.wool(),), wall=ConstantImpedance.model_validate(zone["material"])).model_dump(mode="json")
+    assert _setup(type(_scheme()).model_validate(lined), searched={"yL": START}) == _setup(searched={"yL": START})
+
+
+def test_only_one_lining_ever_comes_off_and_nothing_goes_on_top_of_one() -> None:
+    """貼層背後還是貼層的材料根本寫不出來；繞過拆牆那一步、直接拿還貼著的房間排設定，照舊點名拒收；剛背裝法不拆，原樣保留。"""
+    from aosr.gradient.direct_plan import UnsupportedDirectScheme, checked_room, product_tables, search_setup, snapshot_materials
+
+    with pytest.raises(ValueError):
+        MountedOnWall.model_validate({"layers": OLD_LINING.model_dump()["layers"], "wall": OLD_LINING.model_dump()})
+    lined = _scheme({"a": OLD_LINING})
+    capabilities, directivity = product_tables(config_path("capabilities.toml"))
+    room, asked = checked_room(lined, capabilities=capabilities, directivity=directivity, purpose=lined.purpose), _request(lined)
+    with pytest.raises(UnsupportedDirectScheme, match="已經貼著材料，不能再貼一層") as refused:
+        search_setup(room, asked, snapshot_materials(asked))
+    assert refused.value.surface == "x0@a"
+    assert _setup(lined, mount="rigid").room.kept[(Wall.X0, "a")] == OLD_LINING
 
 
 def test_steps_and_fixed_targets_of_this_run_reach_the_settings() -> None:

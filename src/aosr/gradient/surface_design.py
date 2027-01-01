@@ -11,15 +11,16 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
 
 from aosr.config.material_gradient import (
-    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, WOOL_FIELDS, ExtraVariableSettings, FamilySettings,
-    MaterialGradientSettings, Mount, is_fixed_target,
+    DEPTH_FIELD, EXTRA_FIELDS, MOUNT_ON_WALL, MOUNT_RIGID, MOUNTS, SCHEME_MATERIAL, WOOL_FIELDS, ExtraVariableSettings,
+    FamilySettings, MaterialGradientSettings, Mount, is_fixed_target,
 )
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import (
@@ -273,6 +274,43 @@ def _surface_design(surface_id: str, preset_id: str, settings: MaterialGradientS
         extras=extras, fixed_depth_m=family.fixed_depth_m,
         # 使用者可最佳化材料自己帶的散射：放上它的那一片評分與匯出用它（逐塊審主線第二步高 2-04）；內建家族沒有這一格。
         scattering=preset.scattering if isinstance(preset, LibraryPreset) else None)
+
+
+def absent_as_fixed[R](absent: Collection[str], fixed: Mapping[str, str], caps: Mapping[str, float],
+                       allowed: Mapping[str, tuple[str, ...]], ranges: Mapping[str, R],
+                       ) -> tuple[dict[str, str], dict[str, float], dict[str, tuple[str, ...]], dict[str, R]]:
+    """交給搜尋、房間裡卻沒有牆面的片（``absent``）改成固定在方案的材料。固定的片不准有上限、清單與範圍，那三張表也拿掉它。
+    四張表都要先展開到面片。命令列開跑（``direct_plan``）與網頁核左右對稱（``gradient_plan``）用這同一條（#2260）。"""
+    gone = [name for name in absent if name not in fixed]
+
+    def kept[V](table: Mapping[str, V]) -> dict[str, V]:
+        return {name: value for name, value in table.items() if name not in gone}
+
+    return {**fixed, **dict.fromkeys(gone, SCHEME_MATERIAL)}, kept(caps), kept(allowed), kept(ranges)
+
+
+def _document_zones(document: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """方案文件（``Scheme.model_dump()``）裡每一區的那一格，鍵是面片代號：六面外框（整面一區就是牆名），接著切了分區的斜牆。"""
+    scene = cast(Mapping[str, object], document["scene"])
+    plan = cast(Mapping[str, object], scene.get("plan") or {})
+    walls = [*cast(Mapping[str, Sequence[dict[str, object]]], scene.get("surface_zones_by_wall") or {}).items(),
+             *cast(Mapping[str, Sequence[dict[str, object]]], plan.get("corner_zones") or {}).items()]
+    return {f"{wall}@{zone['id']}" if zone["area"] == "rectangle" else str(wall): zone for wall, zones in walls for zone in zones}
+
+
+def lined_surfaces(document: Mapping[str, object]) -> tuple[str, ...]:
+    """方案文件裡已經貼著一層（貼在原牆上）的那幾片。"""
+    return tuple(name for name, zone in _document_zones(document).items()
+                 if cast(Mapping[str, object], zone["material"])["kind"] == "mounted_on_wall")
+
+
+def take_linings_off(document: Mapping[str, object], walls: Mapping[str, MaterialScattering | None]) -> None:
+    """就地改這一份方案文件：``walls`` 點名的片拆掉貼上去的那一層、換回背後那面原牆（#2260）；值是原牆自己的散射係數
+    （貼著的時候那一片帶的是貼層的），None 是沒帶。只拆一層，沒點名的片一格都不動；點到沒貼東西的片就是程式接錯。"""
+    zones = _document_zones(document)
+    for name, scattering in walls.items():
+        zones[name].update(material=cast(Mapping[str, object], zones[name]["material"])["wall"],
+                           scattering=None if scattering is None else scattering.model_dump())
 
 
 def _backing(surface_id: str, material: Assembly, mount: Mount,
