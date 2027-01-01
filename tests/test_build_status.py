@@ -132,8 +132,6 @@ FAKE_GAPS = ReceiptGaps(
 )
 
 
-
-
 def exam(name: str) -> str:
     """假考卷檔的路徑。拼出來而不寫整條字面值：樹裡沒有這些檔，寫死會變成解析不到的死引用。"""
     return "tests" + "/" + name
