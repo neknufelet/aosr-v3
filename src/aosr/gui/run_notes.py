@@ -2,6 +2,7 @@
 
 放在資料目錄的 ``run-notes/<計算代號>.json``。鍵是計算代號（每次計算一個、不重複），不是方案名：同名方案刪掉重算，
 不會接到上一份的備註。封存與救回不動這個資料夾，救回來備註還在。
+備註只住在這個資料夾裡：資料夾或側檔被換成連到別處的連結時，不跟過去讀、也不寫到那裡。
 """
 from __future__ import annotations
 
@@ -43,17 +44,22 @@ def clean_note(value: object) -> str:
 
 
 def read_note(data_dir: Path, run_id: str) -> str:
-    """沒寫過、代號不是計算代號、側檔壞掉都當成沒有備註：清單不因為一句備註打不開，重寫一次就蓋掉壞的。"""
+    """沒寫過、代號不是計算代號、側檔壞掉或是連結，都當成沒有備註：清單不因為一句備註打不開，重寫一次就蓋掉壞的。"""
     try:
-        document: object = json.loads(_path(data_dir, run_id).read_text(encoding="utf-8"))
+        path = _path(data_dir, run_id)
+        if path.parent.is_symlink() or path.is_symlink():
+            return ""
+        document: object = json.loads(path.read_text(encoding="utf-8"))
         return clean_note(document.get("note")) if isinstance(document, dict) else ""
     except (OSError, ValueError):
         return ""
 
 
 def write_note(data_dir: Path, run_id: str, value: object) -> str:
-    """寫暫存檔再換上；收乾淨之後是空的就把側檔拿掉。"""
+    """寫暫存檔再換上；收乾淨之後是空的就把側檔拿掉。側檔是連結時換掉的是連結本身，連到的那個檔不動。"""
     text, path = clean_note(value), _path(data_dir, run_id)
+    if path.parent.is_symlink():
+        raise OSError("備註資料夾是連結，不寫到別處")
     if not text:
         path.unlink(missing_ok=True)
         return ""

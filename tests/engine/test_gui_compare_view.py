@@ -3,32 +3,41 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from typing import cast
 
+import numpy as np
 import pytest
+from pydantic import BaseModel
+from starlette.testclient import TestClient
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point, Room
-from aosr.gui.app import STATIC
+from aosr.gui.app import STATIC, GuiHandlers, GuiSettings, create_app
 from aosr.gui.compare_view import (
     CompareView, _changed_keys, _ranked_status, _review_text, _table, build_compare_view, curves_csv,
     scheme_differences, summary_csv)
+from aosr.gui.display_smoothing import WIDTHS, smoothed_document
 from aosr.gui.labels import DIRECTIONS, LISTENING_POINTS, SPEAKERS
 from aosr.gui.problem_text import field_name
 from aosr.materials.construction_models import AirLayer, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.compare import compare_results, comparison_problems
-from aosr.reporting.result import SchemeResult
+from aosr.reporting.evaluation import LoadedResult, ResultStanding
+from aosr.reporting.result import SchemeResult, save_result
 from aosr.gui.result_view import LABELS, FrequencyPoint, FrequencyResponse, build_result_view
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking_models import RankableRow
 from aosr.scoring.recommendation import ReviewStatus
+from aosr.scoring.timbre import _smooth_energy
 from tests.engine._gui_best_cases import run_in_page
 from tests.engine._zone_result_cases import mounted, original_x0
 from tests.engine._zoned_report_cases import split_x0, with_x0
@@ -916,3 +925,76 @@ def test_b_l2_sampling_axis_difference_names_the_measurement(
     assert "取樣軸" in view.table.reason_text
     assert "量法不同" in view.table.reason_text
     assert "壞掉" in view.table.reason_text
+
+
+# ---- 顯示平滑：收得下的曲線，畫出來的一定是有限的數字（#2263） ----
+
+ONE_STEP = [1024.0, 1024.0000000000002]  # 兩個不同的頻率，取對數後是同一個數
+
+
+@pytest.mark.parametrize(("frequencies", "curve", "expected"), [
+    ([100.0, 200.0], [0.0, -4000.0], [0.0, -4000.0]),  # 各自成窗，高低差大到整條一起扣會變成 0
+    (ONE_STEP, [1.5, 1.5], [1.5, 1.5]),  # 整條沒有寬度
+    (ONE_STEP, [0.0, -4000.0], [10.0 * math.log10(0.5)] * 2),  # 沒有寬度又高低差極大：一點一票
+    ([*ONE_STEP, 2048.0], [0.0, -4000.0, -4000.0], [-4000.0] * 3),  # 視窗裡最大的那一點剛好沒有寬度
+    ([*ONE_STEP, 2048.0], [None, -4000.0, 999_999.0], [None, -4000.0, 999_999.0]),
+], ids=["wide-range", "one-step", "one-step-wide-range", "loudest-has-no-width", "gap-and-extremes"])
+def test_the_drawn_smoothing_is_always_a_finite_number(tmp_path: Path, frequencies: list[float], curve: list[float | None],
+                                                       expected: list[float | None]) -> None:
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://localhost",
+                    raise_server_exceptions=False) as client:
+        for width in WIDTHS:
+            answer = client.post("/api/frequency-smoothing", json={"width": width, "frequencies_hz": frequencies, "curves": [curve]})
+            assert answer.status_code == 200, (width, answer.text)
+            assert answer.json()["curves"][0] == pytest.approx(expected, abs=1e-9), width
+
+
+def test_ordinary_uneven_curves_are_smoothed_as_before() -> None:
+    """一般的不等距曲線跟原本的算法（整條一起扣最大值、直接用計分那一支）差不到一兆分之一 dB。"""
+    frequencies = np.cumsum(np.random.default_rng(2270).uniform(0.05, 9.0, 900)) + 18.0
+    levels = 80.0 + 25.0 * np.sin(frequencies / 7.0) - 30.0 * np.exp(-((frequencies - 300.0) / 2.0) ** 2)
+    for width, octave in WIDTHS.items():
+        top = levels.max()
+        before = top + 10.0 * np.log10(_smooth_energy(np.log2(frequencies), 10.0 ** ((levels - top) / 10.0), octave))
+        now, = smoothed_document({"width": width, "frequencies_hz": frequencies.tolist(), "curves": [levels.tolist()]})
+        assert np.abs(np.asarray(now, dtype=float) - before).max() < 1e-12, width
+
+
+# ---- 共用的讀回結果：誰都改不到下一個人拿到的那一份（#2261） ----
+
+
+def _loose(value: object, where: str = "") -> list[str]:
+    """還能就地改的容器在哪幾格。"""
+    if isinstance(value, BaseModel):
+        return [found for name, item in value.__dict__.items() for found in _loose(item, f"{where}.{name}")]
+    if type(value) in {dict, list, set}:
+        return [where]
+    if isinstance(value, dict):
+        return [found for key, item in value.items() for found in _loose(item, f"{where}[{key}]")]
+    if isinstance(value, list | tuple):
+        return [found for item in value for found in _loose(item, f"{where}[]")]
+    return []
+
+
+def test_the_stored_copy_and_the_shell_around_it_cannot_be_edited(tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """走網頁讀結果的那一條路：存檔那一份的方案、外層的 ``loaded`` 都改不動，下一次讀回跟檔案一模一樣。"""
+    path, targets = tmp_path / "results" / f"{'a' * 32}.json", config_path("quality_targets.toml")
+    path.parent.mkdir()
+    save_result(pair[0], path)
+    handlers = GuiHandlers(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, startup_physics_identity=pair[0].physics_identity))
+    opened = handlers._open_result(path, targets)
+    saved, standing, on_disk = opened.saved(), opened.loaded.standing, path.read_bytes()
+    assert saved is not None and saved == SchemeResult.model_validate_json(on_disk)
+    speakers = cast(dict[str, object], saved.scheme.speakers)
+    edits: tuple[Callable[[], object], ...] = (speakers.clear, lambda: speakers.update(left=None), lambda: speakers.popitem())
+    for edit in edits:
+        with pytest.raises(TypeError, match="不能就地改"):
+            edit()
+    swapped = LoadedResult(pair[1], ResultStanding.NEEDS_PHYSICS, pair[1].candidate)
+    for name, other in (("loaded", swapped), ("saved", lambda: pair[1]), ("view", None), ("extra", 1)):
+        with pytest.raises(AttributeError):
+            setattr(opened, name, other)
+    assert _loose(saved) == []
+    again = handlers._open_result(path, targets)
+    assert again is opened and again.loaded.standing is standing and again.loaded.result.scheme == pair[0].scheme
+    assert again.saved() == SchemeResult.model_validate_json(on_disk) and path.read_bytes() == on_disk

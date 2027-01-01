@@ -1261,7 +1261,8 @@ function recallPicks() {
   const linked = linkPicks.a && (!linkPicks.room || linkPicks.room === openedId) ? {...linkPicks} : null;
   linkPicks.a = null;
   const kept = linked || window.aosrPicks.get(openedId) || {}, row = id => resultRows.find(item => item.run_id === id) || null;
-  [compareChoice.a, compareChoice.b] = [kept.a, kept.b].map(row).filter(Boolean).concat(null, null);
+  // 同一份寫在兩格（手改的網址、舊書籤）只算勾了一筆；下面 keepPicks 會把網址與記著的一起改回來。
+  [compareChoice.a, compareChoice.b] = [...new Set([kept.a, kept.b])].map(row).filter(Boolean).concat(null, null);
   keepPicks();
 }
 // 放掉比較裡的筆（取消勾選、封存、重讀清單時不在了，三條路都走這裡；第三趟 G1）：只改狀態、不畫。

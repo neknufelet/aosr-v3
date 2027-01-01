@@ -1,7 +1,9 @@
 """頻響圖的顯示平滑（#2263，老闆「這個有沒有 smooth 的選項」）：只換圖上畫的線，不進任何分數、排名、存檔與匯出的 CSV。
 
-算法直接重用計分那一支 ``scoring.timbre._smooth_energy``（能量域、對數頻率上的移動平均，視窗碰到資料邊就截短），唯讀呼叫、
-不另寫一份。「原始」不經過這裡：頁面直接畫伺服器原本給的那一條，逐點一致。
+算法跟計分那一支 ``scoring.timbre._smooth_energy`` 一樣：能量域、對數頻率上的移動平均，視窗碰到資料邊就截短；每點的權重與
+視窗半寬直接唯讀拿計分那兩支。差別只在先後：這裡每個視窗先扣掉自己最大的那一點再取次方，收得下的曲線不管高低差多少，
+畫出來的都是有限的數字（一整條一起扣，低的那幾點會變成 0、取對數就是負無限大）。
+「原始」不經過這裡：頁面直接畫伺服器原本給的那一條，逐點一致。
 """
 from __future__ import annotations
 
@@ -10,12 +12,31 @@ from typing import Final
 
 import numpy as np
 
-from aosr.scoring.timbre import _smooth_energy
+from aosr.scoring.timbre import _octave_weights, _smoothing_half_width_octave
+from aosr.scoring.timbre_settings import FloatArray
 
 # 選單上的寬度 → 幾個八度。
 WIDTHS: Final = {"1/24": 1.0 / 24.0, "1/12": 1.0 / 12.0, "1/6": 1.0 / 6.0, "1/3": 1.0 / 3.0}
 MAX_POINTS: Final = 20_000
 MAX_CURVES: Final = 200
+
+
+def _point_weights(octaves: FloatArray) -> FloatArray:
+    """每點代表幾個八度；整條擠在同一個對數頻率上（頻率只差最後一位）就沒有寬度可分，一點一票。"""
+    if len(octaves) > 1 and octaves[-1] == octaves[0]:
+        return np.ones_like(octaves)
+    return _octave_weights(octaves)
+
+
+def _window_level(levels: FloatArray, weights: FloatArray) -> float:
+    """一個視窗的加權功率平均（dB）。沒有寬度的點本來就不算數，所以也不拿它當基準；全都沒有寬度就一點一票。"""
+    counted = weights > 0.0
+    if not counted.any():
+        weights = np.ones_like(levels)
+    elif not counted.all():
+        levels, weights = levels[counted], weights[counted]
+    top = levels.max()  # 扣掉它之後最大的那一點是 1：不會溢位，也不會整窗都變成 0
+    return float(top + 10.0 * np.log10(np.sum(weights * 10.0 ** ((levels - top) / 10.0)) / np.sum(weights)))
 
 
 def smooth_levels(frequencies_hz: Sequence[float], levels_db: Sequence[float | None], width: str) -> list[float | None]:
@@ -27,10 +48,11 @@ def smooth_levels(frequencies_hz: Sequence[float], levels_db: Sequence[float | N
         return found
     octaves = np.log2(np.asarray([frequencies_hz[index] for index in present], dtype=np.float64))
     levels = np.asarray([levels_db[index] for index in present], dtype=np.float64)
-    top = float(levels.max())  # 先扣掉最大的那一點再取次方：數字再大也不會溢位
-    smoothed = top + 10.0 * np.log10(_smooth_energy(octaves, 10.0 ** ((levels - top) / 10.0), WIDTHS[width]))
-    for index, level in zip(present, smoothed, strict=True):
-        found[index] = float(level)
+    weights, half = _point_weights(octaves), _smoothing_half_width_octave(WIDTHS[width])
+    lower = np.searchsorted(octaves, octaves - half, side="left")
+    upper = np.searchsorted(octaves, octaves + half, side="right")
+    for index, start, stop in zip(present, lower, upper, strict=True):
+        found[index] = _window_level(levels[start:stop], weights[start:stop])
     return found
 
 

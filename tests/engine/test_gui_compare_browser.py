@@ -7,17 +7,19 @@ import os
 import re
 import struct
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Response, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Response, Route, expect
 
 from aosr.gui.compare_view import CATEGORY_HEADINGS, CompareView, OverlayPair, OverlaySeries
 from aosr.reporting.compare import comparison_problems
 from aosr.scoring.contract import QualityCategory
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine._finish_page_case import wait_held
 from tests.engine._gui_best_cases import renamed
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine._input_page_steps import open_results
@@ -1022,6 +1024,116 @@ def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
             # 04 清單認備註：有備註的寫備註，沒有的寫「—」，兩列都按得進去。
             expect(page.locator("#results-list .res-open")).to_have_text(["—", "<b>前牆加厚</b> & 換棉"])
             _assert_quiet(watched)
+
+
+def _note_answers(method: str, plan: list[str], held: list[Route]) -> Callable[[Route], None]:
+    """備註那一條入口的 ``method`` 照 ``plan[0]`` 回，其餘放行：hold 先扣著、offline 連不上、lost 伺服器做了但回答掉了、
+    三位數是那個狀態的錯誤、空的是照常。"""
+    def answer(route: Route) -> None:
+        how = plan[0] if route.request.method == method else ""
+        if how == "hold":
+            held.append(route)
+        elif how.isdigit():
+            route.fulfill(status=int(how), json={"error": "考卷說的原因"})
+        elif how:
+            if how == "lost":
+                route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+    return answer
+
+
+def test_a_note_on_its_way_locks_the_editor_and_a_refused_one_keeps_the_words(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """一次只准一筆備註在路上：等回答時打不了字、取消不了、Escape 與再送一次都沒用，所以先送的不會蓋掉後改的。
+    沒存成就留著草稿說原因、再按一次「存」；不知道有沒有存到而按取消，照伺服器現在那一句畫。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        _files(tmp_path, pair[0], A_ID)
+        page, api, held, plan = watched.page, f"{base}/api/results/{A_ID}/note", cast(list[Route], []), ["hold"]
+        page.route(api, _note_answers("PUT", plan, held))
+        page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+        title, field = page.locator("#run-title"), page.get_by_role("textbox", name="這一次計算的備註")
+        said, parts = page.locator("#run-note [role=status]"), page.locator("#run-note :is(input, button)")
+
+        def write(text: str) -> None:
+            page.locator("#run-note button").first.click()
+            field.fill(text)
+            field.press("Enter")
+
+        def stored(text: str) -> None:
+            expect(title).to_be_visible()
+            expect(title).to_have_text(text)
+            assert page.request.get(api).json()["note"] == text
+        for answered_late, text in ((False, "第一稿"), (True, "第二稿")):  # 整筆晚到、只有回答晚到
+            held.clear()
+            write(text)
+            wait_held(page, held)
+            answer = held[0].fetch() if answered_late else None
+            assert parts.evaluate_all("all => all.map(part => part.disabled)") == [True] * 3
+            expect(said).to_have_text("正在存…")
+            page.evaluate("""() => {
+              const form = document.querySelector("#run-note form");
+              form.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+              form.requestSubmit();
+              form.querySelector("button[type=button]").click();
+            }""")
+            page.wait_for_timeout(100)
+            assert len(held) == 1 and field.input_value() == text
+            held[0].fulfill(response=answer) if answer else held[0].continue_()
+            stored(text)
+        plan[0] = "500"
+        write("第三稿")
+        expect(said).to_have_text("考卷說的原因")
+        expect(field).to_be_focused()
+        assert field.input_value() == "第三稿" and page.request.get(api).json()["note"] == "第二稿"
+        plan[0] = ""
+        field.press("Enter")
+        stored("第三稿")
+        plan[0] = "lost"
+        write("第四稿")
+        expect(said).to_have_text("不確定有沒有存到：網頁伺服器沒有回答；請再按一次「存」")
+        assert field.input_value() == "第四稿"
+        page.get_by_role("button", name="取消", exact=True).click()
+        stored("第四稿")
+        assert watched.page_errors == []
+
+
+def test_a_note_that_cannot_be_read_is_not_an_empty_note(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """備註讀不到（伺服器說暫時不行、連不上）：結果頁與比較頁都說讀不到、給「重試」，不當成沒寫、也不給改；讀到了才照常。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        for result, run_id in zip(pair, (A_ID, B_ID), strict=True):
+            _files(tmp_path, result, run_id)
+        page, api, plan = watched.page, f"{base}/api/results/{B_ID}/note", ["503"]
+        assert page.request.put(api, data={"note": "換過棉"}).ok
+        page.route(api, _note_answers("GET", plan, []))
+        title, box, again = page.locator("#run-title"), page.locator("#run-note"), page.get_by_role("button", name="重試", exact=True)
+
+        def unread_until_back(said: Locator, text: str) -> None:
+            for how in ("503", "offline"):
+                expect(said).to_have_text(text)
+                plan[0] = how
+                with page.expect_event("requestfinished" if how == "503" else "requestfailed", lambda sent: sent.url == api):
+                    again.click()
+                expect(again).to_be_focused()
+            expect(said).to_have_text(text)
+            plan[0] = ""
+            again.click()
+        page.goto(f"{base}/results/{B_ID}", wait_until="domcontentloaded")
+        unread_until_back(box, "備註讀不到 重試")
+        expect(title).to_have_text("換過棉")
+        expect(box.locator("button")).to_have_text("改備註")
+        page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")  # 真的沒寫：照舊是「寫備註」
+        expect(box.locator("button")).to_have_text("寫備註")
+        plan[0] = "503"
+        page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+        unread = page.locator("#notes-unread")
+        unread_until_back(unread, "B 的備註讀不到，先顯示名稱 重試")
+        expect(page.locator("#table-b a")).to_have_text("換過棉")
+        expect(unread).to_have_count(0)
+        expect(page.locator("#table-a a")).to_have_text("wall-1")
+        assert watched.page_errors == []
 
 
 def test_changes_open_brief_and_unfold_to_the_full_table(

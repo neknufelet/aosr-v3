@@ -142,16 +142,23 @@ def _digest(path: Path) -> str:
 
 
 class OpenedResult:
-    """讀回好的一份結果；``loaded`` 已凍起來。由它推出來的東西（結果頁資料、跟原牆的比較）要用才算，算好留著。"""
+    """讀回好的一份結果；``loaded`` 與 :meth:`saved` 都已凍起來，這一層自己的格子也換不掉（``loaded`` 唯讀、不收新屬性）。
+    由它推出來的東西（結果頁資料、跟原牆的比較）要用才算，算好留著。"""
+
+    __slots__ = ("_loaded", "_targets", "_registry", "_saved", "_derived", "_lock", "_token")
 
     def __init__(self, loaded: LoadedResult, targets: Path, registry: str | None = None) -> None:
-        self.loaded = frozen(loaded)
+        self._loaded = frozen(loaded)
         self._targets = targets
         self._registry = registry if registry is not None else _digest(targets)
         self._saved: SchemeResult | None = None
         self._derived: OrderedDict[tuple[str, object], object] = OrderedDict()
         self._lock = Lock()
         self._token = object()  # 只認得出「就是這一次讀回」，不抓著整份
+
+    @property
+    def loaded(self) -> LoadedResult:
+        return self._loaded
 
     def view(self, build: Callable[..., ResultView]) -> ResultView:
         """這一份的結果頁資料；``build`` 就是 ``build_result_view``。拒收照原樣丟出去、不留。"""
@@ -181,7 +188,8 @@ class OpenedResult:
                 result = self.loaded.result
                 parts = {name: getattr(result, name) for name in SchemeResult.model_fields}
                 try:
-                    self._saved = SchemeResult.model_validate({**parts, "candidate": stored})
+                    # 重驗會把方案那幾格重建成一般的對照表與清單：跟 loaded 一樣凍好才留、才交出去。
+                    self._saved = frozen(SchemeResult.model_validate({**parts, "candidate": stored}))
                 except ValueError:
                     return None
             return self._saved

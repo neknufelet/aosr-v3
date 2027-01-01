@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import NoReturn
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
@@ -601,6 +602,34 @@ def test_an_unticked_result_stays_unticked_after_a_reload(browser: Browser, tmp_
             _top(page, "01")
             _top(page, "04")
             _picked(page, *left)
+        assert watched.page_errors == []
+
+
+def test_the_same_result_in_both_places_counts_once(browser: Browser, tmp_path: Path) -> None:
+    """網址或這個分頁記著的 A、B 是同一份：只算勾了一筆，網址與記著的一起改回一筆；其餘的列沒鎖，重新整理後照樣勾得到第二筆。"""
+    rows = [row("a", when="2026-12-22 09:00"), row("b", when="2026-12-21 09:00"), row("c", when="2026-12-20 09:00")]
+    same = {"a": "b" * 32, "b": "b" * 32}
+    with _serve(two_rooms(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
+        page = watched.page
+        answer_results(page, base, lambda: rows)
+
+        def only_one() -> None:
+            _picked(page, "b")
+            expect(page.locator("#results-list input:disabled")).to_have_count(0)
+            expect(page.locator("#compare-hint")).to_contain_text("再勾一筆就能比較")
+            expect(page.locator(COMPARE)).not_to_have_attribute("href", re.compile("."))
+            assert parse_qs(urlsplit(page.url).query) == {"scheme": [ROOM], "step": ["04"], "a": ["b" * 32]}
+            assert page.evaluate("JSON.parse(sessionStorage.getItem('aosr.compare'))") == {ROOM: {"a": "b" * 32, "b": None}}
+        page.goto(f"{base}/?step=04&scheme={ROOM}&a={same['a']}&b={same['b']}")
+        only_one()
+        page.evaluate("([room, same]) => sessionStorage.setItem('aosr.compare', JSON.stringify({[room]: same}))", [ROOM, same])
+        page.goto(f"{base}/?step=04&scheme={ROOM}")
+        only_one()
+        page.reload()
+        only_one()
+        _pick(page, "c")
+        _picked(page, "b", "c")
+        expect(page.locator(COMPARE)).to_have_attribute("href", f"/compare/{'b' * 32}/{'c' * 32}?scheme={ROOM}")
         assert watched.page_errors == []
 
 

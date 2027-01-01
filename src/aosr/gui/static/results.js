@@ -369,9 +369,30 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
 // 這一次計算的短備註（#2263）就是這一頁的標題，沒寫就用方案的名字；按「改備註」才變成輸入格。存在伺服器另一個小檔，不動結果與方案。
+// 讀不到不等於沒寫：說讀不到、給「重試」，問到了才給改（不然會把看不見的那一句蓋掉）。
+let noteAsk = 0;  // 每問一次、每存一次就換一號：回來時已經不是最新那一號，就不准動畫面
+async function askNote(options) {
+  const ask = ++noteAsk;
+  const reply = await fetch(`/api/results/${resultId}/note`, options).catch(() => null);
+  const answer = await reply?.json().catch(() => null);
+  return {late: ask !== noteAsk, note: reply?.ok && typeof answer?.note === "string" ? answer.note : null, error: answer?.error};
+}
 async function loadNote() {
-  const answer = await fetch(`/api/results/${resultId}/note`).then((reply) => reply.ok ? reply.json() : null).catch(() => null);
-  if (answer) drawNote(answer.note);
+  const answer = await askNote();
+  if (answer.late) return;
+  if (answer.note === null) drawNoteUnread(); else drawNote(answer.note);
+}
+function drawNoteUnread() {
+  const box = $("run-note"), said = Object.assign(document.createElement("span"), {role: "status", textContent: "備註讀不到 "});
+  const again = Object.assign(document.createElement("button"), {type: "button", textContent: "重試"});
+  again.onclick = async () => {
+    again.disabled = true;
+    await loadNote();
+    box.querySelector("button").focus();
+  };
+  $("run-title").textContent = $("run-title").title = view.display_name;
+  $("run-title").hidden = false;
+  box.replaceChildren(said, again);
 }
 function drawNote(saved) {
   const box = $("run-note"), title = $("run-title");
@@ -388,18 +409,31 @@ function editNote(box, saved) {
   field.setAttribute("aria-label", "這一次計算的備註");
   const save = Object.assign(document.createElement("button"), {type: "submit", textContent: "存"});
   const cancel = Object.assign(document.createElement("button"), {type: "button", textContent: "取消"});
+  let sending = false, unsure = false;  // unsure：送出去了、沒等到回答，不知道有沒有存到
+  // 一次只准一筆在路上：等回答的時候字、存、取消、Enter、Escape 全部鎖住，先送的才不會蓋掉後改的。
+  const lock = (on) => { sending = on; for (const part of [field, save, cancel]) part.disabled = on; };
   const close = (note) => { drawNote(note); box.querySelector("button").focus(); };
-  cancel.onclick = () => close(saved);
-  field.onkeydown = (event) => { if (event.key === "Escape") close(saved); };
+  const leave = async () => {
+    if (sending) return;
+    if (!unsure) { close(saved); return; }
+    lock(true);  // 不知道存到哪一版：照伺服器現在那一句畫，不照自己記得的
+    await loadNote();
+    box.querySelector("button").focus();
+  };
+  cancel.onclick = leave;
+  field.onkeydown = (event) => { if (event.key === "Escape") leave(); };
   form.onsubmit = async (event) => {
     event.preventDefault();
-    save.disabled = true;
-    const reply = await fetch(`/api/results/${resultId}/note`, {method: "PUT",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({note: field.value})}).catch(() => null);
-    const answer = await reply?.json().catch(() => null);
-    save.disabled = false;
-    if (reply?.ok && answer) { close(answer.note); return; }
-    said.textContent = answer?.error ?? "沒有存：連不上網頁伺服器";
+    if (sending) return;
+    lock(true);
+    said.textContent = "正在存…";
+    const answer = await askNote({method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({note: field.value})});
+    if (answer.late) return;
+    if (answer.note !== null) { close(answer.note); return; }
+    lock(false);
+    unsure ||= !answer.error;
+    said.textContent = answer.error ?? "不確定有沒有存到：網頁伺服器沒有回答；請再按一次「存」";
+    field.focus();
   };
   form.append(field, save, cancel, said);
   $("run-title").hidden = true;  // 標題就是備註：改的時候只留輸入格

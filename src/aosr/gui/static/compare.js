@@ -5,7 +5,7 @@ let plot;
 let currentPair;
 let chartNote = "";  // 現在這張圖是不是平滑過的；下載的圖片照樣寫上去
 const [aId, bId] = location.pathname.split("/").slice(-2);
-const runNotes = {a: {}, b: {}};  // 每一份的短備註與算完時間，另外問；問不到就不寫
+const runNotes = {a: {}, b: {}};  // 每一份的短備註與算完時間，另外問；問不到就說讀不到
 // A、B 兩條線的顏色與線型（只為分得出哪一條）；圖上與匯出圖片的圖例共用這一份。
 // 不讀 uPlot 畫完的 series.stroke：畫完後那一格被換成函式，拿去當顏色會退回黑色。
 const LINE_COLORS = [FREQUENCY_COLORS.left, FREQUENCY_COLORS.right];
@@ -180,11 +180,24 @@ function shownName(side) {
 function identity(side) {
   return `${side.toUpperCase()}　${shownName(side)}，${view[side].run_date} 計算，耗時 ${view[side].total_text}。`;
 }
+// 哪一份的備註讀不到，總代價底下就說一句、給「重試」；不當成沒寫。
 async function loadNotes() {
-  await Promise.all([["a", aId], ["b", bId]].map(async ([side, id]) => {
+  const answers = await Promise.all([["a", aId], ["b", bId]].map(async ([side, id]) => {
+    if (typeof runNotes[side].note === "string") return "";  // 已經問到的不再問
     const reply = await fetch(`/api/results/${id}/note`).catch(() => null);
-    if (reply?.ok) runNotes[side] = await reply.json().catch(() => ({}));
+    const answer = reply?.ok ? await reply.json().catch(() => null) : null;
+    if (typeof answer?.note !== "string") return side.toUpperCase();
+    runNotes[side] = answer;
+    return "";
   }));
+  drawIdentity();
+  const unread = answers.filter(Boolean);
+  let said = $("notes-unread");
+  if (!unread.length) { said?.remove(); return; }
+  if (!said) { said = node("p", ""); said.id = "notes-unread"; said.setAttribute("role", "status"); $("totals").after(said); }
+  const again = Object.assign(node("button", "重試"), {type: "button"});
+  again.onclick = async () => { again.disabled = true; await loadNotes(); $("notes-unread")?.querySelector("button").focus(); };
+  said.replaceChildren(`${unread.join("、")} 的備註讀不到，先顯示名稱 `, again);
 }
 function drawIdentity() {
   for (const side of ["a", "b"]) {
@@ -534,7 +547,7 @@ async function load() {
   $("run-notices").hidden = !(data.run_notices || []).length;
   if (!response.ok) { reject(response, data); return; }
   view = data; draw();
-  loadNotes().then(drawIdentity);
+  loadNotes();
 }
 // 視窗寬度變了，圖跟著區塊寬度重畫（高度不變就不重畫）。
 window.addEventListener("resize", () => {
