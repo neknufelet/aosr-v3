@@ -3,6 +3,9 @@
 命令列開跑、接續、終點與網頁預覽都走 :func:`search_setup` 這一支，所以四個地方看到的是同一組設定。起跑設計、准用清單、可調範圍、
 深度上限與左右成對照 :func:`aosr.gradient.start_config.start_configuration`，這裡不另寫規則。
 
+要搜的片牆上已經貼著一層時（採用過一次最佳化的方案），先拆回背後那面原牆再開始（:func:`bare_start`，#2260）：新材料取代舊的那一層，
+不往上再疊。固定的片原樣留著；方案檔不改。
+
 網頁行程在預覽時就叫這一支，所以**不准載入 JAX**，也不切網格、不求解。
 """
 from __future__ import annotations
@@ -15,7 +18,7 @@ from typing import Final, NamedTuple, Protocol
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import DirectivityDefaults, load_directivity_defaults
 from aosr.config.material_gradient import (
-    MOUNT_ON_WALL, NONE_TARGET, SCHEME_MATERIAL, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
+    MOUNT_ON_WALL, NONE_TARGET, MaterialGradientSettings, Mount, load_material_gradient_settings, with_max_steps,
 )
 from aosr.config.paths import config_path
 from aosr.geometry.patch_keys import BoundaryKey, PatchKey, surface_id
@@ -24,7 +27,7 @@ from aosr.gradient.fixed_surfaces import (
     expanded_allowed_targets, expanded_fixed_surfaces, expanded_max_depths, expanded_ranges, fixed_targets_of,
 )
 from aosr.gradient.start_config import presets_table, start_configuration
-from aosr.gradient.surface_design import SurfaceDesign, design_template_material
+from aosr.gradient.surface_design import SurfaceDesign, absent_as_fixed, design_template_material, lined_surfaces, take_linings_off
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
@@ -131,6 +134,23 @@ def product_tables(capabilities_path: Path) -> tuple[CapabilityTable, Directivit
     return load_capabilities(capabilities_path), load_directivity_defaults(config_path("directivity_defaults.toml"))
 
 
+def bare_start(scheme: Scheme, inputs: SearchInputs) -> Scheme:
+    """貼在原牆上的搜尋從哪一份方案開始：真的會搜的片已經貼著一層就拆回原牆，其餘原樣；不用拆就是同一個物件。
+    房間裡沒有牆面的片（整塊在切角外、窄到併進隔壁）交給搜尋也不會搜（:func:`_tables_in_room`），貼著的不拆：撐不起貼材的窄區照舊點名拒收。
+    方案檔沒寫貼層背後那面牆自己的散射，拆回來的照那一面牆的；網頁另有紀錄，先照紀錄放回再叫這一支（``gradient_plan.wall_start``）。"""
+    document = scheme.model_dump()
+    lined = lined_surfaces(document) if inputs.mount == MOUNT_ON_WALL else ()
+    if not lined:
+        return scheme
+    still = {surface_id(key) for key in scheme_absent_patches(scheme)} | set(
+        expanded_fixed_surfaces(inputs.fixed_surfaces, tuple(surface_id(key) for key in scheme_patch_keys(scheme))))
+    peeled = {name: None for name in lined if name not in still}
+    if not peeled:
+        return scheme
+    take_linings_off(document, peeled)
+    return Scheme.model_validate(document)  # 整份重新驗過：六面都變回固定阻抗時，方案格式自己折回六個數字
+
+
 def checked_room(scheme: Scheme, *, capabilities: CapabilityTable, directivity: DirectivityDefaults, purpose: str) -> SearchRoom:
     """方案照正式評分的驗證核過，讀出每一片原本的牆。切了角卻沒給材料的斜牆照那一側側牆補上，跟網頁存方案那一支同一條。"""
     pinned = pinned_corner_materials(scheme, capabilities=capabilities, directivity=directivity)
@@ -193,12 +213,8 @@ def _tables_in_room(absent: frozenset[str], inputs: SearchInputs, names: tuple[s
         return _Tables(inputs.fixed_surfaces, inputs.max_depths, inputs.allowed_targets, inputs.ranges)
     if len(fixed) + len(gone) == len(names):
         raise UnsupportedDirectScheme(NOTHING_IN_ROOM_TEXT, gone[0])
-
-    def kept[V](table: dict[str, V]) -> dict[str, V]:
-        return {name: value for name, value in table.items() if name not in gone}
-
-    return _Tables(fixed | dict.fromkeys(gone, SCHEME_MATERIAL), kept(expanded_max_depths(inputs.max_depths, names)),
-                   kept(expanded_allowed_targets(inputs.allowed_targets, names)), kept(expanded_ranges(inputs.ranges, names)))
+    return _Tables(*absent_as_fixed(gone, fixed, expanded_max_depths(inputs.max_depths, names),
+                                    expanded_allowed_targets(inputs.allowed_targets, names), expanded_ranges(inputs.ranges, names)))
 
 
 def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMaterials) -> SearchSetup:
@@ -224,9 +240,9 @@ def search_setup(room: SearchRoom, inputs: SearchInputs, materials: SearchMateri
 
 
 def planned(scheme: Scheme, inputs: SearchInputs) -> SearchSetup:
-    """方案＋輸入 → 設定，兩步一次做完。"""
+    """方案＋輸入 → 設定，一次做完：要搜的片先拆回原牆（:func:`bare_start`），再核方案、排設定。"""
     capabilities, directivity = product_tables(Path(inputs.capabilities_path))
-    return search_setup(checked_room(scheme, capabilities=capabilities, directivity=directivity, purpose=inputs.purpose), inputs,
+    return search_setup(checked_room(bare_start(scheme, inputs), capabilities=capabilities, directivity=directivity, purpose=inputs.purpose), inputs,
                         snapshot_materials(inputs))
 
 

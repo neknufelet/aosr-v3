@@ -39,12 +39,16 @@
 不變，訓練不用重建。建替身也帶：准用清單有固定材料時，建替身照投影後的起點核，起跑配置的寫法也記範圍——逐塊審主線第三步
 agy 高 新-01）。沒有範圍時這一段一個字都不產生，計畫與參數跟之前逐位相同。
 
+最佳化材料的區牆上已經貼著一層時（放進 04 過的方案，#2260），照背後那面原牆排計畫、配對與開跑（:func:`wall_start`）：
+新材料取代舊的那一層。指定材料與保留原牆的區原樣；存著的方案與設計設定都不改。
+
 這裡只擋網頁講得清楚的事（設計設定對不上方案、一區都沒交給搜尋、家族不認識、深度上限給在不是搜尋的區、准用清單的代號
 不認識或排不出起點、有超過限制的區、准用的材料組一組都放不下）。
 """
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, Self, cast
@@ -58,6 +62,7 @@ from aosr.config.material_gradient import (
 from aosr.config.paths import config_path
 from aosr.gradient.boundary import scheme_patch_keys, surface_ids
 from aosr.gradient.depth_fit import ZoneRange, fitting_family, material_boards_unmeasured, narrowed_family, ranged_misfits
+from aosr.gradient.surface_design import absent_as_fixed, lined_surfaces, take_linings_off
 from aosr.gui.depth_refusal import refused_words
 from aosr.gui.material_surfaces import legacy_replacement
 from aosr.gui.opening_lock import narrowed_openings
@@ -72,15 +77,16 @@ from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
-from aosr.gui.zone_result import BaselineRefused
+from aosr.gui.zone_result import BaselineRefused, replaced_unseen
 from aosr.gui.zone_targets import catalog_candidates, catalog_refusal, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.gui.zone_symmetry_corners import corner_projections
-from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
+from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
 from aosr.materials.search_library import PresetMaterial
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.reporting.scheme import Scheme
+from aosr.reporting.scheme_coordinates import scheme_absent_patches
 
 if TYPE_CHECKING:
     from aosr.gradient.surface_design import SurfaceDesign
@@ -173,9 +179,21 @@ class DirectRequest(GradientRequest):
 
 
 class DirectPlan(SearchPlan):
-    """直解的搜尋參數：形狀同 :class:`SearchPlan`，請求只收 :class:`DirectRequest`。"""
+    """直解的搜尋參數：形狀同 :class:`SearchPlan`，請求只收 :class:`DirectRequest`。
+
+    另外四格是開跑那一刻的來源（#2260），跟著工作紀錄存、算進分派指紋，之後改不了；值是空的就不寫，以前的工作都沒有：
+    - ``source_was_peeled``：要搜的區有沒有貼著一層、拆掉才開始（:func:`wall_start`）；``peeled_surfaces`` 是拆了哪幾片，
+      之後來源貼上或拆掉才認得出改過；
+    - ``source_was_treated``：整份來源（固定區與斜牆也算）有沒有任何處理（:func:`source_treated`）；放進 04 時照它決定要不要
+      自動指回來源，不再去讀可能已經改過的來源檔；
+    - ``design_sha256``：寫進工作資料夾那份設計設定的雜湊（沒有設計設定就是空內容的雜湊，所以新開的一定有）；放進 04 之前
+      要對得上。"""
 
     request: DirectRequest
+    source_was_peeled: bool = Field(default=False, exclude_if=lambda value: not value)
+    source_was_treated: bool = Field(default=False, exclude_if=lambda value: not value)
+    peeled_surfaces: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    design_sha256: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class TargetLine(BaseModel):
@@ -196,6 +214,47 @@ class TargetLine(BaseModel):
 def zone_of(surface: str) -> tuple[str, str]:
     wall, separator, zone = surface.partition("@")
     return wall, zone if separator else WHOLE_WALL_KEY
+
+
+def _absent_surfaces(scheme: Scheme) -> frozenset[str]:
+    """方案寫了、房間裡卻沒有牆面的那幾片（同引擎 ``direct_plan`` 認的那一份）；房間殼排不出來就當沒有，核方案那一步自己會講原因。"""
+    try:
+        return frozenset(surface_ids(tuple(scheme_absent_patches(scheme))))
+    except ValueError:
+        return frozenset()
+
+
+def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, DesignSettings | None]:
+    """搜尋從哪一份開始：最佳化材料的區已經貼著一層時，換回背後那面原牆與它自己的散射（設計設定記的那一份，沒記就不帶）。
+    那一格紀錄跟著拿掉：牆露出來了，散射就在那一區上，採用時照那一區重記；結果是「不貼」也不留過期的紀錄。
+    房間裡沒有牆面的區不會搜，貼著的不拆（同引擎 ``direct_plan.bare_start``）。沒有要拆的，兩份都是原本的物件。只算、不寫檔。"""
+    if design is None:
+        return scheme, None
+    document = scheme.model_dump()
+    lined = {surface: cell for surface in lined_surfaces(document) for wall, zone in (zone_of(surface),)
+             if (cell := design.zones.get(wall, {}).get(zone)) is not None and cell.mode == "search"}
+    if lined:
+        absent = _absent_surfaces(scheme)
+        lined = {surface: cell for surface, cell in lined.items() if surface not in absent}
+    if not lined:
+        return scheme, design
+    zones = {wall: dict(cells) for wall, cells in design.zones.items()}
+    for surface, cell in lined.items():
+        wall, zone = zone_of(surface)
+        zones[wall][zone] = cell.model_copy(update={"mounted_wall_scattering": None})
+    take_linings_off(document, {surface: cell.mounted_wall_scattering for surface, cell in lined.items()})
+    return Scheme.model_validate(document), design.model_copy(update={"zones": zones})
+
+
+def source_treated(scheme: Scheme, design: DesignSettings | None, entries: Sequence[LibraryEntry]) -> bool:
+    """這一份方案是不是已經動過牆（#2260）：任一區（六面、斜牆、不搜的都算）貼著一層、記著換上去之前的原牆、或整區是材料庫的
+    成品（``zone_result.finished_products``；``entries`` 是使用者的材料庫）。房間裡沒有牆面的區貼著的不算。動過的不能整份當原牆。"""
+    plan = scheme.scene.plan
+    corners = (plan.corner_materials if plan is not None else None) or {}
+    lined = set(lined_surfaces(scheme.model_dump()))
+    return (bool(lined and lined - _absent_surfaces(scheme)) or any(isinstance(item.material, MountedOnWall) for item in corners.values())
+            or (design is not None and any(cell.backing_wall is not None for cells in design.zones.values() for cell in cells.values()))
+            or bool(replaced_unseen(scheme, design, (*builtin_entries(), *entries))))
 
 
 def _refuse_backing_mount(design: DesignSettings | None, request: GradientRequest) -> None:
@@ -443,12 +502,26 @@ _TIE_WORDS = {"准用清單": "兩區讓程式選的材料不一樣", "家族": 
               "missing": "其中一區不在這一份方案的分區裡"}
 
 
+_CODE_LEFT = re.compile(r"[A-Za-z]{2,}|[\\/_@\[\]{}]")  # 換過牆名之後還剩的英文字、路徑與代號
+
+
+def _start_reason(error: Exception, scheme: Scheme, surfaces: Sequence[str]) -> str | None:
+    """引擎拒收的那一句能不能給人看：面片代號換成畫面上的叫法之後，還有程式的話（英文、路徑、代號）就不給，回 None。"""
+    names, text = wall_words(scheme) | CORNER_WORDS, str(error)
+    for surface in sorted(surfaces, key=len, reverse=True):
+        text = re.sub(rf"(?:面 )?(?<![\w@]){re.escape(surface)}(?![\w@-]) ?", zone_words(*zone_of(surface), names), text)
+    said = text.strip().rstrip("。")
+    return said if said and "\n" not in said and _CODE_LEFT.search(said) is None else None
+
+
 def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSettings, inputs: TieInputs) -> SettingsCheck:
     """位置對上或只差一點的兩區設定是否相同，交給引擎的開跑前檢查 ``aosr.gradient.ties.check_ties_against_start``。
 
     起跑配置用命令列開跑同一支（``start_config.start_configuration``，構造清單照命令列的接法），第一次被問才建（要載入搜尋那一層，
     沒有位置對上或只差一點的兩區就不載入）；起跑配置本身引擎就不收時，每一對都算沒配成，回 :class:`Unchecked`
-    （不是這一對設定不一樣；例外原文只進伺服器記錄）。"""
+    （不是這一對設定不一樣；例外原文進伺服器記錄，講得成白話的那一句也接在後面，:func:`_start_reason`）。
+    房間裡沒有牆面的片照開跑那一條當固定（``surface_design.absent_as_fixed``，#2260）：它貼著什麼都不擋別的區，自己也不配對。"""
+    absent = _absent_surfaces(scheme)
     built: list[tuple[tuple[SurfaceDesign, ...], dict[str, tuple[str, ...]], dict[str, dict[str, ZoneRange]]] | Unchecked] = []
 
     def check(first: str, second: str) -> str | Unchecked | None:
@@ -460,6 +533,8 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
         from aosr.gradient.ties import TieRefused, check_ties_against_start
         from aosr.materials.search_library import fixed_candidates, user_fixed_entries
 
+        if first in absent or second in absent:
+            return "其中一區整塊在房間外面，程式不會調它"
         if not built:
             try:
                 table = presets_table() if inputs.presets is None else inputs.presets
@@ -470,14 +545,16 @@ def _engine_check(scheme: Scheme, plan: SearchPlan, settings: MaterialGradientSe
                 original = scene_wall_materials(
                     scheme, capabilities=load_capabilities(inputs.capabilities or config_path("capabilities.toml")),
                     directivity=load_directivity_defaults(config_path("directivity_defaults.toml")))
-                designs, expanded = start_configuration(
-                    original, settings, table, plan.presets, mount=plan.request.mount, fixed=dict(plan.fixed_surfaces),
-                    caps=dict(plan.max_depths), allowed=dict(plan.allowed), ranges=plan.ranges)
-                built.append((designs, expanded, expanded_ranges(plan.ranges, [design.surface_id for design in designs])))
+                fixed, caps, allowed, ranges = absent_as_fixed(absent, plan.fixed_surfaces, plan.max_depths, plan.allowed, plan.ranges)
+                designs, expanded = start_configuration(original, settings, table, plan.presets, mount=plan.request.mount,
+                                                        fixed=fixed, caps=caps, allowed=allowed, ranges=ranges)
+                built.append((designs, expanded, expanded_ranges(ranges, [design.surface_id for design in designs])))
             except (ValueError, OSError) as error:  # 引擎拒收，或檢查要的檔讀不到：都不讓分區頁的限制檢查整支倒掉
                 # 原文是程式的話（代號、路徑），只進伺服器記錄，不上畫面。
                 _LOG.warning("左右對稱：建不出開跑那一組起跑配置，核不了綁定：%s", error)
-                built.append(Unchecked("這份設定開跑前檢查沒過", "這份設定開跑前檢查沒過，先看不了兩區的設定一不一樣。"))
+                said = _start_reason(error, scheme, plan.surfaces)
+                because = "" if said is None else f"（{said}）"
+                built.append(Unchecked("這份設定開跑前檢查沒過", f"這份設定開跑前檢查沒過{because}，先看不了兩區的設定一不一樣。"))
         start = built[0]
         if isinstance(start, Unchecked):
             return start
@@ -495,6 +572,8 @@ def plan_symmetry(scheme: Scheme, design: DesignSettings | None, plan: SearchPla
                   inputs: TieInputs | None = None) -> Symmetry:
     """這一份計畫的配對結果（成對的、沒配成的與原因）：``zone_symmetry.pair_zones`` 配上引擎的開跑前檢查。
     ``plan`` 只拿起跑配置那幾格（起跑樣板、裝法、固定面、深度上限、准用清單），帶不帶 ``ties`` 都一樣。"""
+    if plan.request.mount == MOUNT_ON_WALL:
+        scheme, design = wall_start(scheme, design)
     return pair_zones(scheme, design, _engine_check(scheme, plan, settings, inputs or TieInputs()))
 
 
@@ -513,6 +592,7 @@ def draft_symmetry(document: object, design_value: object,
         design = None if design_value is None else DesignSettings.model_validate(design_value)
     except ValidationError:
         return {"available": False, "partners": {}, "message": "設計設定格式不對，先算不了哪幾區成對"}
+    scheme, design = wall_start(scheme, design)  # 跟開跑同一份：貼著一層的最佳化材料區照原牆比
     checks: list[SettingsCheck] = []
 
     def check(first: str, second: str) -> str | Unchecked | None:
@@ -542,6 +622,8 @@ def plan_search(scheme: Scheme, design: DesignSettings | None, request: Gradient
     ``range_check`` 給了就連可信範圍一起擋（跟立面圖標紅同一把，網頁開跑與建替身傳材料頁那一支）；
     ``depth_targets`` 是判材料組放不放得進上限的那一份（網頁傳接了材料庫的，不給就用 :func:`builtin_depth_targets`）；
     ``tie_inputs`` 是引擎核綁定要的那幾樣（網頁傳接了材料庫的）；``pair=False`` 不配對（分區頁要自己拿整份配對結果時用）。"""
+    if request.mount == MOUNT_ON_WALL:
+        scheme, design = wall_start(scheme, design)
     plan = _plan_without_ties(scheme, design, request, settings, fixed_ids, range_check=range_check, depth_targets=depth_targets)
     if not pair or not symmetry_on(design):
         return plan

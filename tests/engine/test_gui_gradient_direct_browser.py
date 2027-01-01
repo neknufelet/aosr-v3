@@ -16,7 +16,6 @@ from playwright.sync_api import Browser, Page, Request, Response, Route, expect
 
 from aosr.gradient.cli import EXIT_STOPPED
 from tests.engine import _direct_page_case as case
-from tests.engine._direct_case import mounted
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
 from tests.engine._old_job_case import nothing_written, write_job, write_search
@@ -165,18 +164,13 @@ def test_starting_afresh_after_a_failed_run_opens_a_new_one(browser: Browser, tm
         assert len(launcher.launched) == 2 and page.locator("#start-message").inner_text() == ""
 
 
-@pytest.mark.parametrize(("change", "said"), [
-    ("mounted", "已經貼著材料"), ("thin", "前牆「a」深度上限 0.03 公尺太淺，至少要 0.05 公尺才貼得上材料；請回 03 放寬深度上限再重新預覽")])
-def test_a_room_it_cannot_solve_says_why_and_offers_no_start(browser: Browser, tmp_path: Path, change: str, said: str) -> None:
-    """收不下的方案（那一區已經貼著材料、最多只准 3 公分厚）：右欄講是哪一樣，頁底沒有可按的開始，一個服務都沒開。"""
+def test_a_room_it_cannot_solve_says_why_and_offers_no_start(browser: Browser, tmp_path: Path) -> None:
+    """收不下的方案（最多只准 3 公分厚）：右欄講是哪一樣，頁底沒有可按的開始，一個服務都沒開。"""
+    said = "前牆「a」深度上限 0.03 公尺太淺，至少要 0.05 公尺才貼得上材料；請回 03 放寬深度上限再重新預覽"
     data_dir, launcher = case.one_room(tmp_path), FakeLauncher()
-    path = data_dir / ("schemes" if change == "mounted" else "designs") / f"{ROOM}.json"
+    path = data_dir / "designs" / f"{ROOM}.json"
     document = json.loads(path.read_bytes())
-    if change == "mounted":
-        zones = document["scene"]["surface_zones_by_wall"]["x0"]
-        next(item for item in zones if item["id"] == "a")["material"] = mounted().model_dump(mode="json")
-    else:
-        document["zones"]["x0"]["a"]["max_depth_m"] = 0.03
+    document["zones"]["x0"]["a"]["max_depth_m"] = 0.03
     path.write_text(json.dumps(document), encoding="utf-8")
     with _material_page(browser, data_dir, launcher, refused=1) as seen:
         expect(seen.page.locator("#scheme-message")).to_contain_text("這一間還不能最佳化材料")
