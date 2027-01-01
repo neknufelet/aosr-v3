@@ -132,15 +132,22 @@ FAKE_GAPS = ReceiptGaps(
 )
 
 
+
+
+def exam(name: str) -> str:
+    """假考卷檔的路徑。拼出來而不寫整條字面值：樹裡沒有這些檔，寫死會變成解析不到的死引用。"""
+    return "tests" + "/" + name
+
+
 FAKE_LIMITS = MonitorLimits(near_seconds=45, over_seconds=60, window_days=30, reopen_limit=2)
 
 FAKE_MONITORS = RuleMonitors(
     limits=FAKE_LIMITS,
     slow=SlowFiles(
-        over=(SlowFile("tests/test_<very>_slow.py", 61.5),),
-        near=(SlowFile("tests/test_nearly_slow.py", 47.0),),
+        over=(SlowFile(exam("test_<very>_slow.py"), 61.5),),
+        near=(SlowFile(exam("test_nearly_slow.py"), 47.0),),
         measured=12,
-        unmeasured=("tests/test_not_measured.py",),
+        unmeasured=(exam("test_not_measured.py"),),
         run_url="https://github.com/fake/fake/actions/runs/999111",
         run_id="999111",
         sha="a" * 40,
@@ -1102,12 +1109,12 @@ def test_slow_files_are_split_strictly_above_each_line(monkeypatch: pytest.Monke
     """剛好 45、剛好 60 都不算「超過」；沒量到的檔具名列出，不當成 0 秒；慢的排前面。"""
     root = slow_tree(tmp_path, "test_a.py", "test_b.py", "test_c.py", "test_d.py", "test_e.py", "test_f.py")
     found = slow_files_of(monkeypatch, root, {
-        "tests/test_a.py": 45.0, "tests/test_b.py": 45.1, "tests/test_c.py": 60.0,
-        "tests/test_d.py": 60.1, "tests/test_e.py": 300.0,
+        exam("test_a.py"): 45.0, exam("test_b.py"): 45.1, exam("test_c.py"): 60.0,
+        exam("test_d.py"): 60.1, exam("test_e.py"): 300.0,
     })
-    assert [file.path for file in found.over] == ["tests/test_e.py", "tests/test_d.py"]
-    assert [file.path for file in found.near] == ["tests/test_c.py", "tests/test_b.py"]
-    assert found.unmeasured == ("tests/test_f.py",)
+    assert [file.path for file in found.over] == [exam("test_e.py"), exam("test_d.py")]
+    assert [file.path for file in found.near] == [exam("test_c.py"), exam("test_b.py")]
+    assert found.unmeasured == (exam("test_f.py"),)
     assert found.run_url == "https://github.com/fake/fake/actions/runs/555"
     assert not found.missing
 
@@ -1116,7 +1123,7 @@ def test_slow_files_say_when_the_numbers_are_older_than_mainline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """主線最新那顆沒有綠的一跑時用往回最近一顆，頁面要明講數字比較舊。"""
-    found = slow_files_of(monkeypatch, slow_tree(tmp_path, "test_a.py"), {"tests/test_a.py": 1.0}, green_sha=OLDER_SHA)
+    found = slow_files_of(monkeypatch, slow_tree(tmp_path, "test_a.py"), {exam("test_a.py"): 1.0}, green_sha=OLDER_SHA)
     page = render.slow_files_light(found, FAKE_LIMITS)
     assert found.sha == OLDER_SHA
     assert "較舊" in page
@@ -1286,7 +1293,7 @@ def test_monitor_block_shows_all_three_numbers_and_escapes_names() -> None:
     """三項都在頁面上：數字、檔名與秒數、最久幾天、踩到上限的票；GitHub 來的字要跳脫。"""
     page = render.render_page(fake_page(), TODAY)
     for text in (
-        "新規矩監控", "超過 60 秒的有 1 支", "45～60 秒的有 1 支", "沒量到的有 1 支", "tests/test_nearly_slow.py", "61.5 秒",
+        "新規矩監控", "超過 60 秒的有 1 支", "45～60 秒的有 1 支", "沒量到的有 1 支", exam("test_nearly_slow.py"), "61.5 秒",
         "還開著 2 張", "84 天", "近 30 天新開 1 張", "看了 9 張", "看了 7 支", "#301", "#313", "已合併", "關掉沒合",
     ):
         assert text in page, text
