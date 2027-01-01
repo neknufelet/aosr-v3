@@ -148,45 +148,22 @@ FAKE_MONITORS = RuleMonitors(
     slow=SlowFiles(
         over=(SlowFile(exam("test_<very>_slow.py"), Decimal("61.5")),),
         near=(SlowFile(exam("test_nearly_slow.py"), Decimal("47.0")),),
-        measured=12,
-        unmeasured=(exam("test_not_measured.py"),),
-        run_url="https://github.com/fake/fake/actions/runs/999111",
-        run_id="999111",
-        sha="a" * 40,
-        head="a" * 40,
+        measured=12, unmeasured=(exam("test_not_measured.py"),),
+        run_url="https://github.com/fake/fake/actions/runs/999111", run_id="999111", sha="a" * 40, head="a" * 40,
     ),
-    follow_ups=FollowUps(
-        looked=9,
-        recent=1,
-        rows=(
-            FollowUp(201, "假的舊追蹤票 <b>（#200 後續）", "https://x.invalid/201", 84),
-            FollowUp(202, "假的新追蹤票（#200 後續）", "https://x.invalid/202", 2),
-        ),
-    ),
-    reopens=Reopens(
-        looked=7,
-        rows=(
-            Reopened(
-                ticket=301,
-                url="https://x.invalid/301",
-                reopened=2,
-                pulls=(
-                    PullRef(311, "https://x.invalid/311", "closed"),
-                    PullRef(312, "https://x.invalid/312", "closed"),
-                    PullRef(313, "https://x.invalid/313", "merged"),
-                ),
-            ),
-            Reopened(
-                ticket=302,
-                url="https://x.invalid/302",
-                reopened=1,
-                pulls=(
-                    PullRef(321, "https://x.invalid/321", "closed"),
-                    PullRef(322, "https://x.invalid/322", "open"),
-                ),
-            ),
-        ),
-    ),
+    follow_ups=FollowUps(looked=9, recent=1, rows=(
+        FollowUp(201, "假的舊追蹤票 <b>（#200 後續）", "https://x.invalid/201", 84),
+        FollowUp(202, "假的新追蹤票（#200 後續）", "https://x.invalid/202", 2),
+    )),
+    reopens=Reopens(looked=7, rows=(
+        Reopened(301, "https://x.invalid/301", reopened=2, pulls=(
+            PullRef(311, "https://x.invalid/311", "closed"), PullRef(312, "https://x.invalid/312", "closed"),
+            PullRef(313, "https://x.invalid/313", "merged"),
+        )),
+        Reopened(302, "https://x.invalid/302", reopened=1, pulls=(
+            PullRef(321, "https://x.invalid/321", "closed"), PullRef(322, "https://x.invalid/322", "open"),
+        )),
+    )),
 )
 
 
@@ -1052,16 +1029,25 @@ MAIN_SHA = "a" * 40
 OLDER_SHA = "b" * 40
 
 
-def days_ago(days: int) -> str:
-    """幾天前的 GitHub 時間字樣。"""
-    return (NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+SINCE = NOW - timedelta(days=FAKE_LIMITS.window_days)
+GONE = object()  # 壞資料清單裡代表「這一格整個不見」
+
+
+def stamp(moment: datetime) -> str:
+    """GitHub 的時間字樣。"""
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def damaged(row: dict[str, object], changed: Mapping[str, object]) -> dict[str, object]:
+    """把一列好的改壞；標成 GONE 的那一格整個拿掉。"""
+    return {key: value for key, value in (row | dict(changed)).items() if value is not GONE}
 
 
 def fake_ticket(number: int, title: str, days: int = 1, *, is_pr: bool = False, created: str | None = None) -> Ticket:
     """一張開著的票；`created` 給了就照原樣用（考壞掉的時間）。"""
     return Ticket(
         number=number, title=title, labels=(), is_pr=is_pr, updated="", url=f"https://x.invalid/{number}",
-        created=days_ago(days) if created is None else created,
+        created=stamp(NOW - timedelta(days=days)) if created is None else created,
     )
 
 
@@ -1076,10 +1062,10 @@ def fake_pull(
     start = NOW - timedelta(days=days)
     opened = 2 * number if opened is None else opened
     closed = opened + 1 if closed is None else closed
-    ended = (start + timedelta(minutes=closed)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ended = stamp(start + timedelta(minutes=closed))
     return {
         "number": number, "title": title, "body": body, "state": state,
-        "created_at": (start + timedelta(minutes=opened)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created_at": stamp(start + timedelta(minutes=opened)),
         "closed_at": None if state == "open" else ended, "merged_at": ended if merged else None,
         "html_url": f"https://x.invalid/pull/{number}",
     }
@@ -1087,7 +1073,7 @@ def fake_pull(
 
 def reopens_of(*rows: dict[str, object]) -> dict[int, tuple[int, list[int]]]:
     """票號 → （重開幾次, 經過的合併請求號碼）。"""
-    found = rule_monitors.find_reopens(rows, "fake/fake", NOW - timedelta(days=FAKE_LIMITS.window_days))
+    found = rule_monitors.find_reopens(rows, "fake/fake", SINCE)
     return {row.ticket: (row.reopened, [pull.number for pull in row.pulls]) for row in found.rows}
 
 
@@ -1165,8 +1151,7 @@ def test_seconds_recorded_per_question_add_up_exactly(monkeypatch: pytest.Monkey
         {
             exam("test_a.py"): ["6.424"] * 5 + ["12.880"],  # 45.000
             exam("test_b.py"): ["6.424"] * 5 + ["12.881"],  # 45.001
-            exam("test_c.py"): ["8.034"] * 3,
-            exam("test_d.py"): ["8.034"] * 3,
+            exam("test_c.py"): ["8.034"] * 3, exam("test_d.py"): ["8.034"] * 3,
         },
         {exam("test_c.py"): ["35.898"], exam("test_d.py"): ["35.899"]},  # 60.000、60.001
     ])
@@ -1177,13 +1162,10 @@ def test_seconds_recorded_per_question_add_up_exactly(monkeypatch: pytest.Monkey
     assert found.measured == 4
 
 
-def test_slow_files_say_when_the_numbers_are_older_than_mainline(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_slow_files_say_when_numbers_are_older_than_mainline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """主線最新那顆沒有綠的一跑時用往回最近一顆，頁面要明講數字比較舊。"""
-    found = slow_files_of(
-        monkeypatch, slow_tree(tmp_path, "test_a.py"), [{exam("test_a.py"): ["1.0"]}], green_sha=OLDER_SHA
-    )
+    root = slow_tree(tmp_path, "test_a.py")
+    found = slow_files_of(monkeypatch, root, [{exam("test_a.py"): ["1.0"]}], green_sha=OLDER_SHA)
     page = render.slow_files_light(found, FAKE_LIMITS)
     assert found.sha == OLDER_SHA
     assert "較舊" in page
@@ -1203,9 +1185,8 @@ def test_unreadable_timings_are_called_missing_not_zero(
         raise broken
 
     monkeypatch.setattr(rule_monitors, "locate", boom)
-    found = rule_monitors.read_slow_files(
-        slow_tree(tmp_path, "test_a.py"), "fake/fake", collect.MAIN, MAIN_SHA, FAKE_LIMITS
-    )
+    root = slow_tree(tmp_path, "test_a.py")
+    found = rule_monitors.read_slow_files(root, "fake/fake", collect.MAIN, MAIN_SHA, FAKE_LIMITS)
     block = render.slow_files_light(found, FAKE_LIMITS)
     assert "缺資料" in block
     assert "&lt;x&gt;" in block and "<x>" not in block
@@ -1222,20 +1203,17 @@ def test_an_empty_timing_table_is_missing_not_all_clear(monkeypatch: pytest.Monk
 
 def test_follow_up_tickets_are_found_by_title_and_aged_by_creation_day() -> None:
     """最舊的在前；合併請求不算票；只是碰巧出現「之後」「不擋」的標題不算。"""
-    found = rule_monitors.find_follow_ups(
-        [
-            fake_ticket(1, "fix: 某處少一句提醒（PR #9 後續）", days=3),
-            fake_ticket(2, "fix: 預檢未提早拒收（#9 另票）", days=40),
-            fake_ticket(3, "切角：審查留下的小問題", days=30),
-            fake_ticket(4, "chore(tests): 三支考卷減重", days=5),
-            fake_ticket(5, "fix: 訊息帶出完整路徑（主線舊債）", days=0),
-            fake_ticket(6, "固定成品不擋進候選", days=99),
-            fake_ticket(7, "之後再做：改用模態解", days=99),
-            fake_ticket(8, "全部明細：剩下四處舊名", days=99),
-            fake_ticket(9, "fix: 某處（#8 後續）", days=99, is_pr=True),
-        ],
-        NOW, FAKE_LIMITS.window_days,
-    )
+    found = rule_monitors.find_follow_ups([
+        fake_ticket(1, "fix: 某處少一句提醒（PR #9 後續）", days=3),
+        fake_ticket(2, "fix: 預檢未提早拒收（#9 另票）", days=40),
+        fake_ticket(3, "切角：審查留下的小問題", days=30),
+        fake_ticket(4, "chore(tests): 三支考卷減重", days=5),
+        fake_ticket(5, "fix: 訊息帶出完整路徑（主線舊債）", days=0),
+        fake_ticket(6, "固定成品不擋進候選", days=99),
+        fake_ticket(7, "之後再做：改用模態解", days=99),
+        fake_ticket(8, "全部明細：剩下四處舊名", days=99),
+        fake_ticket(9, "fix: 某處（#8 後續）", days=99, is_pr=True),
+    ], NOW, FAKE_LIMITS.window_days)
     assert [(row.number, row.days) for row in found.rows] == [(2, 40), (3, 30), (4, 5), (1, 3), (5, 0)]
     assert found.recent == 3  # 滿 30 天的不算「近 30 天」
     assert found.looked == 8
@@ -1250,9 +1228,9 @@ def test_a_follow_up_without_a_readable_day_breaks_the_page(created: str) -> Non
 
 def test_open_tickets_carry_their_creation_time(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """天數要從 GitHub 的開票時間算，不是最後動過的時間。"""
-    row = fake_open_row(11, "假的一張") | {"created_at": days_ago(7)}
+    row = fake_open_row(11, "假的一張") | {"created_at": stamp(NOW - timedelta(days=7))}
     hub, _ = fake_hub(monkeypatch, tmp_path, [json.dumps([row])], 2)
-    assert [ticket.created for ticket in collect.read_tickets(hub)] == [days_ago(7)]
+    assert [ticket.created for ticket in collect.read_tickets(hub)] == [stamp(NOW - timedelta(days=7))]
 
 
 def test_reopened_tickets_count_only_closed_unmerged_pulls_with_a_successor() -> None:
@@ -1288,7 +1266,7 @@ def test_reopened_tickets_ignore_numbers_that_are_only_mentioned() -> None:
 def test_a_pull_listed_on_two_pages_is_counted_once() -> None:
     """翻頁途中有人開新的合併請求，同一支會在前後兩頁各出現一次：不准算成重開兩次。"""
     first, second = fake_pull(11, "第一份（#7）"), fake_pull(12, "第二份（#7）", state="open")
-    found = rule_monitors.find_reopens([second, first, first], "fake/fake", NOW - timedelta(days=FAKE_LIMITS.window_days))
+    found = rule_monitors.find_reopens([second, first, first], "fake/fake", SINCE)
     assert [(row.reopened, len(row.pulls)) for row in found.rows] == [(1, 2)]
     assert found.looked == 2
 
@@ -1296,21 +1274,13 @@ def test_a_pull_listed_on_two_pages_is_counted_once() -> None:
 def test_reopened_tickets_only_look_inside_the_window() -> None:
     """視窗之前開的合併請求不算；看了幾支要跟著寫出來。"""
     rows = [fake_pull(12, "第二份（#7）", days=1), fake_pull(11, "第一份（#7）", days=FAKE_LIMITS.window_days + 1)]
-    found = rule_monitors.find_reopens(rows, "fake/fake", NOW - timedelta(days=FAKE_LIMITS.window_days))
+    found = rule_monitors.find_reopens(rows, "fake/fake", SINCE)
     assert not found.rows
     assert found.looked == 1
 
 
-@pytest.mark.parametrize("field", ["number", "title", "state", "html_url", "created_at", "closed_at", "merged_at", "body"])
-def test_a_pull_row_missing_a_needed_field_breaks_the_page(field: str) -> None:
-    """少了必要欄位就回 2：`merged_at` 缺席不准當成「沒合併」。"""
-    row = fake_pull(11, "第一份（#7）")
-    del row[field]
-    with pytest.raises(ToolBroken):
-        reopens_of(row)
-
-
 @pytest.mark.parametrize("changed", [
+    *({field: GONE} for field in ("number", "title", "state", "html_url", "created_at", "closed_at", "merged_at", "body")),
     {"number": True}, {"number": 0}, {"title": ["第一份（#7）"]}, {"html_url": ""}, {"state": "draft"},
     {"created_at": "壞掉"}, {"created_at": "2027-01-01T00:00:00"},
     {"merged_at": "not-a-date"}, {"merged_at": [1]}, {"merged_at": ""}, {"merged_at": False},
@@ -1320,12 +1290,12 @@ def test_a_pull_row_missing_a_needed_field_breaks_the_page(field: str) -> None:
     {"state": "open", "closed_at": None, "merged_at": "2027-01-01T00:00:00Z"},
 ])
 def test_a_pull_row_with_a_broken_field_breaks_the_page(changed: dict[str, object]) -> None:
-    """欄位在、但內容壞掉也回 2：壞的合併時間不准當成「已合併」，壞的內文不准當成「沒寫」。"""
+    """欄位不見或內容壞掉都回 2：合併時間不見不准當成「沒合併」、壞掉不准當成「已合併」，壞的內文不准當成「沒寫」。"""
     good = fake_pull(11, "第一份（#7）")
     assert rule_monitors.read_pull(good).titled == {7}
     assert rule_monitors.read_pull(good | {"body": None}).closes == frozenset()
     with pytest.raises(ToolBroken):
-        reopens_of(good | changed)
+        reopens_of(damaged(good, changed))
 
 
 def test_only_a_pull_opened_after_the_closing_counts_as_a_reopen() -> None:
@@ -1417,10 +1387,11 @@ def built_page(
 
 def debt_row() -> dict[str, object]:
     """一張開著的追蹤票，欄位齊全。"""
-    return fake_open_row(7, "三支考卷減重") | {"created_at": days_ago(4)}
+    return fake_open_row(7, "三支考卷減重") | {"created_at": stamp(NOW - timedelta(days=4))}
 
 
 @pytest.mark.parametrize("changed", [
+    *({field: GONE} for field in ("title", "number", "html_url", "created_at")),
     {"title": None}, {"title": ["減重"]}, {"title": " "}, {"number": True}, {"number": "7"}, {"number": 0},
     {"html_url": None}, {"html_url": ""}, {"html_url": 7}, {"created_at": None}, {"created_at": 5},
     {"created_at": "2027-01-01"}, {"pull_request": None},
@@ -1428,21 +1399,10 @@ def debt_row() -> dict[str, object]:
 def test_a_broken_ticket_row_leaves_no_page(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: dict[str, object]
 ) -> None:
-    """票的必要欄位壞掉：離開碼 2、不產頁，不准變成「沒有開著的」那盞綠燈。"""
-    assert built_page(monkeypatch, tmp_path, [debt_row() | changed], "[]") == (TOOL_BROKEN, "")
-
-
-@pytest.mark.parametrize("field", ["title", "number", "html_url", "created_at"])
-def test_a_ticket_row_missing_a_field_leaves_no_page(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str
-) -> None:
-    """票整格不見也一樣。標題不像追蹤票的那些也要驗：標題就是靠它分類的。"""
-    row = debt_row()
-    del row[field]
-    assert built_page(monkeypatch, tmp_path, [row], "[]") == (TOOL_BROKEN, "")
-    plain = debt_row() | {"title": "一般的票"}
-    plain.pop(field)
-    assert built_page(monkeypatch, tmp_path, [plain], "[]") == (TOOL_BROKEN, "")
+    """票的必要欄位不見或壞掉：離開碼 2、不產頁，不准變成「沒有開著的」那盞綠燈。標題不像追蹤票的也要驗。"""
+    for title in ("三支考卷減重", "一般的票"):
+        row = damaged(debt_row() | {"title": title}, changed)
+        assert built_page(monkeypatch, tmp_path, [row], "[]") == (TOOL_BROKEN, "")
 
 
 def test_overlong_numbers_never_escape_the_exit_code_contract(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1469,8 +1429,7 @@ def test_monitors_ask_about_remote_mainline_and_the_given_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """慢檔對著遠端主線那一顆問；合併請求只看給定的天數；票用已經讀回來的那一份。"""
-    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    earlier = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fresh, earlier = (stamp(datetime.now(timezone.utc) - timedelta(hours=hours)) for hours in (0, 1))
     rows = [fake_pull(12, "第二份（#7）", state="open") | {"created_at": fresh},
             fake_pull(11, "第一份（#7）") | {"created_at": earlier, "closed_at": earlier},
             fake_pull(10, "很久以前（#7）", days=3650)]
