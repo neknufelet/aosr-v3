@@ -107,8 +107,12 @@ def successful_attempt(run: object, sha: str, branch: str) -> int:
 
 def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *,
                call: Callable[[list[str]], str] = command,
-               cpu_speed: Sequence[tuple[str, float]] = ()) -> tuple[str, dict[str, float]]:
-    """跑號、嘗試號與分片清單全部固定；漏一片或失敗都不採用局部秒數。各片秒數先除那一片機型的係數再合起來（#2252）。"""
+               cpu_speed: Sequence[tuple[str, float]] = (),
+               on_junit: Callable[[Path], None] | None = None) -> tuple[str, dict[str, float]]:
+    """跑號、嘗試號與分片清單全部固定；漏一片或失敗都不採用局部秒數。各片秒數先除那一片機型的係數再合起來（#2252）。
+
+    `on_junit` 給只想看收據原文的人（狀態頁要照十進位精確加總，#2279）：每一片驗過綁定、讀得懂之後叫一次，不影響回傳的秒數。
+    """
     rows = json.loads(call(['gh', 'run', 'list', '--repo', repository, '--workflow', 'verify.yml', '--commit', sha,
                             '--branch', branch, '--event', 'push', '--status', 'success', '--limit', '100',
                             '--json', 'databaseId,headSha,headBranch,event,status,conclusion']))
@@ -142,6 +146,8 @@ def read_cloud(sha: str, repository: str, branch: str, files: tuple[str, ...], *
             note(f'{shard} 上一跑的機型 {machine or "讀不到"}，秒數除以 {speed_factor(machine, cpu_speed)}')
             for file, seconds in normalise(read_timing_junits(root / 'history' / shard, files), machine, cpu_speed).items():
                 times[file] = times.get(file, 0.0) + seconds
+            if on_junit is not None:
+                on_junit(target / 'junit.xml')
         return run_id, times
 
 
