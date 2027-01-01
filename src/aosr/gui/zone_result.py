@@ -35,9 +35,10 @@ from aosr.gui.labels import LABELS, WALLS
 from aosr.gui.result_summary import SummaryFigure, eliminated_text, low_frequency_worst
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.material_names import original_wall_words, plain_words, registered_entry, zone_material_words
+from aosr.gui.material_surfaces import HEAVY_CURTAIN_ID
 from aosr.gui.problem_text import material_brief, measured_rows, plain_plan_message, rounded_number
 from aosr.gui.zone_areas import zone_areas, zone_has_area
-from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, effective_modes, mismatches
+from aosr.gui.zone_design import MODE_WORDS, WHOLE_WALL_KEY, DesignSettings, ZoneDesign, effective_modes, mismatches
 from aosr.gui.zone_result_corners import (
     CornerBaselineRefused, CornerZoneBaseline, corner_zone_baselines, laid_corner_zones, original_corner_surface,
     overlapping_corner_zones, whole_face_originals,
@@ -453,9 +454,21 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
 def finished_products(library: Sequence[LibraryEntry]) -> tuple[LibraryEntry, ...]:
     """材料庫裡換上去才有的那幾筆（#2260）：型錄表面（磚牆、混凝土、一般硬牆面…，``catalog_stand_in``）不算，它們是原有牆面：
     開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``，不分內建或自建）；在 03 換上去的
-    另有選料紀錄（``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。看的是材料本身，不看是不是內建那一筆的代號：
+    另有選料紀錄（:func:`_picked`），``replaced_unseen`` 照紀錄點名，不靠這一份。看的是材料本身，不看是不是內建那一筆的代號：
     使用者材料庫有同一面牆的異名副本時，內建原牆照樣不算換上去的。"""
     return tuple(entry for entry in library if not catalog_stand_in(fixed_surface(entry)))
+
+
+def _picked(setting: ZoneDesign | None, behind: SurfaceMaterial, library: Sequence[LibraryEntry]) -> str | None:
+    """設計設定記著這一塊是在 03 選上去的哪一筆（代號）；沒有紀錄回 None。門窗面板掛上的厚窗簾走另一個網址
+    （``/api/zone-opening/treat``），只記在門窗那一格、沒有 ``replaced_entry``；那一塊現在真的是窗簾才算，拿掉或換掉了的不算。"""
+    if setting is None:
+        return None
+    recorded = setting.replaced_entry or setting.picked_entry
+    if recorded is None and setting.opening is not None and setting.opening.treatment.kind == "heavy_curtain" and any(
+            entry.id == HEAVY_CURTAIN_ID and fixed_surface(entry) == behind for entry in library):
+        return HEAVY_CURTAIN_ID
+    return recorded
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
@@ -484,7 +497,7 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
     for wall, zone_id, design, behind in looked:
         setting = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
         lined = isinstance(design, MountedOnWall)
-        recorded = (setting.replaced_entry or setting.picked_entry) if setting is not None else None
+        recorded = _picked(setting, behind, library)
         kept = modes.get(wall, {}).get(zone_id) == "keep_original" and recorded is None and not lined
         if kept or (setting is not None and setting.backing_wall is not None):
             continue
