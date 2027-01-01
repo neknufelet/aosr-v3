@@ -15,6 +15,9 @@
   當時匯出的方案，沒有終點的照選定結果重建一份，存成新方案 ``<原方案>-recalc-<來源識別前 8 碼>`` 再開一般計算；鎖與收據都在
   新位置（``gradient-04/<來源識別>/``），同一份來源按幾次都是同一筆。資料不全只列缺哪幾樣，不回填舊終點。
 
+放進 04 時新方案要指哪一份當原牆（#2260）：人指過的照指、照那一份現在的檔；沒指的由程式定，另外記在
+``gradient-originals/<新方案>.json``（:class:`aosr.gui.gradient_jobs.AutoOriginal`），連開跑那一刻的房間全文一起，下一輪直接用，不回頭追更早幾輪。
+
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
 #1128；預覽同一句），不替使用者猜原牆：存成方案照舊只帶設計設定的原方案，不退回指搜尋起點那一份（那一份已經放了
@@ -54,13 +57,16 @@ from aosr.gradient.folder_files import LEDGER_FILE, PROJECT_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
-from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
+from aosr.gui.gradient_jobs import (
+    AUTO_ORIGINAL_DIR, AUTO_ORIGINAL_FILE, JOB_ID, ActionRefused, AutoOriginal, GradientJobs, public_coverage_failure, read_auto_original,
+)
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
-    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design, unfinished_words, write_design,
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, chosen_original, corner_zone_cells, design_relative, read_design, unfinished_words,
+    write_design,
 )
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
@@ -85,9 +91,11 @@ NONE_WORDS: Final = "不貼（保留原牆）"
 FIXED_WORDS: Final = "（固定，整塊選或不選）"
 TUNABLE_WORDS: Final = "（可調）"
 TUNABLE_MARK: Final = "可調"
-NAME_ROOM: Final = 180  # 方案代號上限 200 字，留給「-search-」與 8 碼
+NAME_ROOM: Final = 180  # 方案代號上限 200 字，留給「-search-」「-base-」與 8 碼
 ADOPTED_WORD: Final = "search"
 RECOMPUTED_WORD: Final = "recalc"
+BARE_WORD: Final = "base"
+MAX_ROOMS: Final = 99  # 另存原牆時撞名最多往後找幾個（「-base-」加 8 碼再加「-99」還在 200 字裡）
 SNAPSHOT_ABSENT: Final = "沒有存下來"
 SNAPSHOT_UNREADABLE: Final = "存了但讀不進來"
 
@@ -487,25 +495,62 @@ class GradientFollow:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
             return
 
-    def _freeze_start_original(self, run_id: str, adopted_scheme_id: str, source_scheme_id: str,
-                               started_scheme_path: Path) -> None:
-        """開跑設計快照沒指原方案時，把開跑那一刻的房間快照位元組放進這一跑的 ORIGINAL_SNAPSHOT，
-        之後原方案改動或刪掉時結果頁原牆仍對回開跑那一刻的房間。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
-        if not started_scheme_path.is_file():
-            return
+    def _auto_original(self, job_id: str, scheme_id: str, name: str, design: DesignSettings, started_path: Path) -> AutoOriginal | None:
+        """這一跑的原牆是程式定的嗎；是就回新方案 ``name`` 要指哪一份、封存哪個房間，人指的回 None（照指的那一份現在的檔，#2260）。
+
+        只看開跑那一刻記在自己工作資料夾裡的，不拿來源現在的檔、也不追更早幾輪的紀錄：那些之後改了、封存了都不影響這一跑。
+
+        - 來源貼著一層、拆掉才開跑：來源不是原牆，把開跑那一刻的房間另存成一份方案、指它。
+        - 來源的原方案本來就是程式指的：照抄那一份的名字與當時的房間，之後改過的不算。
+        - 沒指原方案、也沒有拆：指來源，封存開跑快照（#1742）。
+
+        回之前先替 ``name`` 存好這一份（下一輪從它開跑要用；中斷後重按採用也照同一份，不會另挑名字）。"""
+        kept = self.gradient.data_dir / AUTO_ORIGINAL_DIR / f"{name}.json"
+        if kept.is_file():
+            return read_auto_original(kept)
+        recorded = self._job_dir(job_id) / AUTO_ORIGINAL_FILE
+        if recorded.is_file():
+            started = read_auto_original(recorded)
+            link, room = ((started.original_scheme_id, started.room) if started.original_scheme_id is not None
+                          else self._save_room(scheme_id, started.room))
+        elif design.original_scheme_id is None and started_path.is_file():
+            link, room = scheme_id, started_path.read_bytes().decode("utf-8")
+        else:
+            return None
+        found = AutoOriginal(scheme_id=name, original_scheme_id=link, room=room)
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(kept, found.model_dump_json())
+        return found
+
+    def _save_room(self, scheme_id: str, started: str) -> tuple[str, str]:
+        """把拆掉貼層那一刻的房間存成一份方案，回它的代號與全文。名字已經有人用：內容一樣才沿用；不一樣（改過的、別人的、讀不懂的）
+        就往後找下一個名字，不動那一份、也不指它。"""
+        room = Scheme.model_validate_json(started)
+        first = f"{scheme_id[:NAME_ROOM]}-{BARE_WORD}-{hashlib.sha256(started.encode('utf-8')).hexdigest()[:8]}"
+        for number in range(1, MAX_ROOMS + 1):
+            named = room.model_copy(update={"scheme_id": first if number == 1 else f"{first}-{number}"})
+            path, text = self.gradient.data_dir / "schemes" / f"{named.scheme_id}.json", named.model_dump_json()
+            if _create_new(path, text) or _holds(path, named):
+                return named.scheme_id, text
+        raise ActionRefused(f"原本的牆要另存成一份方案，「{first}」開頭的名字都被內容不同的方案用掉了；先把它們改名或刪掉再按一次")
+
+    def _freeze_original(self, run_id: str, original: AutoOriginal) -> None:
+        """把程式定的原牆房間放進這一跑的 ORIGINAL_SNAPSHOT，之後原方案改動或刪掉時結果頁原牆仍對回那一份。
+        新方案的設計設定現在指別份、或人指過同一份（都是人改的）就不放，照那一份現在的檔。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
         run_folder = self.gradient.data_dir / "runs" / run_id
         if (run_folder / DESIGN_SNAPSHOT).exists():
             return
-        design_path = self.gradient.data_dir / design_relative(adopted_scheme_id)
+        design_path = self.gradient.data_dir / design_relative(original.scheme_id)
         try:
             design_bytes = design_path.read_bytes()
             saved = DesignSettings.model_validate_json(design_bytes)
         except (OSError, ValueError):
             return
-        if saved.original_scheme_id != source_scheme_id:
+        link = original.original_scheme_id
+        if link is None or saved.original_scheme_id != link or chosen_original(self.gradient.data_dir, original.scheme_id, link):
             return
         run_folder.mkdir(parents=True, exist_ok=True)
-        _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
+        _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, original.room.encode("utf-8"))
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
     def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
@@ -568,37 +613,35 @@ class GradientFollow:
             raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
         scheme = Scheme.model_validate(document)
         job_design = self._adopt_design(job_id, name)
-        auto_original = job_design.original_scheme_id is None
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
         if not _create_new(path, scheme.model_dump_json()) and \
                 Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
             raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
+        auto = self._auto_original(job_id, scheme_id, name, job_design, started_scheme_path)
+        original_id = (job_design.original_scheme_id or scheme_id) if auto is None else auto.original_scheme_id
         # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
         # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
         if not (self.gradient.data_dir / design_relative(name)).exists():
             design = _own_scattering(job_design, scheme, started_scheme_path)
-            updates: dict[str, object] = {"scheme_id": name}
-            if auto_original:
-                updates["original_scheme_id"] = scheme_id
-            write_design(self.gradient.data_dir, design.model_copy(update=updates), scheme)
+            write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name, "original_scheme_id": original_id}), scheme)
         run_id = self._started_run(name, job_id)
         if run_id is None:
             planned_run_id = uuid.uuid4().hex
-            if auto_original:
-                # 一般計算啟動前就先把開跑快照落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
-                self._freeze_start_original(planned_run_id, name, scheme_id, started_scheme_path)
+            if auto is not None:
+                # 一般計算啟動前就先把原牆的房間落盤（#1742 審查 A11），避免起算後立刻中斷讓 04 退回現行原方案。
+                self._freeze_original(planned_run_id, auto)
             try:
                 run_id = str(self.jobs.start(
                     path, reference_scheme=scheme_id, job_fields={ADOPTED_FROM: job_id}, run_id=planned_run_id,
                 )["run_id"])
             except BaseException:
-                if auto_original and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
+                if auto is not None and not (self.gradient.data_dir / "runs" / f"{planned_run_id}.json").exists():
                     for snap in (DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT):
                         (self.gradient.data_dir / "runs" / planned_run_id / snap).unlink(missing_ok=True)
                 raise
-        elif auto_original:
-            self._freeze_start_original(run_id, name, scheme_id, started_scheme_path)
+        elif auto is not None:
+            self._freeze_original(run_id, auto)
         self._start_baseline(scheme, run_id)
         return run_id
 
@@ -628,7 +671,8 @@ class GradientFollow:
 
 
 def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
-    walls = scheme.scene.surface_zones_by_wall or {}
+    """（牆, 區代號）→ 那一區；切了分區的斜牆也算，鍵是（角名, 區代號）。"""
+    walls: dict[str, tuple[SurfaceZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}), **dict(corner_zone_cells(scheme))}
     return {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): zone
             for wall, zones in walls.items() for zone in zones}
 
@@ -636,7 +680,8 @@ def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
 def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path) -> DesignSettings:
     """終點在搜尋區貼了一層：那一區朝房間的散射換成貼上去那一層的，原牆自己帶的散射記進 ``mounted_wall_scattering``
     （沒指原方案時拆掉貼層的原牆基準照它放回；修前沒記，掉回整面或預設值。Fable 第三批 L4）。
-    開跑那一刻那一區本來就是貼層、或設計設定已記了背後原牆或原牆散射的，照原樣。"""
+    從這份方案再搜尋一次時也照它放回（#2260），所以背後換過的區也記：記的是背後那一筆自己的散射，原牆的在 ``backing_scattering``。
+    開跑那一刻那一區本來就是貼層、或設計設定已記了原牆散射的，照原樣。"""
     try:
         started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -646,7 +691,7 @@ def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path)
     for wall, cells in zones.items():
         for zone_id, cell in cells.items():
             now, was = adopted_zones.get((wall, zone_id)), started.get((wall, zone_id))
-            if (cell.backing_wall is None and cell.mounted_wall_scattering is None and now is not None and was is not None
+            if (cell.mounted_wall_scattering is None and now is not None and was is not None
                     and isinstance(now.material, MountedOnWall) and not isinstance(was.material, MountedOnWall)
                     and was.scattering is not None):
                 cells[zone_id] = cell.model_copy(update={"mounted_wall_scattering": was.scattering})
@@ -683,6 +728,14 @@ def _create_new(path: Path, text: str) -> bool:
         return True
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _holds(path: Path, scheme: Scheme) -> bool:
+    """已經在那裡的那一份內容就是這一份嗎；讀不懂、不見了都算不是。"""
+    try:
+        return Scheme.model_validate_json(path.read_bytes()) == scheme
+    except (OSError, ValueError):
+        return False
 
 
 def _write_atomic(path: Path, text: str) -> None:

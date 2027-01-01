@@ -45,7 +45,7 @@ from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.material_gradient import NONE_TARGET, MaterialGradientSettings, fixed_target_id, load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gradient.direct_cuts import WallCuts, wall_cuts
-from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, checked_room, search_setup, this_run
+from aosr.gradient.direct_plan import SearchRoom, SearchSetup, UnsupportedDirectScheme, bare_start, checked_room, search_setup, this_run
 from aosr.gradient.fixed_surfaces import fixed_targets_of
 from aosr.gradient.result_documents import StartRequest
 from aosr.gui.gradient_cards import UNCOUNTED_TEXT, ActionRefused, CardRefused, Running, blocker, selectable
@@ -77,7 +77,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_slab_room
 
 if TYPE_CHECKING:
-    from aosr.gui.gradient_jobs import GradientJobs
+    from aosr.gui.gradient_jobs import AutoOriginal, GradientJobs
     from aosr.gui.zone_design import DesignSettings
 
 _LOG = logging.getLogger(__name__)
@@ -229,7 +229,8 @@ class NeedsConfirmation(PlanChanged):
 # ---- 預覽 ----
 
 class Prepared(NamedTuple):
-    """排好的一份：存檔的內容，與畫面另外要的那幾格。"""
+    """排好的一份：存檔的內容，與畫面另外要的那幾格。``original`` 是程式替這一跑定的原牆（``gradient_jobs.AutoOriginal``），開跑時
+    另存一個檔；它不進存檔的內容也不寫進設計設定，貼過的與從沒貼過的才是同一份計畫，預覽與細節也才講同一句提醒（#2260）。"""
 
     content: PlanContent
     scheme: Scheme
@@ -239,6 +240,7 @@ class Prepared(NamedTuple):
     reader: OriginalReader
     materials: SearchMaterials
     notes: tuple[str, ...]
+    original: AutoOriginal | None
 
 
 def _check_room(room: SearchRoom, cuts: WallCuts, places: Mapping[str, str]) -> None:
@@ -262,7 +264,7 @@ def _check_direct(jobs: GradientJobs, scheme: Scheme, plan: DirectPlan, material
         presets=plan.presets, mount=plan.request.mount, fixed_surfaces=plan.fixed_surfaces, max_depths=plan.max_depths,
         device=plan.request.device, max_steps=plan.request.max_steps, allowed_targets=plan.allowed, ties=plan.ties, ranges=plan.ranges)
     try:
-        room = checked_room(scheme, capabilities=load_capabilities(jobs.capabilities),
+        room = checked_room(bare_start(scheme, inputs), capabilities=load_capabilities(jobs.capabilities),
                             directivity=load_directivity_defaults(config_path("directivity_defaults.toml")), purpose=scheme.purpose)
         fixed = user_fixed_entries([fixed_target_id(target) for target in fixed_targets_of(plan.allowed)], entries)
         setup = search_setup(room, inputs, this_run(materials, inputs, fixed))
@@ -449,7 +451,7 @@ def _card_label(card: int | None) -> str | None:
 
 def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepared:
     """讀現在的輸入排一份計畫；收不下就丟原因。不寫檔、不切網格、不求解。"""
-    text, scheme, design = jobs.inputs(scheme_id)
+    text, scheme, design, original = jobs.start_inputs(scheme_id)
     settings, execution = _timed(jobs.search_settings(), asked.template_hours), _runs_on(asked)
     request = DirectRequest(family=asked.family, mount=DEFAULT_MOUNT, device="gpu" if execution == "gpu" else "cpu", max_steps=asked.max_steps,
                             max_depths=asked.max_depths, gpu_index=asked.card)
@@ -484,7 +486,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         started_with=started, finished=_ids(before.finished, starts), ended=_ids(before.ended, starts), offers=choice.offers,
         fewer_reason=choice.fewer_reason, scheme=text,
         design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
-    return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
+    return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes), original)
 
 
 def _plan_path(jobs: GradientJobs, plan_id: str) -> Path:
@@ -589,7 +591,8 @@ def start(jobs: GradientJobs, scheme_id: str, order: StartOrder, checked: str) -
         if asked.scheme_id != scheme_id:
             raise PlanChanged(None)
         jobs.cards.now()  # 真的要開：現數一次有哪幾張卡，不沿用畫面那一份
-        found = _prepare_again(jobs, asked, checked)
+        ready = _prepare_again(jobs, asked, checked)
+        found = ready.content
         with jobs.lock:
             wanted = next((offer for offer in asked.offers if offer.id == order.action), None)
             if wanted is not None and (going := _going(jobs, asked, wanted)) is not None:
@@ -601,7 +604,7 @@ def start(jobs: GradientJobs, scheme_id: str, order: StartOrder, checked: str) -
                 raise NeedsConfirmation(asked.parameters) if repeated else PlanChanged(asked.parameters)
             for run in wanted.runs:
                 refuse_busy(jobs, run.card)
-            return _open(jobs, found, wanted, order.parameters.carry_on)
+            return _open(jobs, ready, wanted, order.parameters.carry_on)
 
 
 def _going(jobs: GradientJobs, asked: PlanContent, wanted: Offer) -> str | None:
@@ -628,28 +631,30 @@ def _moved(jobs: GradientJobs, asked: PlanContent, found: PlanContent) -> Except
     return PlanChanged(asked.parameters)
 
 
-def _prepare_again(jobs: GradientJobs, asked: PlanContent, checked: str) -> PlanContent:
+def _prepare_again(jobs: GradientJobs, asked: PlanContent, checked: str) -> Prepared:
     """照現在的內容再排一次；輸入換過版本、或現在連計畫都排不出來，就是改過了。"""
     if checked != asked.input_version:
         raise PlanChanged(asked.parameters)
     try:
-        found = _prepare(jobs, asked.scheme_id, asked.parameters).content
+        ready = _prepare(jobs, asked.scheme_id, asked.parameters)
     except (FileNotFoundError, ActionRefused, LaunchFailed):
         raise
     except ValueError as error:
         raise PlanChanged(asked.parameters) from error
+    found = ready.content
     if (found.input_version, found.dispatch, found.started_with) != (asked.input_version, asked.dispatch, asked.started_with):
         raise PlanChanged(asked.parameters)
-    return found
+    return ready
 
 
-def _open(jobs: GradientJobs, content: PlanContent, offer: Offer, carry_on: bool) -> str:
+def _open(jobs: GradientJobs, ready: Prepared, offer: Offer, carry_on: bool) -> str:
     """每一份的快照都寫好、記下送出的是哪幾個工作，再開服務。開服務之前出錯就把剛建的資料夾清掉。"""
+    content = ready.content
     ids = [uuid.uuid4().hex for _run in offer.runs]
     partner = None if offer.joins is None else jobs._job(offer.joins)
     batch = ids[0] if len(ids) > 1 else None if partner is None else partner.group
     try:
-        written = [_write_inputs(jobs, content, run, job_id, batch) for run, job_id in zip(offer.runs, ids, strict=True)]
+        written = [_write_inputs(jobs, ready, run, job_id, batch) for run, job_id in zip(offer.runs, ids, strict=True)]
         for job_id in ids if carry_on else ():
             write_carry(jobs._dir(job_id))
         write_text_atomic(_sent_path(jobs, content.plan_id), SentRecord(plan_id=content.plan_id, job_ids=tuple(ids)).model_dump_json())
@@ -661,15 +666,17 @@ def _open(jobs: GradientJobs, content: PlanContent, offer: Offer, carry_on: bool
     return launch_runs(jobs, written, partner).job_id
 
 
-def _write_inputs(jobs: GradientJobs, content: PlanContent, run: PlannedRun, job_id: str, batch: str | None) -> tuple[GradientJob, list[str]]:
+def _write_inputs(jobs: GradientJobs, ready: Prepared, run: PlannedRun, job_id: str, batch: str | None) -> tuple[GradientJob, list[str]]:
     """開一份的資料夾：方案、設計設定、材料庫與搜尋設定的快照；回工作紀錄（還沒寫檔，開服務那一步才寫）與命令列參數。"""
-    directory = jobs._dir(job_id)
+    directory, content = jobs._dir(job_id), ready.content
     (directory / "root").mkdir(parents=True)
     (directory / "steps").mkdir()
     write_snapshot_atomic(directory / "scheme.json", content.scheme)
     for name, text in (("design.json", content.design), (USER_LIBRARY_NAME, content.library)):
         if text is not None:
             write_text_atomic(directory / name, text)
+    if ready.original is not None:
+        ready.original.save(directory)
     dispatch = dispatch_fingerprint(input_version=content.input_version, scheme_id=content.scheme_id, plan=run.plan, batch=batch,
                                     start_from=run.start_from)
     job = GradientJob(schema_version=DIRECT_JOB_VERSION, job_id=job_id, scheme_id=content.scheme_id, created_at=time.time(), plan=run.plan,

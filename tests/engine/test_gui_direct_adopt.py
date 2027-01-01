@@ -22,9 +22,9 @@ from aosr.gradient import folder_files
 from aosr.gui import gradient_direct, gradient_follow
 from aosr.gui.gradient_carry import ADOPTED_FILE
 from aosr.gui.gradient_follow import ADOPTED_FROM, GradientFollow, adopted_name
-from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
+from aosr.gui.gradient_jobs import AUTO_ORIGINAL_DIR, ActionRefused, GradientJobs
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, read_design, write_design
+from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, DesignSettings, read_design, write_design
 from aosr.gui.zone_result import derive_baseline
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials import library
@@ -36,9 +36,11 @@ from aosr.physics.third_octave_decay import ThirdOctaveDecay
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, PairResult, PurposeSettings, ResultOrigin, SchemeResult, Timings
 from aosr.reporting.scheme import Scheme, expected_pairs, pair_input_document
 from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
+from tests.engine._construction_preset_answers import FITTED_VPR_IDS
+from tests.engine._corner_zoning_2026_room import corner_design, treated_document
 from tests.engine._direct_gui_cases import (
     RUNS, DirectPage, _current_program, _direct_answer_zone, _direct_data, _direct_exported, _direct_folder, _direct_follow, _direct_forget_original,
-    _direct_jobs, _direct_press, _direct_recalculated, _direct_serve, _direct_zone,
+    _direct_jobs, _direct_press, _direct_recalculated, _direct_room, _direct_serve, _direct_zone,
 )
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, Record, _scheme
@@ -392,24 +394,439 @@ def test_adopt_remembers_the_wall_scattering_under_the_layer_the_search_put_on(t
     assert row.baseline_scattering == MaterialScattering.model_validate(own)
 
 
+# ---- 從採用過的方案再搜尋一次（#2260） ----
+
+OWN: Record = {"value": 0.42, "source": "考卷自填"}
+LINING: Record = {"value": 0.9, "source": "考卷自填"}
+
+
+def _lined(wall: object, sigma: float) -> Record:
+    layer = {"kind": "porous", "model": "komatsu", "material_class": "fibrous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": sigma}
+    return {"kind": "mounted_on_wall", "wall": wall, "layers": [layer]}
+
+
+def _cell(document: Record, zone_id: str) -> Record:
+    zones = cast(dict[str, list[Record]], cast(Record, document["scene"])["surface_zones_by_wall"])["x0"]
+    return next(zone for zone in zones if zone["id"] == zone_id)
+
+
+def _adopted_once(jobs: GradientJobs, launcher: FakeLauncher, name: str, answer: Record) -> tuple[Path, str]:
+    """``name`` 搜尋、重算、放進 04；``answer`` 是前牆 r0_c0 換成什麼。回工作資料夾與存成的方案名。"""
+    job_id = _direct_press(jobs, name)
+    folder = _direct_recalculated(jobs, launcher, job_id)
+    _direct_answer_zone(folder, "x0", "r0_c0", **answer)
+    return folder.parents[1], str(cast(Record, _direct_follow(jobs).adopt(job_id)["adopted"])["scheme_id"])
+
+
+@pytest.mark.parametrize("answer", ["lined again", "bare"])
+def test_an_adopted_result_can_be_searched_again_from_the_original_wall(tmp_path: Path, answer: str) -> None:
+    """採用過的方案再搜尋、再採用：開跑快照跟第一次一樣是原牆與它自己的散射，不搜的那一區貼著的從頭到尾不動，存著的兩個檔不改；
+    再採用只有一層、背後是原牆，「不貼」就是原牆，也不留上一次的散射紀錄。"""
+    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
+    source = data_dir / "schemes" / f"{NAME}.json"
+    wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    fixed = _lined(_cell(json.loads(source.read_bytes()), "r0_c1")["material"], 7000.0)
+    _direct_zone(source, "x0", "r0_c0", scattering=OWN)
+    _direct_zone(source, "x0", "r0_c1", material=fixed, scattering=LINING)
+    jobs = _direct_jobs(data_dir, launcher)
+    first, name = _adopted_once(jobs, launcher, NAME, {"material": _lined(wall, 16000.0), "scattering": LINING})
+    stored = [data_dir / kind / f"{name}.json" for kind in ("schemes", "designs")]
+    before = [path.read_bytes() for path in stored]
+    assert _cell(json.loads(before[0]), "r0_c0")["material"] == _lined(wall, 16000.0)
+
+    given: Record = {"material": _lined(wall, 9000.0), "scattering": LINING} if answer == "lined again" else {"material": wall, "scattering": OWN}
+    second, again = _adopted_once(jobs, launcher, name, given)
+    started = [json.loads((folder / "scheme.json").read_bytes()) for folder in (first, second)]
+    assert started[0]["scene"] == started[1]["scene"] and (_cell(started[1], "r0_c0")["material"], _cell(started[1], "r0_c0")["scattering"]) == (wall, OWN)
+    plans = [json.loads((folder / "job.json").read_bytes())["plan"] for folder in (first, second)]
+    # 存著的那一份逐位沒變、那一區還貼著：「照現在牆上貼的算一次」直接讀這個檔，算的還是牆上的貼層。
+    assert plans[0] == plans[1] and [path.read_bytes() for path in stored] == before
+
+    saved, design = _saved(data_dir, again), read_design(data_dir, again)
+    assert _zone_of(saved, "x0", "r0_c0").model_dump(mode="json") == given["material"]
+    assert _zone_of(saved, "x0", "r0_c1") == _zone_of(_saved(data_dir, NAME), "x0", "r0_c1")
+    assert design is not None and design.original_scheme_id == NAME
+    assert design.zones["x0"]["r0_c0"].mounted_wall_scattering == (MaterialScattering.model_validate(OWN) if answer == "lined again" else None)
+
+
+def _lined_source(data_dir: Path) -> object:
+    """來源方案 r0_c0 本來就貼著一層（散射是貼層的，原牆自己的記在設計設定裡），沒指原方案。回那一區背後的原牆。"""
+    source = data_dir / "schemes" / f"{NAME}.json"
+    wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 16000.0), scattering=LINING)
+    _set_cell(data_dir, mounted_wall_scattering=MaterialScattering.model_validate(OWN))
+    return wall
+
+
+def _set_cell(data_dir: Path, **changes: object) -> None:
+    """來源方案的設計設定裡 r0_c0 那一格換掉幾項。"""
+    design = read_design(data_dir, NAME)
+    assert design is not None
+    cell = design.zones["x0"]["r0_c0"].model_copy(update=changes)
+    write_design(data_dir, design.model_copy(update={"zones": {**design.zones, "x0": {**design.zones["x0"], "r0_c0": cell}}}), _saved(data_dir, NAME))
+
+
+def _compared(page: DirectPage, adopted: Record, zone_id: str = "r0_c0") -> tuple[Record, str]:
+    """04 分區附表裡那一區的一列，與整張表的說明。"""
+    shown = _zones(page, str(adopted["run_id"]), _saved(page.data_dir, str(adopted["scheme_id"])))
+    row, = (row for row in cast(list[Record], shown["rows"]) if row["zone"] == zone_id and row["changed"])
+    return row, _notes(shown)
+
+
+@pytest.mark.parametrize(("source_was", "edit"), [
+    ("lined", "untouched"), ("lined", "design"), ("lined", "neighbour"), ("lined", "lined later"), ("bare", "lined later")])
+def test_two_searches_compare_with_the_wall_the_first_one_started_from(tmp_path: Path, source_was: str, edit: str) -> None:
+    """沒指原方案，搜尋、採用、從採用的那一份再搜尋、再採用（#2260）：兩次 04 的原牆都是第一次開跑那一刻的牆。來源本來就貼著一層、
+    或第一次開跑之後才改（做法改固定、隔壁換材料、那一區貼上別的），都不會把舊的貼層或後來的樣子當原牆。"""
+    data_dir = _direct_data(tmp_path)
+    source = data_dir / "schemes" / f"{NAME}.json"
+    wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    if source_was == "lined":
+        assert _lined_source(data_dir) == wall
+    else:
+        _direct_zone(source, "x0", "r0_c0", scattering=OWN)
+    name = NAME
+    with _direct_serve(data_dir) as page:
+        for turn in (1, 2):
+            job_id = str(page.start(page.shown(name)).json()["job_id"])
+            assert page.jobs.get(job_id)["edited_since"] is False
+            folder = _direct_recalculated(page.jobs, page.launcher, job_id)
+            started = _cell(json.loads((folder.parents[1] / "scheme.json").read_bytes()), "r0_c0")
+            assert (started["material"], started["scattering"]) == (wall, OWN)
+            _direct_answer_zone(folder, "x0", "r0_c0", material=_lined(wall, 9000.0 + 1000.0 * turn), scattering=LINING)
+            if turn == 1 and edit == "design":
+                _set_cell(data_dir, mode="fixed")
+            elif turn == 1 and edit == "neighbour":
+                _direct_zone(source, "x0", "r1_c0", material=_constant(8888.0))
+            elif turn == 1 and edit == "lined later":
+                _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 30000.0), scattering=LINING)
+            before = source.read_bytes()
+            adopted = page.adopt(job_id).json()["adopted"]
+            name = adopted["scheme_id"]
+            row, notes = _compared(page, adopted)
+            assert row["baseline_detail"] == "固定阻抗；阻抗 1,646.4 Pa·s/m" and "沒有指原方案" not in notes, (turn, row["baseline_detail"])
+            frozen = _cell(json.loads((data_dir / "runs" / adopted["run_id"] / ORIGINAL_SNAPSHOT).read_bytes()), "r0_c0")
+            assert (frozen["material"], frozen["scattering"]) == (wall, OWN) and source.read_bytes() == before
+            carried = read_design(data_dir, name)
+            assert carried is not None and carried.zones["x0"]["r0_c0"].mounted_wall_scattering == MaterialScattering.model_validate(OWN)
+
+
+def test_a_lined_source_swapped_for_a_finished_product_is_compared_with_the_wall_behind(tmp_path: Path) -> None:
+    """來源那一區貼著一層、沒指原方案，搜尋把它整塊換成指定成品（#1742、#2260）：成品拆不出原牆，04 要拿拆掉貼層那一刻的房間比；
+    固定那一區貼著的不是搜尋換的，留在原牆那一邊。來源之後改過也一樣。"""
+    data_dir = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}})
+    source, wall = data_dir / "schemes" / f"{NAME}.json", _lined_source(data_dir)
+    kept = _lined(_cell(json.loads(source.read_bytes()), "r0_c1")["material"], 7000.0)
+    _direct_zone(source, "x0", "r0_c1", material=kept, scattering=LINING)
+    product = next(item for item in library.builtin_entries() if isinstance(item, library.FixedEntry)).surface_material()
+    with _direct_serve(data_dir) as page:
+        job_id = page.opened()
+        folder = _direct_recalculated(page.jobs, page.launcher, job_id)
+        _direct_answer_zone(folder, "x0", "r0_c0", material=product.model_dump(mode="json"), scattering=None)
+        _direct_zone(source, "x0", "r1_c0", material=_constant(8888.0))
+        reply = page.adopt(job_id).json()
+        row, notes = _compared(page, reply["adopted"])
+    assert row["baseline_detail"] == "固定阻抗；阻抗 1,646.4 Pa·s/m" and "沒有指原方案" not in notes and reply["baseline_warning"] is None
+    carried = read_design(data_dir, reply["adopted"]["scheme_id"])
+    assert carried is not None and carried.original_scheme_id is not None and carried.original_scheme_id != NAME
+    room = _saved(data_dir, carried.original_scheme_id)
+    assert _zone_of(room, "x0", "r0_c0").model_dump(mode="json") == wall and _zone_of(room, "x0", "r0_c1").model_dump(mode="json") == kept
+    assert _zone_of(room, "x0", "r1_c0") != _zone_of(_saved(data_dir, NAME), "x0", "r1_c0")
+
+
+def test_a_lined_source_keeps_the_original_a_person_pointed_at(tmp_path: Path) -> None:
+    """來源那一區貼著一層、人自己指了原方案：兩次採用都照帶那一份，不另外存房間；04 照那一份當時的檔比，之後人改了它，下一次照改過的。"""
+    data_dir = _direct_data(tmp_path)
+    wall, manual = _lined_source(data_dir), data_dir / "schemes" / "manual-room.json"
+    manual.write_text(_scheme().model_copy(update={"scheme_id": "manual-room"}).model_dump_json(), encoding="utf-8")
+    design = read_design(data_dir, NAME)
+    assert design is not None
+    write_design(data_dir, design.model_copy(update={"original_scheme_id": "manual-room"}), _saved(data_dir, NAME))
+    name = NAME
+    with _direct_serve(data_dir) as page:
+        for value, words in ((2222.0, "2,222"), (3333.0, "3,333")):
+            _direct_zone(manual, "x0", "r0_c0", material=_constant(value))
+            job_id = str(page.start(page.shown(name)).json()["job_id"])
+            folder = _direct_recalculated(page.jobs, page.launcher, job_id)
+            _direct_answer_zone(folder, "x0", "r0_c0", material=_lined(wall, 9000.0), scattering=LINING)
+            adopted = page.adopt(job_id).json()["adopted"]
+            name = adopted["scheme_id"]
+            carried = read_design(data_dir, name)
+            assert carried is not None and carried.original_scheme_id == "manual-room"
+            assert words in str(_compared(page, adopted)[0]["baseline_detail"])
+    assert not list((data_dir / "schemes").glob("*-base-*.json"))
+
+
+def test_a_corner_zone_starts_twice_from_its_own_scattering(tmp_path: Path) -> None:
+    """切了分區的斜牆跟六面同一套（#2260）：第一次貼上去時記住那一區原牆自己的散射，第二次開跑放得回來。"""
+    scheme = Scheme.model_validate(treated_document("x0", "front"))
+    data_dir, launcher = _direct_room(tmp_path / "data", scheme, DesignSettings.model_validate(corner_design("front"))), FakeLauncher()
+    source = data_dir / "schemes" / f"{scheme.scheme_id}.json"
+
+    def corner(document: Record) -> Record:
+        plan = cast(Record, cast(Record, document["scene"])["plan"])
+        return next(zone for zone in cast(dict[str, list[Record]], plan["corner_zones"])["front_left"] if zone["id"] == "auto1")
+
+    document = json.loads(source.read_bytes())
+    corner(document).update(scattering=OWN)
+    source.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
+    wall, jobs, name = corner(document)["material"], _direct_jobs(data_dir, launcher), scheme.scheme_id
+    for sigma in (16000.0, 9000.0):
+        job_id = _direct_press(jobs, name)
+        folder = _direct_recalculated(jobs, launcher, job_id)
+        started = json.loads((folder.parents[1] / "scheme.json").read_bytes())
+        assert (corner(started)["material"], corner(started)["scattering"]) == (wall, OWN), sigma
+        corner(started).update(material=_lined(wall, sigma), scattering=LINING)
+        _direct_exported(folder, scene=started["scene"])
+        name = str(cast(Record, _direct_follow(jobs).adopt(job_id)["adopted"])["scheme_id"])
+        carried = read_design(data_dir, name)
+        assert carried is not None and carried.zones["front_left"]["auto1"].mounted_wall_scattering == MaterialScattering.model_validate(OWN)
+        assert corner(json.loads((data_dir / "schemes" / f"{name}.json").read_bytes()))["material"] == _lined(wall, sigma)
+
+
+def test_a_backing_piece_keeps_its_own_scattering_across_two_searches(tmp_path: Path) -> None:
+    """背後換過材料庫一筆的區（#1330）：第一次貼上去之後，那一筆自己的散射也記得住，第二次從它開始；換之前的原牆照舊另記。
+    前面還能貼多深也一樣：上限照舊扣掉背後那一筆。"""
+    data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    source, piece = data_dir / "schemes" / f"{NAME}.json", {"value": 0.61, "source": "背後那一筆"}
+    entry = next(item for item in library.builtin_entries() if item.id == FITTED_VPR_IDS[0])
+    wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    material = library.fixed_surface(entry)
+    assert material is not None
+    _direct_zone(source, "x0", "r0_c0", material=material.model_dump(mode="json"), scattering=piece)
+    design = read_design(data_dir, NAME)
+    assert design is not None
+    document = json.loads(design.model_dump_json())
+    document["zones"]["x0"]["r0_c0"].update(backing_entry=entry.id, backing_wall=wall, backing_scattering=OWN, max_depth_m=0.3)
+    write_design(data_dir, type(design).model_validate(document), Scheme.model_validate_json(source.read_bytes()))
+    jobs = _direct_jobs(data_dir, launcher)
+    behind = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    first, name = _adopted_once(jobs, launcher, NAME, {"material": _lined(behind, 16000.0), "scattering": LINING})
+    second, again = _adopted_once(jobs, launcher, name, {"material": _lined(behind, 9000.0), "scattering": LINING})
+    started = [_cell(json.loads((folder / "scheme.json").read_bytes()), "r0_c0") for folder in (first, second)]
+    assert started[0] == started[1] and started[1]["scattering"] == piece
+    depths = [json.loads((folder / "job.json").read_bytes())["plan"]["max_depths"]["x0@r0_c0"] for folder in (first, second)]
+    assert depths[0] == depths[1] == pytest.approx(0.199)
+    carried = read_design(data_dir, again)
+    assert carried is not None and carried.zones["x0"]["r0_c0"].backing_scattering == MaterialScattering.model_validate(OWN)
+    row, = (row for row in derive_baseline(_saved(data_dir, again), settings=carried).zones if (row.wall, row.zone_id) == ("x0", "r0_c0"))
+    assert row.baseline_scattering == MaterialScattering.model_validate(OWN) and row.baseline.model_dump(mode="json") == wall
+
+
+# ---- 人指的跟程式指的分開記（#2260） ----
+
+KEPT, EDITED = "固定阻抗；阻抗 1,646.4 Pa·s/m", "固定阻抗；阻抗 3,333 Pa·s/m"
+
+
+def _rooms(data_dir: Path) -> list[str]:
+    """拆掉貼層那一刻另存的房間。"""
+    return sorted(path.stem for path in (data_dir / "schemes").glob("*-base-*.json"))
+
+
+def _link(data_dir: Path, name: str) -> str | None:
+    design = read_design(data_dir, name)
+    assert design is not None
+    return design.original_scheme_id
+
+
+def _round(page: DirectPage, name: str, wall: object, sigma: float = 9000.0) -> Record:
+    """``name`` 從預覽開跑、重算做完、前牆那一區貼上一層、放進 04。"""
+    started = page.start(page.shown(name))
+    assert started.status_code == 200, started.text
+    job_id = str(started.json()["job_id"])
+    folder = _direct_recalculated(page.jobs, page.launcher, job_id)
+    _direct_answer_zone(folder, "x0", "r0_c0", material=_lined(wall, sigma), scattering=LINING)
+    answer = page.adopt(job_id)
+    assert answer.status_code == 200, answer.text
+    return cast(Record, answer.json()["adopted"])
+
+
+def _single(page: DirectPage, name: str) -> Record:
+    """之後從首頁再單次計算一次那一份。"""
+    answer = page.client.post("/api/runs", json={"scheme_id": name})
+    assert answer.status_code == 200, answer.text
+    return {"scheme_id": name, "run_id": answer.json()["run_id"]}
+
+
+def _edit_room(data_dir: Path) -> str:
+    """把程式另存的那個房間的前牆改成 3333；回它的名字。"""
+    room, = _rooms(data_dir)
+    _direct_zone(data_dir / "schemes" / f"{room}.json", "x0", "r0_c0", material=_constant(3333.0))
+    return room
+
+
+@pytest.mark.parametrize("way", ["baseline", "design"])
+@pytest.mark.parametrize("where", ["source", "adopted"])
+def test_a_room_picked_by_hand_is_used_as_it_is_now(tmp_path: Path, where: str, way: str) -> None:
+    """程式另存的房間被人改過、再由人親手指定（「原本的房間」那一格或存設計設定）：照它現在的牆比，不退回當初封存的那一刻、
+    也不說開算後改過；之後再單次計算也是。採用過的那一份本來就指著同一個名字，人再指一次一樣算人指的。"""
+    data_dir = _direct_data(tmp_path)
+    wall = _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        first = _round(page, NAME, wall)
+        room, name = _edit_room(data_dir), NAME if where == "source" else str(first["scheme_id"])
+        assert _link(data_dir, name) == (None if where == "source" else room)
+        if way == "baseline":
+            picked = page.client.post(f"/api/gradient/schemes/{name}/baseline", json={"original_scheme_id": room})
+        else:
+            design = read_design(data_dir, name)
+            assert design is not None
+            picked = page.client.put(f"/api/designs/{name}", json=design.model_dump(mode="json") | {"original_scheme_id": room})
+        assert picked.status_code == 200, picked.text
+        again = _round(page, name, wall, 12000.0)
+        assert _link(data_dir, str(again["scheme_id"])) == room and _rooms(data_dir) == [room]
+        for run in (again, _single(page, str(again["scheme_id"]))):
+            row, notes = _compared(page, run)
+            assert row["baseline_detail"] == EDITED and "開算之後改過" not in notes, (row["baseline_detail"], notes)
+
+
+@pytest.mark.parametrize(("saved", "wanted"), [("depth only", KEPT), ("pointed away and back", EDITED)], ids=["depth only", "away and back"])
+def test_saving_on_the_zone_page_only_counts_as_picking_when_the_original_changes(tmp_path: Path, saved: str, wanted: str) -> None:
+    """分區頁連方案一起存：只改深度上限、原方案那一格照舊，仍是程式指的，房間之後被改也照當時的牆比；
+    把原方案換成別份再換回來，就是人指的，照現在的檔比。"""
+    data_dir = _direct_data(tmp_path)
+    wall = _lined_source(data_dir)
+    (data_dir / "schemes" / "manual-room.json").write_text(_scheme().model_copy(update={"scheme_id": "manual-room"}).model_dump_json(), encoding="utf-8")
+
+    def save(page: DirectPage, name: str, **changes: object) -> None:
+        design = read_design(data_dir, name)
+        assert design is not None
+        shown = page.client.get(f"/api/schemes/{name}").json()
+        sent = shown["scheme"] | {"zone_design": {"settings": design.model_dump(mode="json") | changes, "version": None}}
+        answer = page.client.put(f"/api/schemes/{name}", json=sent, headers={"if-match": shown["version"]})
+        assert answer.status_code == 200, answer.text
+
+    with _direct_serve(data_dir) as page:
+        name = str(_round(page, NAME, wall)["scheme_id"])
+        room = _edit_room(data_dir)
+        if saved == "depth only":
+            save(page, name, room_max_depth_m=0.3)
+        else:
+            save(page, name, original_scheme_id="manual-room")
+            save(page, name, original_scheme_id=room)
+        again = _round(page, name, wall, 12000.0)
+        assert _link(data_dir, str(again["scheme_id"])) == room
+        row, notes = _compared(page, again)
+        assert row["baseline_detail"] == wanted and ("開算之後改過" in notes) is (wanted == KEPT), (row["baseline_detail"], notes)
+
+
+@pytest.mark.parametrize("taken_by", ["the same room", "another room", "a broken file"])
+def test_a_saved_room_never_points_at_someone_elses_scheme(tmp_path: Path, taken_by: str) -> None:
+    """拆掉貼層的房間要另存，名字已經有人用：內容一樣就沿用；不一樣、讀不懂的不動它也不指它，換一個名字存。
+    04 與之後單次計算比的都是開跑那一刻的牆。"""
+    data_dir = _direct_data(tmp_path)
+    wall = _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        job_id = page.opened()
+        folder = _direct_recalculated(page.jobs, page.launcher, job_id)
+        _direct_answer_zone(folder, "x0", "r0_c0", material=_lined(wall, 9000.0), scattering=LINING)
+        started = (folder.parents[1] / "scheme.json").read_bytes()
+        name = f"{NAME}-base-{hashlib.sha256(started).hexdigest()[:8]}"
+        taken = data_dir / "schemes" / f"{name}.json"
+        taken.write_text(json.dumps(json.loads(started) | {"scheme_id": name}), encoding="utf-8")
+        if taken_by == "another room":
+            _direct_zone(taken, "x0", "r0_c0", material=_constant(8888.0))
+        elif taken_by == "a broken file":
+            taken.write_text("{半份", encoding="utf-8")
+        before = taken.read_bytes()
+        answer = page.adopt(job_id)
+        assert answer.status_code == 200, answer.text
+        adopted = answer.json()["adopted"]
+        wanted = name if taken_by == "the same room" else f"{name}-2"
+        assert _link(data_dir, adopted["scheme_id"]) == wanted and taken.read_bytes() == before
+        assert _rooms(data_dir) == sorted({name, wanted}) and _zone_of(_saved(data_dir, wanted), "x0", "r0_c0").model_dump(mode="json") == wall
+        for run in (adopted, _single(page, adopted["scheme_id"])):
+            row, notes = _compared(page, run)
+            assert row["baseline_detail"] == KEPT and "開算之後改過" not in notes, (row["baseline_detail"], notes)
+
+
+@pytest.mark.parametrize("source_was", ["bare", "lined"])
+def test_the_third_round_still_knows_the_wall_after_the_first_is_archived(tmp_path: Path, source_was: str) -> None:
+    """第一輪、第二輪都放進 04 之後，程式指的那一份被改成別面牆、第一輪那一份封存掉：第三輪不必回頭找第一輪，
+    照第二輪封存的牆比、照講那一份開算之後改過。"""
+    data_dir = _direct_data(tmp_path)
+    wall = _lined_source(data_dir) if source_was == "lined" else _cell(json.loads((data_dir / "schemes" / f"{NAME}.json").read_bytes()), "r0_c0")["material"]
+    with _direct_serve(data_dir) as page:
+        first = _round(page, NAME, wall)
+        second = _round(page, str(first["scheme_id"]), wall, 10000.0)
+        link = _link(data_dir, str(second["scheme_id"]))
+        assert link == (_rooms(data_dir)[0] if source_was == "lined" else NAME)
+        _direct_zone(data_dir / "schemes" / f"{link}.json", "x0", "r0_c0", material=_constant(8888.0))
+        answer = page.client.post(f"/api/schemes/{first['scheme_id']}/archive", json={})
+        assert answer.status_code == 200 and not (data_dir / "schemes" / f"{first['scheme_id']}.json").exists(), answer.text
+        third = _round(page, str(second["scheme_id"]), wall, 11000.0)
+        assert _link(data_dir, str(third["scheme_id"])) == link
+        row, notes = _compared(page, third)
+        assert row["baseline_detail"] == KEPT and "開算之後改過或刪掉了" in notes, (row["baseline_detail"], notes)
+
+
+def test_a_retried_adopt_of_a_lined_source_keeps_the_room_it_saved(tmp_path: Path) -> None:
+    """來源貼著一層，採用紀錄落盤前中斷，中間那個房間又被改過：再按一次接回同一筆、指同一份，不另存第二個房間。"""
+    data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    wall = _lined_source(data_dir)
+    jobs = _direct_jobs(data_dir, launcher)
+    job_id = _direct_press(jobs)
+    _direct_recalculated(jobs, launcher, job_id)
+    follow = _direct_follow(jobs)
+    _dies_before_its_record(follow, job_id)
+    mine, = _design_runs(data_dir, job_id)
+    room = _edit_room(data_dir)
+    adopted = cast(Record, follow.adopt(job_id)["adopted"])
+    assert adopted["run_id"] == mine and _rooms(data_dir) == [room] and _link(data_dir, str(adopted["scheme_id"])) == room
+    assert _cell(json.loads((data_dir / "runs" / mine / ORIGINAL_SNAPSHOT).read_bytes()), "r0_c0")["material"] == wall
+
+
+def test_a_scheme_adopted_before_this_record_existed_keeps_its_frozen_wall(tmp_path: Path) -> None:
+    """這一版之前放進 04 的方案沒有另外那份紀錄：從它再開跑，照存成它的那一跑封存的房間，來源之後改過的不算。"""
+    data_dir = _direct_data(tmp_path)
+    source = data_dir / "schemes" / f"{NAME}.json"
+    wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
+    with _direct_serve(data_dir) as page:
+        name = str(_round(page, NAME, wall)["scheme_id"])
+        (data_dir / AUTO_ORIGINAL_DIR / f"{name}.json").unlink()
+        _direct_zone(source, "x0", "r0_c0", material=_constant(8888.0))
+        again = _round(page, name, wall, 12000.0)
+        assert _link(data_dir, str(again["scheme_id"])) == NAME and _compared(page, again)[0]["baseline_detail"] == KEPT
+
+
+def test_an_unreadable_record_stops_the_next_search_until_someone_picks(tmp_path: Path) -> None:
+    """程式記的那一份壞了：預覽講明、不默默改拿現在的檔比；人選好原本的房間之後照選的開。"""
+    data_dir = _direct_data(tmp_path)
+    wall = _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        name = str(_round(page, NAME, wall)["scheme_id"])
+        (data_dir / AUTO_ORIGINAL_DIR / f"{name}.json").write_text("{半份", encoding="utf-8")
+        refused = page.plan(name)
+        assert refused.status_code in (400, 409) and "原牆讀不出來" in refused.text and "原本的房間" in refused.text, refused.text
+        picked = page.client.post(f"/api/gradient/schemes/{name}/baseline", json={"original_scheme_id": _edit_room(data_dir)})
+        assert picked.status_code == 200, picked.text
+        assert _compared(page, _round(page, name, wall))[0]["baseline_detail"] == EDITED
+
+
 # ---- 「結果頁會把哪些區當成沒動」 ----
 
 def _warned(jobs: GradientJobs) -> object:
     return gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())["baseline_warning"]
 
 
-def test_the_warning_is_the_same_before_during_and_after_until_an_original_is_named(tmp_path: Path) -> None:
-    """固定區整塊換過、又沒指原方案：預覽、明細講同一句；放進 04 自動指好就不講，指的那一格被清掉又照講，人替它指了就停。"""
+@pytest.mark.parametrize("source_was", ["bare", "lined"])
+def test_the_warning_is_the_same_before_during_and_after_until_an_original_is_named(tmp_path: Path, source_was: str) -> None:
+    """固定區整塊換過、又沒指原方案：預覽、明細講同一句；放進 04 自動指好就不講，指的那一格被清掉又照講，人替它指了就停。
+    來源本來就貼著一層（#2260）也一樣：放進 04 之前，開跑快照不先填一個還沒存的名字，也不先長出那一份方案。"""
     data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
+    if source_was == "lined":
+        _lined_source(data_dir)
     entry = next(item for item in library.builtin_entries() if isinstance(item, library.FixedEntry))
     _direct_zone(data_dir / "schemes" / f"{NAME}.json", "x0", "r0_c1", material=entry.surface_material().model_dump(mode="json"))
     jobs = _direct_jobs(data_dir, launcher)
     warning = str(_warned(jobs))
     assert warning.startswith("設計設定沒有指原方案") and f"「{entry.label}」" in warning and "r0_c1" in warning
     job_id = _direct_press(jobs)
+    assert json.loads((jobs.root / job_id / "design.json").read_bytes())["original_scheme_id"] is None
+    assert _direct_follow(jobs).detail(job_id)["baseline_warning"] == warning
     _direct_recalculated(jobs, launcher, job_id)
     follow = _direct_follow(jobs)
-    assert follow.detail(job_id)["baseline_warning"] == warning
+    assert follow.detail(job_id)["baseline_warning"] == warning and not _rooms(data_dir)
     name = str(cast(Record, follow.adopt(job_id)["adopted"])["scheme_id"])
     assert follow.detail(job_id)["baseline_warning"] is None
     _direct_forget_original(data_dir, name)

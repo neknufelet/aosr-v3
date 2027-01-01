@@ -35,9 +35,9 @@ from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, NamedTuple
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -73,7 +73,7 @@ from aosr.gui.gradient_page import page_busy, page_run
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
-    gpu_arguments, library_depth_targets, plan_search,
+    gpu_arguments, library_depth_targets, plan_search, wall_start,
 )
 from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
 from aosr.gui.material_curves import range_check
@@ -99,7 +99,10 @@ from aosr.gui.systemd_launcher import (
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import face_words
 from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
-from aosr.gui.zone_design import NAME, DesignSettings, moved_text, moved_zones, read_design, read_places, write_design
+from aosr.gui.zone_design import (
+    NAME, DesignSettings, chosen_original, chosen_relative, moved_text, moved_zones, read_design, read_places, write_design,
+)
+from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.gui.zone_limits import DepthTargets
 from aosr.materials.library import LibraryEntry, fixed_surface, load_user_library
 from aosr.materials.search_library import (
@@ -191,6 +194,45 @@ def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
                     return None
                 selected.update(zone.allowed)
     return frozenset(selected)
+
+
+AUTO_ORIGINAL_FILE: Final = "auto-original.json"  # 工作資料夾裡的那一份；沒有這個檔就照設計設定那一格
+AUTO_ORIGINAL_DIR: Final = "gradient-originals"  # 放進 04 存成的方案各一份，不在工作與計算的資料夾裡：封存哪一輪都不會帶走別輪要用的
+
+
+class AutoOriginal(BaseModel):
+    """原牆是**程式**定的時候，另外記的那一份事實（#2260）：指哪一份方案、那一刻的房間全文。人指的原方案只寫在設計設定那一格，
+    不會有這一份；兩件事分開記，不靠名字像不像去猜。
+
+    - 工作資料夾裡的：開跑那一刻就定案，放進 04 只讀自己這一份，不回頭追更早的幾輪。``original_scheme_id`` 是 None 表示來源貼著一層、
+      拆掉才開跑，那個房間還沒有存成方案，放進 04 時才另存。
+    - ``gradient-originals/`` 裡的：放進 04 存成的那一份方案，原方案是程式替它指的；下一輪從它開跑時照抄這個房間。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    schema_version: Literal["aosr.gui.auto_original.v1"] = "aosr.gui.auto_original.v1"
+    scheme_id: str
+    original_scheme_id: str | None
+    room: str = Field(min_length=1)
+
+    def save(self, job_folder: Path) -> None:
+        write_text_atomic(job_folder / AUTO_ORIGINAL_FILE, self.model_dump_json())
+
+
+def read_auto_original(path: Path) -> AutoOriginal:
+    """讀一份 :class:`AutoOriginal`；讀不懂就停下講明，不改照現在的檔當沒事。"""
+    try:
+        return AutoOriginal.model_validate_json(path.read_bytes())
+    except ValidationError as error:
+        raise ActionRefused("程式替這一份記下的原牆讀不出來，接著算會比到別面牆；先在「原本的房間」選好是哪一份，再重新開跑") from error
+
+
+class StartInputs(NamedTuple):
+    """開跑要交出去的那一份：快照文字、方案、設計設定；``original`` 是程式替它定的原牆（人指了、或照來源現在這一份就好的是 None）。"""
+
+    text: str
+    scheme: Scheme
+    design: DesignSettings | None
+    original: AutoOriginal | None
 
 
 class GradientJobs:
@@ -299,6 +341,11 @@ class GradientJobs:
         return load_material_gradient_settings(self.settings_path or config_path("material_gradient.toml"))
 
     def inputs(self, scheme_id: str) -> tuple[str, Scheme, DesignSettings | None]:
+        """開跑要交出去的那一份：快照文字、方案、設計設定。"""
+        return self.start_inputs(scheme_id)[:3]
+
+    def start_inputs(self, scheme_id: str) -> StartInputs:
+        """:meth:`inputs` 那三樣，加上這一跑的原牆是不是程式定的（:class:`AutoOriginal`）。存著的兩個檔只讀，補的、拆的都只在這一份裡。"""
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
         with self.scheme_lock:
@@ -310,16 +357,53 @@ class GradientJobs:
             text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
             places = read_places(self.data_dir, scheme_id) if design is not None else None
+            original = self._auto_original(scheme_id, design)
         scheme = checked_scheme(json.loads(text))
         moved = moved_zones(design, scheme, places) if design is not None else []
         if moved:
             # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
             raise ValueError("設計設定跟方案對不上（" + "；".join(moved_text(*pair) for pair in moved) + "），先在立面圖重存每一區的做法")
+        # 最佳化材料的區已經貼著一層（放進 04 過的方案）：開跑快照照背後那面原牆寫（#2260），所以斜牆跟側牆補的也是原牆。
+        stored = scheme
+        bare, design = wall_start(stored, design)
         # 沒填低頻軸補正式擺位搜尋軸、斜牆照側牆補材質（:mod:`aosr.gui.scheme_snapshot`，03 頁底的草稿也走這一套）；
         # 都不用補就是同一個物件，快照照原檔位元組。方案檔本身不改。
-        if (snapshot := snapshot_scheme(scheme, self.capabilities)) is not scheme:
+        if (snapshot := snapshot_scheme(bare, self.capabilities)) is not scheme:
             scheme, text = snapshot, snapshot.model_dump_json()
-        return text, scheme, design
+        if design is not None and bare is not stored and design.original_scheme_id is None:
+            original = AutoOriginal(scheme_id=scheme_id, original_scheme_id=None, room=text)
+        return StartInputs(text, scheme, design, original)
+
+    def _auto_original(self, scheme_id: str, design: DesignSettings | None) -> AutoOriginal | None:
+        """``scheme_id`` 現在指的原方案是不是放進 04 那時程式替它指的；是就回那時的房間。沒指、人指的、查不到紀錄都回 None
+        （照指的那一份現在的檔）。呼叫端拿著存方案的鎖。"""
+        link, path = None if design is None else design.original_scheme_id, self.data_dir / AUTO_ORIGINAL_DIR / f"{scheme_id}.json"
+        own_files(self.data_dir, [path, self.data_dir / chosen_relative(scheme_id)])
+        if link is None or chosen_original(self.data_dir, scheme_id, link):
+            return None
+        if path.is_file():
+            kept = read_auto_original(path)
+            return kept if kept.original_scheme_id == link else None
+        room = self._adopted_room(scheme_id, link)
+        return None if room is None else AutoOriginal(scheme_id=scheme_id, original_scheme_id=link, room=room)
+
+    def _adopted_room(self, scheme_id: str, link: str) -> str | None:
+        """這一版之前放進 04 的方案沒有另外記：只看存成它的那一跑，當時沒指原方案（程式指了來源）、封存的就是 ``link`` 才算。"""
+        for path in sorted(self.root.glob(f"{scheme_id[-8:]}*/{ADOPTED_FILE}")):
+            try:
+                adoption = json.loads(path.read_text(encoding="utf-8"))
+                run_id = str(adoption["run_id"])
+                if adoption["scheme_id"] != scheme_id or not JOB_ID.fullmatch(run_id):
+                    continue
+                run = self.data_dir / "runs" / run_id
+                asked, kept = (DesignSettings.model_validate_json(item.read_bytes()).original_scheme_id
+                               for item in (path.parent / "design.json", run / DESIGN_SNAPSHOT))
+                room = (run / ORIGINAL_SNAPSHOT).read_text(encoding="utf-8")
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if asked is None and kept == link and room:
+                return room
+        return None
 
     # ---- 工作檔 ----
 
@@ -636,7 +720,7 @@ class GradientJobs:
             scheme = checked_scheme(json.loads((schemes / f"{scheme_id}.json").read_text(encoding="utf-8")))
             design = read_design(self.data_dir, scheme_id) or DesignSettings(scheme_id=scheme_id)
             # 只改原方案這一格：每一區的位置那一份原樣不動，不替沒重看過的做法蓋上現在的切法。
-            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme, stamp=False)
+            write_design(self.data_dir, design.model_copy(update={"original_scheme_id": original}), scheme, stamp=False, chosen=True)
         return {"scheme_id": scheme_id, "original_scheme_id": original}
 
     def _completion_snapshot(self, job: GradientJob) -> FolderSnapshot:

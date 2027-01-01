@@ -11,6 +11,7 @@
 
 ``original_scheme_id``（選填）：這份設計是從哪一份方案切出來的。結果頁「改善多少」的原牆基準照它那一份的材料
 鋪到這一套切法（見 ``zone_result``）；沒填就拆掉每一區加貼的層。寫入時那份方案要在、而且不能是自己。
+這一格是人指的還是放進 04 時程式替它指的，另記在 ``designs/chosen-original/``（:func:`chosen_original`，#2260），不看名字猜。
 
 深度上限三層（#1082 段 1-4，全部選填、單位公尺、都要大於 0）：``room_max_depth_m`` 房間預設、``wall_max_depth_m``
 每面牆、``ZoneDesign.max_depth_m`` 每一區。一區實際的上限取三層裡最小的那一個，並記得是哪一層擋的
@@ -416,8 +417,35 @@ def read_design(data_dir: Path, scheme_id: str) -> DesignSettings | None:
     return settings
 
 
-def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True) -> list[tuple[Path, str]]:
-    """要寫的檔與內容，照寫的先後：設計設定，再來（``stamp``）照這一刻的方案記的分區位置（:func:`places_relative`）。
+def chosen_relative(scheme_id: str) -> Path:
+    """「原方案是人指的」那一份記號（#2260），跟設計設定檔分開存：設計設定檔格式不動。"""
+    return Path("designs") / "chosen-original" / f"{scheme_id}.json"
+
+
+def chosen_original(data_dir: Path, scheme_id: str, original: str) -> bool:
+    """``scheme_id`` 指 ``original`` 是不是人指的（有記號）。放進 04 存成的方案，原方案是程式替它指的，人再指一次（就算名字一樣）
+    才有記號。記號讀不懂也算人指的：程式從來不寫它。"""
+    try:
+        kept: object = json.loads((data_dir / chosen_relative(scheme_id)).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return not isinstance(kept, dict) or kept.get("original_scheme_id") == original
+
+
+def _names_original(data_dir: Path, settings: DesignSettings) -> bool:
+    """這一次存檔把原方案換成另一份了嗎（跟檔裡現在那一份比；還沒有設計設定檔的不算換，讀不懂的算換）。"""
+    try:
+        stored = read_design(data_dir, settings.scheme_id)
+    except (OSError, ValueError):
+        return True
+    return stored is not None and stored.original_scheme_id != settings.original_scheme_id
+
+
+def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True, chosen: bool = False) -> list[tuple[Path, str]]:
+    """要寫的檔與內容，照寫的先後：設計設定，再來（``stamp``）照這一刻的方案記的分區位置（:func:`places_relative`），
+    最後是「原方案是人指的」記號（:func:`chosen_relative`）：``chosen``（這一次就是來指原方案的），或這一次換了原方案才有。
     對不上方案就丟 ValueError、一份都不給。跟方案一起存（``scheme_store``）與單獨存（:func:`write_design`）共用這一份。"""
     problems = mismatches(settings, scheme)
     if problems:
@@ -425,18 +453,21 @@ def design_files(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, st
     files = [(data_dir / design_relative(settings.scheme_id), settings.model_dump_json())]
     if stamp:
         files.append((data_dir / places_relative(settings.scheme_id), json.dumps(zone_places(scheme), ensure_ascii=False, sort_keys=True)))
+    if settings.original_scheme_id is not None and (chosen or _names_original(data_dir, settings)):
+        files.append((data_dir / chosen_relative(settings.scheme_id), json.dumps({"original_scheme_id": settings.original_scheme_id})))
     return files
 
 
 def write_design(data_dir: Path, settings: DesignSettings, scheme: Scheme, *, stamp: bool = True,
-                 after_journal: Callable[[], str] | None = None) -> str | None:
+                 after_journal: Callable[[], str] | None = None, chosen: bool = False) -> str | None:
     """先核對方案再整份換上；對不上就丟 ValueError、不寫。
 
     設計設定寫好之後才照這一刻的方案寫分區位置（:func:`places_relative`）。``stamp=False`` 位置那一份原樣不動（沒有就照樣沒有）：
-    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。
-    兩份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄並持鎖（:func:`hold_swaps`）；位置那一步失敗，
+    只改設計設定別的欄、沒重看每一區做法的呼叫端用，免得把舊做法蓋章成新切法的。``chosen``：指名存這一份的原方案
+    （PUT /api/designs、「原本的房間」那一格），名字跟原本一樣也記成人指的（#2260）。
+    幾份是同一件事（第五步 5b 5-10、第二步 g1 2-14）：換第一份之前先記「換到一半」紀錄並持鎖（:func:`hold_swaps`）；位置那一步失敗，
     已換上的做法放回原本的、丟一句白話（修前留著新做法配舊位置，讀的人把新做法當成移過的區拿掉）；行程在中間停掉的，重開網頁時放回。"""
-    files = design_files(data_dir, settings, scheme, stamp=stamp)
+    files = design_files(data_dir, settings, scheme, stamp=stamp, chosen=chosen)
     for target, _text in files:
         target.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -915,7 +946,7 @@ class DesignHandlers:
                 places, broken = places_or_broken(self.data_dir, name)  # 壞檔先不動：改名留著挪到寫紀錄之後
                 if moved_zones(settings, scheme, places):
                     return _error(f"方案「{name}」的切區{STALE_WORDS}", 409)
-                rebuilt = write_design(self.data_dir, settings, scheme,
+                rebuilt = write_design(self.data_dir, settings, scheme, chosen=True,
                                        after_journal=(lambda: set_aside_broken_places(self.data_dir, name)) if broken else None)
                 return JSONResponse(design_saved(self.data_dir, name, settings, scheme) | ({"notice": rebuilt} if rebuilt else {}))
         except FileNotFoundError as exc:

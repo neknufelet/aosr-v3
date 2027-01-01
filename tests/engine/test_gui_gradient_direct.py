@@ -805,12 +805,24 @@ def _on_wall(zones: dict[str, list[Record]]) -> None:
     zones["x0"][1]["material"] = mounted().model_dump(mode="json")
 
 
-def test_a_zone_that_already_has_something_on_it_is_refused_in_words(page: Page) -> None:
-    """要搜的那一區已經貼著材料：400、講哪一面哪一區；沒有預覽存檔、沒有工作、不改走別的算法。"""
+def test_a_zone_that_already_has_something_on_it_starts_from_the_wall_behind(page: Page) -> None:
+    """要搜的那一區已經貼著材料（放進 04 過的方案，#2260）：預覽、開跑都收，計畫、輸入版本與交給命令列的那一份方案都跟
+    從沒貼過的相同；存著的方案與設計設定一個位元組都沒動，也不會因此說「開跑之後改過」。"""
+    _scheme(page, lambda zones: None)
+    bare = page.shown()
     _scheme(page, _on_wall)
-    message = str(_error(page.plan(), 400, "unsupported")["message"])
-    assert "前牆" in message and "已經貼著材料" in message and "x0@a" not in message
-    assert not (page.data_dir / "gradient-plans").exists() and page.launcher.launched == []
+    stored = [page.data_dir / kind / f"{ROOM}.json" for kind in ("schemes", "designs")]
+    before = [path.read_bytes() for path in stored]
+    shown = page.shown()
+    assert (shown["input_version"], shown["plan_id"], shown["plan"]) == (bare["input_version"], bare["plan_id"], bare["plan"])
+    job_id = str(page.start(shown).json()["job_id"])
+    snapshot_, on_disk = (json.loads(raw)["scene"]["surface_zones_by_wall"] for raw in (
+        (page.data_dir / "gradient" / job_id / "scheme.json").read_bytes(), before[0]))
+    assert on_disk["x0"][1]["material"]["kind"] == "mounted_on_wall"
+    assert snapshot_["x0"][1]["material"] == on_disk["x0"][1]["material"]["wall"]
+    assert {wall: zones for wall, zones in snapshot_.items() if wall != "x0"} == {wall: zones for wall, zones in on_disk.items() if wall != "x0"}
+    assert [path.read_bytes() for path in stored] == before
+    assert page.client.get(f"{JOBS}/{job_id}").json()["edited_since"] is False
 
 
 def _fixed_slab(zones: dict[str, list[Record]]) -> None:

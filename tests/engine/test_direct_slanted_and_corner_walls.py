@@ -629,6 +629,22 @@ def test_a_deep_material_on_a_zone_too_narrow_to_hold_it_is_refused(place: str) 
         _refused_as_narrow(scheme, _searching(scheme, starts | {out: GAP50}), out)
 
 
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_a_lining_on_a_zone_too_narrow_to_hold_it_is_still_named(tmp_path: Path, switch: str) -> None:
+    """切角只留一絲在房裡、貼著一層的搜尋區（#2260 不放寬）：左右對稱開著關著都照舊點名太窄拒收，不說成對稱的問題。"""
+    from aosr.gui.zone_design import DesignSettings
+    from tests.engine._direct_gui_cases import _direct_room, _direct_serve
+    from tests.engine._zone_symmetry_room import searching
+
+    cut, wall, cells = NARROW["tail"]
+    scheme = _cut_room({wall: cells}, {f"{wall}@out": CLOTH_70MM}, cut=cut)
+    design = searching({wall: ["in", "out"]}, scheme_id=scheme.scheme_id, **({} if switch == "on" else {"left_right_symmetry": "off"}))
+    with _direct_serve(_direct_room(tmp_path / "data", scheme, DesignSettings.model_validate(design))) as page:
+        refused = page.plan(scheme.scheme_id)
+    said = refused.json()["error"]["message"]
+    assert refused.status_code == 400 and "「out」" in said and "在房間裡太窄" in said and "左右對稱" not in said, said
+
+
 @pytest.mark.parametrize("place", ["box", "tail"])
 def test_the_formal_run_refuses_the_same_narrow_zone(place: str) -> None:
     """同一間房直接交給正式 04（長方形與切角各走各的路）：也是這一區、也是同一個原因。"""
