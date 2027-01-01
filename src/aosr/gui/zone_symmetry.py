@@ -39,10 +39,10 @@ from aosr.gradient.boundary import is_corner_surface, scheme_patch_keys, surface
 from aosr.gui.wall_words import LEFT_OF, OPPOSITE, wall_words
 from aosr.gui.zone_areas import Triangle, ZoneAreas, ZoneKey, zone_areas
 from aosr.geometry.room_shell import Vec3
-from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, effective_modes
+from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, corner_zone_cells, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
 from aosr.physics.report_plan import ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
 from aosr.geometry.zone_fill import is_fill_id
 from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
 
@@ -619,13 +619,16 @@ def _other_wall(frame: Frame, wall: str, zone: ZoneFrame) -> str:
 def _backing_differs(scheme: Scheme, design: DesignSettings | None, first: ZoneFrame, second: ZoneFrame) -> str | None:
     """兩區背後換的不一樣（#1330：一區換成材料庫那一筆、另一區照原牆，或換的不是同一筆）就不綁：
     引擎綁的是前面那幾層，背後不同時兩區聽起來本來就不一樣。"""
+    # 切了分區的斜牆不在六面那一份裡，另外接上（同 ``gradient_plan._zone_materials``，#2260）。
+    placed: dict[str, tuple[SurfaceZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}), **dict(corner_zone_cells(scheme))}
+
     def backing(zone: ZoneFrame) -> tuple[str, object] | None:
         _, separator, key = zone.surface.partition("@")
         key = key if separator else WHOLE_WALL_KEY
         item = design.zones.get(zone.wall, {}).get(key) if design is not None else None
         if item is None or item.backing_entry is None:
             return None
-        found = next((part.material for part in (scheme.scene.surface_zones_by_wall or {}).get(zone.wall, ())
+        found = next((part.material for part in placed.get(zone.wall, ())
                       if (part.id if isinstance(part, RectangleZone) else WHOLE_WALL_KEY) == key), None)
         return item.backing_entry, found  # 同一個代號、方案裡存的那一份也要一樣（材料庫那一筆存檔後改過就不一樣）
     return "兩區背後不一樣" if backing(first) != backing(second) else None

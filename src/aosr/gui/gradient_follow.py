@@ -15,6 +15,15 @@
   當時匯出的方案，沒有終點的照選定結果重建一份，存成新方案 ``<原方案>-recalc-<來源識別前 8 碼>`` 再開一般計算；鎖與收據都在
   新位置（``gradient-04/<來源識別>/``），同一份來源按幾次都是同一筆。資料不全只列缺哪幾樣，不回填舊終點。
 
+放進 04 時新方案要不要指原方案，只看這一跑開跑那一刻記在自己工作資料夾裡的兩件事，不回頭讀可能已經改過的來源檔（#2260）：
+
+- 開跑時已經指了原方案：照指（多輪搜尋都對到同一間原房）；
+- 沒指、來源整間都還是裸牆：來源就是原牆，自動指它並封存開跑那一刻的房間（#1742）；
+- 沒指、來源已經有任何處理（``DirectPlan.source_was_treated``：不管搜不搜，任一區貼著一層、或整區是材料庫的成品；新房間預設
+  的一般硬牆面這類原有牆面不算）：來源不是原牆，不指它。貼著的區照舊拆貼層找原牆，整區換成成品的拆不出來，就照下一段點名提醒。
+
+帶過去的設計設定要跟開跑那一刻記的雜湊對得上（``DirectPlan.design_sha256``），換成別份的一律不收：它決定原方案指哪一份。
+
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
 #1128；預覽同一句），不替使用者猜原牆：存成方案照舊只帶設計設定的原方案，不退回指搜尋起點那一份（那一份已經放了
@@ -55,12 +64,12 @@ from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
 from aosr.gui.gradient_jobs import JOB_ID, ActionRefused, GradientJobs, public_coverage_failure
-from aosr.gui.gradient_plan import PlanRefused
+from aosr.gui.gradient_plan import DirectPlan, PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
-    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, design_relative, read_design, unfinished_words, write_design,
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, corner_zone_cells, design_relative, read_design, unfinished_words, write_design,
 )
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
@@ -508,14 +517,23 @@ class GradientFollow:
         _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
+    def _started_treated(self, job_id: str) -> bool:
+        """這一跑的來源是不是已經動過牆（開跑那一刻記在工作紀錄裡，#2260）；以前的工作沒記，照舊當沒動過。"""
+        plan = self.gradient._job(job_id).plan
+        return isinstance(plan, DirectPlan) and (plan.source_was_treated or plan.source_was_peeled)
+
     def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
-        """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的兩種情況。"""
+        """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的幾種情況。"""
         snapshot = self._job_dir(job_id) / "design.json"
         if not snapshot.is_file():
             # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
             # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
             raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
-        job_design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+        content, plan = snapshot.read_bytes(), self.gradient._job(job_id).plan
+        if isinstance(plan, DirectPlan) and plan.design_sha256 and hashlib.sha256(content).hexdigest() != plan.design_sha256:
+            # 換成別次開跑的那一份也讀得進來，會把原牆指到別間房（#2260）；以前開的工作沒記雜湊，照舊收。
+            raise ActionRefused("這一跑的設計設定快照（design.json）跟開跑那一刻的不同：原牆會指錯，不拿去算結果頁；重跑一次再放進 04")
+        job_design = DesignSettings.model_validate_json(content)
         # 這個新名字還留著「換到一半」紀錄（還沒放回原本的）：在寫任何檔之前就拒絕。修前方案檔先建好才輪到做法那一支被擋，
         # 留下沒有做法的半套方案；做法檔已經在時整段不經 write_design，照樣開算、記採用（新乙第四輪第 1 條）。
         words = unfinished_words(self.gradient.data_dir, name)
@@ -568,7 +586,7 @@ class GradientFollow:
             raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
         scheme = Scheme.model_validate(document)
         job_design = self._adopt_design(job_id, name)
-        auto_original = job_design.original_scheme_id is None
+        auto_original = job_design.original_scheme_id is None and not self._started_treated(job_id)
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
         if not _create_new(path, scheme.model_dump_json()) and \
@@ -628,7 +646,8 @@ class GradientFollow:
 
 
 def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
-    walls = scheme.scene.surface_zones_by_wall or {}
+    """（牆, 區代號）→ 那一區；切了分區的斜牆也算，鍵是（角名, 區代號）。"""
+    walls: dict[str, tuple[SurfaceZone, ...]] = {**(scheme.scene.surface_zones_by_wall or {}), **dict(corner_zone_cells(scheme))}
     return {(wall, zone.id if isinstance(zone, RectangleZone) else WHOLE_WALL_KEY): zone
             for wall, zones in walls.items() for zone in zones}
 
@@ -636,7 +655,8 @@ def _zones_by_key(scheme: Scheme) -> dict[tuple[str, str], SurfaceZone]:
 def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path) -> DesignSettings:
     """終點在搜尋區貼了一層：那一區朝房間的散射換成貼上去那一層的，原牆自己帶的散射記進 ``mounted_wall_scattering``
     （沒指原方案時拆掉貼層的原牆基準照它放回；修前沒記，掉回整面或預設值。Fable 第三批 L4）。
-    開跑那一刻那一區本來就是貼層、或設計設定已記了背後原牆或原牆散射的，照原樣。"""
+    從這份方案再搜尋一次時也照它放回（#2260），所以背後換過的區也記：記的是背後那一筆自己的散射，原牆的在 ``backing_scattering``。
+    開跑那一刻那一區本來就是貼層、或設計設定已記了原牆散射的，照原樣。"""
     try:
         started = _zones_by_key(Scheme.model_validate_json(started_path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -646,7 +666,7 @@ def _own_scattering(design: DesignSettings, adopted: Scheme, started_path: Path)
     for wall, cells in zones.items():
         for zone_id, cell in cells.items():
             now, was = adopted_zones.get((wall, zone_id)), started.get((wall, zone_id))
-            if (cell.backing_wall is None and cell.mounted_wall_scattering is None and now is not None and was is not None
+            if (cell.mounted_wall_scattering is None and now is not None and was is not None
                     and isinstance(now.material, MountedOnWall) and not isinstance(was.material, MountedOnWall)
                     and was.scattering is not None):
                 cells[zone_id] = cell.model_copy(update={"mounted_wall_scattering": was.scattering})
