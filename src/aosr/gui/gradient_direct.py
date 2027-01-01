@@ -72,7 +72,7 @@ from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_limits import DepthTargets, zone_words
-from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library
+from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.materials.search_library import SearchMaterials, user_fixed_entries
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_slab_room
@@ -460,7 +460,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
     kept_design = None if design is None else design.model_dump_json()
     plan = DirectPlan.model_validate({
         **dict(base), "source_was_peeled": bool(peeled), "peeled_surfaces": peeled,
-        "source_was_treated": bool(peeled) or source_treated(scheme, design, (*builtin_entries(), *entries)),
+        "source_was_treated": bool(peeled) or source_treated(scheme, design, entries),
         "design_sha256": hashlib.sha256((kept_design or "").encode("utf-8")).hexdigest()})
     names = wall_words(scheme) | CORNER_WORDS
     places = {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces}

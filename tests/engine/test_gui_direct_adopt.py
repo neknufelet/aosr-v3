@@ -25,6 +25,7 @@ from aosr.gui.gradient_follow import ADOPTED_FROM, GradientFollow, adopted_name
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import DirectPlan
 from aosr.gui.gradient_records import dispatch_fingerprint
+from aosr.gui.input_setup import NEW_ROOM_SURFACE, on_hard_walls
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, DesignSettings, read_design, write_design
 from aosr.gui.zone_result import derive_baseline
@@ -130,6 +131,7 @@ def test_adopt_refuses_an_answer_it_cannot_trust_and_saves_nothing(tmp_path: Pat
                 update={"original_scheme_id": "previous"}).model_dump_json(), encoding="utf-8")
         answer = page.adopt(job_id)
         assert answer.status_code in (400, 409) and said in answer.json()["error"], answer.text
+        assert answer.status_code == 409 or "design snapshot" not in broken
         assert _nothing_saved(data_dir, job_id) and not (data_dir / "schemes" / f"{adopted_name(NAME, job_id)}.json").exists()
 
 
@@ -596,6 +598,31 @@ def test_a_search_recorded_before_is_still_known_as_the_same_search(tmp_path: Pa
     _as_recorded_before(jobs, job_id)
     action, = cast(list[Record], gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())["actions"])
     assert action["id"] == "rerun" and action["confirmation_id"] is not None
+
+
+@pytest.mark.parametrize("picked", [False, True], ids=["new room", "one wall picked by hand"])
+def test_a_new_room_of_ordinary_hard_walls_is_still_its_own_original(tmp_path: Path, picked: bool) -> None:
+    """開新房間的預設牆（材料庫的一般硬牆面）是原有牆面、不是成品（#2025、#2260）：什麼都沒貼的房間照舊自動指回去，搜尋整區換成成品，04 算得出
+    原本那面牆。有一面是人在 03 從材料庫換上去的（設計設定記著那一筆），就算動過牆，不自動指、照實點名。"""
+    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
+    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
+    source, document = data_dir / "schemes" / f"{NAME}.json", _scheme().model_dump(mode="json")
+    hard = on_hard_walls(_scheme("whole")).model_dump(mode="json")["scene"]["surface_zones_by_wall"]["x0"][0]["material"]
+    for zones in document["scene"]["surface_zones_by_wall"].values():
+        for zone in zones:
+            zone["material"] = hard
+    source.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
+    if picked:
+        design = _linked(data_dir, NAME)
+        cells = {**design.zones["x0"], "r0_c1": design.zones["x0"]["r0_c1"].model_copy(update={"replaced_entry": NEW_ROOM_SURFACE})}
+        write_design(data_dir, design.model_copy(update={"zones": {**design.zones, "x0": cells}}), _saved(data_dir, NAME))
+    jobs = _direct_jobs(data_dir, launcher)
+    job_id = _direct_press(jobs)
+    _answered(jobs, launcher, job_id, material=_fixed().surface_material().model_dump(mode="json"), scattering=None)
+    reply = _direct_follow(jobs).adopt(job_id)
+    linked = _linked(data_dir, str(cast(Record, reply["adopted"])["scheme_id"])).original_scheme_id
+    said = str(reply["baseline_warning"])
+    assert (linked, said) == (NAME, "None") if not picked else linked is None and "前牆 r0_c1" in said and "前牆 r0_c0" in said
 
 
 @pytest.mark.parametrize("zone", ["r0_c0", "r0_c1"])
