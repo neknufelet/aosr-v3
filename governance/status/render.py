@@ -18,9 +18,10 @@
 3. 最近做完的——最近關掉的票，落地證據對不對得起來。
 4. 正在做——開著的合併請求（PR）與其他票。
 5. 健康燈——三盞，每盞一句人話，細節折在 `<details>` 裡。
-6. 路線走到哪——里程碑的進度條。
-7. 規矩與藍圖——折起來的完整清單、時間軸、藍圖去向。
-8. 頁尾——這一頁怎麼來的。
+6. 新規矩監控——慢考卷檔、審查後另開的追蹤票、同一張票重開合併請求（#2279）。
+7. 路線走到哪——里程碑的進度條。
+8. 規矩與藍圖——折起來的完整清單、時間軸、藍圖去向。
+9. 頁尾——這一頁怎麼來的。
 """
 from __future__ import annotations
 
@@ -32,12 +33,20 @@ from governance.status.model import (
     ClosedReview,
     ClosedTicket,
     CloudRun,
+    FollowUps,
     Milestone,
+    MonitorLimits,
     PageData,
     ReceiptGaps,
+    Reopened,
+    Reopens,
     RuleCard,
+    RuleMonitors,
+    SlowFile,
+    SlowFiles,
     Ticket,
 )
+from governance.status.rule_monitors import WORDS_ALONE, WORDS_WITH_SOURCE
 
 # 頁首那一行警告。手改這一頁沒有意義：下一次合併會整份蓋掉。
 DO_NOT_EDIT = "這頁由機器算出，不要手改；手改會被下一次合併蓋掉"
@@ -473,7 +482,121 @@ def health_block(data: PageData) -> str:
     )
 
 
-# ── 6. 路線走到哪 ───────────────────────────────────────────────────────────
+# ── 6. 新規矩監控（#2279） ─────────────────────────────────────────────────────
+
+# 合併請求的狀態 → 中文說法。
+PULL_WORDS = {"open": "開著", "closed": "關掉沒合", "merged": "已合併"}
+
+
+def light(css: str, sentence: str, summary: str = "", inner: str = "") -> str:
+    """一盞燈一句話，加一段折起來的細節。`sentence`、`inner` 是已經跳脫過的 HTML。"""
+    fold = f'<details><summary>{esc(summary)}</summary><div class="fold">{inner}</div></details>\n' if inner else ""
+    return f'<div class="{f"light {css}".strip()}">{sentence}</div>\n{fold}'
+
+
+def slow_table(title: str, files: Sequence[SlowFile]) -> str:
+    """一張慢檔表，慢的在前；一支都沒有就不畫。"""
+    if not files:
+        return ""
+    rows = "\n".join(f"<tr><td>{esc(file.path)}</td><td>{file.seconds:.1f} 秒</td></tr>" for file in files)
+    return f'<div class="scroll"><table>\n<tr><th>{esc(title)}</th><th>秒數</th></tr>\n{rows}\n</table></div>\n'
+
+
+def slow_files_light(slow: SlowFiles, limits: MonitorLimits) -> str:
+    """慢考卷檔：兩條線各幾支；讀不到寫「缺資料」附原因，不寫成 0。"""
+    if slow.missing:
+        return light("warn", f"太慢的考卷檔：缺資料——讀不到主線的逐檔秒數（{esc(slow.missing)}）。")
+    near, over = limits.near_seconds, limits.over_seconds
+    gap = f"沒量到的有 {len(slow.unmeasured)} 支（缺資料）。" if slow.unmeasured else ""
+    old = "主線最新那顆還沒有綠的一跑，這是較舊的數字。" if slow.sha != slow.head else ""
+    sentence = (
+        f"太慢的考卷檔：超過 {over} 秒的有 {len(slow.over)} 支（待減重），"
+        f"{near}～{over} 秒的有 {len(slow.near)} 支（新題可另開檔）。{gap}{old}"
+    )
+    names = "".join(f"<li>{esc(path)}</li>" for path in slow.unmeasured)
+    inner = (
+        f'<p class="meta">讀自主線最近一次綠的 <a href="{esc(slow.run_url)}">雲端那一跑（run {esc(slow.run_id)}）</a>，'
+        f"提交 {esc(slow.sha[:12])}，量到 {slow.measured} 支。秒數是同一檔每一題加總，碰到慢的機器會偏高；"
+        "slow_ 開頭的考卷雲端不跑，不在這裡。</p>\n"
+        + slow_table(f"超過 {over} 秒", slow.over)
+        + slow_table(f"{near}～{over} 秒", slow.near)
+        + (f"<p>沒量到：</p>\n<ul>{names}</ul>" if names else "")
+    )
+    return light("warn" if slow.over or slow.unmeasured or old else "ok", sentence, "看是哪幾支", inner)
+
+
+def follow_ups_light(follow_ups: FollowUps, limits: MonitorLimits) -> str:
+    """審查後另開的追蹤票：幾張、最久放了幾天。沒有規定上限，所以有票時不給顏色。"""
+    if not follow_ups.looked:
+        return light("warn", "審查後另開的追蹤票：缺資料——一張開著的票都沒讀到。")
+    basis = (
+        f'<p class="meta">看了 {follow_ups.looked} 張開著的票，照標題字樣粗抓，不是精準分類：'
+        f"有「{esc('／'.join(WORDS_ALONE))}」就算；有「{esc('／'.join(WORDS_WITH_SOURCE))}」的，還要提到 #號碼或審查才算。"
+        "一般的接續工作也會算進來，標題沒寫這些字的抓不到。天數從開票那天算。</p>\n"
+    )
+    if not follow_ups.rows:
+        return light("ok", "審查後另開的追蹤票：沒有開著的。", "怎麼算的", basis)
+    oldest = follow_ups.rows[0]
+    sentence = (
+        f"審查後另開的追蹤票（照標題粗抓）：還開著 {len(follow_ups.rows)} 張，最久的放了 {oldest.days} 天"
+        f'（<a href="{esc(oldest.url)}">#{oldest.number}</a>）；近 {limits.window_days} 天新開 {follow_ups.recent} 張。'
+    )
+    lines = "\n".join(
+        f'<li><a href="{esc(row.url)}">#{row.number}</a>　{esc(row.title)}　<span class="meta">{row.days} 天</span></li>'
+        for row in follow_ups.rows
+    )
+    return light("", sentence, "看是哪幾張（最舊的在前）", f"{basis}<ul>{lines}</ul>")
+
+
+def reopened_links(rows: Sequence[Reopened]) -> str:
+    """幾張票的連結，用頓號接起來。"""
+    return "、".join(f'<a href="{esc(row.url)}">#{row.ticket}</a>' for row in rows)
+
+
+def reopens_light(reopens: Reopens, limits: MonitorLimits) -> str:
+    """同一張票關掉合併請求又另開：踩到上限的點名，只重開沒踩到的列出來不亮燈。"""
+    if not reopens.looked:
+        return light("warn", "同一張票重開合併請求：缺資料——一支合併請求都沒讀到。")
+    head = f"同一張票重開合併請求（近 {limits.window_days} 天）："
+    basis = (
+        f'<p class="meta">看了 {reopens.looked} 支這段時間開的合併請求。同一張票有一支關掉沒合、後面又開了別支，算重開一次；'
+        "票號看標題的（#n）與內文的 Closes #n。關掉併進合批的也會算進來。</p>\n"
+    )
+    if not reopens.rows:
+        return light("ok", f"{head}沒有。", "怎麼算的", basis)
+    hit = [row for row in reopens.rows if row.reopened >= limits.reopen_limit]
+    rest = [row for row in reopens.rows if row.reopened < limits.reopen_limit]
+    parts = []
+    if hit:
+        parts.append(f"重開 {limits.reopen_limit} 次以上、踩到上限的有 {len(hit)} 張（{reopened_links(hit)}）")
+    if rest:
+        parts.append(f"重開過、沒踩到上限的有 {len(rest)} 張（{reopened_links(rest)}）")
+    lines = "\n".join(
+        f'<tr><td><a href="{esc(row.url)}">#{row.ticket}</a></td><td>{row.reopened} 次</td><td>'
+        + " → ".join(
+            f'<a href="{esc(pull.url)}">#{pull.number}</a> {esc(PULL_WORDS.get(pull.state, pull.state))}'
+            for pull in row.pulls
+        )
+        + "</td></tr>"
+        for row in [*hit, *rest]
+    )
+    inner = (
+        f'{basis}<div class="scroll"><table>\n<tr><th>票</th><th>重開</th><th>經過</th></tr>\n{lines}\n</table></div>'
+    )
+    return light("warn" if hit else "ok", f"{head}{'；'.join(parts)}。", "看每一張的經過", inner)
+
+
+def monitors_block(monitors: RuleMonitors) -> str:
+    """新規矩有沒有鬆掉、有沒有越積越多。只給人看，不擋合併。"""
+    return (
+        "<h2>新規矩監控（#2278）</h2>\n"
+        + slow_files_light(monitors.slow, monitors.limits)
+        + follow_ups_light(monitors.follow_ups, monitors.limits)
+        + reopens_light(monitors.reopens, monitors.limits)
+    )
+
+
+# ── 7. 路線走到哪 ───────────────────────────────────────────────────────────
 
 
 def milestone_state_word(state: str) -> str:
@@ -501,7 +624,7 @@ def milestones_block(rows: Sequence[Milestone]) -> str:
     return head + "\n".join(lines)
 
 
-# ── 7. 規矩與藍圖（折起來） ─────────────────────────────────────────────────
+# ── 8. 規矩與藍圖（折起來） ─────────────────────────────────────────────────
 
 
 def cards_block(cards: Sequence[RuleCard], lessons_total: int) -> str:
@@ -703,6 +826,7 @@ def render_page(data: PageData, today: date) -> str:
             recently_closed_block(data.closed_review),
             in_progress_block(data.tickets),
             health_block(data),
+            monitors_block(data.monitors),
             milestones_block(data.milestones),
             rules_block(data, today),
             mainline_block(data),

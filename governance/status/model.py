@@ -50,6 +50,7 @@ class Ticket:
     is_pr: bool
     updated: str
     url: str
+    created: str = ""  # 開票時間（GitHub 給的 ISO 原樣，算天數用）；空字串表示沒讀到
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,95 @@ class RepoState:
 
 
 @dataclass(frozen=True)
+class MonitorLimits:
+    """新規矩監控的幾條線（數字由入口的命令列參數給）。"""
+
+    near_seconds: int  # 超過這個秒數：新題可以另開檔
+    over_seconds: int  # 超過這個秒數：待減重
+    window_days: int  # 「近幾天」看多遠
+    reopen_limit: int  # 同一張票重開幾次算踩到上限
+
+
+@dataclass(frozen=True)
+class SlowFile:
+    """一支考卷檔在雲端那一跑的逐題秒數加總。"""
+
+    path: str
+    seconds: float
+
+
+@dataclass(frozen=True)
+class SlowFiles:
+    """主線最近一次綠的 verify 裡超過兩條線的考卷檔。`missing` 有字就是讀不到，其他格不算數。"""
+
+    missing: str = ""
+    over: tuple[SlowFile, ...] = ()
+    near: tuple[SlowFile, ...] = ()
+    measured: int = 0
+    unmeasured: tuple[str, ...] = ()  # 現在有、那一跑沒有秒數的檔
+    run_id: str = ""
+    run_url: str = ""
+    sha: str = ""  # 秒數是哪一顆提交量的
+    head: str = ""  # 主線現在最新那顆；跟 sha 不同就是數字比較舊
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """一張開著的、標題看起來是審查後另開的追蹤票。"""
+
+    number: int
+    title: str
+    url: str
+    days: int
+
+
+@dataclass(frozen=True)
+class FollowUps:
+    """追蹤票那一格，最舊的在前。"""
+
+    looked: int  # 看了幾張開著的票
+    recent: int  # 其中幾張是近幾天才開的
+    rows: tuple[FollowUp, ...]
+
+
+@dataclass(frozen=True)
+class PullRef:
+    """一支合併請求：號碼、網址、狀態（open／closed 關掉沒合／merged）。"""
+
+    number: int
+    url: str
+    state: str
+
+
+@dataclass(frozen=True)
+class Reopened:
+    """一張票關掉合併請求沒合、又另開的經過。"""
+
+    ticket: int
+    url: str
+    reopened: int  # 關掉沒合、而且後面還有別支的有幾支
+    pulls: tuple[PullRef, ...]  # 從第一支關掉沒合的開始，舊的在前
+
+
+@dataclass(frozen=True)
+class Reopens:
+    """重開那一格，票號大的在前。"""
+
+    looked: int  # 看了幾支合併請求
+    rows: tuple[Reopened, ...]
+
+
+@dataclass(frozen=True)
+class RuleMonitors:
+    """「新規矩監控」整塊（#2279）。"""
+
+    limits: MonitorLimits
+    slow: SlowFiles
+    follow_ups: FollowUps
+    reopens: Reopens
+
+
+@dataclass(frozen=True)
 class PageData:
     """整頁的資料。`render.render_page` 只吃這一個東西。"""
 
@@ -163,3 +253,4 @@ class PageData:
     cloud: CloudRun | None
     receipt_gaps: ReceiptGaps
     repo_state: RepoState
+    monitors: RuleMonitors

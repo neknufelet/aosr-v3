@@ -26,6 +26,7 @@ from pathlib import Path
 
 from governance.exit_codes import CLEAN, TOOL_BROKEN, ToolBroken, note, repo_root
 from governance.status.collect import Shell, collect
+from governance.status.model import MonitorLimits
 from governance.status.render import render_page
 
 # 這一頁的固定網址（GitHub Pages 對著 status 分支掛）。頁面自己要寫得出來，
@@ -69,6 +70,12 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=100,
         help="問 GitHub 清單的時候一頁抓幾筆；不管填多少都會翻到底，這個數字只決定翻幾次",
     )
+    # 下面四個是「新規矩監控」那一塊的線。正本是 docs/decisions/five-seats.md 的「新考卷防膨脹紀律」與
+    # 「幾輪就停」，那張紙改了這裡要跟著改；這一頁只顯示、不擋合併。
+    parser.add_argument("--near-seconds", type=int, default=45, help="考卷檔超過幾秒就列入「新題可另開檔」")
+    parser.add_argument("--over-seconds", type=int, default=60, help="考卷檔超過幾秒就列入「待減重」")
+    parser.add_argument("--window-days", type=int, default=30, help="新開的追蹤票與重開的合併請求看近幾天")
+    parser.add_argument("--reopen-limit", type=int, default=2, help="同一張票重開幾次算踩到上限")
     return parser.parse_args(argv)
 
 
@@ -94,11 +101,12 @@ def build(
     recent_closed: int,
     per_page: int,
     recent_runs: int,
+    limits: MonitorLimits,
 ) -> Path:
     """算出來、寫下去，回那份 HTML 的路徑。"""
     assert_outside_repo(root, out)
     shell = Shell(cwd=root, timeout=timeout)
-    data = collect(root, shell, os.environ, page_url, recent_closed, per_page, recent_runs)
+    data = collect(root, shell, os.environ, page_url, recent_closed, per_page, recent_runs, limits)
     page = render_page(data, date.today())
     out.mkdir(parents=True, exist_ok=True)
     target = out / PAGE_FILE
@@ -114,6 +122,17 @@ def build(
     note(
         f"主線最近跑完的 {gaps.looked} 跑 verify 裡，沒有收據的 {len(gaps.missing)} 跑"
         f"（收據讀自 {gaps.source}）"
+    )
+    monitors = data.monitors
+    slow = monitors.slow
+    note(
+        f"慢考卷檔：缺資料（{slow.missing}）" if slow.missing else
+        f"慢考卷檔：超過 {limits.over_seconds} 秒 {len(slow.over)} 支、"
+        f"{limits.near_seconds}～{limits.over_seconds} 秒 {len(slow.near)} 支、沒量到 {len(slow.unmeasured)} 支（run {slow.run_id}）"
+    )
+    note(
+        f"開著的追蹤票 {len(monitors.follow_ups.rows)} 張；近 {limits.window_days} 天看了 "
+        f"{monitors.reopens.looked} 支合併請求，重開過的票 {len(monitors.reopens.rows)} 張"
     )
     note(f"算這一頁的是：{data.computed_by}")
     note(f"寫好了：{target}（{len(page)} 個字元）")
@@ -133,6 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.recent_closed,
             args.per_page,
             args.recent_runs,
+            MonitorLimits(args.near_seconds, args.over_seconds, args.window_days, args.reopen_limit),
         )
     except ToolBroken as exc:
         note(f"算不出這一頁，離開碼 2（工具自壞）：{exc}")

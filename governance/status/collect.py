@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from governance.exit_codes import ToolBroken
+from governance.status import rule_monitors
 from governance.status.mirror_receipts import DEFAULT_REF, list_receipts, resolve_ref
 from governance.status.model import (
     Blueprint,
@@ -27,10 +28,12 @@ from governance.status.model import (
     CloudRun,
     Milestone,
     MissingReceipt,
+    MonitorLimits,
     PageData,
     ReceiptGaps,
     RepoState,
     RuleCard,
+    RuleMonitors,
     StepResult,
     Ticket,
 )
@@ -419,9 +422,34 @@ def read_tickets(hub: Hub) -> tuple[Ticket, ...]:
                 is_pr="pull_request" in row,
                 updated=to_taipei(field_text(row, "updated_at")),
                 url=field_text(row, "html_url"),
+                created=field_text(row, "created_at"),
             )
         )
     return tuple(sorted(out, key=lambda t: t.number, reverse=True))
+
+
+def read_recent_pulls(hub: Hub, since: datetime) -> list[object]:
+    """最近開的合併請求（含已關、已合併），新開的在前；翻到 `since` 之前就停，不翻完整個歷史。"""
+    found: list[object] = []
+    path = f"repos/{hub.slug}/pulls?state=all&sort=created&direction=desc"
+    for rows in api_pages(hub, path, "問最近的合併請求"):
+        found.extend(rows)
+        if rows and rule_monitors.opened_at(rows[-1]) < since:
+            break
+    return found
+
+
+def read_monitors(root: Path, hub: Hub, tickets: Sequence[Ticket], limits: MonitorLimits) -> RuleMonitors:
+    """「新規矩監控」三項。慢檔對著遠端主線問，不看這棵樹的 HEAD（本機分支 GitHub 上可能沒有）。"""
+    now = datetime.now(TAIPEI)
+    since = now - timedelta(days=limits.window_days)
+    head = hub.shell.out([VCS, "rev-parse", REMOTE_MAIN], f"問 {REMOTE_MAIN} 是哪一顆").strip()
+    return RuleMonitors(
+        limits=limits,
+        slow=rule_monitors.read_slow_files(root, hub.slug, MAIN, head, limits),
+        follow_ups=rule_monitors.find_follow_ups(tickets, now, limits.window_days),
+        reopens=rule_monitors.find_reopens(read_recent_pulls(hub, since), hub.slug, since),
+    )
 
 
 def read_run_steps(hub: Hub, run_id: int) -> tuple[int, tuple[StepResult, ...]]:
@@ -863,6 +891,7 @@ def collect(
     recent_closed: int,
     per_page: int,
     recent_runs: int,
+    limits: MonitorLimits,
 ) -> PageData:
     """把整頁的資料算出來。任何一格算不出來就 ToolBroken，不補假值。"""
     state = read_repo_state(shell)
@@ -871,6 +900,7 @@ def collect(
     by, reflects = provenance(env, slug, state)
     source, facts = read_receipts(shell)
     history = read_verify_history(hub, recent_runs)
+    tickets = read_tickets(hub)
     return PageData(
         computed_at=now_taipei(),
         computed_by=by,
@@ -881,9 +911,10 @@ def collect(
         lessons_total=read_lessons_total(root),
         blueprint=read_blueprint(root),
         milestones=read_milestones(hub),
-        tickets=read_tickets(hub),
+        tickets=tickets,
         closed_review=review_closed(hub, recent_closed, source, receipts_by_sha(facts)),
         cloud=read_latest_verify(hub, history),
         receipt_gaps=find_receipt_gaps(history, facts, source),
         repo_state=state,
+        monitors=read_monitors(root, hub, tickets, limits),
     )
