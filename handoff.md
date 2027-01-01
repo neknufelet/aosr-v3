@@ -10,7 +10,7 @@
 ## 動手前要知道（現行規則住 `docs/decisions/five-seats.md`，這裡只指路）
 
 - 畫面流程 → `docs/decisions/five-seats.md`「決定」節的「畫面流程」。
-- 施工與審查：派誰照主對話的記憶（公開 repo 不寫工具與模型名）；誰自己寫照 `docs/decisions/five-seats.md`「角色」的指揮那一條（派工單比程式長就自己改）。流程分級（整套交雲端、審查幾位、植錯）照同一張的「流程分級」；派工單、證據、卡關、機器與合併也在同一張。
+- 施工與審查：派誰照主對話的記憶（公開 repo 不寫工具與模型名）；誰自己寫照 `docs/decisions/five-seats.md`「角色」的指揮那一條（派工單比程式長就自己改）。整套交雲端與植錯照同一張的「作業順序」，審查幾位照「審查與合併 0～3 級分流表」；派工單、證據、卡關、機器與合併也在同一張。
 - 停止規則 → `docs/decisions/five-seats.md`「決定」節的「停止條件」（Florian 2026-12-13 定案）
 - 老闆不打指令：網頁在 `http://florian-coder:8765`；什麼時候能重開照 `docs/decisions/five-seats.md`「機器與合併」第 2 條（有人在算不重開；restart-only 在工作區 `585-search-sampler/`）；物理身分變了老闆結果才要重算；工作樹：一票一資料夾 `~/aosr-v3-work/<票號>-<短名>/tree`，開拆只走 `uv run python -m governance.worktrees`；留著不拆的舊樹與理由是 cairn 那份的舊紀錄（全文去 git 查）。
 - 哪些事要先問、其餘自己做：`docs/decisions/five-seats.md`「要先問 Florian 的事」；什麼時候停：同一張的「停止條件」。沒有退回機制，CPU 只用 pydiso、出錯就報錯看原文（2026-09-13）；轉貼的覆核不是老闆原話也不是拍板，照做就記成主對話的判斷。客戶資料不進這個公開 repo（#314）。
