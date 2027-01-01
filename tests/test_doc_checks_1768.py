@@ -356,15 +356,15 @@ def test_size_limits_on_the_real_card(tmp_path: Path, text: str, said: str) -> N
     assert all(said in hit for hit in hits)
 
 
-# ---- 五席位的三段硬條件與兩處改字（#2207 第 1 輪審查）：少寫一句，照紙做的人就會漏核 ----
+# ---- 大功能分段驗收的三段硬條件與兩處改字（#2207 第 1 輪審查；#2278 從五席位搬到自己一張紙）：少寫一句，照紙做的人就會漏核 ----
 
-SEATS = "five-seats"
+WAVES = "large-feature-waves-and-light-review"
 
 
 @pytest.mark.parametrize("name,words", [
-    (SEATS, ("兩桶各自核算", "不准互相抵銷", "實收 = N − D + A", "實收 ≥ F − D", "保留題必須全在", "多掉一題、收據不完整")),
-    (SEATS, ("3B", "獨立的差異方案", "3A 通過前不准套用", "原來那一關的審查者按實際差異嚴格複驗")),
-    (SEATS, ("觸發的事件", "base 與 head 的提交", "實際 checkout 的提交與它的樹雜湊", "明印「檔位 full」", "十二片每一片的完整收據")),
+    (WAVES, ("兩桶各自核算", "不准互相抵銷", "實收 = N − D + A", "實收 ≥ F − D", "保留題必須全在", "多掉一題、收據不完整")),
+    (WAVES, ("3B", "獨立的差異方案", "3A 通過前不准套用", "原來那一關的審查者按實際差異嚴格複驗")),
+    (WAVES, ("觸發的事件", "base 與 head 的提交", "實際 checkout 的提交與它的樹雜湊", "明印「檔位 full」", "十二片每一片的完整收據")),
     ("stage-three-gradient-search-objective-findings-and-template-rounds", ("低頻的尺與大峰代理已由第 12 條取代",)),
     ("optimization-stages-room-with-positions-then-layout-then-zoned-materials",
      ("有厚度的板也一樣，照活塞型算它的固定薄層係數", "沒有厚度的面才只套牆面阻抗")),
