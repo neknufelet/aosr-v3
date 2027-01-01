@@ -18,9 +18,11 @@
 放進 04 時新方案要不要指原方案，只看這一跑開跑那一刻記在自己工作資料夾裡的兩件事，不回頭讀可能已經改過的來源檔（#2260）：
 
 - 開跑時已經指了原方案：照指（多輪搜尋都對到同一間原房）；
-- 沒指、來源要搜的區沒有貼著東西：來源就是原牆，自動指它並封存開跑那一刻的房間（#1742）；
-- 沒指、來源要搜的區本來就貼著一層、拆掉才開跑（``DirectPlan.source_was_peeled``）：來源不是原牆，不指它。貼著的區照舊拆貼層
-  找原牆，整區換成成品的拆不出來，就照下一段點名提醒。
+- 沒指、來源整間都還是裸牆：來源就是原牆，自動指它並封存開跑那一刻的房間（#1742）；
+- 沒指、來源已經有任何處理（``DirectPlan.source_was_treated``：不管搜不搜，任一區貼著一層、或整區是材料庫的成品）：來源不是
+  原牆，不指它。貼著的區照舊拆貼層找原牆，整區換成成品的拆不出來，就照下一段點名提醒。
+
+帶過去的設計設定要跟開跑那一刻記的雜湊對得上（``DirectPlan.design_sha256``），換成別份的一律不收：它決定原方案指哪一份。
 
 結果頁沒指原方案時是拆「貼在原牆上」的加貼層找回原牆（``zone_result.derive_baseline``）；選了「貼在硬底上」的那一跑
 交給搜尋的區拆不回去、固定區整個換成材料庫材料的也拆不回去，都會被當成沒動，細節裡照實點名（``baseline_warning``，
@@ -70,7 +72,9 @@ from aosr.gui.zone_design import (
     WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, corner_zone_cells, design_relative, read_design, unfinished_words, write_design,
 )
 from aosr.gui import reference_only
-from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
+from aosr.gui.zone_result import (
+    RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning, replaced_unseen, replaced_unseen_text,
+)
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
@@ -415,7 +419,10 @@ class GradientFollow:
 
         材料庫跟著方案走（#1188）：還沒存成方案比的是開跑時的方案快照，用開跑時的材料庫（同代號之後改了，逐位就比不到、
         那一句會默默不見），快照讀不進來才退回現在的材料庫（只比內建會少點名）；存成方案之後用現在的材料庫，跟結果頁同一份
-        （``zone_result_routes._names``），兩頁講同一句。"""
+        （``zone_result_routes._names``），兩頁講同一句。
+
+        開跑時就是整區成品、搜尋在它外面又貼了一層的區（#2260）：存成的方案拆回來的是那個成品、不是原牆，所以照開跑那一刻的
+        方案接著點名，不因為放進 04 就不講。"""
         plan = view["plan"]
         request = plan.get("request") if isinstance(plan, dict) else None
         rigid = isinstance(request, dict) and request.get("mount") == MOUNT_RIGID
@@ -438,7 +445,17 @@ class GradientFollow:
         # ``replaced_unseen`` 點名，選上家族的區拆得回原牆，不再講「可能被整塊換掉」（審查）。
         allowed = plan.get("allowed") if isinstance(plan, dict) else None
         planned = {} if adoption is not None else _planned_targets(allowed)
-        return baseline_warning(scheme, design, rigid=rigid, library=library, planned=planned)
+        said = baseline_warning(scheme, design, rigid=rigid, library=library, planned=planned)
+        if adoption is None:
+            return said
+        try:
+            began = Scheme.model_validate_json(self._scheme_path(job_id, None).read_bytes())
+        except (OSError, ValueError):
+            return said
+        before, now = ({zone.partition("「")[0]: zone for zone in replaced_unseen(item, design, library)} for item in (began, scheme))
+        if before.keys() <= now.keys():
+            return said
+        return (RIGID_BASELINE_WARNING if rigid else "") + replaced_unseen_text(tuple((before | now).values()))
 
     def detail(self, job_id: str) -> dict[str, object]:
         view = self.gradient.get(job_id)
@@ -515,19 +532,23 @@ class GradientFollow:
         _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, started_scheme_path.read_bytes())
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
 
-    def _started_peeled(self, job_id: str) -> bool:
-        """這一跑是不是拆掉來源的貼層才開始的（開跑那一刻記在工作紀錄裡，#2260）；舊流程的工作沒有這回事。"""
+    def _started_treated(self, job_id: str) -> bool:
+        """這一跑的來源是不是已經動過牆（開跑那一刻記在工作紀錄裡，#2260）；以前的工作沒記，照舊當沒動過。"""
         plan = self.gradient._job(job_id).plan
-        return isinstance(plan, DirectPlan) and plan.source_was_peeled
+        return isinstance(plan, DirectPlan) and (plan.source_was_treated or plan.source_was_peeled)
 
     def _adopt_design(self, job_id: str, name: str) -> DesignSettings:
-        """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的兩種情況。"""
+        """採用要用的開跑設計快照；寫任何檔之前先擋掉不能採用的幾種情況。"""
         snapshot = self._job_dir(job_id) / "design.json"
         if not snapshot.is_file():
             # 網頁開的每一跑至少有一區交給搜尋，開跑時一定寫了設計快照（Astra 補審第十一批 #1108 r2-N3）：缺了就不知道
             # 原方案指哪一份、哪幾區動過，結果頁會拿終點的牆當原牆、判成沒東西可比。資料不完整，不存也不開計算。
             raise ActionRefused("這一跑的設計設定快照（design.json）不見了：結果頁比不出原牆，重跑一次再拿去算結果頁")
-        job_design = DesignSettings.model_validate_json(snapshot.read_text(encoding="utf-8"))
+        content, plan = snapshot.read_bytes(), self.gradient._job(job_id).plan
+        if isinstance(plan, DirectPlan) and plan.design_sha256 and hashlib.sha256(content).hexdigest() != plan.design_sha256:
+            # 換成別次開跑的那一份也讀得進來，會把原牆指到別間房（#2260）；以前開的工作沒記雜湊，照舊收。
+            raise ActionRefused("這一跑的設計設定快照（design.json）跟開跑那一刻的不同：原牆會指錯，不拿去算結果頁；重跑一次再放進 04")
+        job_design = DesignSettings.model_validate_json(content)
         # 這個新名字還留著「換到一半」紀錄（還沒放回原本的）：在寫任何檔之前就拒絕。修前方案檔先建好才輪到做法那一支被擋，
         # 留下沒有做法的半套方案；做法檔已經在時整段不經 write_design，照樣開算、記採用（新乙第四輪第 1 條）。
         words = unfinished_words(self.gradient.data_dir, name)
@@ -580,7 +601,7 @@ class GradientFollow:
             raise PlanRefused("終點匯出的方案過不了網頁的方案檢查：" + "；".join(problems))
         scheme = Scheme.model_validate(document)
         job_design = self._adopt_design(job_id, name)
-        auto_original = job_design.original_scheme_id is None and not self._started_peeled(job_id)
+        auto_original = job_design.original_scheme_id is None and not self._started_treated(job_id)
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
         if not _create_new(path, scheme.model_dump_json()) and \

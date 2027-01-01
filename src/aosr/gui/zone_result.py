@@ -453,26 +453,29 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
     """沒指原方案時結果頁會當成沒動、其實是整個換成材料庫材料的區（#1128）：材料不是貼在原牆上的層、而且逐位等於
     材料庫的一筆固定材料（看起來是從材料庫選上去的，不是方案原本的牆）。固定區是使用者選的；交給搜尋的區是搜尋整塊
-    換成固定材料候選（存成的方案那一區直接放那份材料）；保留原牆的區不算。每一區一句「左牆 z1「材料名」」；
-    指了原方案、或不是分區方案都是空的。只看方案與設計設定，不算物理。"""
-    if (settings is not None and settings.original_scheme_id is not None) or scheme.scene.surface_zones_by_wall is None:
+    換成固定材料候選（存成的方案那一區直接放那份材料）；保留原牆的區不算。斜牆切了分區的每一區同一套（#2260）。每一區一句
+    「左牆 z1「材料名」」；指了原方案是空的；六面是六個數字時只看斜牆。只看方案與設計設定，不算物理。"""
+    if settings is not None and settings.original_scheme_id is not None:
         return ()
-    modes, names = effective_modes(settings, scheme), wall_words(scheme)
+    modes, names = effective_modes(settings, scheme), wall_words(scheme) | CORNER_WORDS
     found: list[str] = []
     try:
-        rows = derive_baseline(scheme, settings=settings).zones
+        rows = () if scheme.scene.surface_zones_by_wall is None else derive_baseline(scheme, settings=settings).zones
     except BaselineRefused:  # 基準推不出來：結果頁自己講原因，這一句不點名（不讓第三階段頁跟著壞掉）
         return ()
-    for row in rows:
-        if row.source != "unchanged" or modes.get(row.wall, {}).get(row.zone_id) == "keep_original":
+    # 基準還是同一份材料的才是當成沒動的：拆得下貼層、或記著換之前那一面的都推得回原牆。
+    same = [(row.wall, row.zone_id, row.design) for row in rows if row.source == "unchanged"]
+    same += [(row.corner, row.zone_id, row.design) for row in corner_zone_baselines(scheme, settings) if row.design == row.baseline]
+    for wall, zone_id, design in same:
+        setting = settings.zones.get(wall, {}).get(zone_id) if settings is not None else None
+        if modes.get(wall, {}).get(zone_id) == "keep_original" or (setting is not None and setting.backing_wall is not None):
             continue
-        setting = settings.zones.get(row.wall, {}).get(row.zone_id) if settings is not None else None
         recorded = (setting.replaced_entry or setting.picked_entry) if setting is not None else None
         entry = (next((item for item in library if item.id == recorded), None) if recorded is not None
-                 else registered_entry(row.design, library))
+                 else registered_entry(design, library))
         label = entry.label if entry is not None else recorded
         if label is not None:
-            found.append(f"{names.get(row.wall, row.wall)} {_zone_name(row.zone_id)}「{label}」")
+            found.append(f"{names.get(wall, wall)} {_zone_name(zone_id)}「{label}」")
     return tuple(found)
 
 

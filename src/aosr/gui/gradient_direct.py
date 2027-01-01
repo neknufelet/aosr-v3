@@ -56,7 +56,8 @@ from aosr.gui.gradient_launch import (
 )
 from aosr.gui.gradient_page import without_codes
 from aosr.gui.gradient_plan import (
-    DEFAULT_MOUNT, DepthTooShallow, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, start_arguments, zone_of,
+    DEFAULT_MOUNT, DepthTooShallow, DirectPlan, DirectRequest, PlanRefused, SearchPlan, cache_arguments, library_depth_targets, source_treated, start_arguments,
+    zone_of,
 )
 from aosr.gui.gradient_progress import StopAsks
 from aosr.gui.gradient_records import (
@@ -71,7 +72,7 @@ from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_limits import DepthTargets, zone_words
-from aosr.materials.library import LibraryEntry, dump_user_library
+from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library
 from aosr.materials.search_library import SearchMaterials, user_fixed_entries
 from aosr.reporting.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_slab_room
@@ -336,9 +337,10 @@ class _Before(NamedTuple):
 
 
 def _question(plan: DirectPlan) -> str:
-    """同一題：除了從哪種材料開始、用哪張卡，其餘搜尋參數都一樣。步數比真的會跑的那個數字：沒填跟明寫預設值是同一題。"""
+    """同一題：除了從哪種材料開始、用哪張卡，其餘搜尋參數都一樣。步數比真的會跑的那個數字：沒填跟明寫預設值是同一題。
+    來源動過牆沒有、設計設定的雜湊（#2260）都從輸入那一版算得出來，不另外比：以前開的工作沒記這兩格，照樣認得出是同一題。"""
     request = plan.request.model_copy(update={"gpu_index": None, "family": None, "max_steps": None})
-    return _digest(plan.model_copy(update={"presets": (), "family": "", "request": request}).model_dump(mode="json"))
+    return _digest(plan.model_copy(update={"presets": (), "family": "", "request": request, "source_was_treated": False, "design_sha256": ""}).model_dump(mode="json"))
 
 
 def _before(jobs: GradientJobs, scheme_id: str, version: str, started: StartedWith, plan: DirectPlan) -> _Before:
@@ -455,7 +457,11 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
                             max_depths=asked.max_depths, gpu_index=asked.card)
     reader, notes = cache(jobs._read_original), list[str]()  # 一次預覽只讀一份原方案
     base, materials, entries = jobs.plan(scheme, design, request, settings=settings, read_original=reader, material_warnings=notes)
-    plan = DirectPlan.model_validate({**dict(base), "source_was_peeled": peeled})
+    kept_design = None if design is None else design.model_dump_json()
+    plan = DirectPlan.model_validate({
+        **dict(base), "source_was_peeled": bool(peeled), "peeled_surfaces": peeled,
+        "source_was_treated": bool(peeled) or source_treated(scheme, design, (*builtin_entries(), *entries)),
+        "design_sha256": hashlib.sha256((kept_design or "").encode("utf-8")).hexdigest()})
     names = wall_words(scheme) | CORNER_WORDS
     places = {surface: zone_words(*zone_of(surface), names) for surface in plan.surfaces}
     idle = _idle(plan, _check_direct(jobs, scheme, plan, materials, entries, places))
@@ -483,7 +489,7 @@ def _prepare(jobs: GradientJobs, scheme_id: str, asked: PlanParameters) -> Prepa
         scheme_id=scheme_id, input_version=version, parameters=asked, plan=plan, start_from=start_from, dispatch=dispatch,
         started_with=started, finished=_ids(before.finished, starts), ended=_ids(before.ended, starts), offers=choice.offers,
         fewer_reason=choice.fewer_reason, scheme=text,
-        design=None if design is None else design.model_dump_json(), library=dump_user_library(entries) if entries else None)
+        design=kept_design, library=dump_user_library(entries) if entries else None)
     return Prepared(content, scheme, design, entries, targets, reader, materials, tuple(notes))
 
 

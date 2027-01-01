@@ -53,6 +53,7 @@ from aosr.gradient.folder_files import (
     ENDPOINT_FILE, ENDPOINT_PHASE_FILE, ENDPOINT_PHASE_TEXTS, EXPORTED_SCHEME_FILE, PROJECT_FILE, STATUS_FILE, STOP_FILE, EndpointPhase,
     GradientStatus,
 )
+from aosr.gradient.surface_design import lined_surfaces
 from aosr.gui.gradient_completion import (
     FolderChecks, FolderSnapshot, _completed_files as _completed_files, folder_snapshot,
 )
@@ -72,7 +73,7 @@ from aosr.gui.gradient_exec import LostExit, StepExit
 from aosr.gui.gradient_page import page_busy, page_run
 from aosr.gui.gradient_progress import StopAsks, ask_before_stop, check_progress, final_score, live_progress, trouble_of
 from aosr.gui.gradient_plan import (
-    GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
+    DirectPlan, GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search, wall_start,
 )
 from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
@@ -194,12 +195,12 @@ def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
 
 
 class StartInputs(NamedTuple):
-    """開跑要交出去的那一份：快照文字、方案、設計設定；``peeled`` 是來源有沒有要搜的區貼著一層、拆掉才變成這一份（#2260）。"""
+    """開跑要交出去的那一份：快照文字、方案、設計設定；``peeled`` 是來源哪幾片要搜的貼著一層、拆掉才變成這一份（#2260）。"""
 
     text: str
     scheme: Scheme
     design: DesignSettings | None
-    peeled: bool
+    peeled: tuple[str, ...]
 
 
 class GradientJobs:
@@ -312,7 +313,7 @@ class GradientJobs:
         return self.start_inputs(scheme_id)[:3]
 
     def start_inputs(self, scheme_id: str) -> StartInputs:
-        """:meth:`inputs` 那三樣，加上有沒有拆過貼層。存著的兩個檔只讀，補的、拆的都只在這一份裡。"""
+        """:meth:`inputs` 那三樣，加上拆了哪幾片的貼層。存著的兩個檔只讀，補的、拆的都只在這一份裡。"""
         if not NAME.fullmatch(scheme_id):
             raise ValueError("方案代號只收英數字、底線與連字號")
         with self.scheme_lock:
@@ -335,7 +336,9 @@ class GradientJobs:
         # 都不用補就是同一個物件，快照照原檔位元組。方案檔本身不改。
         if (snapshot := snapshot_scheme(bare, self.capabilities)) is not scheme:
             text = snapshot.model_dump_json()
-        return StartInputs(text, snapshot, design, bare is not scheme)
+        left = () if bare is scheme else lined_surfaces(bare.model_dump())
+        peeled = () if bare is scheme else tuple(name for name in lined_surfaces(scheme.model_dump()) if name not in left)
+        return StartInputs(text, snapshot, design, peeled)
 
     # ---- 工作檔 ----
 
@@ -675,10 +678,14 @@ class GradientJobs:
         return {**view, "edited_since": self._edited_since(job_id, str(view["scheme_id"]))}
 
     def _edited_since(self, job_id: str, scheme_id: str) -> bool | None:
-        """開跑之後那一份方案或設計設定改過沒有（#2110）：跟這一次的快照比，只讀；原本那份或快照讀不到就是 None（不知道）。"""
+        """開跑之後那一份方案或設計設定改過沒有（#2110）：跟這一次的快照比，只讀；原本那份或快照讀不到就是 None（不知道）。
+        要搜的區開跑前會拆掉貼層，快照看不出貼著還是拆了，所以拆的是哪幾片也比（#2260）；以前的工作沒記，照舊只比快照。"""
         directory = self._dir(job_id)
         try:
-            text, _, design = self.inputs(scheme_id)
+            text, _, design, peeled = self.start_inputs(scheme_id)
+            plan = self._job(job_id).plan
+            if isinstance(plan, DirectPlan) and plan.design_sha256 and plan.peeled_surfaces != peeled:
+                return True
             kept = (directory / "design.json").read_bytes() if (directory / "design.json").is_file() else None
             now = None if design is None else design.model_dump_json().encode("utf-8")
             return (directory / "scheme.json").read_bytes() != text.encode("utf-8") or kept != now
