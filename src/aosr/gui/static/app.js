@@ -1374,7 +1374,10 @@ function drawerRow(item) {
   };
   const tick = document.createElement("label"); tick.append(box, part("compare-mark", ""));
   cell("res-pick", tick);
-  const room = cell("res-main", part("res-room", shownName)); room.title = shownName;
+  // 「房名｜哪一個階段」：窄畫面房名自己一行（太長收成省略號），階段整個留在下一行。
+  const at = shownName.indexOf("｜"), called = part("res-room", at < 0 ? shownName : shownName.slice(0, at));
+  if (at >= 0) called.append(part("res-stage", shownName.slice(at)));
+  const room = cell("res-main", called); room.title = shownName;
   if (item.scheme_id === openedId) { row.classList.add("own-room"); room.append(part("opened-mark", "目前開啟")); }
   if (item.selected_label && item.selected_label !== "—") room.append(part("res-selected", item.selected_label));
   runNotes(room, item, !finished);

@@ -200,25 +200,26 @@ def test_the_compare_page_and_its_text_export_are_the_same_with_or_without_the_b
     assert compared(view_hit) == compared(view_hit.model_copy(update={"reference_only": None}))
 
 
-@pytest.mark.parametrize("sides", ["a", "b", "ab", ""])
-def test_the_compare_page_carries_the_same_vpr_line_as_the_result_page(plain: SchemeResult, sides: str) -> None:
+def test_the_compare_page_carries_the_same_vpr_line_as_the_result_page(plain: SchemeResult) -> None:
     """比較檢視自己帶著 VPR 那一句（老闆 2027-01-01 定案）：任一份貼了就有、只有一句，字就是結果頁那一條警語；
-    兩份都沒貼是空字串。摘要 CSV、總代價與其他每一格都跟沒有這一格時一樣。"""
+    兩份都沒貼是空字串。摘要 CSV、總代價與其他每一格都跟沒有這一格時一樣。四種左右配法共用兩份結果頁，只各讀一次。"""
     hit = _saved(plain, {"xL": _zone(BONDED_VPR)})
-    a, b = (hit if side in sides else plain for side in "ab")
-    view_a, view_b = (build_result_view(item, quality_targets_path=TARGETS) for item in (a, b))
+    read = {stuck: (item, build_result_view(item, quality_targets_path=TARGETS)) for stuck, item in ((True, hit), (False, plain))}
 
-    def compared(left: ResultView, right: ResultView) -> tuple[Doc, str]:
-        page = build_compare_view(a_run_id="a" * 32, a=a, view_a=left, b_run_id="b" * 32, b=b, view_b=right,
+    def compared(left: tuple[SchemeResult, ResultView], right: tuple[SchemeResult, ResultView]) -> tuple[Doc, str]:
+        page = build_compare_view(a_run_id="a" * 32, a=left[0], view_a=left[1], b_run_id="b" * 32, b=right[0], view_b=right[1],
                                   quality_targets=load_quality_targets(TARGETS), run_date=date(2027, 1, 1))
         return page.model_dump(mode="json"), summary_csv(page)
-    told = {item.short for view in (view_a, view_b) for item in view.caveats if item.code == "vpr_low_frequency"}
-    assert told == ({"VPR 構造在 300 Hz 以下只能參考"} if sides else set())
-    page, exported = compared(view_a, view_b)
-    assert page.pop("vpr_text") == "".join(told)
-    silent, same_export = compared(*(view.model_copy(update={"caveats": ()}) for view in (view_a, view_b)))
-    assert silent.pop("vpr_text") == ""
-    assert (page, exported) == (silent, same_export) and "VPR 構造在" not in exported
+    for sides in ("a", "b", "ab", ""):
+        pair = [read[side in sides] for side in "ab"]
+        told = {item.short for _, view in pair for item in view.caveats if item.code == "vpr_low_frequency"}
+        assert told == ({"VPR 構造在 300 Hz 以下只能參考"} if sides else set()), sides
+        page, exported = compared(pair[0], pair[1])
+        assert page.pop("vpr_text") == "".join(told), sides
+        quiet = [(item, view.model_copy(update={"caveats": ()})) for item, view in pair]
+        silent, same_export = compared(quiet[0], quiet[1])
+        assert silent.pop("vpr_text") == "", sides
+        assert (page, exported) == (silent, same_export) and "VPR 構造在" not in exported, sides
 
 
 def test_the_unsure_tab_lists_every_item_once_and_folds_the_assumptions(plain: SchemeResult) -> None:

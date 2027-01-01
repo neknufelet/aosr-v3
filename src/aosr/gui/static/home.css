@@ -525,7 +525,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #archive-none{padding-bottom:12px;color:var(--soft)}
 #results-panel #archived{border:0;padding:0 8px 12px;margin:0}
 #results-foot{position:sticky;bottom:0;z-index:6;flex:none}
-@media (max-width:700px){#results-table :is(.col-how,.col-when){width:84px}#results-table .col-acts{width:48px}#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-room{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#results-list .res-finished{white-space:normal}.results-head{flex-wrap:wrap;height:auto;padding:8px 12px}.results-body,#results-past{padding-inline:12px}}
+@media (max-width:700px){#results-table :is(.col-how,.col-when){width:84px}#results-table .col-acts{width:48px}#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-room{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#results-list .res-stage{display:block}#results-list .res-finished{white-space:normal}.results-head{flex-wrap:wrap;height:auto;padding:8px 12px}.results-body,#results-past{padding-inline:12px}}
 
 /* 「從範本開一份新的」（#1265 單元 5b，示意圖 input-page-v3 空畫面那張卡）：同一份表單平常住在頂條選單打開的那一塊，
    完全沒有方案時搬進空畫面那張卡。範本兩張單選卡、名字一格、「開一份新的」；擋下來的原因寫在這一塊最底下。 */

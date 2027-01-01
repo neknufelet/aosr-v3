@@ -641,7 +641,7 @@ def _legend(page: Page, keys: str) -> list[str]:
 
 
 def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Browser, tmp_path: Path) -> None:
-    """從 03 的 3D 按過去：展開圖、34 區連斜牆都在、圖例一字不差，三種視窗大小、三種看法都不差一個像素、不用捲；右上小圖按哪一面
+    """從 03 的 3D 按過去：展開圖、34 區連斜牆都在、圖例一字不差，三種視窗大小、三種看法，每一塊的位置與大小都不變（右下角那一顆只有寬度照字的長短）、不用捲；右上小圖按哪一面
     就看哪一面；回 03 還是原來的 3D。"""
     eight_faces().named(NEW).write(tmp_path)
     with _direct_visit(browser, tmp_path, FakeLauncher(), f"/?step=03&scheme={NEW}") as tab:

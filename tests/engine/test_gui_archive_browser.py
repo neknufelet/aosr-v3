@@ -456,6 +456,11 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
             squeezed = _row(page, run_id)
             _assert_text_on_one_line(squeezed.locator("td.res-main .res-room"))
             _assert_text_on_one_line(squeezed.locator(".finished-date"))
+        # 「房名｜階段」擠窄時階段自己一行、整個看得到，不跟著房名被收成省略號。
+        stage = page.evaluate("""() => { const row = drawerRow({...resultRows[0], display_name: "a-very-long-room-name-indeed｜最佳化後・第 3 版"});
+          document.getElementById("results-list").append(row); const name = row.querySelector(".res-room"), part = name.querySelector(".res-stage");
+          const seen = [name.textContent, part.textContent, part.scrollWidth <= name.clientWidth, name.scrollWidth > name.clientWidth]; row.remove(); return seen; }""")
+        assert stage == ["a-very-long-room-name-indeed｜最佳化後・第 3 版", "｜最佳化後・第 3 版", True, True]
         page.set_viewport_size({"width": 1440, "height": 900})
         delete_button(_row(page, "d" * 32)).click()
         open_past(page)
