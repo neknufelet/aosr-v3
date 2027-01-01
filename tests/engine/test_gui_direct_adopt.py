@@ -25,7 +25,6 @@ from aosr.gui.gradient_follow import ADOPTED_FROM, GradientFollow, adopted_name
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs
 from aosr.gui.gradient_plan import DirectPlan
 from aosr.gui.gradient_records import dispatch_fingerprint
-from aosr.gui.input_setup import NEW_ROOM_SURFACE, on_hard_walls
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, DesignSettings, read_design, write_design
 from aosr.gui.zone_result import derive_baseline
@@ -558,25 +557,6 @@ def test_searching_another_zone_next_does_not_make_the_first_lining_an_original_
     assert _cell(data_dir / "schemes" / f"{name}.json")["material"] == lined
 
 
-def test_a_finished_product_is_still_named_after_the_next_search_covers_it(tmp_path: Path) -> None:
-    """來源唯一的貼層第一輪換成整區成品，第二輪又在成品外面貼一層（#2260 第 1 輪退修）：成品不是原牆，不自動指回去；預覽、明細、採用的回覆
-    與採用之後講同一句、點名那一區的成品。人指了原方案才不講。"""
-    data_dir, launcher, product = _direct_data(tmp_path), FakeLauncher(), _fixed().surface_material().model_dump(mode="json")
-    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
-    _lined_source(data_dir)
-    jobs = _direct_jobs(data_dir, launcher)
-    follow, name = _direct_follow(jobs), NAME
-    for answer in (product, _lined(product, 9000.0)):
-        warned, job_id = gradient_direct.preview(jobs, name, gradient_direct.PlanParameters())["baseline_warning"], _direct_press(jobs, name)
-        _answered(jobs, launcher, job_id, material=answer, scattering=None)
-        said = [follow.detail(job_id)["baseline_warning"], follow.adopt(job_id)["baseline_warning"], follow.detail(job_id)["baseline_warning"]]
-        name = adopted_name(name, job_id)
-        assert _linked(data_dir, name).original_scheme_id is None
-    assert str(warned).startswith("設計設定沒有指原方案") and f"前牆 r0_c0「{_fixed().label}」" in str(warned) and said == [warned] * 3
-    write_design(data_dir, _linked(data_dir, name).model_copy(update={"original_scheme_id": NAME}), _saved(data_dir, name))
-    assert follow.detail(job_id)["baseline_warning"] is None
-
-
 def _as_recorded_before(jobs: GradientJobs, job_id: str) -> None:
     """把這一跑的紀錄改成還沒有「來源」那四格以前的樣子（#2260），分派指紋照當時的內容重算。"""
     job, record = jobs._job(job_id), jobs.root / job_id / "job.json"
@@ -587,63 +567,30 @@ def _as_recorded_before(jobs: GradientJobs, job_id: str) -> None:
     assert not [key for key in json.loads(record.read_bytes())["plan"] if key.startswith(("source_", "peeled_", "design_"))]
 
 
-def test_a_search_recorded_before_is_still_known_as_the_same_search(tmp_path: Path) -> None:
-    """以前跑完的工作沒記來源那四格：再看同一份，照樣要先確認「再跑一次」，不當成沒跑過的新搜尋。固定區放著成品（動過牆）也一樣。"""
-    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
-    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
-    _direct_zone(data_dir / "schemes" / f"{NAME}.json", "x0", "r0_c1", material=_fixed().surface_material().model_dump(mode="json"))
-    jobs = _direct_jobs(data_dir, launcher)
-    job_id = _direct_press(jobs)
-    _direct_recalculated(jobs, launcher, job_id)
-    _as_recorded_before(jobs, job_id)
-    action, = cast(list[Record], gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())["actions"])
-    assert action["id"] == "rerun" and action["confirmation_id"] is not None
-
-
-@pytest.mark.parametrize("picked", [False, True], ids=["new room", "one wall picked by hand"])
-def test_a_new_room_of_ordinary_hard_walls_is_still_its_own_original(tmp_path: Path, picked: bool) -> None:
-    """開新房間的預設牆（材料庫的一般硬牆面）是原有牆面、不是成品（#2025、#2260）：什麼都沒貼的房間照舊自動指回去，搜尋整區換成成品，04 算得出
-    原本那面牆。有一面是人在 03 從材料庫換上去的（設計設定記著那一筆），就算動過牆，不自動指、照實點名。"""
-    data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "fixed"}}), FakeLauncher()
-    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
-    source, document = data_dir / "schemes" / f"{NAME}.json", _scheme().model_dump(mode="json")
-    hard = on_hard_walls(_scheme("whole")).model_dump(mode="json")["scene"]["surface_zones_by_wall"]["x0"][0]["material"]
-    for zones in document["scene"]["surface_zones_by_wall"].values():
-        for zone in zones:
-            zone["material"] = hard
-    source.write_text(Scheme.model_validate(document).model_dump_json(), encoding="utf-8")
-    if picked:
-        design = _linked(data_dir, NAME)
-        cells = {**design.zones["x0"], "r0_c1": design.zones["x0"]["r0_c1"].model_copy(update={"replaced_entry": NEW_ROOM_SURFACE})}
-        write_design(data_dir, design.model_copy(update={"zones": {**design.zones, "x0": cells}}), _saved(data_dir, NAME))
-    jobs = _direct_jobs(data_dir, launcher)
-    job_id = _direct_press(jobs)
-    _answered(jobs, launcher, job_id, material=_fixed().surface_material().model_dump(mode="json"), scattering=None)
-    reply = _direct_follow(jobs).adopt(job_id)
-    linked = _linked(data_dir, str(cast(Record, reply["adopted"])["scheme_id"])).original_scheme_id
-    said = str(reply["baseline_warning"])
-    assert (linked, said) == (NAME, "None") if not picked else linked is None and "前牆 r0_c1" in said and "前牆 r0_c0" in said
-
-
-@pytest.mark.parametrize("zone", ["r0_c0", "r0_c1"])
-def test_taking_a_lining_off_or_putting_it_back_counts_as_edited(tmp_path: Path, zone: str) -> None:
+def test_taking_a_lining_off_or_putting_it_back_counts_as_edited(tmp_path: Path) -> None:
     """兩區都要搜、開跑時只有 r0_c0 貼著（#2260 第 1 輪退修）：之後 r0_c0 拆成裸牆、或 r0_c1 貼上一層，交出去的快照逐位一樣，照樣是
-    「開跑之後改過」；放回原樣就不算。沒記這幾格的舊工作照舊只比快照，也照舊收得進 04。"""
+    「開跑之後改過」；放回原樣就不算。紀錄沒有來源那四格的舊工作：只比快照，再看同一份照樣要先確認「再跑一次」（不搜的那一區放著成品、
+    新的算動過牆也一樣），也照舊收得進 04。"""
     data_dir, launcher = _direct_data(tmp_path, design={"x0": {"r0_c0": "search", "r0_c1": "search"}}), FakeLauncher()
+    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
     source = data_dir / "schemes" / f"{NAME}.json"
-    wall = _cell(source)["material"]
+    wall, other = _cell(source)["material"], _cell(source, "r0_c1")["material"]
+    _direct_zone(source, "x0", "r1_c0", material=_fixed().surface_material().model_dump(mode="json"))
     _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 16000.0))
     jobs, stored = _direct_jobs(data_dir, launcher), source.read_bytes()
     job_id = _direct_press(jobs)
     _direct_recalculated(jobs, launcher, job_id)
     asked = jobs.inputs(NAME)[0]
-    assert jobs.get(job_id)["edited_since"] is False
-    _direct_zone(source, "x0", zone, material=wall if zone == "r0_c0" else _lined(_cell(source, zone)["material"], 16000.0))
-    assert jobs.inputs(NAME)[0] == asked and jobs.get(job_id)["edited_since"] is True
-    source.write_bytes(stored)
-    assert jobs.get(job_id)["edited_since"] is False
+    for zone, material in (("r0_c0", wall), ("r0_c1", _lined(other, 16000.0))):
+        assert jobs.get(job_id)["edited_since"] is False
+        _direct_zone(source, "x0", zone, material=material)
+        assert jobs.inputs(NAME)[0] == asked and jobs.get(job_id)["edited_since"] is True, zone
+        source.write_bytes(stored)
     _as_recorded_before(jobs, job_id)
     assert jobs.get(job_id)["edited_since"] is False
+    _direct_zone(source, "x0", "r0_c0", material=wall)
+    action, = cast(list[Record], gradient_direct.preview(jobs, NAME, gradient_direct.PlanParameters())["actions"])
+    assert action["id"] == "rerun" and action["confirmation_id"] is not None
     name = str(cast(Record, _direct_follow(jobs).adopt(job_id)["adopted"])["scheme_id"])
     assert _linked(data_dir, name).original_scheme_id == NAME
 

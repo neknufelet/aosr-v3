@@ -246,19 +246,23 @@ def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, D
     return Scheme.model_validate(document), design.model_copy(update={"zones": zones})
 
 
+def finished_products(library: Sequence[LibraryEntry]) -> tuple[LibraryEntry, ...]:
+    """材料庫裡換上去才有的那幾筆（#2260）：內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算，同 ``zone_modes`` 認原牆那一條（#2025）：
+    開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``）；在 03 換上去的另有選料紀錄
+    （``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。"""
+    builtin = {entry.id for entry in builtin_entries()}
+    return tuple(entry for entry in library if not (entry.id in builtin and catalog_stand_in(fixed_surface(entry))))
+
+
 def source_treated(scheme: Scheme, design: DesignSettings | None, entries: Sequence[LibraryEntry]) -> bool:
     """這一份方案是不是已經動過牆（#2260）：任一區（六面、斜牆、不搜的都算）貼著一層、記著換上去之前的原牆、或整區是材料庫的
-    成品（跟提醒點名的同一支 ``replaced_unseen``；``entries`` 是使用者的材料庫）。房間裡沒有牆面的區貼著的不算。動過的不能整份當原牆。
-
-    內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算成品，同 ``zone_modes`` 認原牆那一條（#2025）：開新房間的預設牆、01 選的原牆就是
-    它們，搜尋也選不到（``zone_targets.catalog_refusal``）；在 03 換上去的另有選料紀錄（``replaced_entry``），照樣算動過。"""
+    成品（:func:`finished_products`；``entries`` 是使用者的材料庫）。房間裡沒有牆面的區貼著的不算。動過的不能整份當原牆。"""
     plan = scheme.scene.plan
-    library = (*(entry for entry in builtin_entries() if not catalog_stand_in(fixed_surface(entry))), *entries)
     corners = (plan.corner_materials if plan is not None else None) or {}
     lined = set(lined_surfaces(scheme.model_dump()))
     return (bool(lined and lined - _absent_surfaces(scheme)) or any(isinstance(item.material, MountedOnWall) for item in corners.values())
             or (design is not None and any(cell.backing_wall is not None for cells in design.zones.values() for cell in cells.values()))
-            or bool(replaced_unseen(scheme, design, library)))
+            or bool(replaced_unseen(scheme, design, finished_products((*builtin_entries(), *entries)))))
 
 
 def _refuse_backing_mount(design: DesignSettings | None, request: GradientRequest) -> None:
