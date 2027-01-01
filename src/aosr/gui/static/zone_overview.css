@@ -654,7 +654,7 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) button.zf-cell:disabled{opacity:1;color:var(--faint);cursor:default}
 :is(#zone-page,.zf-page) .zf-now{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding-top:4px;line-height:1.4}
 :is(#zone-page,.zf-page) .zf-now>b{max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600;white-space:nowrap}
-:is(#zone-page,.zf-page) .zf-now>span{font-size:12.5px;color:var(--soft)}
+:is(#zone-page,.zf-page) .zf-now>span{font-size:12.5px;color:var(--soft);text-wrap:balance}
 :is(#zone-page,.zf-page) .zf-now>span.zf-rule{margin-top:auto;font-size:12px;line-height:1.45;color:var(--faint)}
 :is(#zone-page,.zf-page) button.zf-all{margin:6px 0 0;padding:2px 12px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
 :is(#zone-page,.zf-page) button.zf-all[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:600}
