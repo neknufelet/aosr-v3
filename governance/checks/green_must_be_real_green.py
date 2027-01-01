@@ -142,6 +142,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from governance.checks.green_finalizer_mode import JudgeReceipt, finalizer_problems, read_settings
+from governance.checks.green_shard_evidence import direct_cases
 from governance.exit_codes import ToolBroken, run
 from governance.loader import RULES_DIR, Card, card_problems, load_card
 
@@ -602,7 +603,7 @@ def _split_testcases(
     任何一條咬得到，對應的必紅樣本（``case-empty-classname-without-error``）當場變綠
     ——規則死了後設測試看得到。
     """
-    cases = list(root.iter("testcase"))
+    cases = direct_cases(root, card.junit_path)[0]
     counts = {prefix: _empty_counts() for prefix, _floor in card.junit_buckets}
     unassigned: list[str] = []
     unlabelled = [
@@ -703,7 +704,7 @@ def _file_collection_problems(rel: str, root: ET.Element, test_files: tuple[str,
     考卷檔換算出相同模組段或互相巢狀時查表會蓋掉或冒領，那兩種樹由 :func:`_assert_test_files_do_not_nest`
     先回 2；排除之後一個 classname 至多命中一支檔，取最長只是查表的寫法。
     """
-    cases = list(root.iter("testcase"))
+    cases = direct_cases(root, rel)[0]
     if not cases:
         return []
     modules = _file_modules(test_files)
@@ -744,7 +745,7 @@ def _judge_receipt(card: Card, rel: str, root: ET.Element, collected_root: ET.El
     讀檔與判樹分開，分片收尾才能把各片的樹在記憶體裡串起來交給同一套判準（#595），不另寫一份正式收據。
     """
     counts, unassigned, unlabelled, cases = _split_testcases(root, card)
-    bad = _placement_problems(card, rel, unassigned, unlabelled)
+    bad = direct_cases(root, rel)[1] + _placement_problems(card, rel, unassigned, unlabelled)
     collected = sum(bucket["tests"] for bucket in counts.values()) + len(unassigned) + len(unlabelled)
     # 對帳刻意用「實際有幾個 <testcase> 元素」而不是上面那個 collected：collected 是分籃之後
     # 算出來的，空 classname 那一支有沒有在跑會改變它；拿它對帳會讓兩條規矩互相遮蔽
@@ -817,7 +818,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
     for card in cards:
         # 分籃講不出唯一答案的時候先停：判不出來就不判（回 2），不是挑一邊當答案。
         _assert_buckets_name_directories(card, scan_root, files)
-        finalized = finalizer_problems(card, scan_root, judge_receipt)
+        finalized = finalizer_problems(card, scan_root, judge_receipt, test_files)
         bad += _receipt_problems(card, scan_root, judge_receipt) if finalized is None else finalized
         bad += _source_problems(card, scan_root, files)
         bad += _placement_group_problems(card, scan_root, sources)

@@ -1,9 +1,10 @@
 schema = 2
 shards = ["shard-a", "shard-b", "shard-c", "shard-d", "shard-e"]
+collectors = ["collect-1", "collect-2"]
 unregistered = "path-hash"
 [evidence]
 dir = "governance/receipts/shard"
-expected = "expected.txt"
+expected = "expected.jsonl"
 args = "pytest.args"
 junit = "junit.xml"
 manifest = "manifest.json"

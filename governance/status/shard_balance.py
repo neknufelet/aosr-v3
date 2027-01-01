@@ -17,7 +17,7 @@ from typing import cast
 from xml.etree import ElementTree as ET
 
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.verify_shards import Group, Registry, _groups, load_registry, render_inputs, unregistered_shard
+from governance.verify_shards import Group, Registry, _groups, load_registry, shard_args, unregistered_shard
 from governance.shard_timing import from_snapshot
 
 
@@ -327,8 +327,7 @@ def check_suggestion(result: Balance, registry: Registry, text: str) -> None:
     if groups[len(pinned):] != suggested_groups(result):
         raise ToolBroken('建議原文讀回來跟算出來的群不一樣')
     candidate = replace(registry, groups=groups)
-    nodes = [f'{file}::test_balance_validation' for file in result.weights]
-    parts = [set(render_inputs(nodes, candidate, shard).args.splitlines()) for shard in candidate.shards]
+    parts = [set(shard_args(result.weights, candidate, shard).splitlines()) for shard in candidate.shards]
     if parts[0] & parts[1] or parts[0] | parts[1] != set(result.weights):
         raise ToolBroken('建議分片不互斥或未覆蓋全部考卷')
 
@@ -404,7 +403,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.snapshot is not None:
-            from governance.status.shard_prepare import collect_nodeids
+            from governance.status.shard_collect import collect_nodeids
             registry = load_registry(args.registry)
             files = tuple(sorted({node.partition('::')[0] for node in collect_nodeids(root=Path.cwd())}))
             snapshot = json.loads(args.snapshot.read_text(encoding='utf-8'))

@@ -93,9 +93,10 @@ def test_binding_uses_registry_paths(control: Path) -> None:
                    f'--junitxml={Path("governance") / "receipts" / "custom" / "result.xml"}']
     path.write_text(json.dumps(row))
     run = mode.fixture_run(control / settings.fixture_finalizer_run_file, settings)
-    steps = [{'run': settings.evidence.wrapper_command + ' --name pytest --out-dir steps -- uv run pytest'}]
+    commands = {name: ' '.join(json.loads((part / 'steps' / f'{name}.json').read_text())['argv']) for name in ('prepare', 'pytest', 'seal')}
+    steps = [{'run': f'{settings.evidence.wrapper_command} --name {name} --out-dir steps -- {command}'} for name, command in commands.items()]
     for other in (part / 'steps').glob('*.json'):
-        if other != path:
+        if other.stem not in commands:
             other.unlink()
     assert evidence.step_fragment_problems(steps, part, 'shard-b', run.own, settings.evidence, registry) == []
 

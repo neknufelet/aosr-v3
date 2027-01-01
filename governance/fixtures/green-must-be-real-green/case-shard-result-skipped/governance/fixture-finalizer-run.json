@@ -1,6 +1,6 @@
 {
   "env": {
-    "AOSR_FINALIZER_NEEDS": "{\"shard-a\": {\"result\": \"skipped\"}, \"shard-b\": {\"result\": \"success\"}}",
+    "AOSR_FINALIZER_NEEDS": "{\"collect-1\": {\"result\": \"success\"}, \"collect-2\": {\"result\": \"success\"}, \"shard-a\": {\"result\": \"skipped\"}, \"shard-b\": {\"result\": \"success\"}}",
     "GITHUB_EVENT_NAME": "pull_request",
     "GITHUB_JOB": "verify-sharded",
     "GITHUB_REPOSITORY": "owner/repo",

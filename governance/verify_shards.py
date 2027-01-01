@@ -15,7 +15,7 @@ from governance.exit_codes import ToolBroken
 
 @dataclass(frozen=True)
 class Evidence:
-    """每片證據的相對目錄與四個檔名。"""
+    """證據的相對目錄與檔名：expected 只由清點工作交，args 與 junit 只由分片交，manifest 兩種都交。"""
     dir: str
     expected: str
     args: str
@@ -66,6 +66,8 @@ class Registry:
     tiers: Tiers | None = None
     # 選填的 [cpu_speed]：機型 → 相對耗時係數（平均機器是 1.0，越大越慢）；讀歷史秒數時拿來除，沒登記的機型當 1.0。
     cpu_speed: tuple[tuple[str, float], ...] = ()
+    # 獨立清點全套的工作（#2264）：不考卷，各自交一份逐題清單，收尾要它們完全相同。登記簿必填，至少兩個。
+    collectors: tuple[str, ...] = ()
 
 
 def _table(raw: object, field: str, keys: frozenset[str]) -> dict[str, object]:
@@ -167,11 +169,14 @@ def load_registry(path: Path) -> Registry:
     spread_raw = raw.pop('spread', None) if isinstance(raw, dict) else None
     tiers_raw = raw.pop('tiers', None) if isinstance(raw, dict) else None
     speed_raw = raw.pop('cpu_speed', None) if isinstance(raw, dict) else None
-    table = _table(raw, 'registry', frozenset({'schema', 'shards', 'unregistered', 'evidence', 'group'}))
+    table = _table(raw, 'registry', frozenset({'schema', 'shards', 'collectors', 'unregistered', 'evidence', 'group'}))
     schema = table['schema']
     if type(schema) is not int or schema != 2:
         raise ToolBroken(f"schema: 預期整數 2，實際 {schema!r}")
     shards = _strings(table['shards'], 'shards')
+    collectors = _strings(table['collectors'], 'collectors')
+    if len(collectors) < 2 or set(collectors) & set(shards):
+        raise ToolBroken(f"collectors: 預期至少兩個、而且不跟 shards 重複的清點工作，實際 {collectors!r}")
     policy = _string(table['unregistered'], 'unregistered')
     if policy != 'path-hash':
         raise ToolBroken(f"unregistered: 只認 path-hash，實際 {policy!r}")
@@ -180,7 +185,8 @@ def load_registry(path: Path) -> Registry:
                     () if head_start_raw is None else _head_start(head_start_raw, shards),
                     () if spread_raw is None else _spread(spread_raw),
                     None if tiers_raw is None else _tiers(tiers_raw),
-                    () if speed_raw is None else _cpu_speed(speed_raw))
+                    () if speed_raw is None else _cpu_speed(speed_raw),
+                    collectors)
 
 
 def _tiers(raw: object) -> Tiers:
@@ -271,54 +277,79 @@ def run_identity(env: Mapping[str, str], head: Callable[[], str]) -> dict[str, o
             'github_sha': env['GITHUB_SHA'], 'tested_sha': tested_sha}
 
 
-@dataclass(frozen=True)
-class Prepared:
-    """兩份 UTF-8 文字：全套 nodeid 與本片考卷檔，都排序且以單一換行結尾。"""
-    expected: str
-    args: str
+def manifest_schema(*, timed: bool) -> int:
+    """分片封存檔的版本：帶共用耗時快照是 5、沒帶是 4（2 與 3 是每片還附全套清點的舊形狀）；清點工作的封存檔自成一種。"""
+    return 5 if timed else 4
 
 
-def _collected_file(nodeid: str) -> str:
-    """文字格式是一行一題；只接 pytest 的 tests/test_*.py::題目地址。"""
+def collector_manifest_schema() -> int:
+    """清點工作封存檔的版本；封存時寫這一版，影子版讀上一跑時也只認這一版。"""
+    return 1
+
+
+def _test_file(file: str) -> bool:
+    """標準拼法的 tests/ 底下 test_*.py。"""
+    path = PurePosixPath(file)
+    return (not path.is_absolute() and '..' not in path.parts and '\\' not in file and bool(path.parts)
+            and path.parts[0] == 'tests' and path.name.startswith('test_') and path.suffix == '.py' and str(path) == file)
+
+
+def collected_file(nodeid: str) -> str:
+    """題目所屬的考卷檔；只接 pytest 的 tests/test_*.py::題目地址，不准含換行。"""
     if '\n' in nodeid or '\r' in nodeid:
         raise ToolBroken(f'nodeid 不准含換行: {nodeid!r}')
     file, separator, item = nodeid.partition('::')
-    path = PurePosixPath(file)
-    if (not separator or not item or path.is_absolute() or '..' in path.parts
-            or not path.parts or path.parts[0] != 'tests' or not path.name.startswith('test_')
-            or path.suffix != '.py' or '\\' in file):
+    if not separator or not item or not _test_file(file):
         raise ToolBroken(f'nodeid 必須來自 tests/test_*.py 的題目: {nodeid!r}')
     return file
 
 
-def render_inputs(nodeids: Iterable[str], registry: Registry, shard: str, *, assignments: Mapping[str, str] | None = None,
-                  selected: Collection[str] | None = None) -> Prepared:
-    """不套分片篩選的全套 expected；群檔加未登記檔的路徑雜湊形成 pytest.args。selected 是窄檔位要考的檔，只縮參數檔。"""
+def junit_address(nodeid: str) -> tuple[str, str]:
+    """題目在 junit 裡的 (classname, name)：classname 直接組合、只有 name 做 bin_xml_escape；對照 record_testreport。"""
+    from _pytest.junitxml import bin_xml_escape, mangle_test_address
+    names = mangle_test_address(nodeid)
+    return '.'.join(names[:-1]), str(bin_xml_escape(names[-1]))
+
+
+def exam_files(root: Path) -> tuple[str, ...]:
+    """倉庫裡的全部考卷檔，照路徑排序；分片照這份檔名分配，收尾拿清點到的檔名核對，兩邊差一支就紅。"""
+    return tuple(sorted(path.relative_to(root).as_posix() for path in (root / 'tests').rglob('test_*.py')))
+
+
+def shard_args(files: Iterable[str], registry: Registry, shard: str, *, assignments: Mapping[str, str] | None = None,
+               selected: Collection[str] | None = None) -> str:
+    """本片的 pytest 參數檔全文：群檔加未登記檔的路徑雜湊，或照給定的分配；只看檔名、不清點。
+
+    selected 是窄檔位要考的檔，只縮參數檔。文字是一行一檔、排序、以單一換行結尾。
+    """
     if shard not in registry.shards:
         raise ToolBroken(f'shard: 未登記 {shard!r}，實際 shards={registry.shards!r}')
-    nodes = tuple(nodeids)
-    if not nodes:
-        raise ToolBroken('nodeid: 全套清點是空集合')
-    files = {_collected_file(nodeid) for nodeid in nodes}
-    if len(set(nodes)) != len(nodes):
-        raise ToolBroken('nodeid: 全套清點出現重複題目')
+    listed = tuple(files)
+    if not listed:
+        raise ToolBroken('考卷檔: 一支都沒有')
+    if len(set(listed)) != len(listed):
+        raise ToolBroken('考卷檔: 名單出現重複')
+    for file in listed:
+        if not _test_file(file):
+            raise ToolBroken(f'考卷檔: 預期 tests/ 底下的 test_*.py，實際 {file!r}')
+    wanted = set(listed)
     if selected is not None:
-        if not selected or set(selected) - files:
-            raise ToolBroken(f'窄檔位的考卷必須非空而且清點得到，實際多出 {sorted(set(selected) - files)[:5]!r}')
-        files = set(selected)
+        if not selected or set(selected) - wanted:
+            raise ToolBroken(f'窄檔位的考卷必須非空而且在考卷檔名單裡，實際多出 {sorted(set(selected) - wanted)[:5]!r}')
+        wanted = set(selected)
     registered = {file for group in registry.groups for file in group.files}
-    missing = registered - files
+    missing = registered - wanted
     if missing:
         raise ToolBroken(f'group.files: 登記了收集不到的考卷 {sorted(missing)!r}')
     mine = {file for group in registry.groups if group.shard == shard for file in group.files}
-    mine.update(file for file in files - registered if unregistered_shard(file, registry.shards) == shard)
+    mine.update(file for file in wanted - registered if unregistered_shard(file, registry.shards) == shard)
     if assignments is not None:
-        if set(assignments) != files or set(assignments.values()) - set(registry.shards):
-            raise ToolBroken('耗時分配必須恰好覆蓋全套考卷且只用登記片名')
-        mine = {file for file in files if assignments[file] == shard}
+        if set(assignments) != wanted or set(assignments.values()) - set(registry.shards):
+            raise ToolBroken('耗時分配必須恰好覆蓋要考的考卷且只用登記片名')
+        mine = {file for file in wanted if assignments[file] == shard}
     if not mine:
         raise ToolBroken(f'shard {shard!r}: 本片考卷集合是空的，空參數檔會跑全套')
-    return Prepared('\n'.join(sorted(nodes)) + '\n', '\n'.join(sorted(mine)) + '\n')
+    return '\n'.join(sorted(mine)) + '\n'
 
 
 def unregistered_shard(file: str, shards: tuple[str, ...]) -> str:

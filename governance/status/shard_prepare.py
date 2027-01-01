@@ -1,109 +1,76 @@
-"""在 repo 根獨立清點全套，再寫出本片的 @參數檔；不印裁判的判決行。"""
+"""照共用耗時快照與倉庫裡的考卷檔名寫出本片的 @參數檔；不清點、不匯入 pytest，也不印裁判的判決行。
+
+全套清點由 shard_collect 那兩個獨立工作做（#2264）；這裡分錯、漏檔，收尾拿清點核對時會紅。
+"""
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import os
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-import pytest
-
 from governance.exit_codes import TOOL_BROKEN, ToolBroken, note
-from governance.verify_shards import Prepared, Registry, load_registry, render_inputs as render_inputs
 from governance.shard_timing import assignment_hash, chosen, from_snapshot, validate_snapshot
+from governance.verify_shards import Registry, exam_files, load_registry, shard_args
 
-
-# 環境帶進來的選項（可夾 -k、-o testpaths=…）與外掛（可在收集後悄悄刪題、不發 deselect）都會縮小全套。
+# 環境帶進來的選項（可夾 -k、-o testpaths=…）與外掛（可在收集後悄悄刪題、不發 deselect）會縮小清點，也會縮小接著的實跑。
 ENVIRONMENT_OPTIONS = ('PYTEST_ADDOPTS', 'PYTEST_PLUGINS')
 
 
-class Collector:
-    """只在收集完成時取 session.items；不依據收到的 JUnit 反推預期清單。"""
-    def __init__(self, root: Path | None = None) -> None:
-        self.nodeids: tuple[str, ...] = ()
-        self.deselected = 0
-        self.root = root
-
-    def pytest_sessionstart(self, session: pytest.Session) -> None:
-        """清點不能悄悄採用上層 repo 的設定，也不准縮小收集面：篩過的清單兩片一樣、實跑也一樣少，收尾看不出來。"""
-        config = session.config
-        if self.root is not None and config.rootpath.resolve() != self.root.resolve():
-            raise pytest.UsageError(f'只准在 repo 根清點：cwd={self.root}，pytest root={config.rootpath}')
-        if config.args_source is not pytest.Config.ArgsSource.TESTPATHS:
-            raise pytest.UsageError(f'全套清點只准走設定的 testpaths，實際來源 {config.args_source.name}、參數 {config.args!r}')
-        if config.getoption('ignore') or config.getoption('ignore_glob'):
-            raise pytest.UsageError(f"全套清點不准帶 --ignore／--ignore-glob：{config.getoption('ignore')!r} {config.getoption('ignore_glob')!r}")
-
-    def pytest_deselected(self, items: Sequence[pytest.Item]) -> None:
-        """-k、-m、--deselect、--sw 都走這個鉤子；記下來，清點完一律拒收。"""
-        self.deselected += len(items)
-
-    def pytest_collection_finish(self, session: pytest.Session) -> None:
-        """pytest 的原始 nodeid 是唯一來源，排序與分組留給純函式。"""
-        self.nodeids = tuple(item.nodeid for item in session.items)
+def guard_entry(root: Path, env: Mapping[str, str]) -> None:
+    """準備與清點共用的入口守門：只准在 repo 根跑，環境不准夾帶選項或外掛。"""
+    if not (root / 'pyproject.toml').is_file() or not (root / 'tests').is_dir():
+        raise ToolBroken(f'cwd: 只准在 repo 根跑，實際 {root}')
+    for name in ENVIRONMENT_OPTIONS:
+        if env.get(name, '').strip():
+            raise ToolBroken(f'{name}: 不收環境帶進來的選項或外掛，實際 {env[name]!r}')
 
 
-def collect_nodeids(*, runner: Callable[..., int] = pytest.main, root: Path | None = None) -> tuple[str, ...]:
-    """行程內清點；捕捉 pytest 輸出，避免把全套代號灌進雲端日誌。"""
-    collector = Collector(root)
-    log = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-            code = runner(['--collect-only', '-n', '0', '-q', '-p', 'no:cacheprovider'], plugins=[collector])
-    except (OSError, ImportError) as exc:  # ImportError：外掛載入失敗，pytest 不轉成回傳碼
-        raise ToolBroken(f'pytest 全套清點起不來: {exc}') from exc
-    if code != 0:
-        raise ToolBroken(f'pytest 全套清點離開碼 {code}: {log.getvalue()[-2000:]}')
-    if collector.deselected:
-        raise ToolBroken(f'全套清點被篩掉 {collector.deselected} 題（-k／-m／--deselect 之類）：篩過的不是全套')
-    return collector.nodeids
-
-
-def prepare(nodeids: Iterable[str], registry: Registry, shard: str, out: Path, *, timing: object = None) -> Prepared:
+def write_evidence(out: Path, name: str, text: str) -> None:
     """自行建目錄；非空目錄與不可寫輸出回 2，絕不覆蓋舊證據。"""
-    nodes = tuple(nodeids)
-    assignments = selected = None
-    plan = None
-    if timing is not None:
-        snapshot = validate_snapshot(timing)
-        files = tuple(sorted({node.partition('::')[0] for node in nodes}))
-        assignments = from_snapshot(files, registry, snapshot)
-        selected, registry = chosen(files, registry, snapshot)
-        plan = {'timing_source': snapshot['timing_source'], 'timing': snapshot, 'assignment_sha256': assignment_hash(assignments)}
-    result = render_inputs(nodes, registry, shard, assignments=assignments, selected=selected)
     try:
         out.mkdir(parents=True, exist_ok=True)
         if any(out.iterdir()):
             raise ToolBroken(f'out: 證據目錄非空 {str(out)!r}')
-        for name, text in ((registry.evidence.expected, result.expected), (registry.evidence.args, result.args)):
-            with (out / name).open('x', encoding='utf-8', newline='\n') as target:
-                target.write(text)
-        if plan is not None:
-            with (out.parent / 'timing.json').open('x', encoding='utf-8') as target:
-                json.dump(plan, target, ensure_ascii=False, sort_keys=True)
+        with (out / name).open('x', encoding='utf-8', newline='\n') as target:
+            target.write(text)
     except (OSError, ValueError) as exc:  # ValueError：路徑裡有 NUL
         raise ToolBroken(f'out {out}: 寫不了證據，實際 {exc}') from exc
-    return result
+
+
+def prepare(files: Iterable[str], registry: Registry, shard: str, out: Path, *, timing: object = None) -> str:
+    """只看檔名算出本片參數檔並寫下；帶了共用快照就另存分配來源，供封存與收尾重算。"""
+    listed = tuple(files)
+    assignments = selected = None
+    plan = None
+    if timing is not None:
+        snapshot = validate_snapshot(timing)
+        assignments = from_snapshot(listed, registry, snapshot)
+        selected, registry = chosen(listed, registry, snapshot)
+        plan = {'timing_source': snapshot['timing_source'], 'timing': snapshot, 'assignment_sha256': assignment_hash(assignments)}
+    args = shard_args(listed, registry, shard, assignments=assignments, selected=selected)
+    write_evidence(out, registry.evidence.args, args)
+    if plan is not None:
+        try:
+            with (out.parent / 'timing.json').open('x', encoding='utf-8') as target:
+                json.dump(plan, target, ensure_ascii=False, sort_keys=True)
+        except OSError as exc:
+            raise ToolBroken(f'out {out}: 寫不了證據，實際 {exc}') from exc
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令列只產證據；ToolBroken 由同一個退出碼約定回 2。"""
-    parser = argparse.ArgumentParser(description='獨立清點全套與分片考卷')
+    parser = argparse.ArgumentParser(description='照共用快照寫出本片要考的考卷檔')
     parser.add_argument('--shard', required=True)
     parser.add_argument('--registry', type=Path, default=Path('governance/verify-shards.toml'))
     parser.add_argument('--out', type=Path)
     args = parser.parse_args(argv)
     try:
         root = Path.cwd()
-        if not (root / 'pyproject.toml').is_file() or not (root / 'tests').is_dir():
-            raise ToolBroken(f'cwd: 只准在 repo 根跑，實際 {root}')
-        for name in ENVIRONMENT_OPTIONS:
-            if os.environ.get(name, '').strip():
-                raise ToolBroken(f'{name}: 全套清點不收環境帶進來的選項或外掛，實際 {os.environ[name]!r}')
+        guard_entry(root, os.environ)
         registry = load_registry(args.registry)
         if args.shard not in registry.shards:
             raise ToolBroken(f'shard: 未登記 {args.shard!r}')
@@ -113,9 +80,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             timing = json.loads(raw) if raw is not None else None
         except ValueError as exc:
             raise ToolBroken(f'共用耗時快照讀不開：{exc}') from exc
-        prepare(collect_nodeids(root=root), registry, args.shard, out, timing=timing)
+        prepare(exam_files(root), registry, args.shard, out, timing=timing)
     except ToolBroken as exc:
-        note(f'分片清點回 2（工具自壞）：{exc}')
+        note(f'分片準備回 2（工具自壞）：{exc}')
         return TOOL_BROKEN
     return 0
 

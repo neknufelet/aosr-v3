@@ -12,10 +12,11 @@ from governance.verify_shards import load_registry
 
 REGISTRY = '''schema = 2
 shards = ["shard-a", "shard-b"]
+collectors = ["collect-1", "collect-2"]
 unregistered = "path-hash"
 [evidence]
 dir = "governance/receipts/shard"
-expected = "expected.txt"
+expected = "expected.jsonl"
 args = "pytest.args"
 junit = "junit.xml"
 manifest = "manifest.json"
@@ -38,9 +39,10 @@ def test_legal_registry_is_immutable(tmp_path: Path) -> None:
     registry = load_registry(write_registry(tmp_path))
     assert registry.schema == 2
     assert registry.shards == ("shard-a", "shard-b")
+    assert registry.collectors == ("collect-1", "collect-2")
     assert registry.unregistered == "path-hash"
     assert registry.evidence.dir == "governance/receipts/shard"
-    assert registry.evidence.expected == "expected.txt"
+    assert registry.evidence.expected == "expected.jsonl"
     assert registry.evidence.args == "pytest.args"
     assert registry.evidence.junit == "junit.xml"
     assert registry.evidence.manifest == "manifest.json"
@@ -65,6 +67,11 @@ BAD_FIELDS = [
     ("shards-empty-item", '["shard-a", "shard-b"]', '["shard-a", ""]', "shards"),
     ("shards-blank-item", '["shard-a", "shard-b"]', '["shard-a", "  "]', "shards"),
     ("shards-nonstring", '["shard-a", "shard-b"]', '["shard-a", 7]', "shards"),
+    ("collectors-missing", 'collectors = ["collect-1", "collect-2"]\n', '', "registry"),
+    ("collectors-scalar", '["collect-1", "collect-2"]', '"collect-1"', "collectors"),
+    ("collectors-single", '["collect-1", "collect-2"]', '["collect-1"]', "collectors"),
+    ("collectors-duplicate", '["collect-1", "collect-2"]', '["collect-1", "collect-1"]', "collectors"),
+    ("collectors-is-a-shard", '["collect-1", "collect-2"]', '["collect-1", "shard-a"]', "collectors"),
     ("unregistered-missing", 'unregistered = "path-hash"\n', '', "registry"),
     ("unregistered-unknown", 'unregistered = "path-hash"', 'unregistered = "missing"', "unregistered"),
     ("unregistered-nonstring", 'unregistered = "path-hash"', 'unregistered = 7', "unregistered"),
@@ -89,7 +96,7 @@ BAD_FIELDS = [
     ("files-parent", '["tests/test_verify_shards.py"]', f'["{Path("tests") / ".." / "test_verify_shards.py"}"]', "files"),
     ("files-absolute", '["tests/test_verify_shards.py"]', f'["{Path("/") / "tests" / "test_verify_shards.py"}"]', "files"),
     ("files-two-groups", 'name = "control"', 'name = "control"', "files"),
-    ("expected-nul", 'expected = "expected.txt"', 'expected = "expected\\u0000.txt"', "evidence.expected"),
+    ("expected-nul", 'expected = "expected.jsonl"', 'expected = "expected\\u0000.txt"', "evidence.expected"),
     ("dir-double-slash", 'dir = "governance/receipts/shard"', 'dir = "governance//receipts/shard"', "evidence.dir"),
     ("dir-dot-prefix", 'dir = "governance/receipts/shard"', 'dir = "./governance/receipts/shard"', "evidence.dir"),
     ("files-double-slash", '["tests/test_verify_shards.py"]', '["tests//test_verify_shards.py"]', "files"),
@@ -179,25 +186,23 @@ def test_unregistered_hash_matches_independent_digest() -> None:
 def test_unregistered_hash_partitions_and_group_overrides(tmp_path: Path) -> None:
     """抓新檔全落同片、群登記失效與改名沿用舊片。"""
     import hashlib
-    from governance.verify_shards import render_inputs
+    from governance.verify_shards import shard_args
 
     files = [f'tests/test_probe_{index}.py' for index in range(64)]
     shards = ('shard-a', 'shard-b')
     expected = {file: shards[int.from_bytes(hashlib.sha256(file.encode()).digest()[:8], 'big') % len(shards)] for file in files}
     pinned = next(file for file in files if expected[file] == 'shard-b')
     registry = load_registry(write_registry(tmp_path, REGISTRY.replace('tests/test_verify_shards.py', pinned)))
-    nodes = [f'{file}::test_one' for file in files]
     expected[pinned] = 'shard-a'
     for shard in shards:
-        selected = set(render_inputs(nodes, registry, shard).args.splitlines())
+        selected = set(shard_args(files, registry, shard).splitlines())
         assert selected == {file for file, assigned in expected.items() if assigned == shard}
         assert selected
     original = next(file for file in files if file != pinned and expected[file] == 'shard-a')
     renamed = next(file for file in files if file != pinned and expected[file] == 'shard-b')
-    renamed_nodes = [node for node in nodes if not node.startswith((original + '::', renamed + '::'))]
-    renamed_nodes.append(renamed + '::test_one')
-    assert original not in render_inputs(renamed_nodes, registry, 'shard-a').args.splitlines()
-    assert renamed in render_inputs(renamed_nodes, registry, 'shard-b').args.splitlines()
+    renamed_files = [file for file in files if file != original]
+    assert original not in shard_args(renamed_files, registry, 'shard-a').splitlines()
+    assert renamed in shard_args(renamed_files, registry, 'shard-b').splitlines()
 
 
 def test_head_start_is_optional_and_read_as_seconds(tmp_path: Path) -> None:

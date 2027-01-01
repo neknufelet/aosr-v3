@@ -634,11 +634,11 @@ def _job_problems(
     bad += [] if name in finalizers else _if_problems(where, job, setting_strings(settings, "forbidden_job_ifs"))
     if name in required_jobs and "if" in job and name not in finalizers:
         bad.append(f"{where} 是必要檢查卻有 job 層 if:——條件跳過會回報 Success，沒驗就亮綠")
-    preparation = next((f.settings.get('preparation_job') for f in finalizers.values() if name in f.shards), None)
+    preparation = next((f.settings.get('preparation_job') for f in finalizers.values() if name in f.upstream), None)
     bad += job_identity_problems(where, name, job, required_jobs, finalizers.get(name), preparation=preparation)
     bad += _timeout_problems(where, job, setting_int(settings, "max_timeout_minutes"))
 
-    # 第 5 條對受保護集合 P 成立：必要名單、卡上登記的收尾與分片，
+    # 第 5 條對受保護集合 P 成立：必要名單、卡上登記的收尾、分片與清點工作，
     # 全部由 check 傳進來，沒有登記的工作不多開例外。
     is_receipt_job = name in required_jobs
     job_shell = _default_shell(job) or wf_shell
@@ -736,7 +736,7 @@ def check(scan_root: Path, files: list[Path]) -> list[str]:
         return duplicates  # 結構已不可信，先報⑧；登記簿與其他判準下一跑再判。
     finalizers = read_finalizers(scan_root, files, settings)
     preparations = frozenset(f.settings['preparation_job'] for f in finalizers.values() if 'preparation_job' in f.settings)
-    protected = required_jobs | frozenset(finalizers) | frozenset(s for f in finalizers.values() for s in f.shards) | preparations
+    protected = required_jobs | frozenset(finalizers) | frozenset(s for f in finalizers.values() for s in f.upstream) | preparations
     bad = protected_ids_unique(parsed, protected)
     for rel, data, jobs in parsed:
         bad += required_trigger_problems(rel, data, jobs, protected, settings)

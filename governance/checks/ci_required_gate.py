@@ -20,9 +20,15 @@ PREPARATION_FIELDS = ('preparation_job', 'preparation_run', 'preparation_output'
 
 @dataclass(frozen=True)
 class Finalizer:
-    """卡的整串設定與登記簿的分片集合；沒有內建判準值。"""
+    """卡的整串設定與登記簿的分片、清點工作集合；沒有內建判準值。"""
     settings: dict[str, str]
     shards: frozenset[str]
+    collectors: frozenset[str] = frozenset()
+
+    @property
+    def upstream(self) -> frozenset[str]:
+        """收尾要等、要核、跟收尾一樣受保護的全部工作。"""
+        return self.shards | self.collectors
 
 
 def finalizer_entries(settings: dict[str, object]) -> dict[str, dict[str, str]]:
@@ -36,7 +42,11 @@ def finalizer_registry_paths(settings: dict[str, object]) -> list[str]:
 
 
 def read_finalizers(scan_root: Path, files: list[Path], settings: dict[str, object]) -> dict[str, Finalizer]:
-    """本步只讀 shards；不存在、不可讀、不可解或形狀不對均回 2。"""
+    """本步只讀 shards 與 collectors；不存在、不可讀、不可解或形狀不對均回 2。
+
+    collectors（獨立清點工作，#2264）沒寫就是沒有：真登記簿少了它，工作流程裡的清點工作會變成未登記的工作而紅，
+    分片工具與收尾也都讀不開登記簿。
+    """
     finalizers: dict[str, Finalizer] = {}
     for job_id, entry in finalizer_entries(settings).items():
         rel = entry["registry"]
@@ -52,7 +62,12 @@ def read_finalizers(scan_root: Path, files: list[Path], settings: dict[str, obje
             raise ToolBroken(f"登記簿 {rel} 的 shards 必須是非空的分片 id 清單")
         if len(set(shards)) != len(shards) or set(shards).intersection(finalizer_entries(settings)):
             raise ToolBroken(f"登記簿 {rel} 的 shards 不准重複或包含收尾 id")
-        finalizers[job_id] = Finalizer(entry, frozenset(shards))
+        collectors = data.get("collectors", [])
+        if not isinstance(collectors, list) or not all(isinstance(c, str) and c.strip() for c in collectors):
+            raise ToolBroken(f"登記簿 {rel} 的 collectors 必須是清點工作 id 清單")
+        if len(set(collectors)) != len(collectors) or set(collectors).intersection([*shards, *finalizer_entries(settings)]):
+            raise ToolBroken(f"登記簿 {rel} 的 collectors 不准重複，也不准跟分片或收尾同名")
+        finalizers[job_id] = Finalizer(entry, frozenset(shards), frozenset(collectors))
     return finalizers
 
 
@@ -60,8 +75,8 @@ def _needs_match(job: dict[str, object], finalizer: Finalizer) -> bool:
     """只接受字面 id 或字面 id 清單，不把運算式當依賴集合。"""
     needs = job.get("needs")
     if isinstance(needs, str):
-        return frozenset({needs}) == finalizer.shards
-    return isinstance(needs, list) and all(isinstance(n, str) for n in needs) and frozenset(needs) == finalizer.shards
+        return frozenset({needs}) == finalizer.upstream
+    return isinstance(needs, list) and all(isinstance(n, str) for n in needs) and frozenset(needs) == finalizer.upstream
 
 
 def job_identity_problems(
@@ -82,7 +97,7 @@ def job_identity_problems(
     if job_id in required and "needs" in job and finalizer is None and preparation is None:
         bad.append(f"{where} 是必要檢查卻有 needs:——前置 job 被跳過會連帶跳過它並回報 Success")
     if finalizer is not None and not _needs_match(job, finalizer):
-        bad.append(f"{where} 的收尾 needs 集合必須等於登記簿分片 {sorted(finalizer.shards)}")
+        bad.append(f"{where} 的收尾 needs 集合必須等於登記簿的分片加清點工作 {sorted(finalizer.upstream)}")
     if finalizer is not None and job.get("if") != finalizer.settings["job_if"]:
         bad.append(f"{where} 的收尾 job 層 if 必須整串等於卡上登記的 {finalizer.settings['job_if']!r}，缺席也紅")
     if isinstance(raw_name, str) and "${{" in raw_name:
@@ -217,9 +232,9 @@ def finalizer_problems(
         where = f"{rel} 的收尾 job {job_id!r}"
         entry = finalizer.settings
         preparation = entry.get('preparation_job')
-        allowed = finalizer.shards | {job_id} | ({preparation} if preparation else set())
+        allowed = finalizer.upstream | {job_id} | ({preparation} if preparation else set())
         if set(jobs) != allowed:
-            bad.append(f"{where} 所在 workflow 只准有收尾和分片，實際工作：{sorted(jobs)}")
+            bad.append(f"{where} 所在 workflow 只准有收尾和分片、清點與耗時前置，實際工作：{sorted(jobs)}")
         if preparation:
             bad.extend(preparation_problems(jobs, finalizer, settings))
         steps = job.get("steps")

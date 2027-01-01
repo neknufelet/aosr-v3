@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from governance.exit_codes import CLEAN, TOOL_BROKEN
-from governance.verify_shards import load_registry, render_inputs
+from governance.verify_shards import load_registry, shard_args
 from tests.test_verify_shards import REGISTRY
 
 if TYPE_CHECKING:
@@ -210,8 +210,7 @@ def test_cli_prints_a_pasteable_group_and_writes_nothing(tmp_path: Path, monkeyp
     rewritten = load_registry(pasted)
     balance = next(group for group in rewritten.groups if group.name == 'balance-shard-b')
     assert balance.files == (file,)
-    nodes = [f'{file}::test_one' for file in files]
-    parts = {shard: set(render_inputs(nodes, rewritten, shard).args.splitlines()) for shard in rewritten.shards}
+    parts = {shard: set(shard_args(files, rewritten, shard).splitlines()) for shard in rewritten.shards}
     assert file in parts['shard-b'] and file not in parts['shard-a']
     assert not parts['shard-a'] & parts['shard-b']
     assert parts['shard-a'] | parts['shard-b'] == set(files)
@@ -262,14 +261,12 @@ def test_suggestion_check_refuses_partitions_that_overlap_or_miss_files(
 ) -> None:
     """抓印建議前不驗兩片互斥與聯集：分片結果壞掉時回 2，標準輸出一個字都不印。"""
     from governance.status import shard_balance
-    from governance.verify_shards import Prepared
     registry, files = _tree(tmp_path)
     _sample(tmp_path, 'r1', 'shard-a', '參考處理器', {'tests.test_verify_shards': 10}, 10, 2)
     _sample(tmp_path, 'r1', 'shard-b', '參考處理器', {'tests.test_verify_shards': 10}, 10, 2)
     picked = {'overlap': {'shard-a': files, 'shard-b': files},
               'incomplete': {'shard-a': files[:1], 'shard-b': files[1:2]}}[broken]
-    monkeypatch.setattr(shard_balance, 'render_inputs',
-                        lambda nodes, registry, shard: Prepared('', '\n'.join(picked[shard]) + '\n'))
+    monkeypatch.setattr(shard_balance, 'shard_args', lambda files, registry, shard: '\n'.join(picked[shard]) + '\n')
     monkeypatch.chdir(tmp_path)
     assert shard_balance.main(['--history', str(tmp_path / 'hist'), '--registry', str(registry),
                                '--reference-cpu', '參考處理器']) == TOOL_BROKEN

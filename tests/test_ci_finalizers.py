@@ -28,6 +28,7 @@ CASES = {
     "case-extra-job-in-finalizer-workflow": "只准有收尾和分片",
     "case-upload-overwrite-true": "不是 false——證據不准被覆蓋",
     "case-finalizer-only-needs": "收尾 job 層 if 必須整串等於",
+    "case-collector-has-if": "job 'collect-1' 是必要檢查卻有 job 層 if",
 }
 
 
@@ -52,6 +53,82 @@ def test_finalizer_fixture_names_its_only_fault(tmp_path: Path, case: str, reaso
 def test_registered_finalizer_and_shards_pass(tmp_path: Path) -> None:
     root = _tree(tmp_path, "ci-jobs-cannot-die-quietly-green", "control")
     assert _check(root) == []
+
+
+def _real_tree(tmp_path: Path) -> Path:
+    """真的工作流程、卡、登記簿與必要名單各抄一份到暫存樹；整支檢查照正式的設定判。"""
+    root = tmp_path / "real"
+    for file in (".github/workflows/verify.yml", ".github/workflows/acceptance.yml", "governance/verify-shards.toml",
+                 "governance/required-status-checks.txt", "governance/rules/ci-jobs-cannot-die-quietly.toml"):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / file, root / file)
+    return root
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("if", "job 層 if"), ("strategy", "卻有 strategy:"), ("continue", "continue-on-error"), ("needs", "收尾 needs 集合必須等於"),
+    ("gone", "必須恰好出現一次"), ("overwrite", "證據不准被覆蓋"), ("swallow", "|| true"), ("unwrapped", "開頭不是抄寫員"),
+    ("step-if", "沒在卡上按 job 與步驟名登記"), ("events", "collect-2"), ("unregistered", "只准有收尾和分片、清點")])
+def test_real_collectors_cannot_be_quietly_weakened(tmp_path: Path, change: str, reason: str) -> None:
+    """#2264：清點工作跟分片同一級保護。跳過、拆成矩陣、不被收尾等候、證據可覆蓋、吞離開碼或從登記簿拿掉，都要紅。"""
+    root = _real_tree(tmp_path)
+    assert _check(root) == []
+    path = root / ".github/workflows/verify.yml"
+    data = cast(dict[object, object], yaml.safe_load(path.read_text(encoding="utf-8")))
+    jobs = cast(dict[str, dict[str, object]], data["jobs"])
+    job = jobs["collect-2"]
+    steps = cast(list[dict[str, object]], job["steps"])
+    prepare = next(step for step in steps if "shard_collect" in str(step.get("run")))
+    upload = next(step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
+    if change == "if":
+        job["if"] = "github.event_name == 'push'"
+    elif change == "strategy":
+        job["strategy"] = {"matrix": {"part": [1, 2]}}
+    elif change == "continue":
+        prepare["continue-on-error"] = True
+    elif change == "needs":
+        cast(list[str], jobs["verify"]["needs"]).remove("collect-2")
+    elif change == "gone":
+        del jobs["collect-2"]
+    elif change == "overwrite":
+        cast(dict[str, object], upload["with"])["overwrite"] = True
+    elif change == "swallow":
+        prepare["run"] = f"{prepare['run']} || true"
+    elif change == "unwrapped":
+        prepare["run"] = str(prepare["run"]).partition(" -- ")[2]
+    elif change == "step-if":
+        prepare["if"] = "github.event_name == 'push'"
+    elif change == "events":
+        card = root / "governance/rules/ci-jobs-cannot-die-quietly.toml"
+        text = card.read_text(encoding="utf-8")
+        entry = 'collect-2 = ["opened", "synchronize", "reopened"], '
+        assert text.count(entry) == 1
+        card.write_text(text.replace(entry, ""), encoding="utf-8")
+        with pytest.raises(ToolBroken, match=reason):
+            _check(root)
+        return
+    else:
+        registry = root / "governance/verify-shards.toml"
+        text = registry.read_text(encoding="utf-8")
+        line = 'collectors = ["collect-1", "collect-2"]\n'
+        assert text.count(line) == 1
+        registry.write_text(text.replace(line, ""), encoding="utf-8")
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    bad = _check(root)
+    assert any(reason in hit for hit in bad), bad
+
+
+def test_registered_collectors_pass(tmp_path: Path) -> None:
+    assert _check(_tree(tmp_path, "ci-jobs-cannot-die-quietly-green", "collector-control")) == []
+
+
+@pytest.mark.parametrize("value", ['"collect-1"', '["collect-1", "collect-1"]', '["shard-a"]', '["verify-sharded"]', '["", "x"]', "[1]"])
+def test_malformed_collectors_are_two(tmp_path: Path, value: str) -> None:
+    root = _tree(tmp_path, "ci-jobs-cannot-die-quietly-green", "control")
+    registry = root / "governance" / "verify-shards.toml"
+    registry.write_text(f'shards = ["shard-a", "shard-b"]\ncollectors = {value}\n', encoding="utf-8")
+    with pytest.raises(ToolBroken, match="collectors"):
+        _check(root)
 
 
 @pytest.mark.parametrize("text", [None, "[broken", "other = true", 'shards = "shard-a"',

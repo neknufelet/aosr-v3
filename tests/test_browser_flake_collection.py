@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from governance.status import browser_flake_nightly as nightly
-from governance.status.shard_prepare import ENVIRONMENT_OPTIONS, collect_nodeids
+from governance.status.shard_collect import collect_nodeids
+from governance.status.shard_prepare import ENVIRONMENT_OPTIONS
 from governance.verify_shards import load_registry
 from tests.test_verify_shards import write_registry
 

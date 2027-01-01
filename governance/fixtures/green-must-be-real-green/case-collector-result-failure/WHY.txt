@@ -1,0 +1,3 @@
+這一份唯一的違規是：collect-2 在 needs 裡是 failure（證據包仍完整）。
+green_shard_evidence.py::needs_problems（清點工作也要成功） 死了，這一份就會變綠。
+其餘底子與綠控制樹相同；刻意改動的內容重算封存雜湊，避免旁枝咬紅。

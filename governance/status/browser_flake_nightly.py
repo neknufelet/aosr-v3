@@ -22,7 +22,8 @@ from governance.checks.green_shard_evidence import TestKey, _mapped_files, read_
 from governance.exit_codes import CLEAN, TOOL_BROKEN, VIOLATION, ToolBroken, note
 from governance.shard_timing import assign, resolve_snapshot
 from governance.status.shard_history import RetryBudget, command, locate, read_cloud
-from governance.status.shard_prepare import ENVIRONMENT_OPTIONS, collect_nodeids
+from governance.status.shard_collect import collect_nodeids
+from governance.status.shard_prepare import ENVIRONMENT_OPTIONS
 from governance.verify_shards import Registry, load_registry
 
 # 依主線九片收據的逐題耗時，在四個 pytest 工人上替每片留出安裝與額外負載的時間。

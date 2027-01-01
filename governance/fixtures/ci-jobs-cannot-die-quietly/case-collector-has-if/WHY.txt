@@ -1,0 +1,2 @@
+這一份唯一的違規是：清點工作 collect-1 有 job 層 if，條件不成立時會被跳過、回報成功。
+其餘底子與綠控制樹 collector-control 相同。
