@@ -783,20 +783,25 @@ def test_a_scheme_adopted_before_this_record_existed_keeps_its_frozen_wall(tmp_p
     wall = _cell(json.loads(source.read_bytes()), "r0_c0")["material"]
     with _direct_serve(data_dir) as page:
         name = str(_round(page, NAME, wall)["scheme_id"])
-        (data_dir / AUTO_ORIGINAL_DIR / f"{name}.json").unlink()
+        (data_dir / AUTO_ORIGINAL_DIR / f"{name}.json").unlink(missing_ok=True)
         _direct_zone(source, "x0", "r0_c0", material=_constant(8888.0))
         again = _round(page, name, wall, 12000.0)
         assert _link(data_dir, str(again["scheme_id"])) == NAME and _compared(page, again)[0]["baseline_detail"] == KEPT
 
 
 def test_an_unreadable_record_stops_the_next_search_until_someone_picks(tmp_path: Path) -> None:
-    """程式記的那一份壞了：預覽講明、不默默改拿現在的檔比；人選好原本的房間之後照選的開。"""
+    """程式記的那一份壞了：預覽講明、不默默改拿現在的檔比，從它開過的工作照樣看得到；人選好原本的房間之後照選的開。"""
     data_dir = _direct_data(tmp_path)
     wall = _lined_source(data_dir)
     with _direct_serve(data_dir) as page:
         name = str(_round(page, NAME, wall)["scheme_id"])
-        (data_dir / AUTO_ORIGINAL_DIR / f"{name}.json").write_text("{半份", encoding="utf-8")
-        refused = page.plan(name)
+        _round(page, name, wall)
+        earlier = next(job_id for job_id in page.job_ids() if page.view(job_id)["scheme_id"] == name)
+        kept = data_dir / AUTO_ORIGINAL_DIR / f"{name}.json"
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_text("{半份", encoding="utf-8")
+        refused, shown = page.plan(name), page.view(earlier)
+        assert shown["edited_since"] is None and shown["state"] == "done" and page.detail(earlier)["adopted"] is not None
         assert refused.status_code in (400, 409) and "原牆讀不出來" in refused.text and "原本的房間" in refused.text, refused.text
         picked = page.client.post(f"/api/gradient/schemes/{name}/baseline", json={"original_scheme_id": _edit_room(data_dir)})
         assert picked.status_code == 200, picked.text
