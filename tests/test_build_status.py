@@ -1223,6 +1223,14 @@ def test_reopened_tickets_ignore_numbers_that_are_only_mentioned() -> None:
     ) == {74: (1, [31, 32])}
 
 
+def test_a_pull_listed_on_two_pages_is_counted_once() -> None:
+    """翻頁途中有人開新的合併請求，同一支會在前後兩頁各出現一次：不准算成重開兩次。"""
+    first, second = fake_pull(11, "第一份（#7）"), fake_pull(12, "第二份（#7）", state="open")
+    found = rule_monitors.find_reopens([second, first, first], "fake/fake", NOW - timedelta(days=FAKE_LIMITS.window_days))
+    assert [(row.reopened, len(row.pulls)) for row in found.rows] == [(1, 2)]
+    assert found.looked == 2
+
+
 def test_reopened_tickets_only_look_inside_the_window() -> None:
     """視窗之前開的合併請求不算；看了幾支要跟著寫出來。"""
     rows = [fake_pull(12, "第二份（#7）", days=1), fake_pull(11, "第一份（#7）", days=FAKE_LIMITS.window_days + 1)]

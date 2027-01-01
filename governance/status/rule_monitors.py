@@ -158,7 +158,9 @@ def find_reopens(raw_pulls: Sequence[object], slug: str, since: datetime) -> Reo
     關掉沒合的那一支只認它標題上的票（標題沒寫才看內文）：一支合批的內文會列十幾張，全算就是誤報。
     接手的那一支兩邊都認：它常常是合批，票只寫在內文。
     """
-    pulls = sorted((read_pull(raw) for raw in raw_pulls if opened_at(raw) >= since), key=lambda pull: pull.ref.number)
+    # 照號碼收一份：翻頁途中有人開新的，同一支會在前後兩頁各出現一次，不收會多算一次重開。
+    by_number = {pull.ref.number: pull for pull in (read_pull(raw) for raw in raw_pulls if opened_at(raw) >= since)}
+    pulls = [by_number[number] for number in sorted(by_number)]
     dropped: dict[int, list[PullRef]] = {}
     for pull in pulls:
         if pull.ref.state == CLOSED:
