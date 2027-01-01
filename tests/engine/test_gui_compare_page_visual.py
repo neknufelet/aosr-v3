@@ -32,13 +32,19 @@ def _box(page: Page, selector: str) -> dict[str, float]:
             "bottom": box["y"] + box["height"], "width": box["width"]}
 
 
+def _unfold_changes(page: Page) -> None:
+    """完整那張原始參數表收在「比較條件與計算紀錄」裡面那一層（#2263）。"""
+    page.locator("#conditions > summary").click()
+    page.get_by_text("改動的原始參數（逐層）", exact=True).click()
+
+
 def _chart_width(page: Page) -> float:
     return cast(float, page.evaluate("() => plot.width"))
 
 
 def test_wide_screen_puts_changes_beside_summary_and_chart_full_width(
         tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
-    # 寬螢幕：摘要在左、改了哪裡與核對在右，同一列、不重疊；疊圖區塊從左欄左緣到右欄右緣整頁寬，
+    # 寬螢幕：摘要在左、改了哪裡在右，同一列、中間一條線隔開不重疊；疊圖區塊從左欄左緣到右欄右緣整頁寬，
     # 圖本身也撐滿那一塊，不再被右欄擠窄（老闆 1440 寬的螢幕）。
     with _serve(tmp_path) as base:
         _files(tmp_path, pair[0], A_ID)
@@ -49,10 +55,8 @@ def test_wide_screen_puts_changes_beside_summary_and_chart_full_width(
             summary, changes = _box(page, "#compare-summary"), _box(page, "#compare-changes")
             chart, content = _box(page, "#compare-chart"), _box(page, "#content")
             assert abs(summary["top"] - changes["top"]) < 1
-            assert summary["right"] < changes["left"]
-            assert page.locator("#compare-check #fingerprints").is_visible()
-            check = _box(page, "#compare-check")
-            assert chart["top"] > max(summary["bottom"], changes["bottom"], check["bottom"])
+            assert summary["right"] <= changes["left"]
+            assert chart["top"] > max(summary["bottom"], changes["bottom"])
             assert abs(chart["left"] - summary["left"]) < 1 and abs(chart["right"] - changes["right"]) < 1
             assert abs(chart["width"] - content["width"]) < 1
             inner = cast(float, page.evaluate(
@@ -88,15 +92,14 @@ def test_narrow_screen_stacks_summary_changes_then_chart(
             page = watched.page
             _has_lines(page)
             summary, changes = _box(page, "#compare-summary"), _box(page, "#compare-changes")
-            check, chart = _box(page, "#compare-check"), _box(page, "#compare-chart")
-            assert summary["bottom"] <= changes["top"] and changes["bottom"] <= check["top"]
-            assert check["bottom"] <= chart["top"]
+            chart = _box(page, "#compare-chart")
+            assert summary["bottom"] <= changes["top"] and changes["bottom"] <= chart["top"]
             assert chart["right"] <= 390
             assert _chart_width(page) <= chart["width"]
             buttons = page.locator("#position-buttons button").all()
             assert all(cast(dict[str, float], button.bounding_box())["x"]
                        + cast(dict[str, float], button.bounding_box())["width"] <= 390 for button in buttons)
-            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
+            _unfold_changes(page)
             # 分項表不擠成一字一行：表頭與各格都只佔一行，放不下就在那一塊裡左右捲，整頁不橫捲。
             # 「改了哪裡」也一樣：項目名不被 A、B 兩欄擠成一字一行。
             lines = cast(list[list[object]], page.evaluate(
@@ -126,7 +129,7 @@ LINES_PER_CELL_JS = """selector => [...document.querySelectorAll(selector)]
 
 def test_better_side_is_marked_by_weight_not_only_colour(
         tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
-    # 比較好的那一份：總代價框加粗、加框，分項表那一格代價加粗；不只靠顏色（色弱也看得出來）。
+    # 比較好的那一份：整列加粗、底下換成粗線，分項表那一格代價加粗；不只靠顏色（色弱也看得出來）。
     with _serve(tmp_path) as base:
         _files(tmp_path, pair[0], A_ID)
         _files(tmp_path, pair[1], B_ID)
@@ -137,7 +140,7 @@ def test_better_side_is_marked_by_weight_not_only_colour(
             assert data.table.better in {"a", "b"}
             other = {"a": "b", "b": "a"}[data.table.better]
             weight = "el => Number(getComputedStyle(el).fontWeight)"
-            border = "el => parseFloat(getComputedStyle(el).borderTopWidth)"
+            border = "el => parseFloat(getComputedStyle(el).borderBottomWidth)"
             better, plain = page.locator(f"#table-{data.table.better}"), page.locator(f"#table-{other}")
             assert better.evaluate(weight) >= 700 > plain.evaluate(weight)
             assert better.evaluate(border) > plain.evaluate(border)
@@ -148,93 +151,37 @@ def test_better_side_is_marked_by_weight_not_only_colour(
             _assert_quiet(watched)
 
 
-# 在頁面裡把「改了哪裡」從 1 列一列一列加上去，每加一列觸發一次改視窗大小（頁面重新擺核對那一卡），
-# 然後量：頁面擺的位置、三種擺法（右欄、左欄、兩欄底下整排）各自兩欄自然高度差、頁面擺法的高度差。
-PLACEMENT_SWEEP_JS = """rowsWanted => {
-  const $ = (id) => document.getElementById(id);
-  const table = document.querySelector('#changes table');
-  const template = table.rows[1].cloneNode(true);
-  while (table.rows.length > 1) table.rows[1].remove();
-  const gap = () => {
-    const [left, right] = ['compare-left', 'compare-right'].map((id) => $(id).getBoundingClientRect());
-    return Math.abs(left.height - right.height);
-  };
-  const results = [];
-  for (let count = 1; count <= rowsWanted; count++) {
-    table.append(template.cloneNode(true));
-    window.dispatchEvent(new Event('resize'));
-    const check = $('compare-check'), home = check.parentElement;
-    const chosen = gap();
-    const gaps = ['compare-right', 'compare-left', 'compare-top'].map((id) => { $(id).append(check); return gap(); });
-    home.append(check);
-    results.push({count, where: home.id, chosen, gaps});
-  }
-  return results;
-}"""
-
-
-def test_check_card_goes_where_the_two_columns_come_out_most_even(
+def test_opened_folds_stay_inside_their_own_column(
         tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
-    # 老闆換牆面材料一次就改 6 列：「座位與聲道設定核對」固定放右欄時，摘要卡下面留一大片空白。
-    # 改了幾處都一樣：核對那一卡擺在右欄、左欄或兩欄底下整排，挑兩欄高度最接近的那一種；
-    # 改得少時接在「改了哪裡」下面，改得多時接在摘要下面，中間兩欄差不多高時整排放在兩欄底下。
+    # 「逐區明細」「比較條件與計算紀錄」全部打開：寬螢幕只往下長、不擠到左欄也不把整頁撐出左右捲軸，疊圖跟著往下讓；
+    # 對照表與逐區明細每一格都在自己那一欄裡。手機寬度同樣不橫捲。
     with _serve(tmp_path) as base:
         _files(tmp_path, pair[0], A_ID)
         _files(tmp_path, pair[1], B_ID)
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
             page = watched.page
             _has_lines(page)
-            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
-            sweep = cast(list[dict[str, object]], page.evaluate(PLACEMENT_SWEEP_JS, 30))
-            for item in sweep:
-                gaps = cast(list[float], item["gaps"])
-                assert cast(float, item["chosen"]) <= min(gaps) + 1, item
-            assert {item["where"] for item in sweep} == {"compare-right", "compare-left", "compare-top"}
-            assert (sweep[0]["where"], sweep[-1]["where"]) == ("compare-right", "compare-left")
-            _assert_quiet(watched)
-
-
-# 把「改了哪裡」複製到 rowsWanted 列（老闆一次改很多處），觸發改視窗大小讓頁面重新擺核對那一卡；
-# 量上排每一張卡的高度，再強制每張卡照內容高度（不往下撐）量一次。兩次一樣，卡片才是照自己的內容高度。
-NATURAL_HEIGHT_JS = """rowsWanted => {
-  const table = document.querySelector('#changes table');
-  const template = table.rows[1];
-  while (table.rows.length <= rowsWanted) table.append(template.cloneNode(true));
-  window.dispatchEvent(new Event('resize'));
-  const cards = ['compare-summary', 'compare-changes', 'compare-check'];
-  const heights = () => cards.map((id) => document.getElementById(id).getBoundingClientRect().height);
-  const shown = heights();
-  const style = document.createElement('style');
-  style.textContent = '.compare-column>section{flex-grow:0!important}#compare-top>section{align-self:start!important}';
-  document.head.append(style);
-  const natural = heights();
-  style.remove();
-  return {where: document.getElementById('compare-check').parentElement.id, shown, natural};
-}"""
-
-
-def test_cards_keep_their_own_height_when_many_things_changed(
-        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
-    # 改了 26 處：核對那一卡擺到左欄摘要下面，以前被撐到跟右欄長表一樣高，一句話底下一大片空白。
-    # 每張卡（摘要、改了哪裡、核對）照內容自己的高度，不往下撐。
-    with _serve(tmp_path) as base:
-        _files(tmp_path, pair[0], A_ID)
-        _files(tmp_path, pair[1], B_ID)
-        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
-            page = watched.page
-            _has_lines(page)
-            page.get_by_text("展開技術細節", exact=True).click()  # 完整那張表收在這裡（#2263）
-            measured = cast(dict[str, object], page.evaluate(NATURAL_HEIGHT_JS, 26))
-            assert measured["where"] == "compare-left"
-            shown, natural = cast(list[float], measured["shown"]), cast(list[float], measured["natural"])
-            assert all(abs(left - right) < 1 for left, right in zip(shown, natural, strict=True)), measured
+            closed = _box(page, "#compare-changes")
+            page.locator("#zone-detail > summary").click()
+            _unfold_changes(page)
+            for width in (1440, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                changes, chart = _box(page, "#compare-changes"), _box(page, "#compare-chart")
+                assert changes["bottom"] <= chart["top"]
+                assert cast(int, page.evaluate("() => document.documentElement.scrollWidth")) <= width
+                for table in ("#changes-brief table", "#zone-rows table"):
+                    inside = _box(page, table)
+                    assert changes["left"] <= inside["left"] and inside["right"] <= changes["right"] + 1, (width, table)
+                if width == 1440:
+                    assert changes["bottom"] > closed["bottom"]
+                    assert (changes["left"], changes["right"]) == (closed["left"], closed["right"])
             _assert_quiet(watched)
 
 
 def test_equal_totals_verdict_is_not_green(
         tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
     # 兩份總代價相同、分不出好壞（伺服器那一邊的判法在 test_equal_totals_print_no_rank）：
-    # 那一句不用綠色粗體（不像在報好消息），總代價框都不加重。頁面只照伺服器給的字排版，這裡把回應換成相同那一種。
+    # 那一句用一般字、不用粗體（不像在報好消息），兩列總代價一樣粗、一樣的線。頁面只照伺服器給的字排版，這裡把回應換成相同那一種。
     with _serve(tmp_path) as base:
         _files(tmp_path, pair[0], A_ID)
         _files(tmp_path, pair[1], B_ID)
@@ -252,13 +199,17 @@ def test_equal_totals_verdict_is_not_green(
             _has_lines(page)
             verdict = page.locator("#table-verdict")
             assert verdict.inner_text() == same["verdict_text"]
-            # 跟摘要第一句（一般字）同樣粗細、同樣顏色。
+            # 跟內文同一個顏色、不到粗體。
             style = cast(dict[str, str], verdict.evaluate(
                 "el => ({weight: getComputedStyle(el).fontWeight, color: getComputedStyle(el).color,"
-                " plain: getComputedStyle(document.getElementById('summary-text')).color})"))
+                " plain: getComputedStyle(document.body).color})"))
             assert int(style["weight"]) < 700
             assert style["color"] == style["plain"]
-            assert not page.locator("#totals .better").all()
+            assert not page.locator("#totals .better, #table-verdict.decided").all()
+            rows = [page.locator(f"#table-{side}").evaluate(
+                "el => [el, ...el.children].map((one) => [getComputedStyle(one).fontWeight, getComputedStyle(one).borderBottomWidth, getComputedStyle(one).color])")
+                for side in "ab"]
+            assert rows[0] == rows[1]
             _assert_quiet(watched)
 
 
@@ -286,7 +237,8 @@ _IDEAL_SOURCE_SENTENCE = "未加入實際喇叭的低頻衰減，排名只適用
 
 def test_summary_shows_the_ideal_source_sentence(
         tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
-    """票 #668：摘要判哪一份比較好，那個判斷也只適用於理想聲源基準；摘要卡一開就看得到那一句。
+    """票 #668：摘要判哪一份比較好，那個判斷也只適用於理想聲源基準；上半兩欄底下一開頁就看得到那一句，
+    不收進折疊、也不用捲動。
     同一頁另核能力表兩份清單（兩份合併去重，#972 由 test_gui_capability_lists_browser 併入）。"""
     with _serve(tmp_path) as base:
         _files(tmp_path, pair[0], A_ID)
@@ -294,8 +246,9 @@ def test_summary_shows_the_ideal_source_sentence(
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}", viewport_width=1440) as watched:
             page = watched.page
             _has_lines(page)
-            note = page.locator("#compare-summary #ideal-source-note")
+            note = page.locator("#ideal-source-note")
             assert note.is_visible()
+            assert _box(page, "#ideal-source-note")["bottom"] <= _box(page, "#compare-chart")["top"]
             assert note.inner_text() == _IDEAL_SOURCE_SENTENCE
             assert_capability_lists(page, compare=True)
             _assert_text_is_formatted(page)

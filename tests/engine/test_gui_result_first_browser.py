@@ -1,5 +1,5 @@
 """#1342 04 結果（設計稿 IA04），真瀏覽器：一開頁看到總覽、一句結論、3D、五格數字（每格標它那一類那幾條不確定的編號）、
-「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直列「這一間要注意 N 處」與收起來的計算假設）；全部明細收著，分頁裡的「▸」才打開、捲到那一節，
+「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，「不確定 N」自己一頁，底下收著「計算假設（M）」）；全部明細收著，分頁裡的「▸」才打開、捲到那一節，
 打開與否、看哪一頁這台瀏覽器記得；字與數字等於伺服器給的那一份。
 （不是分區的結果：沒有施工表與匯出、沒有原牆那一格；分區的那一條由 test_gui_zone_result_browser 走真算。）"""
 from __future__ import annotations
@@ -58,6 +58,7 @@ def test_the_first_screen_is_the_result_and_the_details_open_on_demand(
             expect(page.locator("#reflect-chart")).to_be_visible()
             expect(page.locator("#reflect-chart [data-selected=true]")).to_have_count(1)
             _open_one_caveat(page, [CaveatItem.model_validate(item) for item in unsure])
+            page.locator('#result-tabs [data-tab="reflect"]').click()
             # 「逐條路徑 ▸」：打開明細與反射那一摺、捲到它；重新整理還是開著、還在反射分頁；「收起明細」收回去。
             page.locator('#rs-pane [data-more="reflections-fold"]').click()
             expect(page.locator("#result-more")).to_be_visible()
@@ -89,29 +90,29 @@ def _figures(page: Page, summary: ResultSummary, unsure: list[CaveatItem]) -> No
         expect(card.locator(".rs-note")).not_to_contain_text("原牆")
         expect(card.locator(".rs-tag")).to_have_text([f"N{index + 1}" for index, item in enumerate(unsure)
                                                       if figure.category in item.categories])
-    # 第一層只有一個數，而且等於點開之後的標題與條數（上線後看到「5 個數字」和「10 處」並存才改）；
+    # 第一層只有一個數（分頁上的「不確定 N」），而且等於點開之後的條數（上線後看到「5 個數字」和「10 處」並存才改）；
     # 只數這一份自己觸發的，每次都適用的假設另外收成一組，兩組加起來一條不少（#2263）。
     assumed = [item for item in unsure if item.layer == "assumption"]
     here = [item for item in unsure if item not in assumed]
     assert here and assumed
-    expect(page.locator("#unsure-button")).to_have_text(f"這一間要注意 {len(here)} 處 ▸")
-    expect(page.locator("#unsure-title")).to_have_text(f"這一間要注意 {len(here)} 處")
-    expect(page.locator("#unsure-list li .rs-why")).to_have_text([item.short for item in here])
-    expect(page.locator("#unsure-list li .rs-tag")).to_have_text([f"N{unsure.index(item) + 1}" for item in here])
-    expect(page.locator("#unsure-assumptions > summary")).to_have_text(f"每次都適用的計算假設（{len(assumed)}）")
-    expect(page.locator("#unsure-assumptions li .rs-why")).to_have_text([item.short for item in assumed])
-    expect(page.locator("#unsure-assumptions li .rs-tag")).to_have_text([f"N{unsure.index(item) + 1}" for item in assumed])
+    expect(page.locator('#result-tabs [data-tab="unsure"]')).to_have_text(f"不確定 {len(here)}")
+    expect(page.locator("#unsure-none")).to_be_hidden()
+    expect(page.locator("#unsure-assumptions > summary")).to_have_text(f"計算假設（{len(assumed)}）")
+    for box, items in (("#unsure-list", here), ("#unsure-assumptions", assumed)):
+        expect(page.locator(f"{box} li .rs-why > span")).to_have_text([item.short for item in items])
+        expect(page.locator(f"{box} li .rs-why > small")).to_have_text([f"N{unsure.index(item) + 1}" for item in items])
 
 
 def _open_one_caveat(page: Page, unsure: list[CaveatItem]) -> None:
-    """點哪一條就只開那一條：看到它自己的原因、影響範圍、改善方向，不跳到明細；計算假設預設收著（#2263）。"""
+    """點哪一條就只開那一條：看到它自己的原因、影響、做法，不跳到明細；計算假設預設收著（#2263）。"""
+    page.locator('#result-tabs [data-tab="unsure"]').click()
     expect(page.locator("#unsure-assumptions")).not_to_have_attribute("open", "")
     expect(page.locator("#unsure-assumptions li").first).to_be_hidden()
     first = next(item for item in unsure if item.layer == "attention")
     page.locator("#unsure-list .rs-why").first.click()
-    shown = page.locator(f'#unsure-section .rs-caveat[data-code="{first.code}"] dl')
-    expect(shown).to_be_visible()
-    expect(shown.locator("dt")).to_have_text(["原因", "影響範圍", "改善方向"])
+    shown = page.locator(f'#unsure-section .rs-caveat[data-code="{first.code}"]')
+    expect(shown.locator("p").first).to_be_visible()
+    expect(shown.locator("p > b")).to_have_text(["影響", "做法"])
     for text in (*first.why, first.impact, first.advice):
         expect(shown).to_contain_text(text)
     expect(page.locator("#unsure-section .rs-caveat[open]")).to_have_count(1)
@@ -119,7 +120,8 @@ def _open_one_caveat(page: Page, unsure: list[CaveatItem]) -> None:
     page.locator("#unsure-assumptions > summary").click()
     ideal = page.locator('#unsure-assumptions .rs-caveat[data-code="ideal_source"]')
     ideal.locator("summary").click()
-    expect(ideal.locator("dl")).to_contain_text(
+    expect(ideal.locator("p").first).to_be_visible()
+    expect(ideal).to_contain_text(
         "未加入實際喇叭的低頻衰減，排名只適用於本次理想聲源基準；換播放系統後可能不同")
 
 
@@ -336,6 +338,7 @@ def test_hidden_detail_plan_separates_overlapping_labels_when_opened(
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             expect(page.locator("#result-more")).to_be_hidden()
             page.locator("#result-more-open").click()
+            page.get_by_role("menuitem", name="各類結果", exact=True).click()
             expect(page.locator("#result-more")).to_be_visible()
             boxes = page.locator("#result-plan-xy g text").evaluate_all(
                 "nodes => nodes.map(n => { const b = n.getBBox(); return {x: b.x, y: b.y, w: b.width, h: b.height}; })")

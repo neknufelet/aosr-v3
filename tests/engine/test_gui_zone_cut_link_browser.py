@@ -55,7 +55,7 @@ def _box(page: Page, width: float, height: float, start: tuple[float, float], en
     page.mouse.down()
     page.mouse.move(*pixel(end), steps=6)
     page.mouse.up()
-    expect(page.locator("#cut-title")).to_have_text("這一塊貼什麼？")
+    expect(page.locator("#cut-title")).to_have_text("這一塊用哪種材料？")
 
 
 def _cut_done(page: Page) -> None:

@@ -8,7 +8,7 @@ from pathlib import Path
 from playwright.sync_api import Browser, Dialog, Page, Route
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import fill_new_scheme, open_results, result_row, set_room
+from tests.engine._input_page_steps import delete_button, fill_new_scheme, open_results, result_row, set_room
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_archive_browser import _renamed
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
@@ -53,7 +53,7 @@ def test_drawer_delete_keeps_its_own_row_while_autosave_renames(
             dialog.accept()
 
         page.on("dialog", answer)
-        result_row(page, run_id).get_by_role("button", name="刪掉").click()
+        delete_button(result_row(page, run_id)).click()
         page.wait_for_function("deleting")
         with page.expect_response(lambda reply: reply.url.endswith("/archive") and reply.request.method == "POST"):
             held[0].continue_()

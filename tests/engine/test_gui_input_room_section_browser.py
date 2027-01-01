@@ -653,10 +653,10 @@ def test_result_line_follows_a_running_then_finished_calculation(tmp_path: Path,
         _opened(page, ROOM)
         in_step(page, "#calculate").click()
         expect(in_step(page, "#room-result-title")).to_have_text("正在算")
-        # 秒數是伺服器記到小數一位（jobs.py 的 elapsed_s），頁面每秒輪詢一次照原樣寫：只在剛好落在整秒時才是整數。
-        # 第一次輪詢晚了 0.05 秒以上（慢機器），之後每一次都是「已跑 N.1 秒」，只認整數就一直等不到（#1371 雲端紅）。
-        expect(in_step(page, "#room-result-text")).to_have_text(re.compile(r"^已跑 \d+(\.\d)? 秒；算完這裡會出現「看結果 ▸」$"))
-        expect(in_step(page, "#next-title")).to_have_text(re.compile(r"^正在算這一份：已跑 \d+(\.\d)? 秒$"))
+        # 跑了幾秒只在頂列那一格寫（整秒），這裡與頁底都不再各寫一次。
+        expect(page.locator("#top-calc .top-calc-time")).to_have_text(re.compile(r"^\d+ 秒$"))
+        expect(in_step(page, "#room-result-text")).to_have_text("算完這裡會出現「看結果 ▸」")
+        expect(in_step(page, "#next-title")).to_have_text("正在算這一份")
         (tmp_path / "release").write_text("", encoding="utf-8")
         expect(in_step(page, "#room-result-title")).to_have_text("算好的結果", timeout=20_000)
         expect(in_step(page, "#room-result-link")).to_be_visible()

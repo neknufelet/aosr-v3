@@ -43,7 +43,7 @@ from tests.engine.test_scheme_pipeline import shared_control_result
 NEW_FIELDS = {"furniture", "furniture_reason", "furniture_notes", "furniture_flutter_text",
               "frequency_note", "ranking_approximation_text", "surface_text", "coverage_text",
               "validation_text", "a_state_text", "b_state_text", "overlay_note", "no_changes_text",
-              "speaker_setup_line", "ideal_source_note", "room_line", "level_db_raw", "display_name"}
+              "speaker_setup_line", "ideal_source_note", "room_line", "level_db_raw", "display_name", "vpr_text"}
 # 三項低頻尺的七個細項與「要左右各一支」（#1986）。
 THREE_AXIS_LABELS = {"wide_dip_rms_low_db", "raw_peak_rms_low_db", "bass_deficit_db", "wide_dip_rms_mid_db",
                      "raw_peak_rms_mid_db", "lr_diff_rms_mid_db", "seat_rms_db", "speaker_pair_required"}
@@ -125,6 +125,9 @@ def test_no_furniture_original_view_json_hashes(tmp_path_factory: pytest.TempPat
         # 看得懂的方案名（#2263）同理：只多這一格，底層代號 scheme_id 照舊在對照裡。
         named = [dumped] if name == "result" else [dumped["a"], dumped["b"]]
         assert [side["display_name"] for side in named] == [side["scheme_id"] for side in named], name
+        if name == "compare":
+            # 比較頁多的那一格 VPR 提醒（2027-01-01）同理：這兩份都沒貼，送出去就是空字串。
+            assert dumped["vpr_text"] == ""
         if name == "result":
             # 結果頁回覆最上層多的警語那一格（#1388）只投影掉這一格；別處冒出同名的鍵照樣讓骨架紅。
             dumped.pop("caveats")

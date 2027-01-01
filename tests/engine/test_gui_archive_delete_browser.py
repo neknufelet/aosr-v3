@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Dialog, Page, Route, expect
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved, _tree
-from tests.engine._input_page_steps import open_archived, open_example_scheme, open_results
+from tests.engine._input_page_steps import open_archived, open_example_scheme, open_past, open_results
 from tests.engine.test_gui_archive_browser import _assert_text_on_one_line, _confirm, _package_row, _row
 from tests.engine.test_gui_archive_delete import _damage
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
@@ -100,7 +100,7 @@ def test_package_delete_cancel_then_accept(tmp_path: Path, browser: Browser, res
         _confirm(page)
         button.click()
         expect(row).not_to_be_attached()
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         expect(page.locator("#archived summary")).to_have_text("救回刪掉的（0 份方案、0 筆舊的單筆）")
         assert not folder.exists()
@@ -171,7 +171,7 @@ def test_legacy_confirmation_and_last_row_hides_archive(tmp_path: Path, browser:
         open_archived(page)
         messages = _confirm(page)
         _row(page, run_id, True).get_by_role("button", name="永久刪除", exact=True).click()
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         assert WARNING in messages[0] and result.scheme.scheme_id in messages[0] and "算完" in messages[0]
         _assert_quiet(watched)
@@ -213,7 +213,7 @@ def test_clear_cancel_then_accept_hides_empty_archive(
         expect(page.locator("#archived")).to_be_visible()
         _confirm(page)
         page.get_by_role("button", name="全部永久刪除", exact=True).click()
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         listing = page.request.get(f"{base}/api/archive").json()
         assert listing["packages"] == [] and listing["results"] == []

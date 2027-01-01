@@ -27,6 +27,7 @@ from aosr.scoring import channel_matching_settings, low_frequency_three_axis_set
 from aosr.scoring.contract import QualityCategory, TimbrePayload
 from aosr.scoring.listening_area_cost import cost_listening_area_evaluation
 from aosr.scoring.timbre_cost import cost_timbre_evaluation
+from tests.engine._gui_best_cases import run_in_page
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50, MELAMINE_BONDED, STEEL_1MM
 from tests.engine import _frequency_split_control as curves
 from tests.engine._registry_text import purpose_count
@@ -197,6 +198,57 @@ def test_the_compare_page_and_its_text_export_are_the_same_with_or_without_the_b
                                   quality_targets=load_quality_targets(TARGETS), run_date=date(2026, 11, 20))
         return page.model_dump(mode="json"), summary_csv(page)
     assert compared(view_hit) == compared(view_hit.model_copy(update={"reference_only": None}))
+
+
+@pytest.mark.parametrize("sides", ["a", "b", "ab", ""])
+def test_the_compare_page_carries_the_same_vpr_line_as_the_result_page(plain: SchemeResult, sides: str) -> None:
+    """比較檢視自己帶著 VPR 那一句（老闆 2027-01-01 定案）：任一份貼了就有、只有一句，字就是結果頁那一條警語；
+    兩份都沒貼是空字串。摘要 CSV、總代價與其他每一格都跟沒有這一格時一樣。"""
+    hit = _saved(plain, {"xL": _zone(BONDED_VPR)})
+    a, b = (hit if side in sides else plain for side in "ab")
+    view_a, view_b = (build_result_view(item, quality_targets_path=TARGETS) for item in (a, b))
+
+    def compared(left: ResultView, right: ResultView) -> tuple[Doc, str]:
+        page = build_compare_view(a_run_id="a" * 32, a=a, view_a=left, b_run_id="b" * 32, b=b, view_b=right,
+                                  quality_targets=load_quality_targets(TARGETS), run_date=date(2027, 1, 1))
+        return page.model_dump(mode="json"), summary_csv(page)
+    told = {item.short for view in (view_a, view_b) for item in view.caveats if item.code == "vpr_low_frequency"}
+    assert told == ({"VPR 構造在 300 Hz 以下只能參考"} if sides else set())
+    page, exported = compared(view_a, view_b)
+    assert page.pop("vpr_text") == "".join(told)
+    silent, same_export = compared(*(view.model_copy(update={"caveats": ()}) for view in (view_a, view_b)))
+    assert silent.pop("vpr_text") == ""
+    assert (page, exported) == (silent, same_export) and "VPR 構造在" not in exported
+
+
+def test_the_unsure_tab_lists_every_item_once_and_folds_the_assumptions(plain: SchemeResult) -> None:
+    """結果頁「不確定 N」自己一頁：N 只數這一份自己觸發的，每份都有的收進「計算假設（M）」，兩邊加起來一條都沒少，短句、原因、影響、
+    做法照伺服器原字。VPR 300 Hz 那一條在 N 裡；喇叭低頻衰減那一句原文在計算假設裡，一字不差。沒有要注意的就只寫「不確定」、講明沒有。"""
+    view = build_result_view(_saved(plain, {"xL": _zone(BONDED_VPR)}), quality_targets_path=TARGETS)
+    items = [item for item in view.caveats if item.kind == "uncertainty"]
+    here, assumed = ([item for item in items if (item.layer == "assumption") is folded] for folded in (False, True))
+
+    def drawn(caveats: list[Doc]) -> list[object]:
+        seen = run_in_page(("frequency_chart.js", "result_summary.js"), """
+            const tab = document.createElement("button"); tab.dataset.tab = "unsure"; byId("result-tabs").append(tab);
+            byId("unsure-section").append(byId("unsure-none"), byId("unsure-list"));
+            first.view = given; drawUnsure();
+            const rows = box => [...box.querySelectorAll("details")].map(row => [row.querySelector("summary").textContent, row.textContent]);
+            return [tab.textContent, rows(byId("unsure-list")), byId("unsure-assumptions").firstElementChild.textContent, rows(byId("unsure-assumptions")),
+              byId("unsure-none").hidden, byId("unsure-assumptions").hidden];
+            """, {"caveats": caveats, "labels": view.labels}, page="/results/x", html="results.html")
+        assert isinstance(seen, list)
+        return seen
+    tab, listed, title, folded, none_hidden, _ = drawn([item.model_dump(mode="json") for item in view.caveats])
+    assert here and assumed and len({item.code for item in items}) == len(items)
+    assert (tab, title, none_hidden) == (f"不確定 {len(here)}", f"計算假設（{len(assumed)}）", True)
+    for rows, group in ((listed, here), (folded, assumed)):
+        assert isinstance(rows, list) and [row[0] for row in rows] == [f"N{items.index(item) + 1}{item.short}" for item in group]
+        for (_, text), item in zip(rows, group, strict=True):
+            assert all(part in text for part in (*item.why, item.impact, item.advice) if part), item.code
+    assert "VPR 構造在 300 Hz 以下只能參考" in str(listed)
+    assert "未加入實際喇叭的低頻衰減，排名只適用於本次理想聲源基準；換播放系統後可能不同" in str(folded)
+    assert drawn([item.model_dump(mode="json") for item in assumed])[0::4] == ["不確定", False]
 
 
 # ---- 哪幾列要標 ----

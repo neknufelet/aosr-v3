@@ -11,7 +11,7 @@ from tests.engine.test_gui_browser import RUN_ID, _save, _serve, browser as brow
 
 
 @pytest.mark.parametrize(("width", "height"), [(1440, 1000), (1780, 900)])
-def test_the_result_page_is_a_big_drawing_left_and_a_380_px_column_right(
+def test_the_result_page_is_a_big_drawing_left_and_a_410_px_column_right(
         tmp_path: Path, browser: Browser, result: SchemeResult, width: int, height: int) -> None:
     """預設頻響在房間大圖之前，左側兩張圖不越界，右欄固定且數字卡直排。"""
     _save(tmp_path, result)
@@ -29,7 +29,7 @@ def test_the_result_page_is_a_big_drawing_left_and_a_380_px_column_right(
             assert room is not None
             assert pane is not None
             assert figures is not None
-            assert 379 <= right["width"] <= 381
+            assert 409 <= right["width"] <= 411
             assert room["x"] + room["width"] <= right["x"]
             assert pane["x"] + pane["width"] <= right["x"]
             assert room["y"] >= pane["y"] + pane["height"]

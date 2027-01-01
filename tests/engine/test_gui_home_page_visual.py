@@ -305,8 +305,9 @@ def test_unreadable_result_stays_in_the_list_without_a_technical_tooltip(tmp_pat
         row = page.locator("#results-list tr", has_text="unreadable")
         row.wait_for()
         assert row.locator(".res-finished").inner_text() == "讀不出"
-        assert row.locator('a').get_attribute("href") == f"/results/{run_id}"
-        assert row.locator("[title]").count() == 0
+        assert row.locator(".res-open").get_attribute("href") == f"/results/{run_id}"
+        hints = row.locator("[title]").evaluate_all("nodes => nodes.map(node => node.title)")
+        assert all(word not in hint for hint in hints for word in ("物理", "評分", "欄位", "計算版本"))
         assert all(word not in row.inner_text() for word in ("物理", "評分", "欄位"))
         _assert_quiet(watched)
 

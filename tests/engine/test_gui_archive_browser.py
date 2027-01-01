@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Dialog, Locator, Page, Route, expect
 
 from aosr.geometry.shoebox import Room
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_results, open_scheme, open_zone_page, press_save, result_row, reveal, set_room, show_all_rooms)
+from tests.engine._input_page_steps import (archive_scheme, check_result, close_results, delete_button, no_autosave, open_archived, open_example_scheme, open_past, open_results, open_scheme, open_zone_page, press_save, result_row, reveal, set_room, show_all_rooms)
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import BUTTON_LOOK_JS, _assert_quiet, _open, _serve, browser, result
@@ -262,8 +262,11 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         no_autosave(page)  # 考的是刪掉開著的那一份時沒存的改動不寫回去；自動存檔另有考卷
         set_room(page, "Lx", "6.7", leave=False)
         row = _row(page, "a" * 32)
-        archive = row.get_by_role("button", name="刪掉")
-        assert archive.evaluate(BUTTON_LOOK_JS) == row.get_by_role("link", name="看", exact=True).evaluate(BUTTON_LOOK_JS)
+        archive = delete_button(row)
+        # 「···」裡的「看結果」「刪掉」是同一組：底色、圓角、內距、字級一樣，只有刪掉是紅字。
+        look, gone = (row.get_by_role("menuitem", name=name).evaluate(BUTTON_LOOK_JS) for name in ("看結果", "刪掉"))
+        assert [look[index] for index in (0, 2, 3, 4, 5)] == [gone[index] for index in (0, 2, 3, 4, 5)]
+        assert (look[1], gone[1]) == ("rgb(228, 229, 231)", "rgb(232, 143, 134)")
         dismissed: list[str] = []
 
         def dismiss(dialog: Dialog) -> None:
@@ -276,7 +279,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         expect(row).to_be_visible()
         assert dismissed and f"「{name}」" in dismissed[0]
         messages = _confirm(page)
-        archive.click()
+        delete_button(row).click()
         for run_id in ids:
             expect(_row(page, run_id)).to_have_count(0)
         page.wait_for_function("name => !schemeNames.includes(name)", arg=name)
@@ -286,7 +289,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         page.wait_for_function("name => openedId !== null && openedId !== name && !inputBusy"
                                " && !document.querySelector('main').inert", arg=name)
         expect(page.locator("#save-id")).not_to_have_value(name)
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_visible()
         open_archived(page)
         archived = _package_row(page, name)
@@ -298,7 +301,7 @@ def test_archive_restore_buttons_confirmation_and_whole_scheme(
         for run_id in ids:
             expect(_row(page, run_id)).to_be_visible()
         expect(page.locator(f'[data-scheme="{name}"] .home-open b')).to_have_text(name)
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         expect(page.locator("#messages")).to_contain_text("已救回")
         assert page.request.get(f"{base}/api/schemes/{name}").json()["scheme"]["scene"]["room_m"]["Lx"] != float("6.7")
@@ -347,7 +350,7 @@ def test_legacy_single_archive_label_and_restore(
         row.get_by_role("button", name="救回", exact=True).click()
         expect(_row(page, run_id)).to_be_visible()
         expect(page.locator("#results-note")).to_contain_text("；在「算過的結果與比較」裡可以查看")
-        open_results(page)
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         _assert_quiet(watched)
 
@@ -371,14 +374,14 @@ def test_archive_clears_selected_compare_sides(
         check_result(page, first)
         check_result(page, other)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, first).get_by_role("button", name="刪掉").click()
+        delete_button(_row(page, first)).click()
         expect(_marked(page, "B")).to_have_count(0)
         expect(_marked(page, "A")).to_contain_text("other-scheme")
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
         # 原 [B]：封存勾成 B 的那份，B 回到未選、A 不動。
         check_result(page, third)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, third).get_by_role("button", name="刪掉").click()
+        delete_button(_row(page, third)).click()
         expect(_marked(page, "B")).to_have_count(0)
         expect(_marked(page, "A")).to_contain_text("other-scheme")
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
@@ -388,7 +391,7 @@ def test_archive_clears_selected_compare_sides(
         check_result(page, both[0])
         check_result(page, both[1])
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "false")
-        _row(page, both[0]).get_by_role("button", name="刪掉").click()
+        delete_button(_row(page, both[0])).click()
         for side in ("A", "B"):
             expect(_marked(page, side)).to_have_count(0)
         expect(page.locator("#compare-go")).to_have_attribute("aria-disabled", "true")
@@ -416,7 +419,7 @@ def test_archive_hides_latest_result_link(
         expect(in_step(page, "#result-stale")).to_be_visible()
         expect(in_step(page, "#result-stale")).to_have_text("設定已修改，這份結果是修改前算的")
         run_id = str(in_step(page, "#result-link").get_attribute("href")).rsplit("/", 1)[1]
-        _row(page, run_id).get_by_role("button", name="刪掉").click()
+        delete_button(_row(page, run_id)).click()
         # 刪掉的是整份（方案連同結果），頁面回到空畫面；那兩句自己也收掉，不是只因為整段藏起來才看不到。
         page.wait_for_function("document.body.dataset.inputStart === 'empty'")
         close_results(page)
@@ -454,8 +457,8 @@ def test_long_scheme_table_fits_card_and_date_stays_on_one_line(
             _assert_text_on_one_line(squeezed.locator("td.res-main .res-room"))
             _assert_text_on_one_line(squeezed.locator(".finished-date"))
         page.set_viewport_size({"width": 1440, "height": 900})
-        _row(page, "d" * 32).get_by_role("button", name="刪掉").click()
-        open_results(page)
+        delete_button(_row(page, "d" * 32)).click()
+        open_past(page)
         expect(page.locator("#archived")).to_be_visible()
         # 沒有斷點的長名字撐寬第一欄時，帶連字號的名字永遠不會被擠；封存它之後再量一次，
         # 名字格若可折，reference-room-original2 這時就會在連字號斷成兩行。
@@ -482,7 +485,7 @@ def test_restore_collision_shows_chinese_message_and_keeps_package(
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _confirm(page)
-        _row(page, run_id).get_by_role("button", name="刪掉").click()
+        delete_button(_row(page, run_id)).click()
         expect(_row(page, run_id)).to_have_count(0)
         _saved(tmp_path, result)
         open_archived(page)
@@ -540,7 +543,7 @@ def test_finished_rerun_of_old_scheme_is_not_attached_to_the_form(tmp_path: Path
             if scheme_text:
                 assert shown == {"link": False, "message": f"「{page.evaluate('scheme.scheme_id')}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在 04"}
             else:
-                assert shown["link"] is True and "算完了，按頁底的「算好了 ▸ 看結果」看結果" in shown["message"]
+                assert shown["link"] is True and "算完了，按頁底的「看結果」" in shown["message"]
         _assert_quiet(watched)
 
 

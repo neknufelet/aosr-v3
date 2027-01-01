@@ -162,7 +162,7 @@ def test_the_run_log_button_goes_to_that_run(browser: Browser, tmp_path: Path) -
 
 def test_the_results_drawer_says_the_scheme_is_still_running(browser: Browser, tmp_path: Path) -> None:
     """04 結果：這一份方案正在算時多一塊橘框「這份方案還在算：…」，連到那一跑；不在算就不出現；
-    搜尋紀錄的入口字換了（#2089 起「以前找擺位的紀錄」）、連結不變。"""
+    搜尋紀錄的入口字換了（「擺位紀錄」，收在「紀錄與復原」裡）、連結不變。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank") as watched:
         page = watched.page
         replies = _running()
@@ -173,7 +173,7 @@ def test_the_results_drawer_says_the_scheme_is_still_running(browser: Browser, t
         expect(box).to_contain_text("這份方案還在算：搜擺位中，算完才有結果列在這裡")
         expect(box.locator("a")).to_have_text("回去看 ▸")
         expect(box.locator("a")).to_have_attribute("href", RUNNING_HREF)
-        expect(page.locator("#results-searches")).to_have_text("以前找擺位的紀錄")
+        expect(page.locator("#results-searches")).to_have_text("擺位紀錄")
         expect(page.locator("#results-searches")).to_have_attribute("href", "/searches")
         replies.update(_idle())
         page.goto(f"{base}/?step=04&scheme={NAME}")
@@ -391,7 +391,7 @@ def _calc(run: str, scheme: str = NAME, **more: object) -> dict[str, object]:
 
 
 def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: Browser, tmp_path: Path) -> None:
-    """#2262：03 按了「直接算」就走開：別頁頂列寫哪一間、已跑多久、上次約多久，秒數自己走、那一格不重建；停得掉、點了回那一間的 03。
+    """#2262：03 按了「直接算」就走開：別頁頂列寫哪一間、跑多久、上次約多久，秒數自己走、那一格不重建；停得掉、點了回那一間的 03。
     沒有上次的紀錄寫「參考」。程式自己接著算的（原牆基準、放進 04 後的整理）不列。"""
     own = {"zone_baseline_for": "c" * 32}, {"adopted_from_gradient_job": "d" * 32}
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
@@ -409,7 +409,7 @@ def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: 
         for path in ("/searches", f"/search-start?scheme={OTHER}", f"/gradient?scheme={OTHER}", "/materials"):
             page.goto(base + path)
             chip = page.locator("#top-calc")
-            expect(chip.locator("a")).to_have_text(re.compile(rf"^正在算{NAME}已跑 1[2-9] 秒／上次約 40 秒$"))
+            expect(chip.locator("a")).to_have_text(re.compile(rf"^單次計算中{NAME}1[2-9] 秒上次約 40 秒$"))
             expect(chip.locator("a")).to_have_attribute("href", f"/?scheme={NAME}&step=03")
             expect(page.locator("#top-running")).to_have_count(0)  # 搜尋那一格照舊只講搜尋
         button = chip.locator("button")
@@ -418,8 +418,8 @@ def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: 
         assert button.evaluate("node => node === document.activeElement")
         running[-1] = _calc("a", elapsed_s=130.0)
         page.clock.run_for(5100)
-        expect(chip.locator("a")).to_contain_text("已跑 2 分 1")
-        expect(chip.locator("a")).to_contain_text("／參考約 6 分")
+        expect(chip.locator("a")).to_contain_text("2 分 1")
+        expect(chip.locator("a")).to_contain_text("參考約 6 分")
         button.click()
         expect(chip).to_have_count(0)
         assert stops == [f"/api/runs/{'a' * 32}/stop"]
@@ -427,14 +427,14 @@ def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: 
 
 
 def test_pressing_calculate_says_so_at_once_and_a_refusal_puts_the_buttons_back(browser: Browser, tmp_path: Path) -> None:
-    """#2262：03 按下「直接算」還沒開算之前頁底與頂列就寫「送出中」；伺服器不收就放掉、那兩顆回來；開算了換成已跑幾秒，
-    切到 01 頂列還在，按了回 03。秒數是就地換的，停止那一顆不重建。"""
+    """#2262：03 按下「直接算」還沒開算之前頁底與頂列就寫「送出中」；伺服器不收就放掉、那兩顆回來；開算了換成跑了幾秒，
+    切到 01 頂列還在，按了回 03。秒數是就地換的；計時與停止全頁只有頂列那一處，頁底那一顆只寫「計算中…」、按不下去。"""
     data_dir = _data(tmp_path)
     with (_serve_runner(data_dir, (sys.executable, "-c", "import time; time.sleep(60)")) as base,
           _open(browser, f"{base}/?scheme={NAME}&step=03") as watched):
         page, held = watched.page, list[Route]()
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
-        calc, head, chip = page.locator("#zone-page-calc"), page.locator("#zone-foot-head"), page.locator("#top-calc")
+        calc, chip = page.locator("#zone-page-calc"), page.locator("#top-calc")
         idle = calc.inner_text()
         expect(chip).to_have_count(0)
         page.route(f"{base}/api/runs", lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
@@ -453,11 +453,13 @@ def test_pressing_calculate_says_so_at_once_and_a_refusal_puts_the_buttons_back(
                 expect(page.locator("#zone-page-said")).to_contain_text("考卷：這一次不收")
             else:
                 held.pop().continue_()
-        expect(head).to_have_text("正在照牆上貼的算")
-        calc.evaluate("node => { window.stopButton = node; }")
-        for words in (page.locator("#zone-foot-ran"), chip):
-            expect(words).to_contain_text(re.compile(r"已跑 [2-9] 秒／參考約 6 分"))
-        assert page.evaluate("document.getElementById('zone-page-calc') === window.stopButton")
+        expect(calc).to_have_text("計算中…")
+        expect(calc).to_be_disabled()
+        chip.locator("button").evaluate("node => { window.stopButton = node; }")
+        expect(chip).to_contain_text(re.compile(r"單次計算中[2-9] 秒參考約 6 分"))
+        assert page.evaluate("document.querySelector('#top-calc button') === window.stopButton")
+        expect(page.get_by_text(re.compile(r"^\d+ 秒$")).locator("visible=true")).to_have_count(1)
+        expect(page.get_by_role("button", name=re.compile("停止"))).to_have_count(1)
         page.locator(".app-steps a").first.click()
         expect(page.locator("#zone-page")).to_be_hidden()
         page.evaluate("window.samePage = true")
@@ -470,14 +472,14 @@ def test_pressing_calculate_says_so_at_once_and_a_refusal_puts_the_buttons_back(
 
 
 def test_the_material_page_is_shown_after_03_not_as_03(browser: Browser, tmp_path: Path) -> None:
-    """#2262：最佳化材料那一頁，頂列是「03 材料 → 最佳化材料」，目前這一頁是後面那一格；03 那一格按了回那一間的 03。"""
+    """#2262：最佳化材料那一頁，頂列是「‹ 03 材料｜最佳化材料」，目前這一頁是後面那一格；03 那一格按了回那一間的 03。"""
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, f"{base}/gradient?scheme={NAME}") as watched:
         page = watched.page
         current = page.locator(".app-steps [aria-current=page]")
-        expect(current).to_have_text("→ 最佳化材料")
-        assert current.evaluate("node => node.previousElementSibling.textContent") == "03材料"
+        expect(current).to_have_text("最佳化材料")
+        assert current.evaluate("node => node.previousElementSibling.textContent") == "‹ 03 材料"
         expect(page.locator(".app-top .title.shown")).to_have_count(0)
         page.locator(".app-steps a").nth(2).click()
-        page.wait_for_url(f"{base}/?step=03&scheme={NAME}")
+        page.wait_for_url(f"{base}/?scheme={NAME}&step=03")
         expect(page.locator("#zone-page")).to_be_visible()
         assert watched.page_errors == []

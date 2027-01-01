@@ -274,9 +274,25 @@ def check_result(page: Page, run_id: str) -> None:
     expect(box).to_be_checked()
 
 
+def delete_button(row: Locator) -> Locator:
+    """04 清單那一列的「刪掉」：收在最右邊「···」裡，收著就先打開。"""
+    more = row.locator(".res-more")
+    if more.get_attribute("aria-expanded") == "false":
+        more.click()
+    return row.get_by_role("menuitem", name="刪掉")
+
+
+def open_past(page: Page) -> None:
+    """展開 04 最底的「紀錄與復原」（擺位紀錄、救回刪掉的結果收在裡面）；已經開著不動。"""
+    open_results(page)
+    past = page.locator("#results-past")
+    if not past.evaluate("node => node.open"):
+        past.locator("> summary").click()
+
+
 def open_archived(page: Page) -> None:
     """打開抽屜並展開「看已封存的結果」；同一頁第二次以後它可能還開著，再點會收起來，所以只在收著時點。"""
-    open_results(page)
+    open_past(page)
     expect(page.locator("#archived")).to_be_visible()
     if not page.locator("#archived").evaluate("node => node.open"):
         page.locator("#archived summary").click()

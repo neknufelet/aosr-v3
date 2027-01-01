@@ -29,6 +29,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking_models import RankableRow
 from aosr.scoring.recommendation import ReviewStatus
+from tests.engine._gui_best_cases import run_in_page
 from tests.engine._zone_result_cases import mounted, original_x0
 from tests.engine._zoned_report_cases import split_x0, with_x0
 from tests.engine.test_scheme_pipeline import (
@@ -280,6 +281,59 @@ def test_the_brief_covers_resplit_walls_zone_moves_and_points() -> None:
     moved = split.model_copy(update={"speakers": {**split.speakers, speaker: Point(spot.x + 0.1, spot.y + 0.3000000000000001, spot.z)}})
     line, = _brief(split, moved)
     assert re.fullmatch(r"\S+：x [0-9.]{1,5} → [0-9.]{1,5} 公尺、y [0-9.]{1,5} → [0-9.]{1,5} 公尺", line), line
+
+
+def _table_rows(a: Scheme, b: Scheme) -> list[list[str]]:
+    """「改了哪裡」那張對照表印出來的列：伺服器給的逐區改動，交給 compare.js 自己那幾支併列、縮寫。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    changes = [item.model_dump(mode="json") for item in brief_changes(a, b, builtin_entries())]
+    rows = run_in_page(("frequency_chart.js", "compare.js"),
+                       "return mergedChanges(given).map((items) => [placesText(items), ...(items[0].a ? shortPair(items[0]) : [items[0].text])]);", changes)
+    assert isinstance(rows, list)
+    return rows
+
+
+def _walls(**materials: tuple[SurfaceMaterial, SurfaceMaterial]) -> Scheme:
+    """指名的幾面牆各切 a、b 兩區、各貼什麼的小房；切法都照前牆那一種（四面的寬不一樣，只看字，不拿去算）。"""
+    base = _front(original_x0(), original_x0())
+    zones = dict(base.scene.surface_zones_by_wall or {})
+    for wall, (a, b) in materials.items():
+        zones[wall] = split_x0(a, b)
+    return base.model_copy(update={"scene": base.scene.model_copy(update={"surface_zones_by_wall": zones})})
+
+
+def test_zones_changed_the_same_way_share_one_short_row() -> None:
+    """改法一樣的幾區併成一列（後牆 a、b；左右牆 b），改法不同的各一列；兩邊只差離牆多遠時 B 寫「同款」。
+    伺服器逐區給的那幾條一條都沒少：併列只在畫面上，逐區明細照原樣列。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    wall = original_x0()
+    thin, apart = _pasted(0.05), _pasted(0.05, 0.1)
+    before = _walls(xL=(wall, wall), y0=(wall, thin), yL=(wall, thin))
+    after = _walls(xL=(_pasted(0.1), _pasted(0.1)), y0=(wall, apart), yL=(wall, apart))
+    assert _table_rows(before, after) == [
+        ["後牆 a、b", "原牆", "48K 玻璃棉 10 公分，直接貼牆"],
+        ["左右牆 b", "48K 玻璃棉 5 公分，直接貼牆", "同款，離牆 10 公分"]]
+    changes = brief_changes(before, after, builtin_entries())
+    assert [(item.label, item.place, item.zone) for item in changes] == [
+        ("後牆 a", "後牆", "a"), ("後牆 b", "後牆", "b"), ("左牆 b", "左牆", "b"), ("右牆 b", "右牆", "b")]
+    # 兩欄就是原句拆成兩半，水平範圍與高度是那一區自己的。
+    assert all(f"{item.a} → {item.b}" == item.text and item.u_text and item.v_text for item in changes)
+    assert changes[0].u_text != changes[1].u_text and changes[0].v_text == changes[1].v_text
+    # 左右換的不是同一區就不併；改法不同也不併。
+    lopsided = _walls(xL=(wall, wall), y0=(wall, apart), yL=(apart, thin))
+    assert [row[0] for row in _table_rows(before, lopsided)] == ["左牆 b", "右牆 a"]
+
+
+def test_rows_that_cannot_be_split_keep_the_whole_sentence() -> None:
+    """一句裡不只一個箭頭（喇叭兩個座標都搬了）拆不成 A、B 兩欄：整句照印，不硬拆；同一種搬法也不跟別項併。"""
+    split = _front(_pasted(0.1, 0.02), original_x0())
+    speaker = next(iter(split.speakers))
+    spot = split.speakers[speaker]
+    moved = split.model_copy(update={"speakers": {**split.speakers, speaker: Point(spot.x + 0.1, spot.y + 0.3, spot.z)}})
+    (place, sentence), = _table_rows(split, moved)
+    assert f"{place}：{sentence}" == _brief(split, moved)[0]
 
 
 def test_changed_keys_follow_position_changes(pair: tuple[SchemeResult, SchemeResult]) -> None:
@@ -625,6 +679,25 @@ def test_verdict_gap_is_the_difference_of_the_printed_totals(
     assert table.verdict_text == "B 比較好：總代價比 A 低 0.354"
 
 
+def test_only_a_real_winner_gets_the_bold_headline_and_the_marked_row() -> None:
+    """分得出哪一份比較好，標題才加粗、那一份的整列才標記；總代價相同、或不能比時兩份都不標、標題是一般字，不像在報好消息。
+    標記不只靠顏色：那一列自己的樣式是加粗字與粗底線。"""
+    seen = run_in_page(("frequency_chart.js", "compare.js"), """
+        const row = {scheme_id: "x", fingerprint_text: "", engine_text: ""};
+        return given.map(([better, verdict]) => {
+          view = {a: row, b: row, version_text: "", ideal_source_note: "", vpr_text: "", pending_text: "", ranking_approximation_text: "",
+            table: {better, same_table: true, verdict_text: verdict, reason_text: "", review_text: "", calibration_text: "", a_cell: "1.5", b_cell: "1.5"}};
+          drawIdentity(); drawSummary();
+          return [$("table-verdict").textContent, ...["table-verdict", "table-a", "table-b"].map((id) => $(id).className)];
+        });""", [["a", "A 比較好：總代價比 B 低 0.5"], ["same", "兩份總代價相同，分不出哪一份比較好"], ["b", "B 比較好：總代價比 A 低 0.5"], ["", ""]],
+        page="/compare/aaaa/bbbb", html="compare.html")
+    assert seen == [["A 的總代價低 0.5", "decided", "better", ""], ["兩份總代價相同，分不出哪一份比較好", "", "", ""],
+                    ["B 的總代價低 0.5", "decided", "", "better"], ["不列總代價", "", "", ""]]
+    styles = (STATIC / "compare.css").read_text("utf-8")
+    marked = re.search(r"#compare-summary #totals p\.better\{([^}]*)\}", styles)
+    assert marked is not None and {"border-bottom:3px solid var(--ink)", "font-weight:700"} <= set(marked[1].split(";"))
+
+
 def test_category_rows_mark_lower_cost_and_ties_by_printed_text(
         pair: tuple[SchemeResult, SchemeResult]) -> None:
     # 每一類代價越低越好，伺服器判哪一份較好；印出來一樣（看不到的小數位不同）就寫相同，缺代價不判。
@@ -745,6 +818,15 @@ def test_verdict_carries_review_warning_and_not_final(pair: tuple[SchemeResult, 
     assert neither.startswith("兩份目前都沒有產生複核警戒")
     assert all(text.endswith("兩份都還不能當最終推薦") for text in (only_a, only_b, neither))
     assert all(word not in text + neither for word in ("通過", "沒有問題", "pending", "review"))
+    # 比較頁左欄把這幾種句型縮短（compare.js 的 shorter）：警戒在哪幾類、哪一份比較好、差多少都照原句，一個字不多判。
+    names, gap = "、".join(order), re.fullmatch(r"([AB]) 比較好：總代價比 [AB] 低 (\S+)", view.table.verdict_text)
+    assert gap is not None
+    equal = "兩份總代價相同，分不出哪一份比較好"
+    assert run_in_page(("frequency_chart.js", "compare.js"), "return given.map(shorter);", [
+        view.table.verdict_text, _review_text(row_b, row_b), only_a, only_b, neither, view.table.calibration_text, equal, ""]) == [
+        f"{gap[1]} 的總代價低 {gap[2]}", f"兩份都待複核，暫不能定案。{names}還有警戒。",
+        f"A 待複核，暫不能定案。A 的{re.split('[（）]', only_a)[1]}還有警戒。", f"B 待複核，暫不能定案。B 的{re.split('[（）]', only_b)[1]}還有警戒。",
+        "目前沒有產生複核警戒；還不能當最終推薦。", "評分標準尚未校準，只能比高低，不能判定合格。", equal, ""]
     # 摘要 CSV 也帶這一句；不列總代價（不同表）時不寫。
     csv_rows = list(csv.reader(io.StringIO(summary_csv(view).removeprefix("﻿"))))
     assert ["複核與推薦", text] in csv_rows

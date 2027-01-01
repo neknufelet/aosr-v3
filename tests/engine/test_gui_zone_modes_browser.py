@@ -507,7 +507,7 @@ def test_search_zone_says_what_the_scheme_really_holds(tmp_path: Path, browser: 
 
 
 def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_path: Path, browser: Browser) -> None:
-    """頁底「交給程式最佳化 ▸」講整份方案（#1265 單元 3 之二收尾追加第 1 條）：還沒點任何一面牆時，它跟右欄上方的限制總結
+    """頁底「最佳化材料 ›」講整份方案（#1265 單元 3 之二收尾追加第 1 條）：還沒點任何一面牆時，它跟右欄上方的限制總結
     一起重畫——開檔就有紅，鈕要鎖、底下寫超過限制；把上限放寬、紅解掉，鈕要開、那一句換成交出幾區。
     先在一頁把後牆整面改成指定材料、存起來（貼上去 5 公分，房間預設 2 公分 → 紅），再開一頁重開那一份、不點牆。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off", "room_max_depth_m": 0.02,
@@ -544,7 +544,7 @@ def test_with_no_wall_picked_the_footer_button_follows_the_limits_summary(tmp_pa
 
 
 def test_a_footer_reply_is_dropped_once_a_later_verdict_comes_back(tmp_path: Path, browser: Browser) -> None:
-    """頁底那一句（searchNote 寫的，#1265 單元 3 之二收尾追加第 2 條）：限制檢查斷了時按「交給程式最佳化 ▸」，底下寫沒檢查成；
+    """頁底那一句（searchNote 寫的，#1265 單元 3 之二收尾追加第 2 條）：限制檢查斷了時按「最佳化材料 ›」，底下寫沒檢查成；
     恢復後重問一次（#1265 單元 6 起沒有「檢查」鈕，改定一格自動重問）、新判決回來，那一句要收掉，照現在的樣子寫交出幾區。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
                                      "zones": {"x0": {"whole_wall": {"mode": "search", "allowed": ["glass_wool_48k", "none"]}}}})
@@ -598,7 +598,7 @@ HANDED = "交出 1 區最佳化材料；下一頁按下開始才會算"
 
 
 def test_a_save_failure_reply_outlives_the_relabel_after_unlock_and_goes_once_saved(tmp_path: Path, browser: Browser) -> None:
-    """#1265 單元 3 之二收尾第二趟 B1：改了喇叭座標（牆名會跟著變）就立刻按「交給程式最佳化 ▸」、做法存檔失敗。
+    """#1265 單元 3 之二收尾第二趟 B1：改了喇叭座標（牆名會跟著變）就立刻按「最佳化材料 ›」、做法存檔失敗。
     解鎖後自動補問的預覽回來、換牆名、又問了一次限制判決——那一次不是存檔的結果，頁底「做法沒存成」那一句不准被它收掉。
     那一句講的是存檔：下一次做法存成了（按「儲存」）才收。"""
     _write_room109_design(tmp_path, {"left_right_symmetry": "off",
@@ -668,7 +668,7 @@ NO_SEARCH_ZONE = "先到「03 材料」選區"
 
 
 def test_a_save_failure_reply_goes_also_when_the_save_writes_no_design_file(tmp_path: Path, browser: Browser) -> None:
-    """#1265 單元 3 之二收尾第三趟 E1：沒存過設計檔的方案，按「交給程式最佳化 ▸」時做法存檔失敗；再清掉那一面的切法，
+    """#1265 單元 3 之二收尾第三趟 E1：沒存過設計檔的方案，按「最佳化材料 ›」時做法存檔失敗；再清掉那一面的切法，
     設計設定空了。這時頁底鈕沒有要交的區、已經停用，底下不准再寫「…再按一次」（審查設計洞 1）。
     接著按「儲存」成功——沒內容也沒存過就不寫檔，這一次也算做法存好了：頁底與「03 材料」那一頁的那一句都要收。"""
     _write(tmp_path, room109_document())

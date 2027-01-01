@@ -169,7 +169,7 @@ def test_editing_after_calculation_marks_result_stale(tmp_path: Path, browser: B
         assert first is not None
         # 算完的訊息講白話：不印結果檔的路徑、也不印 32 位計算代號，看結果交給旁邊的「查看結果頁」連結。
         finished = page.locator("#messages").inner_text()
-        assert "算完了" in finished and "算好了 ▸ 看結果" in finished
+        assert "算完了，按頁底的「看結果」" in finished
         assert first.rsplit("/", 1)[1] not in finished and "/" not in finished and ".json" not in finished
         assert in_step(page, "#result-stale").is_hidden()
         # 訊息叫人「按」查看結果頁，它就要長得像按鈕：有底色、沒有底線（#2089 起 04 清單上的「看」是底線小字，不再跟它比）；字是亮色、13px、直角。
@@ -427,29 +427,27 @@ def test_results_list_links_to_result_page(tmp_path: Path, browser: Browser,
         _assert_text_is_formatted(page)
         # #1864：清單直接看計算項目，舊版指紋與提交碼都不進這一列。
         row_text = page.locator("#results-list tr").first.inner_text()
-        assert "照牆上貼的算一次" in row_text
+        assert "單次" in row_text
         assert not re.search(r"跟現在相同|物理改過|指紋|引擎|提交", row_text)
         assert not re.search(r"[0-9a-f]{7}", row_text), f"清單顯示七碼雜湊：{row_text}"
-        assert page.locator("#results-list tr").first.locator("[title]").count() == 0
-        # 「看」仍是連結（連到結果頁），但外觀跟同一列的「刪掉」一樣：底色、字色、圓角、內距、高度都相同，
-        # 看起來是同一組動作（#2089 定稿：兩個都是底線小字，橘色只留給頁底那一顆）。
+        # 滑過才看得到的字只有那一格自己的全文（房間、計算方式、時間），沒有技術狀態。
+        hints = page.locator("#results-list tr").first.locator("[title]").evaluate_all("nodes => nodes.map(node => node.title).filter(Boolean)")
+        assert hints[1] == "照牆上貼的算一次" and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", hints[2]) and len(hints) == 3, hints
+        # 平常一列只看得到三個能按的：勾選、備註那一格（看結果）、「···」。
         row = page.locator("#results-list tr").first
-        looks = [row.locator("a").evaluate(BUTTON_LOOK_JS),
-                 *row.locator("button").evaluate_all(f"nodes => nodes.map({BUTTON_LOOK_JS})")]
-        assert looks[0][5] == "underline" and looks[1:]
-        assert all(item == looks[0] for item in looks[1:]), looks
-        # 勾好兩筆，頁底那一顆換成「比較這 2 份」；沒勾好之前比較停用。
+        assert row.locator("a:visible, button:visible").all_inner_texts() == ["—", "···"]
+        # 勾好兩筆，標頭「比較 A、B」變橘；沒勾好之前停用。
         assert page.locator("#compare-go").get_attribute("aria-disabled") == "true"
         check_result(page, str(row.get_attribute("data-run-id")))
         check_result(page, str(page.locator("#results-list tr").nth(1).get_attribute("data-run-id")))
         assert page.locator("#compare-go").get_attribute("aria-disabled") == "false"
-        go = page.locator("#results-foot .finish-go")
-        assert go.inner_text() == "比較這 2 份" and go.get_attribute("href") == page.locator("#compare-go").get_attribute("href")
-        # 頁底那一顆的基準（#2089 定稿）：右下角、208×44、直角、橘色，整頁的按鈕只有它是橘的。
+        go = page.locator("#compare-go")
+        assert go.inner_text() == "比較 A、B" and page.locator("#results-foot").is_hidden()
+        # 直角、橘色，整頁的按鈕只有它是橘的；在標頭右端、高 40。
         shape = go.evaluate("""node => { const own = getComputedStyle(node), box = node.getBoundingClientRect();
             const orange = [...document.querySelectorAll("#results-panel :is(a, button)")].filter(item => getComputedStyle(item).backgroundColor === own.backgroundColor);
-            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.width, box.height, Math.round(document.documentElement.clientWidth - box.right), Math.round(innerHeight - box.bottom), orange.length]; }""")
-        assert shape == ["rgb(243, 154, 91)", "0px", "rgb(42, 32, 24)", "15px", 208, 44, 24, 16, 1], shape
+            return [own.backgroundColor, own.borderRadius, own.color, own.fontSize, box.height, Math.round(document.documentElement.clientWidth - box.right), orange.length]; }""")
+        assert shape == ["rgb(243, 154, 91)", "0px", "rgb(42, 32, 24)", "15px", 40, 24, 1], shape
         page.locator("#results-list tr a").first.click()
         _wait_for_lines(page)
         _assert_quiet(watched)
@@ -488,8 +486,9 @@ def test_reload_recovers_running_job_and_stop(tmp_path: Path, browser: Browser) 
             page.reload(wait_until="networkidle")
             page.wait_for_function("() => !document.querySelector('#stop').disabled")
             assert "計算中" in in_step(page, "#run-state").inner_text()
-            in_step(page, "#stop").click()
+            page.locator("#top-calc button").click()
             page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
+            expect(page.locator("#top-calc")).to_have_count(0)
             assert in_step(page, "#stop").is_disabled()
             # 已結束的不接回：重新整理後不再貼上一筆已停止的狀態（開頁那時一筆在算的都沒有）。
             page.reload(wait_until="networkidle")

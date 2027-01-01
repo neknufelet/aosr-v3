@@ -19,7 +19,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import close_results
+from tests.engine._input_page_steps import close_results, delete_button
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_input_open_last_browser import LATEST, MIDDLE, OLDEST, STAMPS, _opened, _template, _three, _write
@@ -197,10 +197,11 @@ def test_moving_back_a_package_with_only_results_on_the_empty_screen(tmp_path: P
         page.wait_for_load_state("networkidle")
         page.locator("#empty-results").click()
         page.once("dialog", lambda dialog: dialog.accept())
-        page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="刪掉").click()
+        delete_button(page.locator(f'#results-list tr[data-run-id="{run_id}"]')).click()
         page.wait_for_function("document.querySelectorAll('#archived-packages-list tr').length === 1")
         expect(page.locator("#empty-results")).to_be_hidden()
         asked.clear()
+        page.locator("#results-past > summary").click()
         page.locator("#archived summary").click()
         page.locator("#archived-packages-list tr button", has_text="救回").first.click()
         page.wait_for_function("document.getElementById('results-drawer').hidden")

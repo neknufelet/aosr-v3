@@ -98,7 +98,7 @@ class HeldOriginal:
         page.route(re.compile(rf"/api/results/({RUN_ID}|{BASELINE_ID})(\?|$)"), lambda route: self.held.append(route))
         page.reload(wait_until="domcontentloaded")
         self._take(RUN_ID).fulfill(json=view)
-        page.get_by_role("tab", name=tab, exact=True).click()
+        page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
         expect(page.get_by_role("group", name="看哪一支喇叭").get_by_role("button")).to_have_text(["L", "R"], timeout=2_000)
         expect(self.arrived).to_have_count(0)
 
@@ -123,7 +123,7 @@ def test_overview_names_the_treatment_consistently(treated_page: Page) -> None:
     expect(treated_page.get_by_role("heading", name="原牆 → 貼後", exact=True)).to_be_visible()
     expect(treated_page.locator("#baseline-say")).to_contain_text("原牆 → 貼後")
     for tab in ("總覽", "頻響", "低頻", "不確定"):
-        treated_page.get_by_role("tab", name=tab, exact=True).click()
+        treated_page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
         expect(treated_page.locator("#content")).not_to_contain_text(re.compile("貼前|改造後"))
         expect(treated_page.locator("#rs-pane .rs-key")).to_contain_text("貼後")
 
@@ -156,7 +156,7 @@ def test_overview_chart_has_no_separate_background(treated_page: Page) -> None:
 
 
 def test_uncertainty_can_switch_channels_without_showing_the_overview_cards(treated_page: Page) -> None:
-    treated_page.get_by_role("tab", name="不確定", exact=True).click()
+    treated_page.get_by_role("tab", name=re.compile(r"^不確定")).click()
     expect(treated_page.locator("#unsure-section")).to_be_visible()
     expect(treated_page.locator("#result-treatment-title")).to_be_hidden()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
@@ -171,7 +171,7 @@ def test_uncertainty_can_switch_channels_without_showing_the_overview_cards(trea
 
 @pytest.mark.parametrize("tab", ["總覽", "頻響", "不確定"], ids=["overview", "response", "unsure"])
 def test_primary_legend_matches_the_visible_response_lines(treated_page: Page, tab: str) -> None:
-    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    treated_page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
     left = controls.get_by_role("button", name="L", exact=True)
     right = controls.get_by_role("button", name="R", exact=True)
@@ -207,7 +207,7 @@ def test_primary_legend_matches_the_visible_response_lines(treated_page: Page, t
 
 @pytest.mark.parametrize("tab", ["總覽", "頻響", "不確定"])
 def test_primary_frequency_channels_stay_on_until_toggled(treated_page: Page, tab: str) -> None:
-    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    treated_page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
     controls = treated_page.get_by_role("group", name="看哪一支喇叭")
     buttons = controls.get_by_role("button")
     expect(buttons).to_have_text(["L", "R"], timeout=2_000)
@@ -255,7 +255,7 @@ def test_primary_frequency_channel_selection_persists_across_tabs(treated_page: 
     expect(right).to_be_visible(timeout=2_000)
     right.click()
     for tab in ("頻響", "不確定", "總覽"):
-        treated_page.get_by_role("tab", name=tab, exact=True).click()
+        treated_page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
         _assert_visible_channels(treated_page, left, right, {"L"})
 
 
@@ -282,7 +282,7 @@ def test_r4_original_wall_checkbox_controls_each_overlay(treated_page: Page, tab
     overlay = treated_page.get_by_role("checkbox", name="原牆", exact=True)
     original_position = overlay.bounding_box()
     assert original_position is not None
-    treated_page.get_by_role("tab", name=tab, exact=True).click()
+    treated_page.get_by_role("tab", name=re.compile(rf"^{tab}( \d+)?$")).click()
     expect(overlay).to_be_checked(timeout=2_000)
     position = overlay.bounding_box()
     assert position is not None and position["x"] == original_position["x"]
@@ -604,20 +604,20 @@ def test_smoothing_only_changes_the_drawn_line_and_says_so(treated_page: Page) -
     assert before[1:] and all(curve in raw for curve in before[1:])
     expect(note).to_have_count(0)
     select.select_option("1/3")
-    expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    expect(note).to_have_text("只改顯示，計分用原始曲線")
     after: list[list[float]] = page.evaluate("window.drawn.at(-1)")
     assert after[0] == before[0] and after[1:] != before[1:]
     assert all(_rough(new) < _rough(old) for new, old in zip(after[1:], before[1:], strict=True))
     # 數字那幾格不因此改變；相減用的聽位、反射沒有這個選單，低頻有、照樣標；全部明細那張圖跟著同一個選擇。
     page.get_by_role("tab", name="低頻", exact=True).click()
-    expect(note).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    expect(note).to_have_text("只改顯示，計分用原始曲線")
     for name in ("反射", "聽位"):
         page.get_by_role("tab", name=name, exact=True).click()
         expect(select).to_be_hidden()
         expect(note).to_have_count(0)
     page.get_by_role("tab", name="頻響", exact=True).click()
     page.locator('#rs-pane [data-more="response-section"]').click()
-    expect(page.locator("#chart .smoothing-note")).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    expect(page.locator("#response-section .smoothing-note")).to_have_text("只改顯示，計分用原始曲線")
     page.locator("#response-section").get_by_label("平滑").select_option("")
     expect(select).to_have_value("")
     expect(page.locator(".smoothing-note")).to_have_count(0)
@@ -637,7 +637,7 @@ def test_going_back_to_a_result_never_shows_a_smoothing_the_chart_does_not_use(t
     page = treated_page
     select = page.locator("#result-response-controls").get_by_label("平滑")
     select.select_option("1/3")
-    expect(page.locator("#rs-pane .smoothing-note")).to_have_text("1/3 八度 · 顯示平滑，計分照原始曲線")
+    expect(page.locator("#rs-pane .smoothing-note")).to_have_text("只改顯示，計分用原始曲線")
     page.goto(page.url.split("/results/")[0] + "/")
     page.go_back()
     expect(page.locator("#content")).to_be_visible()

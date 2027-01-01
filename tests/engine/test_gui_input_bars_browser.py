@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -42,7 +43,8 @@ def test_saved_idle_and_sticky_results_jump(tmp_path: Path, browser: Browser, re
         expect(in_step(page, "#next-title")).to_have_text("改好了就選一個往下走")
         expect(in_step(page, "#zone-to-search-note")).to_contain_text("交出 1 區最佳化材料")
         open_results(page)
-        expect(page.locator("#results-title")).to_be_in_viewport()
+        expect(page.locator("#results-room")).to_be_in_viewport()
+        expect(page.locator("#results-room")).to_have_text(ROOM)
         close_results(page)
         page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         expect(page.locator("#scheme-menu-button")).to_be_in_viewport()
@@ -142,10 +144,12 @@ def test_running_pill_and_stop(tmp_path: Path, browser: Browser, result: SchemeR
         expect(page.locator("#save-id")).to_have_value(ROOM)
         in_step(page, "#calculate").click()
         expect(page.locator("#save-state")).to_have_text("正在算，改了會存成新的一份")
-        expect(in_step(page, "#next-title")).to_contain_text("正在算這一份：已跑")
+        expect(in_step(page, "#next-title")).to_have_text("正在算這一份")
+        expect(page.locator("#top-calc .top-calc-time")).to_have_text(re.compile(r"^\d+ 秒$"))
         expect(in_step(page, "#calculate")).to_be_hidden()
         expect(in_step(page, "#zone-to-search")).to_be_disabled()
-        in_step(page, "#stop").click()
+        expect(in_step(page, "#stop")).to_be_hidden()  # 停止只在頂列那一格
+        page.locator("#top-calc button").click()
         expect(in_step(page, "#next-title")).to_have_text("沒算完：已停止")
         _assert_quiet(watched)
 

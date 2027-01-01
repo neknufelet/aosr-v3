@@ -15,9 +15,9 @@ from starlette.testclient import TestClient
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.app import STATIC
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine._gui_best_cases import renamed
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine.test_gui_compare_view import shorter_room_result
-from tests.engine.test_gui_results_routes import renamed
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 
@@ -469,11 +469,11 @@ def test_unreadable_file_is_not_offered_a_rerun(tmp_path: Path,
 
 
 def test_compare_page_uses_the_shared_words() -> None:
-    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」），回去的兩條路寫哪一步（#2262）。
+    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」）；回去的路只在頂列一處，頁內不再各放一條。
     page = (STATIC / "compare.html").read_text(encoding="utf-8")
     script = (STATIC / "compare.js").read_text(encoding="utf-8")
     assert "引擎" not in page + script
-    assert ">‹ 回 04 結果</a>" in page and ">回 03 改材料</a>" in page
+    assert "回 04 結果" not in page + script and "回 03" not in page + script
     assert "用現在的程式計算 ${side.toUpperCase()} 這一份的完整數據" in script
     # 拒收那一份不說「讀回被拒收」（老闆看不懂），瀏覽器的英文錯誤不直接印上主畫面。
     assert "讀回被拒收" not in script

@@ -270,7 +270,7 @@ def test_finish_during_a_pending_cut(tmp_path: Path, browser: Browser, finish: s
             assert "z1" in _drawn(page)
         else:
             expect(page.locator("#cut-why")).to_contain_text("這一塊超出牆面")
-            expect(page.locator("#cut-title")).to_have_text("這一塊貼什麼？")
+            expect(page.locator("#cut-title")).to_have_text("這一塊用哪種材料？")
             assert not _drawn(page)
         expect(done).to_be_enabled()
         expect(done).to_have_text("切好了")

@@ -10,6 +10,7 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 from aosr.gui.app import STATIC, GuiSettings, create_app
+from tests.engine._gui_best_cases import run_in_page
 
 # 方案輸入頁（#1360）的腳本檔名不共用一個前綴（而且 app*.js 會掃到外框自己的 app_shell.js），照 index.html 列整份。
 INPUT_PAGE_SCRIPTS = ("plan.js", "measured.js", "walls.js", "zone_names.js", "elevation.js", "zone_modes.js", "zone_limits.js",
@@ -76,6 +77,53 @@ def test_adopted_pages_use_the_new_frame_and_keep_every_script_id(tmp_path: Path
                 wanted = {name for name in wanted
                           if code.count(f'"{name}"') == len(re.findall(rf'(?:\$|\bbyId)\("{re.escape(name)}"\)', code))}
                 assert wanted <= ids, (script.name, wanted - ids)
+
+
+def _top_bar(page: str, then: str, given: object = None) -> object:
+    """某一頁的頂列排出來的樣子（node 裡的節點樹，不開瀏覽器）：``build()`` 之後跑 ``then``。"""
+    return run_in_page(("app_shell.js",), f'document.body.className = "app"; build(); {then}', given, page=page)
+
+
+def test_a_page_under_a_step_is_written_after_the_way_back_to_that_step() -> None:
+    """最佳化材料、結果、比較三種子頁：那一步寫成「‹ 03 材料」「‹ 04 結果」，右邊接現在這一頁的名字；只有右半是「目前這一頁」。
+    結果頁的右半照方案名字分階段。回上一步全頁只有頂列那一處：頁面裡不再各放一顆。"""
+    steps = '''return [...document.querySelector(".app-steps").children].map(node => node.textContent + (node.getAttribute("aria-current") ? "*" : ""));'''
+    plain = ["01房間", "02喇叭和座位", "03材料", "04結果"]
+    assert _top_bar("/?step=03", steps) == ["01房間", "02喇叭和座位", "03材料*", "04結果"]
+    assert _top_bar("/gradient?scheme=demo", steps) == [*plain[:2], "‹ 03 材料", "最佳化材料*", plain[3]]
+    assert _top_bar("/compare/a/b?scheme=demo", steps) == [*plain[:3], "‹ 04 結果", "兩份方案比較*"]
+    for name, stage in {"demo": "單次計算", "demo-search-0123abcd": "最佳化後", "demo-search-0123abcd-3": "最佳化後・第 3 版",
+                        "demo-orig-0123abcd": "原牆"}.items():
+        assert _top_bar(f"/results/{'a' * 32}", f"drawUnder(given); {steps}", name) == [*plain[:3], "‹ 04 結果", f"{stage}*"]
+    for page in ("gradient.html", "results.html", "compare.html"):
+        html = (STATIC / page).read_text(encoding="utf-8")
+        assert not re.findall(r"<a[^>]*>[^<]*(?:‹|回 0[34])[^<]*</a>", html), page
+
+
+def test_the_way_back_to_04_carries_the_two_picked_results() -> None:
+    """比較頁頂列「‹ 04 結果」帶著這一間與原本勾的 A、B；勾的每一間各記一份，別間拿不到。"""
+    assert _top_bar("/compare/aa/bb?scheme=demo", '''window.aosrPicks.keep("demo", "aa", "bb"); pointToRoom("demo", ["aa", "bb"]);
+        return [document.querySelector(".app-steps .app-back").href, window.aosrPicks.get("demo"), window.aosrPicks.get("other")];''') == [
+        "/?scheme=demo&step=04&a=aa&b=bb", {"a": "aa", "b": "bb"}, None]
+
+
+def test_a_running_calculation_has_one_clock_and_one_stop_in_the_top_bar() -> None:
+    """單次計算的計時與停止只有頂列那一格：看的就是這一間時不重複寫房名，別間的才寫；再畫一次還是同一格、同一顆停止。
+    程式自己接著算的（原牆基準、放進 04 後的整理）不列。03 頁底算的時候只寫「計算中…」、按不下去，沒有秒數也沒有停止。"""
+    run: dict[str, object] = {"run_id": "a" * 32, "scheme_id": "demo", "status": "running", "elapsed_s": 12.4, "reference_s": 40,
+                              "reference_label": "上一次算這份方案量到的"}
+    draw = '''calcSeen = {runs: given, at: Date.now()}; drawCalc(); const stop = document.querySelector("#top-calc button"); drawCalc();
+        const boxes = [...document.querySelectorAll("#top-calc")];
+        return [boxes.map(box => [...box.firstChild.children].filter(node => !node.hidden).map(node => node.textContent)),
+          boxes.every(box => box.querySelector("button") === stop), document.querySelectorAll("button").filter(node => node.textContent.includes("停止")).length];'''
+    assert _top_bar("/gradient?scheme=demo", draw, [run]) == [[["單次計算中", "12 秒", "上次約 40 秒"]], True, 1]
+    assert _top_bar("/gradient?scheme=other", draw, [run]) == [[["單次計算中", "demo", "12 秒", "上次約 40 秒"]], True, 1]
+    assert _top_bar("/gradient?scheme=demo", draw, [run | {"zone_baseline_for": "b" * 32}, run | {"adopted_from_gradient_job": "c"}]) == [[], True, 0]
+    foot = run_in_page(("zone_frame.js",), '''const state = footState({calc: "running", count: 3}); return [state.head, state.note, state.left, WORDS];''', None, page="/?step=03")
+    assert isinstance(foot, list)
+    assert foot[0] == "3 區可調" and not re.search(r"秒|停止", f"{foot[0]}{foot[1]}{foot[2]['text']}")
+    assert foot[2]["text"] == "計算中…" and foot[2]["disabled"] is True
+    assert [foot[3][key] for key in ("calc", "calcPending", "go", "goPending")] == ["照現況算一次", "套用並照現況算一次", "最佳化材料 ›", "套用並最佳化材料 ›"]
 
 
 def _luminance(hex_color: str) -> float:

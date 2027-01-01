@@ -193,7 +193,7 @@ def _first_layer(page: Page, *, baseline_done: bool) -> None:
     """第一層（#1342 設計稿 IA04）：總覽一行寫貼幾塊、多少面積；施工表改過的那一區一行、3D 塗一塊。整頁沒有開算原牆的按鈕。
     原牆在算：原牆那一行只寫「原牆還在算」，五格只有貼後的數字、不逐格講原牆；算好了那一行講一次怎麼讀，
     五格每一格「原牆 → 貼後」，原牆那個數字等於原牆那一份結果頁的同一格（主位頻響多疊原牆那幾條虛線）。"""
-    expect(page.locator("#result-overview")).to_contain_text("貼 1 塊（1.0 m²）")
+    expect(page.locator("#result-overview")).to_contain_text("貼 1 塊　1.0 m²")
     expect(page.locator("#build-list tr")).to_have_count(1 + 1)
     expect(page.locator("#result-room polygon")).to_have_count(1)
     expect(page.get_by_role("button", name="算原牆")).to_have_count(0)

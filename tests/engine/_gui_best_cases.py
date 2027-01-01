@@ -1,6 +1,7 @@
 """目前最佳圖的搜尋樣本：只有控制組結果，全部寫在考卷暫存目錄。"""
 import argparse
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Literal
@@ -95,6 +96,11 @@ def reevaluated(result: SchemeResult, *, mismatch_db: float = 0.0, missing_rever
         capabilities=load_capabilities(config_path("capabilities.toml")), directivity=DIRECTIVITY)})
 
 
+def renamed(result: SchemeResult, scheme_id: str) -> SchemeResult:
+    """同一份結果換一個代號：方案、候選與每一類評估記的都要一起換，不然讀回核對會擋。"""
+    return SchemeResult.model_validate_json(result.model_dump_json().replace(f'"{result.scheme.scheme_id}"', f'"{scheme_id}"'))
+
+
 # 不開瀏覽器跑頁面程式裡的一段：照順序載入幾支，最後一支收尾前（沒有包一層的就接在檔尾）插一句回傳值。頁面元素是什麼都接的假貨，只記得住寫進去的字。
 _PAGE = r"""
 const fs = require("node:fs"), vm = require("node:vm");
@@ -122,10 +128,73 @@ process.stdout.write(JSON.stringify(globalThis.answer));
 """
 
 
-def run_in_page(scripts: tuple[str, ...], body: str, given: object) -> object:
-    """在最後一支頁面程式裡面跑 ``body``（要 return），``given`` 是傳進去的資料。"""
-    done = subprocess.run(["node", "-e", _PAGE, body, *(str(STATIC / name) for name in scripts)], input=json.dumps(given),
-                          env=forward_cpu_pins(child_process_env()), capture_output=True, text=True, check=False)
+# 要看頁面程式排出來的東西（誰裝在誰裡面、寫什麼字）時用的小頁面：真的節點樹，認得「標籤#代號.類別[屬性=值]」與空白分開的祖孫選法。
+# 沒有排版、沒有事件傳遞；計時器不跑、對外的請求一律當作還沒回。
+_TREE = r"""
+class Node {
+  constructor(tag) { Object.assign(this, {tagName: String(tag).toUpperCase(), childNodes: [], parentNode: null, attrs: {}, dataset: {}, style: {}, listeners: {}}); }
+  get id() { return this.attrs.id ?? ""; } set id(v) { this.attrs.id = v; }
+  get className() { return this.attrs.class ?? ""; } set className(v) { this.attrs.class = v; }
+  get href() { return this.attrs.href ?? ""; } set href(v) { this.attrs.href = String(v); }
+  get classList() {
+    const all = () => this.className.split(/\s+/).filter(Boolean), put = list => { this.className = list.join(" "); };
+    return {contains: n => all().includes(n), add: (...n) => put([...new Set([...all(), ...n])]), remove: (...n) => put(all().filter(x => !n.includes(x))),
+      toggle: (n, on = !all().includes(n)) => { put(on ? [...new Set([...all(), n])] : all().filter(x => x !== n)); return on; }};
+  }
+  setAttribute(k, v) { if (k.startsWith("data-")) this.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = String(v); else this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; } removeAttribute(k) { delete this.attrs[k]; } hasAttribute(k) { return k in this.attrs; }
+  get content() { const inside = new Node("fragment"); inside.append(new Node("div")); return inside; }  // 範本裡面：只有一個空的外框
+  cloneNode() { const copy = new Node(this.tagName); Object.assign(copy.attrs, this.attrs); Object.assign(copy.dataset, this.dataset); return copy; }
+  get children() { return this.childNodes.filter(n => n instanceof Node); }
+  get firstChild() { return this.childNodes[0] ?? null; } get firstElementChild() { return this.children[0] ?? null; } get lastElementChild() { return this.children.at(-1) ?? null; }
+  get nextElementSibling() { const all = this.parentNode?.children ?? []; return all[all.indexOf(this) + 1] ?? null; }
+  get previousElementSibling() { const all = this.parentNode?.children ?? []; return all[all.indexOf(this) - 1] ?? null; }
+  get textContent() { return this.childNodes.map(n => n instanceof Node ? n.textContent : n.data).join(""); }
+  set textContent(v) { this.replaceChildren(...(v === "" ? [] : [String(v)])); }
+  put(at, nodes) { for (const n of nodes) { const one = typeof n === "object" && n ? n : {data: String(n)}; one.remove?.(); one.parentNode = this; this.childNodes.splice(at, 0, one); at = this.childNodes.indexOf(one) + 1; } }
+  append(...n) { this.put(this.childNodes.length, n); } prepend(...n) { this.put(0, n); } appendChild(n) { this.append(n); return n; }
+  replaceChildren(...n) { for (const old of this.childNodes) old.parentNode = null; this.childNodes = []; this.append(...n); }
+  after(...n) { this.parentNode.put(this.parentNode.childNodes.indexOf(this) + 1, n); } before(...n) { this.parentNode.put(this.parentNode.childNodes.indexOf(this), n); }
+  insertBefore(n, ref) { if (ref) ref.before(n); else this.append(n); return n; }
+  remove() { const p = this.parentNode; if (p) { p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentNode = null; } }
+  addEventListener(name, work) { (this.listeners[name] ??= []).push(work); } focus() {} scrollIntoView() {} click() { this.onclick?.({target: this, currentTarget: this}); }
+  matches(one) {
+    const [, tag, rest] = one.match(/^([\w-]*)(.*)$/);
+    return (!tag || this.tagName === tag.toUpperCase()) && [...rest.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]/g)].every(([, id, name, key, value]) => {
+      if (id) return this.id === id; if (name) return this.classList.contains(name);
+      const has = key.startsWith("data-") ? this.dataset[key.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] : this.attrs[key];
+      return has !== undefined && (value === undefined || String(has) === value); });
+  }
+  closest(one) { for (let n = this; n; n = n.parentNode) if (n.matches(one)) return n; return null; }
+  contains(other) { for (let n = other; n; n = n.parentNode) if (n === this) return true; return false; }
+  querySelectorAll(list) {
+    const all = [], walk = n => { for (const c of n.children) { all.push(c); walk(c); } }; walk(this);
+    return all.filter(n => list.split(",").some(text => { const chain = text.trim().split(/\s+/); if (!n.matches(chain.pop())) return false;
+      let at = n.parentNode; while (chain.length) { while (at && !at.matches(chain.at(-1))) at = at.parentNode; if (!at) return false; chain.pop(); at = at.parentNode; } return true; }));
+  }
+  querySelector(list) { return this.querySelectorAll(list)[0] ?? null; }
+}
+const root = new Node("html"), head = new Node("head"), body = new Node("body"), stored = () => { const kept = {}; return {getItem: k => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v); }}; };
+root.append(head, body);
+globalThis.window = globalThis;
+globalThis.document = {head, body, documentElement: root, title: "", readyState: "loading", activeElement: null, addEventListener() {},
+  createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag), createTextNode: data => ({data: String(data)}),
+  getElementById: id => root.querySelector(`#${id}`), querySelector: list => root.querySelector(list), querySelectorAll: list => root.querySelectorAll(list)};
+Object.assign(globalThis, {addEventListener() {}, getComputedStyle: () => ({getPropertyValue: () => ""}), localStorage: stored(), sessionStorage: stored(), setInterval: () => 0, setTimeout: () => 0,
+  fetch: () => new Promise(() => {}), history: {state: null, pushState() {}, replaceState() {}}, MutationObserver: class { observe() {} }});
+globalThis.location = new URL(process.env.AOSR_TEST_PAGE);
+for (const [, tag, id] of process.env.AOSR_TEST_IDS.matchAll(/(\S+)#(\S+)/g)) { const one = new Node(tag); one.id = id; body.append(one); }
+"""
+
+
+def run_in_page(scripts: tuple[str, ...], body: str, given: object, *, page: str | None = None, html: str = "") -> object:
+    """在最後一支頁面程式裡面跑 ``body``（要 return），``given`` 是傳進去的資料。給了 ``page``（網址路徑）就換成真的節點樹；
+    ``html`` 是那一頁的檔名，裡面有代號的元素先平鋪在樹上（只有標籤與代號，不含巢狀與字）。"""
+    source = _PAGE if page is None else re.sub(r"(?s)const fake = .*?globalThis\.getComputedStyle = fake;\n", lambda _: _TREE, _PAGE)
+    ids = " ".join(f"{tag}#{name}" for tag, name in re.findall(r'<(\w+)[^>]*\sid="([^"]+)"', (STATIC / html).read_text(encoding="utf-8"))) if html else ""
+    done = subprocess.run(["node", "-e", source, body, *(str(STATIC / name) for name in scripts)], input=json.dumps(given),
+                          env=forward_cpu_pins(child_process_env()) | {
+                              "AOSR_TEST_PAGE": f"http://localhost{page or '/'}", "AOSR_TEST_IDS": ids}, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     answer: object = json.loads(done.stdout)
     return answer

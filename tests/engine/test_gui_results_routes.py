@@ -22,12 +22,14 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
+from tests.engine._gui_best_cases import renamed, run_in_page
 from tests.engine._gui_cache import gui_startup_identity_memo
 from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
-from aosr.gui.app import RUN_ID, GuiHandlers, GuiSettings, _result_paths, create_app
+from aosr.gui.app import RUN_ID, STATIC, GuiHandlers, GuiSettings, _result_paths, create_app
+from aosr.gui.caveats import result_caveat
 from aosr.gui.jobs import JobManager, ResultStatus
 from aosr.gui.result_list import ResultList, ResultSummary, SchemeLookup
 from aosr.gui.result_view import ResultView, build_result_view
@@ -597,6 +599,66 @@ def test_2261_result_zones_and_compare_pages_read_each_file_once(
     assert len(opened) > len(routes)
 
 
+def test_the_result_list_is_led_by_the_note_and_folds_the_rest(tmp_path: Path, result: SchemeResult) -> None:
+    """04 清單一筆一行：伺服器真的回的那一筆交給 app.js 自己那一支排。備註那一格就是看結果的連結（沒寫是「—」），名字與備註各一格；
+    看結果、刪掉收在「···」，平常收著、打開一列就收掉另一列。擺位紀錄與救回刪掉的收在表底「紀錄與復原」，預設收著。"""
+    with _client(tmp_path) as client:
+        run_id, rows = _files(tmp_path, result), []
+        for note in ("", "後牆加厚 <b>試</b>"):
+            assert client.put(f"/api/results/{run_id}/note", json={"note": note}).status_code == 200
+            rows += client.get("/api/results").json()["results"]
+        html = client.get("/").text
+    drawn = run_in_page(("app_shell.js", "finish_steps.js", "zone_frame.js", "app.js"), """
+        const list = $("results-list"); list.append(...given.map(item => drawerRow(item)));
+        const cells = [...list.children].map(row => [...row.children].map(cell => [cell.className, cell.textContent]));
+        const links = list.querySelectorAll("a").map(node => [node.className, node.href, node.textContent]);
+        const menus = list.querySelectorAll(".res-menu"), shut = () => menus.map(menu => Boolean(menu.hidden)), seen = [shut()];
+        for (const more of list.querySelectorAll(".res-more")) { more.click(); seen.push(shut()); }
+        return [cells, links, menus.map(menu => menu.children.map(node => node.textContent)), seen];
+        """, rows, page="/?step=04", html="index.html")
+    assert isinstance(drawn, list)
+    cells, links, menus, seen = drawn
+    when, url = rows[0]["finished_text"], f"/results/{run_id}"
+    for row, note in zip(cells, ("—", "後牆加厚 <b>試</b>"), strict=True):
+        assert [cell[0] for cell in row] == ["res-pick", "res-main", "res-note", "res-kind", "res-finished", "res-acts"]
+        assert (row[1][1], row[2][1]) == (result.scheme.scheme_id, note) and row[4][1] in when
+    assert links == [["res-open", url, "—"], ["", url, "看結果"], ["res-open", url, "後牆加厚 <b>試</b>"], ["", url, "看結果"]]
+    assert menus == [["看結果", "刪掉"]] * 2
+    assert seen == [[True, True], [False, True], [True, False]]
+    table = html[html.index('<table id="results-table">'):].split("</thead>")[0]
+    assert re.findall(r"<th[^>]*>([^<]*)</th>", table) == ["比較", "房間", "備註", "計算方式", "計算時間", ""]
+    (attributes, past), = re.findall(r'(?s)<details id="results-past"([^>]*)>(.*?)<div class="results-put-away">', html)
+    assert attributes == "" and past.startswith("<summary>紀錄與復原</summary>")
+    assert all(f'id="{name}"' in past for name in ("results-searches", "results-archived"))
+
+
+def test_the_compare_page_gets_its_vpr_line_without_reading_any_result_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    """B 的結果頁判出 VPR 那一條警語（判準另有考卷，這裡直接給）：比較頁的回覆自己帶著同一句。頁面要的東西全部問兩輪，
+    兩份結果檔各只打開一次（第二輪全由共用的那一份回，逐位相同）；頁面程式除了短備註，不准再去要整份結果。"""
+    steel = zoned_pair[1].scheme.scheme_id
+    line = result_caveat("vpr_low_frequency", ("低頻",), ("整句", "原因"), band="300")
+
+    def judged(result: SchemeResult, *, quality_targets_path: Path) -> ResultView:
+        view = build_result_view(result, quality_targets_path=quality_targets_path)
+        return view.model_copy(update={"caveats": (*view.caveats, line)}) if result.scheme.scheme_id == steel else view
+
+    compare = f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}"
+    page = (compare, f"{compare}/brief", f"/api/results/{DESIGN}/note", f"/api/results/{ORIGINAL_WALLS}/note")
+    with _zoned_client(tmp_path, zoned_pair) as client, monkeypatch.context() as counting:
+        counting.setattr("aosr.gui.app.build_result_view", judged)
+        reads = _count_file_reads(counting)
+        rounds = [[client.get(route) for route in page] for _round in range(2)]
+        assert [reply.status_code for reply in rounds[0]] == [200] * len(page), rounds[0][0].text[:300]
+        assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+        told = [item["short"] for item in client.get(f"/api/results/{ORIGINAL_WALLS}").json()["caveats"] if item["code"] == "vpr_low_frequency"]
+        assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+    assert [reply.content for reply in rounds[0]] == [reply.content for reply in rounds[1]]
+    assert told == ["VPR 構造在 300 Hz 以下只能參考"] and rounds[0][0].json()["vpr_text"] == told[0]
+    script = (STATIC / "compare.js").read_text(encoding="utf-8")
+    assert re.findall(r"/api/results/[^`\"']*", script) == ["/api/results/${id}/note"]
+
+
 def test_2261_zones_opened_first_still_share_one_read(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
     reads = _count_file_reads(monkeypatch)
@@ -872,11 +934,6 @@ def test_2261_opening_a_result_first_does_not_make_the_program_look_like_it_is_c
 
 
 # ---- #2263：看得懂的方案名、短備註與顯示平滑 ----
-
-def renamed(result: SchemeResult, scheme_id: str) -> SchemeResult:
-    """同一份結果換一個代號：方案、候選與每一類評估記的都要一起換，不然讀回核對會擋。"""
-    return SchemeResult.model_validate_json(result.model_dump_json().replace(f'"{result.scheme.scheme_id}"', f'"{scheme_id}"'))
-
 
 def test_list_and_detail_show_a_readable_name_beside_the_untouched_code(tmp_path: Path, result: SchemeResult) -> None:
     with _client(tmp_path) as client:
