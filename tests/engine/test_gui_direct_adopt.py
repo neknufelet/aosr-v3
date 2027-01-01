@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import cast
@@ -19,12 +22,14 @@ from pydantic import BaseModel
 from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ, LowFrequencyAxis
 from aosr.geometry.shoebox import Point
 from aosr.gradient import folder_files
-from aosr.gui import gradient_direct, gradient_follow
+from aosr.gui import gradient_direct, gradient_follow, zone_design
 from aosr.gui.gradient_carry import ADOPTED_FILE
 from aosr.gui.gradient_follow import ADOPTED_FROM, GradientFollow, adopted_name
-from aosr.gui.gradient_jobs import AUTO_ORIGINAL_DIR, ActionRefused, GradientJobs
+from aosr.gui.gradient_jobs import AUTO_ORIGINAL_DIR, AUTO_ORIGINAL_FILE, ActionRefused, AutoOriginal, GradientJobs
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
-from aosr.gui.zone_design import SAVING_DIR, UNFINISHED_WORDS, DesignSettings, read_design, write_design
+from aosr.gui.zone_design import (
+    SAVING_DIR, UNFINISHED_WORDS, DesignSettings, chosen_original, chosen_relative, read_design, restore_unfinished_swaps, write_design,
+)
 from aosr.gui.zone_result import derive_baseline
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials import library
@@ -41,12 +46,14 @@ from tests.engine._corner_zoning_2026_room import corner_design, treated_documen
 from tests.engine._direct_gui_cases import (
     RUNS, DirectPage, _current_program, _direct_answer_zone, _direct_data, _direct_exported, _direct_folder, _direct_follow, _direct_forget_original,
     _direct_jobs, _direct_press, _direct_recalculated, _direct_room, _direct_serve, _direct_zone,
+    steady_program as steady_program,
 )
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, Record, _scheme
 from tests.engine._library_entry_cases import _ENTRY, FIXED, _fixed
 from tests.engine._reflection_fixtures import _band
 
+pytestmark = pytest.mark.usefixtures("steady_program")
 
 def _design_runs(data_dir: Path, job_id: str) -> list[str]:
     """由這一跑「放進 04」開的一般計算（原牆那一筆不算）。"""
@@ -360,7 +367,7 @@ def test_an_unchanged_source_without_a_low_frequency_axis_is_not_called_changed(
 
 
 def test_adopt_keeps_the_original_scheme_the_design_points_at(tmp_path: Path) -> None:
-    """設計設定本來就指了原方案：照帶過去，不改成開跑那一份。"""
+    """設計設定本來就指了原方案：照帶過去，不改成開跑那一份；新方案也記成人指的，同一間房程式替別份指過、之後又改過，也不攔它。"""
     data_dir, launcher = _direct_data(tmp_path), FakeLauncher()
     (data_dir / "schemes" / "manual-room.json").write_text(_scheme().model_copy(update={"scheme_id": "manual-room"}).model_dump_json(), encoding="utf-8")
     design = read_design(data_dir, NAME)
@@ -372,6 +379,10 @@ def test_adopt_keeps_the_original_scheme_the_design_points_at(tmp_path: Path) ->
     adopted = cast(Record, _direct_follow(jobs).adopt(job_id)["adopted"])
     saved = read_design(data_dir, str(adopted["scheme_id"]))
     assert saved is not None and saved.original_scheme_id == "manual-room"
+    name = str(adopted["scheme_id"])
+    _pointing(data_dir, "automatic", "manual-room", by="program", sigma=5000.0)
+    _direct_zone(data_dir / "schemes" / "manual-room.json", "x0", "r0_c0", material=_constant(3333.0))
+    assert chosen_original(data_dir, name, "manual-room") and jobs.start_inputs(name).original is None
 
 
 def test_adopt_remembers_the_wall_scattering_under_the_layer_the_search_put_on(tmp_path: Path) -> None:
@@ -806,6 +817,228 @@ def test_an_unreadable_record_stops_the_next_search_until_someone_picks(tmp_path
         picked = page.client.post(f"/api/gradient/schemes/{name}/baseline", json={"original_scheme_id": _edit_room(data_dir)})
         assert picked.status_code == 200, picked.text
         assert _compared(page, _round(page, name, wall))[0]["baseline_detail"] == EDITED
+
+
+# ---- 原方案是誰指的：複製、壞掉、寫不進去（#2260） ----
+
+ROOM = "first-room"
+
+
+def _pointing(data_dir: Path, name: str, room: str = ROOM, *, by: str | None, sigma: float = 16000.0) -> None:
+    """不開搜尋，直接存成放進 04 之後的樣子：前牆那一區貼著一層、原方案指 ``room``。``by`` 是程式定的、人指的，None 是照網頁
+    第一次存一份新方案（複製）那樣存，兩份紀錄都不特別給。"""
+    place = data_dir / "schemes" / f"{room}.json"
+    if not place.exists():
+        place.write_text(_scheme().model_copy(update={"scheme_id": room}).model_dump_json(), encoding="utf-8")
+    document = json.loads((data_dir / "schemes" / f"{NAME}.json").read_bytes()) | {"scheme_id": name}
+    _cell(document, "r0_c0").update(material=_lined(_cell(document, "r0_c0")["material"], sigma), scattering=LINING)
+    scheme, design = Scheme.model_validate(document), read_design(data_dir, NAME)
+    assert design is not None
+    record = AutoOriginal(scheme_id=name, original_scheme_id=room, room=place.read_text(encoding="utf-8")).model_dump_json()
+    write_design(data_dir, design.model_copy(update={"scheme_id": name, "original_scheme_id": room}), scheme,
+                 chosen=by == "person", record=record if by == "program" else None)
+    (data_dir / "schemes" / f"{name}.json").write_text(scheme.model_dump_json(), encoding="utf-8")
+
+
+def _wall_to_compare(jobs: GradientJobs, name: str) -> float | None:
+    """從 ``name`` 開跑要拿來比的前牆（程式定的那一份）；照原方案現在的檔比的是 None。"""
+    original = jobs.start_inputs(name).original
+    return None if original is None else cast(float, cast(Record, _cell(json.loads(original.room), "r0_c0")["material"])["impedance_pa_s_m"])
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["source kept", "source removed"])
+@pytest.mark.parametrize(("copied", "changed", "wanted"), [
+    ("whole", True, 1646.4), ("edited", False, 1646.4), ("edited", True, None), ("whole, of one picked by hand", True, "as it is now")])
+def test_a_copy_of_an_adopted_scheme_never_swaps_its_wall_in_silence(
+        tmp_path: Path, copied: str, changed: bool, wanted: float | str | None, gone: bool) -> None:
+    """複製放進 04 過的方案：照抄的帶走來源那一刻的牆；複製完又改過的，原方案沒改就一樣，改過就停下請人選，選了照選的。
+    來源是人指的，複製的也照現在的檔。來源之後封存走了（方案連紀錄一起不見）都一樣。"""
+    data_dir = _direct_data(tmp_path)
+    jobs = _direct_jobs(data_dir, FakeLauncher())
+    _pointing(data_dir, "source", by="person" if "picked" in copied else "program")
+    _pointing(data_dir, "copy", by=None, sigma=8000.0 if copied == "edited" else 16000.0)
+    if changed:
+        _direct_zone(data_dir / "schemes" / f"{ROOM}.json", "x0", "r0_c0", material=_constant(3333.0))
+    if gone:
+        for path in list(data_dir.rglob("source.json")):
+            path.unlink()
+    if wanted is not None:
+        assert _wall_to_compare(jobs, "copy") == (None if isinstance(wanted, str) else wanted)
+        return
+    with pytest.raises(ActionRefused, match="後來改過.*「原本的房間」"):
+        jobs.start_inputs("copy")
+    jobs.set_baseline("copy", ROOM)
+    assert _wall_to_compare(jobs, "copy") is None
+
+
+def test_a_copy_whose_sources_disagree_asks_and_an_unrelated_one_does_not(tmp_path: Path) -> None:
+    """兩份一模一樣、一份程式定的一份人指的：複製的分不出跟哪一份，要人選。程式沒替誰指過那間房，就照現在的檔、不攔。"""
+    data_dir = _direct_data(tmp_path)
+    jobs = _direct_jobs(data_dir, FakeLauncher())
+    _pointing(data_dir, "plain", "other-room", by=None)
+    assert _wall_to_compare(jobs, "plain") is None
+    _pointing(data_dir, "source", by="program")
+    _pointing(data_dir, "twin", by="person")
+    _pointing(data_dir, "copy", by=None)
+    with pytest.raises(ActionRefused, match="「原本的房間」"):
+        jobs.start_inputs("copy")
+    assert _wall_to_compare(jobs, "plain") is None
+
+
+def test_the_page_copies_an_adopted_scheme_with_the_wall_it_was_compared_with(tmp_path: Path) -> None:
+    """「複製這一間」那一條請求不說從哪一份來：存好之後改原方案、開跑，工作記下的還是來源放進 04 那一刻的牆。"""
+    data_dir = _direct_data(tmp_path)
+    _pointing(data_dir, "source", by="program")
+    with _direct_serve(data_dir) as page:
+        design = page.client.get("/api/designs/source").json()["design"] | {"scheme_id": "copy"}
+        sent = page.client.get("/api/schemes/source").json()["scheme"] | {"scheme_id": "copy", "zone_design": {"settings": design, "version": None}}
+        answer = page.client.put("/api/schemes/copy", json=sent, headers={"if-none-match": "*"})
+        assert answer.status_code == 200, answer.text
+        _direct_zone(data_dir / "schemes" / f"{ROOM}.json", "x0", "r0_c0", material=_constant(3333.0))
+        started = page.start(page.shown("copy"))
+        assert started.status_code == 200, started.text
+        kept = json.loads((data_dir / "gradient" / started.json()["job_id"] / AUTO_ORIGINAL_FILE).read_bytes())
+    assert kept["original_scheme_id"] == ROOM and _cell(json.loads(kept["room"]), "r0_c0")["material"] == _constant(1646.4)
+
+
+def _record_variants(raw: Record) -> dict[str, str | None]:
+    """程式定的那一份壞掉的樣子；None 是打不開。"""
+    room = json.loads(cast(str, raw["room"]))
+    return {"half": "{半份", "empty": "{}", "no room": json.dumps({key: value for key, value in raw.items() if key != "room"}),
+            "no original": json.dumps(raw | {"original_scheme_id": None}), "someone else's": json.dumps(raw | {"scheme_id": "other"}),
+            "other original": json.dumps(raw | {"original_scheme_id": "other"}), "room is half": json.dumps(raw | {"room": "{半份"}),
+            "room is not a room": json.dumps(raw | {"room": json.dumps({"scheme_id": ROOM})}),
+            "room of another": json.dumps(raw | {"room": json.dumps(room | {"scheme_id": "other"})}),
+            "both of another": json.dumps(raw | {"original_scheme_id": "other", "room": json.dumps(room | {"scheme_id": "other"})}), "cannot open": None}
+
+
+def test_a_record_that_cannot_be_trusted_stops_the_start_and_says_what_to_do(tmp_path: Path) -> None:
+    """程式定的那一份壞掉、缺格、寫的是別份、房間讀不懂、打不開、是連結：開跑前就停下講明，不改照現在的檔，也不寫任何檔。"""
+    data_dir = _direct_data(tmp_path)
+    jobs = _direct_jobs(data_dir, FakeLauncher())
+    _pointing(data_dir, "source", by="program")
+    place = data_dir / AUTO_ORIGINAL_DIR / "source.json"
+    whole = place.read_text(encoding="utf-8")
+    for which, text in _record_variants(json.loads(whole)).items():
+        place.unlink()
+        place.mkdir() if text is None else place.write_text(text, encoding="utf-8")
+        with pytest.raises(ActionRefused) as refused:
+            jobs.start_inputs("source")
+        assert "先在「原本的房間」選好" in str(refused.value), (which, str(refused.value))
+        place.rmdir() if text is None else place.unlink()
+        place.write_text(whole, encoding="utf-8")
+    outside = tmp_path / "outside.json"
+    place.rename(outside)
+    place.symlink_to(outside)
+    with pytest.raises(ActionRefused, match="是連結"):
+        jobs.start_inputs("source")
+    place.unlink()
+    outside.rename(place)
+    assert _wall_to_compare(jobs, "source") == 1646.4 and not (data_dir / "gradient-plans").exists()
+
+
+def _stored(data_dir: Path) -> dict[str, bytes]:
+    """放進 04 會寫的那幾個資料夾現在有哪些檔。"""
+    return {path.relative_to(data_dir).as_posix(): path.read_bytes() for folder in ("schemes", "designs", AUTO_ORIGINAL_DIR, "runs")
+            for path in (data_dir / folder).rglob("*") if path.is_file() and not path.is_symlink()}
+
+
+def test_untrusted_records_answer_409_and_the_history_stays_readable(tmp_path: Path) -> None:
+    """走真的網址：兩份紀錄壞掉或打不開，預覽、開跑都回 409 與一句白話（不帶路徑），不是 500；開過的工作在清單、檢視、明細照樣看得到。"""
+    data_dir = _direct_data(tmp_path)
+    _pointing(data_dir, "source", by="program")
+    auto, mark = data_dir / AUTO_ORIGINAL_DIR / "source.json", data_dir / chosen_relative("source")
+    with _direct_serve(data_dir) as page:
+        job_id, unsent = str(page.start(page.shown("source")).json()["job_id"]), page.shown("source", max_steps=7)
+        mark.parent.mkdir(exist_ok=True)
+        for place, text in ((auto, "{半份"), (auto, None), (mark, "{}"), (mark, None)):
+            kept = place.read_bytes() if place.exists() else None
+            place.unlink(missing_ok=True)
+            place.mkdir() if text is None else place.write_text(text, encoding="utf-8")
+            before = _stored(data_dir)
+            for answer in (page.plan("source"), page.start(unsent)):
+                assert answer.status_code == 409 and answer.json()["error"]["code"] == "refused", answer.text
+                said = answer.json()["error"]["message"]
+                assert "原本的房間" in said and str(data_dir) not in said and _stored(data_dir) == before
+            assert page.view(job_id)["edited_since"] is None and page.detail(job_id)["state"] and job_id in page.items()
+            place.rmdir() if text is None else place.unlink()
+            if kept is not None:
+                place.write_bytes(kept)
+        assert page.job_ids() == [job_id] and page.plan("source").status_code == 200
+
+
+def test_adopting_checks_what_the_start_wrote_down_before_saving_anything(tmp_path: Path) -> None:
+    """開跑時另外記的原牆不見了、半份、整份換成別的牆：放進 04 回 409、一個檔都不多，明細照樣看得到；放回去就收。"""
+    data_dir = _direct_data(tmp_path)
+    _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        job_id = page.opened()
+        _direct_recalculated(page.jobs, page.launcher, job_id)
+        place, before = data_dir / "gradient" / job_id / AUTO_ORIGINAL_FILE, _stored(data_dir)
+        whole = place.read_text(encoding="utf-8")
+        room = json.loads(json.loads(whole)["room"])
+        _cell(room, "r0_c0")["material"] = _constant(7777.0)
+        for text in (None, "{半份", "{}", json.dumps(json.loads(whole) | {"room": json.dumps(room)})):
+            place.unlink(missing_ok=True)
+            if text is not None:
+                place.write_text(text, encoding="utf-8")
+            answer = page.adopt(job_id)
+            assert answer.status_code == 409 and "原牆" in answer.json()["error"], (text, answer.text)
+            assert _stored(data_dir) == before and page.detail(job_id)["adopted"] is None and page.view(job_id)["state"] == "done"
+        place.write_text(whole, encoding="utf-8")
+        assert page.adopt(job_id).status_code == 200
+
+
+@contextmanager
+def _stuck_at(where: str, error: BaseException) -> Iterator[None]:
+    """寫到路徑裡有 ``where`` 的那一份就丟 ``error``，其餘照產品寫。"""
+    def failing[T](real: Callable[[Path, str], T]) -> Callable[[Path, str], T]:
+        def write(path: Path, text: str) -> T:
+            if where in path.as_posix():
+                raise error
+            return real(path, text)
+
+        return write
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(zone_design, "_replace", failing(zone_design._replace))
+        patch.setattr(gradient_follow, "_create_new", failing(gradient_follow._create_new))
+        yield
+
+
+def test_an_adopt_that_cannot_finish_writing_leaves_nothing_behind(tmp_path: Path) -> None:
+    """放進 04 要存四份（方案、另存的房間、設計設定、程式定的原牆），哪一份存不進去都回 409、一份都不留；行程停在中間的，重開網頁
+    時也收乾淨。紀錄的資料夾是連結也一樣，外面不多檔。之後修好了再按，照常放進去。"""
+    data_dir, outside = _direct_data(tmp_path), tmp_path / "outside"
+    outside.mkdir()
+    _lined_source(data_dir)
+    with _direct_serve(data_dir) as page:
+        job_id = page.opened()
+        _direct_recalculated(page.jobs, page.launcher, job_id)
+        before, records = _stored(data_dir), data_dir / AUTO_ORIGINAL_DIR
+        name = adopted_name(NAME, job_id)
+        records.symlink_to(outside, target_is_directory=True)
+        linked = page.adopt(job_id)
+        assert linked.status_code == 400 and "是連結" in linked.json()["error"] and not list(outside.iterdir()), linked.text
+        records.unlink()
+        records.write_text("這裡該是資料夾", encoding="utf-8")
+        assert page.adopt(job_id).status_code == 409
+        records.unlink()
+        assert _stored(data_dir) == before
+        for where in (f"schemes/{name}", "-base-", f"designs/{name}", f"places/{name}", f"{AUTO_ORIGINAL_DIR}/{name}"):
+            with _stuck_at(where, PermissionError(errno.EACCES, "Permission denied", f"/srv/{where}")):
+                answer = page.adopt(job_id)
+            assert answer.status_code == 409 and "沒有寫入權限" in answer.json()["error"] and "/srv" not in answer.text, (where, answer.text)
+            assert _stored(data_dir) == before, where
+        with _stuck_at(f"{AUTO_ORIGINAL_DIR}/{name}", SystemExit("考卷：行程停在最後一份之前")), pytest.raises(SystemExit):
+            _direct_follow(page.jobs).adopt(job_id)
+        assert set(_stored(data_dir)) > set(before)  # 前提：真的停在一半，前面幾份已經換上了
+        restore_unfinished_swaps(data_dir)
+        assert _stored(data_dir) == before
+        adopted = page.adopt(job_id)
+        assert adopted.status_code == 200, adopted.text
+    new = set(_stored(data_dir)) - set(before)
+    assert {f"schemes/{name}.json", f"designs/{name}.json", f"{AUTO_ORIGINAL_DIR}/{name}.json"} <= new and len(_rooms(data_dir)) == 1
 
 
 # ---- 「結果頁會把哪些區當成沒動」 ----

@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -31,7 +32,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -75,7 +76,7 @@ from aosr.gui.gradient_plan import (
     GradientRequest, PlanRefused, SearchPlan, TieInputs, cache_arguments, draft_symmetry, endpoint_arguments as endpoint_arguments,
     gpu_arguments, library_depth_targets, plan_search, wall_start,
 )
-from aosr.gui.own_files import formal_store_dir, managed_cache_root, own_files, scheme_files
+from aosr.gui.own_files import LinkedFile, formal_store_dir, managed_cache_root, own_files, scheme_files
 from aosr.gui.material_curves import range_check
 from aosr.gui.material_editor import USER_LIBRARY_NAME, plain_error, user_library_path
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
@@ -100,7 +101,8 @@ from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import face_words
 from aosr.gui.zone_construction import ComparisonWalls, OriginalReader, comparison_walls, read_original
 from aosr.gui.zone_design import (
-    NAME, DesignSettings, chosen_original, chosen_relative, moved_text, moved_zones, read_design, read_places, write_design,
+    AUTO_ORIGINAL_DIR as AUTO_ORIGINAL_DIR, NAME, DesignSettings, OriginalRecordRefused, auto_original_relative, chosen_original,
+    file_words, moved_text, moved_zones, own_records, read_design, read_places, write_design,
 )
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.gui.zone_limits import DepthTargets
@@ -197,7 +199,9 @@ def _listed_families(design: DesignSettings | None) -> frozenset[str] | None:
 
 
 AUTO_ORIGINAL_FILE: Final = "auto-original.json"  # 工作資料夾裡的那一份；沒有這個檔就照設計設定那一格
-AUTO_ORIGINAL_DIR: Final = "gradient-originals"  # 放進 04 存成的方案各一份，不在工作與計算的資料夾裡：封存哪一輪都不會帶走別輪要用的
+AUTO_ORIGINAL_SEAL: Final = "auto-original.sha256"  # 跟上面那個檔一起寫的指紋：少了其中一個、或對不上，就是後來不見了或被換過
+_RUN_AGAIN: Final = "重跑一次再拿去算結果頁"
+_PICK_FIRST: Final = "先在「原本的房間」選好是哪一份，再重新開跑"
 
 
 class AutoOriginal(BaseModel):
@@ -206,24 +210,123 @@ class AutoOriginal(BaseModel):
 
     - 工作資料夾裡的：開跑那一刻就定案，放進 04 只讀自己這一份，不回頭追更早的幾輪。``original_scheme_id`` 是 None 表示來源貼著一層、
       拆掉才開跑，那個房間還沒有存成方案，放進 04 時才另存。
-    - ``gradient-originals/`` 裡的：放進 04 存成的那一份方案，原方案是程式替它指的；下一輪從它開跑時照抄這個房間。"""
+    - ``gradient-originals/`` 裡的：放進 04 存成的那一份方案，原方案是程式替它指的；下一輪從它開跑時照抄這個房間。
+      ``doubt`` 只有複製之後又改過內容的才有（:func:`copied_original`）：``edited`` 是原方案後來沒改才算數，``mixed`` 是一律要人重選。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     schema_version: Literal["aosr.gui.auto_original.v1"] = "aosr.gui.auto_original.v1"
     scheme_id: str
     original_scheme_id: str | None
     room: str = Field(min_length=1)
+    doubt: Literal["edited", "mixed"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def save(self, job_folder: Path) -> None:
-        write_text_atomic(job_folder / AUTO_ORIGINAL_FILE, self.model_dump_json())
+        text = self.model_dump_json()
+        write_text_atomic(job_folder / AUTO_ORIGINAL_SEAL, hashlib.sha256(text.encode("utf-8")).hexdigest())
+        write_text_atomic(job_folder / AUTO_ORIGINAL_FILE, text)
+
+    def walls(self) -> Scheme:
+        return checked_scheme(json.loads(self.room))
 
 
-def read_auto_original(path: Path) -> AutoOriginal:
-    """讀一份 :class:`AutoOriginal`；讀不懂就停下講明，不改照現在的檔當沒事。"""
+def read_auto_original(path: Path, scheme_id: str) -> AutoOriginal:
+    """讀 ``scheme_id`` 的那一份 :class:`AutoOriginal`；讀不懂、或裡面寫的不是這一份、不是它指的那個房間，就停下講明，
+    不改照現在的檔當沒事。"""
     try:
-        return AutoOriginal.model_validate_json(path.read_bytes())
-    except ValidationError as error:
-        raise ActionRefused("程式替這一份記下的原牆讀不出來，接著算會比到別面牆；先在「原本的房間」選好是哪一份，再重新開跑") from error
+        kept = AutoOriginal.model_validate_json(path.read_bytes())
+        room = kept.walls()
+    except (OSError, ValueError) as error:
+        raise ActionRefused(f"程式替「{scheme_id}」記下的原牆讀不出來，接著算會比到別面牆；{_PICK_FIRST}") from error
+    if kept.scheme_id != scheme_id or room.scheme_id != (kept.original_scheme_id or scheme_id):
+        raise ActionRefused(f"程式替「{scheme_id}」記下的原牆是別份方案的，接著算會比到別面牆；{_PICK_FIRST}")
+    return kept
+
+
+def picked_by_hand(data_dir: Path, scheme_id: str, link: str) -> bool:
+    """``scheme_id`` 指 ``link`` 是不是人指的；記的那一份讀不出來、對不上、或是連到別處的，都用採用與開跑那一種拒收講。"""
+    try:
+        own_records(data_dir, scheme_id)
+        return chosen_original(data_dir, scheme_id, link)
+    except (LinkedFile, OriginalRecordRefused) as error:
+        raise ActionRefused(str(error)) from error
+
+
+def recorded_original(data_dir: Path, scheme_id: str, link: str) -> AutoOriginal | None:
+    """``scheme_id`` 指的 ``link`` 是不是放進 04 那時程式替它指的；是就回那時的房間，人指的、查不到紀錄的回 None。"""
+    if picked_by_hand(data_dir, scheme_id, link):
+        return None
+    path = data_dir / auto_original_relative(scheme_id)
+    if path.exists():
+        kept = read_auto_original(path, scheme_id)
+        if kept.original_scheme_id != link:
+            raise ActionRefused(f"程式替「{scheme_id}」記下的原牆，跟設計設定指的「{link}」對不上；{_PICK_FIRST}")
+        return kept
+    room = _adopted_room(data_dir, scheme_id, link)
+    return None if room is None else AutoOriginal(scheme_id=scheme_id, original_scheme_id=link, room=room)
+
+
+def _adopted_room(data_dir: Path, scheme_id: str, link: str) -> str | None:
+    """這一版之前放進 04 的方案沒有另外記：只看存成它的那一跑，當時沒指原方案（程式指了來源）、封存的就是 ``link`` 才算。"""
+    for path in sorted((data_dir / JOBS_DIR).glob(f"{scheme_id[-8:]}*/{ADOPTED_FILE}")):
+        try:
+            adoption = json.loads(path.read_text(encoding="utf-8"))
+            run_id = str(adoption["run_id"])
+            if adoption["scheme_id"] != scheme_id or not JOB_ID.fullmatch(run_id):
+                continue
+            run = data_dir / "runs" / run_id
+            asked, kept = (DesignSettings.model_validate_json(item.read_bytes()).original_scheme_id
+                           for item in (path.parent / "design.json", run / DESIGN_SNAPSHOT))
+            room = (run / ORIGINAL_SNAPSHOT).read_text(encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if asked is None and kept == link and room:
+            return room
+    return None
+
+
+def traced_original(data_dir: Path, scheme: Scheme, link: str) -> AutoOriginal | None:
+    """``scheme`` 指著 ``link``、自己沒有「誰指的」的紀錄：看它是不是從放進 04 存成的方案複製來的。複製時網頁不說從哪一份來，
+    只看內容，不看名字：
+
+    - 有一份指同一個原方案、內容一模一樣：那就是來源，照帶它那一份的房間；來源是人指的就回 None（照現在的檔）。
+    - 內容都對不上（複製完改過才存），但有程式替別份指過同一個原方案：分不出是複製來的還是人第一次指的，記成存疑。
+    - 程式沒替誰指過這一份：不是複製來的，回 None。
+
+    跟它一模一樣的那一份自己的紀錄壞了，照樣丟拒收。"""
+    twins, others = list[AutoOriginal | None](), list[AutoOriginal]()
+    for path in sorted((data_dir / "designs").glob("*.json")):
+        name = path.stem
+        if name == scheme.scheme_id:
+            continue
+        try:
+            own_files(data_dir, scheme_files(data_dir, name))
+            design = read_design(data_dir, name)
+            if design is None or design.original_scheme_id != link:
+                continue
+            other = Scheme.model_validate_json((data_dir / "schemes" / path.name).read_bytes())
+        except (OSError, ValueError):
+            continue  # 別份方案自己壞了，不拿它認來源
+        if other.model_copy(update={"scheme_id": scheme.scheme_id}) == scheme:
+            twins.append(recorded_original(data_dir, name, link))
+            continue
+        with suppress(ActionRefused):
+            if (found := recorded_original(data_dir, name, link)) is not None:
+                others.append(found)
+    known = [found for found in twins if found is not None] or ([] if twins else others)
+    if not known:
+        return None
+    alike = len({(found.room, found.doubt) for found in known}) == 1 and (not twins or len(known) == len(twins))
+    doubt: Literal["edited", "mixed"] | None = "mixed" if not alike else known[0].doubt if twins else known[0].doubt or "edited"
+    return AutoOriginal(scheme_id=scheme.scheme_id, original_scheme_id=link, room=known[0].room, doubt=doubt)
+
+
+def copied_original(data_dir: Path, scheme: Scheme, link: str) -> str | None:
+    """第一次存 ``scheme`` 時要跟著寫的那一份（:func:`traced_original`）；來源自己的紀錄壞了就先不寫，開跑時再講。"""
+    try:
+        found = traced_original(data_dir, scheme, link)
+    except ActionRefused:
+        return None
+    return None if found is None else found.model_dump_json()
 
 
 class StartInputs(NamedTuple):
@@ -357,8 +460,8 @@ class GradientJobs:
             text = path.read_bytes().decode("utf-8")
             design = read_design(self.data_dir, scheme_id)
             places = read_places(self.data_dir, scheme_id) if design is not None else None
-            original = self._auto_original(scheme_id, design)
-        scheme = checked_scheme(json.loads(text))
+            scheme = checked_scheme(json.loads(text))
+            original = self._auto_original(scheme, design)
         moved = moved_zones(design, scheme, places) if design is not None else []
         if moved:
             # 重新切過區、設計設定還沒跟著重存：舊做法不照名字套到別處那一區（Astra 補審 #1087，第十二批第 16 條）。
@@ -374,36 +477,43 @@ class GradientJobs:
             original = AutoOriginal(scheme_id=scheme_id, original_scheme_id=None, room=text)
         return StartInputs(text, scheme, design, original)
 
-    def _auto_original(self, scheme_id: str, design: DesignSettings | None) -> AutoOriginal | None:
-        """``scheme_id`` 現在指的原方案是不是放進 04 那時程式替它指的；是就回那時的房間。沒指、人指的、查不到紀錄都回 None
-        （照指的那一份現在的檔）。呼叫端拿著存方案的鎖。"""
-        link, path = None if design is None else design.original_scheme_id, self.data_dir / AUTO_ORIGINAL_DIR / f"{scheme_id}.json"
-        own_files(self.data_dir, [path, self.data_dir / chosen_relative(scheme_id)])
-        if link is None or chosen_original(self.data_dir, scheme_id, link):
+    def _auto_original(self, scheme: Scheme, design: DesignSettings | None) -> AutoOriginal | None:
+        """``scheme`` 現在指的原方案是不是程式替它指的；是就回那時的房間。沒指、人指的、程式沒替誰指過的都回 None
+        （照指的那一份現在的檔）。分不出來的（:func:`traced_original`）：那一份沒改過就一樣，改過就停下來請人重選。呼叫端拿著存方案的鎖。"""
+        link = None if design is None else design.original_scheme_id
+        if link is None or picked_by_hand(self.data_dir, scheme.scheme_id, link):
             return None
-        if path.is_file():
-            kept = read_auto_original(path)
-            return kept if kept.original_scheme_id == link else None
-        room = self._adopted_room(scheme_id, link)
-        return None if room is None else AutoOriginal(scheme_id=scheme_id, original_scheme_id=link, room=room)
+        found = recorded_original(self.data_dir, scheme.scheme_id, link) or traced_original(self.data_dir, scheme, link)
+        if found is None or found.doubt is None:
+            return found
+        if found.doubt == "mixed" or not self._unchanged(found, link):
+            raise ActionRefused(f"「{scheme.scheme_id}」指的原本的房間「{link}」後來改過，分不出它是從放進 04 的方案複製來的、還是人選的，"
+                                f"不知道要跟哪一面牆比；{_PICK_FIRST}")
+        return found.model_copy(update={"doubt": None})
 
-    def _adopted_room(self, scheme_id: str, link: str) -> str | None:
-        """這一版之前放進 04 的方案沒有另外記：只看存成它的那一跑，當時沒指原方案（程式指了來源）、封存的就是 ``link`` 才算。"""
-        for path in sorted(self.root.glob(f"{scheme_id[-8:]}*/{ADOPTED_FILE}")):
-            try:
-                adoption = json.loads(path.read_text(encoding="utf-8"))
-                run_id = str(adoption["run_id"])
-                if adoption["scheme_id"] != scheme_id or not JOB_ID.fullmatch(run_id):
-                    continue
-                run = self.data_dir / "runs" / run_id
-                asked, kept = (DesignSettings.model_validate_json(item.read_bytes()).original_scheme_id
-                               for item in (path.parent / "design.json", run / DESIGN_SNAPSHOT))
-                room = (run / ORIGINAL_SNAPSHOT).read_text(encoding="utf-8")
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
-            if asked is None and kept == link and room:
-                return room
-        return None
+    def _unchanged(self, found: AutoOriginal, link: str) -> bool:
+        """``link`` 現在的檔還是那時的房間嗎；沒填低頻軸、斜牆材質的照開跑快照那一套補好再比。"""
+        try:
+            own_files(self.data_dir, scheme_files(self.data_dir, link))
+            now, then = checked_scheme(json.loads((self.data_dir / "schemes" / f"{link}.json").read_bytes())), found.walls()
+        except (OSError, ValueError):
+            return False
+        return then in (now, snapshot_scheme(now, self.capabilities))
+
+    def started_original(self, job_id: str) -> AutoOriginal | None:
+        """這一跑開跑那一刻另外記下的原牆；沒有另外記的回 None。開跑時記了、現在不見了或被換過就停下講明，不退回照現在的檔。"""
+        place, seal = (self._dir(job_id) / name for name in (AUTO_ORIGINAL_FILE, AUTO_ORIGINAL_SEAL))
+        try:
+            own_files(self.data_dir, [place, seal])
+            there, sealed = place.exists(), seal.read_text(encoding="utf-8") if seal.exists() else None
+            if not there and sealed is None:
+                return None
+            whole = there and sealed in (None, hashlib.sha256(place.read_bytes()).hexdigest())  # 沒有指紋的是這一版之前開的
+        except (LinkedFile, OSError, ValueError) as error:
+            raise ActionRefused(f"這一跑開跑時記下的原牆讀不出來；{_RUN_AGAIN}") from error
+        if not whole:
+            raise ActionRefused(f"這一跑開跑時記下的原牆不見了或被換過，接著算會比到別面牆；{_RUN_AGAIN}")
+        return read_auto_original(place, self._job(job_id).scheme_id)
 
     # ---- 工作檔 ----
 
@@ -998,6 +1108,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return _error("服務指令逾時，沒有回應，請稍後再試", 503)
     except (PlanRefused, ValueError) as error:
         return _error(str(error), 400)
+    except OSError as error:
+        return _error(file_words(error), 409)
 
 
 def _asks_page(request: Request) -> bool:

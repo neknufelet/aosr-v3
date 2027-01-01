@@ -195,6 +195,122 @@ def test_old_package_restores_and_a_same_name_design_blocks_restore(tmp_path: Pa
     assert (archive.packages_dir / package.package_id / "schemes" / f"{NAME}.json").read_bytes() == original
 
 
+# ---- 原方案是誰指的那兩份紀錄（#2260） ----
+
+def _pointed(root: Path, original: str, by: str) -> dict[str, bytes]:
+    """存一份指著 ``original`` 的做法，``by`` 是人指的還是程式定的；回這份方案名下每一個檔的內容。"""
+    write_design(root, DesignSettings.model_validate(_design({}) | {"original_scheme_id": original}),
+                 Scheme.model_validate(rectangle_document() | {"scheme_id": NAME}), chosen=by == "person",
+                 record=json.dumps({"程式定的": original}) if by == "program" else None)
+    return _named_files(root)
+
+
+def _named_files(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob(f"{NAME}.json") if "archive" not in path.parts}
+
+
+@pytest.mark.parametrize(("first_by", "second_by"), [("program", "person"), ("person", "program")])
+def test_a_reused_name_never_keeps_or_gets_back_someone_elses_original(tmp_path: Path, first_by: str, second_by: str) -> None:
+    """封存 A、同名新建另一份 A、再封存、救回第一份：原方案是誰指的跟著各自的方案走，兩個方向都不留給後來的，也不被後來的蓋掉。"""
+    _jobs, archive = _archive_tools(tmp_path)
+    records = {"person": f"designs/chosen-original/{NAME}.json", "program": f"gradient-originals/{NAME}.json"}
+    first = _pointed(tmp_path, "room-a", first_by)
+    assert records[first_by] in first and records[second_by] not in first
+    package = archive.archive(NAME, [])
+    assert set(package.paths) == set(first) and _named_files(tmp_path) == {}
+    _write_scheme(tmp_path, recut_ceiling())
+    second = _pointed(tmp_path, "room-b", second_by)
+    assert records[second_by] in second and records[first_by] not in second
+    later = archive.archive(NAME, [])
+    archive.restore(package.package_id)
+    assert _named_files(tmp_path) == first
+    assert set(archive.archive(NAME, []).paths) == set(first)
+    archive.restore(later.package_id)
+    assert _named_files(tmp_path) == second
+
+
+@pytest.mark.parametrize("by", ["person", "program"])
+@pytest.mark.parametrize("linked", ["folder", "file"])
+def test_a_record_that_leads_outside_is_neither_written_nor_moved(tmp_path: Path, by: str, linked: str) -> None:
+    """記原方案是誰指的那個位置是連結、連到網頁資料夾外面：存做法、封存、救回都拒收，外面那個檔與自己的檔一個位元組都不動。"""
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    data.mkdir()
+    outside.mkdir()
+    _jobs, archive = _archive_tools(data)
+    record = data / (f"designs/chosen-original/{NAME}.json" if by == "person" else f"gradient-originals/{NAME}.json")
+    bare = archive.archive(NAME, []).package_id  # 沒有紀錄的一包，等一下救不回來
+    _write_scheme(data, rectangle_document())
+    target = outside / f"{NAME}.json"
+    target.write_text("外面的檔", encoding="utf-8")
+    if linked == "folder":
+        record.parent.symlink_to(outside, target_is_directory=True)
+    else:
+        record.parent.mkdir(parents=True)
+        record.symlink_to(target)
+    before = _named_files(data)
+    with pytest.raises(ValueError, match="是連結"):
+        _pointed(data, "room-a", by)
+    with pytest.raises(ValueError, match="是連結"):
+        archive.archive(NAME, [])
+    (data / "schemes" / f"{NAME}.json").unlink()
+    with pytest.raises(ValueError, match="是連結"):
+        archive.restore(bare)
+    _write_scheme(data, rectangle_document())
+    assert _named_files(data) == before and target.read_text(encoding="utf-8") == "外面的檔" and list(outside.iterdir()) == [target]
+
+
+def test_the_pages_refuse_to_save_through_a_linked_record_folder(tmp_path: Path) -> None:
+    """從網頁存（單獨存做法、跟方案一起存）也一樣：不回 200，方案與做法都沒換。"""
+    _run(tmp_path / "data", lambda client: _linked_saves(tmp_path, client))
+
+
+async def _linked_saves(tmp_path: Path, client: httpx.AsyncClient) -> None:
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    outside.mkdir()
+    _write_scheme(data, rectangle_document())
+    assert (await client.put(f"/api/designs/{NAME}", json=_design({}))).status_code == 200
+    (data / "designs" / "chosen-original").symlink_to(outside, target_is_directory=True)
+    before, body = _named_files(data), _design({}) | {"original_scheme_id": "room-a"}
+    alone = await client.put(f"/api/designs/{NAME}", json=body)
+    together = await client.put(f"/api/schemes/{NAME}", json=recut_ceiling() | {
+        "scheme_id": NAME, "zone_design": {"settings": body, "version": None}})
+    for answer in (alone, together):
+        assert answer.status_code == 400 and "是連結" in answer.json()["error"], answer.text
+    assert _named_files(data) == before and not list(outside.iterdir())
+
+
+def test_a_leftover_record_stops_a_restore_instead_of_joining_it(tmp_path: Path) -> None:
+    """方案已經不在、原位卻還留著它的紀錄：救回會接到不是自己的那一份，要停下講明，包與原位都不動。"""
+    _jobs, archive = _archive_tools(tmp_path)
+    package = archive.archive(NAME, [])
+    left = tmp_path / "gradient-originals" / f"{NAME}.json"
+    left.parent.mkdir()
+    left.write_text("{}", encoding="utf-8")
+    with pytest.raises(ResultMoveConflict, match="原本的房間"):
+        archive.restore(package.package_id)
+    assert _named_files(tmp_path) == {f"gradient-originals/{NAME}.json": b"{}"}
+    left.unlink()
+    archive.restore(package.package_id)
+    assert set(_named_files(tmp_path)) == {f"schemes/{NAME}.json"}
+
+
+@pytest.mark.parametrize("kept", ["{}", "{", "[]", "null", '{"original_scheme_id": null}', '{"original_scheme_id": "room-b"}', None])
+def test_a_mark_that_cannot_be_trusted_is_refused_not_guessed(tmp_path: Path, kept: str | None) -> None:
+    """「人指的」記號空的、缺欄、壞掉、寫的是別份、打不開（None）：停下講明，不當成人指的、也不當成程式指的。沒有記號才是程式指的。"""
+    assert zone_design.chosen_original(tmp_path, NAME, "room-a") is False
+    mark = tmp_path / zone_design.chosen_relative(NAME)
+    mark.parent.mkdir(parents=True)
+    if kept is None:
+        mark.mkdir()
+    else:
+        mark.write_text(kept, encoding="utf-8")
+    with pytest.raises(zone_design.OriginalRecordRefused, match="原本的房間"):
+        zone_design.chosen_original(tmp_path, NAME, "room-a")
+    if kept is not None:
+        mark.write_text('{"original_scheme_id": "room-a"}', encoding="utf-8")
+        assert zone_design.chosen_original(tmp_path, NAME, "room-a") is True
+
+
 def test_room_and_wall_depth_caps_fold_into_every_zone_when_read(tmp_path: Path) -> None:
     """老闆 11-29「等於有三個地方寫厚度？」：網頁只剩每一區的「最深」。存檔裡的房間預設、每面牆兩層讀出來時折進每一區
     （跟那一區自己的取小，沒列到的區補一筆固定、保留原牆的區也帶），兩層不再出現；每一區實際的上限跟折之前一樣；

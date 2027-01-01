@@ -58,16 +58,17 @@ from aosr.gradient.matching_floor import refused_note
 from aosr.gui.gradient_carry import ADOPTED_FILE as ADOPTED_FILE
 from aosr.gui.gradient_completion import rebuilt_scheme
 from aosr.gui.gradient_jobs import (
-    AUTO_ORIGINAL_DIR, AUTO_ORIGINAL_FILE, JOB_ID, ActionRefused, AutoOriginal, GradientJobs, public_coverage_failure, read_auto_original,
+    JOB_ID, ActionRefused, AutoOriginal, GradientJobs, picked_by_hand, public_coverage_failure, read_auto_original,
 )
 from aosr.gui.gradient_plan import PlanRefused
 from aosr.gui.gradient_records import ReadOnlyJob, refuse_read_only
 from aosr.gui.jobs import JobManager
 from aosr.gui.material_editor import USER_LIBRARY_NAME, user_library_path
 from aosr.gui.zone_design import (
-    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, chosen_original, corner_zone_cells, design_relative, read_design, unfinished_words,
-    write_design,
+    WHOLE_WALL_KEY, DesignSettings, UnfinishedSwapRefused, auto_original_relative, corner_zone_cells, design_relative, file_words,
+    read_design, unfinished_words, write_design,
 )
+from aosr.gui.own_files import own_files, scheme_files
 from aosr.gui import reference_only
 from aosr.gui.zone_result import RIGID_BASELINE_WARNING as RIGID_BASELINE_WARNING, baseline_warning
 from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
@@ -495,8 +496,10 @@ class GradientFollow:
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, OverflowError):
             return
 
-    def _auto_original(self, job_id: str, scheme_id: str, name: str, design: DesignSettings, started_path: Path) -> AutoOriginal | None:
+    def _auto_original(self, job_id: str, scheme_id: str, name: str, design: DesignSettings,
+                       started_path: Path) -> tuple[AutoOriginal | None, dict[Path, str]]:
         """這一跑的原牆是程式定的嗎；是就回新方案 ``name`` 要指哪一份、封存哪個房間，人指的回 None（照指的那一份現在的檔，#2260）。
+        另回還沒存、要跟新方案一起存的房間（檔與全文）。這裡只讀不寫；該有的紀錄不見了、讀不懂都在這裡停下。
 
         只看開跑那一刻記在自己工作資料夾裡的，不拿來源現在的檔、也不追更早幾輪的紀錄：那些之後改了、封存了都不影響這一跑。
 
@@ -504,51 +507,86 @@ class GradientFollow:
         - 來源的原方案本來就是程式指的：照抄那一份的名字與當時的房間，之後改過的不算。
         - 沒指原方案、也沒有拆：指來源，封存開跑快照（#1742）。
 
-        回之前先替 ``name`` 存好這一份（下一輪從它開跑要用；中斷後重按採用也照同一份，不會另挑名字）。"""
-        kept = self.gradient.data_dir / AUTO_ORIGINAL_DIR / f"{name}.json"
-        if kept.is_file():
-            return read_auto_original(kept)
-        recorded = self._job_dir(job_id) / AUTO_ORIGINAL_FILE
-        if recorded.is_file():
-            started = read_auto_original(recorded)
-            link, room = ((started.original_scheme_id, started.room) if started.original_scheme_id is not None
-                          else self._save_room(scheme_id, started.room))
+        ``name`` 已經有這一份（上次採用做到一半）就照它，不會另挑名字。"""
+        kept = self.gradient.data_dir / auto_original_relative(name)
+        if kept.exists():
+            found = read_auto_original(kept, name)
+            if found.original_scheme_id is None:
+                raise ActionRefused(f"程式替「{name}」記下的原牆沒寫是哪一份方案；重跑一次再拿去算結果頁")
+            return found, {}
+        rooms: dict[Path, str] = {}
+        if (started := self.gradient.started_original(job_id)) is not None:
+            link, room = started.original_scheme_id, started.room
+            if link is None:
+                path, room = self._room_to_save(scheme_id, room)
+                link, rooms = path.stem, {} if path.exists() else {path: room}
         elif design.original_scheme_id is None and started_path.is_file():
             link, room = scheme_id, started_path.read_bytes().decode("utf-8")
         else:
-            return None
-        found = AutoOriginal(scheme_id=name, original_scheme_id=link, room=room)
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(kept, found.model_dump_json())
-        return found
+            return None, {}
+        return AutoOriginal(scheme_id=name, original_scheme_id=link, room=room), rooms
 
-    def _save_room(self, scheme_id: str, started: str) -> tuple[str, str]:
-        """把拆掉貼層那一刻的房間存成一份方案，回它的代號與全文。名字已經有人用：內容一樣才沿用；不一樣（改過的、別人的、讀不懂的）
-        就往後找下一個名字，不動那一份、也不指它。"""
+    def _room_to_save(self, scheme_id: str, started: str) -> tuple[Path, str]:
+        """拆掉貼層那一刻的房間要存成哪一個檔、全文是什麼（還沒寫）。名字已經有人用：內容一樣才沿用；不一樣（改過的、別人的、
+        讀不懂的）就往後找下一個名字，不動那一份、也不指它。"""
         room = Scheme.model_validate_json(started)
         first = f"{scheme_id[:NAME_ROOM]}-{BARE_WORD}-{hashlib.sha256(started.encode('utf-8')).hexdigest()[:8]}"
         for number in range(1, MAX_ROOMS + 1):
             named = room.model_copy(update={"scheme_id": first if number == 1 else f"{first}-{number}"})
-            path, text = self.gradient.data_dir / "schemes" / f"{named.scheme_id}.json", named.model_dump_json()
-            if _create_new(path, text) or _holds(path, named):
-                return named.scheme_id, text
+            path = self.gradient.data_dir / "schemes" / f"{named.scheme_id}.json"
+            if not os.path.lexists(path) or _holds(path, named):
+                return path, named.model_dump_json()
         raise ActionRefused(f"原本的牆要另存成一份方案，「{first}」開頭的名字都被內容不同的方案用掉了；先把它們改名或刪掉再按一次")
+
+    def _store(self, scheme: Scheme, design: DesignSettings | None, original: AutoOriginal | None, rooms: dict[Path, str], picked: bool) -> None:
+        """新方案、另存的房間、設計設定、程式定的原牆一起存：有一份存不進去就一份都不留，中途停掉的重開網頁時也照「換到一半」
+        紀錄拿掉。已經在的同名方案內容一樣才接著用。``design`` 是 None：新方案已經有設計設定（人中間存的），不動它。
+        ``picked``：這一跑照人指的原方案開的，新方案也記成人指的。"""
+        data_dir = self.gradient.data_dir
+        kept = data_dir / auto_original_relative(scheme.scheme_id)
+        own_files(data_dir, [*scheme_files(data_dir, scheme.scheme_id), kept, *rooms])
+        recording = design is None and original is not None and not kept.exists() and self._still_automatic(original)
+        new = {data_dir / "schemes" / f"{scheme.scheme_id}.json": scheme.model_dump_json(), **(rooms if design is not None or recording else {})}
+
+        def create() -> None:
+            made = list[Path]()
+            try:
+                for path, text in new.items():
+                    if _create_new(path, text):
+                        made.append(path)
+                    elif not _holds(path, Scheme.model_validate_json(text)):
+                        raise ActionRefused(f"已經有一份叫「{path.stem}」的方案、內容不同；先把它改名或刪掉")
+            except BaseException:
+                for path in made:
+                    path.unlink(missing_ok=True)
+                raise
+
+        if design is not None:
+            write_design(data_dir, design, scheme, record=None if original is None else original.model_dump_json(),
+                         chosen=picked and original is None, after_journal=create, beside=tuple(new))
+            return
+        create()
+        if recording and original is not None:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            _write_atomic(kept, original.model_dump_json())
+
+    def _still_automatic(self, original: AutoOriginal) -> bool:
+        """新方案的設計設定現在還照程式指的那一份嗎；指了別份、或人指過同一份（都是人改的）、讀不進來都不算。"""
+        try:
+            saved = read_design(self.gradient.data_dir, original.scheme_id)
+        except (OSError, ValueError):
+            return False
+        link = original.original_scheme_id
+        return (link is not None and saved is not None and saved.original_scheme_id == link
+                and not picked_by_hand(self.gradient.data_dir, original.scheme_id, link))
 
     def _freeze_original(self, run_id: str, original: AutoOriginal) -> None:
         """把程式定的原牆房間放進這一跑的 ORIGINAL_SNAPSHOT，之後原方案改動或刪掉時結果頁原牆仍對回那一份。
-        新方案的設計設定現在指別份、或人指過同一份（都是人改的）就不放，照那一份現在的檔。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
+        新方案的設計設定已經不照它（:meth:`_still_automatic`）就不放，照那一份現在的檔。只寫一次、DESIGN_SNAPSHOT 最後落盤。"""
         run_folder = self.gradient.data_dir / "runs" / run_id
-        if (run_folder / DESIGN_SNAPSHOT).exists():
+        if (run_folder / DESIGN_SNAPSHOT).exists() or not self._still_automatic(original):
             return
-        design_path = self.gradient.data_dir / design_relative(original.scheme_id)
-        try:
-            design_bytes = design_path.read_bytes()
-            saved = DesignSettings.model_validate_json(design_bytes)
-        except (OSError, ValueError):
-            return
-        link = original.original_scheme_id
-        if link is None or saved.original_scheme_id != link or chosen_original(self.gradient.data_dir, original.scheme_id, link):
-            return
+        design_bytes = (self.gradient.data_dir / design_relative(original.scheme_id)).read_bytes()
         run_folder.mkdir(parents=True, exist_ok=True)
         _write_bytes_atomic(run_folder / ORIGINAL_SNAPSHOT, original.room.encode("utf-8"))
         _write_bytes_atomic(run_folder / DESIGN_SNAPSHOT, design_bytes)
@@ -615,16 +653,15 @@ class GradientFollow:
         job_design = self._adopt_design(job_id, name)
         started_scheme_path = self._job_dir(job_id) / "scheme.json"
         path = self.gradient.data_dir / "schemes" / f"{name}.json"
-        if not _create_new(path, scheme.model_dump_json()) and \
-                Scheme.model_validate_json(path.read_text(encoding="utf-8")) != scheme:
-            raise ActionRefused(f"已經有一份叫「{name}」的方案、內容不同；先把它改名或刪掉")
-        auto = self._auto_original(job_id, scheme_id, name, job_design, started_scheme_path)
-        original_id = (job_design.original_scheme_id or scheme_id) if auto is None else auto.original_scheme_id
+        # 該讀的先全部讀完、核完才寫第一個檔（#2260）：紀錄不見了、讀不懂、位置是連結的，都不留下存到一半的方案。
+        auto, rooms = self._auto_original(job_id, scheme_id, name, job_design, started_scheme_path)
         # 設計設定只在這份新方案還沒有設計設定檔時帶過去（Astra 補審第十一批 #1108 r1-3、r2-N1；#1471 r2-N1）：重按採用時，
         # 中斷之後（或別的分頁）替它存好的設計設定不准被開跑那一刻的快照蓋回去。只看檔在不在、不讀它：讀不進來的那份也不蓋。
+        design = None
         if not (self.gradient.data_dir / design_relative(name)).exists():
-            design = _own_scattering(job_design, scheme, started_scheme_path)
-            write_design(self.gradient.data_dir, design.model_copy(update={"scheme_id": name, "original_scheme_id": original_id}), scheme)
+            design = _own_scattering(job_design, scheme, started_scheme_path).model_copy(
+                update={"scheme_id": name, "original_scheme_id": (job_design.original_scheme_id or scheme_id) if auto is None else auto.original_scheme_id})
+        self._store(scheme, design, auto, rooms, job_design.original_scheme_id is not None)
         run_id = self._started_run(name, job_id)
         if run_id is None:
             planned_run_id = uuid.uuid4().hex
@@ -762,6 +799,8 @@ def _answer(call: Callable[[], dict[str, object]]) -> dict[str, object] | JSONRe
         return JSONResponse({"error": str(error)}, status_code=409)
     except (PlanRefused, ValidationError, ValueError) as error:
         return JSONResponse({"error": str(error)}, status_code=400)
+    except OSError as error:
+        return JSONResponse({"error": file_words(error)}, status_code=409)
 
 
 def gradient_follow_routes(follow: GradientFollow) -> list[Route]:

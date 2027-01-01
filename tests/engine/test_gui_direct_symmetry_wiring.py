@@ -17,10 +17,11 @@ from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._corner_zoning_2026_room import corner_design, treated_document
 from tests.engine._cpu_pins import forward_cpu_pins
-from tests.engine._direct_gui_cases import DirectPage, _direct_room, _direct_serve, _flags
+from tests.engine._direct_gui_cases import DirectPage, _direct_room, _direct_serve, _flags, steady_program as steady_program
 from tests.engine._gradient_gui_cases import SETTINGS
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, NAME, SIDE, Box, Doc, searching, symmetry_document
 
+pytestmark = pytest.mark.usefixtures("steady_program")
 ALL_CUTS: dict[str, list[Box]] = {"x0": FRONT_PAIR, "y0": SIDE, "yL": SIDE, "ceiling": CENTRED}
 ALL_ZONES = {"x0": ["b", "a"], "y0": ["s"], "yL": ["s"], "ceiling": ["c"]}
 FRONT, SIDES = ("x0@b", "x0@a"), ("y0@s", "yL@s")

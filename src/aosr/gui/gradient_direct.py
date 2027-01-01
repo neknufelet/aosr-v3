@@ -70,6 +70,7 @@ from aosr.gui.second_start import no_second_reason, second_start
 from aosr.gui.systemd_launcher import LaunchFailed
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.gui.zone_construction import OriginalReader
+from aosr.gui.zone_design import DesignSettings, file_words
 from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.materials.search_library import SearchMaterials, user_fixed_entries
@@ -78,7 +79,6 @@ from aosr.reporting.scheme_coordinates import scheme_slab_room
 
 if TYPE_CHECKING:
     from aosr.gui.gradient_jobs import AutoOriginal, GradientJobs
-    from aosr.gui.zone_design import DesignSettings
 
 _LOG = logging.getLogger(__name__)
 PLANS_DIR: Final = "gradient-plans"
@@ -742,6 +742,7 @@ _PROBLEMS: Final[tuple[tuple[type[Exception], Problem], ...]] = (
     (DepthTooShallow, Problem(400, "refused_input", False, "請回 03 放寬深度上限再重新預覽")),
     (PlanRefused, Problem(400, "refused_input", False, "照上面講的改好再預覽")),
     (ValueError, Problem(400, "bad_request", False, None)),
+    (OSError, Problem(409, "refused", True, "修好之後再試一次")),
 )
 
 
@@ -752,7 +753,8 @@ def problem_of(error: Exception) -> Problem | None:
 def problem_body(error: Exception, problem: Problem) -> dict[str, object]:
     """新頁看的錯誤：代號、白話（不含服務名與工作代號）、可不可以重試、下一步。停止要先問的另附要問的那一句，接不起來的另附原因，
     名字跟共用頁的一樣。"""
-    message = "服務指令逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else without_codes(str(error))
+    said = file_words(error) if isinstance(error, OSError) else str(error)
+    message = "服務指令逾時，沒有回應" if isinstance(error, subprocess.TimeoutExpired) else without_codes(said)
     more = error.extra() if isinstance(error, StopAsks) else error.dead.fields() if isinstance(error, CannotResume) else {}
     return {"version": 1, "error": {"code": problem.code, "message": message, "retryable": problem.retryable, "next_step": problem.next_step}, **more}
 

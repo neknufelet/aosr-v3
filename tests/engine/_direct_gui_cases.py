@@ -36,6 +36,7 @@ from starlette.testclient import TestClient
 from aosr.config.capabilities import load_capabilities
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.config.quality_targets import load_quality_targets
@@ -54,9 +55,9 @@ from aosr.gui.gradient_records import write_text_atomic
 from aosr.gui.jobs import JobManager
 from aosr.gui.zone_design import DesignSettings, read_design, write_design
 from aosr.materials import library
+from aosr.materials.construction_models import MeasuredImpedance
 from aosr.materials.library import LibraryEntry
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.scheme import Scheme
 from aosr.runtime import child_process_env
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
@@ -73,6 +74,49 @@ VIEW = {"X-AOSR-View": "1"}
 JOBS = "/api/gradient/jobs"
 RUNS = "/api/gradient/runs"
 NOTHING = (sys.executable, "-c", "pass")  # 一般計算、模態與房間模型的執行程式都換成什麼都不做的
+
+
+# ---- 同一支考卷裡不會變的幾份 ----
+
+def _by_file[T](read: Callable[[Path], T]) -> Callable[[Path | str], T]:
+    """讀一份設定檔的結果照路徑與內容記著：檔沒變就不重讀；回的都是凍結的資料，題跟題之間共用不會互相改到。"""
+    kept: dict[tuple[str, bytes], T] = {}
+
+    def remembered(path: Path | str) -> T:
+        key = (str(path), Path(path).read_bytes())
+        if key not in kept:
+            kept[key] = read(Path(path))
+        return kept[key]
+
+    return remembered
+
+
+_CATALOG = functools.cache(library.catalog_entries)
+_PRESETS, _SEARCH_SETTINGS = _by_file(load_construction_presets), _by_file(load_material_gradient_settings)
+_PROGRAM = _by_file(lambda path: calculation_fingerprint(capabilities_path=path))
+_TABLES: dict[int, tuple[library.MeasuredTable, MeasuredImpedance]] = {}
+_TO_PHYSICS = library.MeasuredTable.to_physics
+
+
+def _table_once(table: library.MeasuredTable) -> MeasuredImpedance:
+    """同一張凍結的阻抗表只換算一次（認物件本身，連表一起留著，代號不會被別張表重用）；認材料名字時每一區都要換算整個材料庫。"""
+    if id(table) not in _TABLES:
+        _TABLES[id(table)] = (table, _TO_PHYSICS(table))
+    return _TABLES[id(table)][1]
+
+
+@pytest.fixture
+def steady_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    """內建材料表、構造預設、搜尋設定、程式指紋與物理身分在一支考卷跑完之前都不會變：每個工人真的算、真的讀一次，之後沿用（#2072）。
+    只換讀的次數，值是產品那幾支自己算的。會改程式檔或內建材料的題不要掛。"""
+    monkeypatch.setattr(library, "catalog_entries", _CATALOG)
+    monkeypatch.setattr(library, "load_construction_presets", _PRESETS)
+    monkeypatch.setattr(library.MeasuredTable, "to_physics", _table_once)
+    monkeypatch.setattr("aosr.gui.gradient_resumable.physics_identity", _startup_identity)
+    for module in ("aosr.materials.library", "aosr.gui.gradient_jobs", "aosr.gui.gradient_direct"):
+        monkeypatch.setattr(f"{module}.load_material_gradient_settings", _SEARCH_SETTINGS)
+    for module in ("aosr.gui.app", "aosr.gui.gradient_resumable"):
+        monkeypatch.setattr(f"{module}.calculation_fingerprint", lambda *, capabilities_path: _PROGRAM(capabilities_path))
 
 
 # ---- 資料夾 ----
@@ -152,7 +196,7 @@ def _current_program() -> tuple[str, str]:
     """現在這一份程式的物理身分與計算程式指紋（整輪考卷不會變，算一次）。"""
     table = config_path("capabilities.toml")
     directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
-    return physics_identity(capabilities=load_capabilities(table), directivity=directivity), calculation_fingerprint(capabilities_path=table)
+    return _startup_identity(capabilities=load_capabilities(table), directivity=directivity), calculation_fingerprint(capabilities_path=table)
 
 
 @functools.cache

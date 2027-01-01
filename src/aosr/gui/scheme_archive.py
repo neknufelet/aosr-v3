@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from aosr.gui.jobs import JobManager, ResultMoveConflict
-from aosr.gui.zone_design import UnfinishedSwapRefused, design_relative, places_relative, unfinished_words
+from aosr.gui.zone_design import UnfinishedSwapRefused, design_relative, own_records, places_relative, record_relatives, unfinished_words
 
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}\Z")
@@ -24,6 +24,11 @@ IDENTITY = re.compile(r"[0-9a-f]{32}\Z")
 def result_relatives(run_id: str) -> list[Path]:
     return [Path("results") / f"{run_id}.json", Path("runs") / f"{run_id}.json",
             Path("runs") / f"{run_id}.stderr", Path("runs") / run_id, Path("views") / f"{run_id}.json"]
+
+
+def scheme_relatives(scheme_id: str) -> list[Path]:
+    """方案自己的檔（計算結果之外）：方案、設計設定、分區位置、原方案是誰指的兩份紀錄。"""
+    return [Path("schemes") / f"{scheme_id}.json", design_relative(scheme_id), places_relative(scheme_id), *record_relatives(scheme_id)]
 
 
 class ArchivePackage(BaseModel):
@@ -57,9 +62,8 @@ class ArchivePackage(BaseModel):
         return self
 
     def reserved_paths(self) -> list[Path]:
-        # 設計設定（#1083）跟著方案搬；舊包沒有這一格，清單照樣是這一份的子集合、照驗得過。
-        return [Path("schemes") / f"{self.scheme_id}.json", design_relative(self.scheme_id), places_relative(self.scheme_id),
-                *(path for run_id in self.artifact_ids for path in result_relatives(run_id))]
+        # 設計設定（#1083）、原方案是誰指的（#2260）跟著方案搬；舊包沒有這幾格，清單照樣是這一份的子集合、照驗得過。
+        return [*scheme_relatives(self.scheme_id), *(path for run_id in self.artifact_ids for path in result_relatives(run_id))]
 
     def summary(self) -> dict[str, object]:
         return {**self.model_dump(mode="json"),
@@ -187,8 +191,8 @@ class SchemeArchive:
         if not NAME.fullmatch(name):
             raise ValueError("方案代號只收英數字、底線與連字號")
         members = self._members(name, result_ids)
-        relatives = [Path("schemes") / f"{name}.json", design_relative(name), places_relative(name),
-                     *(path for run_id in sorted(members) for path in result_relatives(run_id))]
+        own_records(self.data_dir, name)  # 紀錄的位置是連結：不從外面搬進來，也不把方案單獨搬走
+        relatives = [*scheme_relatives(name), *(path for run_id in sorted(members) for path in result_relatives(run_id))]
         present = [str(path) for path in relatives if _present(self.data_dir / path)]
         if not present:
             raise FileNotFoundError("方案設定檔與結果都找不到")
@@ -272,12 +276,16 @@ class SchemeArchive:
             if words is not None:
                 raise UnfinishedSwapRefused(words)
             folder = self.packages_dir / package.package_id
+            own_records(self.data_dir, package.scheme_id)  # 不把紀錄搬到連出去的地方
             self._validate_contents(folder, package)
             present = [Path(path) for path in package.paths if _present(folder / path)]
             conflicts = package.reserved_paths() if package.status == "complete" else present
             if any(_present(self.data_dir / path) for path in conflicts):
                 if package.status != "complete":
                     raise ResultMoveConflict("原位和包裡都有同一個檔，與刪掉方案的清單對不上，沒有搬動任何檔案；請助理檢查")
+                if not any(_present(self.data_dir / path) for path in conflicts if path not in record_relatives(package.scheme_id)):
+                    raise ResultMoveConflict(f"「{package.scheme_id}」已經不在，原位置卻還留著它「原本的房間」的紀錄，"
+                                             "救回來會接錯；沒有搬動任何檔案，請助理檢查")
                 raise ResultMoveConflict("原位置已有同名方案或同代號結果；請先把現在那份刪掉或改名，沒有搬動任何檔案")
             if package.status == "complete" and any(not _present(folder / path) for path in package.paths):
                 raise FileNotFoundError("刪掉的方案缺少檔案，沒有搬動任何檔案；請助理檢查資料夾")
