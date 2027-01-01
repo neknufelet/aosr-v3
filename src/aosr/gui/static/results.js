@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let view;
 let detailRoles = new Set();
+$("speaker-buttons").after(smoothingControl(() => { if (view) drawChart(); }));
 const showDetailChannels = setupResultChannels($("speaker-buttons"), drawDetailedFrequency, "明細頻響聲道");
 let selectedPair;
 let plot;
@@ -53,10 +54,11 @@ function button(target, caption, handler) {
 const hasDetailedResponse = (item) => item.receiver_role === "primary" || item.receiver_role === "surrounding";
 function drawChart() {
   const lines = resultFrequencyCurves(view, (item) => detailRoles.has(item.role) && hasDetailedResponse(item) &&
-    (!selectedPair || item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id));
+    (!selectedPair || item.receiver_id === selectedPair.receiver_id || item.receiver_id === selectedPair.reference_id), Infinity, true);
   if (plot) plot.destroy();
   plot = null;
   $("chart").replaceChildren();
+  placeSmoothingNote($("chart"), lines.length ? smoothingNote(...lines.map((line) => line.raw)) : "");
   if (!lines.length) return;
   // 每條線要指定顏色：uPlot 的曲線沒給 stroke 就不畫線。x 軸範圍照資料頭尾，不讓對數刻度自動拉到整十倍。
   plot = new uPlot({width: Math.min($("chart").clientWidth || 900, 900), height: 420,
@@ -366,6 +368,78 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
   if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
+// 這一次計算的短備註（#2263）就是這一頁的標題，沒寫就用方案的名字；按「改備註」才變成輸入格。存在伺服器另一個小檔，不動結果與方案。
+// 讀不到不等於沒寫：說讀不到、給「重試」，問到了才給改（不然會把看不見的那一句蓋掉）。
+let noteAsk = 0;  // 每問一次、每存一次就換一號：回來時已經不是最新那一號，就不准動畫面
+async function askNote(options) {
+  const ask = ++noteAsk;
+  const reply = await fetch(`/api/results/${resultId}/note`, options).catch(() => null);
+  const answer = await reply?.json().catch(() => null);
+  return {late: ask !== noteAsk, note: reply?.ok && typeof answer?.note === "string" ? answer.note : null, error: answer?.error};
+}
+async function loadNote() {
+  const answer = await askNote();
+  if (answer.late) return;
+  if (answer.note === null) drawNoteUnread(); else drawNote(answer.note);
+}
+function drawNoteUnread() {
+  const box = $("run-note"), said = Object.assign(document.createElement("span"), {role: "status", textContent: "備註讀不到 "});
+  const again = Object.assign(document.createElement("button"), {type: "button", textContent: "重試"});
+  again.onclick = async () => {
+    again.disabled = true;
+    await loadNote();
+    box.querySelector("button").focus();
+  };
+  $("run-title").textContent = $("run-title").title = view.display_name;
+  $("run-title").hidden = false;
+  box.replaceChildren(said, again);
+}
+function drawNote(saved) {
+  const box = $("run-note"), title = $("run-title");
+  title.textContent = saved || view.display_name;
+  title.title = view.display_name;
+  title.hidden = false;
+  const edit = Object.assign(document.createElement("button"), {type: "button", textContent: saved ? "改備註" : "寫備註"});
+  edit.onclick = () => editNote(box, saved);
+  box.replaceChildren(edit);
+}
+function editNote(box, saved) {
+  const form = document.createElement("form"), said = Object.assign(document.createElement("span"), {role: "status"});
+  const field = Object.assign(document.createElement("input"), {type: "text", value: saved, maxLength: 60});
+  field.setAttribute("aria-label", "這一次計算的備註");
+  const save = Object.assign(document.createElement("button"), {type: "submit", textContent: "存"});
+  const cancel = Object.assign(document.createElement("button"), {type: "button", textContent: "取消"});
+  let sending = false, unsure = false;  // unsure：送出去了、沒等到回答，不知道有沒有存到
+  // 一次只准一筆在路上：等回答的時候字、存、取消、Enter、Escape 全部鎖住，先送的才不會蓋掉後改的。
+  const lock = (on) => { sending = on; for (const part of [field, save, cancel]) part.disabled = on; };
+  const close = (note) => { drawNote(note); box.querySelector("button").focus(); };
+  const leave = async () => {
+    if (sending) return;
+    if (!unsure) { close(saved); return; }
+    lock(true);  // 不知道存到哪一版：照伺服器現在那一句畫，不照自己記得的
+    await loadNote();
+    box.querySelector("button").focus();
+  };
+  cancel.onclick = leave;
+  field.onkeydown = (event) => { if (event.key === "Escape") leave(); };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (sending) return;
+    lock(true);
+    said.textContent = "正在存…";
+    const answer = await askNote({method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({note: field.value})});
+    if (answer.late) return;
+    if (answer.note !== null) { close(answer.note); return; }
+    lock(false);
+    unsure ||= !answer.error;
+    said.textContent = answer.error ?? "不確定有沒有存到：網頁伺服器沒有回答；請再按一次「存」";
+    field.focus();
+  };
+  form.append(field, save, cancel, said);
+  $("run-title").hidden = true;  // 標題就是備註：改的時候只留輸入格
+  box.replaceChildren(form);
+  field.focus();
+}
 async function load() {
   let response, data;
   try {
@@ -391,9 +465,9 @@ async function load() {
   drawResultPlan();
   drawCapabilities(view);
   // 標題直接說是哪一份（#1134）；方案與日期那一行照舊，計算時間收進技術細節。
-  $("page-title").textContent = `計算結果：「${view.scheme_id}」`;
-  document.title = `計算結果：${view.scheme_id}`;
-  $("identity").textContent = `方案：${view.scheme_id}；日期：${view.run_date}`;
+  $("page-title").textContent = `計算結果：「${view.display_name}」`;
+  document.title = `計算結果：${view.display_name}`;
+  $("identity").textContent = `方案：${view.display_name}；日期：${view.run_date}`;
   $("room-line").textContent = view.room_line;
   $("speaker-setup").textContent = view.speaker_setup_line;
   $("speaker-setup").hidden = !view.speaker_setup_line;
@@ -403,7 +477,7 @@ async function load() {
   $("fingerprint-status").classList.toggle("notice", view.standing !== "current");
   $("standing-box").hidden = view.standing === "current";  // 跟現在相同就不佔第一層的位置
   // 技術細節只在讀到結果時才有東西：拒收頁不顯示這個空的摺疊區。
-  $("header-technical").textContent = `程式版本碼：${view.engine_commit_text}；物理身分前 12 碼：${view.fingerprint_text}`;
+  $("header-technical").textContent = `方案代號：${view.scheme_id}；程式版本碼：${view.engine_commit_text}；物理身分前 12 碼：${view.fingerprint_text}`;
   $("header-details").hidden = false;
   $("fingerprint-rerun").hidden = !view.rerun_url;
   if (view.rerun_url) $("fingerprint-rerun").onclick = () =>
@@ -412,6 +486,8 @@ async function load() {
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
+  $("run-title").textContent = view.display_name;  // 備註另外問，問到再換上
+  loadNote();
   if (data.run_status === "running") window.setTimeout(followRun, WAITING_POLL_MS);
 }
 // 結果檔寫出來了、計算紀錄卻還是「計算中」：畫完之後照樣隔幾秒問一次，不是計算中了就整頁重讀一次、畫最後那一份；

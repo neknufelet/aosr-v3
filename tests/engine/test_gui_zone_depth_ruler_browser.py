@@ -298,9 +298,9 @@ def _calculate(page: Page, folder: Path, wall: str, zone: str) -> tuple[Record, 
     asked = json.loads(cast(str, sent.value.request.post_data))
     assert asked == {"scheme_id": PLAIN}
     material = _stored(folder, wall, zone)
-    expect(page.locator("#zone-page-calc")).to_have_text("停止")
-    page.locator("#zone-page-calc").click()
-    expect(page.locator("#zone-page-calc")).not_to_have_text("停止", timeout=15000)
+    expect(page.locator("#zone-page-calc")).to_have_text("計算中…")
+    page.locator("#top-calc button").click()  # 停止只在頂列
+    expect(page.locator("#zone-page-calc")).not_to_have_text("計算中…", timeout=15000)
     return material, sent.value.ok
 
 

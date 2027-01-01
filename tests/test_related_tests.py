@@ -801,7 +801,7 @@ SHOWS_ONLY = {
     "__main__": "開網頁時對程式碼資料夾上鎖，不碰資料檔",
     "advanced_params": "讀隨程式走的參數清單", "model_catalogue": "讀隨程式走的模型目錄", "input_setup": "讀隨程式走的模式範圍表",
     "home_view": "首頁把存好的方案排成一句話", "placement_history": "列出搜尋紀錄",
-    "proc_locks": "讀系統的鎖清單", "result_choices": "列出可切換的方案",
+    "proc_locks": "讀系統的鎖清單", "result_cache": "讀回的結果只在記憶體裡共用，不寫檔", "result_choices": "列出可切換的方案",
     "result_views": "圖資料原樣交給網頁", "room_model_high": "結果原樣交給網頁",
     "search_job_routes": "網址分派；存交給 search_openings", "systemd_launcher": "只開鎖檔",
 }

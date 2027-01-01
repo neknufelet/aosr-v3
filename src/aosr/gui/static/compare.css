@@ -3,26 +3,51 @@
 #rerun-holder:not(:empty){margin-top:.75rem}
 .app .compare-drawings{grid-template-columns:repeat(2,minmax(0,1fr))}  /* 外框的 .app .drawings 比較強，這裡要同一層才蓋得過 */
 #plan-a-detail,#plan-b-detail{white-space:pre-line}
-/* 上排：摘要與「改了哪裡」寬螢幕左右並排、窄螢幕照閱讀順序上下排；頻響疊圖在下面佔滿整頁寬。 */
-/* 「座位與聲道設定核對」由 compare.js 擺在右欄、左欄或兩欄底下（挑兩欄最等高的）。
-   每張卡照內容自己的高度，不往下撐：改了很多處時，一句話的卡被撐到跟長表一樣高，裡面一大片空白。 */
-@media (min-width:1000px){#compare-top{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1rem;align-items:start}}
-.compare-column{display:flex;flex-direction:column;min-width:0}
-/* 核對那一卡擺在兩欄底下時橫跨整排。 */
-#compare-top>#compare-check{grid-column:1/-1}
-#compare-summary p{margin:.45rem 0}
-/* 兩份總代價上下排、框一樣寬（摘要欄只有半頁寬，左右並排放不下）。 */
-#totals{display:grid;grid-template-columns:minmax(0,max-content);gap:.5rem;margin:.6rem 0}
-#totals p{margin:0;padding:.45rem .7rem;border:1px solid var(--line-strong);border-radius:3px;background:var(--sunk)}
-/* 比較好的那一份（伺服器判）：總代價框與分項表那一格加重、綠框，不只靠顏色。 */
-#totals p.better{border-color:var(--good);border-width:2px;font-weight:700}
-/* 判出哪一份比較好才用粗體綠字；「相同、分不出」是一般字，不像在報好消息。 */
-#table-verdict.decided{font-weight:700;color:var(--good)}
-/* 複核警戒、還不是最終推薦：緊接在判勝負那句下面，左邊一條琥珀色提醒線。 */
-#table-review{border-left:3px solid var(--warn);padding-left:.6rem}
-#table-calibration{color:var(--soft);font-size:.92rem}
+/* 上排：左欄結論，右欄改了哪裡；窄螢幕照閱讀順序上下排。頻響疊圖在下面佔滿整頁寬。 */
+.app-cols.cmp-page{grid-template-columns:minmax(0,1fr)}
+.cmp-page>.app-center{padding:0}
+.cmp-page>.app-center>*{margin-inline:24px}
+.cmp-page>.app-center>#content{margin:0}
+.cmp-page #content>section{padding:0 24px 18px}
+#compare-top{display:grid;grid-template-columns:minmax(0,36%) minmax(0,1fr);border-bottom:1px solid var(--line-strong)}
+#compare-top>section{margin:0;padding:22px 24px;border:0}
+#compare-changes{background:var(--bg);border-left:1px solid var(--line-strong)!important}
+#compare-summary p{margin:10px 0}
+.app #table-verdict{margin:0 0 14px;color:var(--ink);font-size:20px;font-weight:500}
+.app #table-verdict.decided{font-weight:700}
+#totals{margin:0 0 16px}
+#compare-summary #totals p{display:flex;align-items:baseline;gap:14px;margin:0;padding:11px 0;border-bottom:1px solid var(--line-strong);font-size:14px}
+#totals a{flex:1;min-width:0;overflow-wrap:anywhere}
+#totals strong{font-size:17px;font-weight:500;font-variant-numeric:tabular-nums}
+/* 比較好的那一份：整列加粗、底下換成粗白線，不靠顏色也認得出來。 */
+#compare-summary #totals p.better{border-bottom:3px solid var(--ink);font-weight:700}
+#totals p.better :is(a,strong){font-weight:700}
+#table-review strong{display:block}
+#table-calibration{color:var(--soft);font-size:12.5px}
+#compare-changes h2{margin:0 0 6px}
+#changes-count{margin-left:12px;font-weight:500}
+.app #compare-changes :is(#changes-brief,#zone-rows) table{margin:0;table-layout:fixed;font-size:14px}
+.app #compare-changes :is(#changes-brief,#zone-rows) th{background:none;font-size:12.5px;font-weight:400;letter-spacing:0}
+.app #compare-changes :is(#changes-brief,#zone-rows) :is(td,th){padding:10px 12px 10px 0;overflow-wrap:anywhere}
+.app #compare-changes #zone-rows table{font-size:13px}
+#changes-brief :is(th,td):first-child{width:24%}
+#zone-rows :is(th,td):first-child{width:13%}
+#zone-rows th:nth-child(2){width:16%}
+#vpr-text{color:var(--soft);font-size:13px}
+#outdated-notes p{color:var(--warn)}
+.app #compare-changes>details{margin:0;border-top:1px solid var(--line-strong)}
+.app #compare-changes>details:last-child{border-bottom:1px solid var(--line-strong)}
+.app #compare-changes>details>summary{list-style:none;display:flex;padding:9px 0;color:var(--ink);font-size:13.5px;font-weight:400}
+#compare-changes>details>summary::-webkit-details-marker{display:none}
+#compare-changes>details>summary:after{content:"›";margin-left:auto;padding:0 4px;color:var(--soft)}
+#compare-changes>details[open]>summary:after{transform:rotate(90deg)}
+#conditions p{margin:6px 0;color:var(--soft);font-size:13px}
+#identity-codes{overflow-wrap:anywhere}
+#changes{overflow-x:auto}
+#ideal-source-note{margin:0 0 18px;padding:12px 24px;border-bottom:1px solid var(--line);color:var(--soft);font-size:13px}
+@media (max-width:999px){#compare-top{grid-template-columns:minmax(0,1fr)}#compare-changes{border-left:0!important;border-top:1px solid var(--line-strong)!important}}
 #categories td.better{font-weight:700;color:var(--good)}
-/* 「改了哪裡」的 A、B 值不折行：單位被從中間折斷（公／尺）看不懂；項目名那一欄照常折。 */
+/* 原始參數那張表的 A、B 值不折行：單位被從中間折斷（公／尺）看不懂；項目名那一欄照常折。 */
 #changes td:nth-child(n+2){white-space:nowrap}
 /* 上下排（窄畫面）時項目名那一欄至少留 8 個字寬：A、B 不折行會把項目名擠成一字一行；放不下就在那一塊裡左右捲。
    兩欄並排時不留，項目名照常折行，表格不超出半頁寬的卡片。 */
@@ -38,9 +63,6 @@
 /* 選到與沒選到的按鈕樣子在 report_frame.css（選到的橘框淡底）。 */
 #chart{margin-top:.6rem}
 #compare-exports{align-items:center}
-/* 頁首：技術細節（計算指紋、程式提交代號）摺起來；摘要行樣子在 report_frame.css（跟結果頁同一個樣子）。 */
-#identity p{margin:.35rem 0}
-#identity-codes{color:var(--soft);font-size:.92rem}
 /* 拒收頁、重算失敗、讀不到時的技術細節（原句、雜湊、瀏覽器錯誤）：小一號灰字，長串的碼在格子裡折行。 */
 details.technical p{color:var(--soft);font-size:.92rem;margin:.3rem 0;overflow-wrap:anywhere}
 /* 位置並排的圖上記號說明：一個記號一行，前面的小圖跟平面圖上畫的記號同一個樣子（顏色、虛線、圓圈）；

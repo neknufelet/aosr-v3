@@ -42,8 +42,8 @@ def test_browser_home_lists_each_saved_run_without_version_columns(tmp_path: Pat
         expect(rows).to_have_count(3)
         section = watched.page.locator("#results-list").locator("xpath=ancestor::section")
         assert section.evaluate("element => element.scrollWidth <= element.clientWidth")
-        assert watched.page.locator("#results-table th").all_inner_texts() == ["", "結果", "算好時間", ""]
-        assert {row.get_by_role("link", name="看").get_attribute("href") for row in rows.all()} == {
+        assert watched.page.locator("#results-table th").all_inner_texts() == ["比較", "房間", "備註", "計算方式", "計算時間", ""]
+        assert {row.locator(".res-open").get_attribute("href") for row in rows.all()} == {
             f"/results/{run_id}" for run_id in ("a" * 32, "b" * 32, RUN_ID)}
         for line in rows.all_inner_texts():
             assert all(word not in line for word in ("物理", "評分", "計算版本", "品質登記簿"))

@@ -691,7 +691,7 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-legend-apart")).to_have_text("虛線框：另外指定（跟其他牆面不同）")
         # 沒有最佳化材料的區：按鈕灰掉，旁邊講為什麼。
         expect(page.locator("#zone-page-search")).to_be_disabled()
-        expect(page.locator("#zone-page-search-why")).to_have_text("沒有要最佳化材料的地方")
+        expect(page.locator("#zone-page-search-why")).to_have_text("沒有可調的區")
         # 選一區：摘要點名是哪一區。
         _click_zone(page, "yL/z3")
         _expect_value(page, marked, ["yL/z3"])

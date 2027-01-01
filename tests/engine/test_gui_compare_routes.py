@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.app import STATIC
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine._gui_best_cases import renamed
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine.test_gui_compare_view import shorter_room_result
 from tests.engine.test_scheme_pipeline import shared_control_result
@@ -223,6 +224,39 @@ def test_summary_csv_has_three_sections_in_server_words(
     ]
 
 
+def test_the_summary_csv_keeps_the_codes_while_the_page_gets_readable_names(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    a_id, b_id = "b" * 32, "c" * 32
+    names = ("wall-1-orig-0123abcd", "wall-1-search-89abcdef")
+    with _client(tmp_path) as client:
+        for result, name, run_id in zip(pair, names, (a_id, b_id), strict=True):
+            _files(tmp_path, renamed(result, name), run_id)
+        data = client.get(f"/api/compare/{a_id}/{b_id}").json()
+        rows = _csv_rows(client.get(f"/api/compare/{a_id}/{b_id}/export/summary"))
+    assert (data["a"].get("display_name"), data["b"].get("display_name")) == ("wall-1｜原牆", "wall-1｜最佳化後")
+    assert ["方案代號", *names] in rows
+
+
+def test_the_brief_changes_are_served_from_the_saved_schemes(
+        tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """簡要版的每一條都指得回完整那張表；使用者材料庫壞掉照樣給得出來，代號不對或檔案不在給一句白話。"""
+    a_id, b_id = "b" * 32, "c" * 32
+    with _client(tmp_path) as client:
+        _files(tmp_path, pair[0], a_id)
+        _files(tmp_path, pair[1], b_id)
+        full = client.get(f"/api/compare/{a_id}/{b_id}").json()["changes"]
+        answer = client.get(f"/api/compare/{a_id}/{b_id}/brief")
+        assert answer.status_code == 200
+        brief = answer.json()["changes"]
+        assert full and sorted(path for item in brief for path in item["paths"]) == sorted(row["path"] for row in full)
+        assert all(item["label"] and item["text"] for item in brief)
+        (tmp_path / "materials.json").write_text("{", encoding="utf-8")
+        assert client.get(f"/api/compare/{a_id}/{b_id}/brief").json()["changes"] == brief
+        for bad in (f"/api/compare/{a_id}/{'f' * 32}/brief", f"/api/compare/{a_id}/xyz/brief"):
+            refused = client.get(bad)
+            assert refused.status_code == 400 and "技術細節" in refused.json()["error"]
+
+
 def test_export_rejects_like_compare(
         tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
     a_id, b_id = "b" * 32, "c" * 32
@@ -263,6 +297,7 @@ def test_compare_returns_both_sides(tmp_path: Path, pair: tuple[SchemeResult, Sc
     assert _strings(data)
     assert _nulls_only_in_levels(data)
     assert data["a"]["scheme_id"] == "wall-1" and data["b"]["scheme_id"] == "wall-2"
+    assert (data["a"].get("display_name"), data["b"].get("display_name")) == ("wall-1", "wall-2")
     selected = [next(row for row in data["overlay"]["series"] if row["key"] == key)
                 for key in data["overlay"]["default_keys"]]
     assert {(row["role"], row["receiver_role"]) for row in selected} == {("left", "primary")}
@@ -434,11 +469,11 @@ def test_unreadable_file_is_not_offered_a_rerun(tmp_path: Path,
 
 
 def test_compare_page_uses_the_shared_words() -> None:
-    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」），輸入頁叫方案輸入頁（回去的連結寫「回方案輸入頁」）。
+    # 各頁同一套字：程式不叫引擎（重算按鈕寫「用現在的程式計算 A 這一份的完整數據」）；回去的路只在頂列一處，頁內不再各放一條。
     page = (STATIC / "compare.html").read_text(encoding="utf-8")
     script = (STATIC / "compare.js").read_text(encoding="utf-8")
     assert "引擎" not in page + script
-    assert '<a href="/">回方案輸入頁</a>' in page
+    assert "回 04 結果" not in page + script and "回 03" not in page + script
     assert "用現在的程式計算 ${side.toUpperCase()} 這一份的完整數據" in script
     # 拒收那一份不說「讀回被拒收」（老闆看不懂），瀏覽器的英文錯誤不直接印上主畫面。
     assert "讀回被拒收" not in script

@@ -129,12 +129,12 @@ def _finish_by_hand(tab: DirectTab, jobs: GradientJobs, launcher: FakeLauncher, 
     _polled(page)
     expect(go).to_have_text("下一步：放進 04 結果")
     go.click()
-    expect(page.locator("#job-adopted")).to_contain_text(f"{NAME}-search-{job[:8]}")
+    expect(page.locator("#job-adopted")).to_contain_text(f"存成「{NAME}｜最佳化後」")
     adopted = json.loads((folder.parents[1] / "adopted.json").read_bytes())
     expect(page.locator("#result-link")).to_have_attribute("href", f"/results/{adopted['run_id']}")
     page.locator("#result-link").click()
     page.wait_for_url(f"**/results/{adopted['run_id']}")
-    expect(page.locator("body")).to_contain_text(f"{NAME}-search-{job[:8]}")
+    expect(page.locator("#room-menu-button .room-name")).to_have_text(f"{NAME}｜最佳化後")
 
 
 def test_a_whole_day_from_start_to_the_result_page(browser: Browser, tmp_path: Path) -> None:
@@ -235,12 +235,12 @@ def test_going_on_by_itself_is_on_by_default_and_the_page_says_doing(browser: Br
 
 # 每一間停在哪 → 頁底那一句、三步、右下角那一顆、句子紅不紅。
 FOOTS: dict[str, tuple[str, list[str], str, bool]] = {
-    "new": ("2 區還沒最佳化過", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),
+    "new": ("2 區還沒最佳化過", [], "開始最佳化", False),
     "wait": ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：計算完整數據", False),
     "stopped": ("最佳化到一半停了", ["停在半路", "還沒", "還沒"], "接著跑", False),
     "failed": ("沒算成", ["停在半路", "還沒", "還沒"], "接著跑", True),
     "next": ("完整數據算好了，還差 1 步", ["好了", "好了", "等你按"], "下一步：放進 04 結果", False),
-    "in04": ("2 區要最佳化材料", ["還沒", "還沒", "還沒"], "開始最佳化材料", False),  # 上一次已經做完：進來就是新的一次
+    "in04": ("2 區可調", [], "開始最佳化", False),  # 上一次已經做完：進來就是新的一次
     "edited": ("最佳化好了，還差 2 步", ["好了", "等你按", "還沒"], "下一步：計算完整數據", False),
 }
 
@@ -614,7 +614,8 @@ SIZES = ((1920, 1080), (1440, 900), (1280, 720))
 OF_03 = {"head": "#zone-head", "keys": "#zone-keys", "nav": "#zone-mini-plan", "foot": "#zone-result", "go": "#zone-page-search"}
 HERE = {"head": "#plan-head", "keys": "#plan-keys", "nav": "#plan-nav", "foot": "#plan-foot", "go": GO}
 _BOXES = """parts => Object.fromEntries(Object.entries(parts).map(([name, selector]) => {
-    const box = document.querySelector(selector).getBoundingClientRect(); return [name, [box.x, box.y, box.width, box.height]]; }))"""
+    const box = document.querySelector(selector).getBoundingClientRect();
+    return [name, name === "go" ? [box.right, box.y, box.height] : [box.x, box.y, box.width, box.height]]; }))"""  # 右下角那一顆照字的長短寬窄不同：比右緣、上緣與高
 _OVERFLOW = "() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]"
 _ZONES = "() => [...document.querySelectorAll('#plan-table [data-zone]')].map(node => node.dataset.zone).sort()"
 _ZONES_03 = "() => [...document.querySelectorAll('#zone-map .zv-zone')].map(node => `${node.dataset.wall}/${node.dataset.zone}`).sort()"
@@ -640,7 +641,7 @@ def _legend(page: Page, keys: str) -> list[str]:
 
 
 def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Browser, tmp_path: Path) -> None:
-    """從 03 的 3D 按過去：展開圖、34 區連斜牆都在、圖例一字不差，三種視窗大小、三種看法都不差一個像素、不用捲；右上小圖按哪一面
+    """從 03 的 3D 按過去：展開圖、34 區連斜牆都在、圖例一字不差，三種視窗大小、三種看法，每一塊的位置與大小都不變（右下角那一顆只有寬度照字的長短）、不用捲；右上小圖按哪一面
     就看哪一面；回 03 還是原來的 3D。"""
     eight_faces().named(NEW).write(tmp_path)
     with _direct_visit(browser, tmp_path, FakeLauncher(), f"/?step=03&scheme={NEW}") as tab:
@@ -648,7 +649,7 @@ def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Bro
         _enter_03(page)
         page.locator("#zone-tab-flat").click()
         expect(page.locator("#zone-keys-total")).to_have_text("共 34 區")
-        expect(page.locator("#zone-page-search")).to_have_text("前往最佳化材料")
+        expect(page.locator("#zone-page-search")).to_have_text("最佳化材料 ›")
         before = dict[tuple[int, int], object]()
         for size in SIZES:
             page.set_viewport_size({"width": size[0], "height": size[1]})
@@ -672,7 +673,7 @@ def test_coming_from_03_nothing_jumps_and_going_back_keeps_the_view(browser: Bro
         page.locator("#plan-tab-front_right").click()
         expect(page.locator("#zone-head-title")).to_have_text(SLANT)
         assert page.evaluate(_ZONES) == [name for name in flat if name.startswith("front_right/")]
-        page.locator("#back-to-input").click()
+        page.locator(".app-steps .app-back").click()
         _enter_03(page)
         expect(page.locator("#zone-3d")).to_be_visible()
         expect(page.locator("#zone-3d-perspective")).to_have_attribute("aria-pressed", "true")
@@ -699,7 +700,7 @@ def test_going_back_to_03_returns_to_the_same_face_once(browser: Browser, tmp_pa
         page.locator("#zone-page-search").click()
         page.wait_for_url("**/gradient?**")
         page.wait_for_function(_READY)
-        page.locator("#back-to-input").click()
+        page.locator(".app-steps .app-back").click()
         page.wait_for_url("**/?scheme=**")
         _enter_03(page)
         assert page.evaluate(_SEEN_03) == ONE_FACE
@@ -738,8 +739,9 @@ def test_going_back_opens_the_saved_room_not_a_newer_one(browser: Browser, tmp_p
         _room(data_dir, "newer-room")
         later = saved.stat().st_mtime + 5
         os.utime(data_dir / "schemes" / "newer-room.json", (later, later))
-        expect(page.locator("#back-to-input")).to_have_text("‹ 回 03 改貼法")
-        page.locator("#back-to-input").click()
+        back = page.locator(".app-steps .app-back")  # 回上一步全頁只有頂列這一處
+        expect(back).to_have_text("‹ 03 材料")
+        back.click()
         page.wait_for_function("name => document.body.dataset.inputReady === 'true' && openedId === name", arg=NAME)
         expect(page.locator("body")).to_have_attribute("data-step", "03")
         expect(page.locator("#zone-page")).to_be_visible()

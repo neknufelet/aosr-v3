@@ -36,6 +36,7 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.compare_plan import ScatteringCell, ZoneCell, collect_plan, plan_missing_text
 from aosr.physics.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
+from aosr.gui.run_names import display_name
 from aosr.reporting.scheme import RoomPlacement, Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_cost import comparison_support
@@ -47,6 +48,7 @@ from aosr.scoring.stage_one_low_frequency_contract import IDEAL_SOURCE_ASSUMPTIO
 class SideIdentity(ViewModel):
     run_id: str
     scheme_id: str
+    display_name: str  # 給人看的方案名；匯出的 CSV 照舊寫 scheme_id
     # 程式提交代號前 7 碼與物理身分前 12 碼：頁面只放在摺起來的技術細節，主畫面寫「物理：兩份相同／不同」。
     engine_text: str
     fingerprint_text: str
@@ -175,6 +177,8 @@ class CompareView(ViewModel):
     # 第一階段那句理想聲源標示，跟結果頁同一句（字串只住第一階段契約）；摘要判哪一份比較好，排名就帶這個前提。
     ideal_source_note: str
     run_notices: tuple[str, ...]
+    # 兩份任一份貼了 VPR 這一類構造時「改了哪裡」底下那一句；都沒有是空字串。
+    vpr_text: str = ""
 
 
 LEVEL_NOTE = ("兩邊 dB 用同一個基準（單位振幅點源、距離 1 公尺），沒有各自對齊音量；"
@@ -877,6 +881,7 @@ def _fingerprints(a: SchemeResult, b: SchemeResult) -> tuple[FingerprintCheck, .
 
 def _side(run_id: str, result: SchemeResult, view: ResultView, status: ResultStatus) -> SideIdentity:
     return SideIdentity(run_id=run_id, scheme_id=result.scheme.scheme_id,
+                        display_name=display_name(result.scheme.scheme_id),
                         engine_text=result.engine_commit[:7],
                         fingerprint_text=short_fingerprint(result.physics_identity),
                         run_date=result.run_date.isoformat(),
@@ -907,6 +912,11 @@ def _setup_notes(a: SchemeResult, view_a: ResultView, b: SchemeResult, view_b: R
         has_setup = bool(result.scheme.furniture or result.scheme.speaker_setup)
         lines.append(f"{side}：" + ("；".join(parts) if has_setup else "無家具或喇叭設定"))
     return tuple(lines)
+
+
+def _vpr_text(*views: ResultView) -> str:
+    """兩份結果頁檢視已經判好、排好字的那一條 VPR 警語，同一句、同一個界線；這裡不重判，也不再讀結果檔。"""
+    return next((item.short for view in views for item in view.caveats if item.code == "vpr_low_frequency"), "")
 
 
 def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
@@ -954,4 +964,5 @@ def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
         overlay=overlay, categories=categories, table=table,
         notes=(REVERBERATION_ROOM_NOTE, *fallback_notes, *_setup_notes(a, view_a, b, view_b),
                *((FURNITURE_REASON,) if a.scheme.furniture or b.scheme.furniture else ())), labels=LABELS,
-        level_note=LEVEL_NOTE, ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT, run_notices=notices)
+        level_note=LEVEL_NOTE, ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT, run_notices=notices,
+        vpr_text=_vpr_text(view_a, view_b))

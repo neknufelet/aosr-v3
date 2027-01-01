@@ -128,7 +128,7 @@ function brief(text) { return String(text).replace(/（[^（）]*）$/, ""); }
 const BUSY_ELSEWHERE = {job_id: null, text: "別處的計算正在跑"};
 function busyWho(busy) {
   const job = knownJobs.find((item) => item.job_id === busy.job_id);
-  return job ? {job: job.job_id, short: `${job.scheme_id === schemeId ? "" : `「${job.scheme_id}」`}正在跑・${plainWords(brief(job.state_text))}`} : {short: busy.text};
+  return job ? {job: job.job_id, short: `${job.scheme_id === schemeId ? "" : `「${window.aosrName(job.scheme_id)}」`}正在跑・${plainWords(brief(job.state_text))}`} : {short: busy.text};
 }
 
 // 會開哪幾份：哪張卡從哪種材料開始，由伺服器排好；兩張卡只開一份時講原因。用處理器算很久，那一句放在這裡，進階設定折起來也看得到。
@@ -206,6 +206,7 @@ function zoneText(zone) {
 // ---- 1. 方案 ----
 function linkToInput(name) {
   backLink.href = name ? `/?scheme=${encodeURIComponent(name)}&step=03` : "/?step=03";
+  if (name) backLink.dataset.keepScheme = "1"; else delete backLink.dataset.keepScheme;  // 指名哪一間的，頂列不改寫（withScheme）
 }
 
 // 換一間在右上角的房間選單；這一頁只讀網址上那一間。
@@ -214,7 +215,7 @@ async function loadSchemes() {
   if (!reply.ok) { say("connection", `讀不到房間清單：${errorText(reply)}`, true); return; }
   say("connection", reply.body.schemes.length ? "" : "還沒有存好的房間；先開一間，到 03 把要最佳化材料的區選好。");
   if (schemeId && reply.body.schemes.includes(schemeId)) { await readPlan(); return; }
-  byId("plan-wait").textContent = schemeId ? `找不到「${schemeId}」這一間，在右上角選一間。` : "在右上角選一間。";
+  byId("plan-wait").textContent = schemeId ? `找不到「${window.aosrName(schemeId)}」這一間，在右上角選一間。` : "在右上角選一間。";
 }
 
 function request() {
@@ -358,7 +359,8 @@ function showPreview(data, sent, bEpoch = busyEpoch) {
 
 // ---- 骨架：標頭、圖例、畫布、右欄（#2110；格子、圖例、小俯視圖跟 03 同一支：zone_frame.js、zone_mini_plan.js） ----
 
-const backLink = el("a", {id: "back-to-input", class: "g-back"}, "‹ 回 03 改貼法");
+// 回 03 只有頂列「‹ 03 材料｜最佳化材料」那一處：這一頁管它連到哪一間（看別間的紀錄時是那一間）、按了算不算核對過。
+const backLink = document.querySelector(".app-steps .app-back");
 {
   const page = byId("zone-page"), foot = byId("plan-foot");
   const {main} = window.zoneFrame.shell({head: byId("plan-head"), keys: byId("plan-keys"), canvas: byId("plan-canvas"), nav: byId("plan-nav"), body: byId("plan-side")});
@@ -415,7 +417,7 @@ function paintPage() {
   const face = !runs && ready && look.view === "face" && look.wall;
   byId("zone-head-title").textContent = runs ? "最佳化過的紀錄" : face ? faceWords(look.wall) : "最佳化材料";
   byId("plan-sub").textContent = runs ? "點一筆，右邊看內容。" : face ? `${window.zoneFaceSize(data, look.wall).map((size) => size.toFixed(2)).join(" × ")} m` :
-    !ready ? "" : !at && !seen.running ? "先核對，按右下角才會開始算。" : edited ? "03 後來改過，這張圖是現在的貼法。" : "這次照這張圖最佳化。";
+    !ready ? "" : !at && !seen.running ? "" : edited ? "03 後來改過，這張圖是現在的貼法。" : "這次照這張圖最佳化。";
   byId("plan-summary").hidden = runs;
   byId("runs-filter").hidden = !runs;
   if (!runs) drawKeys(data); else drawRunsFilter();
@@ -611,10 +613,10 @@ function readySeen() {
   const seen = window.finishSteps.judge({listing: "ok", prepare: null, job: null, count});
   const busy = busyFor(), who = busy ? busyWho(busy).short : "";
   const head = planTrouble ? "這一間還不能最佳化材料" : count === null ? (schemeId ? "讀取中…" : "先選一間") :
-    count === 0 && lastPreview.zone_map ? "沒有要最佳化材料的地方" : lastPreview.zone_map && !earlierHere() ? seen.head : `${count || ""} 區要最佳化材料`.trim();
+    count === 0 && lastPreview.zone_map ? "沒有可調的區" : lastPreview.zone_map && !earlierHere() ? seen.head : `${count || ""} 區可調`.trim();
   const note = planTrouble ? "原因在右邊。" : count === null ? "" : busyProblem ? "一時查不到機器忙不忙，等一下再按。" :
-    busy ? `${who}，做完才能開始。` : nothingToStart() || seen.note;
-  return {...seen, head, note, where: "none", button: {...seen.button, disabled: startFoot.off || startFoot.sending === schemeId}};
+    busy ? `${who}，做完才能開始。` : nothingToStart() || "";
+  return {...seen, head, note, steps: null, where: "none", button: {...seen.button, disabled: startFoot.off || startFoot.sending === schemeId}};
 }
 function footSeen() {
   if (look.runs) {
@@ -651,10 +653,9 @@ function paintFoot() {
   const owner = viewOf(seen.job)?.scheme_id || jobOwner(seen.job) || schemeId;
   window.finishSteps.renderFoot(home, {...seen, of: owner}, {start: () => start(), endpoint: () => jobAction("endpoint", seen.job), resume: () => jobAction("resume", seen.job),
     adopt: () => adopt(seen.job), again: () => anew(seen.job, owner), reread: () => { poll(); }, map: () => leaveRecords(), zones: () => { reviewed.add(seen.job); window.finishSteps.goStep("03", owner); }});
-  // 頁底由 finish_steps.js 畫；回 03 那一顆、停止與紀錄連到這一頁自己的地方（重複叫沒關係）。
+  // 頁底由 finish_steps.js 畫；停止與紀錄連到這一頁自己的地方（重複叫沒關係）。
   const foot = home.firstElementChild, go = foot.querySelector(".finish-go"), stop = foot.querySelector(".finish-stop"), log = foot.querySelector(".finish-log");
-  if (foot.firstElementChild !== backLink) foot.prepend(backLink);
-  backLink.onclick = seen.job && seen.button?.act === "zones" ? () => reviewed.add(seen.job) : null;  // 從左邊那一顆回去核對也算
+  backLink.onclick = seen.job && seen.button?.act === "zones" ? () => reviewed.add(seen.job) : null;  // 從頂列那一格回去核對也算
   const act = seen.button?.act, paired = seen.job && pairOf(seen.job).length > 0;
   // 說明太長時縮的是那一句，停止與看出錯紀錄永遠看得到。
   const link = stop || log;
@@ -1072,7 +1073,7 @@ async function refreshJob() {
     shownJob = {id: job, failed: true};
     byId("job-head").textContent = "還沒取得進度";
     say("job-state", `讀不到這一次：${view.ok ? plainWords(view.body.state_text) : errorText(view)}`, true);
-    if (!backLink.hasAttribute("href")) linkToInput(jobOwner(job) || schemeId);
+    if (!backLink.dataset.keepScheme) linkToInput(jobOwner(job) || schemeId);
     paintPage();
     return true;
   }
@@ -1250,7 +1251,7 @@ function showJob(job, detail) {
   adoptedLine.hidden = !adopted;
   if (adopted) {
     const words = RUN_WORDS[adopted.run_status] || adopted.run_status;
-    adoptedLine.replaceChildren(`已放進 04，存成「${adopted.scheme_id}」，${words}。`,
+    adoptedLine.replaceChildren(`已放進 04，存成「${window.aosrName(adopted.scheme_id)}」，${words}。`,
       adopted.run_error ? el("span", {class: "bad-word", text: ` ${plainWords(adopted.run_error)}`}) : "",
       " ", el("a", {href: adopted.result_url, id: "result-link", text: "看結果（每一塊貼了什麼、改善多少）"}));
   }

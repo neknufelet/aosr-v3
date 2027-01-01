@@ -32,9 +32,9 @@ WALLS: dict[WallName, tuple[CutBox, ...]] = {
 }
 SEARCHED = {"x0": ("z1", "z2"), "xL": ("z1",)}
 KINDS = {"search": "最佳化材料", "fixed": "指定", "keep_original": "初始材質"}
-START = "在虛線初始區上拖出一個框，放開後就能直接選貼什麼"
-ASK = "這一塊貼什麼？"
-HOLD = "先選這一塊貼什麼，或清掉框。"
+START = "在虛線初始區上拖出一個框，放開後就能直接選材料"
+ASK = "這一塊用哪種材料？"
+HOLD = "先選這一塊的材料，或清掉框。"
 BOOTED = "() => document.body.dataset.inputStart !== 'loading'"
 AT = """([a, b]) => { const frame = document.getElementById('elevation-frame').getBoundingClientRect(),
     [width, height] = elevationGeometry.wallSize(document.getElementById('elevation-svg').dataset.wall);

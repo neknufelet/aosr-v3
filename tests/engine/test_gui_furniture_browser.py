@@ -89,11 +89,14 @@ def test_real_furniture_compare_page_exports_and_plain_control(
                 page = watched.page
                 page.wait_for_selector("#content", state="visible")
                 _has_lines(page)
+                if furnished:
+                    page.get_by_text("比較條件與計算紀錄", exact=True).click()  # 完整那張表收在這裡（#2263）
+                    page.get_by_text("改動的原始參數（逐層）", exact=True).click()
                 text = page.locator("body").inner_text()
                 assert page.locator("#overlay-furniture-note").is_visible() == furnished
                 assert not page.locator("#ranking-approximation").is_visible()
                 if furnished:
-                    assert "兩份方案設定相同" not in page.locator("#summary-text").inner_text()
+                    assert "兩份方案設定相同" not in page.locator("#compare-changes").inner_text()
                     assert "沙發（seat）" in page.locator("#changes").inner_text()
                     assert "兩者計算涵蓋範圍不同" in page.locator("#categories").inner_text()
                     assert REASON in page.locator("#notes p").all_inner_texts()

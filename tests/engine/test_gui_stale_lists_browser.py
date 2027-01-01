@@ -12,7 +12,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import (no_autosave, open_example_scheme, open_other_schemes, open_results,
+from tests.engine._input_page_steps import (delete_button, no_autosave, open_example_scheme, open_other_schemes, open_past, open_results,
                                             result_row)
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
@@ -66,6 +66,7 @@ def _expect_deleted(page: Page) -> None:
     """FIRST 刪掉之後的畫面：那一列不在，封存區有一包、不寫「還沒有刪掉的結果」。"""
     expect(result_row(page, FIRST)).to_have_count(0)
     expect(page.locator("#archive-none")).to_be_hidden()
+    open_past(page)
     expect(page.locator("#archived")).to_be_visible()
     expect(page.locator("#archived-packages-list tr")).to_have_count(1)
 
@@ -82,7 +83,7 @@ def test_results_reply_sent_before_delete_does_not_bring_the_row_back(
         _settled_results(page)
         with _first_held(page, "/api/results") as held:
             _send(page, held, lambda: page.evaluate("() => { window.staleResults = loadResultList(); }"))
-            _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+            _relisted(page, delete_button(result_row(page, FIRST)).click)
             _expect_deleted(page)
             held.pop().fulfill(json=before_delete)
             returned = page.evaluate("() => window.staleResults")  # 等頁面處理完這張舊回覆
@@ -108,7 +109,7 @@ def test_archive_reply_sent_before_delete_does_not_hide_the_new_package(
         with _first_held(page, "/api/archive") as held:
             open_other_schemes(page)
             _send(page, held, page.locator("#show-archived").click)
-            _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+            _relisted(page, delete_button(result_row(page, FIRST)).click)
             _expect_deleted(page)
             held.pop().fulfill(json=before_delete)
             page.evaluate("() => window.staleArchive.then(() => null)")  # 等頁面處理完這張舊回覆
@@ -159,7 +160,7 @@ def test_only_a_read_older_than_the_drawn_one_is_dropped(
 
 @pytest.mark.parametrize(("drawn_mark", "late_mark", "linked", "said"), [
     (CHANGED, "", False, "「room-one」算完了；表單上現在不是算的那一份"),
-    ("", CHANGED, True, "「room-one」算完了，按頁底的「算好了 ▸ 看結果」看結果")], ids=["drawn-changed", "late-changed"])
+    ("", CHANGED, True, "「room-one」算完了，按頁底的「看結果」")], ids=["drawn-changed", "late-changed"])
 def test_finished_run_judges_by_the_drawn_list_not_its_own_late_reply(
         tmp_path: Path, browser: Browser, result: SchemeResult,
         drawn_mark: str, late_mark: str, linked: bool, said: str) -> None:

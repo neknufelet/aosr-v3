@@ -117,7 +117,7 @@ def _each(states: tuple[str, ...], head: str, words: list[str], button: tuple[st
 
 
 TABLE: list[Case] = [
-    ("沒有紀錄", {"count": 14}, "14 區還沒最佳化過", [TODO] * 3, ("start", "開始最佳化材料", False), False),
+    ("沒有紀錄", {"count": 14}, "14 區還沒最佳化過", [TODO] * 3, ("start", "開始最佳化", False), False),
     ("先準備資料", {"prepare": {"state": "preparing", "scheme_id": "demo", "created_at": 20.0, "progress_text": ""}},
      "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True), False),
     *_each(("checking", "searching", "stopping"), "正在最佳化材料", [RUN, TODO, TODO], ("none", RECALC, True)),
@@ -333,27 +333,27 @@ def test_progress_never_read_is_not_never_calculated(page: Logic) -> None:
 
 
 def test_the_04_foot_priority(page: Logic) -> None:
-    """04 頁底一次只有一顆橘色：讀取失敗 > 待收尾 > 勾兩份 > 看最新 > 空白。"""
+    """04 頁底一次只有一顆橘色：讀取失敗 > 待收尾 > 剛做完、清單還沒跟上 > 空白。清單上有東西可點就整條不出現，
+    「比較 A、B」那一顆才准變橘（compareAside 是假）；頁底有橘色時它讓開。"""
     def foot(finish: Record, **more: object) -> Record:
-        base: Record = {"finish": finish, "results": "ok", "latest": None, "picks": None, "opened": True}
+        base: Record = {"finish": finish, "results": "ok", "latest": False, "picks": False, "opened": True}
         return cast(Record, page.evaluate("facts => window.finishSteps.resultFoot(facts)", base | more))
     nothing = _judge(page)
     waiting = _judge(page, job=_job("searched"))
     unread = _judge(page, listing="failed")
-    latest = {"label": "最佳化材料後計算", "when": "2026-12-22 10:00", "href": "/results/x"}
-    picks = {"href": "/compare/a/b"}
-    assert foot(unread, latest=latest, picks=picks)["head"] == "還沒取得進度"
+    assert foot(unread, latest=True, picks=True)["head"] == "還沒取得進度"
     assert foot(waiting, results="failed")["head"] == "還沒取得結果清單"
     assert _button(foot(waiting, results="failed"))[1] == "重新讀取"
-    both = foot(waiting, latest=latest, picks=picks)
-    assert _button(both)[1] == RECALC and both["compareAside"] is True
-    two = foot(nothing, latest=latest, picks=picks)
-    assert (two["head"], _button(two)[1]) == ("勾了 2 份", "比較這 2 份") and not two["compareAside"]
-    one = foot(nothing, latest=latest)
-    assert (one["head"], one["note"], _button(one)[1]) == ("最新一份：最佳化材料後計算", "2026-12-22 10:00", "看最新結果")
+    both = foot(waiting, latest=True, picks=True)
+    assert _button(both)[1] == RECALC and both["compareAside"] is True and not both.get("hidden")
+    for picks in (False, True):
+        listed = foot(nothing, latest=True, picks=picks)
+        assert (listed["hidden"], listed["button"], listed["compareAside"]) == (True, None, False)
     blank = foot(nothing)
-    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先決定貼什麼", "算完就會出現在這裡。", "前往 03 材料")
-    assert foot(nothing, results="wait")["button"] is None
+    assert (blank["head"], blank["note"], _button(blank)[1]) == ("先到 03 決定每一面牆的材料", "算完就會出現在這裡。", "前往 03 材料")
+    assert not blank.get("hidden")
+    reading = foot(nothing, results="wait")
+    assert reading["button"] is None and reading["hidden"] is True  # 還在讀：不先長出一條再收掉
     assert _button(foot(nothing, opened=False))[1] == "開新房間"
 
 

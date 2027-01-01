@@ -46,7 +46,7 @@ def test_reload_lists_every_running_job_and_follows_the_chosen_one(tmp_path: Pat
             assert page.evaluate("() => runId") == older
             assert [text.startswith("另一筆：「newer」計算中")
                     for text in in_step(page, "#other-runs li").all_inner_texts()] == [True]
-            in_step(page, "#stop").click()
+            page.locator("#top-calc button").click()
             page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
             assert page.request.get(f"{base}/api/runs/{older}").json()["status"] != "running"
             assert page.request.get(f"{base}/api/runs/{newer}").json()["status"] == "running"
@@ -116,7 +116,7 @@ def _stop_runs(page: Page, base: str, started: list[str]) -> None:
 
 def _stop_and_expect_no_polling(page: Page) -> None:
     """按停止、等到「已停止」，之後 2.5 秒內不准再有任何一筆計算被輪詢（留下來的計時器每秒查一次）。"""
-    in_step(page, "#stop").click()
+    page.locator("#top-calc button").click()
     page.wait_for_function("() => document.querySelector('#run-state').textContent.includes('已停止')")
     polled: list[str] = []
     page.on("request", lambda request: polled.append(request.url) if "/api/runs/" in request.url else None)

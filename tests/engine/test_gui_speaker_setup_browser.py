@@ -106,6 +106,8 @@ def test_compare_speaker_rows_and_downloaded_csv(browser: Browser, tmp_path: Pat
         with _open(browser, f"{url}/compare/{a_id}/{b_id}", response_path=f"/api/compare/{a_id}/{b_id}") as watched:
             page = watched.page
             assert watched.response is not None and watched.response.ok, page.locator("body").inner_text()
+            page.get_by_text("比較條件與計算紀錄", exact=True).click()  # 完整那張表收在這裡（#2263）
+            page.get_by_text("改動的原始參數（逐層）", exact=True).click()
             page.locator("#changes table").wait_for()
             rows = {cells[0]: tuple(cells[1:]) for row in page.locator("#changes tr").all()
                     if (cells := row.locator("td").all_inner_texts())}

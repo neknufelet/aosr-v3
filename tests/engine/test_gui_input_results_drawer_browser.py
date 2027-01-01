@@ -18,7 +18,7 @@ from aosr.gui.labels import RESULT_RUN_LABELS
 from aosr.reporting.result import SchemeResult
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine._input_step import show_step
-from tests.engine._input_page_steps import (EXAMPLE, check_result, close_results, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_results, open_scheme, press_save, result_row, set_room)
+from tests.engine._input_page_steps import (EXAMPLE, check_result, close_results, delete_button, no_autosave, open_archived, open_example_scheme, open_other_schemes, open_past, open_results, open_scheme, press_save, result_row, set_room)
 from tests.engine.test_gui_archive import _bundle, _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine.test_gui_input_clear_undo_browser import _release
@@ -76,6 +76,7 @@ def test_results_live_on_step_04_and_leave_with_it(tmp_path: Path, browser: Brow
         # 01、03 的內容不在 04 上；換回 01 就收起來，網址也回 01。
         for gone in ("#scheme-section", "#wall-section", "#input-footer"):
             expect(page.locator(gone)).to_be_hidden()
+        page.locator("#scope-all").click()  # 這三筆是別間的；「全部房間」這個分頁記得，重新整理照舊
         expect(result_row(page, FIRST)).to_be_visible()
         page.go_back()
         expect(panel).to_be_hidden()
@@ -100,6 +101,7 @@ def test_a_direct_04_load_does_not_flash_empty_and_04_leaves_the_zone_page(tmp_p
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         open_results(page)
+        page.locator("#scope-all").click()  # 這三筆是別間的；「全部房間」這個分頁記得，重新整理照舊
         panel = page.locator("#results-panel")
         # 直接開 ?step=04、清單還在路上：不先閃一句「還沒有算過的結果」（Fable 審查第 3 條）。
         held: list[Route] = []
@@ -140,7 +142,6 @@ def test_empty_drawer_says_so_without_compare_row(tmp_path: Path, browser: Brows
         expect(page.locator("#results-empty-title")).to_have_text("這一間還沒有結果")
         expect(page.locator("#results-foot .finish-go")).to_have_text("前往 03 材料")
         expect(page.locator("#results-list tr")).to_have_count(0)
-        expect(page.locator("#compare-row")).to_be_hidden()
         expect(page.locator("#compare-go")).to_be_hidden()
         _assert_quiet(watched)
 
@@ -191,8 +192,8 @@ def test_same_scheme_twice_is_two_rows_and_open_one_is_marked(
         open_scheme(page, name)
         expect(page.locator("#save-id")).to_have_value(name)
         for run_id in (FIRST, SECOND):
-            expect(result_row(page, run_id).locator(".opened-mark")).to_have_text("（現在開著）")
-            expect(result_row(page, run_id).get_by_role("link", name="看", exact=True)).to_have_attribute(
+            expect(result_row(page, run_id).locator(".opened-mark")).to_have_text("目前開啟")
+            expect(result_row(page, run_id).locator(".res-open")).to_have_attribute(
                 "href", f"/results/{run_id}")
         _assert_quiet(watched)
 
@@ -251,13 +252,13 @@ def test_check_two_to_compare_third_is_blocked(tmp_path: Path, browser: Browser,
         expect(result_row(page, SECOND).locator(".compare-mark")).to_have_text("A")
         check_result(page, FIRST)
         expect(go).to_have_attribute("aria-disabled", "false")
-        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}")
+        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}?scheme={EXAMPLE}")
         expect(result_row(page, FIRST).locator(".compare-mark")).to_have_text("B")
         # 第三筆擋下：勾選格停用、照講怎麼換；網址不變。
         third = result_row(page, THIRD).get_by_role("checkbox")
         expect(third).to_be_disabled()
         expect(hint).to_contain_text("先取消勾選其中一筆")
-        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}")
+        expect(go).to_have_attribute("href", f"/compare/{SECOND}/{FIRST}?scheme={EXAMPLE}")
         # 取消 A：B 遞補成 A（「先勾的是 A」照字面成立，第二趟 F4）；再勾第三筆是 B。網址、標記、提示句三處一致。
         result_row(page, SECOND).get_by_role("checkbox").uncheck()
         expect(go).to_have_attribute("aria-disabled", "true")
@@ -267,11 +268,11 @@ def test_check_two_to_compare_third_is_blocked(tmp_path: Path, browser: Browser,
         check_result(page, THIRD)
         expect(result_row(page, FIRST).locator(".compare-mark")).to_have_text("A")
         expect(result_row(page, THIRD).locator(".compare-mark")).to_have_text("B")
-        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         expect(hint).to_have_text("已勾兩筆（A 是先勾的）；要換一筆，先取消勾選其中一筆")
         # 重讀清單（存檔、封存、算完都會）之後勾選照留。
         page.evaluate("() => loadResultList()")
-        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(go).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         expect(result_row(page, THIRD).get_by_role("checkbox")).to_be_checked()
         _assert_quiet(watched)
 
@@ -293,7 +294,7 @@ def test_archive_two_picks_of_same_scheme_clears_both_even_if_reload_fails(
         check_result(page, second)
         page.route("**/api/results", lambda route: route.fulfill(
             status=500, content_type="application/json", body='{"error":"清單暫時讀不到"}'))
-        result_row(page, first).get_by_role("button", name="刪掉").click()
+        delete_button(result_row(page, first)).click()
         expect(page.locator("#results-note")).to_contain_text("清單更新不了")
         assert page.evaluate("() => [compareChoice.a?.run_id ?? null, compareChoice.b?.run_id ?? null]") == [None, None]
         for run_id in (first, second):
@@ -335,7 +336,7 @@ def test_different_scoring_settings_turn_both_rows_red(tmp_path: Path, browser: 
         expect(warning).to_be_visible()
         expect(warning).to_have_text("評分設定不同，放在一起比會不準")
         # 不擋比較。
-        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}")
+        expect(page.locator("#compare-go")).to_have_attribute("href", f"/compare/{FIRST}/{THIRD}?scheme={EXAMPLE}")
         # 取消其中一筆：紅底與那一句一起收起（審查建議 3）。
         result_row(page, THIRD).get_by_role("checkbox").uncheck()
         for run_id in (FIRST, THIRD):
@@ -355,7 +356,7 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
         messages = _dialogs(page)
-        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, FIRST)).click)
         expect(result_row(page, FIRST)).to_have_count(0)
         assert messages[0] == f"刪掉「{name}」和它的 1 筆結果？之後可以從房間選單的「救回刪掉的」拿回來。"
         # 訊息列被抽屜蓋著：回話照抄在抽屜上方。
@@ -365,9 +366,10 @@ def test_archive_restore_and_delete_from_drawer_keep_confirm_words(
         package = page.locator(f'#archived-packages-list tr[data-scheme-id="{name}"]')
         package.get_by_role("button", name="救回", exact=True).click()
         expect(result_row(page, FIRST)).to_be_visible()
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
         # 再封存一次、永久刪除：確認框的字跟搬家前一字不差（數字從伺服器的封存清單來）。
-        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, FIRST)).click)
         expect(result_row(page, FIRST)).to_have_count(0)
         listed = page.request.get(f"{base}/api/archive").json()["packages"][0]
         open_archived(page)
@@ -428,7 +430,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
             dialog.dismiss()
 
         page.on("dialog", dismiss)
-        archive = result_row(page, FIRST).get_by_role("button", name="刪掉")
+        archive = delete_button(result_row(page, FIRST))
         # 存檔途中（伺服器還沒回）：整頁鎖住，抽屜裡的封存按了沒有反應——不問確認、不送封存。
         press_save(page)
         page.wait_for_function("document.querySelector('main').inert && inputBusy")
@@ -445,6 +447,7 @@ def test_drawer_buttons_do_nothing_while_save_holds_the_page(
         page.wait_for_function("!document.querySelector('main').inert && !inputBusy")
         expect(page.locator("#messages")).to_have_text("方案已儲存")
         # 解鎖之後同一顆按得到（這次按取消，不封存）。
+        delete_button(result_row(page, FIRST))
         with page.expect_event("dialog"):
             _click_center(page, archive)
         assert len(dialogs) == 1 and dialogs[0].startswith("刪掉「")
@@ -464,15 +467,17 @@ def test_redraw_keeps_focus_on_same_button_of_same_row(tmp_path: Path, browser: 
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         row = result_row(page, SECOND)
-        for target in (row.get_by_role("button", name="刪掉"), row.get_by_role("link", name="看", exact=True),
-                       row.get_by_role("checkbox")):
+        for target in (row.locator(".res-more"), row.locator(".res-open"), row.get_by_role("checkbox")):
             target.focus()
             page.evaluate("() => loadResultList().then(() => null)")
             expect(target).to_be_focused()
+        delete_button(row).focus()  # 「···」開著、停在「刪掉」上：清單變了重畫，選單收起來，游標回打開它的那一顆
+        page.evaluate("() => { resultRowsDrawn = null; return loadResultList().then(() => null); }")
+        expect(row.locator(".res-more")).to_be_focused()
         # 結果列重畫完、封存清單還在路上（伺服器慢）的那一段：游標已經放回去了，不等封存清單回來。
         held: list[Route] = []
         page.route("**/api/archive", lambda route: held.append(route))
-        target = row.get_by_role("button", name="刪掉")
+        target = row.locator(".res-more")
         target.focus()
         page.evaluate("() => { window.reloaded = loadResultList(); }")
         for _ in range(100):
@@ -498,10 +503,13 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_the_panel(
         open_example_scheme(page, base, tmp_path)
         _dialogs(page)
         order = _order(page, "#results-list", "runId")
-        result_row(page, order[1]).get_by_role("button", name="刪掉").focus()
+        delete_button(result_row(page, order[1])).focus()
         _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, order[1])).to_have_count(0)
-        expect(result_row(page, order[2]).get_by_role("button", name="刪掉")).to_be_focused()
+        expect(result_row(page, order[2]).locator(".res-more")).to_be_focused()
+        page.keyboard.press("Enter")  # 一路用鍵盤：打開「···」停在「看結果」，往下一格是「刪掉」
+        expect(result_row(page, order[2]).get_by_role("menuitem", name="看結果")).to_be_focused()
+        page.keyboard.press("ArrowDown")
         _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, order[2])).to_have_count(0)
         expect(page.locator("#results-panel")).to_be_focused()
@@ -522,7 +530,7 @@ def test_row_gone_moves_focus_to_next_row_same_button_or_the_panel(
         expect(restore(packages[1])).to_have_count(0)
         expect(page.locator("#results-panel")).to_be_focused()
         # 固定的那一顆被藏起來：游標在「全部永久刪除」上按確認，清完那一顆與整塊都藏起來，游標落到整塊上。
-        _relisted(page, result_row(page, order[0]).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, order[0])).click)
         expect(result_row(page, order[0])).to_have_count(0)
         open_archived(page)
         page.wait_for_load_state("networkidle")
@@ -603,7 +611,7 @@ def test_relisted_waits_for_archive_rows_after_json_parse(tmp_path: Path, browse
               await fetch('/__unrelated_post', {method: 'POST'});
               await fetch('/api/archive');
             }""")
-            result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+            delete_button(result_row(page, FIRST)).click()
 
         _relisted(page, archive_after_noise)
         assert len(_order(page, "#archived-packages-list", "packageId")) == 1
@@ -632,20 +640,20 @@ def test_row_gone_lands_on_first_surviving_row_below(tmp_path: Path, browser: Br
         open_results(page)
         assert _order(page, "#results-list", "runId") == [a1, a2, b1, c1, d1]
         # 游標在 a2（第 2 列）按封存：a1、a2 同一份方案一起收走，剩 [b1, c1, d1]，落到 b1，不是第 2 列的 c1。
-        result_row(page, a2).get_by_role("button", name="刪掉").focus()
+        delete_button(result_row(page, a2)).focus()
         _relisted(page, lambda: page.keyboard.press("Enter"))
         expect(result_row(page, a2)).to_have_count(0)
         assert _order(page, "#results-list", "runId") == [b1, c1, d1]
-        expect(result_row(page, b1).get_by_role("button", name="刪掉")).to_be_focused()
+        expect(result_row(page, b1).locator(".res-more")).to_be_focused()
         # 游標在 c1（第 2 列）的「看」：c1 不在了、最上面同時多了新的一筆，剩 [new, b1, d1]，落到 d1，不是第 2 列的 b1。
-        result_row(page, c1).get_by_role("link", name="看", exact=True).focus()
+        result_row(page, c1).locator(".res-open").focus()
         for path in (tmp_path / "results").glob(f"{c1}*"):
             path.unlink()
         _bundle(tmp_path, _renamed(result, "room-new"), new)
         _stamp(tmp_path, new, 1700001000)
         page.evaluate("() => loadResultList().then(() => null)")
         assert _order(page, "#results-list", "runId") == [new, b1, d1]
-        expect(result_row(page, d1).get_by_role("link", name="看", exact=True)).to_be_focused()
+        expect(result_row(page, d1).locator(".res-open")).to_be_focused()
         _assert_quiet(watched)
 
 
@@ -657,14 +665,16 @@ def test_archive_block_folds_after_clear_then_new_archive(
         page = watched.page
         open_example_scheme(page, base, tmp_path)
         _dialogs(page)
-        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, FIRST)).click)
         expect(result_row(page, FIRST)).to_have_count(0)
         open_archived(page)
         page.wait_for_load_state("networkidle")
         page.locator("#clear-archive").click()
+        open_past(page)
         expect(page.locator("#archived")).to_be_hidden()
-        _relisted(page, result_row(page, SECOND).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, SECOND)).click)
         expect(result_row(page, SECOND)).to_have_count(0)
+        open_past(page)
         expect(page.locator("#archived")).to_be_visible()
         assert page.locator("#archived").evaluate("node => node.open") is False
         _assert_quiet(watched)
@@ -682,7 +692,7 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
         held: list[Route] = []
         page.route("**/api/schemes/*", lambda route: held.append(route) if route.request.method == "PUT"
                    else route.continue_())
-        archive = result_row(page, FIRST).get_by_role("button", name="刪掉")
+        archive = result_row(page, FIRST).locator(".res-more")
         archive.focus()
         press_save(page)
         page.wait_for_function("document.querySelector('main').inert && inputBusy")
@@ -717,7 +727,7 @@ def test_locked_page_ignores_escape_and_unlock_keeps_focus(
         assert page.evaluate("""async () => {
           const changed = await window.changed, active = document.activeElement;
           return [changed, active.tagName, active.textContent];
-        }""") == [True, "BUTTON", "刪掉"]
+        }""") == [True, "BUTTON", "···"]
         expect(archive).to_be_focused()
         _assert_quiet(watched)
 
@@ -752,7 +762,7 @@ def test_show_archived_with_nothing_archived_says_so(tmp_path: Path, browser: Br
         close_results(page)
         show_archived()
         expect(none).to_be_visible()
-        _relisted(page, result_row(page, FIRST).get_by_role("button", name="刪掉").click)
+        _relisted(page, delete_button(result_row(page, FIRST)).click)
         expect(result_row(page, FIRST)).to_have_count(0)
         expect(none).to_be_hidden()
         open_archived(page)
@@ -811,7 +821,7 @@ def test_show_archived_relisted_ignores_stale_archive_from_open_results(
             expect(page.locator("#results-panel")).to_be_visible()
             expect(page.locator("#archive-none")).to_be_visible()
             def delete_and_lag() -> None:
-                result_row(page, FIRST).get_by_role("button", name="刪掉").click()
+                delete_button(result_row(page, FIRST)).click()
                 page.wait_for_function("document.querySelectorAll('#archived-packages-list tr').length === 1")
 
             _relisted(page, delete_and_lag)

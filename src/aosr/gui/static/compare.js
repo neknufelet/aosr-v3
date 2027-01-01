@@ -3,7 +3,9 @@ const $ = (id) => document.getElementById(id);
 let view;
 let plot;
 let currentPair;
+let chartNote = "";  // 現在這張圖是不是平滑過的；下載的圖片照樣寫上去
 const [aId, bId] = location.pathname.split("/").slice(-2);
+const runNotes = {a: {}, b: {}};  // 每一份的短備註與算完時間，另外問；問不到就說讀不到
 // A、B 兩條線的顏色與線型（只為分得出哪一條）；圖上與匯出圖片的圖例共用這一份。
 // 不讀 uPlot 畫完的 series.stroke：畫完後那一格被換成函式，拿去當顏色會退回黑色。
 const LINE_COLORS = [FREQUENCY_COLORS.left, FREQUENCY_COLORS.right];
@@ -45,7 +47,9 @@ function drawChart(pair) {
     series: [{}, ...lines.map((item, index) => ({
       label: item.legend_text, stroke: LINE_COLORS[index], width: 1.5,
       dash: LINE_DASHES[index], spanGaps: true}))]},
-    [view.overlay.frequency_hz, ...lines.map((item) => item.levels_db)], $("chart"));
+    [view.overlay.frequency_hz, ...lines.map((item) => smoothedLevels(view.overlay.frequency_hz, item.levels_db))], $("chart"));
+  placeSmoothingNote($("chart"), smoothingNote(...lines.map((item) => item.levels_db)));
+  chartNote = smoothingExportNote(...lines.map((item) => item.levels_db));
 }
 function choiceButtons(target, choices, onPick) {
   target.replaceChildren();
@@ -111,11 +115,11 @@ function downloadPng() {
   // 先量好每一段要幾行，再定畫布高度（改高度會清掉畫布與字型設定，所以量完才設）。
   const lines = selected(currentPair);
   context.font = font(16);
-  const titleLines = wrapLines(context, `A：${view.a.scheme_id}　B：${view.b.scheme_id}　${currentPair.label}`, room);
+  const titleLines = wrapLines(context, `A：${shownName("a")}　B：${shownName("b")}　${currentPair.label}`, room);
   const noticeLines = (view.run_notices || []).flatMap((text) => wrapLines(context, text, room));
   const legendLines = lines.map((item) => wrapLines(context, item.legend_text, room - 54 * scale));
   context.font = font(12);
-  const noteLines = [view.level_note, view.overlay_note].filter(Boolean)
+  const noteLines = [chartNote, view.level_note, view.overlay_note].filter(Boolean)
     .flatMap((text) => wrapLines(context, text, room));
   const titleHeight = (20 + 22 * titleLines.length) * scale;
   const noticeHeight = noticeLines.length ? (10 + 22 * noticeLines.length) * scale : 0;
@@ -167,50 +171,80 @@ function downloadPng() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, "image/png");
 }
-// 頁首：主畫面只寫哪個方案、哪天算的、花多久，物理相同或不同由伺服器判；
-// 物理身分與程式提交代號收進摺起來的技術細節。
-function identity(side, letter) {
-  return `${letter}：${side.scheme_id}；計算日期 ${side.run_date}；計算時間（全程）${side.total_text}`;
+// 一份叫什麼：有備註就用備註，沒有用方案的名字。圖片匯出、左欄 A／B 那兩列、「比較條件與計算紀錄」都用這兩支。
+// 兩份叫同一個名字時（同一間最佳化兩次）附上各自算完的時間，不然分不出哪一份。
+function shownName(side) {
+  const name = view[side].display_name, time = runNotes[side].finished_text;
+  return view.a.display_name === view.b.display_name && time ? `${name}（${time} 算完）` : name;
+}
+function identity(side) {
+  return `${side.toUpperCase()}　${shownName(side)}，${view[side].run_date} 計算，耗時 ${view[side].total_text}。`;
+}
+// 哪一份的備註讀不到，總代價底下就說一句、給「重試」；不當成沒寫。
+async function loadNotes() {
+  const answers = await Promise.all([["a", aId], ["b", bId]].map(async ([side, id]) => {
+    if (typeof runNotes[side].note === "string") return "";  // 已經問到的不再問
+    const reply = await fetch(`/api/results/${id}/note`).catch(() => null);
+    const answer = reply?.ok ? await reply.json().catch(() => null) : null;
+    if (typeof answer?.note !== "string") return side.toUpperCase();
+    runNotes[side] = answer;
+    return "";
+  }));
+  drawIdentity();
+  const unread = answers.filter(Boolean);
+  let said = $("notes-unread");
+  if (!unread.length) { said?.remove(); return; }
+  if (!said) { said = node("p", ""); said.id = "notes-unread"; said.setAttribute("role", "status"); $("totals").after(said); }
+  const again = Object.assign(node("button", "重試"), {type: "button"});
+  again.onclick = async () => { again.disabled = true; await loadNotes(); $("notes-unread")?.querySelector("button").focus(); };
+  said.replaceChildren(`${unread.join("、")} 的備註讀不到，先顯示名稱 `, again);
 }
 function drawIdentity() {
-  $("identity-a").textContent = identity(view.a, "A");
-  $("identity-b").textContent = identity(view.b, "B");
+  for (const side of ["a", "b"]) {
+    $(`identity-${side}`).textContent = identity(side);
+    const link = node("a", runNotes[side].note || shownName(side));
+    link.href = `/results/${side === "a" ? aId : bId}`; link.title = shownName(side);
+    // 比較好的那一份（伺服器判）數字加重；相同或不列總代價就都不標。
+    $(`table-${side}`).replaceChildren(node("b", side.toUpperCase()), link, node("strong", view.table[`${side}_cell`]));
+    $(`table-${side}`).classList.toggle("better", view.table.better === side);
+  }
   $("version-text").textContent = view.version_text;
   $("identity-codes").textContent = ["a", "b"].map((side) =>
-    `${side.toUpperCase()}：物理身分前 12 碼 ${view[side].fingerprint_text}、程式提交代號 ${view[side].engine_text}`).join("；");
-  $("identity").hidden = false;
+    `${side.toUpperCase()}：方案代號 ${view[side].scheme_id}、物理身分前 12 碼 ${view[side].fingerprint_text}、程式提交代號 ${view[side].engine_text}`).join("；");
 }
+// 左欄印的短句：把伺服器那幾句整句縮短，判斷（誰比較好、差多少、哪幾類有警戒）都照原句，這裡不重判；
+// 句型對不上就照整句印。整句本身照舊進匯出的摘要 CSV。
+const SHORTER = [
+  [/^([AB]) 比較好：總代價比 [AB] 低 (\S+)$/, "$1 的總代價低 $2"],
+  [/^兩份都還有複核警戒沒確認完（都在(.+?)）；兩份都還不能當最終推薦$/, "兩份都待複核，暫不能定案。$1還有警戒。"],
+  [/^兩份都還有複核警戒沒確認完（A：(.+?)；B：(.+?)）；兩份都還不能當最終推薦$/, "兩份都待複核，暫不能定案。A 的$1還有警戒；B 的$2還有警戒。"],
+  [/^([AB]) 還有複核警戒沒確認完（(.+?)），[AB] 目前沒有產生複核警戒；兩份都還不能當最終推薦$/, "$1 待複核，暫不能定案。$1 的$2還有警戒。"],
+  [/^兩份目前都沒有產生複核警戒；兩份都還不能當最終推薦$/, "目前沒有產生複核警戒；還不能當最終推薦。"],
+  [/^評分尺度還沒正式校準：代價只看得出哪一份相對比較好、差多少，不代表合格或不合格$/, "評分標準尚未校準，只能比高低，不能判定合格。"],
+  [/^評分尺度還沒正式校準：各類代價只看得出相對高低，不代表合格或不合格$/, "評分標準尚未校準，各類代價只能比高低，不能判定合格。"],
+];
+function shorter(text) {
+  const [from, to] = SHORTER.find(([pattern]) => pattern.test(text)) ?? [];
+  return from ? text.replace(from, to) : text;
+}
+// 左欄第一行就是結論：差多少、或為什麼不能比；不能比的原因緊接在下面，不收進折疊。
 function drawSummary() {
-  $("summary-text").textContent = view.summary_text;
-  $("table-reason").textContent = view.table.reason_text;
-  $("table-a").textContent = `A：${view.table.a_text}`;
-  $("table-b").textContent = `B：${view.table.b_text}`;
-  // 比較好的那一份（伺服器判）加重標出；相同或不列總代價就都不標，判勝負那句也不用綠色粗體。
-  $("table-a").classList.toggle("better", view.table.better === "a");
-  $("table-b").classList.toggle("better", view.table.better === "b");
-  $("table-verdict").classList.toggle("decided", ["a", "b"].includes(view.table.better));
-  for (const [id, text] of [["table-verdict", view.table.verdict_text],
-    ["ranking-approximation", view.ranking_approximation_text],
-    ["table-review", view.table.review_text], ["pending-text", view.pending_text]]) {
+  const {table} = view;
+  $("table-verdict").textContent = shorter(table.verdict_text) ||
+    (table.same_table ? "不列總代價" : "這兩份不能直接比總代價");
+  // 分得出哪一份比較好才用粗體標題；相同、不能比都是一般字，不像在報好消息。
+  $("table-verdict").classList.toggle("decided", ["a", "b"].includes(table.better));
+  for (const [id, text] of [["table-reason", table.verdict_text ? "" : table.reason_text],
+    ["ranking-approximation", view.ranking_approximation_text], ["vpr-text", view.vpr_text], ["pending-text", view.pending_text],
+    ["table-calibration", shorter(table.calibration_text)]]) {
     $(id).textContent = text;
     $(id).hidden = !text;
   }
-  $("table-calibration").textContent = view.table.calibration_text;
+  // 複核那句：能不能定案放第一行加重，哪幾類還有警戒接著寫。
+  const [first, ...rest] = shorter(table.review_text).split(/(?<=。)/);
+  $("table-review").replaceChildren(node("strong", first ?? ""), ...rest.map((text) => node("span", text)));
+  $("table-review").hidden = !first;
   $("ideal-source-note").textContent = view.ideal_source_note;
-}
-// 寬螢幕兩欄：「座位與聲道設定核對」接在右欄「改了哪裡」下面、左欄摘要下面、或兩欄底下橫跨整排，
-// 三種擺法挑兩欄高度最接近的那一種（改了很多處時接在摘要下面，摘要卡下面不留一大片空白）；
-// 窄螢幕上下排時照閱讀順序接在「改了哪裡」後面。每張卡照內容自己的高度（compare.css），量到的就是自然高度。
-function placeCheck() {
-  const top = $("compare-top"), check = $("compare-check");
-  const tryPlace = (where) => {
-    (where === "full" ? top : $(`compare-${where}`)).append(check);
-    const [left, right] = ["compare-left", "compare-right"].map((id) => $(id).getBoundingClientRect());
-    return {where, stacked: left.left === right.left, gap: Math.abs(left.height - right.height)};
-  };
-  const tried = ["right", "left", "full"].map(tryPlace);
-  const best = tried[0].stacked ? tried[0] : tried.reduce((most, next) => (next.gap < most.gap ? next : most));
-  tryPlace(best.where);
 }
 // 圖上記號說明：只留圖上真的畫出來的記號（沒有改動就沒有圓圈、全向聲源沒有指向線）。
 function drawPlanKey() {
@@ -256,6 +290,72 @@ function drawCategories() {
   }
   target.append(element);
 }
+// ---- 改了哪裡：改法一樣的幾區併成一列（後牆 a、c；左右牆 b），逐區的照樣列在「逐區明細」。字與 A、B 兩欄都是伺服器給的。 ----
+const PAIRS = [["左牆", "右牆", "左右牆"], ["前牆", "後牆", "前後牆"]];
+function placesText(items) {
+  const zones = new Map();
+  for (const {place, zone} of items) zones.set(place, [...(zones.get(place) ?? []), zone].filter(Boolean));
+  for (const [one, other, both] of PAIRS) {  // 兩面對牆換的是同一組區才併
+    if (!zones.has(one) || !zones.has(other) || zones.get(one).join() !== zones.get(other).join()) continue;
+    zones.set(both, zones.get(one)); zones.delete(one); zones.delete(other);
+  }
+  return [...zones].map(([place, list]) => `${place}${list.length ? ` ${list.join("、")}` : ""}`).join("；");
+}
+function mergedChanges(changes) {
+  const rows = new Map();
+  changes.forEach((item, index) => {
+    const key = item.zone ? JSON.stringify([item.text]) : String(index);  // 只有牆上的區會併，座標、家具那些一項一列
+    rows.set(key, [...(rows.get(key) ?? []), item]);
+  });
+  return [...rows.values()];
+}
+// 對照表上的短寫：材料名後面「（依…擬合）」的出處留在逐區明細；兩邊只差最後一段（離牆多遠）時，B 寫「同款，…」。
+const withoutSource = (text) => text.replace(/（依[^）]*）/g, "").trim();
+function shortPair(item) {
+  const a = withoutSource(item.a), b = withoutSource(item.b), cut = (text) => text.lastIndexOf("，");
+  const same = cut(a) > 0 && cut(b) > 0 && a.slice(0, cut(a)) === b.slice(0, cut(b));
+  return [a, same ? `同款${b.slice(cut(b))}` : b];
+}
+function changeTable(headings, rows) {  // rows：每列是幾格字；最後一格給 {wide} 就橫跨 A、B 兩欄
+  const element = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
+  const top = document.createElement("tr");
+  for (const heading of headings) top.append(Object.assign(node("th", heading), {scope: "col"}));
+  head.append(top);
+  for (const row of rows) {
+    const line = document.createElement("tr");
+    for (const cell of row) line.append(typeof cell === "string" ? node("td", cell) : Object.assign(node("td", cell.wide), {colSpan: 2}));
+    body.append(line);
+  }
+  element.append(head, body);
+  return element;
+}
+function drawZoneRows(changes) {
+  const spans = changes.filter((item) => item.u_text), heights = new Set(spans.map((item) => item.v_text));
+  const walls = spans.every((item) => item.place.endsWith("牆")), one = heights.size === 1 && walls;
+  $("zone-detail").hidden = !changes.length;
+  $("zone-detail").firstElementChild.textContent = `逐區明細（${changes.length}）`;
+  $("zone-rows").replaceChildren(changeTable(["位置", "水平範圍（m）", ...(one || !spans.length ? [] : [walls ? "高度（m）" : "另一邊（m）"]), "A", "B"],
+    changes.map((item) => [item.label, item.u_text || "—", ...(one || !spans.length ? [] : [item.v_text || "—"]),
+      ...(item.a ? [item.a, item.b] : [{wide: item.text}])])));
+  if (one) $("zone-rows").append(node("p", `各區高度 ${[...heights][0]} m。`));
+}
+// 整理不出來就直接攤開原始參數那張表，不留一塊空白。
+async function drawBrief() {
+  const box = $("changes-brief"), detail = $("changes-detail");
+  detail.hidden = !view.changes.length;
+  if (!view.changes.length) { box.replaceChildren(node("p", view.no_changes_text)); return; }
+  const reply = await fetch(`/api/compare/${aId}/${bId}/brief`).catch(() => null);
+  const data = await reply?.json().catch(() => null);
+  if (!reply?.ok || !data?.changes?.length) {
+    box.replaceChildren(node("p", data?.error ?? "對照表讀不到，看下面的原始參數"));
+    $("conditions").open = true; detail.open = true;
+    return;
+  }
+  $("changes-count").textContent = `共 ${data.changes.length} 處`;
+  box.replaceChildren(changeTable(["位置", "A", "B"], mergedChanges(data.changes).map((items) =>
+    [items[0].place ? placesText(items) : items[0].label, ...(items[0].a ? shortPair(items[0]) : [{wide: items[0].text}])])));
+  drawZoneRows(data.changes);
+}
 function draw() {
   drawCapabilities(view);
   $("download-png").onclick = downloadPng;
@@ -267,6 +367,7 @@ function draw() {
   $("overlay-furniture-note").textContent = view.overlay_note;
   $("overlay-furniture-note").hidden = !view.overlay_note;
   $("content").hidden = false;
+  $("chart").before(smoothingControl(() => { if (currentPair) drawChart(currentPair); }));
   drawSwitch();
   if (view.changes.length) {
     table($("changes"), ["項目", "A", "B"],
@@ -285,7 +386,8 @@ function draw() {
         }
       }
     });
-  } else $("changes").append(node("p", view.no_changes_text));
+  }
+  drawBrief();
   for (const side of ["a", "b"]) {
     drawPlan(view.plans[side], {planXY: `plan-${side}-xy`, planXZ: `plan-${side}-xz`,
       detail: $(`plan-${side}-detail`), legend: $(`plan-${side}-legend`)},
@@ -299,17 +401,16 @@ function draw() {
     table($("fingerprints"), ["項目", "兩份比對"], view.fingerprints.map((item) => [item.label, item.text]));
   }
   const outdated = Object.entries(view.outdated_schemes || {});
-  for (const [side, scheme] of outdated) {
-    $("fingerprints").append(node("p", `${side.toUpperCase()}（${scheme}）存下的物理結果跟現在不同，要再計算完整數據`));
+  for (const [side] of outdated) {  // 存的結果舊了要先看到，不收進折疊
+    $("outdated-notes").append(node("p", `${side.toUpperCase()}（${view[side].display_name}）存下的物理結果跟現在不同，要再計算完整數據`));
   }
   // 比得成就代表兩份指紋相同；兩份都舊時要說清楚：彼此能比，跟現在算的不能比。
   if (outdated.length > 1) {
-    $("fingerprints").append(node("p", "兩份物理身分相同，彼此可以比較；要跟現在算的結果比，兩份都要再計算完整數據"));
+    $("outdated-notes").append(node("p", "兩份物理身分相同，彼此可以比較；要跟現在算的結果比，兩份都要再計算完整數據"));
   }
   drawCategories();
   const notes = $("notes"); notes.replaceChildren();
   for (const note of view.notes) notes.append(node("p", note));
-  placeCheck();
 }
 // 技術細節：摺起來，要查時再點開；主畫面不放英文欄名、雜湊、計算代號與瀏覽器的英文錯誤。
 function technical(lines, title = "技術細節") {
@@ -446,11 +547,11 @@ async function load() {
   $("run-notices").hidden = !(data.run_notices || []).length;
   if (!response.ok) { reject(response, data); return; }
   view = data; draw();
+  loadNotes();
 }
-// 視窗寬度變了，圖跟著區塊寬度重畫（高度不變就不重畫）；核對那一卡重新挑擺法。
+// 視窗寬度變了，圖跟著區塊寬度重畫（高度不變就不重畫）。
 window.addEventListener("resize", () => {
   if (!view) return;
-  placeCheck();
   if (plot && currentPair && $("chart").clientWidth !== plot.width) drawChart(currentPair);
 });
 window.addEventListener("DOMContentLoaded", () => load().catch((error) =>

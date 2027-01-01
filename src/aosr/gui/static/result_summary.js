@@ -1,5 +1,5 @@
 // 04 結果的第一層與第二層（#1342 設計稿 IA04）：總覽一行、一句結論、左邊 3D（實心＝要貼的位置）、右邊五個數字（原牆 → 貼後）加原牆那一行，
-// 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「N 處可能不準」）、最下面施工表。
+// 底下「聲學數據」分頁（頻響／低頻／反射／衰減／聽位能量，右邊一直是「這一間要注意 N 處」與收起來的計算假設）、最下面施工表。
 // 字與數字都由伺服器給（結果頁的 summary、caveats、分區附表的 build）；這裡只排版與畫圖。
 // 第三層是底下原本那幾節（全部明細），每一頁的「▸」打開明細並捲到那一節；打開與否、看哪一頁記在這台瀏覽器（只是看法的偏好）。
 // 施工表沿用 results.js 的 tableElement。
@@ -38,11 +38,13 @@ function setupResultChannels(holder, onChange, groupLabel = "看哪一支喇叭"
 }
 
 // 頻響：每支喇叭到某些位置的曲線（照 results.js 對齊好的那一份）；upTo 只留這個頻率以下。
-function resultFrequencyCurves(view, keep, upTo = Infinity) {
+// smooth：這張圖要不要照「平滑」選單畫；相減用的（聽位）一律拿原始的。整條先平滑再截頻率，截斷處才不會失真。
+function resultFrequencyCurves(view, keep, upTo = Infinity, smooth = false) {
   const out = [];
   for (const role of new Set(view.frequency_responses.map((item) => item.role))) {
     const all = view.frequency_responses.filter((item) => item.role === role), data = view.frequency_plot_data[role];
-    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], y: data[index + 1]}); });
+    all.forEach((item, index) => { if (keep(item)) out.push({role, item, x: data[0], raw: data[index + 1],
+      y: smooth ? smoothedLevels(data[0], data[index + 1]) : data[index + 1]}); });
   }
   if (upTo === Infinity) return out;
   return out.map((curve) => {
@@ -54,7 +56,8 @@ function resultFrequencyCurves(view, keep, upTo = Infinity) {
 function resultScoredCurves(view, keep, upTo) {
   return view.summary.low_frequency.curves.filter(keep).map((item) => {
     const last = item.frequencies_hz.findLastIndex((value) => value <= upTo) + 1;
-    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), y: item.level_db.slice(0, last)};
+    return {role: item.role, item, x: item.frequencies_hz.slice(0, last), raw: item.level_db,
+      y: smoothedLevels(item.frequencies_hz, item.level_db).slice(0, last)};
   });
 }
 const sameAxis = (a, b) => a.length === b.length && a.every((value, at) => value === b[at]);
@@ -83,6 +86,7 @@ let pickedChoice = null;
 const room = {yaw: -2.35, pitch: 0.55, drag: null};
 const byId = (id) => document.getElementById(id);
 const showMainChannels = setupResultChannels(byId("result-channels"), drawPane);
+let smoothingPicker = null;  // 「平滑」選單，頁面備妥時建
 
 function svg(tag, attrs = {}, text) {
   const element = document.createElementNS(NS, tag);
@@ -100,7 +104,6 @@ function remembered(key, fallback) { try { return localStorage.getItem(key) ?? f
 function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* 只是偏好 */ } }
 function showMore(open) {
   byId("result-more").hidden = !open;
-  byId("result-more-open").hidden = open;
   remember(MORE_KEY, open ? "open" : "closed");
 }
 // 第三層：打開明細、打開那一節的摺疊、捲過去。
@@ -110,6 +113,35 @@ function goMore(target) {
   if (!place) return;
   if (place.tagName === "DETAILS") place.open = true;
   place.scrollIntoView({block: "start"});
+}
+// 標題列「全部明細」：按了列出這一份有的每一節，挑一節就打開明細、捲到那裡。這一份沒有的節（藏著的）不列。
+const MORE_PARTS = [["result-more", "各類結果"], ["zone-result", "逐區表與改善多少"], ["measured-walls", "實測阻抗表與接縫"],
+  ["construction-notes", "牆面材料計算提醒"], ["result-plan", "平面圖與側面圖"], ["response-section", "每個位置的頻響"],
+  ["listening-section", "聆聽區逐點"], ["modal-diagnosis", "低頻模態診斷"], ["alerts-fold", "警戒明細"], ["reverb-section", "殘響"],
+  ["reflections-fold", "反射明細"], ["furniture", "家具"], ["not-modeled", "模型沒算到、要人工確認"]];
+function showJump(open) {
+  const list = byId("result-jump-list"), button = byId("result-more-open");
+  if (open) list.replaceChildren(...MORE_PARTS.filter(([id]) => id === "result-more" || !byId(id).closest("#result-more [hidden]")).map(([id, text]) => {
+    const item = element("button", "", text);
+    item.type = "button"; item.setAttribute("role", "menuitem");
+    item.onclick = () => { showJump(false); goMore(id); };
+    return item;
+  }));
+  list.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  if (open) list.firstElementChild.focus({preventScroll: true});
+}
+function bindJump() {
+  const box = byId("result-jump"), list = byId("result-jump-list"), button = byId("result-more-open");
+  button.onclick = () => showJump(list.hidden);
+  document.addEventListener("pointerdown", (event) => { if (!event.target.closest?.("#result-jump")) showJump(false); });
+  box.addEventListener("keydown", (event) => {
+    if (list.hidden) return;
+    const items = [...list.children], at = items.indexOf(document.activeElement);
+    const next = {ArrowDown: (at + 1) % items.length, ArrowUp: (at + items.length - 1) % items.length, Home: 0, End: items.length - 1}[event.key];
+    if (next !== undefined) { event.preventDefault(); items[next].focus(); }
+    if (event.key === "Escape") { showJump(false); button.focus(); }
+  });
 }
 function moreLink(target, text) {
   const link = element("button", "rs-deeper", `${text} ▸`);
@@ -123,6 +155,9 @@ function unsure() { return (first.view.caveats || []).filter((item) => item.kind
 function tagsFor(category) {
   return unsure().map((item, index) => ({item, index})).filter(({item}) => item.categories.includes(category));
 }
+// 兩層（#2263）：這一份自己觸發的先列、算進標題的數字；每次都適用的假設收成一組。沒寫層次的（舊格式）算要注意，不藏。
+const isAssumption = (item) => item.layer === "assumption";
+const attentionCount = () => unsure().filter((item) => !isAssumption(item)).length;
 function tag(index) { return element("span", "rs-tag", `N${index + 1}`); }
 
 // 原牆算好了：數字寫成「原牆 → 貼後」（原牆那個小一號、淡一點）；還沒算好只寫貼後，原牆的狀態只在原牆那一格講一次。
@@ -178,9 +213,6 @@ function drawFigures() {
   byId("result-figures").replaceChildren(...figures.map((figure) =>
     figureCard(figure, was.find((item) => item.key === figure.key))), byId("baseline-box"));
   byId("result-headline").textContent = headline();
-  const count = pickedChoice ? 0 : unsure().length, link = byId("unsure-button");
-  link.hidden = !count;
-  link.textContent = `${count} 處可能不準 ▸`;
 }
 function drawChoiceScope() {
   const selection = byId("result-choice-context");
@@ -267,21 +299,45 @@ function drawOverview() {
   const size = first.view.plan.room, build = first.zones?.build;
   const pieces = build ? build.rows.reduce((sum, row) => sum + row.patches.length, 0) : 0;
   const area = build?.lead_text.replace(/^貼\s*/, "").replace(/\s*以後$/, "");
-  const parts = [first.view.scheme_id, `${[size.Lx, size.Ly, size.Lz].map((value) => Number(value.toFixed(2))).join(" × ")} m`,
-    build ? `貼 ${pieces} 塊（${area}）` : (first.zones?.zoned ? "沒有貼東西" : "")].filter(Boolean);
-  byId("result-overview").textContent = parts.join(" · ");
+  const shown = byId("result-overview");
+  shown.textContent = build ? `貼 ${pieces} 塊　${area}` : first.zones?.zoned ? "沒有貼東西" : "";
+  shown.title = `${[size.Lx, size.Ly, size.Lz].map((value) => Number(value.toFixed(2))).join(" × ")} m`;
 }
 
+// 一條不確定：點開是三小段（原因、影響、做法），字照伺服器給的印；開著的那幾條重畫後照樣開著。
+const openedCaveats = new Set();
+function caveatRow(item, index) {
+  const line = element("li"), fold = element("details", "rs-caveat");
+  fold.dataset.code = item.code;
+  fold.open = openedCaveats.has(item.code);
+  fold.ontoggle = () => { if (fold.open) openedCaveats.add(item.code); else openedCaveats.delete(item.code); };
+  const names = item.categories.map((category) => first.view.labels[category] ?? category).join("、");
+  const head = element("summary", "rs-why");
+  head.append(element("small", "", `N${index + 1}`), element("span", "", item.short));
+  fold.append(head, ...(item.why ?? []).map((text) => element("p", "", text)));
+  for (const [title, text] of [["影響", `${item.impact ?? ""}${names ? `（${names}）` : ""}`], ["做法", item.advice]]) {
+    if (!text) continue;
+    const part = element("p"); part.append(element("b", "", title), text);
+    fold.append(part);
+  }
+  line.append(fold);
+  return line;
+}
 function drawUnsure() {
-  const items = unsure();
-  byId("unsure-title").textContent = items.length ? `${items.length} 處可能不準` : "沒有可能不準的地方";
-  byId("unsure-list").replaceChildren(...items.map((item, index) => {
-    const line = element("li");
-    const why = element("button", "rs-why", `${item.short} ▸`);
-    why.type = "button"; why.onclick = () => goMore("categories");
-    line.append(tag(index), why);
-    return line;
-  }));
+  const items = unsure().map((item, index) => ({item, row: caveatRow(item, index)}));
+  const count = attentionCount(), assumed = items.filter(({item}) => isAssumption(item));
+  document.querySelector('#result-tabs [data-tab="unsure"]').textContent = count ? `不確定 ${count}` : "不確定";
+  byId("unsure-none").hidden = Boolean(count);
+  byId("unsure-list").replaceChildren(...items.filter(({item}) => !isAssumption(item)).map(({row}) => row));
+  let fold = byId("unsure-assumptions");
+  if (!fold) {
+    fold = element("details", "rs-assumptions"); fold.id = "unsure-assumptions";
+    fold.append(element("summary"), element("p", "rs-cap", "每一份結果都有，換方案也消不掉。"), element("ol"));
+    byId("unsure-section").append(fold);
+  }
+  fold.hidden = !assumed.length;
+  fold.firstElementChild.textContent = `計算假設（${assumed.length}）`;
+  fold.lastElementChild.replaceChildren(...assumed.map(({row}) => row));
 }
 
 // 施工：依厚度與做法分行（分區附表的 build）；總表＝第三層的逐區表；匯出一份 CSV。
@@ -543,10 +599,11 @@ function chartWithOriginal(pane, box, after, upTo, {height = 320} = {}) {
   byId("result-overlay-label").hidden = !baseline;
   const roles = new Set(after.map((curve) => curve.role));
   const before = baseline && byId("result-overlay").checked
-    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo) : [];
+    ? resultFrequencyCurves(baseline, (item) => isPrimary(item) && roles.has(item.role), upTo, true) : [];
   const matching = before.filter((curve) => after.some((line) => line.role === curve.role && sameAxis(curve.x, line.x)));
   chart(box, [...after.map((curve) => responseLine(curve, false)),
     ...matching.map((curve) => responseLine(curve, true))], height);
+  placeSmoothingNote(box, smoothingNote(...[...after, ...matching].map((curve) => curve.raw)));
   if (!after.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (before.length !== matching.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
@@ -556,14 +613,15 @@ function panePrimaryResponse(pane) {
   const overview = first.tab === "overview";
   const read = pickedChoice?.preview || first.view;
   const upTo = overview && responseRange === "low" ? 300 : Infinity;
-  const lines = resultFrequencyCurves(read, isPrimary, upTo).filter((curve) => curve.x.length > 1);
+  const lines = resultFrequencyCurves(read, isPrimary, upTo, true).filter((curve) => curve.x.length > 1);
   const roles = showMainChannels(lines.map((curve) => curve.role));
   const after = lines.filter((curve) => roles.has(curve.role));
   const box = element("div", "rs-chart");
   box.id = "summary-chart";
   const note = first.view.summary.full_range_note;
-  pane.append(element("p", "rs-cap", overview ? note : `主位頻響 · 全頻 · ${note}`));
-  pane.append(box);
+  const notes = element("div", "chart-notes");
+  notes.append(element("p", "rs-cap", note));
+  pane.append(notes, box);
   chartWithOriginal(pane, box, after, upTo, {height: overview ? 420 : 320});
   if (!overview) pane.append(moreLink("response-section", "每個位置的頻響"));
 }
@@ -653,6 +711,7 @@ function paneLow(pane) {
     range: lowRange([...resultScoredCurves(first.view, () => true, upTo), ...every]),
     places: low.places.filter((place) => place.marked && place.roles.every((role) => roles.has(role))),
   });
+  placeSmoothingNote(box, smoothingNote(...[...groups.flatMap(({main, others}) => bands ? [main, ...others] : [main]), ...(original ? before : [])].map((curve) => curve.raw)));
   if (!groups.length) box.append(element("p", "rs-cap", "這個範圍沒有可畫的主位頻響。"));
   if (original && every.filter((curve) => roles.has(curve.role)).length !== before.length)
     pane.append(element("p", "rs-cap", "原牆與貼後的頻率點不同，這張圖只顯示能一起畫的曲線。"));
@@ -833,8 +892,10 @@ function drawPane() {
   pane.dataset.pane = first.tab;
   const controls = byId("result-response-controls");
   controls.hidden = first.tab === "decay" || first.tab === "build";
+  if (smoothingPicker) smoothingPicker.hidden = first.tab === "reflect" || first.tab === "seats";
   for (const id of ["result-overlay-label", "result-split-label", "result-bands-label"]) byId(id).hidden = true;
   for (const item of controls.querySelectorAll("[data-overview-only]")) item.hidden = first.tab !== "overview";
+  byId("result-primary-word").hidden = PANES[first.tab] !== panePrimaryResponse;
   byId("result-stability").hidden = first.tab !== "overview";
   byId("result-data").hidden = first.tab === "build";
   for (const tab of document.querySelectorAll("#result-tabs [data-tab]"))
@@ -849,10 +910,12 @@ function syncTabVisibility() {
   for (const id of ["result-treatment-title", "result-pieces", "result-figure-head"])
     byId(id).hidden = !overview;
   byId("rs-cols").dataset.tab = first.tab;
-  byId("unsure-section").hidden = first.tab === "overview";
+  const unsureTab = first.tab === "unsure";  // 不確定自己一頁：只列那幾條，別的分頁不再跟著重複一次
+  byId("unsure-section").hidden = !unsureTab;
+  document.querySelector(".rs-headrow").hidden = unsureTab;
   byId("build-block").hidden = !build || first.tab !== "build";
   byId("result-data").hidden = first.tab === "build";
-  document.querySelector(".rs-grid").hidden = !document.querySelector("#result-figures .rs-figure");
+  document.querySelector(".rs-grid").hidden = unsureTab || !document.querySelector("#result-figures .rs-figure");
   document.querySelector('#result-tabs [data-tab="build"]').hidden = !build;
 }
 function selectTab(tab) {
@@ -1028,10 +1091,12 @@ window.addEventListener("DOMContentLoaded", () => {
     button.onclick = () => selectTab(button.dataset.tab);
   for (const button of document.querySelectorAll("#room-views [data-view]"))
     button.onclick = () => showView(button.dataset.view);
-  byId("result-more-open").onclick = () => goMore("result-more");
+  bindJump();
   byId("result-opened").onclick = () => pickChoice(null);
   for (const id of ["result-overlay", "result-split", "result-bands"]) byId(id).onchange = drawPane;
   const controls = byId("result-response-controls");
+  smoothingPicker = smoothingControl(() => { if (first.view) drawPane(); });
+  controls.append(smoothingPicker);
   const ranges = controls.querySelectorAll("[data-range]");
   for (const button of ranges) {
     button.onclick = () => {
@@ -1043,7 +1108,6 @@ window.addEventListener("DOMContentLoaded", () => {
   }
   byId("result-more-close").onclick = () => { showMore(false); byId("result-first").scrollIntoView({block: "start"}); };
   byId("build-more").onclick = () => goMore("zone-result");
-  byId("unsure-button").onclick = () => selectTab("unsure");
   byId("export-build").onclick = exportBuild;
   dragRoom(byId("result-room"));
 });

@@ -19,7 +19,7 @@ from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._gradient_gui_cases import NAME, STATUS, _design, _scheme
 from tests.engine._gradient_page_steps import back_to_map, open_records, pick_record
 
-GO, BACK = "#plan-foot .finish-go", "#back-to-input"
+GO, BACK = "#plan-foot .finish-go", ".app-steps .app-back"
 SECOND, THIRD = "birch-gallery", "cedar-studio"
 START = f"/api/gradient/schemes/{NAME}/start"
 

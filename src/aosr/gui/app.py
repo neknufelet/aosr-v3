@@ -31,9 +31,10 @@ from aosr.gui.listen import (
     TAILSCALE_NET as TAILSCALE_NET, allowed_hosts, client_allowed as client_allowed, listen_address as listen_address,
 )
 from aosr.gui.archive_delete import ArchiveDelete, delete_response
-from aosr.gui.cache_policy import ask_every_time
+from aosr.gui.cache_policy import FileDelivery, ask_every_time
 from aosr.gui.gpu_status import GpuCheck, GpuWatch
 from aosr.gui.gradient_jobs import GpuCards, GradientJobs, Launcher, SystemdLauncher, gradient_routes
+from aosr.gui.gradient_resumable import _WEIGHING
 from aosr.gui.search_job_routes import SEARCH_MEMORY_MAX, SearchJobs, search_job_routes
 from aosr.gui.gradient_follow import GradientFollow, gradient_follow_routes
 from aosr.gui.jobs import JobManager, ResultMoveConflict, ResultStatus
@@ -56,6 +57,7 @@ from aosr.gui.input_setup import (
     input_defaults, input_preview, new_room,
 )
 from aosr.gui.construction_input import web_scheme_problems
+from aosr.gui.result_cache import OpenedResult, ResultCache, calculation_fingerprint
 from aosr.gui.result_list import ResultList, ResultSummary
 from aosr.gui.result_missing import _older_result_format, _rejection_reason as _rejection_reason, _rejected_response, missing_result_response
 from aosr.gui.zone_design import DesignSettings, design_routes, unfinished_refusal
@@ -65,6 +67,7 @@ from aosr.gui.zone_edit import zone_edit_routes
 from aosr.gui.zone_limits import zone_limit_routes
 from aosr.gui.zone_opening_treat import zone_change_routes
 from aosr.gui.result_views import result_views_routes
+from aosr.gui.result_reading import reading_routes
 from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_baseline_alongside, with_baseline, zone_result_routes
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
@@ -73,7 +76,7 @@ from aosr.physics.report_plan import CornerName
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
 from aosr.reporting.display import impedance_multiple
 from aosr.reporting.compare import comparison_problems
-from aosr.reporting.calculation_fingerprint import calculation_fingerprint, short_fingerprint
+from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.scheme import Scheme
@@ -218,6 +221,15 @@ def _result_paths(data_dir: Path) -> list[Path]:
                   key=lambda item: item.stat().st_mtime_ns, reverse=True)
 
 
+def _load_jax_whole() -> str:
+    """第一次讀回結果會載入 JAX（要一兩秒）。拿著量程式身分的那把鎖先載完：別的請求那時去量，會看到載到一半的 JAX、
+    當成量不出來，最佳化材料那一頁就停在「程式正在更新」（#2261 把讀回提早到一開頁，正好撞上）。回載到的版本。"""
+    with _WEIGHING:
+        import jax
+
+        return jax.__version__
+
+
 class GuiHandlers:
     """路由共用已載設定和資料目錄；單人本機使用。"""
 
@@ -237,6 +249,7 @@ class GuiHandlers:
         self.gpu = GpuWatch(settings.gpu_check)
         self.directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
         self.best_cache = BestCache()
+        self.result_cache = ResultCache()  # 結果頁、逐區結果與比較頁共用（#2261）
         runner = settings.runner or (sys.executable, "-m", "aosr.reporting.scheme_cli", "run")
         # 低頻有限元素用哪個裝置（#1639）：整個網頁一個設定，每次開計算現讀、交給子行程。
         self.fem_device = FemDeviceSetting(self.data_dir)
@@ -356,8 +369,11 @@ class GuiHandlers:
     async def input_defaults(self, request: Request) -> Response:
         return JSONResponse(input_defaults(self.data_dir))
 
+    # 下面幾支檢查與預覽要算一陣子：收完內文就放到執行緒算，主迴圈照樣回別的請求（#2261）。
     async def input_edit(self, request: Request) -> Response:
-        document: object = await request.json()
+        return await run_in_threadpool(self._input_edit, await request.json())
+
+    def _input_edit(self, document: object) -> Response:
         try:
             data = InputEdit.model_validate(document)
             return JSONResponse({"scheme": edit_input(data, self.capabilities, self.directivity)})
@@ -367,7 +383,9 @@ class GuiHandlers:
             return _bad(exc)
 
     async def input_preview(self, request: Request) -> Response:
-        document: object = await request.json()
+        return await run_in_threadpool(self._input_preview, await request.json())
+
+    def _input_preview(self, document: object) -> Response:
         if not isinstance(document, dict):
             return _bad(ValueError("需要一份方案"))
         try:
@@ -380,7 +398,7 @@ class GuiHandlers:
     async def cloud_centers(self, request: Request) -> Response:
         try:
             layouts = CloudLayouts.model_validate(await request.json())
-            return JSONResponse(cloud_layout_centers(layouts))
+            return JSONResponse(await run_in_threadpool(cloud_layout_centers, layouts))
         except (ValidationError, json.JSONDecodeError):
             return _bad(ValueError(INPUT_SHAPE_ERROR))
         except (SchemeValidationError, ValueError) as exc:
@@ -391,9 +409,12 @@ class GuiHandlers:
         name = request.query_params.get("template", "reference")
         if name not in TEMPLATES:
             return _bad(ValueError(f"不認得的範本：{name}"))
+        return await run_in_threadpool(self._example, name, new=request.query_params.get("new") == "1")
+
+    def _example(self, name: str, *, new: bool) -> Response:
         loaded: object = json.loads((repo_root() / "blueprint" / TEMPLATES[name]).read_text(encoding="utf-8"))
         scheme = Scheme.model_validate(loaded)
-        scheme = new_room(scheme) if name == "reference" and request.query_params.get("new") == "1" else scheme  # 開新房間
+        scheme = new_room(scheme) if name == "reference" and new else scheme  # 開新房間
         # 峰谷配對容差：同種的兩個峰（或兩個谷）中心頻率相差不超過它就算同一個，
         # 左右聲道之間（src/aosr/scoring/channel_matching.py::_matched_features）與
         # 座位之間（src/aosr/scoring/listening_area.py::_matched_pairs）都用它；
@@ -408,7 +429,9 @@ class GuiHandlers:
                                  "這個值是照範例方案填的，還沒查證適不適合當產品預設")})
 
     async def validate(self, request: Request) -> Response:
-        document = cast(object, await request.json())
+        return await run_in_threadpool(self._validate, await request.json())
+
+    def _validate(self, document: object) -> Response:
         problems = web_scheme_problems(document, capabilities=self.capabilities,
                                    directivity=self.directivity)
         multiples: dict[str, float | None] = {}
@@ -449,25 +472,29 @@ class GuiHandlers:
     async def scheme_item(self, request: Request) -> Response:
         try:
             path = _scheme_path(self.data_dir, request.path_params["name"])
-            if (refused := unfinished_refusal(self.data_dir, path.stem)) is not None:  # 還留著「換到一半」紀錄（或讀不懂）就回 409 白話一句
+            refused = await run_in_threadpool(unfinished_refusal, self.data_dir, path.stem)
+            if refused is not None:  # 還留著「換到一半」紀錄（或讀不懂）就回 409 白話一句
                 return refused
             if request.method == "GET":
-                opened, version = read_scheme_and_version(path)
+                opened, version = await run_in_threadpool(read_scheme_and_version, path)
                 return JSONResponse({"scheme": opened.model_dump(mode="json"), "version": version})
             document = cast(object, await request.json())
-            design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
-            save_as = request.headers.get("if-none-match") == "*"
-            active = design.settings if design is not None else read_stored_design(self.data_dir, self.jobs._lock, path.stem, save_as=save_as)
-            document, auto_picked = self._fill_corners(document, active)
-            _require_scheme_id(path, document)
-            problems = web_scheme_problems(document, capabilities=self.capabilities, directivity=self.directivity)
-            # 流阻超出登記範圍跟其他驗證問題同一種回應（422 問題清單），跟底版存檔壞文件一樣。
-            if problems:
-                return _problems_response(problems, document)
-            scheme = Scheme.model_validate(document)
-            return await run_in_threadpool(store_scheme, self.jobs._lock, self._scheme_in_use, path, scheme, save_as, request.headers.get("if-match"), design, auto_picked_corners=auto_picked)
+            return await run_in_threadpool(self._save_scheme, path, document, save_as=request.headers.get("if-none-match") == "*",
+                                           wanted=request.headers.get("if-match"))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _save_scheme(self, path: Path, document: object, *, save_as: bool, wanted: str | None) -> Response:
+        design = take_design(document)  # 跟著一起存的每一區做法（scheme_store 檔頭）；方案照原本的驗
+        active = design.settings if design is not None else read_stored_design(self.data_dir, self.jobs._lock, path.stem, save_as=save_as)
+        document, auto_picked = self._fill_corners(document, active)
+        _require_scheme_id(path, document)
+        problems = web_scheme_problems(document, capabilities=self.capabilities, directivity=self.directivity)
+        # 流阻超出登記範圍跟其他驗證問題同一種回應（422 問題清單），跟底版存檔壞文件一樣。
+        if problems:
+            return _problems_response(problems, document)
+        scheme = Scheme.model_validate(document)
+        return store_scheme(self.jobs._lock, self._scheme_in_use, path, scheme, save_as, wanted, design, auto_picked_corners=auto_picked)
 
     def _fill_corners(self, document: object, settings: DesignSettings | None) -> tuple[object, tuple[CornerName, ...] | None]:
         """補斜牆材質前認門窗要跟搜房型同一套：使用者材料庫（含自製門窗）＋傳入的設計設定；材料庫讀不到只用內建。"""
@@ -492,36 +519,40 @@ class GuiHandlers:
     async def plan(self, request: Request) -> Response:
         try:
             if request.method == "POST":
-                document = cast(object, await request.json())
-                design = take_design(document)
-                document, _ = self._fill_corners(document, design.settings if design is not None else None)
-                problems = web_scheme_problems(document, capabilities=self.capabilities,
-                                               directivity=self.directivity, check_material_range=False)
-                if problems:
-                    data: dict[str, object] = {"problems": plain_problems(problems, document)}
-                    if isinstance(document, dict) and isinstance(document.get("scene"), dict):
-                        scene = cast(dict[str, object], document["scene"])
-                        if isinstance(scene.get("plan"), dict):
-                            plan_document = cast(dict[str, object], scene["plan"])
-                            data["corner_materials"] = plan_document.get("corner_materials", {})
-                    try:
-                        plan = plan_for(Scheme.model_validate(document), self.directivity, mark_blockers=True)
-                        data.update(plan=plan, problems=plan_problems(problems, document, plan))
-                    except ValueError:
-                        # 座標跑出房間也照樣帶圖（#1265）：超出的點列在 outside_keys、圖上標紅；問題清單照舊，不另判擋路。
-                        with contextlib.suppress(ValueError):
-                            data["plan"] = plan_for(out_of_room_scheme(document), self.directivity)
-                    return JSONResponse(data, status_code=422)
-                scheme = Scheme.model_validate(document)
-                data = {**plan_for(scheme, self.directivity), "message": "檢查通過"}
-                if scheme.scene.plan is not None:
-                    data["corner_materials"] = {corner: item.model_dump(mode="json")
-                                                  for corner, item in (scheme.scene.plan.corner_materials or {}).items()}
-                return JSONResponse(data)
-            path = _scheme_path(self.data_dir, request.path_params["name"])
-            return JSONResponse(plan_for(_read_scheme(path), self.directivity, mark_blockers=True))
+                return await run_in_threadpool(self._plan_document, cast(object, await request.json()))
+            return await run_in_threadpool(self._plan_saved, _scheme_path(self.data_dir, request.path_params["name"]))
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
+
+    def _plan_saved(self, path: Path) -> Response:
+        return JSONResponse(plan_for(_read_scheme(path), self.directivity, mark_blockers=True))
+
+    def _plan_document(self, document: object) -> Response:
+        design = take_design(document)
+        document, _ = self._fill_corners(document, design.settings if design is not None else None)
+        problems = web_scheme_problems(document, capabilities=self.capabilities,
+                                       directivity=self.directivity, check_material_range=False)
+        if problems:
+            data: dict[str, object] = {"problems": plain_problems(problems, document)}
+            if isinstance(document, dict) and isinstance(document.get("scene"), dict):
+                scene = cast(dict[str, object], document["scene"])
+                if isinstance(scene.get("plan"), dict):
+                    plan_document = cast(dict[str, object], scene["plan"])
+                    data["corner_materials"] = plan_document.get("corner_materials", {})
+            try:
+                plan = plan_for(Scheme.model_validate(document), self.directivity, mark_blockers=True)
+                data.update(plan=plan, problems=plan_problems(problems, document, plan))
+            except ValueError:
+                # 座標跑出房間也照樣帶圖（#1265）：超出的點列在 outside_keys、圖上標紅；問題清單照舊，不另判擋路。
+                with contextlib.suppress(ValueError):
+                    data["plan"] = plan_for(out_of_room_scheme(document), self.directivity)
+            return JSONResponse(data, status_code=422)
+        scheme = Scheme.model_validate(document)
+        data = {**plan_for(scheme, self.directivity), "message": "檢查通過"}
+        if scheme.scene.plan is not None:
+            data["corner_materials"] = {corner: item.model_dump(mode="json")
+                                        for corner, item in (scheme.scene.plan.corner_materials or {}).items()}
+        return JSONResponse(data)
 
     async def runs(self, request: Request) -> Response:
         if request.method == "GET":
@@ -563,7 +594,7 @@ class GuiHandlers:
         # 結果檔多或大時解析要一陣子：放到執行緒讀，主迴圈照樣回別的請求（#796）。
         found = await run_in_threadpool(self._result_summaries)
         data: dict[str, object] = {"results": [item.model_dump() for item in found]}
-        if self._server_stale():
+        if await run_in_threadpool(self._server_stale):
             data["server_notice"] = SERVER_UPDATED
         return JSONResponse(data)
 
@@ -688,6 +719,9 @@ class GuiHandlers:
         run_id = request.path_params["run_id"]
         if not RUN_ID.fullmatch(run_id):
             return _bad(ValueError("計算代號無效"))
+        return await run_in_threadpool(self._result_item, run_id)
+
+    def _result_item(self, run_id: str) -> Response:
         if self._server_stale():
             return self._updated_response()
         path = self._result_path(run_id)
@@ -698,22 +732,21 @@ class GuiHandlers:
                 raise FileNotFoundError(run_id)
             targets = config_path("quality_targets.toml")
             start = time.perf_counter()
-            loaded_result = await run_in_threadpool(self._load_result, path, targets)
-            result = loaded_result.result
+            opened = self._open_result(path, targets)
+            result = opened.loaded.result
             loaded = time.perf_counter()
-            view = await run_in_threadpool(build_result_view, result,
-                                           quality_targets_path=targets)
+            view = opened.view(build_result_view)
             built = time.perf_counter()
             data = view.model_dump(mode="json")
             data["plan"] = plan_for(result.scheme, self.directivity)
             if result.scheme.speaker_setup is not None:
                 data["speaker_setup"] = result.scheme.speaker_setup.model_dump(mode="json")
-            data.update(await run_in_threadpool(result_summary_fields, self.data_dir, result, view, load_quality_targets(targets)))
+            data.update(result_summary_fields(self.data_dir, result, view, load_quality_targets(targets)))
             data.update(capability_lists(self.capabilities), **run_fields)
             data["fingerprint_text"] = short_fingerprint(result.physics_identity)
-            data["standing"] = loaded_result.standing.value
-            data["standing_text"] = STANDING_TEXT[loaded_result.standing]
-            if loaded_result.standing is ResultStanding.NEEDS_PHYSICS:
+            data["standing"] = opened.loaded.standing.value
+            data["standing_text"] = STANDING_TEXT[opened.loaded.standing]
+            if opened.loaded.standing is ResultStanding.NEEDS_PHYSICS:
                 data["rerun_url"] = f"/api/results/{run_id}/rerun"
             response = JSONResponse(data)
             encoded = time.perf_counter()
@@ -724,17 +757,22 @@ class GuiHandlers:
             return response
         except (ValueError, ValidationError, json.JSONDecodeError) as exc:
             return _rejected_response(exc, f"/api/results/{run_id}/rerun",
-                                      old_format=await run_in_threadpool(_older_result_format, path),
-                                      run_fields=run_fields)
+                                      old_format=_older_result_format(path), run_fields=run_fields)
         except FileNotFoundError as exc:
             return missing_result_response(run_id, run_status, run_fields, exc)
         except OSError as exc:
             return _bad(exc, 404)
 
+    def _result_scheme(self, run_id: str) -> Scheme:
+        """這一份結果帶的方案：結果頁讀過（或正在讀）就用那一份，沒有才自己讀檔。"""
+        path = self._result_path(run_id)
+        opened = self.result_cache.ready(path, config_path("quality_targets.toml"))
+        return opened.loaded.result.scheme if opened is not None else scheme_snapshot(path)
+
     async def result_scheme_note(self, request: Request) -> Response:
         """回 01 之前核一次：現在存著的同名方案還是不是算這份結果的那一版（審查 4a 21）；比法同結果清單那一格。"""
         try:
-            scheme = await run_in_threadpool(scheme_snapshot, self._result_path(request.path_params["run_id"]))
+            scheme = await run_in_threadpool(self._result_scheme, request.path_params["run_id"])
         except (ValueError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
         saved = await run_in_threadpool(self._saved_scheme, scheme.scheme_id)
@@ -742,13 +780,13 @@ class GuiHandlers:
         return JSONResponse({"back_note": RESULT_SCHEME_CHANGED_TEXT.format(name=scheme.scheme_id) if changed else ""})
 
     async def result_modal(self, request: Request) -> Response:
-        if self._server_stale():
+        if await run_in_threadpool(self._server_stale):
             return self._updated_response()
         try:
-            path = self._result_path(request.path_params["run_id"])
-            scheme = await run_in_threadpool(scheme_snapshot, path)
+            run_id = request.path_params["run_id"]
+            scheme = await run_in_threadpool(self._result_scheme, run_id)
             body = await run_in_threadpool(self.modal_jobs.lookup, scheme,
-                result_id=path.stem, calculate=request.method == "POST", job_id=request.query_params.get("job_id"))
+                result_id=run_id, calculate=request.method == "POST", job_id=request.query_params.get("job_id"))
             return JSONResponse(body, headers={"Cache-Control": "no-store"})
         except (ValueError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
@@ -759,7 +797,7 @@ class GuiHandlers:
             return _bad(ValueError("模態工作代號無效"))
         try:
             if request.method == "GET":
-                return JSONResponse(self.modal_jobs.manager.get(run_id))
+                return JSONResponse(await run_in_threadpool(self.modal_jobs.manager.get, run_id))
             # 停止要說是哪一份結果頁送的；不是開這份工作的那一頁就白話拒收（審查 4a 06）。
             result_id = stop_request_page(await request.body())
             return JSONResponse(await run_in_threadpool(self.modal_jobs.stop, run_id, result_id=result_id))
@@ -775,33 +813,35 @@ class GuiHandlers:
         return statuses, notices, ({"run_notices": notices} if notices else {})
 
     def _load_result(self, path: Path, targets: Path) -> LoadedResult:
+        _load_jax_whole()
         return load_result(path, capabilities=self.capabilities, directivity=self.directivity,
                            quality_targets_path=targets, physics_identity=self.startup_physics_identity)
 
-    async def _compare_load(self, paths: dict[str, Path], targets: Path,
-                            rerun_urls: dict[str, str], run_fields: dict[str, object]
-                            ) -> dict[str, SchemeResult] | Response:
-        results: dict[str, SchemeResult] = {}
+    def _open_result(self, path: Path, targets: Path) -> OpenedResult:
+        """結果頁、逐區結果與比較頁都從這裡拿：同一版檔案只讀回、重評一次（#2261）。"""
+        return self.result_cache.open(path, targets, self._load_result)
+
+    def _compare_load(self, paths: dict[str, Path], targets: Path,
+                      rerun_urls: dict[str, str], run_fields: dict[str, object]
+                      ) -> dict[str, OpenedResult] | Response:
+        results: dict[str, OpenedResult] = {}
         for side, path in paths.items():
             try:
-                loaded = await run_in_threadpool(self._load_result, path, targets)
-                results[side] = loaded.result
+                results[side] = self._open_result(path, targets)
             except (ValueError, ValidationError, json.JSONDecodeError) as exc:
-                return _rejected_response(exc, rerun_urls[side], side=side, old_format=(
-                    await run_in_threadpool(_older_result_format, path)), run_fields=run_fields)
+                return _rejected_response(exc, rerun_urls[side], side=side, old_format=_older_result_format(path),
+                                          run_fields=run_fields)
             except OSError as exc:
                 # 跟結果頁一樣：讀不動檔回 404，不是結果本身被拒收，重算也解不了。
                 return _bad(ValueError(f"{side.upper()} 的結果檔讀不動：{exc}"), 404)
         return results
 
-    async def _compare_views(self, results: dict[str, SchemeResult], targets: Path,
-                             rerun_urls: dict[str, str], run_fields: dict[str, object]
-                             ) -> dict[str, ResultView] | Response:
+    def _compare_views(self, results: dict[str, OpenedResult], rerun_urls: dict[str, str],
+                       run_fields: dict[str, object]) -> dict[str, ResultView] | Response:
         views: dict[str, ResultView] = {}
-        for side, result in results.items():
+        for side, opened in results.items():
             try:
-                views[side] = await run_in_threadpool(build_result_view, result,
-                                                      quality_targets_path=targets)
+                views[side] = opened.view(build_result_view)
             except (ValueError, ValidationError) as exc:
                 return _rejected_response(exc, rerun_urls[side], side=side, run_fields=run_fields)
         return {side: view.model_copy(update=capability_lists(self.capabilities))
@@ -813,6 +853,9 @@ class GuiHandlers:
             return _bad(ValueError("匯出種類找不到"), 404)
         if not RUN_ID.fullmatch(a_id) or not RUN_ID.fullmatch(b_id):
             return _bad(ValueError("計算代號無效"))
+        return await run_in_threadpool(self._compare_item, a_id, b_id, kind)
+
+    def _compare_item(self, a_id: str, b_id: str, kind: str | None) -> Response:
         if self._server_stale():
             return self._updated_response()
         if a_id == b_id:
@@ -827,21 +870,22 @@ class GuiHandlers:
                 return _bad(ValueError(f"{side.upper()} 的結果檔找不到"), 404)
         targets = config_path("quality_targets.toml")
         start = time.perf_counter()
-        results = await self._compare_load(paths, targets, rerun_urls, run_fields)
-        if isinstance(results, Response):
-            return results
+        found = self._compare_load(paths, targets, rerun_urls, run_fields)
+        if isinstance(found, Response):
+            return found
+        results = {side: opened.loaded.result for side, opened in found.items()}
         loaded = time.perf_counter()
         a_result, b_result = results["a"], results["b"]
         problems = comparison_problems((a_result, b_result))
         if problems:
             return _problem_response(problems, results, self.startup_physics_identity, rerun_urls,
                                      run_notices)
-        views = await self._compare_views(results, targets, rerun_urls, run_fields)
+        views = self._compare_views(found, rerun_urls, run_fields)
         if isinstance(views, Response):
             return views
         built = time.perf_counter()
-        compare = await run_in_threadpool(
-            build_compare_view, a_run_id=a_id, a=a_result, view_a=views["a"],
+        compare = build_compare_view(
+            a_run_id=a_id, a=a_result, view_a=views["a"],
             b_run_id=b_id, b=b_result, view_b=views["b"],
             quality_targets=load_quality_targets(targets), run_date=date.today(),
             a_status=statuses["a"], b_status=statuses["b"])
@@ -867,9 +911,10 @@ class GuiHandlers:
         run_id = request.path_params["run_id"]
         if not RUN_ID.fullmatch(run_id):
             return _bad(ValueError("計算代號無效"))
-        if self._server_stale():
-            return self._updated_response()
-        try:
+
+        def rerun() -> Response:
+            if self._server_stale():
+                return self._updated_response()
             result_path = self._result_path(run_id)
             if not result_path.is_file():
                 raise FileNotFoundError(run_id)
@@ -884,7 +929,10 @@ class GuiHandlers:
             # 代號只拿來顯示：過白名單才照原樣記，不合格就記「代號無效」（路徑一律不用它）。
             label = (scheme.scheme_id if SAFE_ID.fullmatch(scheme.scheme_id) and len(scheme.scheme_id) <= 200
                      else "（代號無效）")
-            return JSONResponse(await run_in_threadpool(lambda: with_baseline(self.baseline_deps, scheme, self.jobs.start_snapshot(scheme.model_dump_json(), label))))
+            return JSONResponse(with_baseline(self.baseline_deps, scheme, self.jobs.start_snapshot(scheme.model_dump_json(), label)))
+
+        try:
+            return await run_in_threadpool(rerun)
         except (ValueError, FileNotFoundError, OSError) as exc:
             return _bad(exc, 404 if isinstance(exc, FileNotFoundError) else 400)
 
@@ -962,12 +1010,12 @@ def create_app(settings: GuiSettings) -> Starlette:
         Route("/api/results/{run_id}/scheme-note", handlers.result_scheme_note),
         Route("/api/modal-jobs/{run_id}", handlers.modal_job),
         Route("/api/modal-jobs/{run_id}/stop", handlers.modal_job, methods=["POST"]),
-        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir),
+        Route("/api/results/{run_id}/rerun", handlers.rerun_result, methods=["POST"]), *result_views_routes(handlers.data_dir), *reading_routes(handlers.data_dir, handlers._result_scheme),
         *material_routes(handlers.data_dir, handlers.gradient.search_settings), *material_preference_routes(handlers.data_dir),
         *material_curve_routes(), *params_routes(handlers.gradient.settings_path),
         *room_model_routes(handlers.room_models, STATIC), *room_model_high_routes(handlers.room_model_high),
         *fem_device_routes(handlers.fem_device), *zone_result_routes(ZoneResultDeps(handlers.data_dir, handlers.jobs, handlers.capabilities,
-            handlers.directivity, handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result)),
+            handlers.directivity, handlers.startup_physics_identity, handlers._server_stale, handlers._updated_response, handlers._load_result, handlers._open_result)),
     ])
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
@@ -983,6 +1031,7 @@ def create_app(settings: GuiSettings) -> Starlette:
         return ask_every_time(request, response)  # #1181：沒設快取規則的 GET 一律 no-cache
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=json_requests)
+    app.add_middleware(FileDelivery)  # 包在最外面：看得到上一層補好的快取規則（#2261）
 
     _register_error_handlers(app)
     return app

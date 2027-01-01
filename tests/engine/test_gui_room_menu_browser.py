@@ -253,7 +253,7 @@ def test_a_recalculated_room_is_never_called_not_calculated(browser: Browser, tm
         assert page.request.post(f"{base}/api/gradient/runs/{job_id}/adopt", data={}).ok
         # 那一跑的方案自己也是一列：還在算就寫「正在算」，算完自己換成「算過」，不必收起來再打開。
         rows = page.locator(_spread(page, f"{base}/search-start?scheme={OTHER}")).locator(".room-other")
-        mine, tidied = rows.filter(has=page.get_by_text(ROOM, exact=True)), rows.filter(has_text=f"-search-{job_id[:8]}")
+        mine, tidied = rows.filter(has=page.get_by_text(ROOM, exact=True)), rows.filter(has=page.get_by_text(f"{ROOM}｜最佳化後", exact=True))
         expect(mine.locator(".room-said")).to_have_text("正在整理結果")
         expect(tidied.locator(".room-said")).to_have_text("正在算")
         (data_dir / "release").write_text("", encoding="utf-8")

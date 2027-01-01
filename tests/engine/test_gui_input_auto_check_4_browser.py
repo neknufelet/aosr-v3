@@ -1,7 +1,7 @@
 """#1265 單元 6 第三趟：複查兩錯與兩題只考現況的補題。
 
-頁底兩顆用的判決要是按下那一刻的表單問過的：改了牆面表單、沒離開那一格就按「交給程式最佳化 ▸」，延後的那一次自動檢查
-當場做掉、等它之後的限制判決，超過就不存、不跳；「照現在牆上貼的算一次」照它自己的規則（限制不擋）。按的是哪一顆在按下那一刻
+頁底兩顆用的判決要是按下那一刻的表單問過的：改了牆面表單、沒離開那一格就按「最佳化材料 ›」，延後的那一次自動檢查
+當場做掉、等它之後的限制判決，超過就不存、不跳；「照現況算一次」照它自己的規則（限制不擋）。按的是哪一顆在按下那一刻
 就記住：等判決的時候使用者把焦點移到別格，判決回來不捲、不搶焦點。另兩題只考現況：自己有交接的格子（換種類、套預設）各剛好問
 一次、切進實測草稿不問；平面圖檢查舊的那一次在新的那一次等分區縮放時回來，不准把舊結果畫上去。方案、數字都是考卷自己編的。"""
 
@@ -35,7 +35,7 @@ def _saved_thickness(tmp_path: Path) -> float:
 
 def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_verdict_on_that_edit(tmp_path: Path,
                                                                                                  browser: Browser) -> None:
-    """複查發現 1：牆面表單把天花那層棉改厚到超過上限、沒離開那一格就直接按「交給程式最佳化 ▸」：不存、不跳，頂條紅字。"""
+    """複查發現 1：牆面表單把天花那層棉改厚到超過上限、沒離開那一格就直接按「最佳化材料 ›」：不存、不跳，頂條紅字。"""
     _ceiling_room(tmp_path, 0.12)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440, fake_clock=True) as watched:
         page = watched.page
@@ -75,7 +75,7 @@ def test_search_pressed_right_after_a_wall_form_edit_past_the_limit_uses_the_ver
 
 def test_calculate_pressed_right_after_a_wall_form_edit_past_the_limit_still_calculates(tmp_path: Path,
                                                                                        browser: Browser) -> None:
-    """複查發現 1 的另一顆：同樣改超過、沒離開就按「照現在牆上貼的算一次」：限制不擋算，照樣存、照樣開算；頂條照講超過。"""
+    """複查發現 1 的另一顆：同樣改超過、沒離開就按「照現況算一次」：限制不擋算，照樣存、照樣開算；頂條照講超過。"""
     _ceiling_room(tmp_path, 0.12)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -99,7 +99,7 @@ def test_calculate_pressed_right_after_a_wall_form_edit_past_the_limit_still_cal
 
 
 def test_search_waiting_for_limits_leaves_alone_a_user_who_moved_to_another_box(tmp_path: Path, browser: Browser) -> None:
-    """複查發現 2：限制判決還在路上時按「交給程式最佳化 ▸」，按下之後使用者點進房間高那一格、捲回頁頂：判決回來是超過，
+    """複查發現 2：限制判決還在路上時按「最佳化材料 ›」，按下之後使用者點進房間高那一格、捲回頁頂：判決回來是超過，
     不存、不跳，但不捲、不搶焦點（按的是哪一顆在按下那一刻就記住）。"""
     _ceiling_room(tmp_path, 0.12)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:

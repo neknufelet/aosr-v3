@@ -175,7 +175,7 @@ function setZoneSetting(wall, key, setting) {
 function zoneNote(text, kind) {
   zoneNoteText = text; zoneNoteKind = kind; zoneSearchSaid = null;
   // 六面一起看那一頁（zone_overview.js）結果列上面那一行。輸入頁舊做法表底下那一行跟著表拆了（#1265 單元 3 之二第二趟）：
-  // 那幾個動作只有舊表按得到；輸入頁還按得到、會回話的是頁底「交給程式最佳化 ▸」，回話走 searchNote。
+  // 那幾個動作只有舊表按得到；輸入頁還按得到、會回話的是頁底「最佳化材料 ›」，回話走 searchNote。
   const line = $("zone-page-note");
   if (line) { line.textContent = text; line.className = kind; }
 }
@@ -390,7 +390,7 @@ async function leaveForSearch(url, name) {
     window.location.href = url;
   });
   if (stayed) window.zoneLeaveFace?.(null);  // 沒走成：這一趟不算
-  if (stayed) { searchNote("方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「前往最佳化材料」", "notice", false); return; }
+  if (stayed) { searchNote(`方案與每一區的做法都存好了，但等了一陣子搜尋頁還沒打開：再按一次「${window.zoneFrame.WORDS.go}」`, "notice", false); return; }
   // 從搜尋頁按「上一頁」回來：那邊可能改過每一區的做法（「原本的房間」那一格直接寫檔），手上這一份和它的版本都舊了，
   // 下一次存會被當成蓋掉別人改的、一直存不進去（審查 #1443 複查）。走之前剛存好、等的時候鎖著沒得改，重讀一次換上。
   // 讀不到（伺服器一時連不上）就留著手上這一份，不換成「讀不到、全部固定」：走之前剛存好的就是它，只是版本可能舊了。
@@ -703,7 +703,7 @@ function renderZoneTable(wall) {
   // 第 2 段牆那一行、右欄唯讀清單（上方是限制總結、整面判決、兩句錯誤提示）、「每一區的位置與大小」（#1265 單元 3）。
   renderWallSection(wall);
   refreshClearUndo();
-  // 頁底「交給程式最佳化 ▸」講的是整份方案，跟右欄上方的限制總結一起重畫：選不選牆都畫（#1265 單元 3 之二收尾追加第 1 條；
+  // 頁底「最佳化材料 ›」講的是整份方案，跟右欄上方的限制總結一起重畫：選不選牆都畫（#1265 單元 3 之二收尾追加第 1 條；
   // 以前排在下面「沒選牆就走」之後，開檔沒點牆時鈕跟總結對不上）。
   renderSearchAction();
 }

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections.abc import Iterator
@@ -144,10 +145,10 @@ def test_switching_views_never_moves_the_frame_and_the_page_never_scrolls(shared
                 first = first or boxes
                 assert boxes == first, (size, view)
                 assert page.evaluate(_OVERFLOW) == [0, 0], (size, view)
-            assert [first["head"][3], first["keys"][3], first["nav"][3], first["foot"][3]] == [56, 36, 172, 76]
+            assert [first["head"][3], first["keys"][3], first["nav"][3], first["foot"][3]] == [56, 36, 172, 66]
             assert first["side"][2] == first["nav"][2] == 380 and first["cut"][2] == 118
-            assert first["go"][2:] == [208, 44] and first["calc"][2:] == [200, 44]
-            assert first["foot"][1] + 76 == size[1] and first["side"][0] + 380 == size[0]
+            assert first["go"][2:] == [154, 42] and first["calc"][2:] == [154, 42]
+            assert first["foot"][1] + 66 == size[1] and first["side"][0] + 380 == size[0]
         # 選了一區、圖例篩著、切區中，骨架照樣不動。
         page.locator("#zone-view-face").click()
         page.locator("#zone-page .zv-zone .zv-fill").first.click()
@@ -313,20 +314,23 @@ def test_legend_says_so_while_the_answer_is_missing(shared: tuple[str, Watched],
 IDLE: dict[str, object] = {"calc": "idle", "count": 14}
 BLOCKED = {"head": "A-1 放不下任何一種材料", "bad": True}
 STUCK = {"head": "清單有紅框要先處理", "bad": False}
-CALC, GO = "照現在牆上貼的算一次", "前往最佳化材料"
+CALC, GO = "照現況算一次", "最佳化材料 ›"
+CALC_FIRST, GO_FIRST = "套用並照現況算一次", "套用並最佳化材料 ›"
 STATES: dict[str, tuple[dict[str, object], tuple[str, bool, str, bool, str, bool, str]]] = {
-    "平常": ({}, ("14 區要最佳化材料", False, CALC, True, GO, True, "right")),
-    "改過沒套用": ({"pending": True}, ("改過，還沒套用", False, "套用並算一次", True, "套用並前往最佳化材料", True, "right")),
-    "改到一半": ({"pending": True, "cannotApply": True}, ("先完成這幾區的設定", False, "套用並算一次", False, "套用並前往最佳化材料", False, "")),
-    "改成沒有要最佳化": ({"pending": True, "count": 0}, ("改過，還沒套用", False, "套用並算一次", True, "套用並前往最佳化材料", False, "left")),
-    "沒有要最佳化": ({"count": 0}, ("沒有要最佳化材料的地方", False, CALC, True, GO, False, "left")),
+    "平常": ({}, ("14 區可調", False, CALC, True, GO, True, "right")),
+    "改過沒套用": ({"pending": True}, ("改過，還沒套用", False, CALC_FIRST, True, GO_FIRST, True, "right")),
+    "改到一半": ({"pending": True, "cannotApply": True}, ("先完成這幾區的設定", False, CALC_FIRST, False, GO_FIRST, False, "")),
+    "改成沒有要最佳化": ({"pending": True, "count": 0}, ("改過，還沒套用", False, CALC_FIRST, True, GO_FIRST, False, "left")),
+    "沒有要最佳化": ({"count": 0}, ("沒有可調的區", False, CALC, True, GO, False, "left")),
     "放不下": ({"block": BLOCKED}, ("A-1 放不下任何一種材料", True, CALC, False, GO, False, "")),
     "清單有紅框": ({"block": STUCK}, ("清單有紅框要先處理", False, CALC, True, GO, False, "")),
     "切區中": ({"cutting": True, "calc": "done"}, ("切完或取消後即可繼續", False, CALC, False, GO, False, "")),
-    "正在算": ({"calc": "running"}, ("正在照牆上貼的算", False, "停止", True, GO, True, "")),
-    "正在算又放不下": ({"calc": "running", "block": BLOCKED}, ("正在照牆上貼的算", False, "停止", True, GO, False, "")),
+    "剛按下去": ({"calc": "sending"}, ("正在送出這一次計算", False, "送出中…", False, GO, False, "")),
+    "正在算": ({"calc": "running"}, ("14 區可調", False, "計算中…", False, GO, True, "")),  # 計時與停止只在頂列那一格
+    "正在算又放不下": ({"calc": "running", "block": BLOCKED}, ("14 區可調", False, "計算中…", False, GO, False, "")),
+    "正在算又沒有可調的": ({"calc": "running", "count": 0}, ("沒有可調的區", False, "計算中…", False, GO, False, "")),
     "算好了": ({"calc": "done"}, ("算好了", False, "看結果", True, GO, True, "left")),
-    "算好了又改": ({"calc": "done", "pending": True}, ("改過，還沒套用", False, "套用並算一次", True, "套用並前往最佳化材料", True, "right")),
+    "算好了又改": ({"calc": "done", "pending": True}, ("改過，還沒套用", False, CALC_FIRST, True, GO_FIRST, True, "right")),
     "沒算完": ({"calc": "failed"}, ("沒算完，可以再算一次", True, "再算一次", True, GO, True, "right")),
     "沒算完又沒有要最佳化": ({"calc": "failed", "count": 0}, ("沒算完，可以再算一次", True, "再算一次", True, GO, False, "left")),
     "檢查中": ({"missing": "檢查中"}, ("還在檢查每一區", False, CALC, True, GO, True, "right")),
@@ -337,7 +341,7 @@ STATES: dict[str, tuple[dict[str, object], tuple[str, bool, str, bool, str, bool
     "整理中": ({"job": "tidy"}, ("正在整理結果", False, CALC, True, GO, True, "")),
     "整理沒算成": ({"job": "untidy"}, ("最佳化好了，整理結果沒算成", True, CALC, True, GO, True, "right")),
     "讀不到進度": ({"job": "unread"}, ("還沒取得最佳化材料的進度", False, CALC, True, GO, True, "")),
-    "在結果裡": ({"job": "done"}, ("最佳化完了，在 04 結果", False, CALC, True, GO, True, "")),
+    "在結果裡": ({"job": "done"}, ("14 區可調", False, CALC, True, GO, True, "right")),  # 要再最佳化照樣從這裡進去，旁邊帶一條去看上次結果的路
 }
 _FOOTS = """facts => facts.map(one => { const {head, bad, left, right} = window.zoneFrame.footState(one);
     return [head, bad, left.text, !left.disabled, right.text, !right.disabled, left.go && right.go ? 'both' : left.go ? 'left' : right.go ? 'right' : '']; })"""
@@ -359,19 +363,20 @@ def test_foot_has_one_answer_per_state_and_follows_a_pending_edit(shared: tuple[
         found = cast(list[list[object]], page.evaluate(_FOOTS, [IDLE | facts for facts, _ in STATES.values()]))
         assert dict(zip(STATES, map(tuple, found), strict=True)) == {name: wanted for name, (_, wanted) in STATES.items()}
         # 真的頁底接的就是那一張表：計算狀態照輸入頁頁底寫的那一格，整頁橘色只有那一顆。
-        expect(page.locator("#zone-foot-head")).to_have_text("14 區要最佳化材料")
+        expect(page.locator("#zone-foot-head")).to_have_text("14 區可調")
         assert page.evaluate(_ORANGE, ORANGE) == ["zone-page-search"]
-        for state, head, orange in (("running", "正在照牆上貼的算", []), ("done", "算好了", ["zone-page-calc"]),
+        for state, head, orange in (("running", "14 區可調", []), ("done", "算好了", ["zone-page-calc"]),
                                     ("failed", "沒算完，可以再算一次", ["zone-page-search"])):
             page.evaluate("state => { document.getElementById('input-footer').dataset.state = state; renderSearchAction(); }", state)
             expect(page.locator("#zone-foot-head")).to_have_text(head)
+            expect(page.locator("#zone-page-calc")).to_have_text({"running": "計算中…", "done": "看結果", "failed": "再算一次"}[state])
             assert page.evaluate(_ORANGE, ORANGE) == orange, state
         page.evaluate("() => { document.getElementById('input-footer').dataset.state = 'idle'; renderSearchAction(); }")
         page.locator('#zone-map [data-wall="x0"][data-zone="z1"] .zv-fill').click()
         page.locator("#zone-panel-option-keep_original").click()
         expect(page.locator("#zone-foot-head")).to_have_text("改過，還沒套用")
-        expect(page.locator("#zone-page-search")).to_have_text("套用並前往最佳化材料")
-        expect(page.locator("#zone-page-calc")).to_have_text("套用並算一次")
+        expect(page.locator("#zone-page-search")).to_have_text("套用並最佳化材料 ›")
+        expect(page.locator("#zone-page-calc")).to_have_text("套用並照現況算一次")
         assert page.evaluate(_ORANGE, ORANGE) == ["zone-page-search"]
         page.locator("#zone-panel-option-fixed").click()  # 還沒挑哪一種：兩顆都按不下去
         expect(page.locator("#zone-foot-head")).to_have_text("先完成這幾區的設定")
@@ -393,10 +398,10 @@ def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared
     """R1 第 1 項：最新一次重算好了，放進 04 了沒、那一筆計算到哪，從真的伺服器一路走到頁底那句、橘鈕與 04 連結（只有 503 是攔的）。"""
     job_id, (base, watched) = recalculated_job, shared
     page, detail = watched.page, f"**/api/gradient/runs/{job_id}/detail"
-    bare = "沒有要最佳化材料的地方"
+    bare = "沒有可調的區"
     wanted = {"晚到的明細不算到別間": (bare, ["zone-page-calc"], 0), "明細 503": ("還沒取得最佳化材料的進度", [], 0),
               "還沒放進 04": ("完整數據算好了，還差 1 步", ["zone-page-search"], 0), "放進去了還在算": ("正在整理結果", [], 0),
-              "那一筆沒算成": ("最佳化好了，整理結果沒算成", ["zone-page-search"], 1), "那一筆算完了": ("最佳化完了，在 04 結果", [], 1)}
+              "那一筆沒算成": ("最佳化好了，整理結果沒算成", ["zone-page-search"], 1), "那一筆算完了": ("", ["zone-page-search"], 1)}  # 字跟平常一樣（幾區可調），多一條「看上次最佳化的結果」
     seen: dict[str, tuple[str, list[str], int]] = {}
 
     def look(state: str) -> None:
@@ -435,9 +440,12 @@ def test_foot_says_how_far_the_recalculated_run_got_from_the_real_answers(shared
     state = folder / "runs" / f"{run}.json"
     state.write_text(json.dumps(json.loads(state.read_text(encoding="utf-8")) | {"status": "done", "exit_code": 0}), encoding="utf-8")
     with _room(shared, ROOM):
+        assert re.fullmatch(r"[1-9]\d* 區可調", neutral), neutral
+        again = page.locator("#zone-result a[href='/?step=04']")
+        expect(again).to_have_text("看上次最佳化的結果")
+        wanted["那一筆算完了"] = (neutral, *wanted["那一筆算完了"][1:])
         look("那一筆算完了")
         assert seen == wanted
-        assert neutral.endswith("區要最佳化材料"), neutral
-        page.locator("#zone-result a[href='/?step=04']").click()  # 去看：同一頁換到 04，還是這一間
+        again.click()  # 去看：同一頁換到 04，還是這一間
         expect(page.locator("#results-room")).to_have_text(ROOM)
         expect(page.locator("#results-foot")).to_be_visible()

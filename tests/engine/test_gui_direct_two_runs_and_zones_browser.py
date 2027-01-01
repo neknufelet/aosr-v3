@@ -127,7 +127,7 @@ def test_another_run_is_asked_about_and_the_old_pair_stays_in_the_records(browse
         page.locator("#again-no").click()
         expect(go).to_have_text("下一步：計算完整數據")
         open_another(page)
-        expect(go).to_have_text("開始最佳化材料")
+        expect(go).to_have_text("開始最佳化")
         page.locator("#plan-runs").click()
         expect(page.locator("#job-list tr")).to_have_count(1)
         page.locator("#job-list tr").click()
@@ -268,7 +268,13 @@ def test_a_preview_that_arrives_late_opens_only_what_is_shown(browser: Browser, 
         _edit(page, "43")
         _until(page, lambda: late)
         launcher.active.clear()
-        _polled(page)
+        listing = _hold(page, JOBS)
+        page.clock.run_for(5000)  # 清單等時鐘停了才回：它一回就排著重新預覽（0.3 秒後），時鐘還在走的話新的會搶先，考不到晚到的那一份
+        _until(page, lambda: listing)
+        page.route(_same_path(JOBS), lambda held: held.continue_())
+        _release(page, listing)
+        page.wait_for_function("() => !polling", polling=20)
+        _flush(page)
         route, answer = late[0]
         with page.expect_response(_reply_from(PLAN)):
             route.fulfill(response=answer)
@@ -728,5 +734,5 @@ def test_a_reselected_material_is_held_to_the_cap_of_the_same_zone(browser: Brow
         depth = page.request.post(f"{tab.base}/api/gradient/schemes/{name}/plan", data={}).json()["fixed_depths"]["x0"]
         assert depth["cap"]["value_m"] == 0.05 and "總深 0.034 公尺，放得進" in depth["lines"][0]["text"]
         page.locator(GO).click()
-        expect(page.locator(GO)).not_to_have_text("開始最佳化材料")
+        expect(page.locator(GO)).not_to_have_text("開始最佳化")
         assert len(launcher.launched) == 1

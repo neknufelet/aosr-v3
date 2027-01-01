@@ -3,19 +3,24 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import struct
 import sys
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 import pytest
-from playwright.sync_api import Browser, Page, Response, Route
+from playwright.sync_api import Browser, Locator, Page, Response, Route, expect
 
 from aosr.gui.compare_view import CATEGORY_HEADINGS, CompareView, OverlayPair, OverlaySeries
 from aosr.reporting.compare import comparison_problems
 from aosr.scoring.contract import QualityCategory
 from aosr.reporting.result import SchemeResult, save_result
+from tests.engine._finish_page_case import wait_held
+from tests.engine._gui_best_cases import renamed
 from tests.engine._gui_cache import gui_load_result_memo, gui_startup_identity_memo
 from tests.engine._input_page_steps import open_results
 from tests.engine.test_gui_browser import (
@@ -201,12 +206,16 @@ def _selected(data: CompareView, keys: tuple[str, ...]) -> list[OverlaySeries]:
 
 
 def _assert_summary_sentences(page: Page, data: CompareView) -> None:
-    """摘要那幾句各在自己的位置：哪一份比較好、複核警戒與還不是最終推薦、兩份都尚未評估的類；
-    三項設定核對都相同時核對卡只寫一句話，不畫三列「相同」的表。"""
-    assert page.locator("#table-verdict").inner_text() == data.table.verdict_text
+    """摘要那幾句各在自己的位置：哪一份比較好、差多少、複核警戒與還不能定案；兩份都尚未評估的類收在「比較條件與計算紀錄」；
+    三項設定核對都相同時只寫一句話，不畫三列「相同」的表。句子怎麼縮短在 test_gui_compare_view 逐句考。"""
+    gap = re.fullmatch(r"([AB]) 比較好：總代價比 [AB] 低 (\S+)", data.table.verdict_text)
+    assert gap is not None and gap[1].lower() == data.table.better
+    assert page.locator("#table-verdict").inner_text() == f"{gap[1]} 的總代價低 {gap[2]}"
     assert "decided" in str(page.locator("#table-verdict").get_attribute("class"))
-    assert page.locator("#table-review").inner_text() == data.table.review_text
-    assert "不能當最終推薦" in data.table.review_text
+    review = page.locator("#table-review").inner_text()
+    assert "不能當最終推薦" in data.table.review_text and review.startswith("兩份都待複核，暫不能定案。")
+    alerted = {name for part in re.findall(r"[：在]([^：；）在]+)(?=[；）])", data.table.review_text) for name in part.split("、")}
+    assert alerted and all(name in review for name in alerted)
     assert page.locator("#pending-text").inner_text() == data.pending_text
     # （考卷的兩份都是舊程式算的，下面另有幾句舊程式的說明；核對那一句是第一段。）
     assert data.fingerprints_text
@@ -245,33 +254,42 @@ def test_compare_page_draws_default_pair(tmp_path: Path, browser: Browser,
                            if (item.a_key, item.b_key) == data.overlay.default_keys)
             _assert_pressed(page, data, default)
             # 每一格字要掛在對的那一邊，不只是出現在頁面上。
-            assert page.locator("#table-a").inner_text() == f"A：{data.table.a_text}"
-            assert page.locator("#table-b").inner_text() == f"B：{data.table.b_text}"
-            # 頁首主畫面：哪個方案、哪天算的、算多久，加一句「物理：兩份相同」（伺服器判）；
-            # 物理身分與程式提交代號是老闆看不懂的碼，只放在摺起來的技術細節，打開才看得到。
+            for side, identity, cost in (("a", data.a, data.table.a_cell), ("b", data.b, data.table.b_cell)):
+                row = page.locator(f"#table-{side}")
+                assert re.split(r"\s*\n\s*", row.inner_text()) == [side.upper(), identity.scheme_id, cost]
+                assert cost in getattr(data.table, f"{side}_text")
+                # 名字就是那一份的結果頁。
+                expect(row.locator("a")).to_have_attribute("href", f"/results/{A_ID if side == 'a' else B_ID}")
+            # 哪天算的、算多久，加一句「物理：兩份相同」（伺服器判）與物理身分、程式提交代號，都收在摺起來的
+            # 「比較條件與計算紀錄」，打開才看得到；頁面上排不露出看不懂的碼。
+            technical = page.locator("#conditions")
+            assert technical.evaluate("el => el.open") is False and technical.locator(":scope > summary").inner_text() == "比較條件與計算紀錄"
+            assert not re.search(r"[0-9a-f]{7,}", "\n".join(page.locator("#compare-top, #server-notice, #run-notices").all_inner_texts()))
             for side, identity in (("a", data.a), ("b", data.b)):
-                assert page.locator(f"#identity-{side}").inner_text() == (
-                    f"{side.upper()}：{identity.scheme_id}；計算日期 {identity.run_date}；"
-                    f"計算時間（全程）{identity.total_text}")
-            assert page.locator("#version-text").inner_text() == data.version_text == "兩份相同"
-            technical = page.locator("#identity-technical")
-            assert technical.evaluate("el => el.open") is False
-            assert not re.search(r"[0-9a-f]{7,}", "\n".join(page.locator("#page-head, #server-notice, #run-notices").all_inner_texts()))  # 舊頁首含提醒（#1350 搬到中間），範圍照舊
+                assert (page.locator(f"#identity-{side}").text_content() or "").split() == [
+                    side.upper(), f"{identity.scheme_id}，{identity.run_date}", "計算，耗時", *f"{identity.total_text}。".split()]
+            assert page.locator("#version-text").text_content() == data.version_text == "兩份相同"
             codes = technical.text_content() or ""
             assert all(code in codes for code in (data.a.fingerprint_text, data.b.fingerprint_text,
                                                   data.a.engine_text, data.b.engine_text))
             # 碼的名字跟結果頁、方案輸入頁同一套：物理身分前 12 碼、程式提交代號。
             assert f"物理身分前 12 碼 {data.a.fingerprint_text}、程式提交代號 {data.a.engine_text}" in codes
-            technical.locator("summary").click()
-            assert data.a.fingerprint_text in page.locator("#page-head").inner_text()
-            # 回去的連結跟其他頁同一套字：輸入頁叫方案輸入頁。
-            assert page.get_by_role("link", name="回方案輸入頁").get_attribute("href") == "/"
+            technical.locator(":scope > summary").click()
+            assert data.a.fingerprint_text in page.locator("#compare-top").inner_text()
+            # 回去的路只在頂列一處：舊書籤沒帶房間，照 A 那一份的方案認；「‹ 04 結果」帶著這兩份，右半寫現在在哪一頁。
+            room, back = data.a.scheme_id, page.locator(".app-steps .app-back")
+            expect(back).to_have_text("‹ 04 結果")
+            expect(back).to_have_attribute("href", f"/?scheme={room}&step=04&a={A_ID}&b={B_ID}")
+            expect(page.locator(".app-steps .app-under")).to_have_text("兩份方案比較")
+            # 01～03 按下去的那一刻才帶上這一間（app_shell.js 的 withScheme）：攔住換頁，只看它改成哪一個網址。
+            assert page.evaluate("""() => { const link = document.querySelectorAll(".app-steps a")[2];
+                link.addEventListener("click", event => event.preventDefault(), {once: true}); link.click(); return link.getAttribute("href"); }""") == f"/?step=03&scheme={room}"
+            expect(page.locator("main").get_by_role("link", name=re.compile("回 0"))).to_have_count(0)
+            page.get_by_text("改動的原始參數（逐層）", exact=True).click()  # 完整那張表收在這裡（#2263）
             assert [row.locator("td").all_inner_texts() for row in page.locator("#changes tr").all()[1:]] == [
                 [change.label, change.a_text, change.b_text] for change in data.changes]
             text = page.locator("body").inner_text()
-            assert data.summary_text in text
-            assert all(value in text for value in (data.table.a_text, data.table.b_text,
-                       data.table.reason_text, data.table.calibration_text))
+            assert "只能比高低，不能判定合格" in text and "不代表合格或不合格" in data.table.calibration_text
             _assert_summary_sentences(page, data)
             assert all(value in text for change in data.changes
                        for value in (change.label, change.a_text, change.b_text))
@@ -568,22 +586,25 @@ def test_split_tables_show_same_status_and_mark_categories(
             _has_lines(page)
             data = _data(page, base, watched.response)
             assert not data.table.same_table
-            assert page.locator("#table-a").inner_text() == page.locator("#table-b").inner_text().replace("B：", "A：")
+            assert data.table.a_cell == data.table.b_cell
+            assert [page.locator(f"#table-{side} strong").inner_text() for side in "ab"] == [data.table.a_cell] * 2
             marked = [row.locator("td").all_inner_texts()[0] for row in page.locator("#categories tr").all()[1:]
                       if "評分條件不同，這一類代價不能直接比" in row.inner_text()]
             assert set(marked) == {item.label for item in data.categories if item.comparison_text}
             assert marked
             assert data.table.reason_text in page.locator("body").inner_text()
-            # 不同表不判哪一份比較好：那一句與複核那句都不出現，兩個總代價框都不加標記。
-            assert page.locator("#table-verdict").is_hidden()
+            # 不同表不判哪一份比較好：標題照實說不能比、用一般字；複核那句不出現，兩個總代價都不加標記。
+            assert page.locator("#table-verdict").inner_text() == "這兩份不能直接比總代價"
+            assert "decided" not in str(page.locator("#table-verdict").get_attribute("class"))
             assert page.locator("#table-review").is_hidden()
             assert not page.locator("#totals .better").all()
             # 有說明的類：分項表畫說明欄（跟 CSV 同一套欄位）。
             assert page.locator("#categories th").all_inner_texts() == list(CATEGORY_HEADINGS)
-            # 設定核對有不同：畫表，每一格寫白話（不同時說哪一類改了），不印雜湊。
+            # 設定核對有不同：畫表，每一格寫白話（不同時說哪一類改了），不印雜湊。收著的先打開再看。
+            assert not re.search(r"[0-9a-f]{7}", page.locator("#compare-top").inner_text())
+            page.locator("#conditions > summary").click()
             assert [row.locator("td").all_inner_texts() for row in page.locator("#fingerprints tr").all()[1:]] == [
                 [item.label, item.text] for item in data.fingerprints]
-            assert not re.search(r"[0-9a-f]{7}", page.locator("#compare-top").inner_text())
             _assert_quiet(watched)
 
 
@@ -649,10 +670,13 @@ def test_successful_comparison_still_names_both_old_results(
         with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
             page = watched.page
             page.locator("#content").wait_for(state="visible")
-            text = page.locator("#fingerprints").inner_text()
+            # 要再算的那兩句不收進折疊，一開頁就看得到；兩份彼此能比的說明在「比較條件與計算紀錄」。
+            notes = page.locator("#outdated-notes")
+            expect(notes).to_be_visible()
+            text = notes.inner_text()
             assert "A（wall-1）存下的物理結果跟現在不同，要再計算完整數據" in text
             assert "B（wall-2）存下的物理結果跟現在不同，要再計算完整數據" in text
-            assert "兩份物理身分相同，彼此可以比較" in text
+            assert "兩份物理身分相同，彼此可以比較" in (page.locator("#compare-changes").text_content() or "")
 
 
 def _rejected_side_offers_rerun(tmp_path: Path, browser: Browser, base: str,
@@ -941,9 +965,246 @@ def test_home_page_picks_a_and_b_then_opens_compare(tmp_path: Path, browser: Bro
             assert page.locator("#compare-go").get_attribute("aria-disabled") == "true"
             rows.filter(has_text="wall-2").get_by_role("checkbox").check()
             link = page.get_by_role("link", name="比較")
-            assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}"
+            assert link.get_attribute("href") == f"/compare/{A_ID}/{B_ID}?scheme={page.evaluate('openedId')}"
             link.click()
             _has_lines(page)
+            _assert_quiet(watched)
+
+
+def test_twice_optimized_rooms_read_as_names_and_keep_their_notes(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """清單、結果頁、比較頁都印看得懂的名字（#2263）：亂數代號只在技術細節；同名的兩份靠算完時間與自己寫的備註分。"""
+    names = ("wall-1-search-0123abcd", "wall-1-search-89abcdef")
+    with _serve(tmp_path) as base:
+        for result, name, run_id, when in zip(pair, names, (A_ID, B_ID), (1_700_000_000, 1_700_100_000), strict=True):
+            _files(tmp_path, renamed(result, name), run_id)
+            os.utime(tmp_path / "results" / f"{run_id}.json", (when, when))
+        with _open(browser, f"{base}/") as watched:
+            page = watched.page
+            open_results(page)
+            rows = page.locator("#results-list tr")
+            expect(rows.locator(".res-room")).to_have_text(["wall-1｜最佳化後"] * 2)
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#results-list").inner_text())
+            # 結果頁：標題與房名那一行都是看得懂的名字；寫備註、改備註都在原地。
+            page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            expect(page.locator("#run-title")).to_have_text("wall-1｜最佳化後")
+            assert not re.search(r"[0-9a-f]{8}", page.locator(".rs-subhead").inner_text())
+            expect(page.locator("#header-technical")).to_contain_text(names[0])
+            page.get_by_role("button", name="寫備註", exact=True).click()
+            field = page.get_by_role("textbox", name="這一次計算的備註")
+            expect(field).to_be_focused()
+            field.fill("<b>前牆加厚</b> & 換棉")
+            field.press("Enter")
+            title = page.locator("#run-title")  # 寫了備註，標題就是它；名字停在標題上看得到
+            expect(title).to_have_text("<b>前牆加厚</b> & 換棉")
+            expect(title).to_have_attribute("title", "wall-1｜最佳化後")
+            # 手機寬度：備註自己一行，不擠成一字一行。
+            wide = page.viewport_size
+            assert wide
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert title.evaluate("node => node.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(node).fontSize)")
+            page.set_viewport_size(wide)
+            page.get_by_role("button", name="改備註", exact=True).click()
+            page.get_by_role("textbox", name="這一次計算的備註").press("Escape")
+            expect(title).to_have_text("<b>前牆加厚</b> & 換棉")
+            # 比較頁：左欄有備註寫備註、沒有寫名字；同名就附算完時間，代號收在技術細節。
+            page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            for side, when in (("a", 1_700_000_000), ("b", 1_700_100_000)):
+                shown = datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M")
+                named = f"wall-1｜最佳化後（{shown} 算完）"
+                expect(page.locator(f"#identity-{side}")).to_contain_text(named)
+                expect(page.locator(f"#table-{side} a")).to_have_attribute("title", named)
+                expect(page.locator(f"#table-{side} a")).to_have_text("<b>前牆加厚</b> & 換棉" if side == "a" else named)
+            assert not re.search(r"[0-9a-f]{8}", page.locator("#compare-top").inner_text())
+            assert all(name in (page.locator("#identity-codes").text_content() or "") for name in names)
+            page.goto(f"{base}/", wait_until="domcontentloaded")
+            open_results(page)
+            # 04 清單認備註：有備註的寫備註，沒有的寫「—」，兩列都按得進去。
+            expect(page.locator("#results-list .res-open")).to_have_text(["—", "<b>前牆加厚</b> & 換棉"])
+            _assert_quiet(watched)
+
+
+def _note_answers(method: str, plan: list[str], held: list[Route]) -> Callable[[Route], None]:
+    """備註那一條入口的 ``method`` 照 ``plan[0]`` 回，其餘放行：hold 先扣著、offline 連不上、lost 伺服器做了但回答掉了、
+    三位數是那個狀態的錯誤、空的是照常。"""
+    def answer(route: Route) -> None:
+        how = plan[0] if route.request.method == method else ""
+        if how == "hold":
+            held.append(route)
+        elif how.isdigit():
+            route.fulfill(status=int(how), json={"error": "考卷說的原因"})
+        elif how:
+            if how == "lost":
+                route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+    return answer
+
+
+def test_a_note_on_its_way_locks_the_editor_and_a_refused_one_keeps_the_words(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """一次只准一筆備註在路上：等回答時打不了字、取消不了、Escape 與再送一次都沒用，所以先送的不會蓋掉後改的。
+    沒存成就留著草稿說原因、再按一次「存」；不知道有沒有存到而按取消，照伺服器現在那一句畫。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        _files(tmp_path, pair[0], A_ID)
+        page, api, held, plan = watched.page, f"{base}/api/results/{A_ID}/note", cast(list[Route], []), ["hold"]
+        page.route(api, _note_answers("PUT", plan, held))
+        page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")
+        title, field = page.locator("#run-title"), page.get_by_role("textbox", name="這一次計算的備註")
+        said, parts = page.locator("#run-note [role=status]"), page.locator("#run-note :is(input, button)")
+
+        def write(text: str) -> None:
+            page.locator("#run-note button").first.click()
+            field.fill(text)
+            field.press("Enter")
+
+        def stored(text: str) -> None:
+            expect(title).to_be_visible()
+            expect(title).to_have_text(text)
+            assert page.request.get(api).json()["note"] == text
+        for answered_late, text in ((False, "第一稿"), (True, "第二稿")):  # 整筆晚到、只有回答晚到
+            held.clear()
+            write(text)
+            wait_held(page, held)
+            answer = held[0].fetch() if answered_late else None
+            assert parts.evaluate_all("all => all.map(part => part.disabled)") == [True] * 3
+            expect(said).to_have_text("正在存…")
+            page.evaluate("""() => {
+              const form = document.querySelector("#run-note form");
+              form.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+              form.requestSubmit();
+              form.querySelector("button[type=button]").click();
+            }""")
+            page.wait_for_timeout(100)
+            assert len(held) == 1 and field.input_value() == text
+            held[0].fulfill(response=answer) if answer else held[0].continue_()
+            stored(text)
+        plan[0] = "500"
+        write("第三稿")
+        expect(said).to_have_text("考卷說的原因")
+        expect(field).to_be_focused()
+        assert field.input_value() == "第三稿" and page.request.get(api).json()["note"] == "第二稿"
+        plan[0] = ""
+        field.press("Enter")
+        stored("第三稿")
+        plan[0] = "lost"
+        write("第四稿")
+        expect(said).to_have_text("不確定有沒有存到：網頁伺服器沒有回答；請再按一次「存」")
+        assert field.input_value() == "第四稿"
+        page.get_by_role("button", name="取消", exact=True).click()
+        stored("第四稿")
+        assert watched.page_errors == []
+
+
+def test_a_note_that_cannot_be_read_is_not_an_empty_note(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """備註讀不到（伺服器說暫時不行、連不上）：結果頁與比較頁都說讀不到、給「重試」，不當成沒寫、也不給改；讀到了才照常。"""
+    with _serve(tmp_path) as base, _open(browser, "about:blank") as watched:
+        for result, run_id in zip(pair, (A_ID, B_ID), strict=True):
+            _files(tmp_path, result, run_id)
+        page, api, plan = watched.page, f"{base}/api/results/{B_ID}/note", ["503"]
+        assert page.request.put(api, data={"note": "換過棉"}).ok
+        page.route(api, _note_answers("GET", plan, []))
+        title, box, again = page.locator("#run-title"), page.locator("#run-note"), page.get_by_role("button", name="重試", exact=True)
+
+        def unread_until_back(said: Locator, text: str) -> None:
+            for how in ("503", "offline"):
+                expect(said).to_have_text(text)
+                plan[0] = how
+                with page.expect_event("requestfinished" if how == "503" else "requestfailed", lambda sent: sent.url == api):
+                    again.click()
+                expect(again).to_be_focused()
+            expect(said).to_have_text(text)
+            plan[0] = ""
+            again.click()
+        page.goto(f"{base}/results/{B_ID}", wait_until="domcontentloaded")
+        unread_until_back(box, "備註讀不到 重試")
+        expect(title).to_have_text("換過棉")
+        expect(box.locator("button")).to_have_text("改備註")
+        page.goto(f"{base}/results/{A_ID}", wait_until="domcontentloaded")  # 真的沒寫：照舊是「寫備註」
+        expect(box.locator("button")).to_have_text("寫備註")
+        plan[0] = "503"
+        page.goto(f"{base}/compare/{A_ID}/{B_ID}", wait_until="domcontentloaded")
+        unread = page.locator("#notes-unread")
+        unread_until_back(unread, "B 的備註讀不到，先顯示名稱 重試")
+        expect(page.locator("#table-b a")).to_have_text("換過棉")
+        expect(unread).to_have_count(0)
+        expect(page.locator("#table-a a")).to_have_text("wall-1")
+        assert watched.page_errors == []
+
+
+def test_changes_open_brief_and_unfold_to_the_full_table(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """「改了哪裡」先看對照表（一種改法一列）；「逐區明細」「比較條件與計算紀錄」先收著，打開才看得到每一區與完整那張表；
+    簡要版讀不到就直接攤開表。哪幾區併成一列在 test_gui_compare_view 考。"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            brief = page.request.get(f"{base}/api/compare/{A_ID}/{B_ID}/brief").json()["changes"]
+            assert brief
+            expect(page.locator("#changes-count")).to_have_text(f"共 {len(brief)} 處")
+            expect(page.locator("#changes-brief th")).to_have_text(["位置", "A", "B"])
+            expect(page.locator("#changes-brief tbody tr")).to_have_count(len(brief))
+            expect(page.locator("#changes-brief tbody tr").first).to_have_text(re.compile(re.escape(brief[0]["place"])))
+            folds = page.locator("#compare-changes > details")
+            expect(folds.locator(":scope > summary")).to_have_text([f"逐區明細（{len(brief)}）", "比較條件與計算紀錄"])
+            expect(page.locator("#zone-rows")).to_be_hidden()
+            expect(page.locator("#changes")).to_be_hidden()
+            folds.first.locator("summary").click()
+            expect(page.locator("#zone-rows tbody tr")).to_have_count(len(brief))
+            for row, item in zip(page.locator("#zone-rows tbody tr").all(), brief, strict=True):
+                assert row.locator("td").first.inner_text() == item["label"]
+                assert all(value in row.inner_text() for value in ((item["a"], item["b"]) if item["a"] else (item["text"],)))
+            page.locator("#conditions > summary").click()
+            page.get_by_text("改動的原始參數（逐層）", exact=True).click()
+            expect(page.locator("#changes table")).to_be_visible()
+            _assert_quiet(watched)
+            page.route("**/brief", lambda route: route.fulfill(status=400, json={"error": "簡要說明整理不出來，看下面的技術細節"}))
+            page.reload(wait_until="domcontentloaded")
+            page.locator("#content").wait_for(state="visible")
+            expect(page.locator("#changes-brief")).to_have_text("簡要說明整理不出來，看下面的技術細節")
+            expect(page.locator("#changes table")).to_be_visible()
+
+
+def _drawn_data(page: Page) -> list[list[float | None]]:
+    """圖上真的畫的數字：頻率、A、B。"""
+    return cast(list[list[float | None]], page.evaluate("() => plot.data.map((line) => Array.from(line))"))
+
+
+def test_compare_curves_can_be_smoothed_for_reading_only(
+        tmp_path: Path, browser: Browser, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """疊圖的「平滑」：預設原始；選了兩條線一起變、圖上方只寫一句計分用原始曲線；下載的圖片另寫寬度、CSV 照舊是原始數字。"""
+    texts = """() => { window.said = []; const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { window.said.push(text); return fill.call(this, text, ...rest); }; }"""
+    with _serve(tmp_path) as base:
+        _files(tmp_path, pair[0], A_ID)
+        _files(tmp_path, pair[1], B_ID)
+        with _open(browser, f"{base}/compare/{A_ID}/{B_ID}") as watched:
+            page = watched.page
+            _has_lines(page)
+            before, csv_url = _drawn_data(page), f"{base}/api/compare/{A_ID}/{B_ID}/export/curves"
+            saved, note = page.request.get(csv_url).body(), page.locator("#compare-chart .smoothing-note")
+            select = page.locator("#compare-chart").get_by_label("平滑")
+            expect(select).to_have_value("")
+            expect(note).to_have_count(0)
+            select.select_option("1/6")
+            expect(note).to_have_text("只改顯示，計分用原始曲線")
+            after = _drawn_data(page)
+            assert after[0] == before[0] and all(new != old for new, old in zip(after[1:], before[1:], strict=True))
+            assert [[value is None for value in line] for line in after] == [[value is None for value in line] for line in before]
+            page.evaluate(texts)
+            with page.expect_download():
+                page.locator("#download-png").click()
+            assert "1/6 八度平滑，只改顯示，計分用原始曲線" in page.evaluate("window.said")
+            assert page.request.get(csv_url).body() == saved
+            select.select_option("")
+            expect(note).to_have_count(0)
+            assert _drawn_data(page) == before
             _assert_quiet(watched)
 
 

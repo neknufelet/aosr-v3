@@ -41,7 +41,7 @@ const openingPanel = zoneOpeningPanel({
   },
 });
 let pageSaid = "";              // 輸入頁訊息列最近一句警示（這一頁開著時照抄一份，見 window.zonePageSay）
-let keptSaid = "";              // 「前往最佳化材料」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
+let keptSaid = "";              // 「最佳化材料 ›」被還在路上的改動擋下的那一句：留到使用者下一次按東西為止（見 window.zonePageKeep）
 let view = null;                // 最近一次算出來的：{roles, room, faces, byId, inferred, list}
 let pairing = null;             // 最近一次整理好的左右對稱配對（readPairing）
 let symmetryDetail = false;     // 「配對細節」開著（重畫後照樣開著）
@@ -904,7 +904,7 @@ function faceTools(places, W, H) {
    cutting：wall 正在切哪一面、box 收著的框（牆面座標）、ghost 拖到一半或示範的那一個、landed 這次切好的（{wall, id, partner}）、
    history 每切一次之前的樣子（復原、全部取消用）、busy 正在送、why 擋下的原因、said 切成了但有話要講、twin 另一邊切不切得成。
    mirror 這一次切區另一邊跟不跟：進來時照整間房的左右對稱，勾或取消都只管這一次，不動整間房的開關（#2165）。 */
-const CUT_HOLD = "先選這一塊貼什麼，或清掉框。";
+const CUT_HOLD = "先選這一塊的材料，或清掉框。";
 let cutNumbersOpen = true;
 const cutEdges = (box, wall = cutting.wall) => window.elevationGeometry.screenBox(zoneView(wall), ...window.elevationGeometry.wallSize(wall), box);
 function cutFace(wall, returnId = `zone-cut-${wall}`) {
@@ -1114,7 +1114,7 @@ function refreshCut() {
   const {title, done, wall, box, history, busy} = cutting, held = Boolean(box) || busy, focused = document.activeElement?.id;
   title.textContent = `正在切 ${zoneFaceName(wall)}`;
   done.textContent = box || history.length ? "切好了" : "取消切區"; done.setAttribute("aria-disabled", String(busy));
-  done.title = box || history.length ? "切好的留著，接著選貼什麼" : `收起切區，回到${zoneFaceName(wall)}`;
+  done.title = box || history.length ? "切好的留著，接著選材料" : `收起切區，回到${zoneFaceName(wall)}`;
   const undo = button("zf-tool", "復原", "cut-undo", () => action(() => undoCut(false))), whole = button("zf-tool", "整面變回一塊", "cut-whole", () => action(wholeCut));
   undo.disabled = held || !history.length; whole.disabled = held || faces[wall].filter(item => !item.opening).length < 2; whole.title = "畫的框都拿掉，門窗留著";
   const {back} = pageHead(); back.classList.add("zf-tool-link");
@@ -1393,7 +1393,7 @@ async function applyMethod(items, method, written = () => {}) {
   written();
   changing += 1; showChanging();
   try { await afterZoneChange(); } finally { changing -= 1; showChanging(); }
-  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並前往最佳化材料」一次就送（#1334）。
+  // 原牆不明是正常狀態（沒選原方案就會有）：照現在材料不動、上面那句點名，照樣算套用成功，「套用並最佳化材料 ›」一次就送（#1334）。
   return true;
 }
 // 一區照 method 改過之後的那一份（寫進去之前還要過 setZoneSetting 的收法）；套用與套用前的範圍檢查都用這一支。
@@ -3017,7 +3017,7 @@ function fixedForm(items, walls, canKeepMaterial, ruleMaterial, sameHere, sync, 
   }
   return form;
 }
-// 「照現在牆上貼的算一次」會拿這一區的什麼去算：讀方案裡這一區真的材料（送出去的就是它），不看做法。
+// 「照現況算一次」會拿這一區的什麼去算：讀方案裡這一區真的材料（送出去的就是它），不看做法。
 function materialNow(item) {
   const behind = zoneSetting(item.wall, item.key).backing_entry, back = behind ? `，背後 ${vprWords(libraryEntry(behind)?.label ?? behind)}` : "";
   if (item.pasted || (!behind && (["picked", "unknown"].includes(item.construction?.state) || item.setting.replaced_entry))) return vprWords(pastedWords(item)) + (item.pasted ? back : "");
@@ -3716,6 +3716,23 @@ function pairWords() {
   return pairing?.state === "paired" && pairing.pairs.length
     ? [`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、") : "";
 }
+// 頁底那一句同一件事講牆名：「左右牆一起調，前後牆各自調」。有同一面牆裡成對、或散在太多面時，照對數講。
+function pairWalls() {
+  const counted = pairWords();
+  if (!counted) return "";
+  const named = walls => {
+    const names = [...new Set(walls.map(zoneFaceNaturalName))];
+    for (const [one, other, both] of [["左牆", "右牆", "左右牆"], ["前牆", "後牆", "前後牆"]]) {
+      if (names.includes(one) && names.includes(other)) names.splice(0, names.length, ...names.filter(name => ![one, other].includes(name)), both);
+    }
+    return names;
+  };
+  if (pairing.pairs.some(pair => pair.first.wall === pair.second.wall)) return counted;
+  const alone = [...view.byId.values()].filter(item => item.shown === "search" && !pairing.marks.get(item.id)?.partner);
+  const together = named(pairing.pairs.flatMap(pair => [pair.first.wall, pair.second.wall])), apart = named(alone.map(item => item.wall));
+  if (together.length + apart.length > 3 || together.some(name => apart.includes(name))) return counted;
+  return [`${together.join("、")}一起調`, apart.length ? `${apart.join("、")}各自調` : ""].filter(Boolean).join("，");
+}
 function legendRow(faces, roles, tools) {
   const all = Object.values(faces).flat(), missing = tallyMissing();
   const of = kind => all.filter(item => item.shown === kind);
@@ -3779,7 +3796,7 @@ function footFacts(cannotApply) {
     block = names.length ? {head: `${names.length > 3 ? `${names[0]} 等 ${names.length} 區` : names.join("、")} 放不下任何一種材料`, bad: true, why: limitsRedWhy()}
       : {head: limitsRedWhy(), bad: false, red: true};
   }
-  return {calc: ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
+  return {calc: calcSending > 0 ? "sending" : ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWalls(), block, pending, cannotApply: Boolean(cannotApply),
           cutting: !cutting ? Boolean(sidesCut?.reply) : cutting.box ? "box" : cutting.history.length ? "cut" : true, missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
 }
 function resultBar(cannotApply) {
@@ -3795,7 +3812,7 @@ function resultBar(cannotApply) {
   if (!why && said && facts.pairs && state.note.startsWith(facts.pairs)) lines.push(el("p", null, facts.pairs));  // 有別句話時，幾對一起調照樣寫
   const beside = el("span", "zv-gobox");
   if (state.to04) {
-    const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
+    const link = el("a", "zv-link", facts.job === "done" ? "看上次最佳化的結果" : "去看"); link.href = "/?step=04"; beside.append(link);
     link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); window.finishSteps.goStep("04", scheme.scheme_id);
@@ -3823,21 +3840,23 @@ function resultBar(cannotApply) {
   return bar;
 }
 function footKey(state, facts, notes) { return JSON.stringify([state, facts.why, facts.calcOff, notes.textContent]); }
-// 左邊那一顆：按的就是輸入頁頁底原本那幾顆（同一套存檔、開算、停止、去看結果），這裡只先把沒套用的套上去。
+// 左邊那一顆：按的就是輸入頁頁底原本那幾顆（同一套存檔、開算、去看結果；停止在頂列），這裡只先把沒套用的套上去。
 async function footCalculate(act, pending) {
   if (document.body.inert) return;
-  if (act === "stop") { $("stop").click(); return; }
+  if (act === "sending") return;
   if (act === "result") { $("result-link").click(); return; }
-  const generation = zoneDesignGeneration;
-  if (pending) {
-    document.body.inert = true;
-    try { if (!await applyDraft()) return; } finally { document.body.inert = false; }
-    if (generation !== zoneDesignGeneration || !overviewOpen) { zoneNote("頁面已切換，這次沒有開算", "notice"); return; }
-  }
-  // 算過的那一份改了會先存成新的一份，存好那一顆才給按：等它，等不到照講。
-  for (let round = 0; $("calculate").disabled && round < 100; round++) await new Promise(resolve => setTimeout(resolve, 100));
-  if ($("calculate").disabled) { zoneNote("改的還在存成新的一份，這次沒有開算；等一下再按一次", "notice"); return; }
-  $("calculate").click();
+  const generation = zoneDesignGeneration, sent = calcIsSending();  // 按下去那一刻就寫「送出中」（#2262），套用與等存檔也算在裡面
+  try {
+    if (pending) {
+      document.body.inert = true;
+      try { if (!await applyDraft()) return; } finally { document.body.inert = false; }
+      if (generation !== zoneDesignGeneration || !overviewOpen) { zoneNote("頁面已切換，這次沒有開算", "notice"); return; }
+    }
+    // 算過的那一份改了會先存成新的一份，存好那一顆才給按：等它，等不到照講。
+    for (let round = 0; $("calculate").disabled && round < 100; round++) await new Promise(resolve => setTimeout(resolve, 100));
+    if ($("calculate").disabled) { zoneNote("改的還在存成新的一份，這次沒有開算；等一下再按一次", "notice"); return; }
+    $("calculate").click();  // 接下來由那一顆自己記「送出中」（app.js），到伺服器開算或沒送成為止
+  } finally { sent(); }
 }
 // 計算狀態、判決、最佳化工作變了：只換頁底，不重畫整頁；內容沒變就不換（使用者可能正按著那一顆）。
 function refreshFoot() {
@@ -3850,7 +3869,7 @@ function refreshFoot() {
   if (focused) $(focused)?.focus({preventScroll: true});
 }
 window.refreshZoneFoot = refreshFoot;
-// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「前往最佳化材料」為什麼按不下去。
+// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「最佳化材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
   const red = limitsRedCount(), stuck = stuckZoneNames();
@@ -4013,8 +4032,8 @@ function needParts(head, back) {
   const canvas = el("div", "zv-mapwrap"); canvas.append(need);
   const keys = window.zoneFrame.keyRow({items: [], total: "還沒有房間", tools: [back]}); keys.id = "zone-keys";
   const {main} = window.zoneFrame.shell({head: el("div"), keys, canvas, nav: el("div", "zf-nav"), body: el("div", "zv-side")});
-  const off = {text: "照現在牆上貼的算一次", disabled: true, act: "calc"};
-  const bar = window.zoneFrame.foot({state: {head: "先把房間尺寸填好", left: off, right: {text: "前往最佳化材料", disabled: true}}, beside: el("span"), lines: [],
+  const {WORDS} = window.zoneFrame, off = {text: WORDS.calc, disabled: true, act: "calc"};
+  const bar = window.zoneFrame.foot({state: {head: "先把房間尺寸填好", left: off, right: {text: WORDS.go, disabled: true}}, beside: el("span"), lines: [],
     ids: {head: "zone-foot-head", left: "zone-page-calc", right: "zone-page-search"}});
   bar.id = "zone-result";
   return [head, main, bar];
@@ -4243,7 +4262,7 @@ function openFace(wall, id = null) {
   if (id) toggleSelected(id); else renderZoneOverview();
 }
 function closeFace() { faceOpen = null; if (selected.length && !hasPendingDraft()) select([]); else { selectionCleared++; renderZoneOverview(); } }
-// 「前往最佳化材料」跳走那一刻（zone_modes.js 的 leaveForSearch）記下單面正在看哪一面，回到同一間的 03 打開它，用過就丟（#2116）。
+// 「最佳化材料 ›」跳走那一刻（zone_modes.js 的 leaveForSearch）記下單面正在看哪一面，回到同一間的 03 打開它，用過就丟（#2116）。
 // 只在這個分頁、只記這一趟（沒開單面、或 name 是 null 就清掉）；3D 還是展開圖另外記在這台瀏覽器（zone_3d.js）。
 const LEFT_FACE = "aosr.zoneLeftFace";
 window.zoneLeaveFace = name => {
@@ -4345,7 +4364,7 @@ window.openZoneOverview = id => {
 };
 // 輸入頁訊息列每寫一句（app.js 的 say）就叫一次：警示照抄到這一頁，換成成功的一句就拿掉。
 // 這一頁打開時從空的開始（上面那一行）：打開之前輸入頁講過的話不帶進來。
-// 方案與每一區的做法都存進檔案了（自動存檔，或「前往最佳化材料」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
+// 方案與每一區的做法都存進檔案了（自動存檔，或「最佳化材料 ›」先存的那一步）：那一句拿掉。mark 是存的那一刻的改動號碼，
 // 存的路上又改過就照留「還沒存」，下一次自動存檔再存。
 // 右欄有沒套用的改動（換方案、離頁前要問；逐塊審主線第五步 H4）。
 window.zoneDraftPending = () => hasPendingDraft() || Boolean(cutting?.box);  // 切區收著、還沒切下來的框也算
@@ -4367,7 +4386,7 @@ window.zonePageSay = (text, kind) => {
   pageSaid = next;
   if (cutting) refreshCutFoot(); else renderZoneOverview();
 };
-// 「前往最佳化材料」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
+// 「最佳化材料 ›」被還在路上的一批改動擋下（zone_modes.js 的 sendToSearch，#1188 第 6 條）：那一批落地後平面圖檢查通過，
 // 訊息列換成成功的一句、上面那一支會把警示拿掉——被擋的那一次什麼都沒存、沒跳頁，那一句不能跟著不見。
 // 留到使用者下一次真的按到東西（滑鼠或鍵盤按出來的 click，落在控制項上；頁面程式自己發的不算）為止。整頁還鎖著的時候按的不算：
 // 那一下什麼都按不到（點擊落在頁面底層），那一批也還在路上，這時清掉、落地後就看不到了。換方案也清（重畫時看做法換過幾次）；

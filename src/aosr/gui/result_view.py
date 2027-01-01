@@ -15,6 +15,7 @@ from aosr.config.paths import config_path
 from aosr.gui.measured_view import MeasuredWallView, build_measured_view
 from aosr.gui.result_flutter import flutter_gap_text
 from aosr.gui.room_words import FOUR_WALLS, size_words, treated_words
+from aosr.gui.run_names import display_name
 from aosr.gui.wall_words import wall_words
 from aosr.gui.construction_notes_view import construction_notes as _construction_notes
 from aosr.gui import reference_only
@@ -43,7 +44,7 @@ from aosr.reporting.scheme import Scheme
 from aosr.search.labels import speaker_setup_text
 from aosr.scoring.contract import (
     CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload, QualityCategory,
-    ReverberationBand, ReverberationPayload,
+    ReverberationBand, ReverberationPayload, SchroederPosition,
 )
 from aosr.scoring.listening_area import listening_area_pair_deviations
 from aosr.scoring.listening_area_contract import DeviationAggregate
@@ -269,6 +270,7 @@ class ResultView(ViewModel):
     not_modeled: tuple[str, ...] = ()
     manual_checks: tuple[str, ...] = ()
     scheme_id: str
+    display_name: str  # 給人看的方案名；連結、檔名與歸屬一律用 scheme_id
     engine_commit: str
     # 主畫面只印前 7 碼，完整的留在 engine_commit。
     engine_commit_text: str
@@ -930,6 +932,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
     capabilities = capability_lists(load_capabilities(config_path("capabilities.toml")))
     research_notice = komatsu_research_notice(result.scheme.scene.surface_zones_by_wall, web=True)
     construction_notes = _construction_notes(result)
+    reverberation = _reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION), point_names)
     vpr_walls = reference_only.scheme_walls(result.scheme)
     vpr_block = reference_only.result_block(vpr_walls, {row.category: row.state for row in categories}, registry,
                                             result.scheme.purpose)
@@ -949,7 +952,7 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         ranking_approximation_text=furniture_ranking_note(tuple(_label(row.category) for row in categories
             if "furniture_model_approximate" in row.flags)),
         not_modeled=capabilities["not_modeled"], manual_checks=capabilities["manual_checks"],
-        scheme_id=result.scheme.scheme_id, engine_commit=result.engine_commit,
+        scheme_id=result.scheme.scheme_id, display_name=display_name(result.scheme.scheme_id), engine_commit=result.engine_commit,
         engine_commit_text=result.engine_commit[:7],
         run_date=result.run_date, timings=result.timings,
         timing_texts={name: _text(getattr(result.timings, name), "秒") for name in
@@ -962,26 +965,31 @@ def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> Re
         ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT,
         cost_note=COST_NOTE, categories=categories,
         alerts=seat_alerts, flutter_groups=flutter_groups, flutter_gap_text=flutter_gap_text(result),
-        reverberation=_reverberation(result, registry, ranked.get(QualityCategory.REVERBERATION), point_names),
+        reverberation=reverberation,
         reflections=_reflections(result, point_names),
         listening_area=_listening_area(result, quality_targets_path, registry, point_names),
         reference_only=vpr_block,
-        caveats=_caveats(categories, research_notice is not None, bool(construction_notes), vpr_block, registry),
+        caveats=_caveats(categories, research_notice, construction_notes, vpr_block, registry, reverberation.bands),
     )
 
 
-def _caveats(categories: tuple[CategoryView, ...], komatsu: bool, extrapolated: bool,
-             vpr_block: dict[str, object] | None, registry: QualityTargets) -> tuple[CaveatItem, ...]:
-    """第二層那幾條：各類的旗標併成一份，再加上整份結果那幾條（理想聲源每一份都有；其餘有才加）。"""
+def _caveats(categories: tuple[CategoryView, ...], notice: str | None, notes: tuple[str, ...],
+             vpr_block: dict[str, object] | None, registry: QualityTargets,
+             bands: tuple[ReverberationBandView, ...]) -> tuple[CaveatItem, ...]:
+    """第二層那幾條：各類的旗標併成一份，再加上整份結果那幾條（理想聲源每一份都有；其餘有才加）。
+    點開看的整句沿用各段原本那幾句，一字不改；跨過交界的是哪幾帶從殘響逐帶表來。"""
     extra = [result_caveat("ideal_source")]
     if vpr_block is not None:
         marked = vpr_block["categories"]
         assert isinstance(marked, list)
         extra.append(result_caveat("vpr_low_frequency", (str(item) for item in marked),
+                                   (str(vpr_block["sentence"]), str(vpr_block["why"])),
                                    band=f"{reference_only.registry_band_hz(registry):g}"))
-    if komatsu:
+    if notice is not None:
         lower = load_porous_model_ranges(config_path("porous_model_ranges.toml")).komatsu.measured_frequency_min_hz
-        extra.append(result_caveat("komatsu_range", lower=f"{lower:g}"))
-    if extrapolated:
-        extra.append(result_caveat("construction_notes"))
-    return result_caveats(((row.category, row.flags) for row in categories), extra)
+        extra.append(result_caveat("komatsu_range", lines=(notice,), lower=f"{lower:g}"))
+    if notes:
+        extra.append(result_caveat("construction_notes", lines=notes))
+    crossing = "、".join(band.center_text for band in bands if band.schroeder_position == SchroederPosition.CROSSING)
+    return result_caveats(((row.category, row.flags) for row in categories), extra,
+                          {"crossover_band": (f"這一份跨過的是 {crossing} 那幾帶。",)} if crossing else None)

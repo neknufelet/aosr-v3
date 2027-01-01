@@ -21,7 +21,7 @@ def test_the_right_column_has_eight_square_tabs_and_overview_is_first(
         try:
             page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
             tabs = page.locator("#result-tabs [data-tab]")
-            expect(tabs).to_have_text(["總覽", "頻響", "低頻", "反射", "衰減", "聽位", "不確定", "施工"])
+            expect(tabs).to_have_text(["總覽", "頻響", "低頻", "反射", "衰減", "聽位", re.compile(r"^不確定( [1-9]\d*)?$"), "施工"])
             expect(page.locator('#result-tabs [data-tab="build"]')).to_be_hidden()
             expect(page.locator('#result-tabs [data-tab="overview"]')).to_have_attribute("aria-selected", "true")
             expect(page.locator("#result-figures .rs-figure")).to_have_count(5)
@@ -56,7 +56,7 @@ def test_each_tab_shows_its_own_cards_and_chart(
             page.locator('#result-tabs [data-tab="reflect"]').click()
             assert cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)") == ["reflection", "flutter"]
             expect(page.locator("#reflect-chart")).to_be_visible()
-            expect(page.locator("#unsure-section")).to_be_visible()
+            expect(page.locator("#unsure-section")).to_be_hidden()  # 不確定自己一頁，別的分頁不再跟著重複一次
             expect(page.locator("#baseline-box")).to_be_hidden()
             assert cards.first.evaluate("node => getComputedStyle(node).borderTopWidth") == "0px"
 
@@ -68,7 +68,8 @@ def test_each_tab_shows_its_own_cards_and_chart(
             expect(page.locator("#rs-pane > .rs-cap").first).to_have_text(
                 re.compile(r"^主位聽到的低頻(，扣分看 30–250 Hz)? · 線越平、L 和 R 越貼近越好 · 不含幾何聲學$"))
             page.locator('#result-tabs [data-tab="response"]').click()
-            expect(page.locator("#rs-pane > .rs-cap").first).to_have_text("主位頻響 · 全頻 · 150 Hz 以上含幾何聲學")
+            expect(page.locator("#result-primary-word")).to_be_visible()
+            expect(page.locator("#rs-pane .rs-cap").first).to_have_text("150 Hz 以上含幾何聲學")
 
             page.locator('#result-tabs [data-tab="decay"]').click()
             assert cards.evaluate_all("nodes => nodes.map(node => node.dataset.key)") == ["reverberation"]
@@ -77,10 +78,7 @@ def test_each_tab_shows_its_own_cards_and_chart(
             expect(cards).to_have_count(0)
             expect(page.locator(".rs-grid")).to_be_hidden()
             expect(page.locator("#unsure-section")).to_be_visible()
-
-            page.locator('#result-tabs [data-tab="overview"]').click()
-            page.locator("#unsure-button").click()
-            expect(page.locator('#result-tabs [data-tab="unsure"]')).to_have_attribute("aria-selected", "true")
+            expect(page.locator(".rs-headrow")).to_be_hidden()
             assert errors == []
         finally:
             page.close()

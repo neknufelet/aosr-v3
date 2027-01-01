@@ -35,7 +35,7 @@ def test_the_result_list_link_asks_before_leaving_unsaved_edits(tmp_path: Path, 
         field.press("Tab")
         open_results(page)
         here = page.url
-        view = page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("link", name="看")
+        view = page.locator(f'#results-list tr[data-run-id="{run_id}"]').locator(".res-open")
         view.click()
         expect(page.locator("#leave-edits")).to_be_visible()
         page.get_by_role("button", name="取消").click()

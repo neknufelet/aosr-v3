@@ -161,8 +161,8 @@ def test_a_link_to_a_scheme_that_cannot_open_says_why_and_stays_off_the_zone_pag
 
 
 def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_path: Path, browser: Browser) -> None:
-    """帶著 ?zones=<名> 開頁，清單還沒載完就勾了沙發，那一筆改動還沒回來：輪到打開那一份時頁面正忙。這時不准開
-    「03 材料」——表單上還是範本，開了就是開在範本上。#1265 單元 5c 起開頁等那一筆回來才開那一份（門一直關著），
+    """帶著 ?zones=<名> 開頁，清單還沒載完頁面就鎖著做別的事：輪到打開那一份時頁面正忙。這時不准開
+    「03 材料」——表單上還沒有任何一份（#2262 起指名的那一份直接開，不先放範本）。#1265 單元 5c 起開頁等那一筆回來才開那一份（門一直關著），
     開好了才進它的那一頁。"""
     _prepare(tmp_path, SAMPLE)
     held: dict[str, Route] = {}
@@ -172,28 +172,25 @@ def test_a_link_arriving_while_the_form_is_busy_does_not_open_the_zone_page(tmp_
         page.add_init_script(FLAT_ZONE_VIEW)
         try:
             page.on("pageerror", lambda error: errors.append(str(error)))
-            # 結果清單那一支卡住：開頁停在「清單還沒載完」；表單改動那一支也卡住：頁面一直鎖著。
+            # 結果清單那一支卡住：開頁停在「清單還沒載完」；另外拿著鎖頁那道鎖不放：頁面一直鎖著。
             page.route("**/api/results", lambda route: held.__setitem__("results", route))
-            page.route("**/api/input-edit", lambda route: held.__setitem__("edit", route))
             page.goto(f"{base}/?zones={SAMPLE}", wait_until="commit")
             page.wait_for_function("document.querySelectorAll('#home-schemes .home-open').length > 0")
-            template = page.locator("#save-id").input_value()
-            assert template and template not in (SAMPLE, WHOLE)
-            # 開頁判定完之前第 1 段藏著、點不到（#1265 單元 5b 第二趟，審查第 5 條）：改由頁面程式放一張沙發（「＋ 家具」那一下的同一條路）。
-            page.evaluate("() => { action(() => editInput('furniture', 'sofa')); }")
-            page.wait_for_function("inputBusy")
-            while not {"results", "edit"} <= held.keys():
+            assert page.locator("#save-id").input_value() == ""
+            page.evaluate("() => { action(() => holdInput(() => new Promise(done => { window.letGo = done; }))); }")
+            page.wait_for_function("inputBusy && Boolean(window.letGo)")
+            while "results" not in held:
                 page.wait_for_timeout(20)
             held["results"].continue_()
             # #1265 單元 5c：開頁那道門等開好一份才開。那一筆還在路上時門照樣關著、旗子不設、那一頁不開，表單（藏著的）
-            # 還是範本；不把「上一個動作還沒做完」當成這一份打不開去開下一份。
+            # 還是空的；不把「上一個動作還沒做完」當成這一份打不開去開下一份。
             page.wait_for_timeout(500)
             assert page.evaluate("inputBusy") is True
             assert page.evaluate("document.body.dataset.inputStart") == "loading"
             assert page.evaluate("document.body.dataset.inputReady") is None
             expect(page.locator("#zone-page")).to_be_hidden()
-            expect(page.locator("#save-id")).to_have_value(template)
-            held["edit"].continue_()
+            expect(page.locator("#save-id")).to_have_value("")
+            page.evaluate("window.letGo()")
             # 那一筆回來之後才開帶名字的那一份，再進它的「03 材料」——從頭到尾沒有開在範本上。
             page.wait_for_function("document.body.dataset.inputReady === 'true'")
             _opened(page, SAMPLE)
@@ -224,7 +221,7 @@ def test_opening_a_saved_scheme_does_not_autosave_the_startup_edit_while_loading
 
         page.route("**/api/results", edit_before_results, times=1)
         page.route(f"**/api/schemes/{SAMPLE}/view", autosave_before_door_swings_arrive, times=1)
-        page.goto(f"{base}/?zones={SAMPLE}", wait_until="commit")
+        page.goto(f"{base}/?step=03", wait_until="commit")  # 沒指名：開頁先放範本（指名的那一份直接開，沒有範本可改，#2262）
         page.wait_for_function("document.body.dataset.inputReady === 'true'")
         assert view_reads == ["GET"]
         _on_zone_page(page, SAMPLE, SAMPLE_ROOM)
@@ -234,8 +231,7 @@ def test_opening_a_saved_scheme_does_not_autosave_the_startup_edit_while_loading
 
 def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, browser: Browser,
                                                                result: SchemeResult) -> None:
-    """結果頁「這一間的材料」：字不再寫第三階段搜尋，連到首頁帶名字的那條路，按下去進那一份的那一頁。
-    那個連結只在分區附表畫出來時才給；這裡的結果是整面牆的，附表那一支回覆用考卷自己編的一份（只為了讓它畫）。"""
+    """結果頁頂列的 03 材料（#2262）：每一份結果都有，按下去進那一份的 03。"""
     name = result.scheme.scheme_id
     _prepare(tmp_path, None)
     _write(tmp_path, result.scheme.model_dump(mode="json"))
@@ -251,13 +247,12 @@ def test_result_page_link_goes_to_the_zone_page_of_that_scheme(tmp_path: Path, b
         page.set_viewport_size({"width": 1440, "height": 900})
         page.route(f"**/api/results/{RUN_ID}/zones", answer)
         page.goto(f"{base}/results/{RUN_ID}", wait_until="networkidle")
-        link = page.locator("#next-materials")
+        link = page.locator(".app-steps a").nth(2)
         expect(link).to_be_visible()
-        expect(link).to_have_text("這一間的材料：每一面牆貼什麼")
-        expect(link).to_have_attribute("href", f"/?zones={name}")
-        assert _inside(page, "#next-materials")
+        expect(link).to_have_text("03材料")
+        assert _inside(page, ".app-steps a:nth-of-type(3)")
         link.click()
-        page.wait_for_url(f"{base}/?zones={name}")
+        page.wait_for_url(f"{base}/?step=03&scheme={name}")
         _opened(page, name)
         expect(page.locator("#zone-page")).to_be_visible()
         expect(page.locator("#zone-map")).to_be_visible()

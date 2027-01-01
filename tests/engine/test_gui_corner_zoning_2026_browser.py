@@ -128,7 +128,7 @@ def _drag(page: Page, corner: str, start: tuple[float, float], end: tuple[float,
     page.mouse.down()
     page.mouse.move(*pixel(end), steps=6)
     page.mouse.up()
-    expect(page.locator("#cut-title")).to_have_text("這一塊貼什麼？")
+    expect(page.locator("#cut-title")).to_have_text("這一塊用哪種材料？")
     with page.expect_response("**/api/corner-zone-cut") as response:
         page.locator("#cut-land").click()
     _cut_done(page)
@@ -275,7 +275,7 @@ def _set_modes(page: Page) -> None:
     page.locator("#zone-panel-backing-pick").select_option(backing[1])
     _settled(page)
     _apply(page)
-    expect(page.locator("#zone-result")).to_contain_text("1 對一起調")
+    expect(page.locator("#zone-result")).to_contain_text("左前斜牆、右前斜牆一起調")
     _tidy(page, "對稱配對")
     _shot(page, "03-corner-symmetry", ((1280, 800),))
     page.locator("#zone-symmetry-off").click()
@@ -452,7 +452,7 @@ def test_the_build_list_has_one_row_for_the_treated_corner_zones(tmp_path: Path,
 
             page.route(f"**/api/results/{RUN_ID}/zones/baseline", held)
             page.goto(f"{base}/results/{RUN_ID}", wait_until="domcontentloaded")
-            expect(page.locator("#result-overview")).to_contain_text("貼 2 塊（3.1 m²）", timeout=120_000)
+            expect(page.locator("#result-overview")).to_contain_text("貼 2 塊　3.1 m²", timeout=120_000)
             page.locator("button[role=tab][data-tab=build]").click()
             rows = page.locator("#build-list tr")
             expect(rows).to_have_count(2)

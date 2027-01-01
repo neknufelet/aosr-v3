@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Page, Request, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from tests.engine._input_page_steps import close_results, open_other_schemes, open_results, open_scheme
+from tests.engine._input_page_steps import close_results, delete_button, open_other_schemes, open_results, open_scheme
 from tests.engine.test_gui_archive import _bundle
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine._input_step import in_step, show_step
@@ -220,7 +222,7 @@ def test_the_gate_stays_shut_until_the_latest_scheme_is_on_the_form(tmp_path: Pa
 
 
 def test_a_running_calculation_is_picked_up_while_the_latest_scheme_opens(tmp_path: Path, browser: Browser) -> None:
-    """開頁時有一份在算、但最近存的是另一份：開最近那一份，進度照接回、寫的是在算的那一份的名字，停止鈕在頁底那一行。"""
+    """開頁時有一份在算、但最近存的是另一份：開最近那一份，進度照接回、寫的是在算的那一份的名字，計時與停止在頂列那一格。"""
     script = tmp_path / "sleep-runner.py"
     script.write_text("import time\ntime.sleep(60)\n")
     with _serve(tmp_path, (sys.executable, str(script))) as base:
@@ -235,9 +237,10 @@ def test_a_running_calculation_is_picked_up_while_the_latest_scheme_opens(tmp_pa
                 page = watched.page
                 _opened(page, LATEST)
                 page.wait_for_function("() => !document.querySelector('#stop').disabled")
-                expect(in_step(page, "#run-state")).to_be_visible()
-                expect(in_step(page, "#run-state")).to_contain_text("busy-room")
-                expect(in_step(page, "#followed-stop #stop")).to_be_visible()
+                chip = page.locator("#top-calc")
+                expect(chip).to_contain_text(re.compile(r"單次計算中busy-room\d+ 秒"))
+                expect(chip.get_by_role("button", name="停止計算 busy-room")).to_be_visible()
+                expect(in_step(page, "#run-state")).to_be_hidden()  # 計時與停止只有頂列那一處
                 expect(page.locator("#save-state")).to_have_text("都存好了")
                 shots = os.environ.get("AOSR_SHOTS")
                 if shots:
@@ -385,7 +388,7 @@ def test_an_empty_screen_with_results_opens_the_drawer_from_the_card(tmp_path: P
         link.click()
         for run_id in ("4" * 32, "5" * 32):
             page.once("dialog", lambda dialog: dialog.accept())
-            page.locator(f'#results-list tr[data-run-id="{run_id}"]').get_by_role("button", name="刪掉").click()
+            delete_button(page.locator(f'#results-list tr[data-run-id="{run_id}"]')).click()
             expect(page.locator(f'#results-list tr[data-run-id="{run_id}"]')).to_have_count(0)
         empty = page.locator("#results-empty")
         expect(empty).to_be_visible()
@@ -413,3 +416,44 @@ def test_the_whole_page_with_a_zoned_scheme_fits_in_two_screens(tmp_path: Path, 
         height = page.evaluate("document.documentElement.scrollHeight")
         assert height <= 2 * 900, f"整頁 {height} 像素，{height / 900:.2f} 屏"
         _assert_quiet(watched)
+
+
+@pytest.mark.parametrize(("query", "asked"), [(f"scheme={OLDEST}", 0), (f"zones={OLDEST}", 0), ("step=03", 4), ("scheme=ghost-room", 4)])
+def test_a_named_scheme_is_not_kept_waiting_by_the_startup_template(tmp_path: Path, browser: Browser, query: str, asked: int) -> None:
+    """#2262：網址指名的那一份在：開頁不拿開機範本去問預覽、平面圖、檢查、限制，四條路問的都是那一份。沒指名、或指名的不在，
+    照舊先問範本一輪。"""
+    paths = ("/api/input-preview", "/api/plan", "/api/validate", "/api/zone-limits")
+    with _serve(tmp_path) as base:
+        _three(tmp_path, base)
+        template = _template(base)["scheme_id"]
+        with _open(browser, "about:blank", viewport_width=1440) as watched:
+            page, seen = watched.page, list[tuple[str, str]]()
+
+            def note(request: Request) -> None:
+                path = urlsplit(request.url).path
+                if path in paths:
+                    seen.append((path, f'"{template}"' in (request.post_data or "") and "template" or "saved"))
+            page.on("request", note)
+            page.goto(f"{base}/?{query}")
+            _opened(page, LATEST if asked else OLDEST)
+            page.wait_for_load_state("networkidle")
+            assert len({path for path, whose in seen if whose == "template"}) == asked, seen
+            assert {path for path, whose in seen if whose == "saved"} == set(paths), seen
+            _assert_quiet(watched)
+
+
+def test_a_named_scheme_that_cannot_be_read_still_falls_back(tmp_path: Path, browser: Browser) -> None:
+    """#2262：直接開的那一份檔壞了：照舊講原因、開最近那一份；全都打不開就進空畫面。"""
+    with _serve(tmp_path) as base:
+        for broken in ((OLDEST,), (OLDEST, MIDDLE, LATEST)):
+            _three(tmp_path, base, broken)
+            with _open(browser, f"{base}/?scheme={OLDEST}", viewport_width=1440) as watched:
+                page = watched.page
+                if len(broken) == 1:
+                    _opened(page, LATEST)
+                    expect(page.locator("#open-note")).to_contain_text(f"沒有打開「{OLDEST}」：")
+                    expect(page.locator("#open-note")).not_to_contain_text("重新載入")
+                else:
+                    page.wait_for_function("document.body.dataset.inputStart === 'empty'")
+                    expect(page.locator("#empty-list-note")).to_contain_text("3 份方案都打不開")
+                assert watched.page_errors == []

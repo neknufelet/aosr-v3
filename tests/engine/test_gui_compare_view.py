@@ -3,29 +3,44 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
+from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from typing import cast
 
+import numpy as np
 import pytest
+from pydantic import BaseModel
+from starlette.testclient import TestClient
 
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point, Room
-from aosr.gui.app import STATIC
+from aosr.gui.app import STATIC, GuiHandlers, GuiSettings, create_app
 from aosr.gui.compare_view import (
     CompareView, _changed_keys, _ranked_status, _review_text, _table, build_compare_view, curves_csv,
     scheme_differences, summary_csv)
+from aosr.gui.display_smoothing import WIDTHS, smoothed_document
 from aosr.gui.labels import DIRECTIONS, LISTENING_POINTS, SPEAKERS
 from aosr.gui.problem_text import field_name
+from aosr.materials.construction_models import AirLayer, MountedOnWall, SurfaceMaterial
+from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.compare import compare_results, comparison_problems
-from aosr.reporting.result import SchemeResult
+from aosr.reporting.evaluation import LoadedResult, ResultStanding
+from aosr.reporting.result import SchemeResult, save_result
 from aosr.gui.result_view import LABELS, FrequencyPoint, FrequencyResponse, build_result_view
 from aosr.reporting.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking_models import RankableRow
 from aosr.scoring.recommendation import ReviewStatus
+from aosr.scoring.timbre import _smooth_energy
+from tests.engine._gui_best_cases import run_in_page
+from tests.engine._zone_result_cases import mounted, original_x0
+from tests.engine._zoned_report_cases import split_x0, with_x0
 from tests.engine.test_scheme_pipeline import (
     _scheme, shared_control_result, shared_control_scheme_result)
 
@@ -227,6 +242,107 @@ def test_change_labels_use_display_names(pair: tuple[SchemeResult, SchemeResult]
     assert labels["receiver_set.points.sofa-2"] == "座位 sofa-2"
     assert not [label for label in labels.values()
                 if re.search(rf"\b({channel.speaker_id}|{point.receiver_id})\b", label)]
+
+
+def _brief(a: Scheme, b: Scheme, library: Sequence[LibraryEntry] | None = None) -> list[str]:
+    """簡要版印出來的樣子：「哪裡：改了什麼」。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    return [f"{item.label}：{item.text}" for item in brief_changes(a, b, builtin_entries() if library is None else library)]
+
+
+def _pasted(thickness_m: float, gap_m: float = 0.0, flow: float = 19100.0) -> MountedOnWall:
+    """貼在小房原牆上的一層棉；流阻 19100 就是材料庫的 48K 玻璃棉。"""
+    plain = mounted(original_x0(), thickness_m)
+    porous = plain.layers[0].model_copy(update={"flow_resistivity_pa_s_m2": flow, "flow_resistivity_source": "density_table"})
+    return plain.model_copy(update={"layers": (porous, *((AirLayer(thickness_m=gap_m),) if gap_m else ()))})
+
+
+def _front(a: SurfaceMaterial, b: SurfaceMaterial) -> Scheme:
+    """前牆切 a、b 兩區各貼什麼的小房。"""
+    return with_x0(split_x0(a, b))
+
+
+def test_the_brief_says_one_plain_sentence_per_changed_zone() -> None:
+    """派工單的例子：原牆 → 玻璃棉 10 公分，離牆 2 公分；沒變的區不印，搜尋留下的浮點尾巴不印。"""
+    wall = original_x0()
+    before, after = _front(wall, wall), _front(_pasted(0.09999999999999998, 0.01999999999999999), wall)
+    assert _brief(before, after) == ["前牆 a：原牆 → 48K 玻璃棉 10 公分，離牆 2 公分"]
+    assert _brief(after, before) == ["前牆 a：48K 玻璃棉 10 公分，離牆 2 公分 → 原牆"]
+    assert _brief(after, after) == []
+    assert _brief(_front(_pasted(0.1), wall), _front(_pasted(0.1, 0.05), _pasted(0.05))) == [
+        "前牆 a：48K 玻璃棉 10 公分，直接貼牆 → 48K 玻璃棉 10 公分，離牆 5 公分", "前牆 b：原牆 → 48K 玻璃棉 5 公分，直接貼牆"]
+    # 對不到材料庫的寫種類與公分；自己材料庫的照自己取的名字；收位後看不出差別的照實說。
+    assert _brief(before, _front(_pasted(0.08, flow=23456.0), wall)) == ["前牆 a：原牆 → 纖維棉 8 公分，直接貼牆"]
+    assert _brief(_front(_pasted(0.05), wall), _front(_pasted(0.0500001), wall)) == [
+        "前牆 a：48K 玻璃棉 5 公分，直接貼牆 → 48K 玻璃棉 5 公分，直接貼牆（只差細部參數，看技術細節）"]
+
+
+def test_the_brief_covers_resplit_walls_zone_moves_and_points() -> None:
+    wall = original_x0()
+    split = _front(_pasted(0.1, 0.02), wall)
+    document = split.model_dump(mode="json")
+    document["scene"]["surface_zones_by_wall"]["x0"] = [{"area": "whole_wall", "material": wall.model_dump(mode="json")}]
+    assert _brief(Scheme.model_validate(document), split) == [
+        "前牆：整面一區 → 分成 2 區（b 沒換材料）", "前牆 a：原牆 → 48K 玻璃棉 10 公分，離牆 2 公分"]
+    speaker = next(iter(split.speakers))
+    spot = split.speakers[speaker]
+    moved = split.model_copy(update={"speakers": {**split.speakers, speaker: Point(spot.x + 0.1, spot.y + 0.3000000000000001, spot.z)}})
+    line, = _brief(split, moved)
+    assert re.fullmatch(r"\S+：x [0-9.]{1,5} → [0-9.]{1,5} 公尺、y [0-9.]{1,5} → [0-9.]{1,5} 公尺", line), line
+
+
+def _table_rows(a: Scheme, b: Scheme) -> list[list[str]]:
+    """「改了哪裡」那張對照表印出來的列：伺服器給的逐區改動，交給 compare.js 自己那幾支併列、縮寫。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    changes = [item.model_dump(mode="json") for item in brief_changes(a, b, builtin_entries())]
+    rows = run_in_page(("frequency_chart.js", "compare.js"),
+                       "return mergedChanges(given).map((items) => [placesText(items), ...(items[0].a ? shortPair(items[0]) : [items[0].text])]);", changes)
+    assert isinstance(rows, list)
+    return rows
+
+
+def _walls(**materials: tuple[SurfaceMaterial, SurfaceMaterial]) -> Scheme:
+    """指名的幾面牆各切 a、b 兩區、各貼什麼的小房；切法都照前牆那一種（四面的寬不一樣，只看字，不拿去算）。"""
+    base = _front(original_x0(), original_x0())
+    zones = dict(base.scene.surface_zones_by_wall or {})
+    for wall, (a, b) in materials.items():
+        zones[wall] = split_x0(a, b)
+    return base.model_copy(update={"scene": base.scene.model_copy(update={"surface_zones_by_wall": zones})})
+
+
+def test_zones_changed_the_same_way_share_one_short_row() -> None:
+    """改法一樣的幾區併成一列（後牆 a、b；左右牆 b），改法不同的各一列；兩邊只差離牆多遠時 B 寫「同款」。
+    伺服器逐區給的那幾條一條都沒少：併列只在畫面上，逐區明細照原樣列。"""
+    from aosr.gui.compare_brief import brief_changes
+
+    wall = original_x0()
+    thin, apart = _pasted(0.05), _pasted(0.05, 0.1)
+    before = _walls(xL=(wall, wall), y0=(wall, thin), yL=(wall, thin))
+    after = _walls(xL=(_pasted(0.1), _pasted(0.1)), y0=(wall, apart), yL=(wall, apart))
+    assert _table_rows(before, after) == [
+        ["後牆 a、b", "原牆", "48K 玻璃棉 10 公分，直接貼牆"],
+        ["左右牆 b", "48K 玻璃棉 5 公分，直接貼牆", "同款，離牆 10 公分"]]
+    changes = brief_changes(before, after, builtin_entries())
+    assert [(item.label, item.place, item.zone) for item in changes] == [
+        ("後牆 a", "後牆", "a"), ("後牆 b", "後牆", "b"), ("左牆 b", "左牆", "b"), ("右牆 b", "右牆", "b")]
+    # 兩欄就是原句拆成兩半，水平範圍與高度是那一區自己的。
+    assert all(f"{item.a} → {item.b}" == item.text and item.u_text and item.v_text for item in changes)
+    assert changes[0].u_text != changes[1].u_text and changes[0].v_text == changes[1].v_text
+    # 左右換的不是同一區就不併；改法不同也不併。
+    lopsided = _walls(xL=(wall, wall), y0=(wall, apart), yL=(apart, thin))
+    assert [row[0] for row in _table_rows(before, lopsided)] == ["左牆 b", "右牆 a"]
+
+
+def test_rows_that_cannot_be_split_keep_the_whole_sentence() -> None:
+    """一句裡不只一個箭頭（喇叭兩個座標都搬了）拆不成 A、B 兩欄：整句照印，不硬拆；同一種搬法也不跟別項併。"""
+    split = _front(_pasted(0.1, 0.02), original_x0())
+    speaker = next(iter(split.speakers))
+    spot = split.speakers[speaker]
+    moved = split.model_copy(update={"speakers": {**split.speakers, speaker: Point(spot.x + 0.1, spot.y + 0.3, spot.z)}})
+    (place, sentence), = _table_rows(split, moved)
+    assert f"{place}：{sentence}" == _brief(split, moved)[0]
 
 
 def test_changed_keys_follow_position_changes(pair: tuple[SchemeResult, SchemeResult]) -> None:
@@ -572,6 +688,25 @@ def test_verdict_gap_is_the_difference_of_the_printed_totals(
     assert table.verdict_text == "B 比較好：總代價比 A 低 0.354"
 
 
+def test_only_a_real_winner_gets_the_bold_headline_and_the_marked_row() -> None:
+    """分得出哪一份比較好，標題才加粗、那一份的整列才標記；總代價相同、或不能比時兩份都不標、標題是一般字，不像在報好消息。
+    標記不只靠顏色：那一列自己的樣式是加粗字與粗底線。"""
+    seen = run_in_page(("frequency_chart.js", "compare.js"), """
+        const row = {scheme_id: "x", fingerprint_text: "", engine_text: ""};
+        return given.map(([better, verdict]) => {
+          view = {a: row, b: row, version_text: "", ideal_source_note: "", vpr_text: "", pending_text: "", ranking_approximation_text: "",
+            table: {better, same_table: true, verdict_text: verdict, reason_text: "", review_text: "", calibration_text: "", a_cell: "1.5", b_cell: "1.5"}};
+          drawIdentity(); drawSummary();
+          return [$("table-verdict").textContent, ...["table-verdict", "table-a", "table-b"].map((id) => $(id).className)];
+        });""", [["a", "A 比較好：總代價比 B 低 0.5"], ["same", "兩份總代價相同，分不出哪一份比較好"], ["b", "B 比較好：總代價比 A 低 0.5"], ["", ""]],
+        page="/compare/aaaa/bbbb", html="compare.html")
+    assert seen == [["A 的總代價低 0.5", "decided", "better", ""], ["兩份總代價相同，分不出哪一份比較好", "", "", ""],
+                    ["B 的總代價低 0.5", "decided", "", "better"], ["不列總代價", "", "", ""]]
+    styles = (STATIC / "compare.css").read_text("utf-8")
+    marked = re.search(r"#compare-summary #totals p\.better\{([^}]*)\}", styles)
+    assert marked is not None and {"border-bottom:3px solid var(--ink)", "font-weight:700"} <= set(marked[1].split(";"))
+
+
 def test_category_rows_mark_lower_cost_and_ties_by_printed_text(
         pair: tuple[SchemeResult, SchemeResult]) -> None:
     # 每一類代價越低越好，伺服器判哪一份較好；印出來一樣（看不到的小數位不同）就寫相同，缺代價不判。
@@ -692,6 +827,15 @@ def test_verdict_carries_review_warning_and_not_final(pair: tuple[SchemeResult, 
     assert neither.startswith("兩份目前都沒有產生複核警戒")
     assert all(text.endswith("兩份都還不能當最終推薦") for text in (only_a, only_b, neither))
     assert all(word not in text + neither for word in ("通過", "沒有問題", "pending", "review"))
+    # 比較頁左欄把這幾種句型縮短（compare.js 的 shorter）：警戒在哪幾類、哪一份比較好、差多少都照原句，一個字不多判。
+    names, gap = "、".join(order), re.fullmatch(r"([AB]) 比較好：總代價比 [AB] 低 (\S+)", view.table.verdict_text)
+    assert gap is not None
+    equal = "兩份總代價相同，分不出哪一份比較好"
+    assert run_in_page(("frequency_chart.js", "compare.js"), "return given.map(shorter);", [
+        view.table.verdict_text, _review_text(row_b, row_b), only_a, only_b, neither, view.table.calibration_text, equal, ""]) == [
+        f"{gap[1]} 的總代價低 {gap[2]}", f"兩份都待複核，暫不能定案。{names}還有警戒。",
+        f"A 待複核，暫不能定案。A 的{re.split('[（）]', only_a)[1]}還有警戒。", f"B 待複核，暫不能定案。B 的{re.split('[（）]', only_b)[1]}還有警戒。",
+        "目前沒有產生複核警戒；還不能當最終推薦。", "評分標準尚未校準，只能比高低，不能判定合格。", equal, ""]
     # 摘要 CSV 也帶這一句；不列總代價（不同表）時不寫。
     csv_rows = list(csv.reader(io.StringIO(summary_csv(view).removeprefix("﻿"))))
     assert ["複核與推薦", text] in csv_rows
@@ -781,3 +925,76 @@ def test_b_l2_sampling_axis_difference_names_the_measurement(
     assert "取樣軸" in view.table.reason_text
     assert "量法不同" in view.table.reason_text
     assert "壞掉" in view.table.reason_text
+
+
+# ---- 顯示平滑：收得下的曲線，畫出來的一定是有限的數字（#2263） ----
+
+ONE_STEP = [1024.0, 1024.0000000000002]  # 兩個不同的頻率，取對數後是同一個數
+
+
+@pytest.mark.parametrize(("frequencies", "curve", "expected"), [
+    ([100.0, 200.0], [0.0, -4000.0], [0.0, -4000.0]),  # 各自成窗，高低差大到整條一起扣會變成 0
+    (ONE_STEP, [1.5, 1.5], [1.5, 1.5]),  # 整條沒有寬度
+    (ONE_STEP, [0.0, -4000.0], [10.0 * math.log10(0.5)] * 2),  # 沒有寬度又高低差極大：一點一票
+    ([*ONE_STEP, 2048.0], [0.0, -4000.0, -4000.0], [-4000.0] * 3),  # 視窗裡最大的那一點剛好沒有寬度
+    ([*ONE_STEP, 2048.0], [None, -4000.0, 999_999.0], [None, -4000.0, 999_999.0]),
+], ids=["wide-range", "one-step", "one-step-wide-range", "loudest-has-no-width", "gap-and-extremes"])
+def test_the_drawn_smoothing_is_always_a_finite_number(tmp_path: Path, frequencies: list[float], curve: list[float | None],
+                                                       expected: list[float | None]) -> None:
+    with TestClient(create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path)), base_url="http://localhost",
+                    raise_server_exceptions=False) as client:
+        for width in WIDTHS:
+            answer = client.post("/api/frequency-smoothing", json={"width": width, "frequencies_hz": frequencies, "curves": [curve]})
+            assert answer.status_code == 200, (width, answer.text)
+            assert answer.json()["curves"][0] == pytest.approx(expected, abs=1e-9), width
+
+
+def test_ordinary_uneven_curves_are_smoothed_as_before() -> None:
+    """一般的不等距曲線跟原本的算法（整條一起扣最大值、直接用計分那一支）差不到一兆分之一 dB。"""
+    frequencies = np.cumsum(np.random.default_rng(2270).uniform(0.05, 9.0, 900)) + 18.0
+    levels = 80.0 + 25.0 * np.sin(frequencies / 7.0) - 30.0 * np.exp(-((frequencies - 300.0) / 2.0) ** 2)
+    for width, octave in WIDTHS.items():
+        top = levels.max()
+        before = top + 10.0 * np.log10(_smooth_energy(np.log2(frequencies), 10.0 ** ((levels - top) / 10.0), octave))
+        now, = smoothed_document({"width": width, "frequencies_hz": frequencies.tolist(), "curves": [levels.tolist()]})
+        assert np.abs(np.asarray(now, dtype=float) - before).max() < 1e-12, width
+
+
+# ---- 共用的讀回結果：誰都改不到下一個人拿到的那一份（#2261） ----
+
+
+def _loose(value: object, where: str = "") -> list[str]:
+    """還能就地改的容器在哪幾格。"""
+    if isinstance(value, BaseModel):
+        return [found for name, item in value.__dict__.items() for found in _loose(item, f"{where}.{name}")]
+    if type(value) in {dict, list, set}:
+        return [where]
+    if isinstance(value, dict):
+        return [found for key, item in value.items() for found in _loose(item, f"{where}[{key}]")]
+    if isinstance(value, list | tuple):
+        return [found for item in value for found in _loose(item, f"{where}[]")]
+    return []
+
+
+def test_the_stored_copy_and_the_shell_around_it_cannot_be_edited(tmp_path: Path, pair: tuple[SchemeResult, SchemeResult]) -> None:
+    """走網頁讀結果的那一條路：存檔那一份的方案、外層的 ``loaded`` 都改不動，下一次讀回跟檔案一模一樣。"""
+    path, targets = tmp_path / "results" / f"{'a' * 32}.json", config_path("quality_targets.toml")
+    path.parent.mkdir()
+    save_result(pair[0], path)
+    handlers = GuiHandlers(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, startup_physics_identity=pair[0].physics_identity))
+    opened = handlers._open_result(path, targets)
+    saved, standing, on_disk = opened.saved(), opened.loaded.standing, path.read_bytes()
+    assert saved is not None and saved == SchemeResult.model_validate_json(on_disk)
+    speakers = cast(dict[str, object], saved.scheme.speakers)
+    edits: tuple[Callable[[], object], ...] = (speakers.clear, lambda: speakers.update(left=None), lambda: speakers.popitem())
+    for edit in edits:
+        with pytest.raises(TypeError, match="不能就地改"):
+            edit()
+    swapped = LoadedResult(pair[1], ResultStanding.NEEDS_PHYSICS, pair[1].candidate)
+    for name, other in (("loaded", swapped), ("saved", lambda: pair[1]), ("view", None), ("extra", 1)):
+        with pytest.raises(AttributeError):
+            setattr(opened, name, other)
+    assert _loose(saved) == []
+    again = handlers._open_result(path, targets)
+    assert again is opened and again.loaded.standing is standing and again.loaded.result.scheme == pair[0].scheme
+    assert again.saved() == SchemeResult.model_validate_json(on_disk) and path.read_bytes() == on_disk

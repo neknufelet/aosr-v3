@@ -1,6 +1,6 @@
 """#1265 單元 6 之二：頁底兩顆按之前也檢查，不過就停在問題上；鎖住的方案、空畫面下頂條那一句；整頁高度。
 
-「照現在牆上貼的算一次」平面圖不過、「交給程式最佳化 ▸」超過限制：不送（沒有存檔、沒有開算請求），頁面捲到問題那裡，
+「照現況算一次」平面圖不過、「最佳化材料 ›」超過限制：不送（沒有存檔、沒有開算請求），頁面捲到問題那裡，
 焦點放在頂條那一顆字（名字念得出原因）。哪一顆擋哪一種照原本的規則：平面圖問題兩顆都擋、限制只擋搜尋。
 方案、設計設定、結果都是考卷自己編的。"""
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _bottom(page: Page) -> None:
 
 
 def test_calculate_with_a_plan_problem_sends_nothing_and_stops_at_the_problem(tmp_path: Path, browser: Browser) -> None:
-    """平面圖不過時按「照現在牆上貼的算一次」：不存、不開算；捲回第 1 段平面圖，焦點在頂條「平面圖幾條問題」那一顆。"""
+    """平面圖不過時按「照現況算一次」：不存、不開算；捲回第 1 段平面圖，焦點在頂條「平面圖幾條問題」那一顆。"""
     _room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page
@@ -115,7 +115,7 @@ def _search_room(tmp_path: Path) -> None:
 
 
 def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_path: Path, browser: Browser) -> None:
-    """改了上限、限制判決還在路上就按「交給程式最佳化 ▸」（那時鈕還按得下）：判決回來是超過，不存、不跳；
+    """改了上限、限制判決還在路上就按「最佳化材料 ›」（那時鈕還按得下）：判決回來是超過，不存、不跳；
     選天花那一面、捲到標紅的那一塊，焦點在頂條「幾條超過限制」那一顆。"""
     _search_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
@@ -144,7 +144,7 @@ def test_search_with_limits_over_sends_nothing_and_stops_at_the_red_zone(tmp_pat
 
 
 def test_calculate_is_not_held_back_by_limits_and_search_is_held_back_by_a_plan_problem(tmp_path: Path, browser: Browser) -> None:
-    """規則照舊：超過限制時「照現在牆上貼的算一次」照樣存、照樣開算；平面圖不過時「交給程式最佳化 ▸」也不送、停在平面圖。"""
+    """規則照舊：超過限制時「照現況算一次」照樣存、照樣開算；平面圖不過時「最佳化材料 ›」也不送、停在平面圖。"""
     _search_room(tmp_path)
     with _serve(tmp_path) as base, _open(browser, base, viewport_width=1440) as watched:
         page = watched.page

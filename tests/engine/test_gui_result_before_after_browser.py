@@ -283,6 +283,7 @@ def test_open_details_identify_the_opened_result_when_an_alternate_is_selected(
         opened = page.get_by_role("radio", name="B 組")
         expect(opened).to_be_checked(timeout=60_000)
         page.locator("#result-more-open").click()
+        page.get_by_role("menuitem", name="各類結果", exact=True).click()
         details = page.locator("#result-more")
         expect(details).to_be_visible()
         page.get_by_role("radio", name="A 組").check()
@@ -292,6 +293,7 @@ def test_open_details_identify_the_opened_result_when_an_alternate_is_selected(
         _screenshot(page, "03-備選與當次明細.png")
         page.locator("#result-more-close").click()
         page.locator("#result-more-open").click()
+        page.get_by_role("menuitem", name="各類結果", exact=True).click()
         expect(scope).to_be_visible()
         expect(page.get_by_role("radio", name="A 組")).to_be_checked()
         opened.check()
@@ -329,9 +331,10 @@ def test_clicking_a_row_opens_that_run_and_checks_only_choose_comparison(
         before = page.url
         rows.first.get_by_role("checkbox").check()
         rows.last.get_by_role("checkbox").check()
-        assert page.url == before
+        assert page.url.split("&a=")[0] == before  # 勾的 A、B 記進網址（#2262），還在同一頁
         expect(page.locator("#compare-go")).to_have_attribute(
-            "href", f"/compare/{rows.first.get_attribute('data-run-id')}/{rows.last.get_attribute('data-run-id')}")
+            "href", f"/compare/{rows.first.get_attribute('data-run-id')}/{rows.last.get_attribute('data-run-id')}"
+            f"?scheme={page.evaluate('openedId')}")
         if check_text:
             expect(rows.first).not_to_contain_text("跟現在相同")
             expect(rows.last).not_to_contain_text("物理改過")

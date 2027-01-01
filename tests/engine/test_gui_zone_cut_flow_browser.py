@@ -91,7 +91,7 @@ def test_the_right_column_says_one_thing_for_each_moment() -> None:
                  ["guide", {"landed": [{"name": "A-3"}, {"name": "A-4"}], "changed": True}])
     words = [[button[1] for button in cast(list[list[str]], item["buttons"])] for item in said]
     assert [item["title"] for item in said] == [START, ASK, ASK, ASK, ASK, "切好 2 塊：A-3、A-4"]
-    assert words == [["示範切一塊", "取消切區"], *[["先切下來，再切一塊", "清掉框"]] * 4, ["切好了，選貼什麼", "全部取消"]]
+    assert words == [["示範切一塊", "取消切區"], *[["先切下來，再切一塊", "清掉框"]] * 4, ["切好了，選材料", "全部取消"]]
     assert [item["kinds"] for item in said] == [False, True, True, True, True, False]
     assert [item["off"] for item in said] == [False, False, False, True, True, False]
     assert said[2]["note"] == "會把 A-1 切開、整塊換掉 A-2。" and "C-3（門）" in cast(str, said[3]["note"])
@@ -146,7 +146,7 @@ def test_the_right_column_follows_the_box_until_done_selects_everything_cut(shar
         expect(corner).to_have_text("取消切區")
         frozen("")
         assert "切區中" not in page.locator("#zone-page").inner_text()
-        page.locator("#cut-demo").click()  # 示範：框自己長好，停在「這一塊貼什麼」，還沒切
+        page.locator("#cut-demo").click()  # 示範：框自己長好，停在「這一塊用哪種材料」，還沒切
         title(page, ASK)
         expect(corner).to_have_text("切好了")
         frozen("還有一個框沒切下來。")
@@ -161,7 +161,7 @@ def test_the_right_column_follows_the_box_until_done_selects_everything_cut(shar
         land(page, 2)
         both = sorted(page.evaluate(NAMES, ["x0/z3", "x0/z4"]))
         title(page, f"切好 2 塊：{'、'.join(both)}")
-        assert [page.locator("#cut-finish").inner_text(), page.locator("#cut-undo-all").inner_text()] == ["切好了，選貼什麼", "全部取消"]
+        assert [page.locator("#cut-finish").inner_text(), page.locator("#cut-undo-all").inner_text()] == ["切好了，選材料", "全部取消"]
         page.locator("#cut-undo").click()  # 只退一刀
         _cut_done(page)
         expect(page.locator("#cut-title")).to_have_text(re.compile("^切好 1 塊："))

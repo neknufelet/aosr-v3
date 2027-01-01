@@ -2,23 +2,45 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import io
 import json
+import os
 import re
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields, is_dataclass
+from datetime import date
 from pathlib import Path
+from typing import ParamSpec, TypeVar
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
+from tests.engine._gui_best_cases import renamed, run_in_page
 from tests.engine._gui_cache import gui_startup_identity_memo
-from aosr.gui.app import RUN_ID, GuiHandlers, GuiSettings, _result_paths, create_app
+from aosr.config.capabilities import load_capabilities
+from aosr.config.directivity_defaults import load_directivity_defaults
+from aosr.config.paths import config_path
+from aosr.geometry.shoebox import Point
+from aosr.gui.app import RUN_ID, STATIC, GuiHandlers, GuiSettings, _result_paths, create_app
+from aosr.gui.caveats import result_caveat
 from aosr.gui.jobs import JobManager, ResultStatus
 from aosr.gui.result_list import ResultList, ResultSummary, SchemeLookup
 from aosr.gui.result_view import ResultView, build_result_view
+from aosr.gui.zone_design import DesignSettings
+from aosr.gui.zone_result import derive_baseline, original_walls
+from aosr.materials.construction_models import ConstantImpedance
+from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.evaluation import LoadedResult, ResultStanding
+from aosr.reporting.scheme import Scheme, pair_input_document
+from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
+from aosr.scoring.contract import CandidateEvaluation
 from tests.engine.test_scheme_pipeline import shared_control_result
 
 
@@ -458,3 +480,576 @@ def test_result_api_returns_raw_reflection_level_db_matching_display_text(
                 assert view_path["level_text"] == _fixed(view_path["level_db_raw"], 1, "dB")
                 checked += 1
     assert checked > 0
+
+
+# ---- #2261：結果頁、逐區結果與比較頁共用一份讀回；檢查類路由不佔主迴圈 ----
+
+DESIGN, ORIGINAL_WALLS = "d" * 32, "e" * 32
+
+
+def _moved_to(result: SchemeResult, scheme: Scheme) -> SchemeResult:
+    """把控制組那一份換成另一份方案的結果：每一對的輸入照產品自己的寫法重排，聲場沿用（這裡不看數字對不對，只看讀幾次、答案一不一樣）。"""
+    receivers = {point.receiver_id: Point(*point.position_m) for point in scheme.receiver_set.points}
+    pairs = tuple(pair.model_copy(update={"input_document": pair_input_document(
+        scheme, scheme.speakers[pair.speaker_id], receivers[pair.receiver_id], pair.input_document["source_model"])})
+        for pair in result.pairs)
+    return result.model_copy(update={
+        "scheme": scheme, "pairs": pairs, "candidate": CandidateEvaluation.model_validate_json(
+            result.candidate.model_dump_json().replace(f'"{result.scheme.scheme_id}"', f'"{scheme.scheme_id}"'))})
+
+
+@pytest.fixture(scope="module")
+def zoned_pair(result: SchemeResult) -> tuple[SchemeResult, SchemeResult, Scheme]:
+    """x 起點牆切兩區、只換一區的設計，產品推出來的原牆基準，和設計指的原方案。"""
+    capabilities = load_capabilities(config_path("capabilities.toml"))
+    directivity = load_directivity_defaults(config_path("directivity_defaults.toml"))
+    original = result.scheme.model_copy(update={"scheme_id": "cache-original"})
+    room, numbers = original.scene.room_m, original.scene.impedance_pa_s_per_m_by_wall
+    assert numbers is not None
+    zones: dict[str, tuple[WholeWallZone | RectangleZone, ...]] = {
+        wall: (WholeWallZone(area="whole_wall", material=ConstantImpedance(impedance_pa_s_m=value)),) for wall, value in numbers.items()}
+    zones["x0"] = tuple(RectangleZone(area="rectangle", id=name, u_m=u, v_m=(0.0, room.Lz), material=ConstantImpedance(impedance_pa_s_m=value))
+                        for name, u, value in (("a", (0.0, room.Ly / 2), 950.0), ("b", (room.Ly / 2, room.Ly), numbers["x0"])))
+    scene = original.scene.model_copy(update={"surface_zones_by_wall": zones, "impedance_pa_s_per_m_by_wall": None})
+    design = Scheme.model_validate(original.model_copy(update={"scene": scene, "scheme_id": "cache-design"}).model_dump())
+    walls = original_walls(original, design, capabilities=capabilities, directivity=directivity)
+    settings = DesignSettings(scheme_id=design.scheme_id, original_scheme_id=original.scheme_id)
+    return (_moved_to(result, design), _moved_to(result, derive_baseline(design, walls, settings=settings).scheme), original)
+
+
+def _zoned_client(tmp_path: Path, pair: tuple[SchemeResult, SchemeResult, Scheme]) -> TestClient:
+    design, baseline, original = pair
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path,
+                                 startup_physics_identity=design.physics_identity))
+    (tmp_path / "schemes" / f"{original.scheme_id}.json").write_text(original.model_dump_json(), encoding="utf-8")
+    (tmp_path / "designs" / f"{design.scheme.scheme_id}.json").write_text(DesignSettings(
+        scheme_id=design.scheme.scheme_id, original_scheme_id=original.scheme_id).model_dump_json(), encoding="utf-8")
+    for run_id, item in ((DESIGN, design), (ORIGINAL_WALLS, baseline)):
+        path = tmp_path / "results" / f"{run_id}.json"
+        save_result(item, path)
+        (tmp_path / "runs" / f"{run_id}.json").write_text(json.dumps({
+            "run_id": run_id, "scheme_id": item.scheme.scheme_id, "status": "done", "started_at": 0, "finished_at": 1,
+            "pid": 0, "exit_code": 0, "result_path": str(path), "stderr_path": str(path.with_suffix(".stderr"))}), encoding="utf-8")
+    return TestClient(app, base_url="http://localhost")
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def _counting(log: list[str], real: Callable[_P, _T]) -> Callable[_P, _T]:
+    """照叫原本那一支；第一個參數是 results 資料夾裡的檔就記一筆代號。"""
+    def counted(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        first = args[0]
+        if isinstance(first, Path) and first.parent.name == "results":
+            log.append(first.stem)
+        return real(*args, **kwargs)
+    return counted
+
+
+def _count_loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """正式讀回（讀檔、重驗、重評）每跑一次記一筆。"""
+    loads: list[str] = []
+    monkeypatch.setattr("aosr.gui.app.load_result", _counting(loads, load_result))
+    return loads
+
+
+def _count_file_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """結果檔每被打開一次記一筆，不管是哪一支開的。"""
+    reads: list[str] = []
+    monkeypatch.setattr(io, "open", _counting(reads, io.open))
+    return reads
+
+
+def test_2261_result_zones_and_compare_pages_read_each_file_once(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    routes = (f"/api/results/{DESIGN}", f"/api/results/{DESIGN}/zones", f"/api/results/{DESIGN}/scheme-note",
+              f"/api/results/{ORIGINAL_WALLS}", f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}",
+              f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/brief",  # 比較頁的「改了哪裡」簡要版（#2263）也不另外讀檔
+              f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/export/summary")
+    raw: dict[str, LoadedResult] = {}
+
+    def remembering(real: Callable[_P, LoadedResult]) -> Callable[_P, LoadedResult]:
+        def remember(*args: _P.args, **kwargs: _P.kwargs) -> LoadedResult:
+            loaded = real(*args, **kwargs)
+            raw[loaded.result.scheme.scheme_id] = loaded
+            return loaded
+        return remember
+
+    loads: list[str] = []
+    with monkeypatch.context() as counting:
+        counting.setattr("aosr.gui.app.load_result", _counting(loads, remembering(load_result)))
+        reads = _count_file_reads(counting)
+        with _zoned_client(tmp_path / "shared", zoned_pair) as client:
+            shared = [[client.get(route) for route in routes] for _round in range(2)]
+    assert [item.status_code for item in shared[0]] == [200] * len(routes)
+    zones = shared[0][1].json()
+    assert zones["state"] == "done" and zones["improvement"] and zones["baseline_preview"], zones["state_text"]
+    assert sorted(loads) == [DESIGN, ORIGINAL_WALLS]
+    assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+    # 對照：同一套程式，只是打開過的一律不留，每一頁都重新凍、重新推；回的要逐位相同。讀檔重評每份只真的做一次（省時間）。
+    by_run = {run_id: raw[item.scheme.scheme_id] for run_id, item in ((DESIGN, zoned_pair[0]), (ORIGINAL_WALLS, zoned_pair[1]))}
+    opened: list[str] = []
+    monkeypatch.setattr("aosr.gui.result_cache.ResultCache._keep", lambda *_unused: None)
+    monkeypatch.setattr("aosr.gui.app.load_result", _counting(opened, lambda path, **_more: by_run[path.stem]))
+    with _zoned_client(tmp_path / "fresh", zoned_pair) as client:
+        for index, route in enumerate(routes):
+            alone = client.get(route).content
+            assert [again[index].content == alone for again in shared] == [True, True], route
+    assert len(opened) > len(routes)
+
+
+def test_the_result_list_is_led_by_the_note_and_folds_the_rest(tmp_path: Path, result: SchemeResult) -> None:
+    """04 清單一筆一行：伺服器真的回的那一筆交給 app.js 自己那一支排。備註那一格就是看結果的連結（沒寫是「—」），名字與備註各一格；
+    看結果、刪掉收在「···」，平常收著、打開一列就收掉另一列。擺位紀錄與救回刪掉的收在表底「紀錄與復原」，預設收著。"""
+    with _client(tmp_path) as client:
+        run_id, rows = _files(tmp_path, result), []
+        for note in ("", "後牆加厚 <b>試</b>"):
+            assert client.put(f"/api/results/{run_id}/note", json={"note": note}).status_code == 200
+            rows += client.get("/api/results").json()["results"]
+        html = client.get("/").text
+    drawn = run_in_page(("app_shell.js", "finish_steps.js", "zone_frame.js", "app.js"), """
+        const list = $("results-list"); list.append(...given.map(item => drawerRow(item)));
+        const cells = [...list.children].map(row => [...row.children].map(cell => [cell.className, cell.textContent]));
+        const links = list.querySelectorAll("a").map(node => [node.className, node.href, node.textContent]);
+        const menus = list.querySelectorAll(".res-menu"), shut = () => menus.map(menu => Boolean(menu.hidden)), seen = [shut()];
+        for (const more of list.querySelectorAll(".res-more")) { more.click(); seen.push(shut()); }
+        return [cells, links, menus.map(menu => menu.children.map(node => node.textContent)), seen];
+        """, rows, page="/?step=04", html="index.html")
+    assert isinstance(drawn, list)
+    cells, links, menus, seen = drawn
+    when, url = rows[0]["finished_text"], f"/results/{run_id}"
+    for row, note in zip(cells, ("—", "後牆加厚 <b>試</b>"), strict=True):
+        assert [cell[0] for cell in row] == ["res-pick", "res-main", "res-note", "res-kind", "res-finished", "res-acts"]
+        assert (row[1][1], row[2][1]) == (result.scheme.scheme_id, note) and row[4][1] in when
+    assert links == [["res-open", url, "—"], ["", url, "看結果"], ["res-open", url, "後牆加厚 <b>試</b>"], ["", url, "看結果"]]
+    assert menus == [["看結果", "刪掉"]] * 2
+    assert seen == [[True, True], [False, True], [True, False]]
+    table = html[html.index('<table id="results-table">'):].split("</thead>")[0]
+    assert re.findall(r"<th[^>]*>([^<]*)</th>", table) == ["比較", "房間", "備註", "計算方式", "計算時間", ""]
+    (attributes, past), = re.findall(r'(?s)<details id="results-past"([^>]*)>(.*?)<div class="results-put-away">', html)
+    assert attributes == "" and past.startswith("<summary>紀錄與復原</summary>")
+    assert all(f'id="{name}"' in past for name in ("results-searches", "results-archived"))
+
+
+def test_the_compare_page_gets_its_vpr_line_without_reading_any_result_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    """B 的結果頁判出 VPR 那一條警語（判準另有考卷，這裡直接給）：比較頁的回覆自己帶著同一句。頁面要的東西全部問兩輪，
+    兩份結果檔各只打開一次（第二輪全由共用的那一份回，逐位相同）；頁面程式除了短備註，不准再去要整份結果。"""
+    steel = zoned_pair[1].scheme.scheme_id
+    line = result_caveat("vpr_low_frequency", ("低頻",), ("整句", "原因"), band="300")
+
+    def judged(result: SchemeResult, *, quality_targets_path: Path) -> ResultView:
+        view = build_result_view(result, quality_targets_path=quality_targets_path)
+        return view.model_copy(update={"caveats": (*view.caveats, line)}) if result.scheme.scheme_id == steel else view
+
+    compare = f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}"
+    page = (compare, f"{compare}/brief", f"/api/results/{DESIGN}/note", f"/api/results/{ORIGINAL_WALLS}/note")
+    with _zoned_client(tmp_path, zoned_pair) as client, monkeypatch.context() as counting:
+        counting.setattr("aosr.gui.app.build_result_view", judged)
+        reads = _count_file_reads(counting)
+        rounds = [[client.get(route) for route in page] for _round in range(2)]
+        assert [reply.status_code for reply in rounds[0]] == [200] * len(page), rounds[0][0].text[:300]
+        assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+        told = [item["short"] for item in client.get(f"/api/results/{ORIGINAL_WALLS}").json()["caveats"] if item["code"] == "vpr_low_frequency"]
+        assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+    assert [reply.content for reply in rounds[0]] == [reply.content for reply in rounds[1]]
+    assert told == ["VPR 構造在 300 Hz 以下只能參考"] and rounds[0][0].json()["vpr_text"] == told[0]
+    script = (STATIC / "compare.js").read_text(encoding="utf-8")
+    assert re.findall(r"/api/results/[^`\"']*", script) == ["/api/results/${id}/note"]
+
+
+def test_2261_zones_opened_first_still_share_one_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    reads = _count_file_reads(monkeypatch)
+    with _zoned_client(tmp_path, zoned_pair) as client:
+        for route in (f"/api/results/{DESIGN}/zones", f"/api/results/{DESIGN}/zones", f"/api/results/{DESIGN}"):
+            assert client.get(route).status_code == 200
+    assert sorted(reads) == [DESIGN, ORIGINAL_WALLS]
+
+
+def test_2261_zones_keep_refusing_a_result_whose_saved_scores_do_not_fit(
+        tmp_path: Path, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    """重評過得了、存下的評分包卻對不上現行格式：逐區那條照存檔讀，跟以前一樣講讀不出來，不因為共用讀回就變成讀得出。"""
+    with _zoned_client(tmp_path, zoned_pair) as client:
+        path = tmp_path / "results" / f"{DESIGN}.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["candidate"]["schema_version"] = "aosr.candidate_evaluation.v0"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        assert client.get(f"/api/results/{DESIGN}").status_code == 200
+        reply = client.get(f"/api/results/{DESIGN}/zones")
+    with pytest.raises(ValidationError) as refused:
+        SchemeResult.model_validate_json(path.read_bytes())
+    assert reply.status_code == 400 and reply.json()["error"] == f"分區附表讀不出來：{refused.value}"
+
+
+def test_2261_a_replaced_deleted_or_broken_file_is_never_answered_from_memory(
+        tmp_path: Path, result: SchemeResult, monkeypatch: pytest.MonkeyPatch) -> None:
+    loads = _count_loads(monkeypatch)
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        path, url = tmp_path / "results" / f"{run_id}.json", f"/api/results/{run_id}"
+        first = client.get(url)
+        assert client.get(url).content == first.content and len(loads) == 1
+        # 換成同大小的另一份、修改時間也搬回原樣：一樣要認得出來。
+        stat, text = path.stat(), path.read_text(encoding="utf-8")
+        assert text.count('"scheme_id":"wall-1"') == 1
+        other = text.replace('"scheme_id":"wall-1"', '"scheme_id":"wall-9"').replace('"candidate_id":"wall-1"', '"candidate_id":"wall-9"')
+        path.write_text(other, encoding="utf-8")
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert path.stat().st_size == stat.st_size and path.stat().st_mtime_ns == stat.st_mtime_ns
+        assert client.get(url).json()["scheme_id"] == "wall-9" and len(loads) == 2
+        path.write_text("{", encoding="utf-8")
+        for _again in range(2):
+            assert client.get(url).status_code == 409
+        path.unlink()
+        assert client.get(url).status_code == 404
+        path.write_text(text, encoding="utf-8")
+        assert client.get(url).content == first.content
+
+
+def test_2261_a_changed_scoring_registry_is_scored_again(
+        tmp_path: Path, result: SchemeResult, monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = tmp_path / "quality_targets.toml"
+    registry.write_bytes(config_path("quality_targets.toml").read_bytes())
+    monkeypatch.setattr("aosr.gui.app.config_path", lambda name: registry if name == registry.name else config_path(name))
+    loads = _count_loads(monkeypatch)
+    with _client(tmp_path) as client:
+        url = f"/api/results/{_files(tmp_path, result)}"
+        before = client.get(url).json()
+        assert client.get(url).json() == before and len(loads) == 1
+        assert before["standing"] == "current"
+        text = registry.read_text(encoding="utf-8")
+        weight = 'name = "wide_dip_rms_low_db"\nvalue = 2.5\n'
+        assert text.count(weight) == 2  # 兩種用途各一份
+        registry.write_text(text.replace(weight, weight.replace("2.5", "3.5")), encoding="utf-8")
+        after = client.get(url).json()
+        assert after["standing"] != "current" and len(loads) == 2
+        registry.write_text(text, encoding="utf-8")
+        assert client.get(url).json() == before
+
+
+def _loaded(result: SchemeResult) -> LoadedResult:
+    return LoadedResult(result, ResultStanding.CURRENT, result.candidate)
+
+
+def _editable(root: object) -> list[str]:
+    """整棵走一遍，列出可以就地改的東西：一般的對照表、清單、集合，或沒有凍住的模型。"""
+    from aosr.gui.result_cache import FrozenDict, FrozenList
+
+    found: list[str] = []
+    waiting: list[tuple[str, object]] = [("", root)]
+    while waiting:
+        where, value = waiting.pop()
+        if isinstance(value, BaseModel):
+            if not value.model_config.get("frozen"):
+                found.append(f"{where}：{type(value).__name__}")
+            waiting += [(f"{where}.{name}", item) for name, item in value.__dict__.items()]
+        elif is_dataclass(value) and not isinstance(value, type):
+            if not getattr(type(value), "__dataclass_params__").frozen:
+                found.append(f"{where}：{type(value).__name__}")
+            waiting += [(f"{where}.{item.name}", getattr(value, item.name)) for item in fields(value)]
+        elif isinstance(value, FrozenDict):
+            waiting += [(f"{where}[{key}]", item) for key, item in value.items()]
+        elif isinstance(value, tuple | frozenset | FrozenList):
+            waiting += [(f"{where}[]", item) for item in value]
+        elif not isinstance(value, str | float | int | date | None):
+            found.append(f"{where}：{type(value).__name__}")
+    return found
+
+
+def test_2261_shared_results_cannot_be_edited_in_place(tmp_path: Path, result: SchemeResult) -> None:
+    from aosr.gui.result_cache import ResultCache
+
+    path = tmp_path / "one.json"
+    save_result(result, path)
+    cache = ResultCache()
+    opened = cache.open(path, config_path("quality_targets.toml"), lambda source, _targets: _loaded(
+        SchemeResult.model_validate_json(source.read_bytes())))
+    shared, view = opened.loaded.result, opened.view(build_result_view)
+    assert shared == result and shared.model_dump_json() == result.model_dump_json()
+    assert opened.saved() == result
+    document = shared.pairs[0].input_document
+    edits: tuple[Callable[[], object], ...] = (
+        lambda: document.update(room={}), lambda: document.pop("room_m"), lambda: document.__setitem__("room_m", 1),
+        view.labels.clear, view.frequency_plot_data.popitem)
+    for edit in edits:
+        with pytest.raises(TypeError, match="不能就地改"):
+            edit()
+    # 要改的人自己複製一份：複製出來的是一般的對照表，改了也不影響大家那一份。
+    mine = copy.deepcopy(document)
+    mine["room_m"] = None
+    assert type(mine) is dict and shared.pairs[0].input_document == result.pairs[0].input_document
+    assert type(result.pairs[0].input_document) is dict  # 交進來的那一份沒有被動到
+    assert _editable(opened.loaded) == [] and _editable(view) == []  # 日後多了哪一格可以就地改，這裡會點名
+
+
+def test_2261_the_cache_is_bounded_and_drops_the_old_version_of_a_file(tmp_path: Path, result: SchemeResult) -> None:
+    from aosr.gui.result_cache import ResultCache
+
+    targets, loads = config_path("quality_targets.toml"), []
+
+    def load(path: Path, _targets: Path) -> LoadedResult:
+        loads.append(path.stem)
+        return _loaded(result)
+
+    paths = [tmp_path / f"{name}.json" for name in "abc"]
+    for path in paths:
+        path.write_text(path.stem, encoding="utf-8")
+    cache = ResultCache(capacity=2)
+    first, second, third = paths
+    cache.open(first, targets, load), cache.open(second, targets, load), cache.open(first, targets, load)
+    cache.open(third, targets, load)  # 擠掉最久沒用的 b，剛用過的 a 還在
+    assert len(cache) == 2 and cache.ready(first, targets) is not None and cache.ready(second, targets) is None
+    assert loads == ["a", "b", "c"]
+    for version in range(5):
+        third.write_text(f"{version}" * (version + 2), encoding="utf-8")
+        cache.open(third, targets, load)
+    assert len(cache) == 2 and cache.ready(first, targets) is not None  # 同一個檔換版不佔別人的格子
+
+    def rewritten_while_reading(path: Path, _targets: Path) -> LoadedResult:
+        path.write_text("換過了，長度也不同", encoding="utf-8")
+        return _loaded(result)
+
+    cache.open(second, targets, rewritten_while_reading)
+    assert cache.ready(second, targets) is None  # 讀到一半被換掉的不留
+    with pytest.raises(ValueError, match="正整數"):
+        ResultCache(capacity=0)
+
+
+def test_2261_simultaneous_requests_share_one_read_and_other_files_do_not_wait(
+        tmp_path: Path, result: SchemeResult) -> None:
+    from aosr.gui.result_cache import ResultCache
+
+    targets, cache, loads = config_path("quality_targets.toml"), ResultCache(), []
+    slow, other = tmp_path / "slow.json", tmp_path / "other.json"
+    slow.write_text("1", encoding="utf-8"), other.write_text("2", encoding="utf-8")
+    entered, release = threading.Event(), threading.Event()
+
+    def load(path: Path, _targets: Path) -> LoadedResult:
+        loads.append(path.stem)
+        if path == slow:
+            entered.set()
+            assert release.wait(20)
+        return _loaded(result)
+
+    with ThreadPoolExecutor(6) as pool:
+        waiting = [pool.submit(cache.open, slow, targets, load) for _ in range(4)]
+        assert entered.wait(20)
+        asked = pool.submit(cache.ready, slow, targets)  # 只問有沒有現成的：正在讀就等它
+        assert pool.submit(cache.open, other, targets, load).result(10).loaded.result == result
+        assert not any(item.done() for item in waiting)
+        release.set()
+        opened = {id(item.result(20)) for item in waiting} | {id(asked.result(20))}
+    assert len(opened) == 1 and sorted(loads) == ["other", "slow"]
+
+    def refuse(path: Path, _targets: Path) -> LoadedResult:
+        loads.append("refused")
+        raise ValueError("拒收")
+
+    slow.write_text("333", encoding="utf-8")
+    for _again in range(2):  # 拒收不留：每次都重讀、每次都照講原因，也不會卡住後來的人
+        with pytest.raises(ValueError, match="拒收"):
+            cache.open(slow, targets, refuse)
+    assert loads.count("refused") == 2
+
+
+@pytest.mark.parametrize(("blocked", "method", "route"), [
+    ("aosr.gui.app.input_preview", "POST", "/api/input-preview"),
+    ("aosr.gui.app.edit_input", "POST", "/api/input-edit"),
+    ("aosr.gui.app.web_scheme_problems", "POST", "/api/validate"),
+    ("aosr.gui.app.web_scheme_problems", "POST", "/api/plan"),
+    ("aosr.gui.app.web_scheme_problems", "PUT", "/api/schemes/wall-1"),
+    ("aosr.gui.app.calculation_fingerprint", "GET", f"/api/results/{'f' * 32}"),
+    ("aosr.gui.app.calculation_fingerprint", "GET", f"/api/results/{'f' * 32}/zones"),
+    ("aosr.gui.app.calculation_fingerprint", "GET", f"/api/compare/{'e' * 32}/{'f' * 32}"),
+])
+def test_2261_checks_and_previews_do_not_hold_up_other_requests(
+        tmp_path: Path, result: SchemeResult, monkeypatch: pytest.MonkeyPatch, blocked: str, method: str, route: str) -> None:
+    """檢查算到一半卡住：名稱表照樣先回來。修前整段在主迴圈上算，名稱表要等它算完。"""
+    app = create_app(GuiSettings(engine_commit="a" * 40, data_dir=tmp_path, startup_fingerprint="calc-v1:" + "0" * 64))
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(*_args: object, **_kwargs: object) -> object:
+        entered.set()
+        release.wait(20)
+        raise ValueError("考卷只看有沒有佔住主迴圈")
+
+    monkeypatch.setattr(blocked, slow)
+    scheme = result.scheme.model_dump(mode="json")
+    body = {"scheme": scheme, "action": "shortcut", "value": "listening"} if route.endswith("input-edit") else scheme
+
+    async def ask() -> bool:
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://localhost") as client:
+            checking = asyncio.create_task(client.request(method, route, json=body if method != "GET" else None))
+            assert await asyncio.to_thread(entered.wait, 20)
+            labels = await client.get("/api/labels")
+            answered_first = not checking.done()
+            release.set()
+            await checking
+            return labels.status_code == 200 and answered_first
+
+    assert asyncio.run(ask())
+
+
+_HALF_LOADED = """
+import sys, threading
+from pathlib import Path
+from aosr.config.paths import config_path
+from aosr.gui import app as gui
+from aosr.gui.gradient_resumable import program_now
+
+handlers = gui.GuiHandlers(gui.GuiSettings(engine_commit="a" * 40, data_dir=Path(sys.argv[1])))
+half, weighed = threading.Event(), threading.Event()
+
+class Half:
+    def find_spec(self, name, path=None, target=None):
+        if name.startswith("jax."):
+            sys.meta_path.remove(self)
+            half.set()
+            weighed.wait(1)
+
+def first_read(*_args, **_more):
+    import jax.numpy
+
+assert "jax" not in sys.modules
+sys.meta_path.insert(0, Half())
+gui.load_result = first_read
+reading = threading.Thread(target=handlers._load_result, args=(Path("a.json"), Path("b.toml")))
+reading.start()
+assert half.wait(60)
+found = program_now(config_path("capabilities.toml"))
+weighed.set()
+reading.join()
+print("量到了" if found is not None else "量不出來")
+"""
+
+
+def test_2261_opening_a_result_first_does_not_make_the_program_look_like_it_is_changing(tmp_path: Path) -> None:
+    """伺服器剛開、第一次讀回結果正在載入計算函式庫（JAX）：同一刻去量程式身分的（工作清單、最佳化材料那一頁）等它載完，
+    不會看到載到一半的樣子，就跟使用者說「程式正在更新」。要一個還沒載過 JAX 的行程，所以另開一支。"""
+    ran = subprocess.run([sys.executable, "-c", _HALF_LOADED, str(tmp_path)], capture_output=True, text=True, timeout=120, check=True)
+    assert ran.stdout.strip() == "量到了", ran.stderr
+
+
+# ---- #2263：看得懂的方案名、短備註與顯示平滑 ----
+
+def test_list_and_detail_show_a_readable_name_beside_the_untouched_code(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, renamed(result, "wall-1-search-0123abcd-3"))
+        row, = client.get("/api/results").json()["results"]
+        detail = client.get(f"/api/results/{run_id}").json()
+    for data in (row, detail):
+        assert data["scheme_id"] == "wall-1-search-0123abcd-3"
+        assert data.get("display_name") == "wall-1｜最佳化後・第 3 版"
+
+
+def test_a_short_note_is_kept_beside_the_result_and_shows_up_at_once(tmp_path: Path, result: SchemeResult) -> None:
+    """寫了馬上在清單看得到；結果檔與方案檔一個位元組都不動；存空的就是拿掉。"""
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        kept = [tmp_path / "results" / f"{run_id}.json", tmp_path / "schemes" / "wall-1.json", tmp_path / "runs" / f"{run_id}.json"]
+        before = [path.read_bytes() for path in kept]
+        first = client.get(url)
+        assert first.status_code == 200 and first.json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        saved = client.put(url, json={"note": "  玻璃棉\n加厚 <b>&\"引號\"</b> 🎧 "})
+        assert saved.status_code == 200
+        text = '玻璃棉 加厚 <b>&"引號"</b> 🎧'
+        assert saved.json()["note"] == client.get(url).json()["note"] == text
+        row, = client.get("/api/results").json()["results"]
+        assert row["note"] == text and row["finished_text"] == saved.json()["finished_text"]
+        assert client.put(url, json={"note": " \t\n "}).json()["note"] == ""
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert [path.read_bytes() for path in kept] == before
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == []
+
+
+def test_notes_change_at_once_while_the_results_themselves_come_from_memory(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, zoned_pair: tuple[SchemeResult, SchemeResult, Scheme]) -> None:
+    """共用讀回（#2261）留著兩份時寫、改、刪短備註、拿頻響去平滑（#2263）：清單、結果頁與比較頁問到的都是剛寫的那一句，
+    共用的那一份沒被平滑過的曲線蓋掉，結果檔一次都不重讀。"""
+    pages = (f"/api/results/{DESIGN}", f"/api/results/{DESIGN}/zones", f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}",
+             f"/api/compare/{DESIGN}/{ORIGINAL_WALLS}/brief")
+    loads = _count_loads(monkeypatch)
+    with _zoned_client(tmp_path, zoned_pair) as client:
+        before = [client.get(page).content for page in pages]
+        client.get("/api/results")  # 清單自己的摘要也先留好
+        frequencies, *curves = json.loads(before[0])["frequency_plot_data"]["left"]
+        reads = _count_file_reads(monkeypatch)
+        for design, walls in (("加厚玻璃棉", ""), ("加厚玻璃棉", "原牆對照"), ("改成 10 公分", "原牆對照"), ("", "原牆對照"), ("", "")):
+            for run_id, text in ((DESIGN, design), (ORIGINAL_WALLS, walls)):
+                assert client.put(f"/api/results/{run_id}/note", json={"note": text}).json()["note"] == text
+            assert {row["run_id"]: row["note"] for row in client.get("/api/results").json()["results"]} == {
+                DESIGN: design, ORIGINAL_WALLS: walls}
+            assert [client.get(f"/api/results/{run_id}/note").json()["note"] for run_id in (DESIGN, ORIGINAL_WALLS)] == [design, walls]
+            assert _smoothed(client, "1/6", frequencies, *curves) != curves
+            assert [client.get(page).content for page in pages] == before
+    assert sorted(loads) == [DESIGN, ORIGINAL_WALLS] and reads == []
+
+
+def test_a_bad_note_is_refused_with_a_reason_and_keeps_the_old_one(tmp_path: Path, result: SchemeResult) -> None:
+    with _client(tmp_path) as client:
+        run_id = _files(tmp_path, result)
+        url = f"/api/results/{run_id}/note"
+        assert client.put(url, json={"note": "舊的"}).status_code == 200
+        for body in ({"note": "長" * 61}, {"note": 7}, {"note": None}, {}, {"note": "x", "scheme_id": "y"}, ["x"]):
+            answer = client.put(url, json=body)
+            assert answer.status_code == 400 and re.match(r"備註", answer.json()["error"]), body
+        assert client.get(url).json()["note"] == "舊的"
+        # 控制字元、會倒轉字序的格式字元、半個代理字元：收掉，不讓整張清單壞掉。
+        odd = client.put(url, content=b'{"note": "a\\u0000b\\u202ec\\ud800d"}', headers={"Content-Type": "application/json"})
+        assert odd.status_code == 200 and odd.json()["note"] == "a bcd"
+        assert client.put(url, json={"note": "長" * 60}).json()["note"] == "長" * 60
+        # 沒有這一份結果、代號不是計算代號：不留下檔案。
+        assert client.put(f"/api/results/{'f' * 32}/note", json={"note": "x"}).status_code == 404
+        assert client.put("/api/results/..%2F..%2Fschemes%2Fwall-1/note", json={"note": "x"}).status_code in {400, 404}
+        assert [path.name for path in (tmp_path / "run-notes").iterdir()] == [f"{run_id}.json"]
+        # 側檔壞掉：清單照樣打得開，當成沒有備註，重寫一次就好。
+        (tmp_path / "run-notes" / f"{run_id}.json").write_bytes(b"\xff{")
+        assert client.get("/api/results").json()["results"][0]["note"] == ""
+        assert client.put(url, json={"note": "新的"}).json()["note"] == "新的"
+
+
+def _smoothed(client: TestClient, width: str, frequencies: list[float], *curves: list[float | None]) -> list[list[float | None]]:
+    answer = client.post("/api/frequency-smoothing", json={"width": width, "frequencies_hz": frequencies, "curves": list(curves)})
+    assert answer.status_code == 200, answer.text
+    found: list[list[float | None]] = answer.json()["curves"]
+    return found
+
+
+@pytest.mark.parametrize(("width", "octave"), [("1/24", 1 / 24), ("1/12", 1 / 12), ("1/6", 1 / 6), ("1/3", 1 / 3)])
+def test_the_drawn_smoothing_is_the_scoring_one(tmp_path: Path, width: str, octave: float) -> None:
+    """圖上的平滑逐點等於計分那一支算的（能量域、對數頻率）；併軸時別條線才有的頻率空著，不參加平均。"""
+    import numpy as np
+    from aosr.scoring.timbre import _smooth_energy
+
+    rng = np.random.default_rng(2263)
+    frequencies = [float(value) for value in 20.0 * 2.0 ** (np.arange(480) / 48.0)]
+    levels = [float(value) for value in -40.0 + 12.0 * rng.standard_normal(480)]
+    expected = 10.0 * np.log10(_smooth_energy(np.log2(np.asarray(frequencies)), 10.0 ** (np.asarray(levels) / 10.0), octave))
+    flat: list[float | None] = [-31.5] * 480
+    with _client(tmp_path) as client:
+        smoothed, same = _smoothed(client, width, frequencies, list(levels), flat)
+        assert np.allclose(np.asarray(smoothed, dtype=float), expected, rtol=0, atol=1e-9)
+        assert np.allclose(np.asarray(same, dtype=float), -31.5, rtol=0, atol=1e-9)
+        # 兩條線併軸：每隔一點才有自己的取樣。
+        sparse: list[float | None] = [value if index % 2 == 0 else None for index, value in enumerate(levels)]
+        merged, = _smoothed(client, width, frequencies, sparse)
+        own, = _smoothed(client, width, frequencies[::2], list(levels[::2]))
+        assert merged[::2] == own and set(merged[1::2]) == {None}
+        assert _smoothed(client, width, frequencies[:3], [None, None, None]) == [[None, None, None]]
+    assert max(value for value in smoothed[1:-1] if value is not None) < max(levels)  # 真的有變平
+
+
+@pytest.mark.parametrize("changed", [
+    {"width": ""}, {"width": "1/2"}, {"width": 0.5}, {"frequencies_hz": [100, 50, 200]}, {"frequencies_hz": [0, 50, 200]},
+    {"frequencies_hz": [50, None, 200]}, {"curves": [[1, 2]]}, {"curves": [[1, 2, "3"]]}, {"curves": [[1, 2, True]]},
+    {"curves": 7}, {"curves": [[0, 0, 1e300]]}, {"extra": 1}])
+def test_a_bad_smoothing_request_is_refused_in_plain_words(tmp_path: Path, changed: dict[str, object]) -> None:
+    with _client(tmp_path) as client:
+        body = {"width": "1/6", "frequencies_hz": [50, 100, 200], "curves": [[1, 2, 3]]} | changed
+        answer = client.post("/api/frequency-smoothing", json=body)
+        assert answer.status_code == 400 and answer.json()["error"].startswith("平滑")
