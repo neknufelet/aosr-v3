@@ -126,7 +126,7 @@ def parse_json(text: str, what: str) -> object:
     """解 JSON。解不開就 ToolBroken——我沒看懂就不出結論。"""
     try:
         parsed: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:  # JSONDecodeError 也是它；另一種是數字長到 Python 不肯轉
         raise ToolBroken(f"{what} 吐出來的不是解得開的 JSON（{exc}）") from exc
     return parsed
 
@@ -408,20 +408,33 @@ def read_milestones(hub: Hub) -> tuple[Milestone, ...]:
     return tuple(out)
 
 
+def ticket_basics(row: Mapping[str, object]) -> tuple[int, str, str]:
+    """一張票的號碼、標題、網址。缺了或型別不對就 ToolBroken：補成空字串的話，靠標題分類的那幾格會悄悄少一張。"""
+    number, title, url = row.get("number"), row.get("title"), row.get("html_url")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise ToolBroken(f"一張票的號碼看不懂：{number!r}")
+    if not isinstance(title, str) or not title.strip() or not isinstance(url, str) or not url:
+        raise ToolBroken(f"票 #{number} 的標題或網址看不懂：{title!r}、{url!r}")
+    if "pull_request" in row and not isinstance(row["pull_request"], dict):
+        raise ToolBroken(f"票 #{number} 分不出是不是合併請求：{row['pull_request']!r}")
+    return number, title, url
+
+
 def read_tickets(hub: Hub) -> tuple[Ticket, ...]:
     """開著的票。GitHub 的 issues API 把 PR 也算 issue，所以順手分出來。"""
     rows = api_rows(hub, f"repos/{hub.slug}/issues?state=open", "問開著的票")
     out: list[Ticket] = []
     for item in rows:
         row = as_table(item, "一張票")
+        number, title, url = ticket_basics(row)
         out.append(
             Ticket(
-                number=field_int(row, "number"),
-                title=field_text(row, "title"),
+                number=number,
+                title=title,
                 labels=field_labels(row),
                 is_pr="pull_request" in row,
                 updated=to_taipei(field_text(row, "updated_at")),
-                url=field_text(row, "html_url"),
+                url=url,
                 created=field_text(row, "created_at"),
             )
         )

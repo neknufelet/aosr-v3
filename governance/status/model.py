@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 @dataclass(frozen=True)
@@ -158,10 +159,10 @@ class MonitorLimits:
 
 @dataclass(frozen=True)
 class SlowFile:
-    """一支考卷檔在雲端那一跑的逐題秒數加總。"""
+    """一支考卷檔在雲端那一跑的逐題秒數加總（照收據上的十進位數字加，剛好在線上的不會跨線）。"""
 
     path: str
-    seconds: float
+    seconds: Decimal
 
 
 @dataclass(frozen=True)
@@ -213,8 +214,8 @@ class Reopened:
 
     ticket: int
     url: str
-    reopened: int  # 關掉沒合、而且後面還有別支的有幾支
-    pulls: tuple[PullRef, ...]  # 從第一支關掉沒合的開始，舊的在前
+    reopened: int  # 先關掉沒合、之後才又開別支的有幾次
+    pulls: tuple[PullRef, ...]  # 從第一支關掉沒合的開始，先開的在前
 
 
 @dataclass(frozen=True)

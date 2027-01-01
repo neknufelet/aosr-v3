@@ -9,16 +9,20 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from governance.exit_codes import CLEAN, TOOL_BROKEN, ToolBroken
-from governance.status import build_status, collect, mirror_receipts, render, rule_monitors
+from governance.status import build_status, collect, mirror_receipts, render, rule_monitors, shard_history
 from governance.status.model import (
     Blueprint,
     ClosedReview,
@@ -142,8 +146,8 @@ FAKE_LIMITS = MonitorLimits(near_seconds=45, over_seconds=60, window_days=30, re
 FAKE_MONITORS = RuleMonitors(
     limits=FAKE_LIMITS,
     slow=SlowFiles(
-        over=(SlowFile(exam("test_<very>_slow.py"), 61.5),),
-        near=(SlowFile(exam("test_nearly_slow.py"), 47.0),),
+        over=(SlowFile(exam("test_<very>_slow.py"), Decimal("61.5")),),
+        near=(SlowFile(exam("test_nearly_slow.py"), Decimal("47.0")),),
         measured=12,
         unmeasured=(exam("test_not_measured.py"),),
         run_url="https://github.com/fake/fake/actions/runs/999111",
@@ -1062,12 +1066,22 @@ def fake_ticket(number: int, title: str, days: int = 1, *, is_pr: bool = False, 
 
 
 def fake_pull(
-    number: int, title: str, *, state: str = "closed", merged: bool = False, body: str | None = "", days: int = 1
+    number: int, title: str, *, state: str = "closed", merged: bool = False, body: str | None = "", days: int = 1,
+    opened: int | None = None, closed: int | None = None,
 ) -> dict[str, object]:
-    """GitHub 合併請求清單的一列（只留這一格會讀的欄位）。"""
+    """GitHub 合併請求清單的一列（只留這一格會讀的欄位）。
+
+    沒給時間的話，照號碼一支接一支：第 n 支在第 2n 分鐘開、下一分鐘關。`opened`、`closed` 直接給分鐘數。
+    """
+    start = NOW - timedelta(days=days)
+    opened = 2 * number if opened is None else opened
+    closed = opened + 1 if closed is None else closed
+    ended = (start + timedelta(minutes=closed)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
-        "number": number, "title": title, "body": body, "state": state, "created_at": days_ago(days),
-        "merged_at": days_ago(0) if merged else None, "html_url": f"https://x.invalid/pull/{number}",
+        "number": number, "title": title, "body": body, "state": state,
+        "created_at": (start + timedelta(minutes=opened)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "closed_at": None if state == "open" else ended, "merged_at": ended if merged else None,
+        "html_url": f"https://x.invalid/pull/{number}",
     }
 
 
@@ -1086,30 +1100,57 @@ def slow_tree(tmp_path: Path, *names: str) -> Path:
 
 
 def slow_files_of(
-    monkeypatch: pytest.MonkeyPatch, root: Path, times: Mapping[str, float], *, green_sha: str = MAIN_SHA
+    monkeypatch: pytest.MonkeyPatch, root: Path, shards: Sequence[Mapping[str, Sequence[str]]], *,
+    green_sha: str = MAIN_SHA,
 ) -> SlowFiles:
-    """逐檔秒數換成假的一份，其餘走真的那一段。"""
+    """只假造 GitHub 的回答與下載內容：每片一份「考卷檔 → 逐題秒數（照收據上的字）」，其餘全走真的讀法。"""
+    run = {"head_sha": green_sha, "head_branch": collect.MAIN, "event": "push", "status": "completed",
+           "conclusion": "success", "run_attempt": 1}
+    listed = {"databaseId": 555, "headSha": green_sha, "headBranch": collect.MAIN, "event": "push",
+              "status": "completed", "conclusion": "success"}
+    chain = [{"sha": MAIN_SHA, "parents": [{"sha": OLDER_SHA}]}, {"sha": OLDER_SHA, "parents": []}]
 
-    def located(sha: str, repository: str, branch: str) -> str:
-        assert (sha, repository, branch) == (MAIN_SHA, "fake/fake", collect.MAIN)
-        return green_sha
+    def download(argv: list[str]) -> str:
+        shard = argv[argv.index("--name") + 1].removeprefix("receipts-555-1-")
+        cases = "".join(
+            f'<testcase classname="{file.removesuffix(".py").replace("/", ".")}" name="t{index}" time="{seconds}"/>'
+            for file, listed_seconds in shards[int(shard.removeprefix("shard-"))].items()
+            for index, seconds in enumerate(listed_seconds)
+        )
+        content = f"<testsuites><testsuite>{cases}</testsuite></testsuites>".encode()
+        out = Path(argv[argv.index("--dir") + 1])
+        (out / "shard").mkdir(parents=True)
+        (out / "steps").mkdir()
+        (out / "shard" / "junit.xml").write_bytes(content)
+        (out / "steps" / "pytest.json").write_text(json.dumps({
+            "exit_code": 0, "run_id": "555", "run_attempt": "1", "job": shard,
+            "output": {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()},
+        }), encoding="utf-8")
+        return ""
 
-    def read(sha: str, repository: str, branch: str, files: tuple[str, ...]) -> tuple[str, dict[str, float]]:
-        assert sha == green_sha
-        return "555", dict(times)
+    def github(argv: list[str]) -> str:
+        if argv[:3] == ["gh", "run", "download"]:
+            return download(argv)
+        if argv[:3] == ["gh", "run", "list"]:
+            return json.dumps([listed])
+        if "/commits?" in argv[2]:
+            return json.dumps(chain)
+        if "/jobs?" in argv[2]:
+            return json.dumps({"jobs": [{"name": f"shard-{n}", "conclusion": "success"} for n in range(len(shards))]})
+        return json.dumps(run)
 
-    monkeypatch.setattr(rule_monitors, "locate", located)
-    monkeypatch.setattr(rule_monitors, "read_cloud", read)
+    monkeypatch.setattr(rule_monitors, "locate", partial(shard_history.locate, call=github))
+    monkeypatch.setattr(rule_monitors, "read_cloud", partial(shard_history.read_cloud, call=github))
     return rule_monitors.read_slow_files(root, "fake/fake", collect.MAIN, MAIN_SHA, FAKE_LIMITS)
 
 
 def test_slow_files_are_split_strictly_above_each_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """剛好 45、剛好 60 都不算「超過」；沒量到的檔具名列出，不當成 0 秒；慢的排前面。"""
     root = slow_tree(tmp_path, "test_a.py", "test_b.py", "test_c.py", "test_d.py", "test_e.py", "test_f.py")
-    found = slow_files_of(monkeypatch, root, {
-        exam("test_a.py"): 45.0, exam("test_b.py"): 45.1, exam("test_c.py"): 60.0,
-        exam("test_d.py"): 60.1, exam("test_e.py"): 300.0,
-    })
+    found = slow_files_of(monkeypatch, root, [{
+        exam("test_a.py"): ["45.000"], exam("test_b.py"): ["45.001"], exam("test_c.py"): ["60.000"],
+        exam("test_d.py"): ["60.001"], exam("test_e.py"): ["300"],
+    }])
     assert [file.path for file in found.over] == [exam("test_e.py"), exam("test_d.py")]
     assert [file.path for file in found.near] == [exam("test_c.py"), exam("test_b.py")]
     assert found.unmeasured == (exam("test_f.py"),)
@@ -1117,11 +1158,32 @@ def test_slow_files_are_split_strictly_above_each_line(monkeypatch: pytest.Monke
     assert not found.missing
 
 
+def test_seconds_recorded_per_question_add_up_exactly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """逐題相加剛好落在線上的檔不准因為二進位小數跨線；多千分之一秒就要跨。同一檔分在兩片也要加在一起。"""
+    root = slow_tree(tmp_path, "test_a.py", "test_b.py", "test_c.py", "test_d.py")
+    found = slow_files_of(monkeypatch, root, [
+        {
+            exam("test_a.py"): ["6.424"] * 5 + ["12.880"],  # 45.000
+            exam("test_b.py"): ["6.424"] * 5 + ["12.881"],  # 45.001
+            exam("test_c.py"): ["8.034"] * 3,
+            exam("test_d.py"): ["8.034"] * 3,
+        },
+        {exam("test_c.py"): ["35.898"], exam("test_d.py"): ["35.899"]},  # 60.000、60.001
+    ])
+    assert [(file.path, file.seconds) for file in found.over] == [(exam("test_d.py"), Decimal("60.001"))]
+    assert [(file.path, file.seconds) for file in found.near] == [
+        (exam("test_c.py"), Decimal("60.000")), (exam("test_b.py"), Decimal("45.001")),
+    ]
+    assert found.measured == 4
+
+
 def test_slow_files_say_when_the_numbers_are_older_than_mainline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """主線最新那顆沒有綠的一跑時用往回最近一顆，頁面要明講數字比較舊。"""
-    found = slow_files_of(monkeypatch, slow_tree(tmp_path, "test_a.py"), {exam("test_a.py"): 1.0}, green_sha=OLDER_SHA)
+    found = slow_files_of(
+        monkeypatch, slow_tree(tmp_path, "test_a.py"), [{exam("test_a.py"): ["1.0"]}], green_sha=OLDER_SHA
+    )
     page = render.slow_files_light(found, FAKE_LIMITS)
     assert found.sha == OLDER_SHA
     assert "較舊" in page
@@ -1153,7 +1215,7 @@ def test_unreadable_timings_are_called_missing_not_zero(
 
 def test_an_empty_timing_table_is_missing_not_all_clear(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """讀得到但一支都對不上現在的考卷檔，是量錯了，不是「沒有慢檔」。"""
-    found = slow_files_of(monkeypatch, slow_tree(tmp_path, "test_a.py"), {})
+    found = slow_files_of(monkeypatch, slow_tree(tmp_path, "test_a.py"), [{exam("test_gone.py"): ["70"]}])
     assert found.missing
     assert "缺資料" in render.slow_files_light(found, FAKE_LIMITS)
 
@@ -1239,13 +1301,158 @@ def test_reopened_tickets_only_look_inside_the_window() -> None:
     assert found.looked == 1
 
 
-@pytest.mark.parametrize("field", ["number", "title", "state", "created_at", "merged_at"])
+@pytest.mark.parametrize("field", ["number", "title", "state", "html_url", "created_at", "closed_at", "merged_at", "body"])
 def test_a_pull_row_missing_a_needed_field_breaks_the_page(field: str) -> None:
     """少了必要欄位就回 2：`merged_at` 缺席不准當成「沒合併」。"""
     row = fake_pull(11, "第一份（#7）")
     del row[field]
     with pytest.raises(ToolBroken):
         reopens_of(row)
+
+
+@pytest.mark.parametrize("changed", [
+    {"number": True}, {"number": 0}, {"title": ["第一份（#7）"]}, {"html_url": ""}, {"state": "draft"},
+    {"created_at": "壞掉"}, {"created_at": "2027-01-01T00:00:00"},
+    {"merged_at": "not-a-date"}, {"merged_at": [1]}, {"merged_at": ""}, {"merged_at": False},
+    {"merged_at": "2027-01-01T00:00:00"},
+    {"closed_at": None}, {"closed_at": "not-a-date"}, {"closed_at": 1}, {"closed_at": "2000-01-01T00:00:00Z"},
+    {"state": "open"}, {"state": "draft", "closed_at": None}, {"body": {}}, {"body": ["Closes #7"]},
+    {"state": "open", "closed_at": None, "merged_at": "2027-01-01T00:00:00Z"},
+])
+def test_a_pull_row_with_a_broken_field_breaks_the_page(changed: dict[str, object]) -> None:
+    """欄位在、但內容壞掉也回 2：壞的合併時間不准當成「已合併」，壞的內文不准當成「沒寫」。"""
+    good = fake_pull(11, "第一份（#7）")
+    assert rule_monitors.read_pull(good).titled == {7}
+    assert rule_monitors.read_pull(good | {"body": None}).closes == frozenset()
+    with pytest.raises(ToolBroken):
+        reopens_of(good | changed)
+
+
+def test_only_a_pull_opened_after_the_closing_counts_as_a_reopen() -> None:
+    """先關後開才算。新的先開好才關舊的、幾支並行最後才關，都不是重開；號碼大小不代表先後。"""
+    # 真實的 #2139、#2140 → #2145：接手那一支比關掉早開 96 秒。
+    assert reopens_of(
+        fake_pull(45, "合批（#7、#9）", merged=True, opened=231), fake_pull(39, "（#7）", opened=10, closed=232),
+        fake_pull(40, "（#9）", opened=20, closed=233),
+    ) == {}
+    # 三支並行，最後才關前兩支。
+    assert reopens_of(
+        fake_pull(13, "（#7）", state="open", opened=3), fake_pull(12, "（#7）", opened=2, closed=90),
+        fake_pull(11, "（#7）", opened=1, closed=90),
+    ) == {}
+    # 關的那一刻同時開：分不出先後，不算。
+    assert reopens_of(fake_pull(12, "（#7）", state="open", opened=5), fake_pull(11, "（#7）", opened=1, closed=5)) == {}
+
+
+def test_one_new_pull_takes_over_only_one_closed_pull() -> None:
+    """並行的兩支都關了才開一支新的，是重開一次；再關再開才是第二次。"""
+    first, second = fake_pull(11, "（#7）", opened=1, closed=5), fake_pull(12, "（#7）", opened=2, closed=6)
+    third = fake_pull(13, "（#7）", opened=10, closed=20)
+    assert reopens_of(first, second, third) == {7: (1, [11, 12, 13])}
+    assert reopens_of(first, second, third, fake_pull(14, "（#7）", state="open", opened=30)) == {7: (2, [11, 12, 13, 14])}
+
+
+def test_the_real_2260_story_is_still_three_reopens() -> None:
+    """真實的 #2260：三次都先關後開，第四支才合（時間照 GitHub 上的）。"""
+    times = {
+        2265: ("2026-12-31T18:23:31Z", "2027-01-01T00:01:08Z"), 2267: ("2027-01-01T01:33:43Z", "2027-01-01T04:29:35Z"),
+        2269: ("2027-01-01T06:15:46Z", "2027-01-01T11:27:37Z"), 2273: ("2027-01-01T14:03:22Z", "2027-01-01T14:35:52Z"),
+    }
+    rows = [
+        fake_pull(number, "feat（#2260）") | {"created_at": opened, "closed_at": closed}
+        | ({"merged_at": closed} if number == 2273 else {})
+        for number, (opened, closed) in times.items()
+    ]
+    assert reopens_of(*rows) == {2260: (3, [2265, 2267, 2269, 2273])}
+
+
+@pytest.mark.parametrize(("title", "tickets"), [
+    ("fix（#7）", {7}), ("fix (#7，#8 後續)", {7}), ("fix (#8，來源 #7)", {8}), ("fix（#8 來源 #7）", {8}),
+    ("fix（來源 #7，#8）", {8}), ("fix（#7、#8、#9）", {7, 8, 9}), ("fix（#7 #8）", {7, 8}), ("fix（#7 #8 後續）", set()),
+    ("fix（#7 後續）（#8）", {8}), ("fix（#7 重排）", {7}), ("fix（2 級，#7）", {7}), ("fix（#7 審查另票）", set()),
+    ("fix（參考 #7）", set()), ("fix（#7 來源）", set()), ("fix（PR #7 後續）", set()), ("fix (#8, see #7)", {8}), ("fix (#7 follow-up, #8)", {8}),
+    ("fix（#7 第一項＋#8 防呆）", {7, 8}), ("做 #7", set()), (f"fix（#{'9' * 5000}，#7）", {7}), ("fix（#7abc，#0，#8）", {8}),
+], ids=lambda value: str(value)[:24])
+def test_title_tickets_are_told_apart_one_by_one(title: str, tickets: set[int]) -> None:
+    """括號裡逐張分：自己在做的算，寫明是來源、後續、參考的不算，不會一張後續把整組都拿掉。"""
+    assert rule_monitors.read_pull(fake_pull(11, title)).titled == tickets
+
+
+@pytest.mark.parametrize(("body", "tickets"), [
+    ("Closes #7\nfixes: #8，Resolved #9", {7, 8, 9}), ("上一支寫了 `Closes #7` 作範例。\nCloses #8", {8}),
+    ("```\nCloses #7\n```\nCloses #8", {8}), ("~~~text\nCloses #7\n~~~\nCloses #8", {8}),
+    ("````md\n```\nCloses #7\n```\n````\nCloses #8", {8}), ("- 例：\n  ```\n  Closes #7\n  ```\n- Closes #8", {8}),
+    ("``a ` Closes #7`` Closes #8", {8}), ("Closes #8\n```\nCloses #7", {8}), ("<!-- Closes #7 -->Closes #8", {8}),
+    ("沒配對的 ` 一個\n\nCloses #7\n\n又一個 ` 在這", {7}), ("Closes `x` #7", set()), ("Closes #7abc", set()),
+    (f"Closes #{'9' * 4301}\nCloses #8", {8}), ("Closes #1234567890", set()), (None, set()),
+], ids=lambda value: str(value)[:24])
+def test_body_closing_words_inside_code_do_not_count(body: str | None, tickets: set[int]) -> None:
+    """程式碼區塊、行內程式碼與註解裡的關票字樣是範例；長到不像票號的數字不算，也不准炸。"""
+    assert rule_monitors.read_pull(fake_pull(11, "fix", body=body)).closes == tickets
+
+
+def built_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, issues: Sequence[dict[str, object]], pulls: str
+) -> tuple[int, str]:
+    """從命令列入口走一遍：只假造 GitHub 的兩份清單，回（離開碼, 那一頁；沒產就是空字串）。"""
+
+    def reply(self: collect.Shell, argv: Sequence[str], what: str) -> str:
+        if argv[0] == collect.VCS:
+            return MAIN_SHA
+        return json.dumps(list(issues)) if "/issues?" in argv[2] else pulls
+
+    def collected(root: Path, shell: collect.Shell, *args: object) -> PageData:
+        hub = collect.Hub(shell, "fake/fake", 100)
+        tickets = collect.read_tickets(hub)
+        return replace(fake_page(monitors=collect.read_monitors(root, hub, tickets, FAKE_LIMITS)), tickets=tickets)
+
+    monkeypatch.setattr(collect.Shell, "out", reply)
+    monkeypatch.setattr(build_status, "collect", collected)
+    monkeypatch.setattr(rule_monitors, "read_slow_files", lambda *args: FAKE_MONITORS.slow)
+    out = tmp_path / "page"
+    code = build_status.main(["--out", str(out)])
+    page = out / build_status.PAGE_FILE
+    return code, page.read_text(encoding="utf-8") if page.exists() else ""
+
+
+def debt_row() -> dict[str, object]:
+    """一張開著的追蹤票，欄位齊全。"""
+    return fake_open_row(7, "三支考卷減重") | {"created_at": days_ago(4)}
+
+
+@pytest.mark.parametrize("changed", [
+    {"title": None}, {"title": ["減重"]}, {"title": " "}, {"number": True}, {"number": "7"}, {"number": 0},
+    {"html_url": None}, {"html_url": ""}, {"html_url": 7}, {"created_at": None}, {"created_at": 5},
+    {"created_at": "2027-01-01"}, {"pull_request": None},
+])
+def test_a_broken_ticket_row_leaves_no_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: dict[str, object]
+) -> None:
+    """票的必要欄位壞掉：離開碼 2、不產頁，不准變成「沒有開著的」那盞綠燈。"""
+    assert built_page(monkeypatch, tmp_path, [debt_row() | changed], "[]") == (TOOL_BROKEN, "")
+
+
+@pytest.mark.parametrize("field", ["title", "number", "html_url", "created_at"])
+def test_a_ticket_row_missing_a_field_leaves_no_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str
+) -> None:
+    """票整格不見也一樣。標題不像追蹤票的那些也要驗：標題就是靠它分類的。"""
+    row = debt_row()
+    del row[field]
+    assert built_page(monkeypatch, tmp_path, [row], "[]") == (TOOL_BROKEN, "")
+    plain = debt_row() | {"title": "一般的票"}
+    plain.pop(field)
+    assert built_page(monkeypatch, tmp_path, [plain], "[]") == (TOOL_BROKEN, "")
+
+
+def test_overlong_numbers_never_escape_the_exit_code_contract(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """內文誤貼超長數字照樣出頁；清單本身的數字長到解不開就回 2。兩種都不准漏成離開碼 1。"""
+    digits = "9" * 4301
+    code, page = built_page(
+        monkeypatch, tmp_path, [debt_row()], json.dumps([fake_pull(11, "fix（#7）", body=f"Closes #{digits}")])
+    )
+    assert code == CLEAN and "#7" in page
+    assert built_page(monkeypatch, tmp_path / "again", [debt_row()], f'[{{"number": {digits}}}]') == (TOOL_BROKEN, "")
 
 
 def test_recent_pulls_stop_paging_once_past_the_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1263,7 +1470,9 @@ def test_monitors_ask_about_remote_mainline_and_the_given_window(
 ) -> None:
     """慢檔對著遠端主線那一顆問；合併請求只看給定的天數；票用已經讀回來的那一份。"""
     fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = [fake_pull(12, "第二份（#7）") | {"created_at": fresh}, fake_pull(11, "第一份（#7）") | {"created_at": fresh},
+    earlier = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = [fake_pull(12, "第二份（#7）", state="open") | {"created_at": fresh},
+            fake_pull(11, "第一份（#7）") | {"created_at": earlier, "closed_at": earlier},
             fake_pull(10, "很久以前（#7）", days=3650)]
     hub, replies = fake_hub(monkeypatch, tmp_path, [MAIN_SHA + "\n", json.dumps(rows)], len(rows) + 1)
     asked: list[tuple[object, ...]] = []

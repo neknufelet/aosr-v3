@@ -559,8 +559,8 @@ def reopens_light(reopens: Reopens, limits: MonitorLimits) -> str:
         return light("warn", "同一張票重開合併請求：缺資料——一支合併請求都沒讀到。")
     head = f"同一張票重開合併請求（近 {limits.window_days} 天）："
     basis = (
-        f'<p class="meta">看了 {reopens.looked} 支這段時間開的合併請求。同一張票有一支關掉沒合、後面又開了別支，算重開一次；'
-        "票號看標題的（#n）與內文的 Closes #n。關掉併進合批的也會算進來。</p>\n"
+        f'<p class="meta">看了 {reopens.looked} 支這段時間開的合併請求。同一張票有一支關掉沒合、之後才又開別支，算重開一次；'
+        "新的先開好才關舊的不算。票號看標題的（#n）與內文的 Closes #n。關掉之後才併進合批的也會算進來。</p>\n"
     )
     if not reopens.rows:
         return light("ok", f"{head}沒有。", "怎麼算的", basis)
