@@ -451,20 +451,20 @@ def _corner_rows(plan: RoomPlan, room: Room, designed: Mapping[CornerName, PlanC
 
 
 def finished_products(library: Sequence[LibraryEntry]) -> tuple[LibraryEntry, ...]:
-    """材料庫裡換上去才有的那幾筆（#2260）：內建的型錄表面（磚牆、混凝土、一般硬牆面…）不算，同 ``zone_modes`` 認原牆那一條（#2025）：
-    開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``）；在 03 換上去的另有選料紀錄
-    （``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。"""
-    builtin = {entry.id for entry in builtin_entries()}
-    return tuple(entry for entry in library if not (entry.id in builtin and catalog_stand_in(fixed_surface(entry))))
+    """材料庫裡換上去才有的那幾筆（#2260）：型錄表面（磚牆、混凝土、一般硬牆面…，``catalog_stand_in``）不算，它們是原有牆面：
+    開新房間的預設牆、01 選的原牆就是它們，搜尋也選不到（``zone_targets.catalog_refusal``，不分內建或自建）；在 03 換上去的
+    另有選料紀錄（``replaced_entry``），``replaced_unseen`` 照紀錄點名，不靠這一份。看的是材料本身，不看是不是內建那一筆的代號：
+    使用者材料庫有同一面牆的異名副本時，內建原牆照樣不算換上去的。"""
+    return tuple(entry for entry in library if not catalog_stand_in(fixed_surface(entry)))
 
 
 def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Sequence[LibraryEntry]) -> tuple[str, ...]:
-    """沒指原方案時結果頁會當成沒動、其實是整個換成材料庫材料的區（#1128）：材料不是貼在原牆上的層、而且逐位等於
-    材料庫的一筆固定材料（看起來是從材料庫選上去的，不是方案原本的牆）。固定區是使用者選的；交給搜尋的區是搜尋整塊
+    """沒指原方案時結果頁會當成沒動、其實是整個換成材料庫材料的區（#1128）：設計設定記著那一塊是選上去的；沒有紀錄的，材料逐位等於
+    材料庫的一筆成品（:func:`finished_products`，看起來是從材料庫選上去的，不是方案原本的牆）。固定區是使用者選的；交給搜尋的區是搜尋整塊
     換成固定材料候選（存成的方案那一區直接放那份材料）；保留原牆的區不算，除非設計設定記著那一塊是選上去的（哪一種做法都可以帶）。
 
-    貼著一層的區（#2260）看貼層背後那一塊，不管哪一種做法：記著是選上去的、或它是成品（:func:`finished_products`），拆掉貼層拿到的
-    就不是原牆；背後是原有牆面（一般硬牆面、磚牆…）又沒有紀錄的拆得回來，不算。房間裡沒有牆面的區貼著的不算。
+    貼著一層的區（#2260）看貼層背後那一塊，不管哪一種做法：記著是選上去的、或它是成品，拆掉貼層拿到的就不是原牆。原有牆面
+    （一般硬牆面、磚牆…）又沒有紀錄的就是原牆，不算；貼著、開跑前拆成裸面、本來就裸著都同一個答案。房間裡沒有牆面的區貼著的不算。
 
     斜牆切了分區的每一區同一套。每一區一句「左牆 z1「材料名」」；指了原方案是空的；六面是六個數字時只看斜牆。只看方案與設計設定，
     不算物理。"""
@@ -489,7 +489,7 @@ def replaced_unseen(scheme: Scheme, settings: DesignSettings | None, library: Se
         if kept or (setting is not None and setting.backing_wall is not None):
             continue
         entry = (next((item for item in library if item.id == recorded), None) if recorded is not None
-                 else registered_entry(behind, products if lined else library))
+                 else registered_entry(behind, products))
         label = entry.label if entry is not None else recorded
         if label is not None:
             found.append(f"{names.get(wall, wall)} {_zone_name(zone_id)}「{label}」")

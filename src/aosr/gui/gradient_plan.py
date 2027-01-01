@@ -77,7 +77,7 @@ from aosr.gui.zone_limits import (
     CandidateSelection, DepthCap, DepthLevel, DepthTargets, RangeCheck, backing_depth_m, backing_too_deep, effective_candidates, front_cap, minus_backing, no_group_words, reference_only_refusals, target_fits,
     ranged_misfit_words, target_line, zone_limits, zone_words,
 )
-from aosr.gui.zone_result import BaselineRefused, finished_products, replaced_unseen
+from aosr.gui.zone_result import BaselineRefused, replaced_unseen
 from aosr.gui.zone_targets import catalog_candidates, catalog_refusal, default_candidates, wrong_face
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Frame, SettingsCheck, Symmetry, Unchecked, drawn_frames, drawn_partners, pair_zones, symmetry_on
 from aosr.gui.zone_symmetry_corners import corner_projections
@@ -248,13 +248,13 @@ def wall_start(scheme: Scheme, design: DesignSettings | None) -> tuple[Scheme, D
 
 def source_treated(scheme: Scheme, design: DesignSettings | None, entries: Sequence[LibraryEntry]) -> bool:
     """這一份方案是不是已經動過牆（#2260）：任一區（六面、斜牆、不搜的都算）貼著一層、記著換上去之前的原牆、或整區是材料庫的
-    成品（:func:`finished_products`；``entries`` 是使用者的材料庫）。房間裡沒有牆面的區貼著的不算。動過的不能整份當原牆。"""
+    成品（``zone_result.finished_products``；``entries`` 是使用者的材料庫）。房間裡沒有牆面的區貼著的不算。動過的不能整份當原牆。"""
     plan = scheme.scene.plan
     corners = (plan.corner_materials if plan is not None else None) or {}
     lined = set(lined_surfaces(scheme.model_dump()))
     return (bool(lined and lined - _absent_surfaces(scheme)) or any(isinstance(item.material, MountedOnWall) for item in corners.values())
             or (design is not None and any(cell.backing_wall is not None for cells in design.zones.values() for cell in cells.values()))
-            or bool(replaced_unseen(scheme, design, finished_products((*builtin_entries(), *entries)))))
+            or bool(replaced_unseen(scheme, design, (*builtin_entries(), *entries))))
 
 
 def _refuse_backing_mount(design: DesignSettings | None, request: GradientRequest) -> None:

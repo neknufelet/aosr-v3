@@ -2,7 +2,8 @@
 
 固定材料（准用清單裡材料庫的固定材料）是整塊取代那一區的牆：搜尋選上它，存成的方案那一區就是那份材料本身，結果頁找不到
 原牆、當成沒動，改善與施工清單都算不進來。修前第三階段頁的提醒只看方案現在的材料（開跑前那一區還是原牆），一句都沒講。
-期望值手寫。後半（#2260 退修）：成品、或 03 記著是選上去的那一塊，外面貼了一層照樣不當原牆；新房間預設的硬牆面才是。
+期望值手寫。後半（#2260 退修）：成品、或 03 記著是選上去的那一塊，外面貼了一層照樣不當原牆；新房間預設的硬牆面才是，貼著、拆掉、
+裸著都一樣，使用者材料庫有同一面牆的異名副本時也一樣。
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design, write_
 from aosr.gui.zone_result import baseline_warning, candidate_unseen, candidate_unseen_text, replaced_unseen, replaced_unseen_note, replaced_unseen_text
 from aosr.gui.zone_result_routes import ORIGINAL_SNAPSHOT, UNWRAP_NOTE, unwrap_notes
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
-from aosr.materials.library import FixedEntry, builtin_entries, catalog_stand_in, dump_user_library
+from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, catalog_entries, catalog_stand_in, dump_user_library
 from aosr.reporting.scheme import Scheme
 from tests.engine._corner_zoning_2026_room import corner_design, treated_document, wool
 from tests.engine._direct_gui_cases import (
@@ -91,6 +92,9 @@ def _pasted(wall: object) -> Record:
 
 LIBRARY = (*builtin_entries(), _fixed())
 SURFACES = {entry.id: entry.surface_material() for entry in LIBRARY if isinstance(entry, FixedEntry)}
+# 使用者材料庫裡 13 筆內建原有牆面的副本：材料逐位一樣，代號與名字都不同。
+COPIES = tuple(entry.model_copy(update={"id": f"copy_{entry.id}", "label": f"副本{entry.label}"}) for entry in catalog_entries())
+COPIED_LIBRARY: tuple[LibraryEntry, ...] = (*LIBRARY, *COPIES)
 
 
 def _layered(wall: SurfaceMaterial) -> MountedOnWall:
@@ -142,6 +146,24 @@ def test_an_original_wall_under_a_lining_or_kept_as_it_is_stays_quiet() -> None:
     assert replaced_unseen(*_marked(product, mode="search", backing_entry=PRODUCT, backing_wall=hard.model_dump(mode="json")), LIBRARY) == ()
     scheme, design = _marked(product)
     assert replaced_unseen(scheme, design.model_copy(update={"original_scheme_id": "room"}), LIBRARY) == ()
+
+
+def test_a_copy_of_an_original_wall_in_the_user_library_changes_nothing_unless_it_was_picked() -> None:
+    """抓（#2260 停合重排）：13 筆內建原有牆面在使用者材料庫各有一筆異名副本，沒有選料紀錄的牆貼著、裸著、哪一種做法都不點名副本，
+    裸著的也不算動過牆。真的在 03 選了副本（記著代號）才點名副本，也算動過牆。"""
+    assert len(COPIES) == 13 and not {entry.id for entry in COPIES} & {entry.id for entry in LIBRARY}
+    for entry in COPIES:
+        bare = entry.surface_material()
+        assert bare == SURFACES[entry.id.removeprefix("copy_")]
+        for material, mode in ((material, mode) for material in (bare, _layered(bare)) for mode in MODES):
+            case, (scheme, design) = f"{entry.id} {material.kind} {mode}", _marked(material, mode=mode)
+            assert replaced_unseen(scheme, design, COPIED_LIBRARY) == (), case
+            assert unwrap_notes(None, scheme, design, COPIED_LIBRARY) == [UNWRAP_NOTE], case
+            assert source_treated(scheme, design, (_fixed(), *COPIES)) is (material is not bare), case
+            for field in ("replaced_entry", "picked_entry") if mode == "fixed" else ("replaced_entry",):
+                scheme, design = _marked(material, **{"mode": mode, field: entry.id})
+                assert replaced_unseen(scheme, design, COPIED_LIBRARY) == (f"{wall_words(scheme)['x0']} a「{entry.label}」",), f"{case} {field}"
+                assert source_treated(scheme, design, (_fixed(), *COPIES)), f"{case} {field}"
 
 
 def test_a_lined_product_outside_the_room_is_not_named() -> None:
@@ -200,14 +222,35 @@ def test_a_finished_product_is_still_named_after_the_next_search_covers_it(tmp_p
     assert follow.detail(job_id)["baseline_warning"] is None
 
 
-def test_a_wall_picked_in_03_is_not_an_original_even_when_the_zone_keeps_it(tmp_path: Path) -> None:
-    """走網址：03 把 r0_c0 換成厚吸音窗簾，之後那一區改成「保留原牆」、選料紀錄留著（#2260 第 2 輪退修）：預覽、採用、04 附註都點名，
-    不自動指回去，也不把窗簾封存成原牆。"""
+@pytest.mark.parametrize("searched", ["r0_c0", "r0_c1"])
+def test_an_original_wall_under_a_lining_stays_quiet_from_the_preview_to_04(tmp_path: Path, searched: str) -> None:
+    """抓（#2260 停合重排）：r0_c0 是一般硬牆面外面貼一層，沒有選料紀錄，材料庫另有異名副本。重搜這一區（開跑前拆成裸面）或固定它改搜
+    旁邊，預覽、明細、採用的回覆、採用之後與 04 附註一處都不點名；來源貼過層，照舊不自動指原方案。"""
+    jobs, launcher, source = _room(tmp_path, {"r0_c0": "fixed", "r0_c1": "fixed", searched: "search"})
+    user_library_path(jobs.data_dir).write_text(dump_user_library((_fixed(), *COPIES)), encoding="utf-8")
+    wall, follow = SURFACES[NEW_ROOM_SURFACE].model_dump(mode="json"), _direct_follow(jobs)
+    _direct_zone(source, "x0", "r0_c0", material=_pasted(wall))
+    shown, job_id = _preview(jobs), _direct_press(jobs)
+    _direct_answer_zone(_direct_recalculated(jobs, launcher, job_id), "x0", searched, scattering=None,
+                        material=_pasted(wall if searched == "r0_c0" else original_x0().model_dump(mode="json")))
+    before, reply = follow.detail(job_id), follow.adopt(job_id)
+    design, scheme = _stored(jobs.data_dir, str(cast(Record, reply["adopted"])["scheme_id"]))
+    assert [said["baseline_warning"] for said in (shown, before, reply, follow.detail(job_id))] == [None] * 4
+    assert unwrap_notes(None, scheme, design, COPIED_LIBRARY) == [UNWRAP_NOTE]
+    assert cast(Record, shown["plan"])["source_was_treated"] is True and design.original_scheme_id is None
+
+
+@pytest.mark.parametrize("code", [CURTAIN, COPIES[0].id])
+def test_a_wall_picked_in_03_is_not_an_original_even_when_the_zone_keeps_it(tmp_path: Path, code: str) -> None:
+    """走網址：03 把 r0_c0 換成厚吸音窗簾（或原有牆面的異名副本），之後那一區改成「保留原牆」、選料紀錄留著（#2260 第 2 輪退修）：
+    預覽、採用、04 附註都點名選的那一筆，不自動指回去，也不把它封存成原牆。"""
     data_dir = _direct_data(tmp_path, design={"x0": {"r0_c0": "fixed", "r0_c1": "search"}})
+    user_library_path(data_dir).write_text(dump_user_library(COPIES), encoding="utf-8")
+    named = f"前牆 r0_c0「{next(entry.label for entry in COPIED_LIBRARY if entry.id == code)}」"
     source = data_dir / "schemes" / f"{NAME}.json"
     with _direct_serve(data_dir) as page:
         picked = page.client.post("/api/zone-material", headers=VIEW, json={
-            "scheme": json.loads(source.read_bytes()), "wall": "x0", "zone": "r0_c0", "choice": "fixed", "material_id": CURTAIN}).json()
+            "scheme": json.loads(source.read_bytes()), "wall": "x0", "zone": "r0_c0", "choice": "fixed", "material_id": code}).json()
         _direct_zone(source, "x0", "r0_c0", material=picked["material"])
         design = _stored(data_dir, NAME)[0].model_dump(mode="json")
         design["zones"]["x0"]["r0_c0"] = {"mode": "keep_original", "replaced_entry": picked["replaced_entry"]}
@@ -217,15 +260,17 @@ def test_a_wall_picked_in_03_is_not_an_original_even_when_the_zone_keeps_it(tmp_
         _direct_recalculated(page.jobs, page.launcher, job_id)
         reply = page.adopt(job_id).json()
     kept, scheme = _stored(data_dir, reply["adopted"]["scheme_id"])
-    assert "前牆 r0_c0「厚吸音窗簾" in warned and reply["baseline_warning"] == warned
-    assert "前牆 r0_c0「厚吸音窗簾" in unwrap_notes(None, scheme, kept, LIBRARY)[-1]
+    assert named in warned and reply["baseline_warning"] == warned
+    assert named in unwrap_notes(None, scheme, kept, COPIED_LIBRARY)[-1]
     assert kept.original_scheme_id is None and not (data_dir / "runs" / reply["adopted"]["run_id"] / ORIGINAL_SNAPSHOT).exists()
 
 
 def test_a_new_room_of_ordinary_hard_walls_is_still_its_own_original(tmp_path: Path) -> None:
     """開新房間的預設牆（材料庫的一般硬牆面）是原有牆面、不是成品（同 03 認原牆那一條，#2025）：什麼都沒貼的房間照舊自動指回去，搜尋把
-    一區整塊換成成品，04 照原本那面牆比、不提醒。有一面是人在 03 從材料庫換上去的（設計設定記著那一筆），就算動過牆。"""
+    一區整塊換成成品，04 照原本那面牆比、不提醒；開跑前的預覽也不點名這些裸牆，材料庫有異名副本也一樣。有一面是人在 03 從材料庫
+    換上去的（設計設定記著那一筆），就算動過牆、預覽點名它。"""
     jobs, launcher, source = _room(tmp_path, {"r0_c0": "search", "r0_c1": "fixed"})
+    user_library_path(jobs.data_dir).write_text(dump_user_library((_fixed(), *COPIES)), encoding="utf-8")
     document = _scheme().model_dump(mode="json")
     hard = on_hard_walls(_scheme("whole")).model_dump(mode="json")["scene"]["surface_zones_by_wall"]["x0"][0]["material"]
     for zones in document["scene"]["surface_zones_by_wall"].values():
@@ -235,10 +280,13 @@ def test_a_new_room_of_ordinary_hard_walls_is_still_its_own_original(tmp_path: P
     source.write_text(scheme.model_dump_json(), encoding="utf-8")
     bare = _stored(jobs.data_dir, NAME)[0]
     picked = bare.zones["x0"] | {"r0_c1": bare.zones["x0"]["r0_c1"].model_copy(update={"replaced_entry": NEW_ROOM_SURFACE})}
-    treated = []
+    treated, warned = [], []
     for design in (bare.model_copy(update={"zones": {"x0": picked}}), bare):
         write_design(jobs.data_dir, design, scheme)
-        treated.append(cast(Record, _preview(jobs)["plan"]).get("source_was_treated", False))
+        shown = _preview(jobs)
+        treated.append(cast(Record, shown["plan"]).get("source_was_treated", False))
+        warned.append(shown["baseline_warning"])
+    assert warned == [replaced_unseen_text([f"前牆 r0_c1「{next(entry.label for entry in LIBRARY if entry.id == NEW_ROOM_SURFACE)}」"]), None]
     job_id = _direct_press(jobs)
     _direct_answer_zone(_direct_recalculated(jobs, launcher, job_id), "x0", "r0_c0", material=_fixed().surface_material().model_dump(mode="json"))
     reply = _direct_follow(jobs).adopt(job_id)
