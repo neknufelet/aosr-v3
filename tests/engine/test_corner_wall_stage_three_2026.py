@@ -246,7 +246,7 @@ def test_scheme_corner_walls_name_the_side_wall_of_each_zoned_corner() -> None:
 
 def test_an_adopted_corner_zone_starts_again_from_its_own_scattering(tmp_path: Path) -> None:
     """網頁把結果放進 04 再搜尋一次（#2260）：切了分區的斜牆跟六面同一套，第一輪貼上去時記住那一區原牆自己的散射，第二輪開跑放得回來。
-    原本是一般硬牆面，貼一層之後拆得回來：提醒不把這一區點名成找不到原牆（六面還是硬牆面的照講）。"""
+    原本是一般硬牆面，貼一層之後拆得回來：提醒一句都沒有，裸著的六面與其餘斜牆區也是原有牆面（換成成品的才點名，見下一題）。"""
     from aosr.gui.zone_design import DesignSettings
     from aosr.reporting.scheme import Scheme
     from tests.engine._corner_zoning_2026_room import corner_design, treated_document
@@ -269,8 +269,8 @@ def test_an_adopted_corner_zone_starts_again_from_its_own_scattering(tmp_path: P
     corner(document).update(material=lined, scattering={"value": 0.9, "source": "考卷自填"})
     _direct_exported(folder, scene=document["scene"])
     reply = _direct_follow(jobs).adopt(job_id)
-    name, said = str(cast(dict[str, object], reply["adopted"])["scheme_id"]), str(reply["baseline_warning"])
-    assert "地板 整面" in said and "右前斜牆 auto1" in said and "左前斜牆" not in said
+    name = str(cast(dict[str, object], reply["adopted"])["scheme_id"])
+    assert reply["baseline_warning"] is None
     assert corner(json.loads((jobs.data_dir / "schemes" / f"{name}.json").read_bytes()))["material"] == lined
     started = corner(json.loads(jobs.inputs(name)[0]))
     assert (started["material"], started["scattering"]) == (wall, own)
