@@ -213,7 +213,7 @@ function autoCheck() {
   autoCheckLater = false;
   if (!asked) action(() => refreshPlan(undefined, true));
 }
-// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的 sendToSearch）按下那一刻、任何 await 之前呼叫（第三趟複查發現 1、2）：
+// 頁底兩顆（「照現況算一次」、zone_modes.js 的 sendToSearch）按下那一刻、任何 await 之前呼叫（第三趟複查發現 1、2）：
 // 記下按的是哪一顆（stopAtCheck 回來時拿它比，使用者等待中把焦點移到別處就不捲、不搶焦點）；按下那一刻那一格失焦、延到放開的
 // 那一次自動檢查（含重問限制）當場做掉，不等放開後那個 setTimeout——兩顆之後等到的判決才是按下那一刻的表單問的。
 // flushed 是那一次檢查（沒有延後的就是已經好了的空等待）。
@@ -948,7 +948,7 @@ async function storeScheme(quiet = false) {
   renderInputBars();
   return {id: document.scheme_id, message: saved.message, version};
 }
-// 頁底兩顆（「不換材料，直接算」、zone_modes.js 的「讓程式最佳化材料 ›」）共用（第二趟發現 4）：鎖著存檔，存成了做
+// 頁底兩顆（「照現況算一次」、zone_modes.js 的「最佳化材料 ›」）共用（第二趟發現 4）：鎖著存檔，存成了做
 // after(stored, before 拿到的東西)；存之前平面圖沒過（含連不上：storeScheme 回 null）就在鎖放開之後停在平面圖問題上
 // （check_state.js 的 stopAtCheck）。兩顆不各自判；別的失敗（存檔被拒、做的事丟錯）holdInput 已經寫進訊息列，回 undefined。
 const PLAN_STOPPED = Symbol("平面圖擋下");
@@ -1374,7 +1374,7 @@ function drawerRow(item) {
   };
   const tick = document.createElement("label"); tick.append(box, part("compare-mark", ""));
   cell("res-pick", tick);
-  const room = cell("res-main", part("res-room", shownName));
+  const room = cell("res-main", part("res-room", shownName)); room.title = shownName;
   if (item.scheme_id === openedId) { row.classList.add("own-room"); room.append(part("opened-mark", "目前開啟")); }
   if (item.selected_label && item.selected_label !== "—") room.append(part("res-selected", item.selected_label));
   runNotes(room, item, !finished);

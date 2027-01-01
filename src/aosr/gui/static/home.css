@@ -511,9 +511,9 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 .app #results-list .res-more{min-width:36px;margin:0;padding:3px 8px;border:1.5px solid transparent;background:none;font-size:16px;font-weight:700;line-height:1.2}
 .app #results-list :is(.res-more:hover,.res-more:focus-visible,.res-more[aria-expanded=true]){border-color:var(--ctl-line);background:var(--ctl);box-shadow:none}
 .res-menu{position:absolute;z-index:8;top:calc(100% + 4px);right:0;min-width:128px;border:1.5px solid var(--ctl-line);background:var(--panel);text-align:left}
-.app .res-menu :is(a,button){display:block;box-sizing:border-box;width:100%;margin:0;padding:9px 14px;border:0;background:none;color:var(--ink);font-size:14px;text-align:left;text-decoration:none}
-.app .res-menu :is(a,button):is(:hover,:focus-visible){background:var(--ctl);box-shadow:none;outline-offset:-3px}
-.app .res-menu .res-archive{border-top:1px solid var(--line);color:#e88f86}
+.app #results-list .res-menu :is(a,button){display:block;box-sizing:border-box;width:100%;margin:0;padding:9px 14px;border:0;background:none;color:var(--ink);font-size:14px;text-align:left;text-decoration:none}
+.app #results-list .res-menu :is(a,button):is(:hover,:focus-visible){background:var(--ctl);box-shadow:none;outline-offset:-3px}
+.app #results-list .res-menu .res-archive{border-top:1px solid var(--line);color:#e88f86}
 #results-list tr.registry-differs{background:var(--bad-t);box-shadow:inset 3px 0 0 #e88f86}
 /* 紀錄與復原：平常收著 */
 #results-past{flex:none;box-sizing:border-box;width:100%;padding:0 24px 12px;border:0;background:none}
@@ -525,7 +525,7 @@ body[data-step="04"] :is(#scheme-section,#wall-section,#input-footer,#empty-star
 #archive-none{padding-bottom:12px;color:var(--soft)}
 #results-panel #archived{border:0;padding:0 8px 12px;margin:0}
 #results-foot{position:sticky;bottom:0;z-index:6;flex:none}
-@media (max-width:700px){#results-table :is(.col-how,.col-when){width:84px}#results-table .col-acts{width:48px}#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-finished{white-space:normal}.results-head{flex-wrap:wrap;height:auto;padding:8px 12px}.results-body,#results-past{padding-inline:12px}}
+@media (max-width:700px){#results-table :is(.col-how,.col-when){width:84px}#results-table .col-acts{width:48px}#results-pending a{grid-template-columns:24px minmax(0,1fr) auto}#results-pending a span:first-of-type{display:none}#results-list .res-room{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#results-list .res-finished{white-space:normal}.results-head{flex-wrap:wrap;height:auto;padding:8px 12px}.results-body,#results-past{padding-inline:12px}}
 
 /* 「從範本開一份新的」（#1265 單元 5b，示意圖 input-page-v3 空畫面那張卡）：同一份表單平常住在頂條選單打開的那一塊，
    完全沒有方案時搬進空畫面那張卡。範本兩張單選卡、名字一格、「開一份新的」；擋下來的原因寫在這一塊最底下。 */

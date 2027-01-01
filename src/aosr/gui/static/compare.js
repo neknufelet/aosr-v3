@@ -214,21 +214,15 @@ function shorter(text) {
   const [from, to] = SHORTER.find(([pattern]) => pattern.test(text)) ?? [];
   return from ? text.replace(from, to) : text;
 }
-// 兩份任一份貼了 VPR 這一類構造：「改了哪裡」底下印結果頁那一條警語（同一句、同一個界線），沒有就不印。
-async function drawVprNote() {
-  for (const id of [aId, bId]) {
-    const reply = await fetch(`/api/results/${id}`).catch(() => null);
-    const found = reply?.ok && (await reply.json().catch(() => null))?.caveats?.find((item) => item.code === "vpr_low_frequency");
-    if (found) { $("vpr-text").textContent = found.short; $("vpr-text").hidden = false; return; }
-  }
-}
 // 左欄第一行就是結論：差多少、或為什麼不能比；不能比的原因緊接在下面，不收進折疊。
 function drawSummary() {
   const {table} = view;
   $("table-verdict").textContent = shorter(table.verdict_text) ||
     (table.same_table ? "不列總代價" : "這兩份不能直接比總代價");
+  // 分得出哪一份比較好才用粗體標題；相同、不能比都是一般字，不像在報好消息。
+  $("table-verdict").classList.toggle("decided", ["a", "b"].includes(table.better));
   for (const [id, text] of [["table-reason", table.verdict_text ? "" : table.reason_text],
-    ["ranking-approximation", view.ranking_approximation_text], ["pending-text", view.pending_text],
+    ["ranking-approximation", view.ranking_approximation_text], ["vpr-text", view.vpr_text], ["pending-text", view.pending_text],
     ["table-calibration", shorter(table.calibration_text)]]) {
     $(id).textContent = text;
     $(id).hidden = !text;
@@ -356,7 +350,6 @@ function draw() {
   $("download-summary").href = `/api/compare/${aId}/${bId}/export/summary`;
   drawIdentity();
   drawSummary();
-  drawVprNote();
   $("level-note").textContent = view.level_note;
   $("overlay-furniture-note").textContent = view.overlay_note;
   $("overlay-furniture-note").hidden = !view.overlay_note;

@@ -176,6 +176,8 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] #again-ask{width:440px;max-width:calc(100vw - 48px)}
 [data-page="gradient"] #again-no{background:var(--ink);color:var(--bg);font-weight:600}
 [data-page="gradient"] #again-no:focus{outline:2px solid #fff;outline-offset:2px}
+/* 跟 03 的頁底同高，從 03 過來下緣不跳；右下角那一顆也同高同邊 */
+@media (min-width:901px){[data-page="gradient"] #plan-foot .finish-foot{height:66px}[data-page="gradient"] #plan-foot .finish-foot .finish-go{height:42px}}
 [data-page="gradient"] #plan-foot .finish-say small{display:flex;align-items:baseline;gap:14px}
 [data-page="gradient"] #plan-foot .finish-say small>.g-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [data-page="gradient"] #plan-foot .finish-link{flex:none}

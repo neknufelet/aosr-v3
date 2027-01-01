@@ -71,7 +71,7 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
   background:none;color:var(--ink);font-size:13px;white-space:nowrap;text-decoration:none}   /* #1735：正在算的那一跑，橘框（跟頁底橘色大鈕同色） */
 .app-steps .top-running-dot{display:inline-block;flex:none;width:6px;height:6px;background:var(--acc)}   /* 那一步正在算的小橘點 */
 /* 步驟底下的子頁「‹ 03 材料｜最佳化材料」：左半是回上一步的連結，右半是現在這一頁；兩半同一格，左上留選中的三角 */
-.app-steps .app-back{position:relative;display:block;line-height:var(--top);padding-block:0;padding-right:12px;border-right:0;background:#45484e;color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-strong)}
+.app-steps .app-back{position:relative;display:block;line-height:calc(var(--top) - 1px);padding-block:0;padding-right:12px;border-right:0;background:#45484e;color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-strong)}
 .app-steps .app-back:hover{text-decoration-color:currentColor}
 .app-steps .app-back i{display:inline-block;margin-right:3px;font-style:normal;text-decoration:none}
 .app-steps .app-back b{margin-right:1px}

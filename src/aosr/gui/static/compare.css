@@ -13,11 +13,14 @@
 #compare-top>section{margin:0;padding:22px 24px;border:0}
 #compare-changes{background:var(--bg);border-left:1px solid var(--line-strong)!important}
 #compare-summary p{margin:10px 0}
-.app #table-verdict{margin:0 0 14px;font-size:20px;font-weight:700}
+.app #table-verdict{margin:0 0 14px;color:var(--ink);font-size:20px;font-weight:500}
+.app #table-verdict.decided{font-weight:700}
 #totals{margin:0 0 16px}
 #compare-summary #totals p{display:flex;align-items:baseline;gap:14px;margin:0;padding:11px 0;border-bottom:1px solid var(--line-strong);font-size:14px}
 #totals a{flex:1;min-width:0;overflow-wrap:anywhere}
 #totals strong{font-size:17px;font-weight:500;font-variant-numeric:tabular-nums}
+/* 比較好的那一份：整列加粗、底下換成粗白線，不靠顏色也認得出來。 */
+#compare-summary #totals p.better{border-bottom:3px solid var(--ink);font-weight:700}
 #totals p.better :is(a,strong){font-weight:700}
 #table-review strong{display:block}
 #table-calibration{color:var(--soft);font-size:12.5px}

@@ -345,10 +345,11 @@ function renderInputBars() {
   const other = job && job.scheme_id !== openedId;
   const stopHome = $(other ? "followed-stop" : "current-stop");
   if ($("stop").parentNode !== stopHome) stopHome.append($("stop"));
-  // 單次計算的計時與停止只在頂列那一格（app_shell.js 的 drawCalc）；頂列不列的（原牆基準、放進 04 後的整理）停止仍留在這裡。
-  $("stop").hidden = job?.status !== "running" || !(job.zone_baseline_for || job.adopted_from_gradient_job);
+  // 單次計算的計時與停止只在頂列那一格（app_shell.js 的 drawCalc）；頂列不列的（原牆基準、放進 04 後的整理）那一行與停止仍留在這裡。
+  const runs = job?.status === "running", onTop = runs && !job.zone_baseline_for && !job.adopted_from_gradient_job;
+  $("stop").hidden = !runs || onTop;
   $("run-log").hidden = !job || (other && openedId !== null) || (!failed && !job.stderr_tail?.length);
-  $("run-state").hidden = Boolean(other && openedId && job.status !== "running");
+  $("run-state").hidden = onTop || Boolean(other && openedId && !runs);
   $("search-action").hidden = Boolean(failed);
   const reason = runFailureReason(job);
   $("next-title").textContent = running ? "正在算這一份" :
