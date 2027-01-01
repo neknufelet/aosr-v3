@@ -199,19 +199,42 @@ function drawIdentity() {
   $("identity-codes").textContent = ["a", "b"].map((side) =>
     `${side.toUpperCase()}：方案代號 ${view[side].scheme_id}、物理身分前 12 碼 ${view[side].fingerprint_text}、程式提交代號 ${view[side].engine_text}`).join("；");
 }
+// 左欄印的短句：把伺服器那幾句整句縮短，判斷（誰比較好、差多少、哪幾類有警戒）都照原句，這裡不重判；
+// 句型對不上就照整句印。整句本身照舊進匯出的摘要 CSV。
+const SHORTER = [
+  [/^([AB]) 比較好：總代價比 [AB] 低 (\S+)$/, "$1 的總代價低 $2"],
+  [/^兩份都還有複核警戒沒確認完（都在(.+?)）；兩份都還不能當最終推薦$/, "兩份都待複核，暫不能定案。$1還有警戒。"],
+  [/^兩份都還有複核警戒沒確認完（A：(.+?)；B：(.+?)）；兩份都還不能當最終推薦$/, "兩份都待複核，暫不能定案。A 的$1還有警戒；B 的$2還有警戒。"],
+  [/^([AB]) 還有複核警戒沒確認完（(.+?)），[AB] 目前沒有產生複核警戒；兩份都還不能當最終推薦$/, "$1 待複核，暫不能定案。$1 的$2還有警戒。"],
+  [/^兩份目前都沒有產生複核警戒；兩份都還不能當最終推薦$/, "目前沒有產生複核警戒；還不能當最終推薦。"],
+  [/^評分尺度還沒正式校準：代價只看得出哪一份相對比較好、差多少，不代表合格或不合格$/, "評分標準尚未校準，只能比高低，不能判定合格。"],
+  [/^評分尺度還沒正式校準：各類代價只看得出相對高低，不代表合格或不合格$/, "評分標準尚未校準，各類代價只能比高低，不能判定合格。"],
+];
+function shorter(text) {
+  const [from, to] = SHORTER.find(([pattern]) => pattern.test(text)) ?? [];
+  return from ? text.replace(from, to) : text;
+}
+// 兩份任一份貼了 VPR 這一類構造：「改了哪裡」底下印結果頁那一條警語（同一句、同一個界線），沒有就不印。
+async function drawVprNote() {
+  for (const id of [aId, bId]) {
+    const reply = await fetch(`/api/results/${id}`).catch(() => null);
+    const found = reply?.ok && (await reply.json().catch(() => null))?.caveats?.find((item) => item.code === "vpr_low_frequency");
+    if (found) { $("vpr-text").textContent = found.short; $("vpr-text").hidden = false; return; }
+  }
+}
 // 左欄第一行就是結論：差多少、或為什麼不能比；不能比的原因緊接在下面，不收進折疊。
 function drawSummary() {
-  const {table} = view, decided = Boolean(table.headline_text);
-  $("table-verdict").textContent = table.headline_text || table.verdict_text ||
+  const {table} = view;
+  $("table-verdict").textContent = shorter(table.verdict_text) ||
     (table.same_table ? "不列總代價" : "這兩份不能直接比總代價");
   for (const [id, text] of [["table-reason", table.verdict_text ? "" : table.reason_text],
-    ["ranking-approximation", view.ranking_approximation_text], ["vpr-text", view.vpr_text], ["pending-text", view.pending_text],
-    ["table-calibration", table.calibration_short_text]]) {
+    ["ranking-approximation", view.ranking_approximation_text], ["pending-text", view.pending_text],
+    ["table-calibration", shorter(table.calibration_text)]]) {
     $(id).textContent = text;
     $(id).hidden = !text;
   }
   // 複核那句：能不能定案放第一行加重，哪幾類還有警戒接著寫。
-  const [first, ...rest] = (decided ? table.review_short_text : table.review_text).split(/(?<=。)/);
+  const [first, ...rest] = shorter(table.review_text).split(/(?<=。)/);
   $("table-review").replaceChildren(node("strong", first ?? ""), ...rest.map((text) => node("span", text)));
   $("table-review").hidden = !first;
   $("ideal-source-note").textContent = view.ideal_source_note;
@@ -333,6 +356,7 @@ function draw() {
   $("download-summary").href = `/api/compare/${aId}/${bId}/export/summary`;
   drawIdentity();
   drawSummary();
+  drawVprNote();
   $("level-note").textContent = view.level_note;
   $("overlay-furniture-note").textContent = view.overlay_note;
   $("overlay-furniture-note").hidden = !view.overlay_note;

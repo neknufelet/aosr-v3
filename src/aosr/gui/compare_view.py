@@ -16,8 +16,6 @@ import numpy as np
 from pydantic import Field
 
 from aosr.config.quality_targets import QualityTargets
-from aosr.gui import reference_only
-from aosr.gui.caveats import RESULT_CAVEATS
 from aosr.gui.jobs import ResultStatus
 from aosr.gui.labels import (
     DIRECTIONS, LOW_FREQUENCY_AXES, ROOM_LENGTHS, SOURCE_MODELS, SPEAKER_SETUP, WALLS, listening_point_label,
@@ -149,10 +147,6 @@ class TableStatus(ViewModel):
     # 判勝負那句旁邊的但書：照排名列的複核狀態寫哪一份還有警戒沒確認完，並寫明還不是最終推薦；
     # 不列總代價時是空字串。
     review_text: str
-    # 比較頁左欄印的短句：差多少、複核狀態、校準說明。整句（上面三格）照舊給匯出的 CSV。
-    headline_text: str = ""
-    review_short_text: str = ""
-    calibration_short_text: str = ""
 
 
 class CompareView(ViewModel):
@@ -183,8 +177,6 @@ class CompareView(ViewModel):
     # 第一階段那句理想聲源標示，跟結果頁同一句（字串只住第一階段契約）；摘要判哪一份比較好，排名就帶這個前提。
     ideal_source_note: str
     run_notices: tuple[str, ...]
-    # 兩份任一份貼了 VPR 這一類構造時，「改了哪裡」底下那一句（字跟結果頁的警語同一份）；都沒有是空字串。
-    vpr_text: str = ""
 
 
 LEVEL_NOTE = ("兩邊 dB 用同一個基準（單位振幅點源、距離 1 公尺），沒有各自對齊音量；"
@@ -201,11 +193,6 @@ CALIBRATION_TEXTS = {
 CATEGORY_CALIBRATION_TEXTS = {
     "baseline": "評分尺度還沒正式校準：各類代價只看得出相對高低，不代表合格或不合格",
     "calibrated": "評分尺度已正式校準；這裡只逐類並列兩份的代價，不是合格判定",
-}
-# 比較頁左欄印的短句；沒列的照整句印。
-CALIBRATION_SHORT_TEXTS = {
-    CALIBRATION_TEXTS["baseline"]: "評分標準尚未校準，只能比高低，不能判定合格。",
-    CATEGORY_CALIBRATION_TEXTS["baseline"]: "評分標準尚未校準，各類代價只能比高低，不能判定合格。",
 }
 # 指紋不同時，說明是哪一類設定改了（白話），不印雜湊。
 _FINGERPRINT_WORDS = {
@@ -739,34 +726,18 @@ def _review_text(row_a: RankableRow, row_b: RankableRow) -> str:
     return head + ("；兩份都還不能當最終推薦" if not_final else "")
 
 
-def _review_short_text(row_a: RankableRow, row_b: RankableRow) -> str:
-    """同一件事的短句：先說能不能定案，再說哪幾類還有警戒。判斷跟 :func:`_review_text` 同一份欄位。"""
-    rows = {"A": row_a, "B": row_b}
-    where = {side: "、".join(LABELS[kind.value] for kind in QualityCategory
-                             if kind in {alert.category for alert in row.review_alerts})
-             for side, row in rows.items() if row.review_status is ReviewStatus.PENDING}
-    if not where:
-        return "目前沒有產生複核警戒" + ("；還不能當最終推薦。" if all(
-            row.recommendation_status is RecommendationStatus.NOT_FINAL for row in rows.values()) else "。")
-    if len(where) == 2 and where["A"] == where["B"]:
-        return f"兩份都待複核，暫不能定案。{where['A']}還有警戒。"
-    who = "兩份都" if len(where) == 2 else f"{next(iter(where))} "
-    return f"{who}待複核，暫不能定案。{'；'.join(f'{side} 的{words}還有警戒' for side, words in where.items())}。"
-
-
 def _ranked_status(row_a: RankableRow, row_b: RankableRow, calibration: str) -> TableStatus:
     """兩份同表、都排得上：各印總代價並註明越低越好，伺服器判哪一份比較好、低多少。
     差距是框裡印出來的兩個數相減（讀的人自己減得出同一個數）；只差在浮點尾巴（微小差異）時不硬分高下。"""
     total_a, total_b = row_a.total_cost, row_b.total_cost
-    review, short = _review_text(row_a, row_b), _review_short_text(row_a, row_b)
+    review = _review_text(row_a, row_b)
     if total_a == total_b:
         shown = _plain(total_a, 4)
         text = f"總代價 {shown}（越低越好）"
         return TableStatus(same_table=True, a_text=text, b_text=text, a_cell=shown, b_cell=shown,
                            reason_text=COMPARABLE_TEXT,
                            calibration_text=calibration, better="same",
-                           verdict_text="兩份總代價相同，分不出哪一份比較好", review_text=review,
-                           headline_text="兩份總代價相同", review_short_text=short)
+                           verdict_text="兩份總代價相同，分不出哪一份比較好", review_text=review)
     shown_a, shown_b = _number_pair(total_a, total_b, "")
     tiny = "（微小差異）" in shown_a + shown_b
     winner, loser = ("A", "B") if total_a < total_b else ("B", "A")
@@ -777,9 +748,7 @@ def _ranked_status(row_a: RankableRow, row_b: RankableRow, calibration: str) -> 
                        b_text=f"總代價 {shown_b}（越低越好）", a_cell=shown_a, b_cell=shown_b,
                        reason_text=COMPARABLE_TEXT,
                        calibration_text=calibration, verdict_text=verdict,
-                       better="same" if tiny else winner.lower(), review_text=review,
-                       headline_text="兩份總代價幾乎相同" if tiny else f"{winner} 的總代價低 {gap}",
-                       review_short_text=short)
+                       better="same" if tiny else winner.lower(), review_text=review)
 
 
 def _split_status(ranking: RankingResult, names: dict[str, str],
@@ -932,14 +901,6 @@ def _overlay_note(a: Scheme, b: Scheme) -> str:
     return f"B：{FURNITURE_MODEL_NOTE}" if b.furniture else ""
 
 
-def _vpr_text(a: Scheme, b: Scheme, quality_targets: QualityTargets) -> str:
-    """「VPR 構造在 N Hz 以下只能參考」：界線從登記簿現讀，字跟結果頁那一條警語同一份。"""
-    if not reference_only.scheme_walls(a) and not reference_only.scheme_walls(b):
-        return ""
-    edge = f"{reference_only.registry_band_hz(quality_targets):g}"
-    return RESULT_CAVEATS["vpr_low_frequency"].short.format(band=edge)
-
-
 def _setup_notes(a: SchemeResult, view_a: ResultView, b: SchemeResult, view_b: ResultView) -> tuple[str, ...]:
     if not any(result.scheme.furniture or result.scheme.speaker_setup for result in (a, b)):
         return ()
@@ -966,8 +927,6 @@ def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
                      if item.category is QualityCategory.REFLECTIONS_AND_ECHO)) for result in (a, b))
     categories, pending = _category_rows(view_a, view_b, differing, reflection_models_differ(*supports))
     pending_text = _pending_text(pending, bool(table.verdict_text))
-    table = table.model_copy(update={"calibration_short_text":
-                                     CALIBRATION_SHORT_TEXTS.get(table.calibration_text, table.calibration_text)})
     notices = compare_run_notices(a_status, b_status)
     if notices:
         unfinished = "；".join(f"{side}：{status.label}" for side, status in
@@ -975,8 +934,7 @@ def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
         subject = "兩份計算都" if not a_status.finished and not b_status.finished else "有一份計算"
         table = table.model_copy(update={
             "better": "", "verdict_text":
-            f"{subject}沒有正常完成（{unfinished}），不下哪一份比較好的結論",
-            "headline_text": "", "review_short_text": ""})
+            f"{subject}沒有正常完成（{unfinished}），不下哪一份比較好的結論"})
         categories = tuple(row.model_copy(update={"better": "", "better_text": ""})
                            for row in categories)
     # 校準那句在摘要（table.calibration_text），兩份都尚未評估的類也在摘要（pending_text），說明區不再重複。
@@ -999,5 +957,4 @@ def build_compare_view(*, a_run_id: str, a: SchemeResult, view_a: ResultView,
         overlay=overlay, categories=categories, table=table,
         notes=(REVERBERATION_ROOM_NOTE, *fallback_notes, *_setup_notes(a, view_a, b, view_b),
                *((FURNITURE_REASON,) if a.scheme.furniture or b.scheme.furniture else ())), labels=LABELS,
-        level_note=LEVEL_NOTE, ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT, run_notices=notices,
-        vpr_text=_vpr_text(a.scheme, b.scheme, quality_targets))
+        level_note=LEVEL_NOTE, ideal_source_note=IDEAL_SOURCE_ASSUMPTION_TEXT, run_notices=notices)
