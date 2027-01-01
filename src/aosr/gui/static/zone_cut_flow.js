@@ -71,14 +71,14 @@ function guide({box = false, hits = null, landed = [], changed = false, busy = f
     const doors = hits?.doors ?? [], split = hits?.split ?? [], gone = hits?.gone ?? [];
     const cuts = [split.length ? `把 ${names(split)} 切開` : "", gone.length ? `整塊換掉 ${names(gone)}` : ""].filter(Boolean).join("、");
     const note = busy ? "正在切…" : doors.length ? `碰到 ${names(doors)}，挪開一點才切得下來。` : cuts ? `會${cuts}。` : "點一種就切下來，接著選材料。";
-    return {title: "這一塊貼什麼？", note, bad: !busy && doors.length > 0, kinds: true, off: busy || doors.length > 0,
+    return {title: "這一塊用哪種材料？", note, bad: !busy && doors.length > 0, kinds: true, off: busy || doors.length > 0,
             buttons: [["land", "先切下來，再切一塊", "quiet"], ["clear", "清掉框", "link"]]};
   }
-  if (landed.length) return {title: `切好 ${landed.length} 塊：${names(landed)}`, note: "可以再拖一個框，或接著選貼什麼。", bad: false, kinds: false, off: busy,
-                             buttons: [["finish", "切好了，選貼什麼", "solid"], ["undo-all", "全部取消", "link"]]};
+  if (landed.length) return {title: `切好 ${landed.length} 塊：${names(landed)}`, note: "可以再拖一個框，或接著選材料。", bad: false, kinds: false, off: busy,
+                             buttons: [["finish", "切好了，選材料", "solid"], ["undo-all", "全部取消", "link"]]};
   if (changed) return {title: "這一面改過了", note: "可以再拖一個框，或按「切好了」離開。", bad: false, kinds: false, off: busy,
                        buttons: [["demo", "示範切一塊", "quiet"], ["undo-all", "全部取消", "link"]]};
-  return {title: "在虛線初始區上拖出一個框，放開後就能直接選貼什麼", note: "", bad: false, kinds: false, off: busy,
+  return {title: "在虛線初始區上拖出一個框，放開後就能直接選材料", note: "", bad: false, kinds: false, off: busy,
           buttons: [["demo", "示範切一塊", "quiet"], ["quit", "取消切區", "link"]]};
 }
 // ───── 右欄的節點 ─────
@@ -102,7 +102,7 @@ function panel(act, extra) {
   node.addEventListener("mousedown", event => { if (event.target.closest("button,.zc-both label")) event.preventDefault(); });
   const why = el("p", "zc-why"), title = el("h2"), note = el("p", "zc-note"), row = el("div", "zc-row");
   why.id = "cut-why"; why.setAttribute("role", "alert"); title.id = "cut-title"; title.setAttribute("aria-live", "polite"); note.id = "cut-note";
-  const kinds = el("div", "zf-seg zc-kinds"); kinds.setAttribute("role", "group"); kinds.setAttribute("aria-label", "切下來貼什麼");
+  const kinds = el("div", "zf-seg zc-kinds"); kinds.setAttribute("role", "group"); kinds.setAttribute("aria-label", "切下來用哪種材料");
   kinds.append(...KINDS.map(([kind, word]) => press(`cut-as-${kind}`, "", word, () => act.as(kind))));
   const CLASS = {quiet: "zc-quiet", solid: "zc-solid", link: "zv-link"}, buttons = {};
   for (const [id, , look] of [["land", "", "quiet"], ["clear", "", "link"], ["finish", "", "solid"], ["demo", "", "quiet"], ["undo-all", "", "link"], ["quit", "", "link"]])

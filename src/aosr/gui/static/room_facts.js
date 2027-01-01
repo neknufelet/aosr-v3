@@ -103,7 +103,7 @@ function renderRoomResult(running, failed, reason, edited) {
   link.hidden = state !== "done";
   if (state === "running") {
     title.textContent = "正在算";
-    text.textContent = `已跑 ${running.elapsed_s} 秒；算完這裡會出現「看結果 ▸」`;
+    text.textContent = "算完這裡會出現「看結果 ▸」";
   } else if (state === "failed") {
     title.textContent = "沒算完";
     text.textContent = `${reason}；看頁底的出錯紀錄`;

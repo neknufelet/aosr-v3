@@ -173,9 +173,6 @@ button.quiet{color:var(--soft)}
 [data-page="gradient"] .g-sign svg{display:block;width:14px;height:14px;margin-top:3px;fill:none;stroke:currentColor;stroke-width:1.6}
 [data-page="gradient"] #job-list button.g-row{display:block;width:100%;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 [data-page="gradient"] #job-list button.g-row:hover:not(:disabled){box-shadow:none}
-/* 頁底左邊那一顆；格子跟 03 的頁底同高同邊 */
-[data-page="gradient"] .finish-foot .g-back{display:flex;align-items:center;justify-content:center;flex:none;width:130px;height:44px;border:1.5px solid var(--ctl-line);background:var(--ctl);color:var(--ink);font-size:14px;text-decoration:none}
-[data-page="gradient"] .finish-foot .g-back:hover{box-shadow:inset 0 0 0 1px var(--ctl-line)}
 [data-page="gradient"] #again-ask{width:440px;max-width:calc(100vw - 48px)}
 [data-page="gradient"] #again-no{background:var(--ink);color:var(--bg);font-weight:600}
 [data-page="gradient"] #again-no:focus{outline:2px solid #fff;outline-offset:2px}

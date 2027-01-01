@@ -89,24 +89,23 @@ RESULT_CAVEATS: Final[Mapping[str, Caveat]] = {
     "construction_notes": Caveat("uncertainty", "有牆面材料的計算提醒"),
 }
 
-_FIXED_ASSUMPTION: Final = "換方案消不掉這一條。"
 # 分層看觸發條件，不看代號：
 # - crossover_band 只在某一個頻帶真的跨過這間房的施羅德頻率時才掛（src/aosr/scoring/reverberation.py）；
 # - feature_narrower_than_axis 只在這一份的曲線真的有窄峰谷時才掛（src/aosr/scoring/timbre.py）；
 # - komatsu_range 只在這一份的牆上真的貼了用小松模型的材料時才出（src/aosr/physics/report_research_text.py）。
 CAVEAT_GUIDES: Final[Mapping[str, CaveatGuide]] = {
     "unvalidated": CaveatGuide(
-        "assumption", ("這幾類用到的計算還沒有跟實際量測核對完。",),
-        "數字跟實際房間可能有差，差多少目前不知道。",
-        f"{_FIXED_ASSUMPTION}先拿來比同一間房的不同做法；完工後用實際量測核對。"),
+        "assumption", ("這幾類用到的計算還沒跟實測核對完。",),
+        "數字跟實際房間可能有差，差多少還不知道。",
+        "先拿來比同一間房的做法；完工後用實測核對。"),
     "baseline_settings": CaveatGuide(
         "assumption", ("評分用的線是暫定的，尚未正式校準。",),
-        "合格不合格、扣多少會跟著那條線變。",
-        f"{_FIXED_ASSUMPTION}看原牆跟貼後差多少，比單看合不合格可靠。"),
+        "扣多少、合不合格會跟著那條線變。",
+        "先看原牆跟貼後差多少。"),
     "analytic_directivity_unvalidated": CaveatGuide(
         "assumption", ("喇叭指向性用解析近似，尚未獨立驗證。",),
-        "喇叭往側面、上下與背後發出的聲音是估的，反射強弱與頻響可能跟這支喇叭的實際表現不同。",
-        f"{_FIXED_ASSUMPTION}選喇叭時對照廠商的指向性量測。"),
+        "側面、上下與背後的聲音是估的，反射強弱與頻響可能不同。",
+        "選喇叭時對照廠商的指向性實測。"),
     "no_directivity": CaveatGuide(
         "assumption", ("這一份沒有喇叭指向資料。",),
         "喇叭往側面、上下與背後的聲音跟實際喇叭不同，反射強弱與頻響跟著不同。",
@@ -114,11 +113,11 @@ CAVEAT_GUIDES: Final[Mapping[str, CaveatGuide]] = {
     "furniture_model_approximate": CaveatGuide(
         "assumption", (f"{FURNITURE_REASON}。",),
         "有家具參與的反射、頻響與殘響是近似值。",
-        f"{_FIXED_ASSUMPTION}家具不動、只比不同的牆面做法，差別比單看數字可靠。"),
+        "家具不動，只比牆面做法。"),
     "furniture_parallel_flutter_not_assessed": CaveatGuide(
         "assumption", (f"{FURNITURE_FLUTTER_NOTE}。",),
         "家具大平面跟牆、地板、天花之間如果有顫動，這裡不會提醒。",
-        f"{_FIXED_ASSUMPTION}擺家具時留意大平面有沒有跟牆或天花正對著。"),
+        "擺家具時留意大平面有沒有跟牆或天花正對著。"),
     "data_coverage_short": CaveatGuide(
         "attention", ("這一份資料的頻率範圍不夠寬或中間有缺口。",),
         "缺的那一段沒有完整資料，這幾類的數字可能不準。",
@@ -132,26 +131,26 @@ CAVEAT_GUIDES: Final[Mapping[str, CaveatGuide]] = {
         "聆聽區只比了主位跟周圍點，沒有比周圍點彼此。",
         "周圍點放兩個以上再計算一次，才比得起來。"),
     "crossover_band": CaveatGuide(
-        "attention", ("有頻帶剛好跨過這間房的施羅德頻率（低頻個別共振與高頻均勻聲場的交界，由房間大小與吸音決定）。",),
+        "attention", ("低頻共振和高頻均勻聲場在施羅德頻率交接，有頻帶剛好跨過這個交界。",),
         "跨過的那幾帶，殘響時間可能不準。",
-        "加減吸音會移動這個交界，但不保證離開頻帶；跨過的那幾帶先當參考，看旁邊沒跨過的頻帶。"),
+        "先看旁邊沒跨過的頻帶；加減吸音會移動交界，未必避得開。"),
     "feature_narrower_than_axis": CaveatGuide(
-        "attention", ("這一份的曲線有峰谷窄於兩個取樣間距，峰頂可能沒抓準；照樣列出、照樣計分。",),
-        "那幾個峰谷的高低與寬度可能不準，頻響相關的扣分跟著受影響。",
-        "先處理強的早期反射、或挪動喇叭與座位再計算一次，看那幾個峰谷還在不在。"),
+        "attention", ("峰頂可能沒抓準；照樣列出、照樣計分。",),
+        "那幾個峰谷的高低和寬度可能不準，會影響頻響扣分。",
+        "先處理強的早期反射，或挪動喇叭和座位再算一次。"),
     "ideal_source": CaveatGuide(
         "assumption", (f"{IDEAL_SOURCE_ASSUMPTION_TEXT}。",),
-        "低頻的音量，與不同方案的排名。",
-        f"{_FIXED_ASSUMPTION}決定喇叭或加超低音之前，對照那支喇叭的低頻規格。"),
+        "低頻音量和方案排名。",
+        "決定喇叭或加超低音前，對照那支喇叭的低頻規格。"),
     "vpr_low_frequency": CaveatGuide(
         "attention", (), "計分範圍涵蓋這段低頻的幾類。",
-        "要保留這種構造，低頻以實測資料核對；要消掉這一條，把那幾面換成別種構造再計算一次。"),
+        "保留這種構造就用實測核對低頻，或換構造再算。"),
     "komatsu_range": CaveatGuide(
         "attention", (), "貼了這種材料的牆，低於量測範圍的低頻吸音可能不準。",
-        "換成有低頻實測資料的材料再計算一次，看差多少。"),
+        "換成有低頻實測資料的材料再算，看差多少。"),
     "construction_notes": CaveatGuide(
         "attention", (), "上面點名的那幾面牆的吸音，連帶影響整份結果。",
-        "換成在模型量測範圍內的材料、或改用實測資料，再計算一次。"),
+        "改用量測範圍內的材料或實測資料再算。"),
 }
 
 # 主表「注意事項」那一欄的整句（今天的畫面用）；沒列的旗標退回 LABELS 的短名。

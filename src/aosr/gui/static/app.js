@@ -1247,9 +1247,17 @@ function picksToUrl() {
   }
   if (url.href !== location.href) history.replaceState(history.state, "", url);
 }
+// 「這一間／全部房間」也每一間各記一份（只在這個分頁）：去看結果、去比較、切到 01 再回來，篩選都跟離開時一樣。
+const SCOPES = "aosr.resultScope";
+const allScopes = () => { try { return JSON.parse(sessionStorage.getItem(SCOPES)) || {}; } catch { return {}; } };
+function keepScope() {
+  if (!openedId) return;
+  try { sessionStorage.setItem(SCOPES, JSON.stringify({...allScopes(), [openedId]: resultScope})); } catch { /* 不能用就回到「這一間」 */ }
+}
 function recallPicks() {
   if (!openedId || !resultsListed || picksOf === openedId) return;
   picksOf = openedId;
+  resultScope = allScopes()[openedId] === "all" ? "all" : "room";
   const linked = linkPicks.a && (!linkPicks.room || linkPicks.room === openedId) ? {...linkPicks} : null;
   linkPicks.a = null;
   const kept = linked || window.aosrPicks.get(openedId) || {}, row = id => resultRows.find(item => item.run_id === id) || null;
@@ -1287,15 +1295,16 @@ function drawCompareChoice() {
     row.classList.toggle("registry-differs", Boolean(differs && side));
   }
   const link = $("compare-go");
+  link.title = both ? "" : a ? "再勾一筆就能比較" : "先勾兩筆";
   if (both) link.href = comparePage(a, b); else link.removeAttribute("href");
   link.setAttribute("aria-disabled", String(!both));
   $("compare-warning").hidden = !differs;
   $("compare-hint").textContent = both ? "已勾兩筆（A 是先勾的）；要換一筆，先取消勾選其中一筆" :
-    a ? `已勾 A：${a.scheme_id}（${a.finished_text}）` +
+    a ? `已勾 A：${a.display_name || a.scheme_id}（${a.finished_text}）` +
     (runFinished(a) ? "" : `・${a.status_text}`) + "；再勾一筆就能比較" : "勾兩筆就能比較";
 }
 function finishedCell(cell, text) {
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(text)) return;
+  if (!/^(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(text)) return;
   cell.replaceChildren();
   for (const [index, part] of text.split(" ").entries()) {
     if (index) cell.append(document.createTextNode(" "));
@@ -1342,18 +1351,20 @@ function runNotes(cell, item, statusLine) {
     cell.append(changed);
   }
 }
-// 點這一列就看這次計算。勾選、連結和刪掉仍可各自用鍵盤操作。
+// 清單上「計算方式」那一格的短字；完整那一句滑過看得到。
+const HOW = {"照牆上貼的算一次": "單次", "最佳化材料後計算": "最佳化後計算", "原牆計算": "原牆"};
+// 一筆一行：比較｜房間｜備註｜計算方式｜計算時間｜···。點這一列就看這次計算；備註那一格是連結，鍵盤也到得了。
+// 沒算完、方案後來改過這種要講的事，才在房間名底下多一行小字。
 function drawerRow(item) {
   const row = document.createElement("tr");
   row.dataset.runId = item.run_id;
   const finished = runFinished(item), shownName = item.display_name || item.scheme_id;
   row.classList.toggle("not-finished", !finished);
-  const pick = document.createElement("td"), main = document.createElement("td"), acts = document.createElement("td");
-  const when = document.createElement("td");
+  const cell = (className, ...inside) => {
+    const made = Object.assign(document.createElement("td"), {className}); made.append(...inside); row.append(made); return made;
+  };
   const part = (className, text) => Object.assign(document.createElement("span"), {className, textContent: text});
-  pick.className = "res-pick"; main.className = "res-main"; acts.className = "res-acts";
-  const box = document.createElement("input"), mark = document.createElement("span");
-  box.type = "checkbox"; mark.className = "compare-mark";
+  const box = Object.assign(document.createElement("input"), {type: "checkbox"});
   box.setAttribute("aria-label", `勾來比較：${shownName}（${item.finished_text}）`);
   box.onchange = () => {
     const {a, b} = visiblePicks();
@@ -1361,33 +1372,61 @@ function drawerRow(item) {
     dropCompare(picked => picked.run_id === item.run_id);
     drawResultsPage();
   };
-  pick.append(box, mark);
-  when.className = "res-finished"; when.textContent = item.finished_text;
-  finishedCell(when, item.finished_text);
-  // 一列先講是哪一種計算；底下小字是哪一份方案、選定哪一組（這一間自己的那一份不重寫房名，home.css 藏起來）。
-  main.append(part("res-kind", item.calculation_label || "計算結果"), part("res-room", shownName));
-  if (item.note) main.append(part("res-note", item.note));
-  if (item.scheme_id === openedId) {
-    row.classList.add("own-room");
-    main.append(part("opened-mark", "（現在開著）"));
-  }
-  if (item.selected_label && item.selected_label !== "—") main.append(part("res-selected", item.selected_label));
-  runNotes(main, item, !finished);
-  const link = document.createElement("a");
-  link.className = "button-link"; link.href = item.result_url; link.textContent = "看";
-  const archive = document.createElement("button");
-  archive.type = "button"; archive.textContent = "刪掉"; archive.className = "res-archive";
-  archive.setAttribute("aria-label", `刪掉 ${shownName}（${item.finished_text}）`);
-  archive.onclick = () => action(() => moveResult(item));
+  const tick = document.createElement("label"); tick.append(box, part("compare-mark", ""));
+  cell("res-pick", tick);
+  const room = cell("res-main", part("res-room", shownName));
+  if (item.scheme_id === openedId) { row.classList.add("own-room"); room.append(part("opened-mark", "目前開啟")); }
+  if (item.selected_label && item.selected_label !== "—") room.append(part("res-selected", item.selected_label));
+  runNotes(room, item, !finished);
+  const link = Object.assign(document.createElement("a"), {className: "res-open", href: item.result_url, textContent: item.note || "—", title: item.note || ""});
+  link.setAttribute("aria-label", `看結果：${item.note || shownName}（${item.finished_text}）`);
+  cell("res-note", link);
+  const how = item.calculation_label || "計算結果";
+  cell("res-kind", HOW[how] || how).title = how;
+  const when = cell("res-finished", item.finished_text); when.title = item.finished_text;
+  finishedCell(when, item.finished_text.replace(`${new Date().getFullYear()}-`, ""));
+  cell("res-acts", rowMenu(item, shownName));
   row.addEventListener("click", (event) => {
     if (event.target.closest("a, button, input, .res-pick, .res-acts") ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     link.click();
   });
-  acts.append(link, archive);
-  row.append(pick, main, when, acts);
   return row;
 }
+// 一列最右邊的「···」：看結果、刪掉。同時只開一個，按別處或 Esc 收起。
+function closeRowMenus(except = null) {
+  for (const open of document.querySelectorAll("#results-list .res-more[aria-expanded=true]")) {
+    if (open !== except) { open.setAttribute("aria-expanded", "false"); open.nextElementSibling.hidden = true; }
+  }
+}
+function rowMenu(item, shownName) {
+  const box = Object.assign(document.createElement("div"), {className: "res-more-box"});
+  const open = Object.assign(document.createElement("button"), {type: "button", className: "res-more", textContent: "···"});
+  const menu = Object.assign(document.createElement("div"), {className: "res-menu", hidden: true});
+  open.setAttribute("aria-haspopup", "menu"); open.setAttribute("aria-expanded", "false");
+  open.setAttribute("aria-label", `其他操作：${shownName}（${item.finished_text}）`);
+  menu.setAttribute("role", "menu");
+  const look = Object.assign(document.createElement("a"), {href: item.result_url, textContent: "看結果"});
+  const gone = Object.assign(document.createElement("button"), {type: "button", className: "res-archive", textContent: "刪掉"});
+  gone.setAttribute("aria-label", `刪掉 ${shownName}（${item.finished_text}）`);
+  for (const choice of [look, gone]) choice.setAttribute("role", "menuitem");
+  gone.onclick = () => { closeRowMenus(); open.focus({preventScroll: true}); action(() => moveResult(item)); };
+  menu.append(look, gone);
+  open.onclick = () => {
+    const shown = menu.hidden;
+    closeRowMenus(open);
+    menu.hidden = !shown; open.setAttribute("aria-expanded", String(shown));
+    if (shown) look.focus({preventScroll: true});
+  };
+  box.addEventListener("keydown", event => {
+    const items = [look, gone], at = items.indexOf(document.activeElement);
+    if (event.key === "Escape" && !menu.hidden) { event.stopPropagation(); closeRowMenus(); open.focus({preventScroll: true}); }
+    if (at >= 0 && ["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); items[1 - at].focus(); }
+  });
+  box.append(open, menu);
+  return box;
+}
+document.addEventListener("pointerdown", event => { if (!event.target.closest?.(".res-more-box")) closeRowMenus(); });
 
 function rowButton(row, text, work, danger = false) {
   const cell = document.createElement("td"), button = document.createElement("button");
@@ -1777,34 +1816,28 @@ function drawResultsPage() {
   }
   const shown = starting ? [] : all ? resultRows : own;
   const ids = new Set(shown.map(row => row.run_id));
-  let first = null;
-  for (const row of $("results-list").children) {
-    row.hidden = !ids.has(row.dataset.runId);
-    if (!row.hidden) first ||= row;
-    row.toggleAttribute("data-newest", row === first && !seen.pending);
-  }
-  $("results-room").textContent = openedId || "";
+  for (const row of $("results-list").children) row.hidden = !ids.has(row.dataset.runId);
+  $("results-room").textContent = openedId ? window.aosrName(openedId) : "";
   $("results-scope").hidden = starting || !opened || !resultRows.length;
   $("scope-room").textContent = `這一間 ${own.length}`; $("scope-all").textContent = `全部房間 ${resultRows.length}`;
   $("scope-room").setAttribute("aria-pressed", String(!all)); $("scope-all").setAttribute("aria-pressed", String(all));
   $("results-panel").dataset.scope = all ? "all" : "room";
   drawPending(seen);
   const none = !shown.length;
-  $("results-table").hidden = none; $("compare-row").hidden = none;
-  $("results-count").textContent = `${shown.length} 份結果`;
+  $("results-table").hidden = none; $("compare-go").hidden = none;
   // 「還沒有結果」只在真的讀到清單、裡面也沒有這一間的、又沒有待收尾時才寫。
   $("results-empty").hidden = !none || starting || !resultsListed || resultsFailed || seen.pending;
   $("results-empty-title").textContent = opened ? "這一間還沒有結果" : "還沒有結果";
-  $("results-empty-note").textContent = opened && resultRows.length ? `別間有 ${resultRows.length} 份，按右上角「全部房間」看。` : "";
+  $("results-empty-note").textContent = opened && resultRows.length ? `別間有 ${resultRows.length} 份，按上面「全部房間」看。` : "";
   compareShown = ids;
   drawCompareChoice();
-  const {a, b} = visiblePicks(), usable = shown.filter(row => !isBaseline(row)), latest = usable.find(runFinished) || usable[0] || shown[0];
+  const {a, b} = visiblePicks();
   const foot = window.finishSteps.resultFoot({finish: seen, results: resultsFailed ? "failed" : resultsListed && !starting ? "ok" : "wait", opened,
     behind: Boolean(seen.run) && resultsBehind === seen.run,
-    latest: latest ? {label: latest.calculation_label || "計算結果", when: latest.finished_text + (runFinished(latest) ? "" : `・${latest.status_text}`),
-      href: latest.result_url} : null,
-    picks: a && b ? {href: comparePage(a, b)} : null});
-  $("compare-go").hidden = !foot.compareAside;
+    latest: !none, picks: Boolean(a && b)});
+  // 整頁一顆橘色：頁底沒有待收尾的那一顆時，才給標頭的「比較 A、B」。
+  $("compare-go").classList.toggle("primary", Boolean(a && b) && !foot.compareAside);
+  $("results-foot").hidden = Boolean(foot.hidden);
   window.finishSteps.renderFoot($("results-foot"), foot, {
     "reread-results": () => action(loadResultList), "new-room": () => window.showInputStep("01", {push: true})});
 }
@@ -2020,7 +2053,7 @@ async function poll() {
     } catch (error) {
       if (polled !== runId) return;
       $("stop").disabled = true;
-      say(`「${state.scheme_id}」算完了，但結果清單讀不到：${errorText(error)}；重新整理頁面後到 04 看`, "notice");
+      say(`「${window.aosrName(state.scheme_id)}」算完了，但結果清單讀不到：${errorText(error)}；重新整理頁面後到 04 看`, "notice");
       return;
     }
     if (polled !== runId) return;
@@ -2030,12 +2063,12 @@ async function poll() {
     // 找不到那一列（例如另一個分頁已經封存）也不掛，不能說它跟表單是同一份。
     if (state.scheme_id === openedId && !runEdited && row !== undefined && !row.scheme_text) {
       // 講白話就好：結果檔路徑與 32 位計算代號不印，看結果交給頁底的「算好了 ▸ 看結果」連結。
-      say(`「${state.scheme_id}」算完了，按頁底的「算好了 ▸ 看結果」看結果`, "ok");
+      say(`「${window.aosrName(state.scheme_id)}」算完了，按頁底的「看結果」`, "ok");
       $("result-link").href = state.result_url;
       $("result-link").hidden = false;
       $("result-stale").hidden = true;
     } else {
-      say(`「${state.scheme_id}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在 04`, "notice");
+      say(`「${window.aosrName(state.scheme_id)}」算完了；表單上現在不是算的那一份（開算後改過、換了方案，或算的是改之前的方案），結果在 04`, "notice");
     }
     renderInputBars();
   }

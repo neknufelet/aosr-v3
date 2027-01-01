@@ -70,15 +70,26 @@ body.app{margin:0;font:14px/1.5 var(--sans);color:var(--ink);min-height:100vh;ba
 .app-top .top-running{display:flex;align-items:center;align-self:center;margin-left:12px;padding:3px 12px;border:1.5px solid var(--acc);
   background:none;color:var(--ink);font-size:13px;white-space:nowrap;text-decoration:none}   /* #1735：正在算的那一跑，橘框（跟頁底橘色大鈕同色） */
 .app-steps .top-running-dot{display:inline-block;flex:none;width:6px;height:6px;background:var(--acc)}   /* 那一步正在算的小橘點 */
-.app-steps .app-under{display:flex;align-items:center;padding:0 16px 0 12px;color:var(--ink);background:#45484e;border-right:1px solid var(--line-strong);white-space:nowrap}   /* 03 → 最佳化材料：現在這一頁 */
-/* 直接算一次正在跑（#2262）：深灰框，不用橘色（橘色只留給頁底那一顆）；放不下就縮房間名，秒數與停止一直看得到 */
+/* 步驟底下的子頁「‹ 03 材料｜最佳化材料」：左半是回上一步的連結，右半是現在這一頁；兩半同一格，左上留選中的三角 */
+.app-steps .app-back{position:relative;display:block;line-height:var(--top);padding-block:0;padding-right:12px;border-right:0;background:#45484e;color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line-strong)}
+.app-steps .app-back:hover{text-decoration-color:currentColor}
+.app-steps .app-back i{display:inline-block;margin-right:3px;font-style:normal;text-decoration:none}
+.app-steps .app-back b{margin-right:1px}
+.app-steps .app-back:before{content:"";position:absolute;left:0;top:0;width:12px;height:12px;background:linear-gradient(135deg,var(--panel) 0 50%,transparent 50%)}
+.app-steps .app-under{position:relative;display:flex;align-items:center;max-width:16rem;padding:0 16px 0 12px;color:var(--ink);background:#45484e;border-right:1px solid var(--line-strong);font-weight:700;white-space:nowrap}
+.app-steps .app-under:before{content:"";position:absolute;left:0;top:32%;height:36%;border-left:1px solid var(--line-strong)}
+/* 單次計算正在跑（#2262）：深灰框，不用橘色（橘色只留給頁底那一顆）；放不下就縮房間名，秒數與停止一直看得到 */
 .app-top .top-calc{display:flex;align-items:center;align-self:center;gap:12px;min-width:0;margin-left:12px;padding:3px 4px 3px 12px;border:1px solid var(--line-strong);font-size:13px;white-space:nowrap}
 .app-top:has(>.top-calc)>:is(.brand,.app-steps,.app-more,.top-new,.room-anchor,.top-scheme){flex:none;white-space:nowrap}   /* 別格照原本的寬，要縮只縮這一格 */
-@media (max-width:1200px){.app-top .top-calc :is(b,.top-calc-lead){display:none}}   /* 窄了只留秒數與停止，是哪一間滑過看得到 */
-.app-top .top-calc a{display:flex;gap:8px;min-width:0;color:var(--ink);text-decoration:none}
-.app-top .top-calc a:hover{text-decoration:underline;text-underline-offset:3px}
-.app-top .top-calc b{overflow:hidden;min-width:3em;text-overflow:ellipsis;font-weight:500}
-.app-top .top-calc-time{flex:none;color:var(--soft);font-variant-numeric:tabular-nums}
+@media (max-width:1200px){.app-top .top-calc :is(.top-calc-room,.top-calc-usual){display:none}}   /* 窄了只留秒數與停止，是哪一間滑過看得到 */
+.app-top .top-calc a{display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink);text-decoration:none}
+.app-top .top-calc a:before{content:"";flex:none;width:14px;height:14px;border:1.5px solid currentColor;border-radius:50%;
+  background:linear-gradient(currentColor,currentColor) 5px 2px/1.5px 5px no-repeat,linear-gradient(currentColor,currentColor) 5px 5.5px/4px 1.5px no-repeat}   /* 小鐘面 */
+.app-top .top-calc-lead{flex:none;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line-strong)}
+.app-top .top-calc a:hover .top-calc-lead{text-decoration-color:currentColor}
+.app-top .top-calc-room{overflow:hidden;min-width:3em;text-overflow:ellipsis}
+.app-top .top-calc-time{flex:none;font-weight:700;font-variant-numeric:tabular-nums}
+.app-top .top-calc-usual{flex:none;color:var(--soft);font-size:12.5px}
 .app-top .top-calc button{flex:none;margin:0;padding:1px 10px;font-size:12.5px}
 .app-top [data-top-tools]{display:flex;align-items:center;gap:10px;margin-left:12px}
 @media (max-width:900px){:root{--top:0px}.app-top{position:static;flex-wrap:wrap;padding:0 8px}.app-steps a,.app-more a{padding:8px 10px}}   /* 窄螢幕頂列會換行：不黏在上面，下面的黏條也從 0 開始 */

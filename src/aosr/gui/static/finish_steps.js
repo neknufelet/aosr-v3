@@ -70,7 +70,7 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
       button("zones", "回去核對分區"), {bad: true});
   }
   if (!job) return shape("none", count === null ? "還沒最佳化過材料" : `${count} 區還沒最佳化過`, KEEP_GOING, steps("todo", "todo", "todo"),
-    button("start", "開始最佳化材料"), {pending: false});
+    button("start", "開始最佳化"), {pending: false});
   const id = {job: job.job_id}, actions = job.actions || {};
   // 接下一步那一顆：後端給才有；別的在跑時停用、講原因。
   const next = act => button(act, "接著跑", busy);
@@ -119,18 +119,19 @@ function judge({listing, job = null, prepare = null, detail = null, detailState 
     button("zones", "回去核對分區"), {...adopted, bad: true});
   return {...unread(), ...id};
 }
-// 04 頁底：一次只有一顆橘色。讀取失敗 > 待收尾 > 剛做完、清單還沒跟上 > 勾兩份 > 看最新 > 空白。
-// finish：judge 的結果；results：結果清單讀到沒；latest：最新一份 {label, when, href}；picks：勾了兩份 {href}；opened：有沒有開著一間。
+// 04 頁底：只在清單自己講不了下一步時才出現（hidden 就是不出現）。讀取失敗 > 待收尾 > 剛做完、清單還沒跟上 > 空白。
+// compareAside：橘色給了頁底那一顆，標頭那一顆「比較 A、B」就用白框。
+// finish：judge 的結果；results：結果清單讀到沒；latest：清單上有沒有東西；picks：勾了兩份沒有；opened：有沒有開著一間。
 function resultFoot({finish, results, latest = null, picks = null, opened = true, behind = false}) {
   const foot = (head, note, go, more = {}) => shape("results", head, note, null, go, {pending: false, compareAside: false, ...more});
-  if (results === "failed") return foot("還沒取得結果清單", "這一刻讀不到，不代表沒有結果。", button("reread-results", "重新讀取"), {compareAside: Boolean(picks)});
-  if (finish.pending) return {...finish, compareAside: Boolean(picks)};
-  if (behind && finish.kind === "done") return {...finish, compareAside: Boolean(picks)};
-  if (results !== "ok") return foot("讀取中…", "", null);
-  if (picks) return foot("勾了 2 份", "再點一下可以取消。", button("compare", "比較這 2 份", false, picks.href));
-  if (latest) return foot(`最新一份：${latest.label}`, latest.when, button("latest", "看最新結果", false, latest.href));
+  if (results === "failed") return foot("還沒取得結果清單", "這一刻讀不到，不代表沒有結果。", button("reread-results", "重新讀取"), {compareAside: true});
+  if (finish.pending) return {...finish, compareAside: true};
+  if (behind && finish.kind === "done") return {...finish, compareAside: true};
+  if (results !== "ok") return foot("讀取中…", "", null, {hidden: true});
+  // 清單上有東西可點：下一步就在清單那一列、與標頭那一顆「比較 A、B」，頁底不再重講一次。
+  if (picks || latest) return foot("", "", null, {hidden: true});
   if (!opened) return foot("還沒有開任何方案", "先開一間房。", button("new-room", "開新房間"));
-  return foot("先決定貼什麼", "算完就會出現在這裡。", button("zones", "前往 03 材料"));
+  return foot("先到 03 決定每一面牆的材料", "算完就會出現在這裡。", button("zones", "前往 03 材料"));
 }
 
 // ---- 記著伺服器最近一次回的 ----
@@ -373,7 +374,7 @@ function directOf(seen, hasResult) {
 function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}) {
   style();
   const direct = directOf(seen, hasResult);
-  const words = !seen.pending && seen.kind !== "done" && hasResult ? "算過了，結果在 04" : seen.head;
+  const shown = window.aosrName?.(name) ?? name, words = !seen.pending && seen.kind !== "done" && hasResult ? "算過了，結果在 04" : seen.head;
   const mark = JSON.stringify([name, words, seen.bad, seen.steps, direct?.text, direct?.href, seen.kind, seen.job]);
   home._go = () => { close(); direct.go(); };
   if (home._mark === mark) return;
@@ -382,7 +383,7 @@ function renderCard(home, seen, {name, hasResult = false, close = () => {}} = {}
   const title = make("h3", "", "這一間"), me = make("div", "room-me"), who = make("div"), now = make("span", seen.bad ? "bad" : "");
   if (seen.bad) { const cross = icon("bad"); cross.classList.add("finish-cross"); now.append(cross); }
   now.append(words); now.setAttribute("role", "status");
-  who.append(make("b", "", name), now); me.append(who);
+  who.append(make("b", "", shown), now); me.append(who);
   if (direct) {
     const go = make(direct.href ? "a" : "button", "room-direct", direct.text);
     go.setAttribute("role", "menuitem");

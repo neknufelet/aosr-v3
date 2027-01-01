@@ -24,6 +24,7 @@ from aosr.reporting.scheme import Scheme
 
 FINE_PRINT: Final = "（只差細部參數，看技術細節）"
 LONG_TEXT: Final = 60
+ARROW: Final = " → "
 _POROUS_CLASS: Final = {"fibrous": "纖維棉", "foam": "泡棉"}
 _COORDINATE: Final = re.compile(r"(?P<name>.+) (?P<axis>[xyz]) 座標")
 _NUMBER: Final = re.compile(r"(?P<value>-?[0-9]+(?:\.[0-9]+)?)(?P<unit> \S+?)?(?:（微小差異）)?")
@@ -34,11 +35,21 @@ Cells: TypeAlias = dict[str, tuple[Material, RectangleZone | None]]  # 區代號
 
 
 class BriefChange(ViewModel):
-    """一句話與它蓋掉哪幾條改動（``SchemeChange.path``）。"""
+    """一句話與它蓋掉哪幾條改動（``SchemeChange.path``）。
+
+    後面幾格給對照表用：``a``、``b`` 是同一句拆成的兩欄（拆不成兩欄是空的，頁面照 ``text`` 印）；``place``、``zone``
+    是哪一面牆、哪一區，改法一樣的幾區併成一列時靠它寫「後牆 a、c」；``u_text``、``v_text`` 是那一區在牆上的水平與
+    高低範圍（公尺，兩份不同就寫成「A 的 → B 的」）。"""
 
     label: str
     text: str
     paths: tuple[str, ...]
+    a: str = ""
+    b: str = ""
+    place: str = ""
+    zone: str = ""
+    u_text: str = ""
+    v_text: str = ""
 
 
 def _layer(layer: Layer, library: Sequence[LibraryEntry]) -> str:
@@ -71,6 +82,19 @@ def material_words(material: Material, library: Sequence[LibraryEntry]) -> str:
     gap = f"離牆 {_cm(last.thickness_m)}" if front and isinstance(last, AirLayer) else ""
     layers = front if gap else material.layers
     return f"{'＋'.join(_layer(layer, library) for layer in layers)}，{gap or '直接貼牆'}"
+
+
+def _sides(text: str) -> dict[str, str]:
+    """「原本 → 後來」拆成兩欄；一句裡不只一個箭頭（材料換了、大小也改）就不拆，照整句印。"""
+    left, arrow, right = text.partition(ARROW)
+    return {"a": left, "b": right} if arrow and ARROW not in right else {}
+
+
+def _span(a: RectangleZone | None, b: RectangleZone | None, axis: str) -> str:
+    """一區在牆上的範圍；兩份一樣只寫一次。"""
+    texts = ["–".join(f"{value:.3f}".rstrip("0").rstrip(".") for value in (zone.u_m if axis == "u" else zone.v_m))
+             for zone in (a, b) if zone is not None]
+    return ARROW.join(dict.fromkeys(texts))
 
 
 def _same(left: Material, right: Material) -> bool:
@@ -145,16 +169,27 @@ def _resplit(face: str, name: str, a: Cells, b: Cells, library: Sequence[Library
             quiet.append(zone)
             continue
         pair = (base, material) if whole is a else (material, base)
-        lines.append(BriefChange(label=_name(face, name, zone), text=_swap_text(*pair, library), paths=_paths(face, zone)))
+        text = _swap_text(*pair, library)
+        lines.append(BriefChange(label=_name(face, name, zone), text=text, paths=_paths(face, zone), **_sides(text),
+                                 **_where(face, name, zone), **_spans(None, zones[zone][1])))
     count = f"分成 {len(zones)} 區"
     text = f"整面一區 → {count}" if whole is a else f"{count} → 整面一區"
     kept = f"（{'、'.join(quiet)} 沒換材料）" if quiet else ""
     covered = tuple(path for zone in ("", *quiet) for path in _paths(face, zone))
-    return [BriefChange(label=name, text=text + kept, paths=covered), *lines]
+    return [BriefChange(label=name, text=text + kept, paths=covered, place=name, **_sides(text + kept)), *lines]
 
 
 def _name(face: str, name: str, zone: str) -> str:
     return name if not zone else corner_zone_words(face, zone) if face in CORNER_WORDS else f"{name} {zone}"
+
+
+def _where(face: str, name: str, zone: str) -> dict[str, str]:
+    """併列用的牆名與區代號；斜牆的區名自己是一句，不拆。"""
+    return {"place": _name(face, name, zone)} if face in CORNER_WORDS else {"place": name, "zone": zone}
+
+
+def _spans(a: RectangleZone | None, b: RectangleZone | None) -> dict[str, str]:
+    return {"u_text": _span(a, b, "u"), "v_text": _span(a, b, "v")}
 
 
 def _surface_lines(a: Scheme, b: Scheme, changed: Mapping[str, SchemeChange], walls: Mapping[str, str],
@@ -172,7 +207,10 @@ def _surface_lines(a: Scheme, b: Scheme, changed: Mapping[str, SchemeChange], wa
             paths = _paths(face, zone)
             text = _zone_text(cells_a.get(zone), cells_b.get(zone), absent, library)
             scattering = ("" if paths[1] not in changed else "，散射改了" if text == "材料沒換" else "；散射也改了")
-            found.append(BriefChange(label=_name(face, name, zone), text=text + scattering, paths=paths))
+            left_zone, right_zone = (cells.get(zone, (None, None))[1] for cells in (cells_a, cells_b))
+            found.append(BriefChange(label=_name(face, name, zone), text=text + scattering, paths=paths,
+                                     **_sides(text + scattering), **_where(face, name, zone),
+                                     **_spans(left_zone, right_zone)))
     kept = (item.model_copy(update={"paths": tuple(path for path in item.paths if path in changed)}) for item in found)
     return [item for item in kept if item.paths]
 
@@ -198,11 +236,12 @@ def _other_lines(changes: Sequence[SchemeChange]) -> list[BriefChange]:
         point = _COORDINATE.fullmatch(change.label)
         text = "" if change.a_text == change.b_text else _pair_text(change.a_text, change.b_text)
         if point is None:
-            found[change.path] = BriefChange(label=change.label, text=text, paths=(change.path,))
+            found[change.path] = BriefChange(label=change.label, text=text, paths=(change.path,), place=change.label,
+                                             **_sides(text))
             continue
         key, said = change.path.rpartition(".")[0], f"{point['axis']} {text}"
         before = found.get(key)
-        found[key] = BriefChange(label=point["name"], text=said if before is None else f"{before.text}、{said}",
+        found[key] = BriefChange(label=point["name"], place=point["name"], text=said if before is None else f"{before.text}、{said}",
                                  paths=(*(before.paths if before is not None else ()), change.path))
     return list(found.values())
 

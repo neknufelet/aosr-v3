@@ -314,29 +314,30 @@
       <div class="bar-row"><div class="bar-prompt"><strong id="next-title"></strong><small id="next-note"></small></div>
         <span id="current-stop"><button id="stop" disabled hidden>停止</button></span>
         <details id="run-log" hidden><summary>看出錯紀錄</summary><pre id="run-log-text"></pre></details>
-        <div id="calculate-action"><button id="calculate">不換材料，直接算</button></div>
+        <div id="calculate-action"><button id="calculate">照現況算一次</button></div>
         <a id="result-link" class="button-link" hidden>算好了 ▸ 看結果</a><span id="result-stale" hidden>設定已修改，這份結果是修改前算的</span>
-        <div id="search-action"><button id="zone-to-search" disabled>讓程式最佳化材料 ›</button><small id="zone-to-search-note"></small></div>
+        <div id="search-action"><button id="zone-to-search" disabled>最佳化材料 ›</button><small id="zone-to-search-note"></small></div>
       </div>
       <div class="followed-run"><span id="run-state" aria-live="polite"></span><span id="followed-stop"></span></div><ul id="other-runs" hidden></ul>
     </footer>
     <div id="results-drawer" hidden>
       <section id="results-panel" aria-labelledby="results-title" tabindex="-1">
-        <header class="results-head"><h2 id="results-title">結果</h2><span id="results-room"></span>
-          <div id="results-scope" class="results-scope" role="group" aria-label="列哪些結果"><button type="button" id="scope-room" aria-pressed="true"></button><button type="button" id="scope-all" aria-pressed="false"></button></div></header>
+        <header class="results-head"><h2 id="results-title" class="results-sr">結果</h2><strong id="results-room"></strong>
+          <div id="results-scope" class="results-scope" role="group" aria-label="列哪些結果"><button type="button" id="scope-room" aria-pressed="true"></button><button type="button" id="scope-all" aria-pressed="false"></button></div>
+          <span id="compare-hint" class="results-sr" aria-live="polite"></span><a id="compare-go" aria-disabled="true">比較 A、B</a></header>
         <div class="results-body">
         <p id="results-running" hidden></p>
         <p id="results-note" aria-live="polite"></p>
         <div id="results-pending" hidden></div>
         <div id="results-empty" hidden><h3 id="results-empty-title">這一間還沒有結果</h3><p id="results-empty-note"></p></div>
-        <div id="compare-row"><span id="results-count"></span><span id="compare-hint" aria-live="polite"></span><a id="compare-go" aria-disabled="true">比較勾的 2 份</a></div>
         <p id="compare-warning" hidden>評分設定不同，放在一起比會不準</p>
-        <table id="results-table"><colgroup><col class="col-pick"><col><col class="col-when"><col class="col-acts"></colgroup>
-          <thead><tr><th scope="col" aria-label="勾選比較"></th><th scope="col">結果</th><th scope="col">算好時間</th><th scope="col" aria-label="操作"></th></tr></thead>
+        <table id="results-table"><colgroup><col class="col-pick"><col class="col-room"><col><col class="col-how"><col class="col-when"><col class="col-acts"></colgroup>
+          <thead><tr><th scope="col">比較</th><th scope="col">房間</th><th scope="col">備註</th><th scope="col">計算方式</th><th scope="col">計算時間</th><th scope="col" aria-label="其他操作"></th></tr></thead>
           <tbody id="results-list"></tbody>
         </table>
         </div>
-        <div class="results-under"><a id="results-searches" href="/searches">以前找擺位的紀錄</a><button type="button" id="results-archived">救回刪掉的</button></div>
+        <details id="results-past"><summary>紀錄與復原</summary>
+        <div class="results-under"><a id="results-searches" href="/searches">擺位紀錄</a><button type="button" id="results-archived">救回刪掉的結果</button></div>
         <div class="results-put-away">
         <p id="archive-none" tabindex="-1" hidden>還沒有刪掉的結果</p>
         <details id="archived" hidden><summary>救回刪掉的</summary>
@@ -346,6 +347,7 @@
           <div id="legacy-archive" hidden><h3>舊的單筆</h3><table><thead><tr><th>方案代號</th><th>算完時間</th><th>物理</th><th>救回</th><th>永久刪除</th></tr></thead><tbody id="archived-list"></tbody></table></div>
         </details>
         </div>
+        </details>
         <div id="results-foot"></div>
       </section>
     </div>

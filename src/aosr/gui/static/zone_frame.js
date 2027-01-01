@@ -5,9 +5,9 @@
    橘色整頁只給頁底那一顆，一種狀態最多一顆；按不下去的那一顆不給橘色。 */
 (() => {
 const NS = "http://www.w3.org/2000/svg";
-// 頁底兩顆的字只寫在這裡（#2262）：第一行是按了會怎樣，第二行小字講差在哪。03 頁底、「尺寸表」那一層（home.js）與擋下時的提示都拿這一份。
-const WORDS = {calc: "不換材料，直接算", calcNote: "照牆上現在貼的", calcPending: "套用，不換材料直接算",
-  go: "讓程式最佳化材料 ›", goNote: "試不同材料，找更好的", goPending: "套用，讓程式最佳化材料 ›", sending: "送出中…"};
+// 頁底兩顆的字只寫在這裡（#2262）：03 頁底、「尺寸表」那一層（home.js）與擋下時的提示都拿這一份。「›」是按了換到下一頁。
+const WORDS = {calc: "照現況算一次", calcPending: "套用並照現況算一次", calcRunning: "計算中…",
+  go: "最佳化材料 ›", goPending: "套用並最佳化材料 ›", sending: "送出中…"};
 // 四類的樣子：最佳化材料＝淺灰實心、指定＝斜線、初始材質＝細虛線不填、門窗＝雙框；看不出來的只有外框加問號。
 const SWATCH = {
   search: [["rect", {class: "zf-fill", x: .5, y: .5, width: 25, height: 13}]],
@@ -73,9 +73,9 @@ function keyRow({items, only = null, pick, total, totalId, tools = []}) {
    回的 to04：那一句右邊要接「去看 04」。 */
 function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block = null, pending = false, cannotApply = false, cutting = false, missing = "", job = ""}) {
   const halt = pending ? null : block, stuck = pending && cannotApply;
-  const start = {act: "calc", text: pending ? WORDS.calcPending : WORDS.calc, note: WORDS.calcNote, disabled: calcOff || stuck};
-  const result = {act: "result", text: "看結果"}, again = {act: "calc", text: "再算一次", note: WORDS.calcNote, disabled: calcOff};
-  const go = {text: pending ? WORDS.goPending : WORDS.go, note: WORDS.goNote, disabled: Boolean(halt) || stuck || !count};
+  const start = {act: "calc", text: pending ? WORDS.calcPending : WORDS.calc, disabled: calcOff || stuck};
+  const result = {act: "result", text: "看結果"}, again = {act: "calc", text: "再算一次", disabled: calcOff};
+  const go = {text: pending ? WORDS.goPending : WORDS.go, disabled: Boolean(halt) || stuck || !count};
   const say = (head, orange, {left = start, note = "", bad = false, off = false, why = false} = {}) => {
     const one = {disabled: false, ...left, ...(off ? {disabled: true} : {})}, two = {...go, ...(off ? {disabled: true} : {})};
     one.go = orange === "left" && !one.disabled; two.go = orange === "right" && !two.disabled;
@@ -84,13 +84,14 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   const either = count ? "right" : "left";  // 沒有要最佳化的，下一步就是直接算一次
   if (cutting) return say("切完或取消後即可繼續", "", {off: true, note: {box: "還有一個框沒切下來。", cut: "切好的都留著，按「切好了」。"}[cutting] ?? ""});
   if (calc === "sending") return say("正在送出這一次計算", "", {left: {act: "sending", text: WORDS.sending}, off: true});
-  if (calc === "running") return say("正在照牆上貼的算", "", {left: {act: "stop", text: "停止"}, note: "關掉網頁也會繼續。"});
+  // 已跑幾秒與停止只在頂列那一格（app_shell.js 的 drawCalc），頁底不再放一份。
+  if (calc === "running") return say(count ? `${count} 區可調` : "沒有可調的區", "", {left: {act: "running", text: WORDS.calcRunning, disabled: true}, note: "關掉網頁也會繼續算。"});
   if (stuck) return say("先完成這幾區的設定", "", {why: true});
   if (pending) return say("改過，還沒套用", either, {note: "按任一顆都會先套用。"});
   if (halt) return {...say(halt.head, "", {off: halt.bad, why: true}), bad: Boolean(halt.bad || halt.red)};
   if (calc === "done") return say("算好了", "left", {left: result, note: "改了貼法就再算一次。"});
   if (calc === "failed") return say("沒算完，可以再算一次", either, {left: again, bad: true});
-  if (!count) return say("沒有要最佳化材料的地方", "left", {note: "照牆上貼的算就好。", why: true});
+  if (!count) return say("沒有可調的區", "left", {note: "照現況算就好。", why: true});
   if (missing) return say(missing === "檢查中" ? "還在檢查每一區" : `${missing}每一區`, "right");
   if (job === "running") return say("正在最佳化材料", "", {note: "關掉網頁也會繼續。"});
   if (job === "wait") return say("最佳化好了，還差 2 步", "right", {note: "過去就能接著做。"});
@@ -98,8 +99,8 @@ function footState({calc = "idle", calcOff = false, count = 0, pairs = "", block
   if (job === "tidy") return say("正在整理結果", "", {note: "快好了，好了就在 04 結果。"});
   if (job === "untidy") return {...say("最佳化好了，整理結果沒算成", "right", {bad: true, note: "原因在 04 結果。"}), to04: true};
   if (job === "unread") return say("還沒取得最佳化材料的進度", "", {note: "這一刻讀不到，不代表沒有做完。"});
-  if (job === "done") return {...say("最佳化完了，在 04 結果", ""), to04: true};
-  return say(`${count} 區要最佳化材料`, "right", {note: pairs && `${pairs}。`});
+  // 最佳化過、也進 04 了：要再最佳化照樣從這裡進去，旁邊帶一條回去看上次那一份的路。
+  return {...say(`${count} 區可調`, "right", {note: pairs}), to04: job === "done"};
 }
 // 頁底：左邊第一行是現況句（右邊可以接 beside），底下兩行小字；小字放不下就露出「看全部」，往上展開、不把頁底撐高。
 // 右邊兩顆固定位置。whyId 有給時現況句本身就是「為什麼按不下去」，那一句掛上那個代號。

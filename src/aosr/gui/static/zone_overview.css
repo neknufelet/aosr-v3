@@ -660,13 +660,13 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) button.zf-all[aria-pressed=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:600}
 :is(#zone-page,.zf-page) :is(.zf-head,.zf-keys,.zf-nav,.zf-foot) button:focus-visible{outline:2px solid var(--ctl-line);outline-offset:2px}
 /* 頁底 */
-:is(#zone-page,.zf-page) .zf-foot{position:relative;flex:none;box-sizing:border-box;height:76px;display:flex;align-items:center;gap:20px;padding:0 24px;background:var(--panel);border-top:1px solid var(--line-strong);color:var(--ink);font-size:12.5px;font-variant-numeric:tabular-nums}
-:is(#zone-page,.zf-page) .zf-say{flex:1;min-width:0;line-height:18px}
-:is(#zone-page,.zf-page) .zf-say-top{display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap}
+:is(#zone-page,.zf-page) .zf-foot{position:relative;flex:none;box-sizing:border-box;height:66px;display:flex;align-items:center;gap:20px;padding:0 24px;background:var(--panel);border-top:1px solid var(--line-strong);color:var(--ink);font-size:12.5px;font-variant-numeric:tabular-nums}
+:is(#zone-page,.zf-page) .zf-say{display:flex;align-items:center;gap:20px;flex:1;min-width:0;line-height:18px}
+:is(#zone-page,.zf-page) .zf-say-top{display:flex;align-items:center;gap:14px;flex:0 1 auto;max-width:62%;min-width:0;white-space:nowrap}
 :is(#zone-page,.zf-page) .zf-say-top>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:600;line-height:22px}
 :is(#zone-page,.zf-page) .zf-say-top>b.bad{color:var(--err)}
 :is(#zone-page,.zf-page) .zf-cross{width:14px;height:14px;margin-right:7px;border:0;background:none;fill:none;stroke:currentColor;stroke-width:1.6;vertical-align:-1px}
-:is(#zone-page,.zf-page) .zf-lines{max-height:36px;overflow:hidden;color:var(--soft)}
+:is(#zone-page,.zf-page) .zf-lines{flex:1;min-width:0;max-height:36px;overflow:hidden;color:var(--soft);font-size:13px}
 :is(#zone-page,.zf-page) .zf-lines p{margin:0}
 :is(#zone-page,.zf-page) button.zf-more{flex:none;margin:0;padding:0;border:0;background:none;color:var(--ink);font:inherit;font-size:12.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 :is(#zone-page,.zf-page) button.zf-more[hidden]{display:none}
@@ -675,11 +675,10 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page .zv-notes .notice{color:var(--ink)}
 #zone-page .zv-notes .limit-red{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
 #zone-page .zv-notes .limit-red>.limit-details[open]{flex-basis:100%}
-:is(#zone-page,.zf-page) .zf-slots{flex:none;display:grid;grid-template-columns:200px 208px;gap:12px}
-:is(#zone-page,.zf-page) button.zf-act{box-sizing:border-box;width:100%;height:44px;margin:0;padding:0 6px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:14px;font-weight:400;text-align:center;cursor:pointer}
-:is(#zone-page,.zf-page) button.zf-act :is(.zf-act-word,small){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+:is(#zone-page,.zf-page) .zf-slots{flex:none;display:grid;grid-template-columns:repeat(2,minmax(154px,auto));gap:12px}
+:is(#zone-page,.zf-page) button.zf-act{box-sizing:border-box;width:100%;height:42px;margin:0;padding:0 18px;border:1.5px solid var(--ctl-line);border-radius:0;background:var(--ctl);color:var(--ink);font:inherit;font-size:14px;font-weight:400;text-align:center;cursor:pointer}
+:is(#zone-page,.zf-page) button.zf-act .zf-act-word{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 :is(#zone-page,.zf-page) button.zf-act .zf-act-word{line-height:19px}
-:is(#zone-page,.zf-page) button.zf-act small{color:inherit;font-size:11.5px;font-weight:400;line-height:15px}
 :is(#zone-page,.zf-page) button.zf-act:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--ctl-line)}
 :is(#zone-page,.zf-page) button.zf-act:disabled{opacity:1;border-color:var(--line-strong);background:none;color:var(--faint);cursor:default}
 :is(#zone-page,.zf-page) button.zf-act.go{border-color:var(--acc);background:var(--acc);color:var(--on-acc);font-size:15px;font-weight:700;clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
@@ -687,7 +686,6 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) button.zf-act.go:focus-visible{outline-offset:-5px;outline-color:var(--on-acc)}
 /* 頁底現況那句右邊：要不要先準備計算資料，「看原因」往上展開、靠左 */
 #zone-page .zf-foot .zv-gobox{display:flex;align-items:center;gap:14px;min-width:0}
-#zone-page .zf-foot .zv-ran{color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
 /* 右欄下半：左右對稱、每一面或材料面板、最底下兩格摺疊 */
 #zone-page .zv-side{display:flex;flex-direction:column;gap:8px;padding:10px 20px 12px;scroll-padding-block:10px;scrollbar-width:thin}
 #zone-page .zv-side>*{flex:none}

@@ -62,7 +62,6 @@ td[data-verdict="within_range"]{color:var(--good)}
 /* 改善多少那張表：每格不折行（窄畫面「音／色／平／衡」看不懂），放不下就只捲這張表。 */
 #zone-improvement { overflow-x: auto; }
 #zone-improvement th, #zone-improvement td { white-space: nowrap; }
-#next-materials{margin-left:1.5rem}
 #zone-rows .zone-material-detail div { white-space: pre-line; }
 /* 04 結果（#1342 設計稿 IA04；#1693 改左圖右欄）：桌機左邊大 3D、底下「聲學數據」分頁；右邊固定 380 px 一欄：
    總覽一行、一句結論、五格數字直排＋原牆那一格、N 處可能不準；窄螢幕右欄搬到最上面。最下面施工表與全部明細。
@@ -77,9 +76,10 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-overview{margin:0 0 14px;color:var(--faint);font-size:15px;display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 /* 右欄方格分頁：跟 01 右欄同一種 .seg 方格（格子之間一條細線、每格 20%、一排五格），選中的白底切角 */
 .rs-seg-tabs{margin-bottom:14px}
-.app .rs-seg-tabs .seg{display:flex;flex-wrap:wrap;width:100%}
-.app .rs-seg-tabs .seg>button{flex:0 0 20%;box-sizing:border-box;padding:6px 0;text-align:center}
-.app .rs-seg-tabs .seg>button[aria-selected=true]{background:linear-gradient(135deg,var(--ctl) 0 var(--notch),var(--ink) var(--notch));color:var(--bg);font-weight:500}
+.app .rs-seg-tabs .seg{display:flex;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--line-strong);background:none}   /* 八個分頁排一行，選中的底下一條線 */
+.app .rs-seg-tabs .seg>button{flex:none;margin:0 0 -1px;padding:6px 0 9px;border:0;border-bottom:2px solid transparent;background:none;color:var(--soft);white-space:nowrap}
+.app .rs-seg-tabs .seg>button:hover{box-shadow:none;color:var(--ink)}
+.app .rs-seg-tabs .seg>button[aria-selected=true]{border-bottom-color:var(--ink);color:var(--ink);font-weight:700}
 .rs-overview #result-overview{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
 .rs-go{margin-left:auto;display:flex;gap:18px;font-size:13px}
 .rs-go a{color:var(--fix)}
@@ -119,21 +119,21 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-key span{margin-right:12px}
 .rs-key .rs-swatch{display:inline-block;width:24px;height:0;vertical-align:middle}
 .rs-key .rs-swatch-band{height:9px}
-.rs-unsure ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.rs-unsure li{display:flex;gap:10px;align-items:flex-start}
-.rs-unsure .rs-tag{flex:none;margin-top:2px}
-.app .rs-caveat{flex:1;min-width:0;margin:0}
-.app .rs-why{color:var(--ink);font-size:15px;font-weight:400;padding:0;cursor:pointer;list-style:none}
-.rs-why::-webkit-details-marker{display:none}
-.rs-why::after{content:" ▸";color:var(--faint)}
-.rs-caveat[open]>.rs-why::after{content:" ▾"}
-.app .rs-why:hover{text-decoration:underline;text-underline-offset:3px}
-.rs-caveat dl{margin:6px 0 4px;font-size:13px;line-height:1.6}
-.rs-caveat dt{color:var(--faint);margin:6px 0 0}
-.rs-caveat dd{color:var(--soft);margin:0;overflow-wrap:anywhere}
-.app .rs-assumptions{margin:16px 0 0}
-.app .rs-assumptions>summary{color:var(--soft);font-size:13px;font-weight:400;padding:4px 0;cursor:pointer}
-.app .rs-assumptions>ol{margin-top:10px}
+/* 不確定：一條一行，點開是三小段 */
+.rs-unsure ol{list-style:none;margin:0;padding:0}
+.rs-unsure li{border-bottom:1px solid var(--line)}
+.app .rs-caveat{margin:0}
+.app :is(.rs-why,.rs-assumptions>summary){list-style:none;display:flex;align-items:baseline;gap:12px;padding:10px 2px;color:var(--ink);font-size:14px;font-weight:400;cursor:pointer}
+:is(.rs-why,.rs-assumptions>summary)::-webkit-details-marker{display:none}
+:is(.rs-why,.rs-assumptions>summary)::after{content:"›";margin-left:auto;padding:0 4px;color:var(--soft)}
+:is(.rs-caveat,.rs-assumptions)[open]>summary::after{transform:rotate(90deg)}
+.rs-why small{flex:none;color:var(--soft);font-size:12px}
+.rs-caveat[open]>.rs-why{font-weight:700}
+.app .rs-caveat>p{margin:0 0 8px;color:var(--soft);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.app .rs-caveat>p:last-child{margin-bottom:14px}
+.rs-caveat b{margin-right:8px;color:var(--ink);font-weight:500}
+.app .rs-assumptions{margin:0}
+.app .rs-assumptions>ol{padding-left:12px;border-left:1px solid var(--line-strong)}
 .app .rs-deeper{box-shadow:none !important;background:none;border:0;color:var(--fix);font:inherit;font-size:13px;padding:0;margin-right:18px;cursor:pointer}
 .app .rs-deeper:hover{color:var(--ink)}
 .rs-big{display:flex;gap:6px 22px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px}
@@ -192,7 +192,7 @@ td[data-verdict="within_range"]{color:var(--good)}
 .app .rs-first svg,.app .rs-data svg,.app .rs-first canvas,.app .rs-data canvas{background:none;border:0}
 /* 「明細」捲過去的那幾節：停在頂列下面，不被黏著的頂列蓋住標題。 */
 #result-more section,#result-more details{scroll-margin-top:calc(var(--top) + 12px)}
-.rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;border-bottom:1px solid var(--line)}
+.rs-cols{display:grid;grid-template-columns:minmax(0,1fr) 410px;border-bottom:1px solid var(--line)}
 .rs-left{min-width:0;padding:18px 28px 12px}
 .rs-left .rs-room{max-width:none;height:auto;max-height:max(320px,calc(100vh - 22rem))}
 /* 右欄換分頁，左邊的圖表要一打開就看得到：寬螢幕大圖與圖表並排；放不下並排時，總覽以外的分頁把圖表（或施工表）移到大圖上面。 */
@@ -231,17 +231,24 @@ td[data-verdict="within_range"]{color:var(--good)}
 .rs-tip[hidden]{display:none}
 
 /* 總覽：主位頻響放在最前面，右欄先挑方案再看數字與貼材。 */
-.rs-subhead{display:flex;align-items:center;gap:16px;padding:10px 28px;border-bottom:1px solid var(--line);font-size:13px}
-.rs-subhead strong{font-weight:500;overflow-wrap:anywhere}
-.rs-subhead .rs-deeper{margin-inline-start:auto}
-.rs-subhead #run-note{display:flex;align-items:center;gap:10px;min-width:0;color:var(--soft)}
-.rs-subhead #run-note .rs-deeper{margin:0;white-space:nowrap}
-.rs-subhead .run-note-text{overflow-wrap:anywhere}
+/* 標題列：備註當標題，旁邊改備註；右邊貼了多少與「全部明細」 */
+.rs-subhead{display:flex;align-items:center;gap:16px;min-height:56px;box-sizing:border-box;padding:9px 24px;border-bottom:1px solid var(--line)}
+.rs-subhead #run-title{min-width:0;font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.rs-subhead #run-note{flex:none}
 .rs-subhead #run-note form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0}
 .rs-subhead #run-note input{width:min(24em,60vw);margin:0}
-.app .rs-subhead #run-note form button{margin:0;padding:3px 10px;font-size:13px}
-@media (max-width:640px){.rs-subhead{flex-wrap:wrap;gap:8px 16px}.rs-subhead #run-note{order:1;flex-basis:100%}}
+.app .rs-subhead button{margin:0;padding:5px 14px}
+.rs-subhead #result-overview{margin-left:auto;color:var(--soft);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#result-jump{position:relative;flex:none}
+#result-more-open:after{content:"";display:inline-block;width:6px;height:6px;margin:0 2px 3px 10px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#result-jump-list{position:absolute;z-index:12;top:calc(100% + 4px);right:0;width:max-content;min-width:180px;border:1.5px solid var(--ctl-line);background:var(--panel)}
+.app #result-jump-list button{display:block;width:100%;padding:8px 14px;border:0;background:none;text-align:left}
+.app #result-jump-list button:is(:hover,:focus-visible){background:var(--ctl);box-shadow:none;outline-offset:-3px}
+#result-more :is(section,details),#result-more{scroll-margin-top:calc(var(--top) + 12px)}
+@media (max-width:640px){.rs-subhead{flex-wrap:wrap;gap:8px 16px}}
 .rs-response-controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:var(--soft);font-size:13px}
+.rs-response-controls .smoothing-control{margin:0 0 0 auto}
+.rs-response-controls #result-primary-word{color:var(--ink);font-weight:700}
 .rs-response-controls label{display:inline-flex;align-items:center;gap:5px}
 .rs-channels{display:inline-flex;gap:4px}
 .app .rs-channels button{border-color:var(--rs-channel-color);color:var(--rs-channel-color);font-weight:600}

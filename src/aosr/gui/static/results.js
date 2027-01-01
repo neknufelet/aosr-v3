@@ -58,6 +58,7 @@ function drawChart() {
   if (plot) plot.destroy();
   plot = null;
   $("chart").replaceChildren();
+  placeSmoothingNote($("chart"), lines.length ? smoothingNote(...lines.map((line) => line.raw)) : "");
   if (!lines.length) return;
   // 每條線要指定顏色：uPlot 的曲線沒給 stroke 就不畫線。x 軸範圍照資料頭尾，不讓對數刻度自動拉到整十倍。
   plot = new uPlot({width: Math.min($("chart").clientWidth || 900, 900), height: 420,
@@ -71,8 +72,6 @@ function drawChart() {
       label: `${speakerName(item.role)} → ${pointName(item.receiver_id)}`,
       stroke: frequencyStroke(item.role), width: 1.5}))]},
     resultPlotData(lines), $("chart"));
-  const note = smoothingNote(...lines.map((line) => line.raw));
-  if (note) $("chart").append(Object.assign(node("p", note), {className: "note smoothing-note"}));
 }
 function drawPair() {
   $("pair-detail").replaceChildren();
@@ -369,19 +368,19 @@ async function showUnknown(reason, next, title = "這次計算的狀態不明") 
   if (typeof run.scheme_id === "string") $("reject-restart").href = `/?scheme=${encodeURIComponent(run.scheme_id)}`;
   if (typeof run.scheme_id === "string") document.body.dataset.scheme = run.scheme_id;  // 頂列 01–04 帶這一份（審查 #1736 第 6 條）
 }
-// 這一次計算的短備註（#2263）：接在房名後面，按了才變成輸入格；存在伺服器另一個小檔，不動結果與方案。
+// 這一次計算的短備註（#2263）就是這一頁的標題，沒寫就用方案的名字；按「改備註」才變成輸入格。存在伺服器另一個小檔，不動結果與方案。
 async function loadNote() {
   const answer = await fetch(`/api/results/${resultId}/note`).then((reply) => reply.ok ? reply.json() : null).catch(() => null);
   if (answer) drawNote(answer.note);
 }
 function drawNote(saved) {
-  const box = $("run-note") ?? Object.assign(document.createElement("span"), {id: "run-note"});
-  const shown = Object.assign(document.createElement("span"), {className: "run-note-text", textContent: saved});
-  const edit = Object.assign(document.createElement("button"),
-    {type: "button", className: "rs-deeper", textContent: saved ? "改備註" : "寫備註"});
+  const box = $("run-note"), title = $("run-title");
+  title.textContent = saved || view.display_name;
+  title.title = view.display_name;
+  title.hidden = false;
+  const edit = Object.assign(document.createElement("button"), {type: "button", textContent: saved ? "改備註" : "寫備註"});
   edit.onclick = () => editNote(box, saved);
-  box.replaceChildren(...(saved ? [shown] : []), edit);
-  $("result-overview").after(box);
+  box.replaceChildren(edit);
 }
 function editNote(box, saved) {
   const form = document.createElement("form"), said = Object.assign(document.createElement("span"), {role: "status"});
@@ -403,6 +402,7 @@ function editNote(box, saved) {
     said.textContent = answer?.error ?? "沒有存：連不上網頁伺服器";
   };
   form.append(field, save, cancel, said);
+  $("run-title").hidden = true;  // 標題就是備註：改的時候只留輸入格
   box.replaceChildren(form);
   field.focus();
 }
@@ -452,6 +452,7 @@ async function load() {
   window.drawFirstLayer?.(view);  // 第一層（result_summary.js）
   loadModalDiagnosis(resultId);
   loadZoneResult(resultId);
+  $("run-title").textContent = view.display_name;  // 備註另外問，問到再換上
   loadNote();
   if (data.run_status === "running") window.setTimeout(followRun, WAITING_POLL_MS);
 }

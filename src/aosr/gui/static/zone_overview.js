@@ -904,7 +904,7 @@ function faceTools(places, W, H) {
    cutting：wall 正在切哪一面、box 收著的框（牆面座標）、ghost 拖到一半或示範的那一個、landed 這次切好的（{wall, id, partner}）、
    history 每切一次之前的樣子（復原、全部取消用）、busy 正在送、why 擋下的原因、said 切成了但有話要講、twin 另一邊切不切得成。
    mirror 這一次切區另一邊跟不跟：進來時照整間房的左右對稱，勾或取消都只管這一次，不動整間房的開關（#2165）。 */
-const CUT_HOLD = "先選這一塊貼什麼，或清掉框。";
+const CUT_HOLD = "先選這一塊的材料，或清掉框。";
 let cutNumbersOpen = true;
 const cutEdges = (box, wall = cutting.wall) => window.elevationGeometry.screenBox(zoneView(wall), ...window.elevationGeometry.wallSize(wall), box);
 function cutFace(wall, returnId = `zone-cut-${wall}`) {
@@ -1114,7 +1114,7 @@ function refreshCut() {
   const {title, done, wall, box, history, busy} = cutting, held = Boolean(box) || busy, focused = document.activeElement?.id;
   title.textContent = `正在切 ${zoneFaceName(wall)}`;
   done.textContent = box || history.length ? "切好了" : "取消切區"; done.setAttribute("aria-disabled", String(busy));
-  done.title = box || history.length ? "切好的留著，接著選貼什麼" : `收起切區，回到${zoneFaceName(wall)}`;
+  done.title = box || history.length ? "切好的留著，接著選材料" : `收起切區，回到${zoneFaceName(wall)}`;
   const undo = button("zf-tool", "復原", "cut-undo", () => action(() => undoCut(false))), whole = button("zf-tool", "整面變回一塊", "cut-whole", () => action(wholeCut));
   undo.disabled = held || !history.length; whole.disabled = held || faces[wall].filter(item => !item.opening).length < 2; whole.title = "畫的框都拿掉，門窗留著";
   const {back} = pageHead(); back.classList.add("zf-tool-link");
@@ -3716,6 +3716,23 @@ function pairWords() {
   return pairing?.state === "paired" && pairing.pairs.length
     ? [`${pairing.pairs.length} 對一起調`, ...(pairing.alone ? [`${pairing.alone} 區各自調`] : [])].join("、") : "";
 }
+// 頁底那一句同一件事講牆名：「左右牆一起調，前後牆各自調」。有同一面牆裡成對、或散在太多面時，照對數講。
+function pairWalls() {
+  const counted = pairWords();
+  if (!counted) return "";
+  const named = walls => {
+    const names = [...new Set(walls.map(zoneFaceNaturalName))];
+    for (const [one, other, both] of [["左牆", "右牆", "左右牆"], ["前牆", "後牆", "前後牆"]]) {
+      if (names.includes(one) && names.includes(other)) names.splice(0, names.length, ...names.filter(name => ![one, other].includes(name)), both);
+    }
+    return names;
+  };
+  if (pairing.pairs.some(pair => pair.first.wall === pair.second.wall)) return counted;
+  const alone = [...view.byId.values()].filter(item => item.shown === "search" && !pairing.marks.get(item.id)?.partner);
+  const together = named(pairing.pairs.flatMap(pair => [pair.first.wall, pair.second.wall])), apart = named(alone.map(item => item.wall));
+  if (together.length + apart.length > 3 || together.some(name => apart.includes(name))) return counted;
+  return [`${together.join("、")}一起調`, apart.length ? `${apart.join("、")}各自調` : ""].filter(Boolean).join("，");
+}
 function legendRow(faces, roles, tools) {
   const all = Object.values(faces).flat(), missing = tallyMissing();
   const of = kind => all.filter(item => item.shown === kind);
@@ -3779,7 +3796,7 @@ function footFacts(cannotApply) {
     block = names.length ? {head: `${names.length > 3 ? `${names[0]} 等 ${names.length} 區` : names.join("、")} 放不下任何一種材料`, bad: true, why: limitsRedWhy()}
       : {head: limitsRedWhy(), bad: false, red: true};
   }
-  return {calc: calcSending > 0 ? "sending" : ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWords(), block, pending, cannotApply: Boolean(cannotApply),
+  return {calc: calcSending > 0 ? "sending" : ["running", "done", "failed"].includes(calc) ? calc : "idle", calcOff: $("calculate").disabled, count, pairs: pairWalls(), block, pending, cannotApply: Boolean(cannotApply),
           cutting: !cutting ? Boolean(sidesCut?.reply) : cutting.box ? "box" : cutting.history.length ? "cut" : true, missing: missing?.word ?? "", why: missing?.why ?? "", job: optimising.said = optimisingState()};
 }
 function resultBar(cannotApply) {
@@ -3794,9 +3811,8 @@ function resultBar(cannotApply) {
   lines.push(notes);
   if (!why && said && facts.pairs && state.note.startsWith(facts.pairs)) lines.push(el("p", null, facts.pairs));  // 有別句話時，幾對一起調照樣寫
   const beside = el("span", "zv-gobox");
-  if (facts.calc === "running") { const ran = el("span", "zv-ran", ranWords()); ran.id = "zone-foot-ran"; beside.append(ran); }
   if (state.to04) {
-    const link = el("a", "zv-link", "去看"); link.href = "/?step=04"; beside.append(link);
+    const link = el("a", "zv-link", facts.job === "done" ? "看上次最佳化的結果" : "去看"); link.href = "/?step=04"; beside.append(link);
     link.onclick = event => {  // 直接按：跟頂列那一格一樣在這一頁換過去，留在這一間；開新分頁照瀏覽器的
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); window.finishSteps.goStep("04", scheme.scheme_id);
@@ -3823,14 +3839,11 @@ function resultBar(cannotApply) {
   queueMicrotask(() => window.zoneFrame.fitSay(bar));
   return bar;
 }
-// 這一份跑了多久／上次約多久（#2262）：每秒就地換這幾個字，不進 footKey，頁底不因此重畫（使用者可能正按著停止）。
-function ranWords() { return window.aosrRunTime(formRunning()); }
 function footKey(state, facts, notes) { return JSON.stringify([state, facts.why, facts.calcOff, notes.textContent]); }
-// 左邊那一顆：按的就是輸入頁頁底原本那幾顆（同一套存檔、開算、停止、去看結果），這裡只先把沒套用的套上去。
+// 左邊那一顆：按的就是輸入頁頁底原本那幾顆（同一套存檔、開算、去看結果；停止在頂列），這裡只先把沒套用的套上去。
 async function footCalculate(act, pending) {
   if (document.body.inert) return;
   if (act === "sending") return;
-  if (act === "stop") { $("stop").click(); return; }
   if (act === "result") { $("result-link").click(); return; }
   const generation = zoneDesignGeneration, sent = calcIsSending();  // 按下去那一刻就寫「送出中」（#2262），套用與等存檔也算在裡面
   try {
@@ -3849,8 +3862,6 @@ async function footCalculate(act, pending) {
 function refreshFoot() {
   const bar = $("zone-result");
   if (!overviewOpen || cutting || !view || !bar?.dataset.key) return;
-  const ran = $("zone-foot-ran"), words = ran ? ranWords() : "";
-  if (words && ran.textContent !== words) ran.textContent = words;
   const next = resultBar($("zone-panel-apply")?.disabled);
   if (next.dataset.key === bar.dataset.key) return;
   const focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
@@ -3858,7 +3869,7 @@ function refreshFoot() {
   if (focused) $(focused)?.focus({preventScroll: true});
 }
 window.refreshZoneFoot = refreshFoot;
-// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「讓程式最佳化材料」為什麼按不下去。
+// 頁底現況那句底下：剛才那一步的結果（zone_modes.js 的 zoneNote），以及「最佳化材料」為什麼按不下去。
 function noteLines() {
   const wrap = el("div", "zv-notes");
   const red = limitsRedCount(), stuck = stuckZoneNames();
@@ -4021,8 +4032,8 @@ function needParts(head, back) {
   const canvas = el("div", "zv-mapwrap"); canvas.append(need);
   const keys = window.zoneFrame.keyRow({items: [], total: "還沒有房間", tools: [back]}); keys.id = "zone-keys";
   const {main} = window.zoneFrame.shell({head: el("div"), keys, canvas, nav: el("div", "zf-nav"), body: el("div", "zv-side")});
-  const {WORDS} = window.zoneFrame, off = {text: WORDS.calc, note: WORDS.calcNote, disabled: true, act: "calc"};
-  const bar = window.zoneFrame.foot({state: {head: "先把房間尺寸填好", left: off, right: {text: WORDS.go, note: WORDS.goNote, disabled: true}}, beside: el("span"), lines: [],
+  const {WORDS} = window.zoneFrame, off = {text: WORDS.calc, disabled: true, act: "calc"};
+  const bar = window.zoneFrame.foot({state: {head: "先把房間尺寸填好", left: off, right: {text: WORDS.go, disabled: true}}, beside: el("span"), lines: [],
     ids: {head: "zone-foot-head", left: "zone-page-calc", right: "zone-page-search"}});
   bar.id = "zone-result";
   return [head, main, bar];

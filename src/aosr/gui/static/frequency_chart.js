@@ -27,11 +27,25 @@ function smoothedLevels(x, levels) {
   }
   return levels;
 }
-// 圖旁邊那一句：正在算、算不出來、或「現在畫的是平滑過的」；原始曲線不寫。
+// 圖上方那一句：正在算、算不出來、或「現在畫的是平滑過的」；原始曲線不寫。寬度選單上就看得到，這裡不重複；
+// 匯出的圖片旁邊沒有選單，寬度照樣寫進去（smoothingExportNote）。
+const SMOOTHED = "只改顯示，計分用原始曲線";
 function smoothingNote(...curves) {
   if (!smoothing.width) return smoothing.problem;
   if (curves.some((levels) => !smoothing.kept.get(levels)?.[smoothing.width])) return "平滑還在算，先畫原始曲線";
-  return `${smoothing.width} 八度 · 顯示平滑，計分照原始曲線`;
+  return SMOOTHED;
+}
+function smoothingExportNote(...curves) {
+  const note = smoothingNote(...curves);
+  return note === SMOOTHED ? `${smoothing.width} 八度平滑，${note}` : note;
+}
+// 一張圖上方只有一句：重畫時換掉舊的那一句；沒有話就不留空行。
+function placeSmoothingNote(box, text) {
+  const row = box.previousElementSibling?.classList.contains("chart-notes") ? box.previousElementSibling : null;
+  (row ?? box.parentElement).querySelector(":scope > .smoothing-note")?.remove();
+  if (!text) return;
+  const note = Object.assign(document.createElement("p"), {className: "smoothing-note", textContent: text});
+  if (row) row.append(note); else box.before(note);
 }
 async function askSmoothing() {
   const width = smoothing.width, asked = [...smoothing.missing];

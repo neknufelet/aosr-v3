@@ -52,7 +52,9 @@ function showOtherSchemes(shown) {
 // 頂條那顆按鈕就是房間名字（#1264 IA01c 第二刀）；「開新房間」是旁邊自己一顆（12-01）。選單第一層只有這一間：到哪了、三步、
 // 一顆直達（#2089，finish_steps.js 的 renderCard，每一頁同一份）；別間收在分隔線下，最底是複製一份、刪掉、救回刪掉的。
 function renderSchemeName() {
-  $("scheme-name").textContent = $("save-id").value;
+  // 給人看的名字（app_shell.js 的 aosrName，跟 04、別頁同一個）；存檔時的原名停在上面看得到。
+  $("scheme-name").textContent = window.aosrName($("save-id").value);
+  $("scheme-name").title = $("save-id").value;
   for (const id of ["copy-scheme", "delete-scheme"]) $(id).hidden = !openedId;
   if ($("home-schemes").dataset.opened !== (openedId ?? "")) drawSchemeMenu();  // 換了一間：剛離開的那一間要進清單、開著的要出清單
   renderRoomNow();
@@ -125,9 +127,9 @@ function drawSchemeMenu() {
     const open = homeElement("button");
     open.setAttribute("role", "menuitem");
     open.className = "home-open"; open.tabIndex = -1;
-    open.append(homeElement("b", name), homeElement("small", "", "home-status"));
+    open.append(homeElement("b", window.aosrName(name)), homeElement("small", "", "home-status"));
     open.append(homeElement("small", schemeSummaries.get(name) ?? "", "home-summary"));
-    open.setAttribute("aria-label", name);
+    open.setAttribute("aria-label", window.aosrName(name)); open.title = name;
     open.onclick = () => action(() => openFromMenu(name));
     row.append(open);
     return row;
@@ -223,7 +225,7 @@ function bindBars() {
   };
   $("show-archived").onclick = showArchived;
   $("results-archived").onclick = showArchived;
-  for (const [id, scope] of [["scope-room", "room"], ["scope-all", "all"]]) $(id).onclick = () => { resultScope = scope; drawResultsPage(); };
+  for (const [id, scope] of [["scope-room", "room"], ["scope-all", "all"]]) $(id).onclick = () => { resultScope = scope; keepScope(); drawResultsPage(); };
   window.finishSteps.onChange(() => { renderRoomNow(); fillSchemeStatus(); window.drawResultsPage?.(); });
   $("empty-archived").onclick = showArchived;
   $("empty-results").onclick = () => window.showInputStep("04", {push: true});
@@ -244,7 +246,7 @@ function bindBars() {
 // 沒有（第二趟 F5）只寫一句「還沒有刪掉的結果」，不展開空表。
 function showArchived() {
   closeBarBoxes(); window.showInputStep("04", {push: true});
-  archiveAsked = true;
+  archiveAsked = true; $("results-past").open = true;
   if ($("archived").hidden) {
     $("archive-none").hidden = false; $("archive-none").focus({preventScroll: true});
     return;
@@ -258,7 +260,7 @@ let archiveAsked = false;
 function openResults() {
   closeBarBoxes();
   $("results-note").textContent = ""; $("results-note").className = "";
-  archiveAsked = false; $("archive-none").hidden = true; resultScope = "room";
+  archiveAsked = false; $("archive-none").hidden = true;
   drawerFocus = null;
   $("results-drawer").hidden = false;
   drawResultRows();
@@ -278,7 +280,8 @@ function closeResults() {
 // main 鎖著時 .focus() 沒作用，留到解鎖再放。
 const drawerLists = {"results-list": "runId", "archived-packages-list": "packageId", "archived-list": "runId"};
 let drawerFocus = null;
-const drawerKind = node => `${node.tagName}:${node.textContent}`;
+// 備註那一格每一列的字不同（沒寫的是「—」），只認它是「看結果」那一格；操作選單開著時記的是打開它的「···」。
+const drawerKind = node => node.classList.contains("res-open") ? "open" : node.closest(".res-menu") ? "BUTTON:···" : `${node.tagName}:${node.textContent}`;
 function rowStops(row) {
   return [...row.querySelectorAll("input, a[href], button")];
 }
@@ -342,12 +345,13 @@ function renderInputBars() {
   const other = job && job.scheme_id !== openedId;
   const stopHome = $(other ? "followed-stop" : "current-stop");
   if ($("stop").parentNode !== stopHome) stopHome.append($("stop"));
-  $("stop").hidden = job?.status !== "running";
+  // 單次計算的計時與停止只在頂列那一格（app_shell.js 的 drawCalc）；頂列不列的（原牆基準、放進 04 後的整理）停止仍留在這裡。
+  $("stop").hidden = job?.status !== "running" || !(job.zone_baseline_for || job.adopted_from_gradient_job);
   $("run-log").hidden = !job || (other && openedId !== null) || (!failed && !job.stderr_tail?.length);
   $("run-state").hidden = Boolean(other && openedId && job.status !== "running");
   $("search-action").hidden = Boolean(failed);
   const reason = runFailureReason(job);
-  $("next-title").textContent = running ? `正在算這一份：已跑 ${running.elapsed_s} 秒` :
+  $("next-title").textContent = running ? "正在算這一份" :
     failed ? "沒算完：" + reason :
     done ? "算好了" : locked ? "這一份已經算過了" : "改好了就選一個往下走";
   $("input-footer").dataset.state = running ? "running" : failed ? "failed" : done ? "done" : locked ? "locked" : "idle";
