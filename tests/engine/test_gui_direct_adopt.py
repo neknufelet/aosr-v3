@@ -466,13 +466,17 @@ def test_an_adopted_result_can_be_searched_again_and_again_from_the_original_wal
 
 def test_a_lined_source_never_becomes_the_original_wall(tmp_path: Path) -> None:
     """來源那一區本來就貼著一層、沒指原方案，連做兩輪（#2260）：每一輪都不自動指回來源，04 照背後那面原牆與它的散射比、講明沒指原方案。
-    第一輪開跑之後來源改成固定、隔壁換材料、那一區換貼別的，第二輪開跑之後它的來源（第一輪存成的）整份封存，都一樣；沒有多存別的方案。"""
+    第一輪開跑之後來源改成固定、隔壁換材料、那一區換貼別的，第二輪開跑之後它的來源（第一輪存成的）整份封存，都一樣；沒有多存別的方案。
+    固定區整塊放著一筆成品（結果頁找不到它原本的牆）：預覽、明細、採用的回覆、採用之後的明細講同一句，不會因為放進 04 就不講。"""
     data_dir = _direct_data(tmp_path)
+    user_library_path(data_dir).write_text(library.dump_user_library((_fixed(),)), encoding="utf-8")
     source, wall = data_dir / "schemes" / f"{NAME}.json", _lined_source(data_dir)
+    _direct_zone(source, "x0", "r0_c1", material=_fixed().surface_material().model_dump(mode="json"))
     with _direct_serve(data_dir) as page:
         folders, name = {path.name for path in data_dir.iterdir()}, NAME
         for turn in (1, 2):
-            job_id = str(page.start(page.shown(name)).json()["job_id"])
+            preview = page.shown(name)
+            job_id, warned = str(page.start(preview).json()["job_id"]), str(preview["baseline_warning"])
             folder = _answered(page.jobs, page.launcher, job_id, material=_lined(wall, 9000.0 + 1000.0 * turn), scattering=LINING)
             assert (_cell(folder / "scheme.json")["material"], _cell(folder / "scheme.json")["scattering"]) == (wall, OWN)
             if turn == 1:
@@ -483,11 +487,13 @@ def test_a_lined_source_never_becomes_the_original_wall(tmp_path: Path) -> None:
                 _direct_zone(source, "x0", "r0_c0", material=_lined(wall, 30000.0))
             else:
                 assert page.client.post(f"/api/schemes/{name}/archive", json={}).status_code == 200
-            before = page.client.get(f"{RUNS}/{job_id}/detail").json()["baseline_warning"]
-            reply = page.adopt(job_id).json()
+            before, reply, after = (answer.json() for answer in (
+                page.client.get(f"{RUNS}/{job_id}/detail"), page.adopt(job_id), page.client.get(f"{RUNS}/{job_id}/detail")))
+            assert warned.startswith("設計設定沒有指原方案") and "r0_c1" in warned and f"「{_fixed().label}」" in warned and "r0_c0" not in warned
+            assert [said["baseline_warning"] for said in (before, reply, after)] == [warned] * 3, turn
             name = str(reply["adopted"]["scheme_id"])
             design = _linked(data_dir, name)
-            assert design.original_scheme_id is None and before is None and reply["baseline_warning"] is None
+            assert design.original_scheme_id is None
             assert design.zones["x0"]["r0_c0"].mounted_wall_scattering == MaterialScattering.model_validate(OWN)
             shown = _zones(page, str(reply["adopted"]["run_id"]), _saved(data_dir, name))
             row, = (row for row in cast(list[Record], shown["rows"]) if row["zone"] == "r0_c0" and row["changed"])
