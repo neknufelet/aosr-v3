@@ -1208,7 +1208,8 @@ def test_reopened_tickets_ignore_numbers_that_are_only_mentioned() -> None:
     assert reopens_of(
         fake_pull(12, "合批", merged=True, body="Closes #7\nCloses #70\nRefs #71"),
         fake_pull(11, "fix: 主要做 #72（#7）", body="Closes #7\nCloses #70\n見 #71"),
-        fake_pull(22, "fix: 別的（PR #73 後續）", merged=True),
+        fake_pull(23, "fix: 再別的（PR #73 後續）", merged=True),
+        fake_pull(22, "fix: 又別的（#73 另票）", merged=True),
         fake_pull(21, "fix: 別的（#73 後續）"),
     ) == {7: (1, [11, 12])}
     # 標題沒寫票號，才退回看內文的關票字樣。
@@ -1242,6 +1243,43 @@ def test_recent_pulls_stop_paging_once_past_the_window(monkeypatch: pytest.Monke
     rows = collect.read_recent_pulls(hub, NOW - timedelta(days=30))
     assert [row["number"] for row in rows if isinstance(row, dict)] == [13, 12, 11, 10]
     assert replies.pages_asked == [1, 2]
+
+
+def test_monitors_ask_about_remote_mainline_and_the_given_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """慢檔對著遠端主線那一顆問；合併請求只看給定的天數；票用已經讀回來的那一份。"""
+    fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = [fake_pull(12, "第二份（#7）") | {"created_at": fresh}, fake_pull(11, "第一份（#7）") | {"created_at": fresh},
+            fake_pull(10, "很久以前（#7）", days=3650)]
+    hub, replies = fake_hub(monkeypatch, tmp_path, [MAIN_SHA + "\n", json.dumps(rows)], len(rows) + 1)
+    asked: list[tuple[object, ...]] = []
+
+    def slow(*args: object) -> SlowFiles:
+        asked.append(args)
+        return FAKE_MONITORS.slow
+
+    monkeypatch.setattr(rule_monitors, "read_slow_files", slow)
+    found = collect.read_monitors(tmp_path, hub, [fake_ticket(1, "某處（#9 後續）")], FAKE_LIMITS)
+    assert asked == [(tmp_path, "fake/fake", collect.MAIN, MAIN_SHA, FAKE_LIMITS)]
+    assert collect.REMOTE_MAIN in replies.calls[0]
+    assert (found.slow, found.reopens.looked, [row.number for row in found.follow_ups.rows]) == (FAKE_MONITORS.slow, 2, [1])
+    assert [(row.ticket, row.reopened) for row in found.reopens.rows] == [(7, 1)]
+
+
+def test_entry_point_hands_over_the_lines_from_the_decision_paper(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """沒另外給的時候，用的是分工那張決策紙上的線；四個數字不准接錯格。"""
+    given: list[object] = []
+
+    def answered(*args: object, **kwargs: object) -> PageData:
+        given.append(args[-1])
+        return fake_page()
+
+    monkeypatch.setattr(build_status, "collect", answered)
+    assert build_status.main(["--out", str(tmp_path / "page")]) == CLEAN
+    assert given == [FAKE_LIMITS]
 
 
 def test_monitor_block_shows_all_three_numbers_and_escapes_names() -> None:
