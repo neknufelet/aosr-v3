@@ -1367,10 +1367,11 @@ def test_split_facts_file_keeps_no_second_copy() -> None:
 
 
 def test_direct_side_still_borrows_only_the_scheme() -> None:
-    """名單歸零之後，檢查程式認不出搬走的那幾支是「共用資料」；梯度那一側照舊只准名冊上那七支具名拿方案，其餘一支都不碰。"""
+    """名單歸零之後，檢查程式認不出搬走的那幾支是「共用資料」。整個梯度資料夾（新檔、舊的工作、找法、評分、純型別都算）
+    照舊只准名冊上那七支拿方案，其餘搬走的一支都不碰；匯入跟啟動都算。"""
     gates = layers._gates(REAL, SETTINGS, CARD.as_posix())
-    borrowed = {(name, target) for name, node in _real_graph().items() for target in node.imports.keys() & NEW_HOMES
-                if gates.is_new(name) and gates.top(name) == "gradient"}
+    borrowed = {(name, target) for name, node in _real_graph().items() if gates.top(name) == "gradient"
+                for target in {*node.imports, *node.launches} & NEW_HOMES}
     assert borrowed == {(name, "aosr.scoring.scheme") for name in setting_strings(SETTINGS, "scheme_borrowers")}
 
 
