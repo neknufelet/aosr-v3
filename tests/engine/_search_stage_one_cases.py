@@ -13,7 +13,7 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import StageOneResult, run_stage_one, save_stage_one_result
 from aosr.search.run import CandidateJob, SearchStatus
 from aosr.search.stage_one_worker import StageOneComputed

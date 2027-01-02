@@ -64,7 +64,7 @@ from aosr.physics.geometric_lane import (
     GeometricLaneResult,
     average_geometric_lane_to_bands_with_dense_early,
 )
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.late_decay import (
     DecayRangeError,
     LateDecayBand,
@@ -74,8 +74,8 @@ from aosr.physics.late_decay import (
 )
 from aosr.physics.late_energy import LateEnergyInputs, LateEnergyOrderResult
 from aosr.physics.plan_linings import PlanLining
-from aosr.physics.report_surfaces import WallScattering, ZonesByWall, report_materials_code
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_surfaces import WallScattering, ZonesByWall, report_materials_code
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import (
     _wall_impedances as _wall_impedances,
 )

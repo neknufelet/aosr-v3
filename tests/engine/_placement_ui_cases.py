@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from aosr.geometry.shoebox import Point
-from aosr.physics.zone_fill import Box as FillBox, fill_wall
+from aosr.geometry.zone_fill import Box as FillBox, fill_wall
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.contract_base import MetricState, ReasonCode

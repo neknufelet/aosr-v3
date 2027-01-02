@@ -13,7 +13,8 @@ from aosr.config.precision_contracts import load_precision_contracts
 from aosr.config.quality_targets import QualityTargets
 from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import has_room_objects, plan_limits, plan_room
+from aosr.scoring.scheme import has_room_objects, plan_room
+from aosr.geometry.report_plan import plan_limits
 from aosr.reporting.display import furniture_ranking_note
 from aosr.reporting.validation import furniture_problems
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT

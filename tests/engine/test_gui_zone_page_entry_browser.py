@@ -21,7 +21,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import open_other_schemes, open_scheme
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine._zone_view import FLAT_ZONE_VIEW

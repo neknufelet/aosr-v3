@@ -40,7 +40,7 @@ from aosr.reporting.evaluation import (
 )
 from aosr.reporting.result import PairResult, SchemeResult, Timings
 from aosr.reporting.low_frequency_display import low_frequency_response_note
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.labels import speaker_setup_text
 from aosr.scoring.contract import (
     CategoryEvaluation, CostDirection, ListeningAreaChannelsPayload, QualityCategory,
@@ -905,7 +905,7 @@ def _ranking_text(status: str, reasons: tuple[str, ...], missing: tuple[MissingC
 
 def build_result_view(result: SchemeResult, *, quality_targets_path: Path) -> ResultView:
     """只接受先經 load_result 驗證的結果；呼叫端負責拒收錯誤。"""
-    from aosr.physics.report_research_text import komatsu_research_notice
+    from aosr.geometry.report_research_text import komatsu_research_notice
 
     registry = load_quality_targets(quality_targets_path)
     ranking = compare_results((result,), quality_targets=registry, run_date=result.run_date)

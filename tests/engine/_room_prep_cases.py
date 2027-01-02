@@ -12,7 +12,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 Document = dict[str, object]
 

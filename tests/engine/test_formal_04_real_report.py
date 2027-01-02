@@ -16,7 +16,7 @@ import pytest
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.gradient import formal_04
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._formal_case import changed_pressure, context, own_calculation, room
 
 pytestmark = pytest.mark.xdist_group("formal-04-real")

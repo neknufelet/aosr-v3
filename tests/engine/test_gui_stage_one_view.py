@@ -28,7 +28,7 @@ from tests.engine.test_stage_one_pareto import _peeled
 from tests.engine.test_room_proportions_shortlist import _expected, WARNING, LABELS
 from aosr.physics.modal_convention import ModalKind
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.search.stage_one_post_check_report import PRIORITY, PRIORITY_KEY, RELATIVE
 from tests.engine._stage_one_post_check_cases import prepared
 from tests.engine.test_search_stage_one_post_check import run

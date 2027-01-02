@@ -18,7 +18,7 @@ from aosr.gui import search_jobs as search_jobs_module
 from aosr.gui.input_setup import default_furniture
 from aosr.gui.search_jobs import SearchJobs
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.select import SelectOutcome
 from aosr.search.store import SearchStore
 from tests.engine._search_speaker_setup_cases import flow_project

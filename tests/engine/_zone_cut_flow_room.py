@@ -14,7 +14,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import wait_settled
 from tests.engine._zone_tally_room import SEARCH, Case, Record, eight_faces
 from tests.engine.test_gui_browser import Watched, _open, _serve

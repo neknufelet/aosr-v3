@@ -23,7 +23,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 
 from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_furniture import AbsoluteFurniture, FiniteCoordinate, PositiveDimension, finite_number
+from aosr.geometry.report_furniture import AbsoluteFurniture, FiniteCoordinate, PositiveDimension, finite_number
 
 FrontWall: TypeAlias = Literal["x0", "xL", "y0", "yL"]
 PanelMaterial: TypeAlias = Literal["wood", "absorptive_cloud"]

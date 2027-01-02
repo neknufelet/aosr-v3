@@ -21,8 +21,9 @@ from aosr.gui.zone_result import BaselineRefused, original_walls
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, builtin_entries
-from aosr.physics.report_surfaces import SurfaceZone
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_surfaces import SurfaceZone
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 
 Level = Literal["red", "warn", "note"]
 

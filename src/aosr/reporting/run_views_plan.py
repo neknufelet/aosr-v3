@@ -15,8 +15,8 @@ from aosr.geometry.shoebox import Point, Room
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.plan_furniture import unblocked_paths
 from aosr.physics.plan_report_paths import _FIXED_ORDER
-from aosr.physics.report_plan import RoomPlan, plan_limits
-from aosr.physics.report_surfaces import ZonesByWall
+from aosr.geometry.report_plan import RoomPlan, plan_limits
+from aosr.geometry.report_surfaces import ZonesByWall
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
 

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from aosr.physics import totals
 from aosr.physics.compare import _complex_hex_dec, _dec_hex
-from aosr.physics.report_surfaces import RectangleZonesUnsupported
+from aosr.geometry.report_surfaces import RectangleZonesUnsupported
 
 if TYPE_CHECKING:
     from aosr.geometry.shoebox import Bounce

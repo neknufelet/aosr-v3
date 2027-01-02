@@ -18,7 +18,7 @@ import pytest
 
 from aosr.geometry.shoebox import Point
 from aosr.physics.geometric_lane import solve_geometric_lane
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics import three_lane_report as report
 from tests.engine import _furniture_energy_cases as case, _source_model_control as stand_ins
 from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL, LINEAR_SOLVE_REL, Cell, assert_within, cell

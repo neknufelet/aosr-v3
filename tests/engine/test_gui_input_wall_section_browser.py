@@ -15,7 +15,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.reference_only import words
 from aosr.materials.library import builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import open_fact_editor, open_fold, open_scheme, press_save, reveal
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._zone_symmetry_room import NAME, symmetry_document

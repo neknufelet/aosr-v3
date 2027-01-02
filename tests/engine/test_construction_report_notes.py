@@ -215,7 +215,7 @@ def test_a_zoned_wall_table_fill_keeps_its_reason_and_both_ends_apart(result: Sc
     from aosr.gui.construction_notes_view import construction_notes as _construction_notes
     from aosr.gui.wall_words import wall_words
     from aosr.materials.construction_models import ConstantImpedance, MeasuredImpedance
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
 
     table = MeasuredImpedance.model_validate({"points": [
         {"frequency_hz": 125.0, "real_pa_s_m": 1097.5, "imag_pa_s_m": -2404.1},

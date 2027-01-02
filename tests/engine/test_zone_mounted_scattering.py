@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.gui.zone_result import derive_baseline
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine.test_gui_zone_modes import PRESET, OTHER, _cut_document, _library_with, _post, _zones, client as client
 
 OWN = {"value": 0.4, "source": "考卷自填，不是真材料的數字"}

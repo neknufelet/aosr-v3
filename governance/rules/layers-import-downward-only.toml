@@ -167,10 +167,10 @@ dynamic_import_origins = [
 # 上面那張順序表只看資料夾，方向合法就放行。這一段改看「哪支檔拿哪支檔」：列管的方向上，
 # 每一條線都要歸到下面三類的其中一類。一條線＝來源檔與目的檔去重算一次；`from 包 import 檔` 算到那支檔。
 # 名單准是空的，但空了要把鍵名列進 declared_empty：漏寫跟「真的沒有」要看得出差別。
-# 今天真的沒有東西的名單：看不出目的的啟動列；禁走的路與舊替身的讀者在替身拆掉時歸零（#2216）。
+# 今天真的沒有東西的名單：放錯資料夾的共用資料（#2206 第二批搬完歸零）；看不出目的的啟動列；禁走的路與舊替身的讀者在替身拆掉時歸零（#2216）。
 declared_empty = [
+  "allow",
   "launch_declared",
-  "identity_additions",
   "forbidden_paths",
   "surrogate_readers",
 ]
@@ -217,7 +217,7 @@ direct_stage = "M2"
 direct_stages = ["M0", "K", "M1", "M2"]
 direct_empty_stages = ["M0", "K"]
 # 唯一准具名借用的共用資料，以及「每一支都要先分組」的那個資料夾。
-scheme_module = "aosr.reporting.scheme"
+scheme_module = "aosr.scoring.scheme"
 direct_role_package = "gradient"
 # 直解的新檔。名字長得像（direct_name_prefixes）卻沒登記的檔會紅；
 # direct_core_prefixes 底下的檔不必逐支登記，一律當求解那一塊的新檔。
@@ -307,7 +307,9 @@ direct_entries = [
 # M1（#2208）：開跑、找法與終點要的設定檔、材料庫快照、程式指紋與物理身分照既有那幾支拿，都不帶替身。
 # M2（#2208）：係數與面片的接法沿用既有的片狀算子；切了角卻沒給材料的斜牆照網頁存方案那一支補。
 # M2（#2208）：可達材料那一支照搜尋用的變數命名規則拆構造。終點直接拿正式 04 的管線、報告型別與正式六類排名，勝負照那一份既有的評分與登記簿，不另寫一套。
-# #2206 第一批：補格的純幾何工具下移到幾何，物理那支轉手給報表用；新檔只拿標準庫與長方形房間，不帶替身。
+# #2206 第一批：補格的純幾何工具下移到幾何，只拿標準庫與長方形房間，不帶替身。
+# #2206 第二批：方案與房間、牆面、家具、聲源的輸入型別下移（原本就走得到，只換資料夾），不帶替身。
+# 換了名字的檔算新線，它們往下拿的房間平面、家具材質、家具種類三支也一起點名；都是原本就在鏈上的舊檔，沒有新接到的東西。
 direct_reachable_old = [
   "aosr.config.capabilities",
   "aosr.config.compute_devices",
@@ -315,18 +317,28 @@ direct_reachable_old = [
   "aosr.config.directivity_defaults",
   "aosr.config.fem_lane",
   "aosr.config.frequency_axis",
+  "aosr.config.furniture_materials",
   "aosr.config.material_gradient",
   "aosr.config.paths",
   "aosr.config.physics_constants",
   "aosr.config.porous_model_ranges",
   "aosr.config.quality_targets",
+  "aosr.config.room_plan",
   "aosr.config.room_shell_import",
+  "aosr.geometry.furniture_kinds",
   "aosr.geometry.plan_walls",
   "aosr.geometry.plan_zones",
+  "aosr.geometry.report_facts",
+  "aosr.geometry.report_furniture",
+  "aosr.geometry.report_plan",
+  "aosr.geometry.report_source",
+  "aosr.geometry.report_surfaces",
+  "aosr.geometry.report_validation",
   "aosr.geometry.room_shell",
   "aosr.geometry.room_shell_mesh",
   "aosr.geometry.shoebox",
   "aosr.geometry.shoebox_mesh",
+  "aosr.geometry.source_axis",
   "aosr.geometry.zone_fill",
   "aosr.materials.construction",
   "aosr.materials.construction_diff",
@@ -343,8 +355,6 @@ direct_reachable_old = [
   "aosr.physics.fem_shell",
   "aosr.physics.fem_sweep",
   "aosr.physics.report_io",
-  "aosr.physics.report_plan",
-  "aosr.physics.report_surfaces",
   "aosr.reporting.calculation_fingerprint",
   "aosr.reporting.compare",
   "aosr.reporting.physics_identity",
@@ -359,6 +369,9 @@ direct_reachable_old = [
   "aosr.scoring.gradient_objective_jax",
   "aosr.scoring.gradient_objective_settings",
   "aosr.scoring.ranking_models",
+  "aosr.scoring.room_prep_name",
+  "aosr.scoring.scheme",
+  "aosr.scoring.side_panels",
   "aosr.scoring.six_category_jax",
 ]
 # 已經切換到直解的網頁檔（完整路徑）。直解新檔提到的、這次才新增的網頁檔會自動掃，不必寫；還沒切換的舊頁也不要寫。
@@ -449,7 +462,7 @@ direct_outer_modules = [
 ]
 direct_solver_public = ["aosr.physics.direct_api"]
 direct_solver_internal = ["aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor", "aosr.physics.gpu_resident_sweep"]
-# 直解那一側只有這七支准借方案的型別與讀檔（M2 加三支：終點的 formal_04、direct_finish 要把整份方案交給正式 04，direct_reach 要逐片讀方案寫的材料），而且只准具名拿下面這幾個；其他九筆共用資料與全部凍結線都不准沿用。
+# 直解那一側只有這七支准借方案的型別與讀檔（M2 加三支：終點的 formal_04、direct_finish 要把整份方案交給正式 04，direct_reach 要逐片讀方案寫的材料），而且只准具名拿下面這幾個；全部凍結線都不准沿用。
 scheme_borrowers = [
   "aosr.gradient.direct_plan",
   "aosr.gradient.direct_start",
@@ -472,6 +485,7 @@ core_forbidden = [
   "aosr.zoning",
   "aosr.gui",
   "aosr.physics.report_",
+  "aosr.geometry.report_",
   "aosr.physics.fem_batch",
   "aosr.physics.plan_linings",
 ]
@@ -621,80 +635,22 @@ identity_entries = [
   "aosr.reporting.physics_stage",
 ]
 # 這一串比範圍起點多走到的檔，核過物理身分要跟著換才寫進來（直解新檔永遠不准）。
-identity_additions = []
+# #2206 第二批（Florian 2027-01-02 核准換一次物理身分）：共用資料換資料夾，原本就在這一串裡的九支換成新名字，算式一行沒動。
+identity_additions = [
+  "aosr.geometry.report_facts",
+  "aosr.geometry.report_furniture",
+  "aosr.geometry.report_plan",
+  "aosr.geometry.report_source",
+  "aosr.geometry.report_surfaces",
+  "aosr.geometry.report_validation",
+  "aosr.geometry.source_axis",
+  "aosr.scoring.scheme",
+  "aosr.scoring.side_panels",
+]
 
-# 第一類：放錯資料夾的共用資料，10 筆，都等 #2206 搬走。到期日當天就紅（見檢查程式的說明）；
-# 到期前搬走撤掉，或附理由請 Florian 核展期，不自動續。
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.zone_fill"
-reason = "純幾何的補格工具已下移到幾何（第一批）；剩三支網頁檔來拿「整面一區的牆」，它認得報表用的整面分區型別，留在原處"
-ticket = "#2206"
-expires = "2027-02-26"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_surfaces"
-reason = "報表用的牆面資料型別住在物理資料夾，網頁顯示要讀；它在第四階段的物理那一串裡，搬家會換掉舊結果的身分，要另案驗過才搬"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_plan"
-reason = "房間平面的資料型別住在物理資料夾，網頁畫平面要讀；它在第四階段的物理那一串裡，要另案驗過才搬"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_furniture"
-reason = "家具的資料型別住在物理資料夾，網頁讀家具設定時要用同一份"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_source"
-reason = "聲源的資料型別住在物理資料夾，網頁讀喇叭設定時要用同一份"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_research_text"
-reason = "研究用標示的固定文字住在物理資料夾，網頁要顯示同一句"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gui"]
-target = "aosr.physics.report_validation"
-reason = "報表輸入的檢核住在物理資料夾，網頁送出前要用同一套檢核"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["gradient"]
-target = "aosr.reporting.scheme"
-reason = "方案的型別與讀檔住在報表資料夾，梯度搜尋的輸入就是方案；它在第四階段的物理那一串裡，要另案驗過才搬"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["search"]
-target = "aosr.reporting.scheme"
-reason = "方案的型別與讀檔住在報表資料夾，搜尋的輸入就是方案；它在第四階段的物理那一串裡，要另案驗過才搬"
-ticket = "#2206"
-expires = "2027-06-30"
-
-[[settings.allow]]
-sources = ["search"]
-target = "aosr.reporting.room_prep_name"
-reason = "房間準備檔的命名規則住在報表資料夾，搜尋要認得同一個檔名"
-ticket = "#2206"
-expires = "2027-06-30"
+# 第一類：放錯資料夾的共用資料。十筆全部搬完（#2206 第二批），名單歸零，鍵名列在 declared_empty。
+# 再要加一筆得先問 Florian，而且只准掛單號與到期日；到期日當天就紅（見檢查程式的說明），不自動續。
+allow = []
 
 # 第二類：凍結線，10 桶 21 條，沒有到期日，只准變少。readers 逐筆寫「原讀者=承接檔」，一開始都指自己；
 # 拆檔可以同一個原讀者多列幾個承接檔，要送審。原讀者跟範圍起點那張卡比，只准少不准多。歸零的桶同批撤掉。
@@ -893,4 +849,4 @@ reason = "分區結果頁直接讀報表輸入"
 #      直解這一側經報表檔轉手拿共用資料與凍結線的，只有方案那一支會被認出來，其餘靠審查。
 #
 # 11) 條數（共用資料 119、凍結 32、計算 85，合計 236，2026-12-27 量）故意不當門檻：同樣的數字可以換一批線，
-#    數字相等不代表沒有變。檢查逐條認「誰拿誰」，條數只印出來給人看。
+#    數字相等不代表沒有變。檢查逐條認「誰拿誰」，條數只印出來給人看。（#2206 兩批搬完後共用資料 0 條。）

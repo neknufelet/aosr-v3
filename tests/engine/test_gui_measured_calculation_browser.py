@@ -8,7 +8,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.measured_view import build_measured_view
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from governance.exit_codes import note
 from tests.engine._input_page_steps import scheme_open_button
 from tests.engine._construction_gui_server import real_server

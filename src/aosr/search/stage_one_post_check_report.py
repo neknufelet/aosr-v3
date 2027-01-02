@@ -9,7 +9,7 @@ from aosr.reporting.display import MODAL_STATE_TEXT, speaker_label
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalKey
 from aosr.reporting.modal_diagnosis_readout import DiagnosisReadout, ResonanceReadout, read_modal_diagnosis
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.scoring.low_frequency_decay_reference import LowFrequencyDecayReference, load_reference
 from aosr.search.modal_record import NOT_SCORED
 from aosr.search.stage_one_post_check_record import PostCheckSeat, read_diagnosis, read_summary

@@ -44,7 +44,7 @@ from aosr.gradient.result_documents import (
 )
 from aosr.reporting.fem_devices import endpoint_child_env
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 ORIGINAL_SCHEME_FILE: Final = "scheme-original.json"
 CHOSEN_REPORT_FILE: Final = "stage-four-chosen.json"

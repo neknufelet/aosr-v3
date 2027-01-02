@@ -12,7 +12,7 @@ from aosr.gui.search_best import _frequency
 from aosr.gui.search_view import build_search_view
 from aosr.reporting import display
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme, SpeakerSetup
+from aosr.scoring.scheme import Scheme, SpeakerSetup
 from aosr.scoring.contract import QualityCategory
 from aosr.search.store import SearchStore
 from aosr.search.labels import speaker_setup_text

@@ -11,7 +11,7 @@ from aosr.config.paths import config_path
 from aosr.reporting import evaluation
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, absolute_furniture
+from aosr.scoring.scheme import Scheme, absolute_furniture
 from tests.engine._furniture_cases import relative_item
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY

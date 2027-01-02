@@ -9,7 +9,7 @@ from aosr.reporting.display import modal_reason
 from aosr.reporting.modal_diagnosis import modal_identity
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import placement_digest, save_diagnosis
-from aosr.reporting.scheme import Scheme, load_scheme, plan_room
+from aosr.scoring.scheme import Scheme, load_scheme, plan_room
 from aosr.search.modal_attach import DEFAULT_RUNNER, _compute, _nonzero_diagnosis
 from aosr.search.modal_record import ModalRole, RoleInput
 from aosr.search.run import ComputeFailed, IdentityChanged

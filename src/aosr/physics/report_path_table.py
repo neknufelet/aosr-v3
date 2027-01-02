@@ -22,18 +22,17 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.geometry.furniture import FaceDirection, PanelFace, Vec3
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.physics.report_plan import RoomPlan
-from aosr.physics.report_surfaces import ZonesByWall
+from aosr.geometry.report_plan import RoomPlan
+from aosr.geometry.report_surfaces import ZonesByWall
 from aosr.physics.wall_reflections import lane_reflection_sources
 from aosr.physics.furniture_paths import (
     FurniturePath, attenuate_room_paths, direct_path_blockers, occluded_room_paths, single_bounce_furniture_paths,
 )
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs, furniture_pressure_with_directivity
 from aosr.physics.room_paths import RoomPath, image_source_paths
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec, directivity_to_apply
-from aosr.physics.source_directivity import (
-    SourceModel, apply_pressure_factor, departure_direction, off_axis_degrees, speaker_axis, unit_vector,
-)
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec, directivity_to_apply
+from aosr.geometry.source_axis import SourceModel, speaker_axis, unit_vector
+from aosr.physics.source_directivity import apply_pressure_factor, departure_direction, off_axis_degrees
 
 
 # 第 2 版（票 #702）：反射與遮擋都改板邊菲涅耳係數；第 1 版是有限尺寸簡化式加全頻硬刪。

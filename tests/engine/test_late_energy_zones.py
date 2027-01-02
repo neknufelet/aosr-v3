@@ -12,7 +12,7 @@ from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics import late_energy, wall_surfaces
 from aosr.physics.crossover import eyring_t60_by_band, schroeder_frequency_hz
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from tests.engine._precision_contracts import contract_value
 
 ROOM = Room(6.0, 4.0, 3.0)
@@ -222,7 +222,7 @@ def test_combined_geometric_lane_requires_matching_zone_reflection_sources() -> 
     """#562 分區晚期不能搭整面早期：必須同時提供分區反射來源。"""
     from aosr.geometry.shoebox import Point
     from aosr.physics.geometric_lane import solve_geometric_lane
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
     problem = synthetic(Wall.FLOOR, 2, 1.0/3.0, 0.5)
     with pytest.raises(ValueError, match="分區反射來源"):
         solve_geometric_lane(room=ROOM, source=Point(1.0, 1.0, 1.0), receiver=Point(2.0, 2.0, 1.0),

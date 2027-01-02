@@ -19,7 +19,7 @@ from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.reporting.evaluation import stage_one_scoped_categories
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint
 from aosr.search.run import IdentityChanged
 

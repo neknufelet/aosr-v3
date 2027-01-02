@@ -23,14 +23,14 @@ from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Room
 from aosr.physics.furniture_paths import Furniture, furniture_path_amplitude, single_bounce_furniture_paths
 from aosr.physics.furniture_scene import furniture_absorption_area_m2
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.reporting.display import SIDE_PANEL_ABSORPTION_NOTE, SIDE_PANEL_SECONDARY_NOTE
 from aosr.reporting.early_reflection_advisory import SIDE_PANEL_NOTICE, early_reflection_advisory
 from aosr.reporting.furniture_display import furniture_report_notes
 from aosr.reporting.furniture_layout import furniture_boxes, side_panel_wall_clearances
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, absolute_furniture
-from aosr.reporting.side_panels import SidePanelPair, expand_pair
+from aosr.scoring.scheme import Scheme, absolute_furniture
+from aosr.scoring.side_panels import SidePanelPair, expand_pair
 from aosr.reporting.validation import SchemeValidationError, furniture_problems
 from aosr.search import furniture_prefilter, layout
 from aosr.search import run as search_run

@@ -20,8 +20,8 @@ from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingE
 from aosr.physics.plan_report_paths import PlanImpedance, plan_impedance as shared_plan_impedance
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_io import ReportInput, ReportOutput, load_input_document, solver_inputs
-from aosr.physics.report_source import SourceModelKind
-from aosr.physics.report_validation import ReportInputError
+from aosr.geometry.report_source import SourceModelKind
+from aosr.geometry.report_validation import ReportInputError
 from aosr.scoring.category_registry import CATEGORY_REGISTRY
 from aosr.scoring.channel_matching import ChannelPointInput, ChannelResponse, evaluate_channel_matching
 from aosr.scoring.channel_matching_settings import BROADBAND_KEY
@@ -39,7 +39,7 @@ from aosr.reporting.result import (RESULT_SCHEMA_VERSION, PairResult, PurposeSet
 from aosr.reporting.compare import compare_results
 from aosr.reporting.display import LABELS
 from aosr.reporting.low_frequency_response import evaluate_result_low_frequency
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import SurfaceMaterial
 

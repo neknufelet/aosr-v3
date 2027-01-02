@@ -73,7 +73,7 @@ from aosr.physics.direct_api import (
     BackendSettings, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult, formal_gpu_factor, slab_room_model, try_gpu_factor,
 )
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.reporting.scheme_coordinates import (
     exported_scheme, scene_with_materials, scheme_corner_scattering, scheme_points, scheme_slab_room,
 )

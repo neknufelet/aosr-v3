@@ -20,7 +20,7 @@ from aosr.gradient import descent
 from aosr.gradient import surface_design
 from aosr.gradient import template_rounds as rounds
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._material_gradient_templates_probe import kept_walls
 from tests.engine.test_material_gradient import CASES, DESCENT_CASE, _presets, _probe_point, _settings
 from tests.engine.test_material_gradient_templates import KEPT, START, _surfaces

@@ -20,7 +20,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, fu
 from aosr.reporting import physics_identity as identity_module
 from aosr.reporting import scheme_cli
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from aosr import runtime
 
@@ -117,7 +117,8 @@ def test_closure_matches_modules_loaded_in_subprocess(tmp_path: Path) -> None:
 def test_closure_excludes_scoring_registry_evaluation_search_and_gui(tmp_path: Path) -> None:
     parts = _parts(_root())
     assert {name for name in parts.closure if name.startswith("aosr.scoring")} <= {
-        "aosr.scoring", "aosr.scoring.channel_group", "aosr.scoring.receiver_set"}
+        "aosr.scoring", "aosr.scoring.channel_group", "aosr.scoring.receiver_set",
+        "aosr.scoring.scheme", "aosr.scoring.side_panels"}  # 後兩支是方案與側牆板的輸入型別（#2206 第二批下移）
     forbidden = {"aosr.config.quality_targets", "aosr.reporting.result",
                  "aosr.reporting.evaluation", "aosr.reporting.pipeline",
                  "aosr.physics.reflection_window"}

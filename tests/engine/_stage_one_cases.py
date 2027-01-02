@@ -13,7 +13,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting import fem_slices
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._fem_cli_cases import fake_slices

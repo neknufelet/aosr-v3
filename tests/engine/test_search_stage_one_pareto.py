@@ -16,8 +16,8 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.materials.catalog_absorption import normalized_impedance_from_random_incidence_absorption
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import (
     identity_differences, load_stage_one_result, stage_one_comparison_identity,
 )
@@ -106,7 +106,7 @@ def test_room_too_low_for_the_door_is_still_illegal(tmp_path: Path, monkeypatch:
 @pytest.mark.parametrize("corners", [False, True], ids=["no-picked-corner", "picked-corner"])
 def test_uncut_trials_all_take_the_rectangle_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corners: bool) -> None:
     """全零平面的策略：沒切到角、沒內推的候選，空殼跟原牆走同一條長方形的路；不因為使用者挑過斜牆材質就換一路解。"""
-    from aosr.reporting.scheme import plan_room
+    from aosr.scoring.scheme import plan_room
     from aosr.search.stage_one_trial import prepare_trial
     project = stage.scheme()
     if corners:

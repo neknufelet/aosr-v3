@@ -10,18 +10,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, NamedTuple
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation
 
 from aosr.config.capabilities import CapabilityTable, capability_for
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import MeasuredImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam, measured_seams, table_seams
 from aosr.geometry.plan_zones import zone_layer
-from aosr.physics.report_plan import RoomPlan, ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, report_materials_code
+from aosr.geometry.report_plan import RoomPlan, ordered_corner_zones
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall, report_materials_code
 from aosr.physics import report_io
 from aosr.physics.three_lane_report import ReportCapability
-from aosr.physics.report_source import SourceModelSection, source_model_spec
+from aosr.geometry.report_source import SourceModelSection, source_model_spec
 from aosr.physics.report_io import (
     BandRow,
     CapabilitySection,

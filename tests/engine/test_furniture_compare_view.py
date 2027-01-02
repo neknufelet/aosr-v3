@@ -14,7 +14,7 @@ from aosr.gui.jobs import ResultStatus
 from aosr.gui.result_view import build_result_view
 from aosr.reporting.display import reflection_models_differ
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import EvaluationState, QualityCategory, ReasonCode
 from aosr.scoring.reflections_cost import comparison_support
 from tests.engine._furniture_scheme_results import scheme_pair as scheme_pair

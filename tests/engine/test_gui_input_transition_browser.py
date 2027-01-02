@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Request, Response, Route
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import (has_furniture, open_example_scheme, open_scheme, press_add_furniture, press_save,
                                          press_save_as, recheck, reveal, scheme_open_button, set_room)
 from tests.engine import _furniture_cases as cases

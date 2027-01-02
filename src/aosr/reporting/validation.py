@@ -17,7 +17,8 @@ from aosr.reporting import scheme_inputs
 from aosr.reporting.furniture_layout import (
     PANEL_PAIR_NOTE, FurnitureLayout, direct_blockers, furniture_boxes, speaker_panel_clashes,
 )
-from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, effective_plan, plan_limits
+from aosr.scoring.scheme import ListenerPlacement, Scheme
+from aosr.geometry.report_plan import RoomPlan, effective_plan, plan_limits
 from aosr.reporting.scheme_inputs import (
     SchemeProblem as SchemeProblem,
     SchemeValidationError as SchemeValidationError,

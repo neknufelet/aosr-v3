@@ -17,9 +17,9 @@ from aosr.physics import furniture_scene as scene
 from aosr.physics.furniture_paths import (
     Furniture, FurniturePath, furniture_path_amplitude, single_bounce_furniture_paths,
 )
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.report_path_table import PathRowData, PathTableData, build_path_table
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from tests.engine._material_flow_cases import fixed_materials
 from tests.engine._precision_contracts import contract_value
 

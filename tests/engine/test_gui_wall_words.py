@@ -15,7 +15,7 @@ from starlette.testclient import TestClient
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import draft_wall_words, front_wall, wall_words
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 from tests.engine._input_page_steps import no_autosave, open_example_scheme, press_save, put_room_directly, reveal
 from tests.engine._surface_zone_cases import ROOM_109, room109_document

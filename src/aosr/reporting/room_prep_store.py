@@ -29,7 +29,7 @@ from aosr.physics.room_preparation import BoxSolved, PlanSolved, RoomPreparation
 from aosr.physics.shell_late_energy import ShellLateGeometry
 from aosr.physics.three_lane_report import _BandDecayUnavailable, _ReportLateDecay
 from aosr.physics.wall_surfaces import WallSurfaceResponse
-from aosr.reporting.room_prep_name import ROOM_PREP_FORMAT
+from aosr.scoring.room_prep_name import ROOM_PREP_FORMAT
 
 _TREE: Final = "tree"
 _RECORDS: Final[dict[str, type]] = {item.__name__: item for item in (

@@ -20,7 +20,7 @@ from aosr.gui.zone_result import derive_baseline
 from aosr.materials.scattering import MaterialScattering, scattering_row
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.materials.search_library import FixedCandidate
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_inputs
 from aosr.scoring import _six_category_build
 from aosr.scoring.six_category_jax import SixCategoryConstants

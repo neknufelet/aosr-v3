@@ -20,7 +20,7 @@ from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _corner_zoning_2026_room as corners
 from tests.engine import _zone_03_polish_room as polish
 

@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.reporting.result import PurposeSettings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
 from aosr.search import constraints, furniture_prefilter, layout, ledger

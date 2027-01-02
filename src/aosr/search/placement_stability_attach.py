@@ -16,7 +16,7 @@ from aosr.config.paths import config_path
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
 from aosr.reporting.result import ResultOrigin, SchemeResult
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.scoring.ranking import ComparisonIdentity
 from aosr.search import crossover_record
 from aosr.search.outer_status import attachment_skip_reason, snapshot_of

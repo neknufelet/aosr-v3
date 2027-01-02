@@ -29,7 +29,7 @@ from aosr.physics.three_lane_report_plan import PlanRoom, layer_impedance_rows, 
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances, zoned_wall_surface_response
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_slices import fem_inputs
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._surface_zone_cases import NEW

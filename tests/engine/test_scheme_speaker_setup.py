@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from aosr.config.paths import config_path
 from aosr.reporting import scheme_cli
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, furniture_problems, validate_scheme
 from tests.engine import _speaker_setup_cases as cases
 from tests.engine._directivity import DIRECTIVITY

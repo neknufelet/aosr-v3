@@ -21,7 +21,8 @@ import pytest
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.frequency_axis import low_frequency_axis_frequencies
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import plan_limits
 from tests.engine._corner_zoning_cases import (
     FRONT_CUT, FRONT_WIDTH_M, HEIGHT_M, cell, plan_document, scheme, u_split, v_split,
 )
@@ -30,7 +31,7 @@ from tests.engine._furniture_cases import fingerprint
 
 if TYPE_CHECKING:
     from aosr.geometry.plan_zones import ZoneBox
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
     from aosr.reporting.fem_slices import FemShard
 
 FRONT_ONLY = {"front_left": FRONT_CUT, "front_right": FRONT_CUT}
@@ -166,7 +167,7 @@ def test_zoned_shell_does_not_drop_a_narrow_corner_zone(where: str) -> None:
     """直接叫造殼（跳過方案驗證）也不默默丟掉：會被併掉的斜牆分區照實報錯。"""
     from aosr.config.room_shell_import import load_room_shell_import_settings
     from aosr.geometry.plan_zones import ZoneCell, zoned_room_shell
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
     from aosr.geometry.shoebox import Room
 
     plan = RoomPlan.model_validate(plan_document(cuts=FRONT_ONLY))
@@ -225,7 +226,7 @@ def _critical(case: str, facing: str, at_m: float | None = None) -> Scheme:
 def test_critical_tail_zone_is_kept_on_every_path_in_every_facing(case: str, facing: str) -> None:
     """審查 R2 反例：尾區剛好寬過焊接距離兩倍。方案收下，04 列、替身固定列、分片鑰匙、房間殼、分片真解與替身匯出都有 b，
     四個朝向都一樣（造殼改在房間座標重算斜邊長的話，xL、y0 差一個末位就跨過臨界，方案收了造殼卻拒）。"""
-    from aosr.physics.report_plan import corner_widths, shell_snap_m
+    from aosr.geometry.report_plan import corner_widths, shell_snap_m
     from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
     from aosr.reporting.corner_zone_rows import corner_surface_rows
     from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows
@@ -279,7 +280,7 @@ def test_foreign_fem_key_with_a_narrow_corner_zone_is_refused() -> None:
 
 
 def _paired(top_left: float, top_right: float, split_right: float = 0.6) -> RoomPlan:
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
 
     zones = {"front_left": v_split(FRONT_WIDTH_M, 0.6, 300.0, 5000.0),
              "front_right": v_split(FRONT_WIDTH_M, split_right, 300.0, 5000.0)}
@@ -313,7 +314,7 @@ def test_mirror_ties_still_refuse_a_different_inner_line() -> None:
 
 def test_empty_corner_zones_is_the_same_as_none() -> None:
     """手填 ``corner_zones={}``：跟沒給同一個平面、JSON 不留這一格、場景指紋不換。"""
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
 
     whole = {"front_left": {"material": {"kind": "constant_impedance", "impedance_pa_s_m": 900.0}}}
     bare = plan_document(cuts=FRONT_ONLY, corner_materials=whole)
@@ -351,7 +352,7 @@ def test_foreign_fem_key_rows_stay_grouped_by_corner() -> None:
 @pytest.mark.parametrize("zone", ("@", "a.b", "a b", "a\n", ""))
 def test_foreign_fem_key_zone_ids_follow_the_rectangle_rule(zone: str) -> None:
     """區代號照矩形分區的字元（英數、底線、連字號）：含 @、句點、空白、結尾換行或空的都不收；方案那一端同一條。"""
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
     from aosr.reporting.fem_slices import FemKey
 
     with pytest.raises(ValueError):

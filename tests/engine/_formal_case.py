@@ -27,7 +27,7 @@ from aosr.gradient.formal_records import FormalVersion
 from aosr.gradient.start_config import presets_table
 from aosr.physics import fem_batch
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, pair_input_document, scheme_from_document
+from aosr.scoring.scheme import Scheme, pair_input_document, scheme_from_document
 from tests.engine._corner_zoning_cases import plan_document
 from tests.engine._old_job_case import Record
 from tests.engine._zoned_report_cases import small_scheme

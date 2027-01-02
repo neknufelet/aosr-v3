@@ -96,7 +96,7 @@ def notes_contract() -> None:
 
 def seams_contract() -> None:
     from aosr.physics.report_measured import measured_seams
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
     m = material()
     axis = jnp.asarray([100., 300., 1000.])
     base_z, _ = core.surface_impedance(m.base_assembly, axis, air=air, ranges=ranges)
@@ -135,7 +135,7 @@ def rejection_context_contract() -> None:
         assert core._context(bad_base) not in str(caught.value), str(caught.value)
     from aosr.materials.construction_models import ConstantImpedance
     from aosr.physics.report_measured import measured_seams
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
     from aosr.physics.wall_surfaces import wall_surface_response
     with pytest.raises(ValueError) as caught:
         measured_seams({'x0': (WholeWallZone(area='whole_wall', material=m),)}, density_kg_m3=1.2, sound_speed_m_s=343.)

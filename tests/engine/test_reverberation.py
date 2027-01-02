@@ -10,7 +10,7 @@ from aosr.config.frequency_axis import (
     LowFrequencyAxis,
 )
 from aosr.geometry.shoebox import Point
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.late_decay import DecayRangeError
 from aosr.physics.report_io import (
     BandRow,

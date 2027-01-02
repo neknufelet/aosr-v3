@@ -12,7 +12,7 @@ from pathlib import Path
 import jax
 import numpy as np
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.six_category_jax import six_category_costs
 from tests.engine import _six_category_jax_cases as cases
 from tests.engine._six_category_plan_probe import constants, plan_case

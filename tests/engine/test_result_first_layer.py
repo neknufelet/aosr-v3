@@ -17,10 +17,11 @@ from aosr.materials.library import builtin_entries
 from aosr.reporting.compare import compare_results
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import QualityCategory, ReverberationPayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.scoring.review_alert import FlutterReviewAlert, PeakDipReviewAlert

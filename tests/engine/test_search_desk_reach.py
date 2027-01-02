@@ -14,7 +14,7 @@ from typing import cast
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import seat_lock
 from aosr.search.layout_settings import LayoutSettings

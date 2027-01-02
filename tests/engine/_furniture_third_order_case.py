@@ -13,8 +13,8 @@ from aosr.geometry.furniture import FurnitureBox, FurnitureKind, Vec3
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.amplitude import Materials
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_scene
-from aosr.physics.report_furniture import AbsoluteFurniture
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import RoomPath
 from tests.engine import _furniture_energy_cases as case
 from tests.engine._fresnel_edge_cases import integrated_occlusion

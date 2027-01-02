@@ -14,7 +14,7 @@ from tests.engine.test_three_lane_reports_batch import (
 )
 
 if TYPE_CHECKING:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
 FREQUENCIES = (23.0, 43.0, 73.0, 113.0, 173.0, 263.0)
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
@@ -74,7 +74,7 @@ def energy_hex(values: Mapping[tuple[str, str], tuple[float, ...]]) -> dict[tupl
 
 
 def small_scheme(name: str = "trial") -> 'Scheme':
-    from aosr.reporting.scheme import Scheme, Scene
+    from aosr.scoring.scheme import Scheme, Scene
     from aosr.scoring.channel_group import ChannelGroup, ChannelDefinition, ChannelComparison
     from aosr.scoring.receiver_set import ReceiverSet, ReceiverPoint, ReceiverRole
     from tests.engine.test_three_lane_reports_batch import FEM_ROOM

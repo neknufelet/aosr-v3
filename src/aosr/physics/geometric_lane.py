@@ -60,7 +60,7 @@ from aosr.physics.amplitude import Materials
 from aosr.physics.wall_reflections import WallReflectionSources
 from aosr.physics.furniture_paths import attenuate_room_paths, direct_path_blockers, single_bounce_furniture_paths
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_pressure_with_directivity
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.wall_surfaces import ZoneAbsorption, impedance_absorption_rows, zoned_wall_surface_response
 from aosr.physics.late_energy import (
     LateEnergyInputs,
@@ -69,8 +69,9 @@ from aosr.physics.late_energy import (
     solve_late_energy_by_order,
 )
 from aosr.physics.room_paths import RoomPath, image_source_paths
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.source_directivity import SourceModel, apply_pressure_factor, two_parameter_power_ratio
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import apply_pressure_factor, two_parameter_power_ratio
 from aosr.physics.totals import totals_and_pressure_sums_from_paths
 
 WallImpedance = complex | float | Sequence[complex]

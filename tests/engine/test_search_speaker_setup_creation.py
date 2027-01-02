@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import constraints, store as store_module
 from tests.engine._search_speaker_setup_cases import flow_project, geometric, store_for

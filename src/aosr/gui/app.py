@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from aosr.physics.zone_fill import whole_wall_entries
+from aosr.geometry.report_whole_walls import whole_wall_entries
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
@@ -72,14 +72,14 @@ from aosr.gui.zone_result_routes import BaselineDeps, ZoneResultDeps, start_base
 from aosr.gui.scheme_archive import SchemeArchive
 from aosr.gui.plan_view import out_of_room_scheme, plan_for
 from aosr.gui.plan_corners import fill_corners_with_auto
-from aosr.physics.report_plan import CornerName
+from aosr.geometry.report_plan import CornerName
 from aosr.gui.problem_text import SchemeProblemsError, checked_scheme, plain_problems, plan_problems
 from aosr.reporting.display import impedance_multiple
 from aosr.reporting.compare import comparison_problems
 from aosr.reporting.calculation_fingerprint import short_fingerprint
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import LibraryEntry, full_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult

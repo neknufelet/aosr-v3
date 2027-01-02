@@ -83,7 +83,7 @@ RESULT_CAVEATS: Final[Mapping[str, Caveat]] = {
     "ideal_source": Caveat("uncertainty", "沒算喇叭本身的低頻衰減"),
     # 整句：src/aosr/gui/reference_only.py::result_block。
     "vpr_low_frequency": Caveat("uncertainty", "VPR 構造在 {band} Hz 以下只能參考"),
-    # 整句：src/aosr/physics/report_research_text.py::komatsu_research_notice。
+    # 整句：src/aosr/geometry/report_research_text.py::komatsu_research_notice。
     "komatsu_range": Caveat("uncertainty", "小松纖維模型原論文只量到 {lower} Hz 以上"),
     # 整句：src/aosr/gui/construction_notes_view.py::construction_notes（「牆面材料計算提醒」那一段，每面牆、每一層一句）。
     "construction_notes": Caveat("uncertainty", "有牆面材料的計算提醒"),
@@ -92,7 +92,7 @@ RESULT_CAVEATS: Final[Mapping[str, Caveat]] = {
 # 分層看觸發條件，不看代號：
 # - crossover_band 只在某一個頻帶真的跨過這間房的施羅德頻率時才掛（src/aosr/scoring/reverberation.py）；
 # - feature_narrower_than_axis 只在這一份的曲線真的有窄峰谷時才掛（src/aosr/scoring/timbre.py）；
-# - komatsu_range 只在這一份的牆上真的貼了用小松模型的材料時才出（src/aosr/physics/report_research_text.py）。
+# - komatsu_range 只在這一份的牆上真的貼了用小松模型的材料時才出（src/aosr/geometry/report_research_text.py）。
 CAVEAT_GUIDES: Final[Mapping[str, CaveatGuide]] = {
     "unvalidated": CaveatGuide(
         "assumption", ("這幾類用到的計算還沒跟實測核對完。",),

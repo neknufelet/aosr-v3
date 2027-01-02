@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import load_stage_one_result
 from aosr.reporting.stage_one_walls import refit_walls, uniform_absorption_shell_scheme
 from aosr.search import constraints, layout, ledger

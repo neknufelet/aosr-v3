@@ -26,7 +26,7 @@ from aosr.reporting import scheme_coordinates
 from aosr.gradient import descent
 from aosr.gradient import surface_design
 from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, PorousLayer, SurfaceMaterial
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._material_gradient_cases import CASES, _presets, _settings
 from tests.engine.test_scheme_model import _document
 

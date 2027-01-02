@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from aosr.geometry.plan_walls import CornerCut, PlanWalls, SideWall
-from aosr.physics.report_plan import plan_limits
+from aosr.geometry.report_plan import plan_limits
 
 from tests.engine import _furniture_cases as cases
 from tests.engine._input_page_steps import show_view

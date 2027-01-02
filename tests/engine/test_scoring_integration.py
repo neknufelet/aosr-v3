@@ -28,7 +28,7 @@ from aosr.config.quality_targets import (
 )
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import report_io, three_lane_report
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.report_io import ReportOutput
 from aosr.physics.report_output import output_from_report
 from aosr.scoring.channel_group import ChannelDefinition, ChannelGroup

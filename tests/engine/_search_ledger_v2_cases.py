@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.sampler import Proposal
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore

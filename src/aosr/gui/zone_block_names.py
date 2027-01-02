@@ -23,7 +23,7 @@ from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.geometry.zone_fill import is_fill_id
-from aosr.reporting.scheme import RoomPlan, plan_limits
+from aosr.geometry.report_plan import RoomPlan, plan_limits
 
 
 class FaceLabel(TypedDict):

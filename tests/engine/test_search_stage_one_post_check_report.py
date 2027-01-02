@@ -191,7 +191,7 @@ EDGE = 20 * math.log10(4 / 13)
 @pytest.mark.parametrize("threshold", [-10., EDGE, math.nextafter(EDGE, 0.), 0.])
 def test_priority_group_splits_by_larger_speaker_and_registry_threshold(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threshold: float) -> None:
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     from aosr.search import stage_one_post_check_report as module
     from aosr.search.stage_one_post_check import run_stage_one_post_check
     from tests.engine._stage_one_post_check_cases import runner

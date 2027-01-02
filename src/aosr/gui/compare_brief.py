@@ -19,8 +19,8 @@ from aosr.gui.wall_words import CORNER_WORDS, corner_zone_words, wall_words
 from aosr.materials.construction_models import (
     AirLayer, Assembly, BoardLayer, ConstantImpedance, Layer, MountedOnWall, PorousLayer, SurfaceMaterial)
 from aosr.materials.library import LibraryEntry
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 
 FINE_PRINT: Final = "（只差細部參數，看技術細節）"
 LONG_TEXT: Final = 60

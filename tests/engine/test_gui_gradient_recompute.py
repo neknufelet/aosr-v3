@@ -91,7 +91,7 @@ def _real_choice(data_dir: Path) -> tuple[Path, tuple[str, ...]]:
     from aosr.gradient.export_materials import design_digest
     from aosr.gradient.descent import baseline_theta, design_names
     from aosr.gradient.start_config import scene_wall_materials
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     directory = write_job(data_dir, JOB, NAME)
     folder = write_search(directory)

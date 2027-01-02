@@ -11,9 +11,9 @@ from aosr.materials.construction_models import ConstantImpedance, SurfaceMateria
 from aosr.materials.scattering import MaterialScattering, ScatteringBand
 from aosr.physics import geometric_lane, wall_reflections
 from aosr.physics.geometric_early_dense import solve_dense_early_lanes
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.runtime import double_precision
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
 from tests.engine import _furniture_energy_cases as furniture_cases
 from tests.engine._zone_reflections_probe import materials
 

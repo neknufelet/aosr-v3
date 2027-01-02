@@ -33,32 +33,25 @@ from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-from aosr.physics.report_furniture import AbsoluteFurniture, normalized_furniture
-from aosr.physics.report_plan import RoomPlan, effective_plan, plan_input_text, plan_limits, plan_zone_text, room_dimension_text
+from aosr.geometry.report_furniture import AbsoluteFurniture, normalized_furniture
+from aosr.geometry.report_plan import RoomPlan, effective_plan, plan_input_text, plan_limits, plan_zone_text, room_dimension_text
 from aosr.physics.reflection_orders import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
-from aosr.physics.report_facts import (
-    FactsModel as _FactsModel,
-    coordinate_object_facts,
-    ORDER_K,
-    NO_BASIS_TEXT,
-    NOT_MEASURED,
-    POSITIVE_EXCLUSIVE_MINIMUM,
-    facts,
-    positive_facts,
-    surface_zone_facts,
-    wall_object_facts,
+from aosr.geometry.report_facts import (
+    FactsModel as _FactsModel, coordinate_object_facts, NO_BASIS_TEXT, NOT_MEASURED, POSITIVE_EXCLUSIVE_MINIMUM, facts,
+    positive_facts, surface_zone_facts, wall_object_facts,
 )
-from aosr.physics.report_source import (
+from aosr.physics.report_facts import ORDER_K
+from aosr.geometry.report_source import (
     AnalyticAxisymmetricInput,
     SourceModelInput,
     SourceModelSpec,
     source_model_spec,
 )
-from aosr.physics.report_surfaces import (
+from aosr.geometry.report_surfaces import (
     RectangleZone, WallScattering, ZonesByWall, exclusive_wall_schema, normalized_surfaces, validate_surface_partition,
     wall_scattering, whole_wall_materials,
 )
-from aosr.physics.report_validation import (
+from aosr.geometry.report_validation import (
     FieldValueError, _checked_number, _number_is_finite,
     _table_of, _directivity_of, wall_numbers, _rejected,
 )
@@ -417,7 +410,7 @@ def solver_inputs(inputs: ReportInput) -> SolverInputs:
     """把 :class:`ReportInput` 攤成求解輸入，在此唯一建立固定阻抗材料；構造直接帶出已驗物件。
 
     牆名那兩格在這裡翻成 :class:`~aosr.geometry.shoebox.Wall`；散射那一格同時併進整面分區材料自己帶的散射係數
-    （:func:`~aosr.physics.report_surfaces.wall_scattering`，#1400），兩邊都沒有就照舊是 None。
+    （:func:`~aosr.geometry.report_surfaces.wall_scattering`，#1400），兩邊都沒有就照舊是 None。
     （``three_lane_report._wall_impedances`` 收的是 ``Mapping[Wall, …]``）。
     ``reflection_order_k`` 原樣帶過去：輸入檔沒給那一格時模型本來就填了產品設定
     ``REFLECTION_ORDER_K``，所以這裡不必再判一次「有沒有給」。

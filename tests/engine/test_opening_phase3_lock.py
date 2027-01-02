@@ -25,7 +25,7 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_limits import DepthTargets, zone_limits
 from aosr.gui.zone_modes import ZoneChoice, ZoneMaterialError, ZoneMaterialHandlers
 from aosr.materials.library import ConstructionEntry, LibraryEntry, dump_user_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._directivity import DIRECTIVITY

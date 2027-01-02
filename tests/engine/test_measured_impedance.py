@@ -10,7 +10,7 @@ import sys
 import pytest
 from pydantic import ValidationError
 
-from aosr.physics.report_surfaces import WholeWallZone
+from aosr.geometry.report_surfaces import WholeWallZone
 from tests.engine.test_construction_cli_end_to_end import environment
 
 
@@ -27,7 +27,7 @@ def test_measured_zone_roundtrip_and_default_fill_rule() -> None:
     zone = WholeWallZone.model_validate({"area": "whole_wall", "material": measured()})
     assert zone.material.kind == "measured_impedance"
     assert "fill_rule" in zone.material.model_dump()
-    from aosr.physics.report_surfaces import validation_content
+    from aosr.geometry.report_surfaces import validation_content
     content = validation_content(zone.material)
     assert isinstance(content, dict) and content["fill_rule"] == zone.material.fill_rule
     assert WholeWallZone.model_validate_json(zone.model_dump_json()) == zone
@@ -91,8 +91,8 @@ def test_measured_scene_validation_remains_cold(tmp_path: Path) -> None:
     script = """
 import json, sys
 import aosr.reporting.physics_stage
-from aosr.reporting.scheme import Scheme
-from aosr.physics.report_surfaces import validation_content
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_surfaces import validation_content
 with open(sys.argv[1], encoding='utf-8') as handle:
     scheme = Scheme.model_validate(json.load(handle))
 assert scheme.scene.surface_zones_by_wall is not None

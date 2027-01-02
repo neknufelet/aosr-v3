@@ -24,7 +24,7 @@ from aosr.physics import three_lane_report_batch, three_lane_report_plan
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.three_lane_report_plan import PlanRoom, solve_plan_reports
 from aosr.reporting import physics_stage, scheme_cli
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.runtime import child_process_env
 from tests.engine import _room_prep_cases as cases
@@ -109,7 +109,7 @@ def keys_only(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def key_and_name(document: cases.Document) -> tuple[str, str]:
-    from aosr.reporting.room_prep_name import room_prep_name
+    from aosr.scoring.room_prep_name import room_prep_name
 
     item = Scheme.model_validate(document)
     return physics_stage.prepare_checked_room(documents(item)).key, room_prep_name(item, PHYSICS)
@@ -163,7 +163,7 @@ def test_placement_changes_keep_the_same_key(kind: str) -> None:
 
 
 def test_file_name_follows_physics_identity() -> None:
-    from aosr.reporting.room_prep_name import room_prep_name
+    from aosr.scoring.room_prep_name import room_prep_name
 
     item = cases.scheme("box-whole", 0)
     assert room_prep_name(item, PHYSICS) != room_prep_name(item, OTHER_PHYSICS)

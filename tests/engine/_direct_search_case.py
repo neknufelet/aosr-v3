@@ -25,7 +25,7 @@ from aosr.gradient.search_steps import GradientProblem, start_search
 from aosr.gradient.template_rounds import TemplateContext
 from aosr.materials.construction_models import AirLayer, Assembly
 from aosr.materials.search_library import LibraryPreset, SearchMaterials
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from tests.engine._direct_case import CAVITY_M, NAMES, WOOL_M, scheme_document, wool
 from tests.engine._hand_objective import HandObjective
 from tests.engine._old_job_case import Record

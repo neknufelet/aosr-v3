@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _furniture_cases as schemes
 from tests.engine._scheme_cache import shared_json
 from tests.engine.test_scheme_pipeline import _run_control

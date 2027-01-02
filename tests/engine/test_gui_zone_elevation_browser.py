@@ -9,8 +9,8 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from aosr.physics.zone_fill import Box, fill_wall
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.zone_fill import Box, fill_wall
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import open_scheme, reveal, set_room, wait_settled
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ASSEMBLY, NEW, ROOM_109, room109_document, room109_quarters

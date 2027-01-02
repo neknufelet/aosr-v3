@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from aosr.config.quality_targets import load_quality_targets
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import (
     StageOneComparisonIdentity, StageOneResult, identity_differences, load_stage_one_result,
     stage_one_comparison_identity,

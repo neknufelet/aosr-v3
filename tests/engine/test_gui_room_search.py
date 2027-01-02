@@ -23,7 +23,7 @@ from aosr.gui.room_search import RoomSearchRefused, room_rows, room_search_setti
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.gui.wall_words import front_wall_guess
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.receiver_set import primary_cross
 from tests.engine._search_speaker_setup_cases import flow_project
@@ -730,7 +730,7 @@ def _zoned_user_scheme(*, with_plan: bool) -> Scheme:
     """有門、有 03 帶貼層分區、有整面貼層、且可選切角與使用者自選斜牆材質的使用者完整方案。"""
     from aosr.materials import library
     from aosr.materials.library import FixedEntry
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
 
     project = ready_project()
     document = project.model_dump(mode="json")
@@ -807,7 +807,7 @@ def test_adopt_cut_room_keeps_zones_layers_ids_and_user_corner_material() -> Non
     assert short == 0.0
     candidate = Scheme.model_validate(cand.model_dump(mode="json"))
 
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
 
     adopted = adopt_room(user, candidate, library=builtin_entries())
     assert adopted.scene.surface_zones_by_wall is not None
@@ -845,7 +845,7 @@ def test_adopt_rectangle_room_moves_only_openings_and_keeps_other_zones() -> Non
     assert short == 0.0
     candidate = Scheme.model_validate(cand.model_dump(mode="json"))
 
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
 
     adopted = adopt_room(user, candidate, library=builtin_entries())
     assert adopted.scene.plan is None
@@ -894,7 +894,7 @@ def test_adopt_room_door_position_matches_candidate_snapshot() -> None:
     assert short == 0.0
     candidate = Scheme.model_validate(cand.model_dump(mode="json"))
 
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
 
     adopted = adopt_room(user, candidate, library=builtin_entries())
     assert adopted.scene.surface_zones_by_wall is not None and candidate.scene.surface_zones_by_wall is not None

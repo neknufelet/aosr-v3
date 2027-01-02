@@ -23,7 +23,7 @@ from aosr.physics.fem_reduced import fixed_fields
 from aosr.physics.wall_surfaces import wall_normal_impedances
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_reduced_scheme import export_operators, scheme_corner_rows, scheme_fixed_fields
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.six_category_jax import SixCategoryConstants
 from aosr.reporting.stage_three_plan import SIDE_WALL_SCATTERING_SOURCE, STAGE_THREE_CORNERS_TEXT, pinned_corner_materials
 from tests.engine import _six_category_jax_cases as cases

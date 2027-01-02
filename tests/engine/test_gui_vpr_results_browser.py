@@ -19,7 +19,7 @@ from tests.engine._construction_gui_server import real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_result_cases import design_scheme, real_design, real_result, shared_gui_xdg_cache_home
 from tests.engine.test_gui_browser import _open, browser as browser
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 HIT_RUN, PLAIN_RUN = "1" * 32, "2" * 32
 READ_BACK_MS = 180_000  # 冷的網頁行程第一次讀回構造結果要編譯重評

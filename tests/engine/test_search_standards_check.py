@@ -11,7 +11,7 @@ import pytest
 
 from aosr.config.paths import CONFIG_DIR, config_path
 from aosr.geometry.shoebox import Point, Room
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.receiver_set import ReceiverPoint, ReceiverRole, ReceiverSet
 from tests.engine._precision_contracts import MUTANT_MARGIN, contract_value
 from tests.engine._search_store_cases import reference_project
@@ -727,7 +727,7 @@ def test_plan_check_is_read_only_when_limits_are_preloaded(
 ) -> None:
     """冷快取也純函式：預先載好平面界線再擋住開檔，帶零切角平面的方案要跑得完、不偷偷回去讀設定（#1449-4）。"""
     from aosr.config.room_plan import room_plan_settings
-    from aosr.physics.report_plan import plan_limits
+    from aosr.geometry.report_plan import plan_limits
     from aosr.search.standards_check import check_placement_standards
 
     limits = plan_limits()  # 呼叫端先載好平面界線（PlanLimits）

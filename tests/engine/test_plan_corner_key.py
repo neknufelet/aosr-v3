@@ -11,7 +11,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.reporting import fem_slices
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_plan_corner_materials import SOFT, _cut
 from tests.engine.test_scheme_pipeline import _scheme

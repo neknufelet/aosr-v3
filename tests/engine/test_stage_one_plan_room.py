@@ -12,7 +12,8 @@ import pytest
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.reporting import fem_slices
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._stage_one_cases import scheme

@@ -28,7 +28,7 @@ from aosr.gui.gradient_jobs import ActionRefused
 from aosr.gui.search_exec import Chain, ChainStep
 from aosr.gui.search_jobs import SearchBusy, SearchJobs, SettingsRefused
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.config.paths import config_path
 from aosr.runtime import child_process_env
 from aosr.search import cli

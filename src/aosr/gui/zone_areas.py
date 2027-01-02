@@ -15,10 +15,10 @@ from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.geometry.zone_fill import wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 Triangle = tuple[Vec3, Vec3, Vec3]
 ZoneKey = tuple[str, str]

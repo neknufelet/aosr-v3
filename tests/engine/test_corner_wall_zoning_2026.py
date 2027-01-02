@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from aosr.geometry.shoebox import Point, Wall
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import plan_limits
 from tests.engine._corner_zoning_cases import (
     BACK_WIDTH_M, FOUR_CUTS, FRONT_CUT, FRONT_WIDTH_M, HEIGHT_M, WHOLE_CORNERS, WIDTHS, cell, constant,
     plan_document, scheme, u_split, v_split, zoned_four_corners,
@@ -309,7 +310,7 @@ def test_asymmetric_corner_zones_stop_the_mirror_ties(case: str, message: str) -
 
 def test_mirrored_corner_zones_copy_to_the_other_side() -> None:
     """一面斜牆的分區照鏡射抄到對面：抄出來的方案合法、配對得起來；兩面寬不同就拒抄。"""
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
     from aosr.reporting.stage_three_plan import corner_zone_ties, mirrored_corner_zones
 
     source = tuple(RectangleZone.model_validate(zone) for zone in u_split(FRONT_WIDTH_M, 0.2, 300.0, 5000.0))
@@ -370,7 +371,7 @@ def test_early_reflections_name_the_corner_zone_they_hit() -> None:
 def _late(item: Scheme) -> PlanSolved:
     from aosr.config.frequency_axis import LowFrequencyAxis
     from aosr.materials.construction_models import ConstantImpedance
-    from aosr.physics.report_plan import PlanCornerMaterial
+    from aosr.geometry.report_plan import PlanCornerMaterial
     from aosr.physics.three_lane_report_plan import PlanRoom, prepare_plan_room
 
     plan = item.scene.plan
@@ -491,7 +492,7 @@ def test_side_wall_zone_with_the_same_id_keeps_its_own_material() -> None:
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
     from aosr.materials.construction_models import ConstantImpedance
-    from aosr.physics.report_plan import PlanCornerMaterial
+    from aosr.geometry.report_plan import PlanCornerMaterial
     from tests.engine._directivity import DIRECTIVITY
 
     item = _collision_scheme()

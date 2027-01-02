@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Wall
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.search import ledger
 from aosr.search.constraints import Reason, check
 from aosr.search.labels import COUNT_REASONS, PARAM_LABELS
@@ -644,7 +645,7 @@ def test_review1750_1_picked_table_survives_side_backing_swap(same_side: bool) -
     from aosr.gui.room_search import stage_one_snapshot
     from aosr.gui.zone_design import DesignSettings, ZoneDesign
     from aosr.gui.zone_result import derive_baseline
-    from aosr.physics.report_plan import PlanCornerMaterial
+    from aosr.geometry.report_plan import PlanCornerMaterial
 
     document = _review1750_scheme().model_dump(mode="json")
     own = PlanCornerMaterial.model_validate({"material": _review1750_table()})
@@ -779,7 +780,7 @@ def test_review1750_3_picked_mounted_corner_survives_snapshot_and_adoption() -> 
     """#1750 審查第 3 條：明確指定的貼層斜牆沒有改動，搜尋不拆層、採用不要求重搜。"""
     from aosr.gui.room_search import adopt_room, stage_one_snapshot
     from aosr.gui.zone_design import DesignSettings
-    from aosr.physics.report_plan import PlanCornerMaterial
+    from aosr.geometry.report_plan import PlanCornerMaterial
 
     document = _review1750_scheme().model_dump(mode="json")
     own = PlanCornerMaterial.model_validate({"material": _review1750_mount(_review1750_table())})
@@ -824,7 +825,7 @@ def test_review1750_5_short_remaining_end_wall_does_not_require_corner_material(
     import datetime
     from aosr.gui.room_search import room_search_request
     from aosr.gui.zone_design import DesignSettings
-    from aosr.physics.report_plan import plan_limits
+    from aosr.geometry.report_plan import plan_limits
 
     user = _review1750_scheme(cut=False, conflict=True)
     body = {"room_range": {"plan": {
@@ -843,7 +844,7 @@ def test_review1750_5_legal_cut_still_requires_corner_material() -> None:
     import datetime
     from aosr.gui.room_search import RoomSearchRefused, room_search_request
     from aosr.gui.zone_design import DesignSettings
-    from aosr.physics.report_plan import plan_limits
+    from aosr.geometry.report_plan import plan_limits
 
     user = _review1750_scheme(cut=False, conflict=True)
     witness = RoomPlan.model_validate(plan_document(side=(2.499, 0.0), front={"along_end_m": 0.2, "along_side_m": 0.7}))

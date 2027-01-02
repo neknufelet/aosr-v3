@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from aosr.search import constraints, layout
 from aosr.search.ledger import Ledger, LedgerRow
@@ -77,7 +77,7 @@ def make_store(tmp_path: Path, *, workers: int = 1, budget: int = 17,
 def assert_furniture_follows(project: Scheme, candidate: Scheme) -> None:
     """天雲水平中心照候選自己的喇叭與主位重算（#1147），高度、角度、尺寸照專案；其餘家具逐件不變。"""
     from aosr.geometry.furniture import FurnitureKind
-    from aosr.reporting.scheme import RoomPlacement
+    from aosr.scoring.scheme import RoomPlacement
 
     before, after = project.furniture or (), candidate.furniture or ()
     assert [item.furniture_id for item in before] == [item.furniture_id for item in after]

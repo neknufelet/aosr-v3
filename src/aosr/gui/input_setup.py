@@ -28,10 +28,10 @@ from aosr.gui.zone_edit import zone_cut_defaults
 from aosr.gui.zone_symmetry import symmetry_axis
 from aosr.materials.construction_models import Assembly
 from aosr.materials.library import builtin_entries, fixed_surface, full_library
-from aosr.physics.report_surfaces import ZONE_WALL_FIELD
+from aosr.geometry.report_surfaces import ZONE_WALL_FIELD
 from aosr.reporting import furniture_layout
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS
-from aosr.reporting.scheme import FurnitureSpec, Scheme, absolute_furniture, project_facing, speaker_pair_ids
+from aosr.scoring.scheme import FurnitureSpec, Scheme, absolute_furniture, project_facing, speaker_pair_ids
 from aosr.search.furniture_prefilter import PLACEMENT_NAMES, scheme_placement_hits
 from aosr.search.layout import cloud_center_xy, cloud_tilt_pose, cloud_tilt_stored
 

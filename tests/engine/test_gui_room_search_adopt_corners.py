@@ -20,7 +20,7 @@ from aosr.materials import library
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, dump_user_library
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from tests.engine._input_page_steps import no_autosave, press_save, wait_settled
 from tests.engine._input_step import in_step

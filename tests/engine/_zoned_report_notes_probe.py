@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from aosr.materials.construction_models import Assembly, ConstructionNote
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances, zoned_wall_surface_response
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 def check_notes() -> None:

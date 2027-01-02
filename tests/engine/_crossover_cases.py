@@ -9,7 +9,7 @@ from aosr.geometry.shoebox import Point
 from aosr.physics.crossover import crossover_weights
 from aosr.physics.report_io import PointRow
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult, Timings
-from aosr.reporting.scheme import expected_pairs
+from aosr.scoring.scheme import expected_pairs
 from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
 from aosr.scoring.timbre_channels import evaluate_timbre_channels
 from aosr.search.refine import RefineLedger, RefineRow

@@ -19,7 +19,7 @@ from aosr.reporting import validation
 from aosr.reporting.compare import compare_results, identity_difference_groups
 from aosr.reporting.evaluation import load_result, ResultStanding
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import Flag, QualityCategory
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload
 from aosr.physics.report_io import solver_inputs as _flow_inputs

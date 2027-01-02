@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from aosr.config.placement_standards import Measurement, PlacementStandard, PlacementStandards
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.geometry.plan_walls import CORNERS, PlanLimits
-from aosr.reporting.scheme import RoomPlan, Scheme, effective_scene_plan
-from aosr.reporting.scheme import speaker_pair_ids
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import speaker_pair_ids, Scheme, effective_scene_plan
 
 
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)

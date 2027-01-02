@@ -119,7 +119,7 @@ def test_json_format_round_trips_through_the_contract(
 ) -> None:
     """``--format json`` 印出來的 JSON 要反解得回模型，而且帶不帶 --points 都對。"""
     from aosr.physics import three_lane_report, three_lane_report_cli
-    from aosr.physics.report_facts import FieldFacts
+    from aosr.geometry.report_facts import FieldFacts
 
     input_path = tmp_path / "room.json"
     input_path.write_text(json.dumps(_input_document()), encoding="utf-8")
@@ -209,7 +209,7 @@ def test_text_path_table_header_uses_frequency_axis_and_contract_wording(
 ) -> None:
     """人看表頭要標頻率軸，指向性字面只能從輸出契約那一格來。"""
     from aosr.physics import report_io, three_lane_report, three_lane_report_cli
-    from aosr.physics.report_facts import FieldFacts
+    from aosr.geometry.report_facts import FieldFacts
 
     input_path = tmp_path / "room.json"
     input_path.write_text(json.dumps(_input_document()), encoding="utf-8")
@@ -239,7 +239,7 @@ def test_text_path_table_header_uses_frequency_axis_and_contract_wording(
     assert exit_code == 0
     assert "frequencies_hz=(" in header
     assert contract_wording in header
-    from aosr.physics.report_source import SourceModelKind
+    from aosr.geometry.report_source import SourceModelKind
 
     assert f"source_model_kind={SourceModelKind.OMNIDIRECTIONAL.value} " in header
     # 欄名那一行跟輸出契約的列欄位同一份、同順序：契約加一欄而人看的表頭沒跟上就紅（#360 距離欄）。

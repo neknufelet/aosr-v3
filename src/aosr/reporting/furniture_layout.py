@@ -19,11 +19,11 @@ from aosr.geometry.furniture import (
     point_inside_box,
 )
 from aosr.geometry.plan_walls import BACK, FRONT, LEFT, RIGHT, PlanEdge
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.furniture_paths import Furniture, direct_path_blockers
-from aosr.physics.report_plan import effective_plan, plan_limits
-from aosr.reporting.scheme import Scheme, absolute_furniture
-from aosr.reporting.side_panels import SIDES, Side, wall_facing
+from aosr.geometry.report_plan import effective_plan, plan_limits
+from aosr.scoring.scheme import Scheme, absolute_furniture
+from aosr.scoring.side_panels import SIDES, Side, wall_facing
 
 
 @dataclass(frozen=True)

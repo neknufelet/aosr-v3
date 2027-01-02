@@ -21,10 +21,10 @@ from aosr.gui.zone_result import BaselineRefused, derive_baseline, original_wall
 from aosr.gui.zone_result_routes import (ORIGINAL_SNAPSHOT, BaselineDeps, ZoneResultDeps, ZoneResultHandlers,
                                          _original as original_walls_for, _settings, snapshot_inputs, start_baseline_alongside)
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.physics.report_surfaces import WholeWallZone
+from aosr.geometry.report_surfaces import WholeWallZone
 from aosr.reporting.evaluation import LoadedResult
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._zone_result_cases import design_scheme, real_design
 from tests.engine._zoned_report_cases import small_scheme

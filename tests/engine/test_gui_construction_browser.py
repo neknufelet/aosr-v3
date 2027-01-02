@@ -6,7 +6,7 @@ from playwright.sync_api import Browser, Route
 
 from aosr.gui.compare_view import scheme_differences
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import scheme_open_button
 from tests.engine._gui_cache import gui_load_result_memo as gui_load_result_memo, gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import mixed_scheme

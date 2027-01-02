@@ -33,7 +33,7 @@ from aosr.physics import amplitude as amp, geometric_lane as geo, report_path_ta
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.reflection_window import build_reflection_window
 from aosr.physics.report_io import ReportInput, PathRow, load_input_document
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import RoomPath, image_source_paths
 from aosr.physics.wall_surfaces import wall_normal_impedances
 from aosr.physics.wall_reflections import WallReflectionSources

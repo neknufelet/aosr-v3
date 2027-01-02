@@ -7,8 +7,8 @@ from pydantic import Field
 
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
 from aosr.materials.construction_models import MeasuredImpedance
-from aosr.physics.report_facts import FactsModel, NOT_MEASURED, facts
-from aosr.physics.report_surfaces import ZonesByWall, whole_wall_materials
+from aosr.geometry.report_facts import FactsModel, NOT_MEASURED, facts
+from aosr.geometry.report_surfaces import ZonesByWall, whole_wall_materials
 from aosr.physics.wall_surfaces import assembly_endpoint_responses
 
 

@@ -18,10 +18,10 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_diff import build_template, surface_impedance_from_parameters
 from aosr.materials.construction_models import Assembly, ConstantImpedance, SurfaceMaterial
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_inputs
 from aosr.scoring import ranking
 from aosr.scoring.contract import QualityCategory

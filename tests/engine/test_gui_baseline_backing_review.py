@@ -14,7 +14,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_result import BaselineRefused, baseline_warning, candidate_unseen, derive_baseline, replaced_unseen
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import FixedEntry, builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_result_cases import lab_entry, original_x0
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0
 from tests.engine.test_zone_result_corner_baseline import _constant, _corner, _planned

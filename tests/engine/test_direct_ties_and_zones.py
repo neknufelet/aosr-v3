@@ -36,7 +36,7 @@ from aosr.gradient.start_config import designs_for, presets_table
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.ties import TieBroken
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.reporting.scheme_coordinates import scene_with_materials
 from tests.engine import _direct_engine_cases as case
 from tests.engine._direct_case import NAMES as HOUSE_NAMES

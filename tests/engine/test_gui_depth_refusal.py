@@ -13,7 +13,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_limits import zone_limits
 from aosr.materials.library import LibraryEntry
 from aosr.materials.search_library import with_user_materials
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine.test_gui_zone_limits import PRESET, SETTINGS, _cut, _deep_user, _design
 
 THIN = {"mode": "search", "max_depth_m": 0.03}

@@ -77,8 +77,8 @@ from aosr.gui.zone_result_routes import DESIGN_SNAPSHOT, ORIGINAL_SNAPSHOT
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library, load_library_snapshot
 from aosr.materials.search_library import SNAPSHOT_FILE, read_snapshot_entries
 from aosr.materials.construction_models import MountedOnWall
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 
 PAGE: Final = Path(__file__).resolve().parent / "static" / "gradient.html"

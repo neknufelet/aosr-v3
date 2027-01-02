@@ -16,7 +16,7 @@ from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.reflection_window import build_reflection_window
 from aosr.physics.report_io import PathTableSection, SceneSection
 from aosr.physics.report_path_table import PathTableData, build_path_table
-from aosr.physics.report_source import SourceModelSection
+from aosr.geometry.report_source import SourceModelSection
 from aosr.scoring.contract import EvaluationState
 from aosr.scoring.direction_zones import DirectionZone, ZoneLimits, classify, listening_angles, zone_limits
 from aosr.scoring.reflections import ReflectionInput, evaluate_reflections

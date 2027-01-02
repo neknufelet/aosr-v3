@@ -17,7 +17,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureKind
 from aosr.reporting.result import PurposeSettings
-from aosr.reporting.scheme import Scheme, has_room_objects, speaker_pair_ids
+from aosr.scoring.scheme import Scheme, has_room_objects, speaker_pair_ids
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, furniture_problems
 from aosr.search.furniture_prefilter import original_placement_problems
 from aosr.search.labels import SPEAKER_SETUP

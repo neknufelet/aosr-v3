@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 
 from aosr import runtime
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 from aosr.search import cli
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._gui_furniture_drawings import listening_document

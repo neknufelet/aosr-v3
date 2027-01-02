@@ -13,7 +13,7 @@ from aosr.geometry.furniture import FaceDirection, Vec3
 from aosr.geometry.shoebox import Point, Wall
 from aosr.physics.geometric_lane import GeometricEarlyResult, solve_geometric_early_lane
 from aosr.physics.plan_report_paths import plan_path_table
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.report_path_table import PathTableData
 from tests.engine import _fresnel_edge_cases as cases
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan

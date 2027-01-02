@@ -108,7 +108,7 @@ def test_purpose_mismatch_is_refused(tmp_path: Path, store: SearchStore) -> None
 
 def test_verification_axis_project_is_refused(tmp_path: Path, store: SearchStore) -> None:
     """第六節第 6 條：驗證軸只給細算；寫了驗證軸的專案不准開搜尋，也不留半個資料夾。"""
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search.store import SearchStore
 
     scene = store.project.scene.model_dump(mode="json") | {"low_frequency_axis": LowFrequencyAxis.VERIFICATION}
@@ -121,7 +121,7 @@ def test_verification_axis_project_is_refused(tmp_path: Path, store: SearchStore
 
 def test_explicit_search_axis_project_is_accepted(tmp_path: Path, store: SearchStore) -> None:
     """明寫舊搜尋軸仍可重現舊搜尋，不被改成 48 點。"""
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search.store import SearchStore
 
     scene = store.project.scene.model_dump(mode="json") | {"low_frequency_axis": LowFrequencyAxis.SEARCH}

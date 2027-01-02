@@ -13,7 +13,7 @@ from aosr.config.quality_targets import QualityTargets
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.reporting import fem_slices, stage_one_result as results
 from aosr.reporting.evaluation import ResultStanding
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.stage_one_low_frequency import evaluate_stage_one_low_frequency
 from aosr.scoring.stage_one_low_frequency_contract import StageOneLowFrequencyInput
 from aosr.scoring.stage_one_score import SCORED_RANGE_KEY, WEIGHTS_KEY, score_stage_one, stage_one_score_settings

@@ -33,10 +33,10 @@ from aosr.materials import library
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.reflection_screen import ReflectionScreen, WallPairRow
 from aosr.physics.report_io import CapabilitySection, ReportOutput, SceneSection, TopFields
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.third_octave_decay import ThirdOctaveDecay
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, PairResult, PurposeSettings, ResultOrigin, SchemeResult, Timings
-from aosr.reporting.scheme import Scheme, expected_pairs, pair_input_document
+from aosr.scoring.scheme import Scheme, expected_pairs, pair_input_document
 from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
 from tests.engine._direct_gui_cases import (
     RUNS, DirectPage, _current_program, _direct_answer_zone, _direct_data, _direct_exported, _direct_folder, _direct_follow, _direct_forget_original,

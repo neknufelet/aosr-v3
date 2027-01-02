@@ -7,7 +7,8 @@ from aosr.geometry.plan_walls import BACK_LEFT, FRONT_LEFT
 from aosr.geometry.shoebox import Room
 from aosr.search.layout import PLAN_QUANTITIES, plan_from_cells
 from aosr.search.sampler import RankingZone
-from aosr.reporting.scheme import SpeakerSetup, plan_limits
+from aosr.scoring.scheme import SpeakerSetup
+from aosr.geometry.report_plan import plan_limits
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ
 from aosr.config.three_lane_crossover import CROSSOVER_LOWER_FLOOR_HZ
 from aosr.reporting.display import (

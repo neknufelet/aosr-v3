@@ -2,7 +2,7 @@
 
 前牆：兩支喇叭水平中點離哪一面牆最近、而且主位正面向它，那一面就是前牆（``front_wall``）；
 ``/search-start`` 表單的前牆預設（``front_wall_guess``）只看主位面向，兩條在定得出前牆時給同一面。後牆是它對面；左右是聽的人面向前牆時的左右——
-面向逆時針轉 90 度是左方（同 ``reporting.scheme.project_facing`` 的左方定義）。
+面向逆時針轉 90 度是左方（同 ``scoring.scheme.project_facing`` 的左方定義）。
 
 定不出來就整組退回座標名（``labels.WALLS``），不猜：
 
@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import Final
 
 from aosr.gui.labels import WALLS
-from aosr.reporting.scheme import Scheme, project_facing
+from aosr.scoring.scheme import Scheme, project_facing
 
 FRONT: Final = "前牆"
 BACK: Final = "後牆"

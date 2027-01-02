@@ -86,8 +86,8 @@ from aosr.materials.construction_models import (
 )
 from aosr.materials.library import MeasuredTable, catalog_stand_in
 from aosr.materials.search_library import zone_wall_words
-from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
-from aosr.reporting.scheme import FROZEN as SCHEME_CONFIG
+from aosr.geometry.report_surfaces import RectangleZone, validate_surface_partition
+from aosr.scoring.scheme import FROZEN as SCHEME_CONFIG
 from aosr.geometry.zone_fill import Box, is_fill_id, wall_size_m
 
 DepthLevel = Literal["zone", "wall", "room"]
@@ -271,7 +271,7 @@ def metres_words(value: float, beside: float | None = None) -> str:
 
 
 def _wall_impedance(number: object) -> float | None:
-    """六面阻抗那一格的數字：照正式方案驗證（``reporting.scheme.Scene``，寬鬆轉浮點、不收無限大與非數）那一把讀，
+    """六面阻抗那一格的數字：照正式方案驗證（``scoring.scheme.Scene``，寬鬆轉浮點、不收無限大與非數）那一把讀，
     JSON 字串 ``"2451"`` 也收成 2451.0；再要正、有限。讀不出來回 None（草稿跟存檔判得一樣，Astra 補審 #1285 第 5 條）。"""
     try:
         value = _SCENE_NUMBER.validate_python(number)

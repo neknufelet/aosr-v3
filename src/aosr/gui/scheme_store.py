@@ -30,8 +30,8 @@ from aosr.gui.zone_design import (
     DesignSettings, design_files, design_refusal, design_relative, design_saved, hold_swaps, mismatches,
     places_or_broken, plain_reason, read_design, set_aside_broken_places, unfinished_words,
 )
-from aosr.physics.report_plan import CornerName
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import CornerName
+from aosr.scoring.scheme import Scheme
 
 DESIGN_FIELD = "zone_design"
 _LOG = logging.getLogger(__name__)

@@ -31,7 +31,7 @@ from aosr.gui.search_openings import purpose_label
 from aosr.gui.wall_words import front_wall_guess, reflection_words
 from aosr.reporting.display import level_db
 from aosr.reporting.result import PairResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
 from aosr.scoring.low_frequency_response_contract import LegacyLowFrequencyResponsePayload, LowFrequencyResponsePayload
 from aosr.scoring.reflections_contract import ReflectionsAndEchoPayload

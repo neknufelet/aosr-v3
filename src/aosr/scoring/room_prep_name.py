@@ -5,8 +5,8 @@ import hashlib
 import json
 from typing import Final
 
-from aosr.physics.report_furniture import FurnitureRecord, calculation_furniture
-from aosr.reporting.scheme import Scheme, side_panel_records
+from aosr.geometry.report_furniture import FurnitureRecord, calculation_furniture
+from aosr.scoring.scheme import Scheme, side_panel_records
 
 # 檔案長相改了就換這個版本：舊檔換了檔名、也過不了檔頭核對，不會被新程式讀成別的東西。
 ROOM_PREP_FORMAT: Final = "aosr.room-prep.v1"

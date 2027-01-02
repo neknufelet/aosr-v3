@@ -26,7 +26,7 @@ from aosr.gui.zone_result import baseline_warning, candidate_unseen, candidate_u
 from aosr.gui.zone_result_routes import ORIGINAL_SNAPSHOT, UNWRAP_NOTE, unwrap_notes
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, catalog_entries, catalog_stand_in, dump_user_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._corner_zoning_2026_room import corner_design, treated_document, wool
 from tests.engine._direct_gui_cases import (
     VIEW, _direct_answer_zone, _direct_data, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_serve, _direct_zone,

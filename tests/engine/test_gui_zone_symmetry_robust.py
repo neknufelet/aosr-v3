@@ -23,7 +23,7 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import Symmetry, pair_zones
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, SIDE, Box, Doc, searching, symmetry_document
 from tests.engine._zone_tally_room import BARE, _put
 

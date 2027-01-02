@@ -21,7 +21,7 @@ from aosr.gradient.result_documents import DirectProject
 from aosr.gui import gradient_direct
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from governance.exit_codes import note
 from tests.engine import _direct_case as case
 from tests.engine._direct_gui_cases import _direct_open, _direct_press

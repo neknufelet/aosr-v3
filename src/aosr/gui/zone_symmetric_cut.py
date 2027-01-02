@@ -31,9 +31,10 @@ from aosr.gui.zone_edit import EDGE_MERGE_TOL, MAX_BOXES, MIN_SIDE_M, CutBox, Wa
 from aosr.gui.zone_symmetry import (
     PAIR_WITHIN_M, SIDES_NOT_MIRRORED, Frame, Span, ZoneFrame, _ID_TOO_LONG, _shell_differs, symmetry_axis,
 )
-from aosr.physics.report_surfaces import SurfaceZone
+from aosr.geometry.report_surfaces import SurfaceZone
 from aosr.geometry.zone_fill import is_fill_id
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import plan_limits
 
 Role = Literal["pair", "rest", "outside", "held"]
 Cell = tuple[int, int]

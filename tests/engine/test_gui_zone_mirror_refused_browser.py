@@ -9,7 +9,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.gui.zone_edit import CutBox, WallName
 from aosr.gui.zone_symmetry import Frame, symmetry_axis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import reveal, set_room
 from tests.engine.test_gui_browser import browser as browser

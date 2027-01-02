@@ -12,7 +12,7 @@ from aosr.physics import report_io, report_output
 from aosr.materials.construction_models import ConstructionNote
 from aosr.physics.report_io import BandRow, CapabilitySection, PathTableSection, PointRow, ReportOutput, SceneSection, TopFields
 from aosr.physics.report_measured import MeasuredSeam
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from tests.engine import _directivity
 from tests.engine.test_report_io_contract import _three_lane_frequency_range, _fake_fem_energy, _input_document, _table
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials

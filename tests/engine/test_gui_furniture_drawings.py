@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 
 from aosr.gui.plan_view import plan_for
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import cloud_item, document, relative_item
 from tests.engine._gui_furniture_drawings import CABINET, listening_document, working_document

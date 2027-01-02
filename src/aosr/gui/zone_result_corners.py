@@ -15,10 +15,10 @@ from aosr.gui.wall_words import CORNER_WORDS
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.geometry.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.reporting.corner_zone_rows import CornerSurfaceRow, corner_surface_rows, snapped_span
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 class CornerBaselineRefused(ValueError):

@@ -17,7 +17,7 @@ from aosr.physics import three_lane_report
 from aosr.reporting import physics_stage, pipeline
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from tests.engine import _scoring_source_model_control as control
 from tests.engine import _source_model_control as source_control
 from tests.engine._directivity import DIRECTIVITY

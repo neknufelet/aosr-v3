@@ -18,8 +18,7 @@ from aosr.geometry.plan_zones import corner_u_ends, zone_layer
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import RoomPlan, corner_zone_text, ordered_corner_zones
-from aosr.reporting.scheme import plan_limits
+from aosr.geometry.report_plan import RoomPlan, corner_zone_text, ordered_corner_zones, plan_limits
 
 
 @dataclass(frozen=True)

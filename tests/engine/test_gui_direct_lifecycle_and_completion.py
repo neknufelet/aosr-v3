@@ -26,7 +26,7 @@ from aosr.gui.gradient_completion import FolderCheck, FolderSnapshot
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs, JobBusy, LaunchFailed
 from aosr.gui.gradient_resumable import INPUT_TEXT, OLD_TEXT, PROGRAM_TEXT, UNCHECKED_TEXT
 from aosr.gui.zone_design import DesignSettings, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_gui_cases import (

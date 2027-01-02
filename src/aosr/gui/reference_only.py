@@ -34,12 +34,12 @@ from aosr.config.quality_targets import QualityPurpose, QualityTargets, SettingE
 from aosr.gui.room_words import FOUR_WALLS
 from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import WHOLE_WALL_KEY
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.gui.wall_words import CORNER_WORDS, wall_words
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer
 from aosr.materials.library import ConstructionEntry, LibraryEntry, MeasuredTable, fixed_surface
 from aosr.reporting.display import LABELS
-from aosr.reporting.scheme import Scheme, effective_scene_plan
+from aosr.scoring.scheme import Scheme, effective_scene_plan
 
 SCORED_RANGE_KEY: Final = "stage_one_low_frequency.scored_range_hz"
 # 第三階段搜尋目標裡低頻頻響那一類的計分範圍：三項低頻尺三軸各自的頻段（#2142 起跟正式評分同一把尺，終點報告印的也是這三段的

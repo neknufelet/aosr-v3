@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation, report_facts
 
 
 import json
@@ -28,7 +28,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.shoebox import Wall
-from aosr.physics import report_facts, report_io
+from aosr.physics import report_io
 from tests.engine import _directivity
 
 

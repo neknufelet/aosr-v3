@@ -18,7 +18,7 @@ from aosr.physics import three_lane_report_geometry as report_geometry
 from aosr.physics.geometric_lane import GeometricLaneResult
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.report_io import ReportInput, load_input_document, scene_fingerprint, solver_inputs
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.scoring._six_category_build import _scattering_by_patch
 
 ROOM, SOURCE, RECEIVER = Room(6., 4., 3.), Point(1.1, .9, 1.2), Point(3.7, 2.1, 1.45)

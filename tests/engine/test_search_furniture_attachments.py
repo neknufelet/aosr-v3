@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.result import SchemeResult
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity

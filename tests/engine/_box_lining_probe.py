@@ -29,13 +29,13 @@ from aosr.materials.construction_models import (
 from aosr.physics import fem_batch, three_lane_report as box_report, three_lane_report_batch, three_lane_report_plan as plan_report
 from aosr.physics.plan_linings import plan_linings
 from aosr.physics.report_io import ReportInput
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone, mesh_partitions
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone, mesh_partitions
 from aosr.physics.wall_surfaces import (
     WallSurfaceResponse, wall_normal_impedances, zoned_wall_normal_impedances,
 )
 from aosr.reporting.fem_slices import FemInputs
 from aosr.reporting.run_views_field import FieldSolve
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _plan_lining_probe
 from tests.engine._plan_lining_probe import (
     BOX, BOX_RECEIVERS, BOX_SOURCES, HARD, LAYERED_WALL, LIMITS, OMNI, PERFORATED, PET_A, Pressures, RHO, SHEER, SPEED,
@@ -212,7 +212,7 @@ def box_without_volume_is_untouched() -> dict[str, object]:
 
 def _box_scheme(wall: str, material: SurfaceMaterial, **points: tuple[float, float, float]) -> object:
     """整份方案（3×2×1.5 m、不帶平面），``wall`` 整面換成 ``material``；``points`` 可換掉喇叭 left 或座位 main 的位置。"""
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zoned_report_cases import small_scheme
 
     document = small_scheme(zoned=True).model_dump(mode="json")
@@ -232,7 +232,7 @@ def box_scheme_refusals() -> dict[str, str]:
     ``injected`` 是低頻能量由外面給（第三階段終點那一種）的三木方案，只用表面阻抗，不該被體積的檢查擋。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.reporting import fem_slices, physics_stage
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.validation import checked_scheme_inputs
     from tests.engine._directivity import DIRECTIVITY
 
@@ -310,7 +310,7 @@ def box_slice_key_and_entries() -> dict[str, object]:
     from aosr.config.capabilities import load_capabilities
     from aosr.physics.report_io import solver_inputs
     from aosr.reporting import _fem_slices_core as core, fem_slices, run_views_field
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.validation import checked_scheme_inputs
     from tests.engine._directivity import DIRECTIVITY
 
@@ -468,7 +468,7 @@ def box_scheme_field_with_sealed_panels() -> dict[str, object]:
     from aosr.config.capabilities import load_capabilities
     from aosr.physics.report_io import solver_inputs
     from aosr.reporting import _fem_slices_core as core, run_views_field
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.validation import checked_scheme_inputs
     from tests.engine._directivity import DIRECTIVITY
 

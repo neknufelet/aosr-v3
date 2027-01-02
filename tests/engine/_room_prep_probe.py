@@ -26,7 +26,7 @@ from aosr.reporting.physics_stage import prepare_checked_room
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.room_prep_store import load_room_preparation, save_room_preparation
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from tests.engine import _room_prep_cases as cases
 

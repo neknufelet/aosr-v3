@@ -17,7 +17,7 @@ from aosr.config.paths import config_path
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
 from aosr.materials.library import FixedEntry, LibraryEntry
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._probe_jax_cache import probe_jax_cache_dir

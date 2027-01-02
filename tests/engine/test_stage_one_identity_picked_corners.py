@@ -6,7 +6,8 @@ from collections.abc import Mapping, Sequence
 import pytest
 
 from aosr.reporting import fem_slices, stage_one_result as s1
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import own_walls_key, refit_walls
 from aosr.search.layout import project_in
 from tests.engine import _stage_one_cases as cases

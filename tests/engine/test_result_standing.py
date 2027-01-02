@@ -12,7 +12,7 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.result_summary import build_summary
 from aosr.gui.result_view import build_result_view
 from aosr.geometry.shoebox import Point
-from aosr.physics.report_source import default_source_model
+from aosr.geometry.report_source import default_source_model
 from aosr.reporting.evaluation import (
     LoadedResult, ResultStanding, _same_measurement, load_result, purpose_settings,
 )

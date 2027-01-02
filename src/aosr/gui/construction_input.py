@@ -8,7 +8,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.gui.problem_text import MATERIAL_MODELS
-from aosr.physics.report_surfaces import ZONE_WALL_FIELD
+from aosr.geometry.report_surfaces import ZONE_WALL_FIELD
 from aosr.reporting.validation import SchemeProblem, validate_scheme
 from aosr.materials.construction_models import layer_open_area
 

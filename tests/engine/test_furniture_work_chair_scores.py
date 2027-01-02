@@ -8,7 +8,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.compare import compare_results
 from aosr.reporting.pipeline import run_scheme
-from aosr.reporting.scheme import Scheme, expected_pairs
+from aosr.scoring.scheme import Scheme, expected_pairs
 from aosr.scoring.ranking_models import CandidateStatus
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES

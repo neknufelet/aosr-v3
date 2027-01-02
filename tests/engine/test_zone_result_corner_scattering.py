@@ -19,8 +19,8 @@ from aosr.gui.plan_corners import effective_corner_scattering, fill_corner_mater
 from aosr.gui.zone_design import DesignSettings
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan
-from aosr.reporting.scheme import Scene
+from aosr.geometry.report_plan import CornerName, PlanCornerMaterial, RoomPlan
+from aosr.scoring.scheme import Scene
 
 # 房間座標下四個切角各自跟哪一面側牆走（front_wall＝x0）：左邊兩個角跟 y0、右邊兩個角跟 yL。
 CORNERS: tuple[str, ...] = ("front_left", "front_right", "back_left", "back_right")

@@ -73,7 +73,7 @@ from aosr.geometry.gmsh_signals import keep_signal_handlers
 from aosr.geometry.shoebox import Wall
 from aosr.physics import capability_report, report_io, report_output
 from aosr.physics.report_io import ReportOutput
-from aosr.physics.report_surfaces import RectangleZone, RectangleZonesUnsupported
+from aosr.geometry.report_surfaces import RectangleZone, RectangleZonesUnsupported
 from aosr.physics.wall_surfaces import extrapolated_frequency_text
 from aosr.physics.three_lane_report import (
     ReportCapability,
@@ -251,7 +251,7 @@ def _text_sections(
     ]
     from aosr.physics.report_measured_text import construction_note_lines, measured_text
 
-    from aosr.physics.report_research_text import komatsu_research_notice
+    from aosr.geometry.report_research_text import komatsu_research_notice
 
     notice = komatsu_research_notice(inputs.surface_zones_by_wall)
     sections[2:2] = ([notice] if notice else []) + measured_text(inputs, report.construction_notes_by_wall)

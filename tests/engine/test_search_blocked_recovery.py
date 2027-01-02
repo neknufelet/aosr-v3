@@ -8,7 +8,7 @@ from typing import Literal
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, furniture_problems
 from aosr.search import run as search_run
 from aosr.search.ledger import Ledger, LedgerRow

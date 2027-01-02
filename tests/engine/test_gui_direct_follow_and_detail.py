@@ -26,7 +26,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_edit import CutBox, cut_wall
 from aosr.materials import library
 from aosr.materials.search_library import SNAPSHOT_FILE, snapshot_bytes
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._direct_gui_cases import (

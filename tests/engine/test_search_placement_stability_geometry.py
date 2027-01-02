@@ -10,7 +10,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
-from aosr.reporting.scheme import Scheme, absolute_furniture
+from aosr.scoring.scheme import Scheme, absolute_furniture
 from aosr.reporting.validation import furniture_problems, validate_scheme
 from aosr.search import constraints, furniture_prefilter
 from aosr.search.constraints import Reason
@@ -452,7 +452,7 @@ def test_speaker_only_shift_keeps_furniture_in_place(tmp_path: Path) -> None:
     """只移喇叭的移位：跟著主位的家具固定在入選方案的世界座標與角度，不跟著面向轉。"""
     import shutil
 
-    from aosr.reporting.scheme import Scheme, absolute_furniture, load_scheme
+    from aosr.scoring.scheme import Scheme, absolute_furniture, load_scheme
     from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
     from aosr.search.settings import SearchSettings
 
@@ -488,7 +488,7 @@ def test_speaker_only_shift_without_listener_furniture_does_not_need_facing(tmp_
     """只有固定在房間座標的天雲時，只移喇叭的移位不定面向也建得出方案（兩軸差相等時原本會丟 ValueError）。"""
     import shutil
 
-    from aosr.reporting.scheme import Scheme, absolute_furniture, load_scheme
+    from aosr.scoring.scheme import Scheme, absolute_furniture, load_scheme
     from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
     from aosr.search.settings import SearchSettings
 

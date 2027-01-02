@@ -14,7 +14,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics import report_io
 from aosr.physics.report_io import ReportOutput
-from aosr.physics.report_source import default_source_model
+from aosr.geometry.report_source import default_source_model
 from aosr.geometry.shoebox import Point
 from aosr.physics import three_lane_report
 from aosr.scoring.channel_group import ChannelComparison, ChannelDefinition, ChannelGroup
@@ -36,7 +36,7 @@ from aosr.reporting import physics_stage, pipeline
 from aosr.reporting.compare import compare_results
 from aosr.reporting.evaluation import load_result, reevaluate
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _scheme_control_base as control_base
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._directivity import DIRECTIVITY

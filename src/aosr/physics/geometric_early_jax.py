@@ -23,10 +23,11 @@ from aosr.physics import amplitude_jax as aj
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.furniture_paths import room_path_transmission
 from aosr.physics.geometric_lane import _add_furniture_pressure, _wall_areas, require_clear_direct_path
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_surfaces import RectangleZone, validate_surface_partition
 from aosr.physics.room_paths import image_source_paths
-from aosr.physics.source_directivity import SourceModel, pressure_factor_rows
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import pressure_factor_rows
 
 
 @dataclass(frozen=True, eq=False)

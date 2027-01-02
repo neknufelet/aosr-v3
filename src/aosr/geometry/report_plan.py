@@ -17,7 +17,7 @@ from aosr.geometry.plan_zones import corner_partition_problem, corner_weld_probl
 from aosr.geometry.shoebox import Room
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 
 
 FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)

@@ -31,7 +31,7 @@ from aosr.materials.construction import lining_volume_coefficients, surface_impe
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.materials.search_library import SearchMaterials
 from aosr.materials.slab_coefficients import SlabCoefficients, SlabDesign, SlabLayout
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 SCHEME_TARGET = "scheme"
 """方案原本就在牆上、這一場不換的材料。"""

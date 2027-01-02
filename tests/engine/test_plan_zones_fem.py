@@ -22,10 +22,10 @@ from aosr.geometry.room_shell_mesh import generate_room_shell_mesh
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics.reflection_screen import build_reflection_screen
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.reporting import fem_slices
 from aosr.reporting.fem_slices import solve_slice
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.search.seat_lock import check_room_plan
 from tests.engine import _plan_lining_probe

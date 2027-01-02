@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from aosr.geometry.shoebox import Point, distance
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.constraints import Reason, check, to_illegal
 from aosr.search.layout import LayoutParams, Placement, params_from_unit, place, standard_start, unit_from_params
 from aosr.search.layout_settings import Box, LayoutSettings, Span

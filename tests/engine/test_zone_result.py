@@ -28,12 +28,12 @@ from aosr.materials.construction_models import ConstantImpedance, MeasuredImpeda
 from aosr.materials.library import FixedEntry, OptimizableEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_zone_seams import ZoneSeamTable
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
-from aosr.physics.zone_fill import wall_size_m
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone
+from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
 from aosr.reporting.evaluation import LoadedResult
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import validate_scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._gui_best_cases import reevaluated

@@ -18,8 +18,8 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, FixedEntry, builtin_entries, fixed_surface
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._opening_cases import (
     CURTAIN, DOOR, GLASS, GYPSUM, OTHER_PANEL, PANEL, PLAIN, WOOL, Doc, design, front_zones, mounted, room, surface,

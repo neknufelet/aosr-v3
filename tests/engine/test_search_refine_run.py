@@ -147,7 +147,7 @@ def test_exhausted_message_is_not_called_provisional(tmp_path: Path) -> None:
 
 def test_r6c_refine_rejects_wrong_candidate_id(tmp_path: Path) -> None:
     from aosr.search.refine_run import _job
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     store, _ = stopped_store(tmp_path)
     path = store.scheme_path_for(store.candidate_path(2))
     scheme = Scheme.model_validate_json(path.read_bytes())

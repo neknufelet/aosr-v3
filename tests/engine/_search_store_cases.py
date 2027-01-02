@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from aosr.reporting.result import PurposeSettings
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
 
 

@@ -73,7 +73,7 @@ def test_patch_order_follows_scheme_not_triangle_discovery(monkeypatch: pytest.M
 def test_scheme_exports_partitioned_operators_and_preserves_solver_zones() -> None:
     from aosr.physics import report_io
     from aosr.reporting.fem_reduced_scheme import export_operators
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES, pair
     from tests.engine._surface_zone_cases import rectangle_document

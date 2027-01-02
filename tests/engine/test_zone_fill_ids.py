@@ -64,7 +64,7 @@ def test_the_elevation_page_treats_a_drawn_auto_named_zone_as_drawn(tmp_path: Pa
 def test_clearing_a_wall_keeps_the_zone_physics_reads_at_the_wall_centre_whatever_the_order() -> None:
     """#1104 r1-3：四區交點正好在牆中心時刪光框回整面，修前照方案順序取第一個碰到的（換個順序整面阻抗就變），也跟物理
     查點（落在交界歸右上那一區）不同。照物理那一條取，順序怎麼排都一樣。"""
-    from aosr.physics.report_surfaces import RectangleZone, rectangle_zone_at
+    from aosr.geometry.report_surfaces import RectangleZone, rectangle_zone_at
     from tests.engine._surface_zone_cases import ROOM_109, room109_quarters
 
     document = room109_document()

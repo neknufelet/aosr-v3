@@ -8,7 +8,7 @@ import pytest
 from aosr.gui.problem_text import field_name, plain_problems
 from aosr.gui.compare_view import scheme_differences
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem
 from tests.engine import _speaker_setup_cases as cases
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo

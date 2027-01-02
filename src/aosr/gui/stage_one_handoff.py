@@ -35,9 +35,9 @@ from aosr.gui.search_exec import SEARCH_ID
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, read_design
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries, load_user_library
-from aosr.physics.report_plan import RoomPlan
+from aosr.geometry.report_plan import RoomPlan
 from aosr.reporting.early_reflection_advisory import NOTICE, early_reflection_advisory
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import own_walls_key
 from aosr.search.run import ComputeFailed, IdentityChanged
 from aosr.search.stage_one_nearby import OutsideFolder, own_path, plain_reason, without_paths

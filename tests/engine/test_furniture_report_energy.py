@@ -17,7 +17,7 @@ from aosr.physics.furniture_paths import Furniture, FurniturePath, room_path_tra
 from aosr.geometry.furniture import FaceDirection, Vec3
 from aosr.geometry.shoebox import Wall
 from aosr.physics import report_path_table, three_lane_report_batch as batch
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.report_io import PathTableSection
 from aosr.materials.furniture_materials import FurnitureImpedanceOnAxis
 from tests.engine import _furniture_energy_cases as case, _furniture_third_order_case as third, _source_model_control as stand_ins

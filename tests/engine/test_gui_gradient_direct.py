@@ -227,7 +227,7 @@ def test_the_same_search_from_another_preview_joins_the_running_one(page: Page) 
 def _change_scheme(page: Page) -> None:
     from tests.engine._direct_case import scheme_document
 
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     document = scheme_document(scheme_id=ROOM, bare=True)
     cast(dict[str, dict[str, float]], document["scene"])["scattering_by_wall"]["floor"] = 0.4
@@ -802,7 +802,7 @@ def test_impossible_finish_times_leave_the_time_out(page: Page, version: str) ->
 def _scheme(page: Page, change: Callable[[dict[str, list[Record]]], None], *searched: str) -> None:
     """改這一間的分區材料，``searched`` 那幾區（前牆的區名）交給搜尋。"""
     from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._direct_case import scheme_document
 
     document = scheme_document(scheme_id=ROOM, bare=True)
@@ -884,7 +884,7 @@ def test_other_walls_may_hold_any_supported_material(page: Page, change: Callabl
 
 def _zone(page: Page, **settings: object) -> None:
     from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     scheme = Scheme.model_validate_json((page.data_dir / "schemes" / f"{ROOM}.json").read_bytes())
     zone = ZoneDesign.model_validate({"mode": "search", **settings})

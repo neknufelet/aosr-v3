@@ -33,7 +33,7 @@ from uuid import uuid4
 from aosr.config.compute_devices import ActualCompute, checked_compute, checked_reflections, stage_gpu_processes
 from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_frequencies
 from aosr.reporting.result import ResultOrigin, SchemeResult
-from aosr.reporting.room_prep_name import room_prep_name
+from aosr.scoring.room_prep_name import room_prep_name
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.reporting.fem_devices import FemStage, checked_fem_compute
 from aosr.runtime import FemCompute, child_process_env, inherited_jax_cache_dir

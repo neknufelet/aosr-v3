@@ -27,14 +27,14 @@ from aosr.physics.furniture_paths import direct_path_blockers
 from aosr.physics.furniture_scene import (
     FurnitureReportInputs, furniture_report_inputs, furniture_absorption_area_m2, furniture_adjusted_absorption, furniture_rows,
 )
-from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
+from aosr.geometry.report_furniture import AbsoluteFurniture, FurnitureRecord
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.plan_linings import PlanLining, room_linings
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_preparation import BoxSolved, RoomPreparation, checked_solved, furniture_records, room_key
 from aosr.physics.shared_normal_rows import SharedNormalRows
 from aosr.physics.wall_reflections import lane_reflection_sources
-from aosr.physics.report_surfaces import (
+from aosr.geometry.report_surfaces import (
     WallScattering, ZonesByWall, mesh_partitions, validate_surface_partition, wall_scattering_by_wall)
 from aosr.physics.wall_surfaces import zoned_wall_normal_impedances
 from aosr.physics.fem_batch import lining_arguments, solve_fem_energies_many

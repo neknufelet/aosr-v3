@@ -64,12 +64,12 @@ from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.plan_furniture import furniture_adjusted_layers, path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials
 from aosr.physics.plan_linings import plan_linings
-from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
-from aosr.physics.report_plan import (
+from aosr.geometry.report_furniture import AbsoluteFurniture, FurnitureRecord
+from aosr.geometry.report_plan import (
     CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, ordered_corner_zones, plan_limits,
 )
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_surfaces import RectangleZone, WallScattering, ZonesByWall, report_materials_code
 from aosr.physics.room_preparation import PlanSolved, RoomPreparation, checked_solved, furniture_records, room_key
 from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_geometric_lane import (

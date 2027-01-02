@@ -32,7 +32,7 @@ from aosr.gui.zone_limits import DepthTargets
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.search_library import FixedCandidate, MaterialsRefused, SearchMaterials, fixed_candidates, user_fixed_entries
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._construction_cases import construction
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -438,7 +438,7 @@ from aosr.config.paths import config_path
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import GradientRequest, PlanRefused
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import FRONT_PAIR, symmetry_document
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS

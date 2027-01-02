@@ -59,7 +59,7 @@ def test_one_construction_on_many_patches_is_solved_once_with_the_same_bits(monk
     只叫一次求值、註記掛到兩面；每一片的逐角阻抗跟改前那樣一片一片求（補到 8 的倍數）逐位相同。"""
     from aosr.geometry.shoebox import Wall
     from aosr.physics import geometric_early_jax, wall_surfaces
-    from aosr.physics.report_surfaces import WholeWallZone, ZonesByWall
+    from aosr.geometry.report_surfaces import WholeWallZone, ZonesByWall
     from tests.engine._geometric_early_dense_probe import _grid
     from tests.engine._geometric_early_jax_cases import CONSTRUCTION
 
@@ -146,7 +146,7 @@ def test_a_refused_shared_construction_names_every_wall_that_uses_it(monkeypatch
     from aosr.geometry.shoebox import Wall
     from aosr.materials import construction
     from aosr.physics import geometric_early_jax
-    from aosr.physics.report_surfaces import WholeWallZone, ZonesByWall
+    from aosr.geometry.report_surfaces import WholeWallZone, ZonesByWall
     from tests.engine._geometric_early_dense_probe import _grid
 
     shared = materials(True)[Wall.X0]

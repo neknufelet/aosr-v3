@@ -12,8 +12,8 @@ from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_edit import MIN_SIDE_M, ROOM_ERROR, SHAPE_ERROR, CutBox, WallName, ZoneCutError, cut_wall, zone_cut_defaults
-from aosr.physics.report_surfaces import RectangleZone, rectangle_zone_at
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, rectangle_zone_at
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, OLD, ROOM_109, room109_document, room109_quarters
 
@@ -246,7 +246,7 @@ def test_moving_a_box_left_alone_by_a_sliver_at_the_cut_retries_its_mirror(tmp_p
 def _low_front_wall(height: float) -> dict[str, object]:
     """考卷自編的對稱假房間，房間調矮成 ``height``：前牆 x0（寬 4、軸在 2.0）只有 z1（0.6～1.4 × 0.3～2.4，離軸有距離），上方補滿剩一條
     比最小邊窄的窄條（方案格式收得下；網頁調矮房間時就會這樣留著）。"""
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
     from tests.engine._zone_symmetry_room import WALL_IMPEDANCE, symmetry_document
 
     document = symmetry_document()
@@ -282,7 +282,7 @@ def test_moving_a_lone_box_whose_mirror_would_cover_another_box_grows_no_mirror(
     """守住原題範圍（#1468 分區線審查 M1，#1275 第 1 條原文只講「切牆時才發現的窄縫」）：前牆另畫了一塊刻意不對稱的 keep
     （2.05～2.55），z1（0.8～1.6）照鏡子翻過去會壓到它，所以落單。把 z1 搬到 0.5～1.1，鏡像 2.9～3.5 放得下：主線只搬
     z1、不長鏡像；修前「壓到別的框」也算當初放不下，搬一下就替它長出 z2。牆上照舊只有 z1 與 keep 兩塊畫的框。"""
-    from aosr.physics.zone_fill import is_fill_id
+    from aosr.geometry.zone_fill import is_fill_id
     from tests.engine._zone_symmetry_room import symmetry_document
 
     keep = {"id": "keep", "u_m": [2.05, 2.55], "v_m": [0.3, 2.4]}

@@ -21,7 +21,7 @@ from aosr.config.paths import config_path
 from aosr.gui.gradient_follow import ADOPTED_FILE, GradientFollow, descent_steps
 from aosr.gui.jobs import JobManager
 from aosr.gui.zone_design import read_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_gui_cases import _direct_data
@@ -92,7 +92,7 @@ def _write_fake_result(data_dir: Path, run_id: str, scheme: Scheme, physics_id: 
     from datetime import date
     from aosr.scoring.contract import CONTRACT_SCHEMA_VERSION, CandidateEvaluation
     from aosr.reporting.result import PurposeSettings, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult, Timings
-    from aosr.reporting.scheme import expected_pairs
+    from aosr.scoring.scheme import expected_pairs
     from tests.engine.test_search_report import _pair
 
     empty_sha = hashlib.sha256(b"{}").hexdigest()

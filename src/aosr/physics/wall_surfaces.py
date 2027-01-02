@@ -20,7 +20,7 @@ from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.catalog_absorption import complex_random_incidence_absorption
 from aosr.materials.construction_models import Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, validate_surface_partition, whole_wall_materials
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, validate_surface_partition, whole_wall_materials
 
 
 _NoteKey = TypeVar("_NoteKey", Wall, str)

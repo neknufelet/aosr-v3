@@ -36,9 +36,9 @@ from aosr.gui.result_view import ResultView, build_result_view
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_result import derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme, pair_input_document
+from aosr.scoring.scheme import Scheme, pair_input_document
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result
 from aosr.scoring.contract import CandidateEvaluation
 from tests.engine.test_scheme_pipeline import shared_control_result

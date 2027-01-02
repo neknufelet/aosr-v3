@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation, report_source
 
 from copy import deepcopy
 import math
@@ -13,10 +13,10 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.frequency_axis import GEOMETRIC_BAND_FREQUENCIES_HZ, GEOMETRIC_LANE_FREQUENCIES_HZ
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.physics import report_io, report_source
+from aosr.physics import report_io
 from aosr.physics.geometric_lane import GeometricEarlyResult, solve_geometric_early_lane
 from aosr.physics.report_path_table import PathTableData, build_path_table
-from aosr.physics.report_source import AnalyticAxisymmetricInput, SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import AnalyticAxisymmetricInput, SourceModelKind, SourceModelSpec
 from aosr.physics.source_directivity import off_axis_degrees
 from tests.engine import _source_model_control as control
 from tests.engine._directivity import DIRECTIVITY

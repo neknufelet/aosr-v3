@@ -9,7 +9,7 @@ import pytest
 from aosr.config import frequency_axis
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.geometry.shoebox import Point, Room
-from aosr.reporting import scheme as scheme_module
+from aosr.scoring import scheme as scheme_module
 from tests.engine import _fem_shared_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_three_lane_reports_batch import operators as operators

@@ -15,7 +15,7 @@ from aosr.gui.material_surfaces import placement
 from aosr.gui.zone_modes import ZoneMaterialBatch, ZoneMaterialHandlers, ZoneBatchError, already_on
 from aosr.materials.construction_models import MountedOnWall
 from aosr.materials.library import builtin_entries, fixed_surface
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES

@@ -6,7 +6,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
-from aosr.reporting.scheme import Scheme, pair_input_document
+from aosr.scoring.scheme import Scheme, pair_input_document
 from tests.engine._directivity import DIRECTIVITY
 
 

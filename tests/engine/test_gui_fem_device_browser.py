@@ -10,7 +10,7 @@ from pathlib import Path
 
 from playwright.sync_api import Browser, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import scheme_open_button
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_browser import _open, _serve, browser as browser

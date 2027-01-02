@@ -19,7 +19,7 @@ from aosr.gui.input_setup import NEW_ROOM_SURFACE, default_speaker_setup, on_har
 from aosr.gui.plan_corners import fill_corner_materials
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall
 from aosr.materials.library import LibraryEntry, builtin_entries, dump_user_library, fixed_surface
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._zone_naming_room import ZONE_NAMING_LIBRARY
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import room109_document
 
 # 109 part2d 存檔裡的喇叭與主位（公尺）。

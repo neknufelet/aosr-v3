@@ -34,8 +34,8 @@ from aosr.gui.run_names import ADOPTED as _ADOPTED, BASELINE as _BASELINE, REFIN
 from aosr.gui.wall_words import FACING, LEFT_OF, front_wall, wall_words
 from aosr.gui.zone_result import material_facts
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 
 MATERIALS_NOTE: Final = "每一面牆、每一區：指定材料哪一種、不貼，或交給程式最佳化；設好再從那一頁開始最佳化材料"
 # 方案那一列的「設定每一區貼什麼」單元 3 拿掉了（#1265）：指頂條真的有的兩樣（房間名字選單的「打開別間」、導覽列「03 材料」）。

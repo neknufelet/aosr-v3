@@ -13,21 +13,14 @@ from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, ModelWrapVa
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.geometry.furniture_kinds import FurnitureKind
 from aosr.geometry.shoebox import Point, Room
-from aosr.physics.report_plan import PlanCorner as PlanCorner, PlanSide as PlanSide, RoomPlan as RoomPlan
-from aosr.physics.report_plan import (
-    effective_plan as effective_plan,
-    plan_limits as plan_limits,
-    plan_input_text,
-    plan_zone_text,
-    room_dimension_text,
-)
-from aosr.physics.report_facts import NO_BASIS_TEXT, NOT_MEASURED, facts
-from aosr.physics.report_furniture import (
+from aosr.geometry.report_plan import RoomPlan, effective_plan, plan_input_text, plan_zone_text, room_dimension_text
+from aosr.geometry.report_facts import NO_BASIS_TEXT, NOT_MEASURED, facts
+from aosr.geometry.report_furniture import (
     AbsoluteFurniture, CardinalYaw, FiniteCoordinate, FurnitureRecord, TiltDegrees, calculation_furniture,
     normalized_furniture,
 )
-from aosr.reporting.side_panels import FACING_WALL, SidePanelPair, expand_pair, normalized_pairs
-from aosr.physics.report_surfaces import (
+from aosr.scoring.side_panels import FACING_WALL, SidePanelPair, expand_pair, normalized_pairs
+from aosr.geometry.report_surfaces import (
     RectangleZone, ZonesByWall, normalized_surfaces, validation_content, validate_surface_partition, whole_wall_materials,
 )
 from aosr.scoring.channel_group import ChannelGroup

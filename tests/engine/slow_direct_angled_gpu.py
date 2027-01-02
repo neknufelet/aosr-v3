@@ -32,7 +32,7 @@ from aosr.gradient.gpu import SIX_CATEGORY_CONTRACT, DirectSweepComparison, Prec
 from aosr.gradient.result_documents import read_direct_endpoint, read_direct_project, read_result
 from aosr.gradient.search_steps import pre_loop_complete
 from aosr.materials.construction_models import MountedOnWall
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.reporting.scheme_coordinates import scheme_patch_keys
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.six_category_jax import build_constants

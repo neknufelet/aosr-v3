@@ -19,7 +19,7 @@ from typing import Final, cast
 from aosr.gui.problem_text import speaker_name
 from aosr.gui.wall_words import FACING, draft_layout, front_wall
 from aosr.reporting.display import FURNITURE_KINDS
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 # 前牆是哪一面 → 離前牆的距離量哪一軸、從房間另一頭量（終點牆）還是從 0 量（起點牆）。
 _DEPTH: Final = {"x0": (0, False), "xL": (0, True), "y0": (1, False), "yL": (1, True)}

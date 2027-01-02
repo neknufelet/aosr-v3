@@ -17,7 +17,7 @@ from aosr.config.three_lane_crossover import SCHROEDER_T60_BANDS_HZ
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Wall
 from aosr.physics import furniture_scene, late_energy, three_lane_report as report, three_lane_report_batch as batch
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.crossover import _room_measures, eyring_t60_by_band
 from aosr.physics.furniture_scene import FurnitureCurve, furniture_absorption_area_m2, furniture_adjusted_absorption
 from tests.engine import _furniture_energy_cases as case

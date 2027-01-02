@@ -91,7 +91,7 @@ def test_construction_reflection_suite(tmp_path: Path) -> None:
 def test_legacy_rho_c_is_not_rounded_through_density() -> None:
     """抓舊呼叫只給ρc時，先除聲速再乘回來損失一位而改掉固定牆結果。"""
     from aosr.physics import geometric_lane, three_lane_report
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
     rho_c, c = float.fromhex("0x1.f5a1b50ebc70fp+8"), float.fromhex("0x1.595fdff9071a1p+8")
     walls = {w: 500. + i * 173. for i, w in enumerate(Wall.all())}
     model, room = SourceModelSpec(kind=SourceModelKind.OMNIDIRECTIONAL), Room(6., 4., 3.)
@@ -187,7 +187,7 @@ def test_overflowing_construction_reflection_is_rejected(monkeypatch: pytest.Mon
 def test_reflection_sources_must_share_the_lane_air() -> None:
     """抓反射來源的聲速、ρc 或頻率軸跟幾何路不同時照算（構造 Z、相位、房間散射各用一組空氣或兩條軸）。"""
     from aosr.physics import geometric_lane, wall_reflections
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
     from aosr.physics.room_paths import image_source_paths
     room, source, receiver, _materials = _board_room()
     axis, fixed = (125., 503.), {wall: ConstantImpedance(impedance_pa_s_m=900. + 173. * i)

@@ -15,8 +15,9 @@ from aosr.geometry.shoebox import Point
 from aosr.materials.furniture_materials import FurnitureImpedanceOnAxis, furniture_impedance_on_axis
 from aosr.physics import furniture_scene as core
 from aosr.physics.furniture_paths import Furniture, FurniturePath, furniture_path_amplitude, single_bounce_furniture_paths
-from aosr.physics.report_furniture import AbsoluteFurniture
-from aosr.physics.source_directivity import SourceModel, two_parameter_pressure_factor, v2_compat_pressure_factor
+from aosr.geometry.report_furniture import AbsoluteFurniture
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import two_parameter_pressure_factor, v2_compat_pressure_factor
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_furniture_paths import PRESSURE_REFERENCE_RHO_C, TABLE_EXAMPLE_C, table_path
 

@@ -6,7 +6,7 @@ import pytest
 
 from aosr.geometry.shoebox import Room, Wall
 from aosr.physics import late_energy, wall_surfaces
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_late_energy_zones import CONSTANTS, MATERIAL, synthetic
 

@@ -43,11 +43,11 @@ from aosr.materials.construction_models import ConstantImpedance, MountedOnWall,
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-from aosr.physics.report_plan import PlanCornerMaterial, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.geometry.report_plan import PlanCornerMaterial, plan_limits
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.geometry.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
 from aosr.reporting.display import level_db
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.stage_one_walls import CORNER_ZH, refit_walls
 from aosr.scoring.stage_one_low_frequency_contract import StageOneSpeakerCurves
 from aosr.scoring.stage_one_score import StageOneScore

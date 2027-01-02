@@ -15,8 +15,8 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.materials.construction_models import MeasuredImpedance
 from aosr.physics import report_io, report_measured_text
-from aosr.physics.report_plan import PlanCornerMaterial, RoomPlan
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import PlanCornerMaterial, RoomPlan
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine.test_measured_impedance import measured
