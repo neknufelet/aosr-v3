@@ -92,11 +92,13 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
     所以已經記了分數的那一點不再另給分數，照帳本記的（:func:`_as_recorded`）。"""
     designs, settings, header = problem.designs, problem.settings, problem.header
     walked_rows = tuple(row for row in rows if row.phase == "descent")
-    if not walked_rows or walked_rows[-1].stop_reason is None:
+    if walked_rows and walked_rows[-1].stop_reason is not None:
+        end = np.asarray(walked_rows[-1].theta(), dtype=_precision(problem))
+    else:
         enter(should_stop, "descent")
-        walked_rows = _walk(problem, path, should_stop, walked(walked_rows))
+        walked_rows, end = _walk(problem, path, should_stop, walked(walked_rows))
     enter(should_stop, "retune")
-    snapped = next((row for row in rows if row.phase == "snap"), None) or _snap(problem, path, should_stop, walked_rows)
+    snapped = next((row for row in rows if row.phase == "snap"), None) or _snap(problem, path, should_stop, walked_rows, end)
     retune = retune_cavities(_as_recorded(problem.objective, snapped), np.asarray(snapped.theta(), dtype=_precision(problem)), designs, settings,
                              should_stop=should_stop, ties=header.ties)
     if not retune.steps:
@@ -106,8 +108,8 @@ def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | Non
 
 
 def _walk(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
-          done: DescentProgress | None) -> tuple[MaterialGradientRow, ...]:
-    """連續下降：每走完一步就原子落帳一列，走完把這一段收好；``done`` 是帳本裡已經走好的那幾步，從它往下走、一步都不重算。
+          done: DescentProgress | None) -> tuple[tuple[MaterialGradientRow, ...], FloatVector]:
+    """連續下降：每走完一步就原子落帳一列，走完把這一段收好；``done`` 是帳本裡已經走好的那幾步，從它往下走、一步都不重算。回這一段的列與交出來的 θ。
     起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
     designs, header = problem.designs, problem.header
     found = projected_descent(problem.objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs),
@@ -118,14 +120,14 @@ def _walk(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
         raise Unestimable(found.stop_reason)
     rows = descent_rows(found, "descent", 0)
     close_descent(path, header, rows)
-    return rows
+    return rows, found.theta
 
 
 def _snap(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
-          walked_rows: Sequence[MaterialGradientRow]) -> MaterialGradientRow:
+          walked_rows: Sequence[MaterialGradientRow], end: FloatVector) -> MaterialGradientRow:
     """取規格那一點：分數連斜率一次算好（#2286），接著的重調第 0 步就是這一點，不必再解一次；寫一列、交回那一列。"""
     last, header = walked_rows[-1], problem.header
-    snapped = snap_to_specs(np.asarray(last.theta(), dtype=_precision(problem)), problem.designs, header.ties)
+    snapped = snap_to_specs(end, problem.designs, header.ties)
     check_stop(should_stop)
     clock = time.perf_counter()
     (value, aux), _ = value_and_slope(_as_recorded(problem.objective, last), snapped.theta)

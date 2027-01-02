@@ -679,6 +679,32 @@ def test_a_finished_opening_solves_the_snapped_point_once(opening: _Opening) -> 
     assert (first.phase, first.theta_hex, first.value, first.components) == ("retune", snap.theta_hex, snap.value, snap.components)
 
 
+@pytest.mark.parametrize(("broken", "words"), [("score", "取規格不可估"), ("slope", "重調不可估"), ("refused", "超出材料範圍")])
+def test_a_snapped_point_that_cannot_be_used_stops_where_it_always_did(opening: _Opening, tmp_path: Path, broken: str, words: str) -> None:
+    """取規格那一點改成連斜率一起算之後，壞掉時停的地方不變：估不出分數與材料算不了都不寫那一列；只有斜率壞掉就記下那一列、停在重調。"""
+    place = next(row for row in opening.rows if row.phase == "snap").theta()
+
+    def spoiled(objective: descent.KinkedObjective) -> descent.KinkedObjective:
+        def score(theta: case.Vector, found: tuple[jax.Array, descent.ObjectiveAux]) -> tuple[jax.Array, descent.ObjectiveAux]:
+            if tuple(theta.tolist()) != place or broken == "slope":
+                return found
+            if broken == "refused":
+                raise ValueError("超出材料範圍")
+            return jnp.asarray(np.nan), found[1]
+
+        def slope(theta: case.Vector) -> tuple[tuple[jax.Array, descent.ObjectiveAux], KinkedGradient]:
+            found, given = objective.evaluate(theta)
+            return score(theta, found), given._replace(direct=np.full_like(given.direct, np.nan)) if tuple(theta.tolist()) == place else given
+
+        return descent.KinkedObjective(slope, lambda theta: score(theta, objective(theta)))
+
+    path = tmp_path / "ledger.jsonl"
+    with pytest.raises(ValueError, match=words):
+        _opening(path, change=spoiled)
+    left = [(row.phase, row.theta_hex, row.value) for row in case.LoopCase(wool=0.1).read(path)]
+    assert left == [(row.phase, row.theta_hex, row.value) for row in opening.rows if row.phase in ("descent", *(["snap"] if broken == "slope" else []))]
+
+
 @pytest.mark.parametrize("done", [1, 2, 3])
 def test_a_stopped_descent_goes_on_from_its_last_recorded_step(opening: _Opening, tmp_path: Path, done: int) -> None:
     """走完第 k 步按停：帳本讀得回、剛好記了前 k 步。再開從第 k 步往下算：前面求過的點一個都不再求，兩次加起來的求值逐點等於

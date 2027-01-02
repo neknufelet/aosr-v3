@@ -7,20 +7,26 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, NamedTuple, cast
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+import jax
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from aosr.gradient import direct_checks, direct_start
+from aosr.gradient import direct_checks, direct_start, impedance_angles
+from aosr.gradient.descent import SolvedAux, SolveNote
+from aosr.gradient.direct_checks import ScoreReading, SharedScoreInput
 from aosr.gradient.direct_objective import DirectInputError
-from aosr.gradient.direct_start import DirectChainObjective, DirectEngine, prepared, problem_for, start_theta
+from aosr.gradient.direct_start import DirectChainObjective, DirectEngine, prepared, problem_for, reopened, start_theta
 from aosr.gradient.extra_depth import KinkedGradient
-from aosr.gradient.folder_files import REQUEST_FILE
+from aosr.gradient.folder_files import PREFLIGHT_FILE, REQUEST_FILE
 from aosr.gradient.result_documents import StartRequest
 from aosr.gradient.template_rounds import swap
+from aosr.materials.construction_diff import ConstructionTemplate
 from aosr.materials.slab_coefficients import SweepCoefficients
 from aosr.physics import direct_api
 from aosr.physics.direct_api import DirectSolver, SolverBackend, SweepInput, SweepResult
@@ -50,6 +56,25 @@ FAMILIES = ("glass_wool_48k", "glass_wool_24k", "none")
 class _Search(NamedTuple):
     ready: Prepared
     asked: tuple[tuple[SweepInput, SweepResult], ...]  # 六項前檢裡每一次求解
+    root: Path
+    left: dict[Any, Any]  # 前檢過後、第 0 步之前，引擎手上已經有的點
+    first: tuple[tuple[jax.Array, SolvedAux], KinkedGradient]  # 接著問的第 0 步
+    solves: int  # 第 0 步另外解了幾次
+    traced: int  # 第 5 項加第 0 步，材料阻抗一共編了幾片
+
+
+@contextmanager
+def _counting_patches() -> Iterator[list[int]]:
+    """每編譯（追蹤）一次材料阻抗，記這一次編了幾片。"""
+    given, counted = impedance_angles._fem_rows, list[int]()
+
+    def rows(templates: Sequence[ConstructionTemplate | None], *args: Any, **more: Any) -> jax.Array:
+        counted.append(len(templates))
+        return given(templates, *args, **more)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(impedance_angles, "_fem_rows", rows)
+        yield counted
 
 
 @pytest.fixture(scope="module")
@@ -65,18 +90,25 @@ def search(tmp_path_factory: pytest.TempPathFactory, no_registered_card: None, c
             asked.append((request, super().solve(request)))
             return asked[-1][1]
 
-    with pytest.MonkeyPatch.context() as patch:
+    def scored(shared: SharedScoreInput) -> ScoreReading:
+        """「顯卡」那一份真的評一次（要看它編了什麼），交出去的讀數照舊寫死。"""
+        direct_checks.score_shared_input(shared, single_precision=True)
+        return _same_score(shared, "gpu")
+
+    with pytest.MonkeyPatch.context() as patch, _counting_patches() as traced:
         patch.setattr(direct_start, "DirectSolver", Watched)
         patch.setattr(direct_start, "run_start_checks", functools.partial(
-            direct_checks.run_start_checks, gpu_score=lambda shared: _same_score(shared, "gpu"), cpu_score=lambda shared: _same_score(shared, "cpu")))
+            direct_checks.run_start_checks, gpu_score=scored, cpu_score=lambda shared: _same_score(shared, "cpu")))
         request = StartRequest.model_validate_json((staging / REQUEST_FILE).read_bytes())
         with prepared(request, _compute(), root=root, on_step=lambda done: None) as ready:
-            yield _Search(ready, tuple(asked))
+            checks, left, plan = tuple(asked), dict(ready.engine.solved), ready.engine.plan
+            first = DirectChainObjective(ready.engine, plan.designs).evaluate(start_theta(plan.setup))
+            yield _Search(ready, checks, root, left, first, len(asked) - len(checks), sum(traced))
 
 
 def test_the_start_check_still_computes_every_coefficient_on_both_devices(search: _Search) -> None:
     """第 4 項：兩種裝置各算齊每一個係數；照列的固定係數加上尺寸裡的那些，剛好是「係數 × 8 頻」全部，一格不少。"""
-    sloped = [(request, result) for request, result in search.asked if request.need_derivative]
+    sloped = [(request, result) for request, result in search.asked if request.need_derivative and len(request.frequencies_hz) == 8]
     count, fourth = len(search.ready.engine.fixed.coefficient_keys), search.ready.check.checks[3].values
     assert [result.backend for _, result in sloped] == [SolverBackend.CPU_PYDISO, SolverBackend.GPU_CUDSS]
     for request, result in sloped:
@@ -85,6 +117,74 @@ def test_the_start_check_still_computes_every_coefficient_on_both_devices(search
     fixed, inside = cast(Record, fourth["fixed_coefficients"]), cast(Record, fourth["coefficients_inside_sizes"])
     assert cast(int, fixed["cells"]) + cast(int, inside["cells"]) == 8 * count and cast(int, fixed["cells"]) > 0
     assert {"over_limit", "largest", "key", "frequency_hz"} <= set(fixed)
+
+
+def test_the_start_point_is_solved_over_the_whole_axis_once(search: _Search) -> None:
+    """起點的全頻求解只有第 5 項那一次（#2286）：連伴隨一起、只算會動的係數；第 0 步拿它評分，不再解，答案跟另外解一次的逐位相同。"""
+    engine, theta = search.ready.engine, start_theta(search.ready.engine.plan.setup)
+    whole = [request for request, _ in search.asked if request.frequencies_hz == engine.frequencies_hz]
+    assert len(whole) == 1 and search.solves == 0 and whole[0].need_derivative
+    assert cast(Mask, whole[0].active_coefficients).tolist() == moving_by_hand(
+        DirectChainObjective(engine, engine.plan.designs).materials.evaluate(theta, derivative=True)[0]).tolist()
+    (value, aux), slope = search.first
+    fresh = _evaluated(DirectChainObjective(engine, engine.plan.designs), theta)
+    assert tuple(float(item) for item in (value, aux.product_total, *aux.categories[:6])) == fresh.score
+    assert aux.solve == SolveNote(fresh.solved.worst_residual, max(fresh.solved.refinement_steps))
+    assert bits(slope.direct) == bits(fresh.slope.direct) and slope.interfaces == fresh.slope.interfaces and slope[2:] == fresh.slope[2:]
+
+
+def test_the_start_check_and_the_search_share_one_compile(search: _Search) -> None:
+    """第 5 項與第 0 步加起來，每一片的材料阻抗只編一次。"""
+    assert search.traced == len(search.ready.engine.plan.designs)
+
+
+def test_a_start_solved_for_another_question_is_not_reused(search: _Search) -> None:
+    """前檢留下的起點跟第 0 步要解的差一點點（係數差末位、少算一個會動的）就報錯，不拿來評分；別的點照常自己解。"""
+    from aosr.gradient.direct_checks import StartSweep
+
+    engine, ((key, kept),) = search.ready.engine, search.left.items()
+    assert isinstance(kept, StartSweep) and kept.sweep.active_derivatives is not None
+    off, mask = kept.coefficients.copy(), kept.sweep.active_derivatives.mask.copy()
+    off.real[0, 0] = np.nextafter(off.real[0, 0], np.inf)
+    mask[np.flatnonzero(mask)[0]] = False
+    fewer = direct_api.ActiveDerivatives(coefficient_keys=kept.sweep.coefficient_keys, mask=mask, values=kept.sweep.active_derivatives.values[..., 1:])
+    objective, theta = DirectChainObjective(engine, engine.plan.designs), start_theta(engine.plan.setup)
+    for other in (StartSweep(off, kept.sweep), StartSweep(kept.coefficients, dataclasses.replace(kept.sweep, active_derivatives=fewer))):
+        engine.solved.clear()
+        engine.solved[key] = other
+        with pytest.raises(ValueError, match="不是同一題"):
+            objective.evaluate(theta)
+    objective.evaluate(np.asarray((0.062, 0.031, 0.093, 0.0)))
+    assert objective.solves == 1
+    engine.solved.clear()
+
+
+def test_a_reopened_search_solves_the_start_itself(search: _Search) -> None:
+    """接續不重跑前檢，手上沒有解好的起點：問到第 0 步就自己解一次，分數與斜率跟開跑那一次逐位相同。"""
+    (search.root / PREFLIGHT_FILE).write_text(search.ready.check.model_dump_json(), encoding="utf-8")
+    with reopened(search.root, search.ready.project, _compute(), cache=None) as engine:
+        assert not engine.solved
+        objective = DirectChainObjective(engine, engine.plan.designs)
+        (value, aux), slope = objective.evaluate(start_theta(engine.plan.setup))
+    assert objective.solves == 1 and (float(value), aux.solve) == (float(search.first[0][0]), search.first[0][1].solve)
+    assert bits(slope.direct) == bits(search.first[1].direct) and slope.interfaces == search.first[1].interfaces
+
+
+def test_a_quick_score_compiles_only_what_changed_and_no_derivative(search: _Search, monkeypatch: pytest.MonkeyPatch) -> None:
+    """換樣板的快速評分只要分數：不建反傳（``jax.vjp`` 一次都不叫）；一次只編換掉的那一片，成對的兩片，換回編過的就不編。"""
+    given, setup = search.ready.engine, search.ready.engine.plan.setup
+    engine = DirectEngine(given.plan, given._held, given._solver, given._model_id, given.compute)
+    context, here, start = problem_for(search.ready.project, engine).templates, setup.designs, start_theta(setup)
+    wool24 = swap(here, start, "x0@a", "glass_wool_24k", context)
+    both = swap(here, start, "x0@b", "glass_wool_24k", context._replace(ties=(("x0@b", "x0@a"),)))
+    monkeypatch.setattr(jax, "vjp", lambda *args, **more: pytest.fail("只要分數卻建了反傳"))
+    counts = list[int]()
+    for designs, theta in ((here, start), swap(here, start, "x0@b", "none", context), swap(here, start, "x0@a", "none", context), wool24, wool24, both):
+        with _counting_patches() as traced:
+            engine.solved.clear()
+            DirectChainObjective(engine, designs).value(np.asarray(theta, dtype=np.float64))
+        counts.append(sum(traced))
+    assert counts == [len(here), 1, 1, 1, 0, 1]  # 成對那一次兩片都換成 24K，其中一片前面編過了
 
 
 class _Point(NamedTuple):

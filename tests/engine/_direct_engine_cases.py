@@ -470,9 +470,10 @@ def hand_engine(problem: Callable[[DirectProject], GradientProblem], module: Mod
         before_named()
         for place in range(1, 7):
             on_step(place)
-        return SimpleNamespace(held=None, model_id="hand", check=short)
+        return SimpleNamespace(held=None, model_id="hand", check=short, start=None)
 
-    def engine(plan: direct_start.SearchPlan, held: object, solver: object, model_id: str, compute: direct_start.Compute) -> SimpleNamespace:
+    def engine(plan: direct_start.SearchPlan, held: object, solver: object, model_id: str, compute: direct_start.Compute,
+               scorer: object) -> SimpleNamespace:
         return SimpleNamespace(plan=plan, model_digest="4" * 64, mesh_hash="mesh-hand", compute=compute, close=lambda: None)
 
     @contextmanager

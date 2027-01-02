@@ -33,6 +33,7 @@ from aosr.scoring.six_category_jax import SixCategoryConstants
 
 type Routes = tuple[jax.Array, jax.Array, jax.Array, jax.Array]
 type ImpedanceFunction = Callable[[jax.Array, SixCategoryConstants], Routes]
+type HostRoutes = tuple[NDArray[np.complexfloating], NDArray[np.complexfloating], NDArray[np.complexfloating], NDArray[np.complexfloating]]
 type Pullback = Callable[[Sequence[jax.Array | NDArray[np.complex128]]], NDArray[np.float64]]
 
 
@@ -141,12 +142,18 @@ def _angles(values: NDArray[np.float64], dtype: np.dtype) -> jax.Array:
     return jnp.minimum(jnp.asarray(values, dtype=dtype), edge)
 
 
+def _require_whole_room(designs: Sequence[SurfaceDesign]) -> None:
+    if len(designs) != len(Wall.all()) and not any('@' in design.surface_id for design in designs):
+        raise ValueError("樣板必須照 Wall.all() 給齊六面")
+
+
 def four_route_impedances(designs: tuple[SurfaceDesign, ...], c: SixCategoryConstants, *,
                           air: PhysicsConstants, ranges: PorousModelRanges, single_precision: bool = False,
-                          parts: ImpedanceParts | None = None) -> ImpedanceFunction:
+                          parts: ImpedanceParts | None = None, one_patch: bool = False) -> ImpedanceFunction:
     """回 θ → 四路阻抗（有限元素、正入射、逐角早反射、Paris）；只吃設計與六類常數，不碰求解器或替身。
 
-    工廠要在雙精度已開的行程裡呼叫；求值精度跟 θ 走。``parts`` 換建樣板與逐角求值那兩支，沒給就是本模組與材料層的正本。"""
+    工廠要在雙精度已開的行程裡呼叫；求值精度跟 θ 走。``parts`` 換建樣板與逐角求值那兩支，沒給就是本模組與材料層的正本。
+    ``one_patch`` 是 :class:`PatchRoutes` 一次只問一片：不要求湊齊整間房，那一關由它自己把。"""
     # 這裡只計算各角度阻抗（不做積分），故 paris_angles_deg 僅驗角度範圍；
     # 評分入口（六類鏈、六類單精度包裝、直解轉接點）另行嚴格驗證至少兩點且嚴格遞增。
     tmm._validate_angles_deg(c.angles_deg, allow_empty=True)
@@ -160,7 +167,6 @@ def four_route_impedances(designs: tuple[SurfaceDesign, ...], c: SixCategoryCons
         build(material, union, air=air, ranges=ranges, variables=())
         for material, template in zip(materials, templates, strict=True))
     kept = tuple((i, row) for i, row in enumerate(kept_impedance_rows(designs, c.fem_frequencies_hz, air=air, ranges=ranges)) if row is not None)
-    zoned = any('@' in d.surface_id for d in designs)
 
     def sides(axis: NDArray[np.float64]) -> tuple[NDArray[np.bool_] | None, ...]:
         # 表內外照原始雙精度頻率判一次（產品入口 construction._outside_table；constant_absorption_mask 也是這一支），不讓 float32 捨入後重判。
@@ -184,8 +190,8 @@ def four_route_impedances(designs: tuple[SurfaceDesign, ...], c: SixCategoryCons
     def impedances(theta: jax.Array, arrays: SixCategoryConstants = c) -> Routes:
         parameters = surface_parameters(designs, theta)
         fem_axis = jnp.asarray(arrays.fem_frequencies_hz, dtype=theta.dtype)
-        if not zoned and len(designs) != len(Wall.all()):
-            raise ValueError("樣板必須照 Wall.all() 給齊六面")
+        if not one_patch:
+            _require_whole_room(designs)
         fem = _fem_rows(fem_templates, parameters, fem_axis, air=air)
         for index, row in kept:
             # 舊 CPU 雙精度沿用預算列；新單精度鏈的保留構造也實跑 float32 TMM，不能只降型。
@@ -230,6 +236,110 @@ def route_evaluator(impedances: ImpedanceFunction, c: SixCategoryConstants) -> C
         return routes, pullback
 
     return evaluate
+
+
+class _PatchProgram:
+    """一片一份設計的四路阻抗：編一次，另留最近一次的值。值放在主記憶體，不佔顯示卡。"""
+
+    def __init__(self, impedances: ImpedanceFunction, c: SixCategoryConstants, size: int, traced: Callable[[], None]) -> None:
+        def routes(point: jax.Array) -> Routes:
+            traced()  # 只在追蹤時執行
+            return impedances(point, c)
+
+        self.size = size
+        self._compiled = jax.jit(routes)
+        self._last: tuple[bytes, HostRoutes] | None = None
+
+    def value(self, theta: jax.Array) -> HostRoutes:
+        """只要值：尺寸沒動就沿用上一次的。要重算時走 ``jax.linearize``，不建反傳；不能直接叫編好的那一支——少了導數要留的
+        中間量，XLA 融合的方式不同，同一點的末位會跟 :meth:`with_pullback` 差一兩格，帳本裡同一點就有兩個分數。"""
+        place = np.asarray(theta).tobytes()
+        if self._last is None or self._last[0] != place:
+            found = jax.linearize(self._compiled, theta)[0] if self.size else self._compiled(theta)
+            self._last = place, _on_host(found)
+        return self._last[1]
+
+    def with_pullback(self, theta: jax.Array) -> tuple[HostRoutes, Callable[[HostRoutes], tuple[jax.Array]]]:
+        found, pull = jax.vjp(self._compiled, theta)
+        self._last = np.asarray(theta).tobytes(), _on_host(found)
+
+        def pullback(partials: HostRoutes) -> tuple[jax.Array]:
+            return cast("tuple[jax.Array]", pull(tuple(jnp.asarray(g, dtype=z.dtype) for g, z in zip(partials, found, strict=True))))
+
+        return self._last[1], pullback
+
+
+def _on_host(routes: Routes) -> HostRoutes:
+    fem, normal, oblique, paris = (np.asarray(z) for z in routes)
+    return fem, normal, oblique, paris
+
+
+class PatchRoutes:
+    """一間房四路阻抗的求值，逐片各編一支（#2286）：同一片同一份設計整場只編一次，那一片的尺寸沒動連值都沿用。
+
+    換樣板一次只換一片（成對的兩片），其他片跟基準同一份設計、同一組尺寸，不必為每個候選把整間房重編一次。四路裡各片互不相干，
+    逐片算完照面片序排起來，值與反傳都跟 :func:`route_evaluator` 整房一支編譯的逐位相同（考卷逐位比）。"""
+
+    def __init__(self, c: SixCategoryConstants, *, air: PhysicsConstants, ranges: PorousModelRanges, single_precision: bool) -> None:
+        self._c, self._air, self._ranges, self._single = c, air, ranges, single_precision
+        self._programs: dict[tuple[int, SurfaceDesign], _PatchProgram] = {}
+        self._traces: dict[str, int] = {}
+
+    @property
+    def trace_counts(self) -> dict[str, int]:
+        """每一片追蹤（編譯）過幾次；換別片、只換尺寸都不會增加。"""
+        return dict(self._traces)
+
+    def of(self, designs: tuple[SurfaceDesign, ...]) -> Callable[..., tuple[Routes, Pullback | None]]:
+        """一組設計的求值：``(θ, need=要不要反傳)`` → （四路阻抗, 反傳或 None）。反傳的慣例同 :func:`route_evaluator`。"""
+        _require_whole_room(designs)
+        programs = tuple(self._program(index, design) for index, design in enumerate(designs))
+        ends = np.cumsum([0, *(program.size for program in programs)]).tolist()
+        dtype = jnp.float32 if self._single else jnp.float64
+
+        def evaluate(theta: NDArray[np.float64], *, need: bool) -> tuple[Routes, Pullback | None]:
+            if theta.shape != (ends[-1],):
+                raise ValueError(f"θ 必須是一維、長度 {ends[-1]}，收到形狀 {theta.shape}")
+            values, pulls = list[HostRoutes](), dict[int, Callable[[HostRoutes], tuple[jax.Array]]]()
+            for index, program in enumerate(programs):
+                own = jnp.asarray(theta[ends[index]:ends[index + 1]], dtype=dtype)
+                if need and program.size:
+                    found, pulls[index] = program.with_pullback(own)
+                    values.append(found)
+                else:
+                    values.append(program.value(own))
+            return _stacked(values), (lambda partials: self._pulled(partials, pulls)) if need else None
+
+        return evaluate
+
+    def _pulled(self, partials: Sequence[jax.Array | NDArray[np.complex128]],
+                pulls: Mapping[int, Callable[[HostRoutes], tuple[jax.Array]]]) -> NDArray[np.float64]:
+        fem, normal, oblique, paris = (np.asarray(part) for part in partials)
+        pieces = [np.zeros(0)]
+        for index, pull in pulls.items():
+            first, last = (int(x) for x in self._c.angle_offsets[index:index + 2])
+            own = fem[index:index + 1], normal[index:index + 1], oblique[:, first:last], paris[index:index + 1]
+            pieces.append(np.asarray(pull(own)[0], dtype=np.float64))
+        return np.concatenate(pieces)
+
+    def _program(self, index: int, design: SurfaceDesign) -> _PatchProgram:
+        key = index, design
+        if key not in self._programs:
+            first, last = (int(x) for x in self._c.angle_offsets[index:index + 2])
+            own = self._c._replace(angles_deg=self._c.angles_deg[first:last], angle_offsets=np.asarray([0, last - first]))
+            name = design.surface_id
+
+            def traced() -> None:
+                self._traces[name] = self._traces.get(name, 0) + 1
+
+            impedances = four_route_impedances((design,), own, air=self._air, ranges=self._ranges, single_precision=self._single, one_patch=True)
+            self._programs[key] = _PatchProgram(impedances, own, len(design.variables), traced)
+        return self._programs[key]
+
+
+def _stacked(values: Sequence[HostRoutes]) -> Routes:
+    """逐片的四路照面片序排成整間房的：逐角那一路沿角度接，其餘沿面片接。"""
+    return cast(Routes, tuple(np.concatenate([own[route] for own in values], axis=1 if route == 2 else 0) for route in range(4)))
 
 
 # ---- 散射 ----

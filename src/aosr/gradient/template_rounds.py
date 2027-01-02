@@ -13,7 +13,8 @@
 
 不同配置是不同的設計清單、不同的目標函式：每個（面, 目標）用 ``TemplateContext.objective_for`` 重建一份
 ``chain_objective``，編譯版掛在那份目標函式自己身上（``compiled_evaluator``），配置之間不共用快取、不會撞；
-直解的快速評分只求值不求導（:func:`~aosr.gradient.descent.point_score`）。快速評分完就丟；進重調的候選各自重建一份（多幾次編譯），最多 ``max_per_round`` 份同時在手（加上目前配置那一份）。
+直解的快速評分只求值不求導（:func:`~aosr.gradient.descent.point_score`）。快速評分只留目前排在前 ``max_per_round`` 名的那幾份目標，
+名次被擠掉的當場放掉；進重調的直接用留著的那一份，不重建、不重編（#2286）。同時在手最多 ``max_per_round`` 份，加上剛評完那一份與目前配置那一份。
 「不貼」的保留代號 :data:`~aosr.config.material_gradient.NONE_TARGET` 只住在設定層（載入器拒收叫這個名字的家族）。
 
 純函式，沒有命令列、沒有行程、不印東西；給了 ``should_stop`` 就在每次求值之前查一次。精度跟 θ 走。
@@ -212,25 +213,46 @@ def swap(designs: Sequence[SurfaceDesign], theta: FloatVector, surface_id: str, 
 
 # ---- 快速評分與取前幾個 ----
 
+class _Shortlisted(NamedTuple):
+    """快速評分排在前面的候選：分數，與評分時就建好、重調接著用的配置、起點與目標。"""
+
+    score: QuickScore
+    designs: tuple[SurfaceDesign, ...]
+    theta: FloatVector
+    objective: ChainObjective
+
+
 def quick_scores(point: TemplatePoint, context: TemplateContext, *,
                  should_stop: StopCheck | None = None) -> tuple[QuickScore, ...]:
-    """每個（面, 目標）各求值一次（不重調）：換過去、重建目標、編譯、求值；記值、低頻那一類的代價、分項與秒數。目標用完就丟。
+    """每個（面, 目標）各求值一次（不重調）：換過去、重建目標、求值；記值、低頻那一類的代價、分項與秒數。目標用完就丟。
 
     非有限的值拒收（帳本不收、也排不出名次）。順序照 :func:`alternatives`。
     """
-    found = []
+    return _quick_round(point, context, 0, should_stop)[0]
+
+
+def _quick_round(point: TemplatePoint, context: TemplateContext, top: int,
+                 should_stop: StopCheck | None) -> tuple[tuple[QuickScore, ...], tuple[_Shortlisted, ...]]:
+    """:func:`quick_scores`，另把前 ``top`` 名評分時建好的東西照名次交出去；被擠出前 ``top`` 名的當場放掉，不等整輪評完。"""
+    found = list[QuickScore]()
+    shortlist = tuple[_Shortlisted, ...]()
     for surface_id, target in alternatives(surfaces_of(point.designs), context.settings, context.fixed_surfaces, context.allowed,
                                            context.max_depths, context.ties):
         check_stop(should_stop)
         clock = time.perf_counter()
         designs, theta = swap(point.designs, point.theta, surface_id, target, context)
-        value, aux = point_score(context.objective_for(designs), theta)
+        objective = context.objective_for(designs)
+        value, aux = point_score(objective, theta)
         number = float(value)
         estimable_number = number if estimable(value, aux) else None
         reading = objective_reading(aux)
         found.append(QuickScore(surface_id, target, surfaces_of(designs), design_names(designs), theta, estimable_number,
                                 reading.screening_total, reading.components, time.perf_counter() - clock, floor_state(aux), solve_note(aux)))
-    return tuple(found)
+        held = {(item.score.surface_id, item.score.target): item
+                for item in (*shortlist, _Shortlisted(found[-1], designs, theta, objective))}
+        shortlist = tuple(held[score.surface_id, score.target] for score in ranked([item.score for item in held.values()], top))
+        del objective, held
+    return tuple(found), shortlist
 
 
 # ---- 一輪 ----
@@ -265,15 +287,13 @@ def template_round(objective: ChainObjective, point: TemplatePoint, context: Tem
         reason: TemplateStopReason = TEMPLATE_STOP_NO_ALTERNATIVES if count == 0 else TEMPLATE_STOP_MAX_EVALUATIONS
         return TemplateRoundResult(False, bound, (), None, (), None, point, objective, 0, 0.0, reason)
     clock = time.perf_counter()
-    scores = quick_scores(point, context, should_stop=should_stop)
+    scores, shortlist = _quick_round(point, context, top, should_stop)
     baseline = retune_cavities(objective, point.theta, designs, settings, should_stop=should_stop, ties=context.ties)
     if not baseline.steps:
         raise Unestimable("換樣板基準重調起點不可估")
     base_value = baseline.steps[-1].value
     retuned = []
-    for score in ranked(scores, top):
-        swapped, theta = swap(designs, point.theta, score.surface_id, score.target, context)
-        candidate_objective = context.objective_for(swapped)
+    for score, swapped, theta, candidate_objective in shortlist:
         result = retune_cavities(candidate_objective, theta, swapped, settings, should_stop=should_stop, ties=context.ties)
         value = result.steps[-1].value if result.steps else None
         retuned.append(RetunedTemplate(score, swapped, candidate_objective, result, value,

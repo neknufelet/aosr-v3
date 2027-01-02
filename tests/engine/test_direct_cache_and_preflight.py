@@ -1298,11 +1298,11 @@ def test_both_chains_pass_their_precision_to_every_surface(world: World, monkeyp
 
         return routes
 
-    monkeypatch.setattr(direct_checks, "four_route_impedances", spy)
+    monkeypatch.setattr(impedance_angles, "four_route_impedances", spy)
     with jax.enable_x64():
         reading = direct_checks.score_shared_input(_shared(world), single_precision=single)
     assert reading.precision == ("single" if single else "double")
-    assert seen[0] is single and set(seen[1:]) == {"complex64" if single else "complex128"}
+    assert set(seen) == {single, "complex64" if single else "complex128"}  # 逐片各編一支：每一片的旗標與型別都看
 
 
 # 第 6 項

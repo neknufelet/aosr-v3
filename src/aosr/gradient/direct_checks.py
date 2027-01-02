@@ -23,27 +23,28 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal, NamedTuple, Self, cast
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, model_validator
 
 from aosr import runtime
 from aosr.config.construction_environment import construction_environment
+from aosr.config.physics_constants import PhysicsConstants
+from aosr.config.porous_model_ranges import PorousModelRanges
 from aosr.geometry.patch_keys import FREQUENCY_UNIT, SlabPatch, SlabRoomInput, surface_id
 from aosr.geometry.room_shell_mesh import LINED_MESH_MIN_QUALITY, tetrahedron_quality
 from aosr.geometry.slab_room_mesh import SlabMeshRules, slab_build_digest
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
-from aosr.gradient.direct_objective import SWEEP_VERSION, DirectObjective, FourRoutes, MaterialState
+from aosr.gradient.direct_objective import SWEEP_VERSION, DirectInputError, DirectObjective, FourRoutes, MaterialState
 from aosr.gradient.gpu import (
     SIZE_WAYS, Device, DirectSweepComparison, GradientOf, PrecisionComparison, PrecisionReading, direct_sweep_comparison, raw_coefficients,
     require_direct_rulers, require_precision, six_category_precision_comparison, size_key,
 )
-from aosr.gradient.impedance_angles import four_route_impedances, route_evaluator
+from aosr.gradient.impedance_angles import PatchRoutes
 from aosr.gradient.direct_reach import MaterialReach, ReachRefused, passive_reading
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.physics.direct_api import (
@@ -93,6 +94,9 @@ class StartJob:
     constant_material: NDArray[np.bool_]
     cpu: BackendSettings
     gpu: BackendSettings | None
+    # 搜尋那一側接著要用的兩樣（#2286）：起點會動的係數（給了，第 5 項的全頻求解就連伴隨一起解，第 0 步沿用），與共用的評分編譯。
+    moving: Callable[[FixedModel], NDArray[np.bool_]] | None = None
+    scorer: Callable[[FixedModel], RoomScorer] | None = None
 
     def __post_init__(self) -> None:
         if self.cpu.backend is not SolverBackend.CPU_PYDISO:
@@ -402,12 +406,13 @@ class _Opened:
     solver: DirectSolver
     model_id: str
 
-    def solve(self, rows: Sequence[int], backend: BackendSettings, *, need: bool) -> SweepResult:
+    def solve(self, rows: Sequence[int], backend: BackendSettings, *, need: bool, active: NDArray[np.bool_] | None = None) -> SweepResult:
         room, fixed = self.job.room, self.fixed
         return self.solver.solve(SweepInput(
             model_id=self.model_id, frequencies_hz=tuple(room.frequencies_hz[row] for row in rows), frequency_unit=room.frequency_unit,
             sources=fixed.source_keys, receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys,
-            coefficient_units=fixed.coefficient_units, coefficients=self.coefficients[list(rows)], need_derivative=need, backend=backend))
+            coefficient_units=fixed.coefficient_units, coefficients=self.coefficients[list(rows)], need_derivative=need, backend=backend,
+            active_coefficients=active))
 
 
 def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
@@ -455,6 +460,25 @@ def _solve_values(opened: _Opened, gpu: BackendSettings, values: Values) -> str:
 
 # ---- 第 5 項：同一份全頻聲壓，兩種裝置各評一次 ----
 
+class RoomScorer:
+    """一間房這一場評分要編譯的東西：逐片的四路阻抗（:class:`~aosr.gradient.impedance_angles.PatchRoutes`）與六類評分。
+
+    開跑前第 5 項、往下走、重調與換樣板共用同一份（#2286），不各編各的；處理器參考是另一個行程，那一份共用不到。"""
+
+    def __init__(self, constants: SixCategoryConstants, *, receivers: Sequence[str], air: PhysicsConstants, ranges: PorousModelRanges,
+                 single_precision: bool) -> None:
+        self._made_for = constants, tuple(receivers), air, ranges, single_precision
+        self.routes = PatchRoutes(constants, air=air, ranges=ranges, single_precision=single_precision)
+        self.objective = DirectObjective(constants, receivers=receivers)
+
+    def require(self, constants: SixCategoryConstants, *, receivers: Sequence[str], air: PhysicsConstants, ranges: PorousModelRanges,
+                single_precision: bool) -> None:
+        """要評的那一包跟建這一份時的不是同一份常數、座位、空氣或精度就停：共用編譯不能變成評到別的東西。"""
+        mine, *others = self._made_for
+        if mine is not constants or others != [tuple(receivers), air, ranges, single_precision]:
+            raise DirectInputError("共用的評分是替另一份常數、座位、空氣或精度編的")
+
+
 @dataclass(frozen=True, eq=False, kw_only=True)
 class SharedScoreInput:
     """交給兩邊評分的同一包東西。欄位名照求解結果的，所以評分的轉接點直接收得下；聲壓是複數雙精度 [頻, 喇叭, 座位]。"""
@@ -478,6 +502,7 @@ class SharedScoreInput:
     version: str = SWEEP_VERSION
     model_id: str = "shared"
     dp_dc: NDArray[np.complex128] | None = field(default=None)
+    scorer: RoomScorer | None = field(default=None)  # 這個行程裡共用的編譯；不是輸入，不進指紋、不交給別的行程
 
 
 def shared_score_input(job: StartJob, sweep: SweepResult) -> SharedScoreInput:
@@ -557,13 +582,14 @@ type Scorer = Callable[[SharedScoreInput], ScoreReading]
 def score_shared_input(shared: SharedScoreInput, *, single_precision: bool) -> ScoreReading:
     """在這個行程的裝置上評一次：材料四路阻抗照指定精度，聲壓不降精度，六類評分一律雙精度。"""
     air, ranges = construction_environment(density_kg_m3=shared.density_kg_m3, sound_speed_m_s=shared.sound_speed_m_s)
-    impedances = four_route_impedances(shared.designs, shared.constants, air=air, ranges=ranges, single_precision=single_precision)
+    scorer = shared.scorer or RoomScorer(shared.constants, receivers=shared.receivers, air=air, ranges=ranges, single_precision=single_precision)
+    scorer.require(shared.constants, receivers=shared.receivers, air=air, ranges=ranges, single_precision=single_precision)
+    evaluate = scorer.routes.of(shared.designs)
     with jax.default_matmul_precision("highest"):
-        routes, _ = route_evaluator(impedances, shared.constants)(
-            jnp.asarray(shared.theta, dtype=jnp.float32 if single_precision else jnp.float64))
+        routes, _ = evaluate(np.asarray(shared.theta, dtype=np.float64), need=False)
         material = MaterialState(tuple(design.surface_id for design in shared.designs), FourRoutes(*routes), shared.scattering,
                                  shared.constant_material)
-        found = DirectObjective(shared.constants, receivers=shared.receivers).evaluate(shared, material, need_derivative=False)
+        found = scorer.objective.evaluate(shared, material, need_derivative=False)
     if not found.estimable:
         raise ValueError("起點的六類搜尋目標估不出來，不能比裝置")
     score = PrecisionReading.model_validate({"objective_total": found.objective_total, "product_total": found.product_total,
@@ -629,10 +655,19 @@ def _require_same_input(sent: ReceivedFingerprints, reading: ScoreReading, devic
         raise ValueError(f"{words}那一邊收到的跟送出去的不是逐位相同：{'、'.join(wrong)}")
 
 
-def _score_values(opened: _Opened, gpu: BackendSettings, scorers: tuple[Scorer, Scorer], values: Values) -> None:
-    axis = opened.job.room.frequencies_hz
-    sweep = opened.solve(range(len(axis)), gpu, need=False)
-    shared = shared_score_input(opened.job, sweep)
+class StartSweep(NamedTuple):
+    """第 5 項在搜尋那個裝置上解好的起點：送進去的係數 [頻, 係數] 與全頻結果（連會動的那幾個係數的伴隨導數）。"""
+
+    coefficients: NDArray[np.complex128]
+    sweep: SweepResult
+
+
+def _score_values(opened: _Opened, gpu: BackendSettings, scorers: tuple[Scorer, Scorer], values: Values) -> StartSweep | None:
+    """回起點那一次全頻求解給搜尋第 0 步沿用；這一場沒講哪幾個係數會動就只解聲壓，沒有東西可沿用。"""
+    axis, job = opened.job.room.frequencies_hz, opened.job
+    active = None if job.moving is None else job.moving(opened.fixed)
+    sweep = opened.solve(range(len(axis)), gpu, need=active is not None, active=active)
+    shared = replace(shared_score_input(job, sweep), scorer=None if job.scorer is None else job.scorer(opened.fixed))
     values["frequency_count"] = len(shared.frequencies_hz)
     if shared.frequencies_hz != axis or _sha(shared.pressure) != _sha(sweep.pressure):
         raise ValueError(f"第 5 項只收顯卡自己算的全頻聲壓：要 {len(axis)} 個頻點逐位相同，收到 {len(shared.frequencies_hz)} 個；"
@@ -649,17 +684,20 @@ def _score_values(opened: _Opened, gpu: BackendSettings, scorers: tuple[Scorer, 
         gpu_categories=single.score.categories)
     values.update(comparison=comparison.model_dump(mode="json"), absolute_difference=comparison.absolute_difference)
     require_precision(comparison)
+    return None if active is None else StartSweep(opened.coefficients, sweep)
 
 
 # ---- 串起來 ----
 
 @dataclass(frozen=True, eq=False)
 class StartReport:
-    """通過的結果：證據、握著的固定模型，與求解物件裡開好的那個模型。用完要 ``held.close()``。"""
+    """通過的結果：證據、握著的固定模型、求解物件裡開好的那個模型，與搜尋第 0 步可以沿用的起點求解（明選處理器的沒有）。
+    用完要 ``held.close()``。"""
 
     check: StartCheck
     held: HeldModel
     model_id: str
+    start: StartSweep | None = None
 
 
 class _Recorder:
@@ -671,6 +709,7 @@ class _Recorder:
                         for number, name in CHECK_NAMES.items()}
         self.held: HeldModel | None = None
         self.cpu_verification: Values | None = None
+        self.start: StartSweep | None = None
 
     def check(self) -> StartCheck:
         return StartCheck(
@@ -720,7 +759,11 @@ def _device_steps(recorder: _Recorder, opened: _Opened, scorers: tuple[Scorer, S
             raise StartRefused(f"明選 CPU 的正確性驗證不過：{exc}", recorder.check(), 4) from exc
         return
     recorder.step(4, lambda values: _solve_values(opened, gpu, values))
-    recorder.step(5, lambda values: _score_values(opened, gpu, scorers, values), "同一份全頻聲壓的六類搜尋目標在登記尺內")
+
+    def scored(values: Values) -> None:
+        recorder.start = _score_values(opened, gpu, scorers, values)
+
+    recorder.step(5, scored, "同一份全頻聲壓的六類搜尋目標在登記尺內")
 
 
 def run_start_checks(job: StartJob, *, build: Callable[[], FixedModel], root: ManagedRoot | None, solver: DirectSolver,
@@ -747,7 +790,7 @@ def run_start_checks(job: StartJob, *, build: Callable[[], FixedModel], root: Ma
         opened = _Opened(job, held.model, job.coefficients(held.model), solver, solver.open_model(held.model))
         with lease():
             _device_steps(recorder, opened, (gpu_score, cpu_score))
-        return StartReport(recorder.check(), held, opened.model_id)
+        return StartReport(recorder.check(), held, opened.model_id, recorder.start)
     except BaseException:
         if opened is not None:
             solver.close_model(opened.model_id)

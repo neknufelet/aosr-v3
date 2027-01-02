@@ -42,10 +42,10 @@ from aosr.gradient.descent import (
 from aosr.gradient.direct_cache import HeldModel, ManagedRoot, cache_key, hold_fixed_model
 from aosr.gradient.direct_checks import StartCheck as FullStartCheck
 from aosr.gradient.direct_checks import (
-    GradientQuestion, SizeSlopes, StartJob, gradient_question, require_start_check, run_start_checks, sample_frequencies,
+    GradientQuestion, RoomScorer, SizeSlopes, StartJob, StartSweep, gradient_question, require_start_check, run_start_checks, sample_frequencies,
 )
 from aosr.gradient.direct_cuts import layers_at, wall_cuts
-from aosr.gradient.direct_objective import DirectObjective, DirectScore, FourRoutes, MaterialState
+from aosr.gradient.direct_objective import DirectScore, FourRoutes, MaterialState
 from aosr.gradient.direct_plan import SearchInputs, SearchSetup, planned, reachable_targets
 from aosr.gradient.direct_reach import MaterialReach, scheme_reach
 from aosr.gradient.export_materials import checked_design_identity, materials_from_surfaces
@@ -54,7 +54,7 @@ from aosr.gradient.fixed_surfaces import ranged_starts
 from aosr.gradient.folder_files import LEDGER_FILE, PREFLIGHT_FILE, RESULT_FILE
 from aosr.gradient.gpu import Device
 from aosr.gradient.impedance_angles import (
-    design_materials, design_scattering, design_scattering_overrides, four_route_impedances, route_evaluator,
+    Pullback, design_materials, design_scattering, design_scattering_overrides,
 )
 from aosr.gradient.material_gradient_ledger import DirectModel, MaterialGradientHeader, header_for
 from aosr.gradient.result_documents import (
@@ -197,15 +197,18 @@ def gpu_compute(threads: int, *, should_stop: StopCheck | None) -> Compute:
 # ---- 目標函式 ----
 
 class DirectEngine:
-    """一間房開好的固定模型：同一場所有求值共用一份網格、矩陣與六類評分的編譯。用完要 :meth:`close`。"""
+    """一間房開好的固定模型：同一場所有求值共用一份網格、矩陣，與逐片阻抗、六類評分的編譯（``scorer``）。用完要 :meth:`close`。
 
-    def __init__(self, plan: SearchPlan, held: HeldModel, solver: DirectSolver, model_id: str, compute: Compute) -> None:
+    ``solved`` 是解過的點；開跑前第 5 項已經把起點整條頻軸解好的，先放著求解結果，第一次問到那一點才評分。"""
+
+    def __init__(self, plan: SearchPlan, held: HeldModel, solver: DirectSolver, model_id: str, compute: Compute,
+                 scorer: Callable[[FixedModel], RoomScorer] | None = None) -> None:
         self.plan, self.compute, self.fixed = plan, compute, held.model
         self.frequencies_hz = plan.geometry.frequencies_hz
         self._held, self._solver, self._model_id = held, solver, model_id
-        self.solved: dict[tuple[tuple[SurfaceDesign, ...], bytes], _Solved] = {}
+        self.solved: dict[tuple[tuple[SurfaceDesign, ...], bytes], _Solved | StartSweep] = {}
         self.layout = slab_layout(plan, held.model)
-        self.score = DirectObjective(plan.six, receivers=held.model.receiver_keys)
+        self.scorer = room_scorer(plan, held.model, compute.device) if scorer is None else scorer(held.model)
 
     @property
     def model_digest(self) -> str:
@@ -231,6 +234,11 @@ class DirectEngine:
             model_id=self._model_id, frequencies_hz=self.frequencies_hz, frequency_unit="Hz", sources=fixed.source_keys,
             receivers=fixed.receiver_keys, coefficient_keys=fixed.coefficient_keys, coefficient_units=fixed.coefficient_units,
             coefficients=coefficients, need_derivative=need_derivative, backend=self.compute.backend, active_coefficients=active))
+
+
+def room_scorer(plan: SearchPlan, fixed: FixedModel, device: Device) -> RoomScorer:
+    """這一場的評分編譯：顯卡工作的材料四路阻抗用單精度，六類評分一律雙精度。"""
+    return RoomScorer(plan.six, receivers=fixed.receiver_keys, air=plan.air, ranges=plan.ranges, single_precision=device == "gpu")
 
 
 def slab_layout(plan: SearchPlan, fixed: FixedModel) -> SlabLayout:
@@ -373,9 +381,7 @@ class DirectChainObjective:
         self.materials = DirectMaterials(plan, engine.layout, designs)
         self._still = _locked(designs)
         self._still[list(self.materials.frozen)] = True
-        self._single = engine.compute.device == "gpu"
-        self._routes = route_evaluator(
-            four_route_impedances(designs, plan.six, air=plan.air, ranges=plan.ranges, single_precision=self._single), plan.six)
+        self._routes = engine.scorer.routes.of(designs)
         self._looks = _looks(plan, designs)
         self.solves = 0
 
@@ -395,6 +401,9 @@ class DirectChainObjective:
         values, solved = np.asarray(theta, dtype=np.float64), self.engine.solved
         key = self.designs, values.tobytes()
         found = solved.get(key)
+        if isinstance(found, StartSweep):
+            with self.engine.compute.lease():
+                found = solved[key] = self._from_start(values, found)
         if found is None or (need and found.slope is None):
             with self.engine.compute.lease():
                 again = self._solve(values, need=need)
@@ -407,17 +416,30 @@ class DirectChainObjective:
         # 只算這一點真的會動的係數；每一點重看一次，換樣板、換材料之後會動的就不同，不沿用起點那一份。
         found = engine.sweep(coefficients.coefficients, need_derivative=need, active=coefficients.moving_coefficients if need else None)
         self.solves += 1
+        return self._scored(theta, found, coefficients, columns, need=need)
+
+    def _from_start(self, theta: NDArray[np.float64], start: StartSweep) -> _Solved:
+        """起點在開跑前第 5 項已經整條頻軸解過（連伴隨）：只評分，不再解。送進去的係數與算了哪幾個導數要跟這裡會送的逐位相同。"""
+        coefficients, columns = self.materials.evaluate(theta, derivative=True)
+        derivatives = start.sweep.active_derivatives
+        if (start.coefficients.tobytes() != coefficients.coefficients.tobytes() or derivatives is None
+                or not np.array_equal(derivatives.mask, coefficients.moving_coefficients)):
+            raise ValueError("開跑前解好的起點跟搜尋第 0 步要解的不是同一題，不沿用")
+        return self._scored(theta, start.sweep, coefficients, columns, need=True)
+
+    def _scored(self, theta: NDArray[np.float64], found: SweepResult, coefficients: SweepCoefficients, columns: tuple[int, ...], *,
+                need: bool) -> _Solved:
         with jax.default_matmul_precision("highest"):
-            routes, pullback = self._routes(jnp.asarray(theta, dtype=jnp.float32 if self._single else jnp.float64))
+            routes, pullback = self._routes(theta, need=need)
             state = MaterialState(tuple(design.surface_id for design in self.designs), FourRoutes(*routes), *self._looks)
-            score = engine.score.evaluate(found, state, need_derivative=need)
-            slope = self._slope(score, coefficients, columns, pullback) if need else None
+            score = self.engine.scorer.objective.evaluate(found, state, need_derivative=need)
+            slope = None if pullback is None else self._slope(score, coefficients, columns, pullback)
         note = SolveNote(found.worst_residual, max(found.refinement_steps))
         aux = SolvedAux(score.aux.categories, score.aux.objective_total, score.aux.product_total, note)
         return _Solved((score.aux.objective_total, aux), slope)
 
     def _slope(self, score: DirectScore, coefficients: SweepCoefficients, columns: tuple[int, ...],
-               pullback: Callable[[Sequence[NDArray[np.complex128]]], NDArray[np.float64]]) -> KinkedGradient:
+               pullback: Pullback) -> KinkedGradient:
         """兩條路加起來：係數那一條分成平滑的與材料面左右各一格，阻抗那一條都是平滑的。
 
         係數那一支算出的總深範圍（``depth_windows``）與不准連續動的格一起交出去，找法每一次試走都守。"""
@@ -492,6 +514,18 @@ class Prepared(NamedTuple):
     engine: DirectEngine
 
 
+def once[T](make: Callable[[FixedModel], T]) -> Callable[[FixedModel], T]:
+    """同一場只有一個固定模型：第一次問到才建，之後都交同一份（前檢各項與搜尋不各編各的）。"""
+    made: list[T] = []
+
+    def get(fixed: FixedModel) -> T:
+        if not made:
+            made.append(make(fixed))
+        return made[0]
+
+    return get
+
+
 @contextmanager
 def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Callable[[int], None]) -> Iterator[Prepared]:
     """開跑請求 → 前檢過了的一場；離開時放掉分解資源與快取的使用登記。任何一項不過都不會有專案檔。``root`` 是搜尋資料夾要放的地方。"""
@@ -502,8 +536,16 @@ def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Ca
     plan = search_plan(scheme_from_document(json.loads(content)), request, source_version=source)
     theta, solver, looks = start_theta(plan.setup), DirectSolver(), _looks(plan, plan.designs)
 
+    @once
     def materials(fixed: FixedModel) -> DirectMaterials:
         return DirectMaterials(plan, slab_layout(plan, fixed), plan.designs)
+
+    @once
+    def scorer(fixed: FixedModel) -> RoomScorer:
+        return room_scorer(plan, fixed, compute.device)
+
+    def moving(fixed: FixedModel) -> NDArray[np.bool_]:
+        return materials(fixed).evaluate(theta, derivative=True)[0].moving_coefficients
 
     def coefficients(fixed: FixedModel) -> NDArray[np.complex128]:
         return materials(fixed).evaluate(theta, derivative=False)[0].coefficients
@@ -515,11 +557,13 @@ def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Ca
         device=compute.device, room=plan.geometry, rules=plan.rules, reach=plan.reach(), density_kg_m3=plan.air.air_density_kg_m3,
         program_fingerprint=program, settings=_settings_seen(plan.setup, request.purpose), constants=plan.six, designs=plan.designs,
         theta=tuple(theta.tolist()), coefficients=coefficients, slopes=slopes, scattering=looks.scattering,
-        constant_material=looks.constant_material, cpu=compute.cpu, gpu=compute.gpu)
+        constant_material=looks.constant_material, cpu=compute.cpu, gpu=compute.gpu, moving=moving, scorer=scorer)
     cache = None if request.model_cache is None else ManagedRoot(Path(request.model_cache), request.may_clean_cache)
     try:
         found = run_start_checks(job, build=lambda: _build(plan), root=cache, solver=solver, lease=compute.lease, on_step=on_step)
-        engine = DirectEngine(plan, found.held, solver, found.model_id, compute)
+        engine = DirectEngine(plan, found.held, solver, found.model_id, compute, scorer)
+        if found.start is not None:
+            engine.solved[plan.designs, theta.tobytes()] = found.start
         try:
             project = _project(request, plan, engine, root=root, source=source, program=program,
                                check=_short_check(found.check, time.perf_counter() - clock))
