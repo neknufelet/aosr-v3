@@ -393,7 +393,8 @@ window.durationWords = (seconds) => {
     const pending = (async () => {
       const [search, gradient, runs] = await Promise.all([ask("/api/search-jobs"), ask("/api/gradient/jobs"),
         onInputPage() ? null : ask("/api/runs")]);  // 輸入頁自己在問、而且問得更勤（app.js 的 poll），不重複問
-      calcSeen = {runs: runs?.running || [], at: Date.now()};
+      // 這一次沒問到（逾時、斷線、回錯）不等於沒在算：留著上一次問到的，不拆掉停止鈕、不丟掉鍵盤焦點，下一輪再問（#2284）。
+      if (runs) calcSeen = {runs: runs.running || [], at: Date.now()};
       if (search?.jobs) window.aosrSearchJobs = search.jobs;  // 04「這一間」認得出這一間搜擺位的細算結果（app.js）
       window.aosrGradientListing = [gradient, number];
       window.finishSteps?.listed(gradient, number);
