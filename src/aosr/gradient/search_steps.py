@@ -3,6 +3,8 @@
 這裡只看一份 :class:`GradientProblem`（設計清單、設定、目標函式、帳本標頭、換樣板要的材料），不管目標函式背後怎麼求解：
 直接求解的 ``direct_start`` 用它，舊流程的 ``run`` 也還用同一份。重建目標、核輸入身分由那兩邊各自做。
 帳本標頭是直接求解那一版（v8）時，換樣板帳本寫 v5、結果寫 v10／v11，並從兩本帳的每一列取整場最大殘差與最多修正步數。
+
+前段停在哪裡就從哪裡接（#2217）：連續下降每走完一步就落帳，接續從最後一步往下走；取規格那一點記了就不重取，只重做沒收好的重調。
 """
 from __future__ import annotations
 
@@ -11,6 +13,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple, Protocol, cast
 
+import jax
+import numpy as np
 from pydantic import TypeAdapter
 
 from aosr.config.material_gradient import MOUNT_ON_WALL, MOUNT_RIGID, MaterialGradientSettings, Mount, is_fixed_target
@@ -18,18 +22,20 @@ from aosr.geometry.patch_keys import BoundaryKey, material_keys, named_materials
 from aosr.geometry.shoebox import Wall
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.descent import (
-    COMPONENT_NAMES, ChainObjective, FloatVector, StopCheck, SurfaceDesign, Unestimable, baseline_theta, check_stop,
-    depth_limits, design_bounds, design_names, estimable, is_feasible, objective_reading, point_score, projected_descent,
-    retune_cavities, snap_to_specs, solve_note, split_extras,
+    COMPONENT_NAMES, ChainObjective, DescentProgress, FloatVector, KinkedObjective, ObjectiveAux, SolvedAux, StopCheck, SurfaceDesign,
+    Unestimable, baseline_theta, check_stop, depth_limits, design_bounds, design_names, estimable, is_feasible, objective_reading,
+    projected_descent, retune_cavities, snap_to_specs, solve_note, split_extras, value_and_slope,
 )
 from aosr.gradient.descent_stop import rule_conflict
 from aosr.gradient.export_materials import design_digest, material_digest
+from aosr.gradient.extra_depth import KinkedGradient
 from aosr.gradient.fixed_surfaces import designs_with_max_depths, designs_with_ranges, fixed_targets_of, ranged_starts
 from aosr.gradient.folder_files import LEDGER_FILE, RESULT_FILE, STOP_FILE, TEMPLATES_FILE
 from aosr.gradient.matching_floor import floor_state
 from aosr.gradient.material_gradient_ledger import (
     DIRECT_LEDGER_VERSION, LEDGER_VERSION, LEGACY_LEDGER_VERSION, OLD_RULER_LEDGER_VERSION, OLD_RULER_RERUN_TEXT, MaterialGradientHeader,
-    MaterialGradientRow, SolvedRow, append_rows, descent_rows, read_ledger, snap_row, trim_partial_tail, truncate_rows, write_ledger,
+    MaterialGradientRow, SolvedRow, append_rows, close_descent, descent_rows, read_ledger, snap_row, trim_partial_tail, truncate_rows,
+    walked, walking_row, write_ledger,
 )
 from aosr.gradient.material_gradient_loop import LoopResult, resume_rounds, run_rounds
 from aosr.gradient.result_documents import (
@@ -78,36 +84,96 @@ def stop_requested(folder: Path) -> StopCheck:
     return marker.exists
 
 
-def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | None) -> FloatVector:
-    """連續下降、取規格、重調三段，各自整段算完才寫成一批；回重調完的可行 θ（逐位等於帳本前段最後一列）。
-    起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
-    designs, settings, objective, header = problem.designs, problem.settings, problem.objective, problem.header
-    enter(should_stop, "descent")
-    descent = projected_descent(objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs), settings.descent,
-                                limits=depth_limits(designs), should_stop=should_stop, tied_cells=tied_cells(designs, header.ties))
-    if not descent.steps:
-        raise Unestimable(descent.stop_reason)
-    append_rows(path, header, descent_rows(descent, "descent", 0))
+def _pre_loop(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
+              rows: Sequence[MaterialGradientRow] = ()) -> FloatVector:
+    """連續下降、取規格、重調三段；回重調完的可行 θ（逐位等於帳本前段最後一列）。``rows`` 是帳本裡已經記好、要接著用的前段列。
+
+    連續下降每走完一步就落帳（#2217），取規格一列、重調整段算完才寫成一批。換了行程重算同一點，顯卡的末幾位會不同，
+    所以已經記了分數的那一點不再另給分數，照帳本記的（:func:`_as_recorded`）。"""
+    designs, settings, header = problem.designs, problem.settings, problem.header
+    walked_rows = tuple(row for row in rows if row.phase == "descent")
+    if not walked_rows or walked_rows[-1].stop_reason is None:
+        enter(should_stop, "descent")
+        walked_rows = _walk(problem, path, should_stop, walked(walked_rows))
     enter(should_stop, "retune")
-    snapped = snap_to_specs(descent.theta, designs, header.ties)
-    check_stop(should_stop)
-    clock = time.perf_counter()
-    value, aux = point_score(objective, snapped.theta)
-    if not estimable(value, aux):
-        raise Unestimable("取規格不可估：取規格點當不可行，不寫列")
-    reading = objective_reading(aux)
-    append_rows(path, header, (snap_row(snapped, float(value), reading.screening_total, reading.components,
-                                        time.perf_counter() - clock, len(descent.steps), breached=floor_state(aux),
-                                        solve=solve_note(aux)),))
-    retune = retune_cavities(objective, snapped.theta, designs, settings, should_stop=should_stop, ties=header.ties)
+    snapped = next((row for row in rows if row.phase == "snap"), None) or _snap(problem, path, should_stop, walked_rows)
+    retune = retune_cavities(_as_recorded(problem.objective, snapped), np.asarray(snapped.theta(), dtype=_precision(problem)), designs, settings,
+                             should_stop=should_stop, ties=header.ties)
     if not retune.steps:
         raise Unestimable("重調不可估：起點當不可行，不寫列")
-    append_rows(path, header, descent_rows(retune, "retune", len(descent.steps) + 1))
+    append_rows(path, header, descent_rows(retune, "retune", snapped.step + 1))
     return retune.theta
 
 
-def _fresh(problem: GradientProblem, path: Path, should_stop: StopCheck | None) -> LoopResult:
-    theta = _pre_loop(problem, path, should_stop)
+def _walk(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
+          done: DescentProgress | None) -> tuple[MaterialGradientRow, ...]:
+    """連續下降：每走完一步就原子落帳一列，走完把這一段收好；``done`` 是帳本裡已經走好的那幾步，從它往下走、一步都不重算。
+    起點照標頭記的可調範圍投影（#1199，``baseline_theta`` 的 ``ranged``；開跑與接續都從 ``project.json`` 重建到這裡）。"""
+    designs, header = problem.designs, problem.header
+    found = projected_descent(problem.objective, baseline_theta(designs, ranged_starts(designs, header.ranges)), design_bounds(designs),
+                              problem.settings.descent, limits=depth_limits(designs), should_stop=should_stop,
+                              tied_cells=tied_cells(designs, header.ties), resume=done,
+                              on_step=lambda now: append_rows(path, header, (walking_row(now),)))
+    if not found.steps:
+        raise Unestimable(found.stop_reason)
+    rows = descent_rows(found, "descent", 0)
+    close_descent(path, header, rows)
+    return rows
+
+
+def _snap(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
+          walked_rows: Sequence[MaterialGradientRow]) -> MaterialGradientRow:
+    """取規格那一點：分數連斜率一次算好（#2286），接著的重調第 0 步就是這一點，不必再解一次；寫一列、交回那一列。"""
+    last, header = walked_rows[-1], problem.header
+    snapped = snap_to_specs(np.asarray(last.theta(), dtype=_precision(problem)), problem.designs, header.ties)
+    check_stop(should_stop)
+    clock = time.perf_counter()
+    (value, aux), _ = value_and_slope(_as_recorded(problem.objective, last), snapped.theta)
+    if not estimable(value, aux):
+        raise Unestimable("取規格不可估：取規格點當不可行，不寫列")
+    reading = objective_reading(aux)
+    row = snap_row(snapped, float(value), reading.screening_total, reading.components, time.perf_counter() - clock, len(walked_rows),
+                   breached=floor_state(aux), solve=solve_note(aux))
+    append_rows(path, header, (row,))
+    return row
+
+
+def _precision(problem: GradientProblem) -> np.dtype:
+    """前段的 θ 是哪一種精度：跟起點同一個（帳本記得下每一位，讀回來再換回去）。"""
+    return baseline_theta(problem.designs, ranged_starts(problem.designs, problem.header.ranges)).dtype
+
+
+def _as_recorded(objective: ChainObjective, row: MaterialGradientRow) -> ChainObjective:
+    """帳本 ``row`` 那一點已經有分數了：再問到同一點（要斜率）時，分數、分項與超線旗標照帳本那一列，只有斜率是新算的。
+
+    同一個行程裡兩次本來就逐位相同；接續換了行程，顯卡重算的末幾位會不同，帳本裡同一點不准有兩個分數。平滑目標原樣交回。"""
+    if not isinstance(objective, KinkedObjective):
+        return objective
+    place, (value, _, components) = np.asarray(row.theta(), dtype=np.float64).tobytes(), row.scores()
+    # 帳本的數字照雙精度放回去，不經 JAX：行程沒開雙精度時它會降精度，跟帳本那一列就對不上。
+    given = cast("list[jax.Array]", [np.asarray(number, dtype=np.float64) for number in (value, *components[3:])])
+
+    def recorded(theta: FloatVector, found: tuple[jax.Array, ObjectiveAux]) -> tuple[jax.Array, ObjectiveAux]:
+        aux = found[1]
+        if not isinstance(aux, SolvedAux) or not estimable(*found) or np.asarray(theta, dtype=np.float64).tobytes() != place:
+            return found
+        score, *costs, objective_total, product_total = given
+        categories = aux.categories._replace(
+            **dict(zip(aux.categories._fields[:6], costs, strict=True)), low_frequency_axes=cast(jax.Array, np.asarray(components[:3])),
+            objective_total=objective_total, product_total=product_total,
+            matching_floor_breached=cast(jax.Array, np.asarray(row.matching_floor_breached is True)))
+        return score, aux._replace(categories=categories, objective_total=objective_total, product_total=product_total)
+
+    def evaluate(theta: FloatVector) -> tuple[tuple[jax.Array, ObjectiveAux], KinkedGradient]:
+        found, slope = objective.evaluate(theta)
+        return recorded(theta, found), slope
+
+    return KinkedObjective(evaluate, lambda theta: recorded(theta, objective(theta)))
+
+
+def _fresh(problem: GradientProblem, path: Path, should_stop: StopCheck | None,
+           rows: Sequence[MaterialGradientRow] = ()) -> LoopResult:
+    theta = _pre_loop(problem, path, should_stop, rows)
     return run_rounds(problem.objective, theta, problem.designs, problem.settings, path, problem.header,
                       should_stop=should_stop)
 
@@ -133,8 +199,16 @@ def _resume(problem: GradientProblem, path: Path, should_stop: StopCheck | None)
     if pre_loop_complete(rows):
         return resume_rounds(problem.objective, problem.designs, problem.settings, path, problem.header,
                              should_stop=should_stop)
-    truncate_rows(path, problem.header, 0)
-    return _fresh(problem, path, should_stop)
+    kept = _usable(rows)
+    if len(kept) != len(rows):
+        truncate_rows(path, problem.header, len(kept))
+    return _fresh(problem, path, should_stop, kept)
+
+
+def _usable(rows: Sequence[MaterialGradientRow]) -> Sequence[MaterialGradientRow]:
+    """前段沒走完的帳本裡接得下去的列：取規格那一列之後沒收好的重調整段重做；舊程式斷電留下、沒記偏導的半段下降從起點重走。"""
+    kept = [row for row in rows if row.phase != "retune"]
+    return () if kept and kept[-1].phase == "descent" and kept[-1].stop_reason is None and walked(kept) is None else kept
 
 
 def template_start(header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> TemplateStart:

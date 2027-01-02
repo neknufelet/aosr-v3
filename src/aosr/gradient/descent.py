@@ -110,6 +110,8 @@ def estimable(value: jax.Array, aux: ObjectiveAux) -> bool:
 
 FloatVector = NDArray[np.floating]
 StopCheck = Callable[[], bool]
+# 一段下降每走完一步叫一次（起點也算一步）；要寫哪裡是外層的事，這裡不認得帳本。
+type StepWatch = Callable[[DescentProgress], None]
 
 
 class Unestimable(ValueError):
@@ -205,6 +207,18 @@ class DescentResult(NamedTuple):
     evaluations: int
     unestimable_trials: int = 0
     decisions: tuple[TrialDecision, ...] = ()
+
+
+class DescentProgress(NamedTuple):
+    """一段下降走到一半：到目前為止的每一步、最後那一步的偏導，與到那一步為止求了幾次、幾次不可估（#2217）。
+
+    從這裡接著走（``resume``）不必再求任何一步：下一步的試探點只看最後那一步的 θ、值、步長、超線旗標與這條偏導。
+    平滑目標的那條梯度放在 ``slope.direct``（雙精度存得下每一位），沒有界面。"""
+
+    steps: tuple[DescentStep, ...]
+    slope: KinkedGradient
+    evaluations: int
+    unestimable_trials: int
 
 
 class DepthLimit(NamedTuple):
@@ -620,13 +634,17 @@ class _Trial[ThetaT](NamedTuple):
 
 
 class _Walk[ThetaT, GradientT](NamedTuple):
-    """下降迴圈要的四件事。平滑目標與直解各有一份，停止、早停、驗收與計數都在 :func:`_walk_down` 同一段。"""
+    """下降迴圈要的幾件事。平滑目標與直解各有一份，停止、早停、驗收與計數都在 :func:`_walk_down` 同一段。
+
+    ``slope`` 把偏導換成紀錄的樣子，``recall`` 把紀錄裡的（θ, 偏導）換回這條路自己用的型別，接著走時用。"""
 
     start: ThetaT
     evaluate: Callable[[ThetaT], tuple[tuple[jax.Array, ObjectiveAux], GradientT]]
     finite: Callable[[GradientT], bool]
     norm: Callable[[ThetaT, GradientT], float]
     propose: Callable[[ThetaT, GradientT, float], tuple[_Trial[ThetaT], bool]]  # 第二格：值不值得求值
+    slope: Callable[[GradientT], KinkedGradient]
+    recall: Callable[[tuple[float, ...], KinkedGradient], tuple[ThetaT, GradientT]]
 
 
 def _smooth_walk(objective: ChainObjective, theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],
@@ -646,9 +664,15 @@ def _smooth_walk(objective: ChainObjective, theta0: jax.Array | FloatVector, bou
         overflowed = not bool(jnp.all(jnp.isfinite(moved))) and not predicted < 0.0
         return _Trial(candidate, predicted), not still and not overflowed
 
+    def recall(theta: tuple[float, ...], slope: KinkedGradient) -> tuple[jax.Array, jax.Array]:
+        if slope.interfaces or slope.spans or slope.pinned:
+            raise TypeError("平滑目標接著走要一條梯度，紀錄裡是帶左右斜率的")
+        return jnp.asarray(theta, dtype=start.dtype), jnp.asarray(slope.direct, dtype=start.dtype)
+
     return _Walk(start, tied_evaluator(compiled_evaluator(objective), tied_cells),
                  lambda gradient: bool(np.all(np.isfinite(np.asarray(gradient)))),
-                 lambda theta, gradient: _projected_gradient_norm(theta, gradient, lower, upper, limits), propose)
+                 lambda theta, gradient: _projected_gradient_norm(theta, gradient, lower, upper, limits), propose,
+                 lambda gradient: KinkedGradient(np.asarray(gradient, dtype=np.float64)), recall)
 
 
 def _direct_walk(objective: KinkedObjective, theta0: jax.Array | FloatVector, bounds: tuple[FloatVector, FloatVector],
@@ -684,52 +708,60 @@ def _direct_walk(objective: KinkedObjective, theta0: jax.Array | FloatVector, bo
         found = step(theta, gradient, trial)
         return _Trial(found.theta, found.predicted, found), found.predicted < 0.0
 
+    def recall(theta: tuple[float, ...], slope: KinkedGradient) -> tuple[FloatVector, KinkedGradient]:
+        return np.asarray(theta, dtype=np.float64), checked_kinks(slope, len(theta))
+
     return _Walk(start, evaluate, lambda gradient: gradient.finite(),
-                 lambda theta, gradient: float(np.linalg.norm(step(theta, gradient, smallest).theta - theta)) / smallest, propose)
+                 lambda theta, gradient: float(np.linalg.norm(step(theta, gradient, smallest).theta - theta)) / smallest, propose,
+                 lambda gradient: gradient, recall)
 
 
 def _descend(objective: ChainObjective, theta0: jax.Array | FloatVector,
              bounds: tuple[FloatVector, FloatVector], settings: DescentSettings, *,
              max_steps: int, stop_on_gradient: bool, limits: Sequence[DepthLimit] = (),
              should_stop: StopCheck | None = None, tied_cells: Cells = (),
-             improvement_stop: float | None = None) -> DescentResult:
+             improvement_stop: float | None = None, on_step: StepWatch | None = None,
+             resume: DescentProgress | None = None) -> DescentResult:
     """平滑目標與直解共用的一段下降：只有「怎麼提試探點」不同，停止與驗收是同一段程式。"""
     limits = tuple(limits)
     gradient_stop = settings.gradient_norm_stop if stop_on_gradient else None
     if isinstance(objective, KinkedObjective):
         return _walk_down(_direct_walk(objective, theta0, bounds, limits, tied_cells, smallest=settings.min_step), settings,
-                          max_steps, gradient_stop, improvement_stop, tied_cells, should_stop)
+                          max_steps, gradient_stop, improvement_stop, tied_cells, should_stop, on_step, resume)
     return _walk_down(_smooth_walk(objective, theta0, bounds, limits, tied_cells, skip_still=not stop_on_gradient), settings,
-                      max_steps, gradient_stop, improvement_stop, tied_cells, should_stop)
+                      max_steps, gradient_stop, improvement_stop, tied_cells, should_stop, on_step, resume)
 
 
 def _walk_down[ThetaT: (jax.Array, FloatVector), GradientT](
         walk: _Walk[ThetaT, GradientT], settings: DescentSettings, max_steps: int, gradient_stop: float | None,
-        improvement_stop: float | None, tied_cells: Cells, should_stop: StopCheck | None) -> DescentResult:
+        improvement_stop: float | None, tied_cells: Cells, should_stop: StopCheck | None,
+        on_step: StepWatch | None, resume: DescentProgress | None) -> DescentResult:
     check_tied_equal(np.asarray(walk.start), tied_cells, "下降起點")
+    steps: list[DescentStep] = []
+    evaluations = unestimable_trials = 0
 
-    def record(index: int, theta: ThetaT, value: jax.Array, aux: ObjectiveAux,
-               gradient: GradientT, step: float, seconds: float) -> DescentStep:
-        check_tied_equal(np.asarray(theta), tied_cells, f"下降第 {index} 步")
-        return _descent_step(index, theta, value, aux, walk.norm(theta, gradient), step, seconds)
+    def arrive(theta: ThetaT, value: jax.Array, aux: ObjectiveAux, gradient: GradientT, step: float, seconds: float) -> None:
+        check_tied_equal(np.asarray(theta), tied_cells, f"下降第 {len(steps)} 步")
+        steps.append(_descent_step(len(steps), theta, value, aux, walk.norm(theta, gradient), step, seconds))
+        if on_step is not None:
+            on_step(DescentProgress(tuple(steps), walk.slope(gradient), evaluations, unestimable_trials))
 
-    check_stop(should_stop)
-    clock = time.perf_counter()
-    theta = walk.start
-    (value, aux), gradient = walk.evaluate(theta)
-    evaluations = 1
-    if not estimable(value, aux) or not walk.finite(gradient):
-        return DescentResult(np.asarray(theta), (), STOP_UNESTIMABLE, 0.0, evaluations)
-    unestimable_trials = 0
-    steps = [record(0, theta, value, aux, gradient, 0.0, time.perf_counter() - clock)]
+    if resume is None:
+        check_stop(should_stop)
+        clock = time.perf_counter()
+        theta = walk.start
+        (value, aux), gradient = walk.evaluate(theta)
+        evaluations = 1
+        if not estimable(value, aux) or not walk.finite(gradient):
+            return DescentResult(np.asarray(theta), (), STOP_UNESTIMABLE, 0.0, evaluations)
+        arrive(theta, value, aux, gradient, 0.0, time.perf_counter() - clock)
+    else:
+        theta, gradient = _resumed(walk, resume)
+        steps += resume.steps
+        evaluations, unestimable_trials = resume.evaluations, resume.unestimable_trials
     decisions: list[TrialDecision] = []
-    trial = 0.0
-    reason: StopReason
-    while True:
-        ended = descent_ended(steps, max_steps, gradient_stop, improvement_stop)
-        if ended is not None:
-            reason = ended
-            break
+    trial = steps[-1].step_size  # 最後收下的那一步試的步長；只有起點那一步是 0
+    while (reason := descent_ended(steps, max_steps, gradient_stop, improvement_stop)) is None:
         clock = time.perf_counter()
         # 上一步接受的步長就是帳本那一列記的步長；這一段還沒走過步（只有起點那一列）是 None。
         trial = first_trial(settings, steps[-1].step_size if len(steps) > 1 else None)
@@ -741,20 +773,11 @@ def _walk_down[ThetaT: (jax.Array, FloatVector), GradientT](
                 trial = settings.backtracked(trial)
                 continue
             check_stop(should_stop)
-            (new_value, new_aux), new_gradient = walk.evaluate(proposal.theta)
+            (value, aux), new_gradient = walk.evaluate(proposal.theta)
             evaluations += 1
-            # 投影弧上的 Armijo：梯度乘實際位移。投到凸集合上的位移跟梯度的內積不大於零（投影的性質），
-            # 所以右邊不大於舊值；只守盒界時每一格位移與梯度異號或為零。直解的預測變化照淨位移選邊，只收小於零的試探。
-            outcome: TrialOutcome
-            if not (estimable(new_value, new_aux) and walk.finite(new_gradient)):  # 3b 11：梯度非有限也退步
-                unestimable_trials += 1
-                outcome = TRIAL_UNESTIMABLE
-            elif crosses_matching_floor(aux, new_aux):  # 6-25：沒超線的位置不走進聲道匹配超線（CPU 排名會淘汰），旗標見 matching_floor。
-                outcome = TRIAL_CROSSES_FLOOR
-            else:
-                enough = float(new_value) <= float(value) + settings.armijo_constant * proposal.predicted
-                outcome = TRIAL_ACCEPTED if enough else TRIAL_TOO_SMALL
-            _note(decisions, len(steps), trial, proposal, float(new_value), outcome)
+            outcome = _trial_outcome(steps[-1], value, aux, walk.finite(new_gradient), settings.armijo_constant * proposal.predicted)
+            unestimable_trials += outcome == TRIAL_UNESTIMABLE
+            _note(decisions, len(steps), trial, proposal, float(value), outcome)
             accepted = outcome == TRIAL_ACCEPTED
             if accepted:
                 break
@@ -762,9 +785,33 @@ def _walk_down[ThetaT: (jax.Array, FloatVector), GradientT](
         if not accepted:
             reason = STOP_STEP
             break
-        theta, value, aux, gradient = proposal.theta, new_value, new_aux, new_gradient
-        steps.append(record(len(steps), theta, value, aux, gradient, trial, time.perf_counter() - clock))
+        theta, gradient = proposal.theta, new_gradient
+        arrive(theta, value, aux, gradient, trial, time.perf_counter() - clock)
     return DescentResult(np.asarray(theta), tuple(steps), reason, trial, evaluations, unestimable_trials, tuple(decisions))
+
+
+def _trial_outcome(last: DescentStep, value: jax.Array, aux: ObjectiveAux, finite: bool, enough_by: float) -> TrialOutcome:
+    """一個試探點收不收：``last`` 是現在站的那一步，``enough_by`` 是投影弧上 Armijo 要求的變化（係數乘預測變化）。
+
+    梯度乘實際位移：投到凸集合上的位移跟梯度的內積不大於零（投影的性質），所以右邊不大於舊值；只守盒界時每一格位移與梯度
+    異號或為零。直解的預測變化照淨位移選邊，只收小於零的試探。"""
+    if not (estimable(value, aux) and finite):  # 3b 11：梯度非有限也退步
+        return TRIAL_UNESTIMABLE
+    if crosses_matching_floor(last.matching_floor_breached, floor_state(aux)):  # 6-25：沒超線的位置不走進聲道匹配超線（CPU 排名會淘汰），旗標見 matching_floor。
+        return TRIAL_CROSSES_FLOOR
+    return TRIAL_ACCEPTED if float(value) <= last.value + enough_by else TRIAL_TOO_SMALL
+
+
+def _resumed[ThetaT, GradientT](walk: _Walk[ThetaT, GradientT], resume: DescentProgress) -> tuple[ThetaT, GradientT]:
+    """從紀錄接著走的那一點與它的偏導；紀錄是空的、起點跟這一次的不是逐位同一點、或偏導不是有限數，都不接。"""
+    if not resume.steps:
+        raise ValueError("接著走要至少有起點那一步")
+    if resume.steps[0].theta != tuple(float(x) for x in np.asarray(walk.start)):
+        raise ValueError("紀錄的起點跟這一次的不同，不接著走")
+    theta, gradient = walk.recall(resume.steps[-1].theta, resume.slope)
+    if not walk.finite(gradient):
+        raise ValueError("紀錄的偏導不是有限數，不接著走")
+    return theta, gradient
 
 
 def _note[ThetaT](decisions: list[TrialDecision], step: int, trial: float, proposal: _Trial[ThetaT], value: float | None,
@@ -778,7 +825,8 @@ def _note[ThetaT](decisions: list[TrialDecision], step: int, trial: float, propo
 def projected_descent(objective: ChainObjective, theta0: jax.Array | FloatVector,
                       bounds: tuple[FloatVector, FloatVector], settings: DescentSettings, *,
                       limits: Sequence[DepthLimit], should_stop: StopCheck | None = None,
-                      tied_cells: Cells = ()) -> DescentResult:
+                      tied_cells: Cells = (), on_step: StepWatch | None = None,
+                      resume: DescentProgress | None = None) -> DescentResult:
     """投影到「盒界 ∩ 每面厚度＋空腔 ≤ 總深度上限」的梯度下降＋回溯線搜尋（Armijo）。
 
     ``limits`` 一般是 :func:`depth_limits` 由設計清單算出來的；空的就只守盒界（合成目標的考卷用）。
@@ -793,9 +841,11 @@ def projected_descent(objective: ChainObjective, theta0: jax.Array | FloatVector
     先投影、綁定，再照每個界面的淨位移選左右斜率，每次縮步重選；沒有會變好的方向就不求值。每次試探記在 ``decisions``。
     ``tied_cells``（#1206，:func:`aosr.gradient.ties.tied_cells`）是成對的 θ 格：那兩格的梯度換成兩格的平均，試探點、
     預測降幅、投影梯度範數都用它；起點與每一步都檢查成對的格逐位相等，不等拋 ``TieBroken``。空的就跟沒有這一格一樣。
+    ``on_step``（#2217）每走完一步（起點也算）叫一次，交出到那一步為止的 :class:`DescentProgress`；把它原樣從 ``resume`` 交回來，
+    就從那一步往下走、前面的一步都不再求，走完跟沒停過的逐位相同（秒數除外；``decisions`` 只有接著走之後的）。
     """
     return _descend(objective, theta0, bounds, settings, max_steps=settings.max_steps, stop_on_gradient=True,
-                    limits=limits, should_stop=should_stop, tied_cells=tied_cells)
+                    limits=limits, should_stop=should_stop, tied_cells=tied_cells, on_step=on_step, resume=resume)
 
 
 def _depth_room(max_total: np.floating, thickness: np.floating) -> np.floating:

@@ -44,6 +44,10 @@ v7（#2142，Florian 2026-12-24「改成一樣」）：低頻那一類換成跟�
 v8（#2208）：直接求解寫的帳本。標頭多記求解方式、模型摘要、輸入版本與殘差上限，``input_hash`` 由前三樣算出來
 （:func:`direct_input_hash`）；每一列多記那一次求值的最大殘差與修正步數。分數的形狀同 v7。v4～v7 是舊替身流程留下的：
 只准讀，建檔、接續、截尾與補修尾行一律在動檔案之前就拒絕（:func:`require_writable_version`）。
+
+#2217（版本不升）：連續下降每走完一步就寫一列，那幾列多一格 ``walk``（那一步的偏導與累計求值次數，:class:`DescentWalk`），停了再開
+從最後一列接著走、前面的不重算。整段走完時 :func:`close_descent` 把這一段換成收好的樣子——停止原因寫進最後一列、``walk`` 全部拿掉，
+所以收好的帳本跟加這一格之前一樣。沒有這一格的半段（舊程式斷電留下的）照舊讀得回，接續時那一段從起點重走。
 """
 from __future__ import annotations
 
@@ -52,6 +56,8 @@ import json
 import math
 import os
 import re
+import shutil
+import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import pairwise
 from pathlib import Path
@@ -74,9 +80,10 @@ from aosr.gradient.matching_floor import accepted_index, check_decision_flags, c
 from aosr.gradient.ties import TieBroken, Ties, check_ties_in_surfaces
 from aosr.gradient.descent import (
     LOOP_STOP_MAX_EVALUATIONS, LOOP_STOP_MAX_ROUNDS, LOOP_STOP_NO_CANDIDATES, LOOP_STOP_NO_IMPROVEMENT,
-    LOOP_STOP_REASONS, Components, DescentResult, SnapResult, SolveNote, SurfaceDesign, design_names,
+    LOOP_STOP_REASONS, Components, DescentProgress, DescentResult, DescentStep, SnapResult, SolveNote, SurfaceDesign, design_names,
 )
 from aosr.gradient.export_materials import design_digest, material_digest
+from aosr.gradient.extra_depth import DepthSpan, InterfaceSlopes, KinkedGradient, checked_kinks
 from aosr.gradient.surface_design import designs_mount
 from aosr.materials.scattering import MaterialScattering
 
@@ -490,6 +497,22 @@ class RoundDecision(BaseModel):
         return self
 
 
+class DescentWalk(BaseModel):
+    """連續下降還沒走完時，每一列另外記的那一格（#2217）：到這一步為止求了幾次、幾次不可估，與這一步的偏導（
+    :class:`~aosr.gradient.extra_depth.KinkedGradient` 原樣攤開）。JSON 的數字讀回來逐位相同。"""
+
+    model_config = _FROZEN
+    evaluations: int = Field(ge=1, strict=True)
+    unestimable_trials: int = Field(ge=0, strict=True)
+    direct: tuple[float, ...]
+    interfaces: tuple[InterfaceSlopes, ...]
+    spans: tuple[DepthSpan, ...]
+    pinned: tuple[int, ...]
+
+    def slope(self) -> KinkedGradient:
+        return checked_kinks(KinkedGradient(np.asarray(self.direct, dtype=np.float64), self.interfaces, self.spans, self.pinned), len(self.direct))
+
+
 class MaterialGradientRow(SolvedRow):
     """一列：全帳本第幾列（從 0 起連號）、階段、第幾輪、哪個候選、θ（float.hex）、值（新合分）、舊合分、三分項、
     梯度範數、步長、秒數、停止原因、最後一次試的步長、這段求值次數、取法、跳點、決定。
@@ -523,6 +546,7 @@ class MaterialGradientRow(SolvedRow):
     decision: RoundDecision | None
     unestimable_trials: int = Field(default=0, ge=0, strict=True)
     matching_floor_breached: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
+    walk: DescentWalk | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("theta_hex")
     @classmethod
@@ -565,6 +589,11 @@ class MaterialGradientRow(SolvedRow):
             allowed = LOOP_STOP_REASONS if self.phase == "round_decision" else ()
             if self.stop_reason is not None and self.stop_reason not in allowed:
                 raise ValueError(f"{self.phase} 列的停止原因只認 {list(allowed)}")
+        if self.walk is not None:
+            if self.phase != "descent" or self.stop_reason is not None:
+                raise ValueError("走到一半的偏導只在還沒走完的連續下降列")
+            if len(self.walk.slope().direct) != len(self.theta_hex) or not self.step < self.walk.evaluations - self.walk.unestimable_trials:
+                raise ValueError("走到一半的偏導長度要等於 θ，求值次數要夠走到這一步")
         if self.jump is not None and self.candidate is not None and not self.candidate.endswith(f":{self.jump.direction}"):
             raise ValueError("候選代號的方向要等於跳點的方向")
         return self
@@ -725,15 +754,41 @@ def descent_rows(result: DescentResult, phase: SegmentPhase, first_step: int, *,
     """一段下降的每一步換成帳本列；停止原因、最後一次試的步長與求值次數只放在這一段的最後一列。"""
     last = len(result.steps) - 1
     return tuple(_row(
-        step=first_step + offset, phase=phase, round=round, candidate=candidate,
-        theta_hex=tuple(value.hex() for value in item.theta), value=item.value,
-        screening_total=item.screening_total, components=item.components, gradient_norm=item.gradient_norm, step_size=item.step_size, seconds=item.seconds,
+        **_step_fields(item, phase, first_step + offset), round=round, candidate=candidate,
         stop_reason=result.stop_reason if offset == last else None,
         final_trial_step=result.final_trial_step if offset == last else None,
         evaluations=result.evaluations if offset == last else None,
         unestimable_trials=result.unestimable_trials if offset == last else 0,
-        matching_floor_breached=item.matching_floor_breached, **solved_fields(item.solve),
     ) for offset, item in enumerate(result.steps))
+
+
+def _step_fields(item: DescentStep, phase: SegmentPhase, step: int) -> dict[str, object]:
+    return {"step": step, "phase": phase, "theta_hex": tuple(value.hex() for value in item.theta), "value": item.value,
+            "screening_total": item.screening_total, "components": item.components, "gradient_norm": item.gradient_norm,
+            "step_size": item.step_size, "seconds": item.seconds, "matching_floor_breached": item.matching_floor_breached,
+            **solved_fields(item.solve)}
+
+
+def walking_row(progress: DescentProgress) -> MaterialGradientRow:
+    """連續下降剛走完的那一步（#2217）：還不知道會停在哪，沒有停止原因，另外記著接著走要用的偏導與次數。"""
+    last, slope = len(progress.steps) - 1, progress.slope
+    walk = DescentWalk(evaluations=progress.evaluations, unestimable_trials=progress.unestimable_trials,
+                       direct=tuple(float(value) for value in slope.direct), interfaces=slope.interfaces, spans=slope.spans, pinned=slope.pinned)
+    return _row(**_step_fields(progress.steps[last], "descent", last), walk=walk)
+
+
+def walked(rows: Sequence[MaterialGradientRow]) -> DescentProgress | None:
+    """還沒走完的連續下降列 → 接著走要的那一包；一列都沒有，或最後一列沒記偏導（舊程式留下的）是 None。"""
+    if not rows or rows[-1].walk is None:
+        return None
+    steps = []
+    for row in rows:
+        if row.phase != "descent" or row.gradient_norm is None or row.step_size is None:
+            raise ValueError(f"第 {row.step} 列不是連續下降走的一步")
+        steps.append(DescentStep(row.step, row.theta(), *row.scores(), row.gradient_norm, row.step_size, row.seconds,
+                                 row.matching_floor_breached, row.solve_note()))
+    walk = rows[-1].walk
+    return DescentProgress(tuple(steps), walk.slope(), walk.evaluations, walk.unestimable_trials)
 
 
 def snap_row(snapped: SnapResult, value: float, screening_total: float, components: Components, seconds: float,
@@ -1019,6 +1074,39 @@ def append_rows(path: Path, header: MaterialGradientHeader, rows: Sequence[Mater
     with path.open("ab") as handle:
         for row in checked:
             _write_line(handle, row)
+
+
+def close_descent(path: Path, header: MaterialGradientHeader, rows: Sequence[MaterialGradientRow]) -> None:
+    """連續下降走完：整本（這時只有這一段）換成收好的 ``rows``。先在旁邊寫完、flush 與 fsync 再換名，斷在哪裡都不會少掉
+    已經寫下的任何一步：讀到的不是一步一步的那一本，就是收好的這一本。"""
+    _current(path, header)
+    _, existing = read_ledger(path, expected_header=header)
+    checked = tuple(MaterialGradientRow.model_validate(row.model_dump()) for row in rows)
+    check_rows(header, checked)
+    if any(row.phase != "descent" for row in (*existing, *checked)) or not checked or checked[-1].stop_reason is None:
+        raise ValueError("只收連續下降那一段：帳本裡只能有它的列，換上去的最後一列要帶停止原因")
+    if [(row.theta_hex, *row.scores()) for row in existing] != [(row.theta_hex, *row.scores()) for row in checked[:len(existing)]]:
+        raise ValueError("收好的連續下降跟帳本已經記的那幾步不同，不換")
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            for value in (header, *checked):
+                _write_line(handle, value)
+        shutil.copymode(path, temporary)
+        temporary.replace(path)
+        _sync_folder(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _sync_folder(folder: Path) -> None:
+    """換名也要落到磁碟上。"""
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _split_complete_lines(path: Path, *, allow_partial_tail: bool) -> tuple[list[bytes], bytes | None]:

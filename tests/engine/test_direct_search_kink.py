@@ -368,6 +368,30 @@ def test_stop_check_and_rerun_give_the_same_decisions() -> None:
     assert sum(item.outcome != search.TRIAL_NO_DIRECTION for item in first.decisions) == first.evaluations - 1
 
 
+@pytest.mark.parametrize("kinked", [True, False])
+def test_any_step_can_be_picked_up_again(kinked: bool) -> None:
+    """每走完一步交出的那一包，從哪一步接都跟沒停過逐位相同，求值次數接著數、前面的點一個都不再求；平滑目標也接得起來。"""
+    start, kept = np.asarray([0.06, 0.03]), list[search.DescentProgress]()
+    with jax.enable_x64():
+        direct = _kinked_cavity()
+
+        def smooth(theta: jax.Array) -> tuple[jax.Array, SixCategoryChainAux]:
+            value = 30.0 * (theta[0] - 0.1) ** 2 + 4.0 * (theta[1] - 0.05) ** 2
+            return value, _aux(value)
+
+        objective = direct.objective() if kinked else smooth
+        whole = search.projected_descent(objective, start, WIDE, DESCENT, limits=(), on_step=kept.append)
+        assert len(kept) == len(whole.steps) > 3 and kept[-1].steps == whole.steps
+        for progress in kept:
+            before = len(direct.full)
+            again = search.projected_descent(objective, start, WIDE, DESCENT, limits=(), resume=progress)
+            timeless = [[step._replace(seconds=0.0) for step in found.steps] for found in (again, whole)]
+            assert timeless[0] == timeless[1] and again[2:6] == whole[2:6] and again.theta.tobytes() == whole.theta.tobytes()
+            assert not kinked or len(direct.full) - before == whole.evaluations - progress.evaluations
+        with pytest.raises(ValueError, match="起點"):
+            search.projected_descent(objective, start + 0.001, WIDE, DESCENT, limits=(), resume=kept[1])
+
+
 def test_smooth_only_callers_refuse_the_direct_objective() -> None:
     """帶左右斜率的回值不能被當成平滑梯度編譯下去。"""
     with pytest.raises(TypeError, match="左右斜率"):
