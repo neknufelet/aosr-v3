@@ -499,11 +499,13 @@ class RoundDecision(BaseModel):
 
 class DescentWalk(BaseModel):
     """連續下降還沒走完時，每一列另外記的那一格（#2217）：到這一步為止求了幾次、幾次不可估，與這一步的偏導（
-    :class:`~aosr.gradient.extra_depth.KinkedGradient` 原樣攤開）。JSON 的數字讀回來逐位相同。"""
+    :class:`~aosr.gradient.extra_depth.KinkedGradient` 原樣攤開）。JSON 的數字讀回來逐位相同。
 
-    model_config = _FROZEN
-    evaluations: int = Field(ge=1, strict=True)
-    unestimable_trials: int = Field(ge=0, strict=True)
+    整格都嚴格收型別：格號寫成 ``true`` 不准當成 1；格號在不在 θ 內、重不重複由 :meth:`slope` 的形狀核對擋，讀回那一刻就擋。"""
+
+    model_config = ConfigDict(**_FROZEN, strict=True)
+    evaluations: int = Field(ge=1)
+    unestimable_trials: int = Field(ge=0)
     direct: tuple[float, ...]
     interfaces: tuple[InterfaceSlopes, ...]
     spans: tuple[DepthSpan, ...]

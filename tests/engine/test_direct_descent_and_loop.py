@@ -733,9 +733,16 @@ def test_a_half_written_step_is_not_counted(opening: _Opening, tmp_path: Path, t
     assert case.without_seconds(path) == case.without_seconds(opening.path)
 
 
-@pytest.mark.parametrize("damage", ["broken_json", "short_slope", "too_few_evaluations", "on_a_closed_row"])
+# 「走到一半」那一格裡的格號：負的會從尾巴數、超過的續算才爆、真假值會被當成 0 或 1、重複的不是程式寫得出來的。
+BAD_CELLS: Mapping[str, case.Record] = {
+    "pinned_negative": {"pinned": [-1]}, "pinned_beyond": {"pinned": [999]}, "pinned_bool": {"pinned": [True]}, "pinned_twice": {"pinned": [1, 1]},
+    "span_bool": {"spans": [["a", [0, True], 0.0, 0.05, 0.3]]},
+    "interface_bool": {"interfaces": [["a.棉面", [[0, 1.0], [True, 1.0]], [0.11], [0.0, 1e-3], 0.0]]}}
+
+
+@pytest.mark.parametrize("damage", ["broken_json", "short_slope", "too_few_evaluations", "on_a_closed_row", *BAD_CELLS])
 def test_a_whole_but_wrong_step_stops_the_resume(tmp_path: Path, damage: str) -> None:
-    """有換行卻讀不懂、或「走到一半」那一格對不上的列：拒收、檔案一格不動，不當成有效的一步。"""
+    """有換行卻讀不懂、或「走到一半」那一格對不上的列：讀回來就拒收、不等到續算，檔案一格不動，不當成有效的一步。"""
     path = tmp_path / "ledger.jsonl"
     _opening(path, stop_at=2)
     items = case.documents(path)
@@ -747,13 +754,17 @@ def test_a_whole_but_wrong_step_stops_the_resume(tmp_path: Path, damage: str) ->
             walk["direct"] = cast("list[float]", walk["direct"])[:-1]
         elif damage == "too_few_evaluations":
             walk["evaluations"] = 1
+        elif damage in BAD_CELLS:
+            walk |= BAD_CELLS[damage]
         else:
             items[-1] |= {"stop_reason": descent.STOP_MAX_STEPS, "final_trial_step": 0.1, "evaluations": 3}
         case.write_documents(path, items)
-    before = path.read_bytes()
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    with pytest.raises(ValueError):
+        case.LoopCase(wool=0.1).read(path)
     with pytest.raises(ValueError):
         _opening(path)
-    assert path.read_bytes() == before
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == before
 
 
 def test_a_half_descent_without_slopes_is_walked_again(opening: _Opening, tmp_path: Path) -> None:
