@@ -392,14 +392,22 @@ def _calc(run: str, scheme: str = NAME, **more: object) -> dict[str, object]:
 
 def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: Browser, tmp_path: Path) -> None:
     """#2262：03 按了「直接算」就走開：別頁頂列寫哪一間、跑多久、上次約多久，秒數自己走、那一格不重建；停得掉、點了回那一間的 03。
-    沒有上次的紀錄寫「參考」。程式自己接著算的（原牆基準、放進 04 後的整理）不列。"""
+    有一次輪詢沒回也不重建（#2284）。沒有上次的紀錄寫「參考」。程式自己接著算的（原牆基準、放進 04 後的整理）不列。"""
     own = {"zone_baseline_for": "c" * 32}, {"adopted_from_gradient_job": "d" * 32}
     with _serve(_data(tmp_path), FakeLauncher()) as base, _open(browser, "about:blank", fake_clock=True) as watched:
-        page, stops = watched.page, list[str]()
+        page, stops, lost = watched.page, list[str](), list[str]()
+        silent = False
         running = [_calc("b", OTHER, **own[0]), _calc("e", OTHER, **own[1]),
                    _calc("a", reference_s=40, reference_label="上一次算這份方案量到的")]
         _answer(page, base, _idle())
-        page.route(f"{base}/api/runs", lambda route: route.fulfill(json={"running": running, "recent": None}))
+
+        def listing(route: Route) -> None:
+            if silent:
+                lost.append(route.request.url)
+                route.abort()
+            else:
+                route.fulfill(json={"running": running, "recent": None})
+        page.route(f"{base}/api/runs", listing)
 
         def stop(route: Route) -> None:
             stops.append(route.request.url.removeprefix(base))
@@ -416,10 +424,16 @@ def test_a_plain_calculation_is_on_every_other_page_and_can_be_stopped(browser: 
         button.focus()
         page.clock.run_for(9000)  # 跨過一次輪詢
         assert button.evaluate("node => node === document.activeElement")
+        # 輪詢等 4 秒沒回就放棄，假時鐘連這 4 秒一起快轉：沒問到不等於沒在算，那一格照舊留著（雲端回得慢就是這樣紅的）。
+        silent = True
+        page.clock.run_for(9000)
+        assert lost and page.evaluate("document.activeElement.matches('#top-calc button')")
+        silent = False
         running[-1] = _calc("a", elapsed_s=130.0)
         page.clock.run_for(5100)
         expect(chip.locator("a")).to_contain_text("2 分 1")
         expect(chip.locator("a")).to_contain_text("參考約 6 分")
+        assert button.evaluate("node => node === document.activeElement")  # 問到新的秒數也是就地換
         button.click()
         expect(chip).to_have_count(0)
         assert stops == [f"/api/runs/{'a' * 32}/stop"]
