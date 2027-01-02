@@ -27,11 +27,19 @@ def wait_candidates_shown(page: Page) -> None:
 def row_options(page: Page, choice: str) -> None:
     wait_candidates_shown(page)
     menu = page.locator(f"#zone-panel-options-{choice}")
-    if choice != "none" and not menu.locator(":scope > summary").is_visible():
+    if not menu.locator(":scope > summary").is_visible():
         page.locator("#zone-panel-picker-search").fill(choice)
     if menu.get_attribute("open") is None:
         menu.locator("xpath=..").hover()
         menu.locator(":scope > summary").click()
+
+
+def open_more(page: Page) -> None:
+    """清單底下的「更多設定」（#2296：先墊固定底層、我的材料組、候選明細、組一個新的都收在這裡）：沒開就點開。"""
+    wait_candidates_shown(page)
+    more = page.locator("#zone-panel-more")
+    if more.get_attribute("open") is None:
+        more.locator(":scope > summary").click()
 
 
 def pick_fixed_row(page: Page, choice: str) -> None:
@@ -68,26 +76,17 @@ def check_door_leaf_counts_as_fixed_everywhere(page: Page) -> None:
 
 
 def show_fixed_rows(page: Page) -> None:
-    """展開固定不動，清掉預帶的構造篩選，再顯示完整清單。"""
+    """單一清單（#2296）清掉搜尋、按「全部」，再顯示完整清單。"""
     page.locator("#zone-panel-picker-search").fill("")
-    group = page.locator("#zone-material-fixed")
-    if group.get_attribute("open") is None:
-        group.locator(":scope > summary").click()
-    pressed = group.locator(".mp-chips button[aria-pressed=true]")
-    while pressed.count():
-        pressed.first.click()
-    more = group.get_by_role("button", name="再顯示")
-    if more.count():
-        more.click()
+    page.locator("#zone-material-kind-all").click()
+    show_all_picker_matches(page)
 
 
 def show_all_picker_matches(page: Page) -> None:
-    """展開搜尋結果的首批上限，讓考卷能驗每一筆。"""
-    groups = page.locator("#zone-panel-picker > details[open]")
-    for group in groups.all():
-        more = group.get_by_role("button", name="再顯示")
-        if more.count():
-            more.click()
+    """展開清單的首批上限，讓考卷能驗每一筆。"""
+    more = page.locator("#zone-material-list").get_by_role("button", name="再顯示")
+    if more.count():
+        more.click()
 
 
 def open_groups(page: Page) -> None:

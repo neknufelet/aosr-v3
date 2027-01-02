@@ -18,7 +18,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._input_page_steps import open_zone_page, wait_settled
-from tests.engine._zone_material_steps import APART_GROUPS as _GROUPS, expect_other_walls, open_groups
+from tests.engine._zone_material_steps import APART_GROUPS as _GROUPS, expect_other_walls, open_groups, open_more
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_tally_room import CASES, Case
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
@@ -237,6 +237,7 @@ def _check_group_candidate_explanation(page: Page) -> None:
                         ("glass_wool_96k", "棉厚 50–200 mm背後空腔 沒有（直接貼牆）")):
         expect(page.locator(f"#zone-panel-row-{wool} .zv-range")).to_contain_text(words)
         expect(page.locator(f"#zone-panel-row-{wool}")).not_to_contain_text("（可調")
+    open_more(page)
     page.locator("#zone-panel-candidate-info > summary").click()
     explanation = page.locator("#zone-panel-search-from")
     expect(explanation).to_be_visible()

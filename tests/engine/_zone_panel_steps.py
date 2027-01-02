@@ -42,12 +42,14 @@ def edit_candidates(page: Page, wall: str, key: str, *, remove: tuple[str, ...] 
                     add: tuple[str, ...] = (), only: str | None = None, said: str | None = None) -> None:
     open_panel(page, wall, key)
     for choice in remove:
+        if choice == "none":  # 「也可以不貼」只有一格勾選，沒有「›」也沒有「×」（#2296）
+            page.locator("#zone-panel-pick-none").click()
+            continue
         row_options(page, choice)
         page.locator(f"#zone-panel-remove-{choice}").click()
     for choice in add:
         if choice == "none":
-            row_options(page, "none")
-            page.locator("#zone-panel-addto-none").click()
+            page.locator("#zone-panel-pick-none").click()
         else:
             _add_candidate(page, choice)
     if only:

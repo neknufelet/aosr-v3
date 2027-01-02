@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from tests.engine._construction_cases import construction
-from tests.engine._zone_material_steps import show_fixed_rows
+from tests.engine._zone_material_steps import open_more, show_fixed_rows
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
@@ -72,9 +72,6 @@ def test_candidate_checks_write_exact_list(tmp_path: Path, browser: Browser) -> 
     with _serve(tmp_path) as base, _open(browser, base) as watched:
         page = watched.page
         _open_zone(page)
-        adjustable = page.locator("#zone-material-adjustable")
-        expect(adjustable).not_to_have_attribute("open", "")
-        adjustable.locator("summary").first.click()
         for choice in [WOOLS[0], WOOLS[1], WOOLS[0]]:
             page.locator(f"#zone-panel-pick-{choice}").click()
         _apply(page)
@@ -108,6 +105,7 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
         page.locator(f"#zone-panel-mode-{mode}").check()
         page.locator("#zone-panel-depth").fill("150")
         before = page.request.get(f"{base}/api/materials").json()["materials"]
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         expect(frame.locator(f'[name="backing"][value="{backing}"]')).to_be_checked()
@@ -138,9 +136,8 @@ def test_drawer_saves_into_selected_zones(tmp_path: Path, browser: Browser, mode
         expect(page.locator("#zone-builder")).to_be_visible()
         frame.locator("#name").fill("自編試驗棉")
         frame.locator('#palette [data-kind="porous"]').click()
-        button = frame.locator("#save")
-        expect(button).to_have_text("存入材料庫並加入候選" if mode == "search" else "存入材料庫並選它")
-        button.click()
+        expect(frame.locator("#save")).to_have_text("存入材料庫並加入候選" if mode == "search" else "存入材料庫並選它")
+        frame.locator("#save").click()
         expect(page.locator("#zone-builder")).to_have_count(0)
         after = page.request.get(f"{base}/api/materials").json()["materials"]
         assert len(after) == len(before) + 1
@@ -195,7 +192,7 @@ def test_candidate_options_follow_pointer_and_keyboard(tmp_path: Path, browser: 
         page.keyboard.press("Tab")
         expect(row.get_by_role("button", name="收藏 48K 玻璃棉（可調厚度與空腔）")).to_be_focused()
         page.keyboard.press("Tab")
-        expect(row.locator(".zv-members > summary")).to_be_focused()
+        expect(row.get_by_role("button", name="詳情：48K 玻璃棉")).to_be_focused()
         page.keyboard.press("Tab")
         expect(toggle).to_be_focused()
         expect(toggle).to_have_css("clip-path", "none")
@@ -269,9 +266,8 @@ def test_fixed_form_uses_short_label_and_depth_placeholder(tmp_path: Path, brows
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
-        categories = page.locator("#zone-panel-picker > details > summary")
-        expect(categories).to_have_count(1)
-        expect(categories).to_contain_text("固定不動")
+        expect(page.locator("#zone-panel-picker > .mp-group")).to_have_count(1)
+        expect(page.locator("#zone-panel-picker .zv-kind")).to_have_count(0)  # 「指定」全是固定成品，不必每列標
         expect(page.locator(".zv-show-all")).to_have_count(0)
         expect(page.locator("#zone-panel-depth")).to_have_attribute("placeholder", "不限")
         expect(page.locator("#zone-panel-deepest")).to_contain_text("空白＝不限")
@@ -295,6 +291,7 @@ def test_drawer_asks_before_discarding_layers(tmp_path: Path, browser: Browser, 
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         frame.locator('#palette [data-kind="porous"]').click()
@@ -317,6 +314,7 @@ def test_saved_material_recovers_after_library_failure(tmp_path: Path, browser: 
         page = watched.page
         _open_zone(page)
         page.locator(f"#zone-panel-mode-{mode}").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         frame.locator("#name").fill("自編補讀構造")
@@ -353,6 +351,7 @@ def test_drawer_reread_preserves_the_later_pick(tmp_path: Path, browser: Browser
         page = watched.page
         _open_zone(page)
         page.locator(f"#zone-panel-mode-{mode}").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         frame.locator("#name").fill("自編延遲回覆板")
@@ -391,6 +390,7 @@ def test_drawer_rebuilds_default_candidates_after_initial_library_failure(tmp_pa
         _open_zone(page)
         expect(page.locator("#zone-panel-search-from")).to_contain_text("材料庫沒讀全")
         page.unroute("**/api/materials")
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         frame.locator("#name").fill("自編初讀恢復棉")
@@ -409,6 +409,7 @@ def test_escape_preserves_drawer_edits_before_first_layer(tmp_path: Path, browse
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         if field == "name":
@@ -430,6 +431,7 @@ def test_composing_escape_in_drawer_leaves_the_editor_open(tmp_path: Path, brows
         page = watched.page
         _open_zone(page)
         page.locator("#zone-panel-mode-fixed").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         name = page.frame_locator("#zone-builder iframe").locator("#name")
         name.fill("組字中")

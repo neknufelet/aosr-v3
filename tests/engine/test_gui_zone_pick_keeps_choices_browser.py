@@ -13,7 +13,7 @@ from typing import cast
 from playwright.sync_api import Browser, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import pick_fixed_row
+from tests.engine._zone_material_steps import open_more, pick_fixed_row
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_tasks_browser import _click_zone, _expect_selected, _open_overview, _prepare
 
@@ -61,6 +61,7 @@ def test_a_chosen_backing_survives_adding_a_zone(tmp_path: Path, browser: Browse
         listed = cast(list[str], page.locator("#zone-panel-backing-pick option").evaluate_all(_BACKINGS))
         backing = cast(str, page.evaluate(_WALL_ONLY, listed))
         assert backing
+        open_more(page)
         page.locator("#zone-panel-backing-pick").select_option(backing)
         # 選好背後再點地板：地板沒加進來、背後沒丟（#2103）。
         _click_zone(page, "floor/auto1")

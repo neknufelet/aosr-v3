@@ -31,7 +31,7 @@ function read({verdict, fresh, wall, zone, asked = false, edited = false}) {
 }
 const list = values => [...new Set(values)].join("、");
 const PLAIN = {waiting: "還在檢查，不知道這一塊最深能到多少。", failed: "這次沒檢查成，不知道這一塊最深能到多少。", unsure: "算不出這一塊最深能到多少，先看紅字。",
-  none: "這一塊沒設最深，每一種照材料自己的上限。", edited: "改過還沒套用；套用後照新的重畫。", mixed: "這幾區的最深或材料不一樣，選一區看。"};
+  none: "這一塊沒設最深，每一種照材料自己的上限。", edited: "", mixed: "這幾區的最深或材料不一樣，選一區看。"};
 function words({state, cap, rows}) {
   if (state !== "cap") return PLAIN[state];
   if (!rows.length) return "沒有勾材料，這一塊只有不貼。";

@@ -173,7 +173,6 @@ def test_the_panel_whole_face_link_waits_for_the_verdict_before_leaving_out_a_de
         assert page.evaluate("zoneLimitsFresh()") is False
         page.locator("#zone-map [data-wall='x0'][data-zone='b'] .zv-fill").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/b")
-        page.locator("#zone-panel-zones > summary").click()
         page.locator("#zone-panel-whole").click()
         _release(held)   # 扣著的先放行，再拿掉攔截：攔截一直開著，拿掉不會順手放行（test_gui_browser._open）
         page.unroute(_HOLD)   # 之後的照常放行

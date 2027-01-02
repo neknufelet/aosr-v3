@@ -17,7 +17,7 @@ from tests.engine._opening_cases import CURTAIN
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import show_all_picker_matches, wait_candidates_shown
+from tests.engine._zone_material_steps import open_more, show_all_picker_matches, wait_candidates_shown
 from tests.engine._construction_gui_server import shared_real_server
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine.test_gui_zone_material_pick_browser import _design
@@ -81,10 +81,11 @@ def test_row_shows_depth_curve_and_selected_edge(panel: Page) -> None:
     other = panel.locator("#zone-panel-pick-glass_wool_24k")
     expect(checked).to_be_checked()
     expect(other).not_to_be_checked()
-    expect(checked.locator(".zv-description")).to_have_text("程式調：棉厚 50／100／150／200 mm、空腔 0–250 mm")
+    expect(checked.locator(".zv-description")).to_have_text("棉厚 50／100／150／200 mm、空腔 0–250 mm")
+    expect(checked.locator(".zv-kind")).to_have_text("調厚度")
     _expect_row_curve(checked)
     _expect_row_curve(other)
-    panel.locator(f"#zone-panel-options-{WOOL} summary").press("Enter")
+    panel.locator(f"#zone-panel-options-{WOOL} > summary").press("Enter")
     expect(panel.locator(f"#zone-panel-row-{WOOL} .zv-curve-chart polyline")).to_be_visible()
     style = """el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).borderLeftColor,
                        getComputedStyle(el.querySelector('strong')).fontWeight]"""
@@ -93,12 +94,14 @@ def test_row_shows_depth_curve_and_selected_edge(panel: Page) -> None:
     panel.get_by_role("searchbox", name="找材料").fill("fabric_pet_a_gap100")
     fixed = panel.locator("#zone-panel-pick-fabric_pet_a_gap100")
     expect(fixed.locator(".zv-description")).to_have_text("照產品原樣，總厚 100 mm")
+    expect(fixed.locator(".zv-kind")).to_have_text("固定規格")
     _expect_row_curve(fixed)
 
 
 def test_members_are_grouped_and_remain_available_after_family_unchecked(panel: Page, tmp_path: Path) -> None:
     detail = panel.locator(f"#zone-panel-members-{WOOL}")
     expect(detail.locator("summary")).to_have_text("查看 2 種現成尺寸")
+    panel.locator(f"#zone-panel-options-{WOOL} > summary").press("Enter")  # 現成尺寸收在那一列的「›」裡（#2296）
     detail.locator("summary").click()
     expect(detail.locator("[data-member]")).to_have_count(2)
     for key, depth in zip(MEMBERS, ("50 mm", "100 mm"), strict=True):
@@ -125,30 +128,30 @@ def test_members_are_grouped_and_remain_available_after_family_unchecked(panel: 
     expect(panel.locator(f"#zone-panel-pick-{MEMBERS[1]}")).to_be_checked()
 
 
-def test_none_is_an_independent_checkbox_right_after_the_materials(panel: Page) -> None:
+def test_none_is_an_independent_checkbox_on_the_first_row(panel: Page) -> None:
     none = panel.locator("#zone-panel-pick-none")
     expect(none).to_be_checked()
-    assert none.evaluate("""el => !el.closest('.mp-group') &&
-        [...document.querySelectorAll('.mp-group')].every(group => el.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_PRECEDING)""")
+    assert none.evaluate("""el => document.querySelectorAll('.mp-group').length === 1 &&
+        el.closest('.mp-group > *') === document.querySelector('.mp-group').firstElementChild""")
     none.click()
     expect(none).not_to_be_checked()
     expect(panel.locator(f"#zone-panel-pick-{WOOL}")).to_be_checked()
 
 
 def test_candidate_filter_counts_independent_choices(panel: Page, tmp_path: Path) -> None:
-    toggle = panel.get_by_role("button", name="只看候選（2）")
-    expect(toggle).to_have_text("只看候選（2）")
+    toggle = panel.get_by_role("button", name="只看候選 2")
+    expect(toggle).to_have_text("只看候選 2")
     toggle.click()
     expect(toggle).to_have_attribute("aria-pressed", "true")
     rows = panel.locator("#zone-panel [role=checkbox]:visible")
-    assert rows.evaluate_all("els => els.map(el => el.id)") == [f"zone-panel-pick-{WOOL}", "zone-panel-pick-none"]
+    assert rows.evaluate_all("els => els.map(el => el.id)") == ["zone-panel-pick-none", f"zone-panel-pick-{WOOL}"]
     _expect_row_curve(panel.locator(f"#zone-panel-pick-{WOOL}"))
-    panel.locator(f"#zone-panel-options-{WOOL} summary").press("Enter")
+    panel.locator(f"#zone-panel-options-{WOOL} > summary").press("Enter")
     expect(panel.locator(f"#zone-panel-row-{WOOL} .zv-curve-chart polyline")).to_be_visible()
     panel.screenshot(path=tmp_path / "candidates.png")
     _assert_start_arguments(panel, [WOOL, "none"])
     panel.locator("#zone-panel-pick-none").click()
-    toggle = panel.get_by_role("button", name="只看候選（1）")
+    toggle = panel.get_by_role("button", name="只看候選 1")
     expect(rows).to_have_count(1)
     toggle.click()
     expect(panel.locator("#zone-panel-pick-none")).to_be_visible()
@@ -161,7 +164,7 @@ def test_candidate_filter_counts_independent_choices(panel: Page, tmp_path: Path
 def test_parameters_and_axes_are_in_the_expanded_detail(panel: Page) -> None:
     options = panel.locator(f"#zone-panel-options-{WOOL}")
     expect(options.locator(".zv-range")).to_be_hidden()
-    options.locator("summary").press("Enter")
+    options.locator(":scope > summary").press("Enter")
     parts = options.locator(".zv-parameter")
     expect(parts).to_have_text(["棉厚 50–200 mm", "背後空腔 0–250 mm"])
     first, last = parts.first.bounding_box(), parts.last.bounding_box()
@@ -176,23 +179,29 @@ def test_parameters_and_axes_are_in_the_expanded_detail(panel: Page) -> None:
     expect(options.locator(".zv-curve-chart polyline")).to_be_visible()
 
 
-def test_groups_open_by_selection_and_remember_folds(panel: Page) -> None:
-    adjustable = panel.locator("#zone-material-adjustable")
-    fixed = panel.locator("#zone-material-fixed")
-    assert adjustable.evaluate("e => e.open")
-    assert fixed.evaluate("e => e.open")
-    adjustable.locator(":scope > summary").click()
+def test_the_single_list_remembers_each_methods_construction_filter(panel: Page) -> None:
+    """一份清單、沒有摺疊（#2296）：按了哪一種構造，換做法再回來照樣按著；「最佳化材料」與「指定」各記各的。"""
+    panels, whole = panel.locator("#zone-material-kind-panel"), panel.locator("#zone-material-kind-all")
+    expect(panel.locator("#zone-panel-picker details.mp-group, #zone-panel-picker > details")).to_have_count(0)
+    expect(whole).to_have_attribute("aria-pressed", "true")
+    panels.click()
+    expect(panels).to_have_attribute("aria-pressed", "true")
+    expect(whole).to_have_attribute("aria-pressed", "false")
+    expect(panel.locator(f"#zone-panel-pick-{WOOL}")).to_have_count(0)
     panel.locator("#zone-panel-mode-keep_original").check()
     panel.locator("#zone-panel-mode-search").check()
-    assert not adjustable.evaluate("e => e.open")
-    assert fixed.evaluate("e => e.open")
+    expect(panels).to_have_attribute("aria-pressed", "true")
     panel.locator("#zone-panel-mode-fixed").check()
-    expect(panel.locator("#zone-material-adjustable")).to_have_count(0)
-    assert fixed.evaluate("e => e.open")
-    fixed.locator(":scope > summary").click()
-    panel.locator("#zone-panel-mode-keep_original").check()
+    expect(panel.locator("#zone-material-list [data-entry-kind=optimizable]")).to_have_count(0)
+    expect(whole).to_have_attribute("aria-pressed", "true")
+    panel.locator("#zone-material-kind-porous").click()
+    panel.locator("#zone-panel-mode-search").check()
+    expect(panels).to_have_attribute("aria-pressed", "true")
+    panels.click()
+    expect(whole).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator(f"#zone-panel-pick-{WOOL}")).to_be_checked()
     panel.locator("#zone-panel-mode-fixed").check()
-    assert not fixed.evaluate("e => e.open")
+    expect(panel.locator("#zone-material-kind-porous")).to_have_attribute("aria-pressed", "true")
 
 
 def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Path) -> None:
@@ -202,7 +211,7 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
         panel.locator(f"#zone-panel-mode-{mode}").check()
         find = panel.get_by_role("searchbox", name="找材料")
         prefix = "pick" if mode == "search" else "material"
-        fixed = panel.locator("#zone-material-fixed")
+        fixed = panel.locator("#zone-material-list")
         windows = [*GLASS, "sample_window_glass_5mm"]
         # #1979：名字有「窗」的多了厚吸音窗簾；找「玻璃窗」仍只有玻璃窗。
         for term, ids in (("門", DOORS), ("窗", [*windows, CURTAIN]), ("玻璃窗", windows)):
@@ -211,7 +220,7 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
             expect(fixed.locator(".zv-material:visible")).to_have_count(len(ids))
             for key in ids:
                 expect(fixed.locator(f"#zone-panel-{prefix}-{key}")).to_be_visible()
-            expect(panel.locator("#zone-material-adjustable .zv-material:visible")).to_have_count(0)
+            expect(panel.locator("#zone-material-list [data-entry-kind=optimizable]:visible")).to_have_count(0)
         find.fill("玻璃")
         show_all_picker_matches(panel)
         for key in GLASS:
@@ -228,7 +237,7 @@ def test_glass_windows_and_group_search_in_both_modes(panel: Page, tmp_path: Pat
         panel.locator(f"#zone-panel-mode-{mode}").check()
         wait_candidates_shown(panel)
         panel.get_by_role("searchbox", name="找材料").fill("地板")
-        floor = panel.locator("#zone-material-fixed")
+        floor = panel.locator("#zone-material-list")
         show_all_picker_matches(panel)
         expected = panel.evaluate("""mode => zoneLibrary.filter(entry => ['fixed', 'construction'].includes(entry.kind) &&
             (entry.placement.surfaces.includes('floor')
@@ -277,11 +286,11 @@ def test_cross_zone_member_remains_available_only_where_needed(panel: Page) -> N
 
 def test_narrowed_family_keeps_five_centimetre_member_in_search(panel: Page) -> None:
     options = panel.locator(f"#zone-panel-options-{WOOL}")
-    options.locator("summary").press("Enter")
+    options.locator(":scope > summary").press("Enter")
     panel.locator(f"#zone-panel-range-toggle-{WOOL}").click()
     panel.locator(f"#zone-panel-range-{WOOL}-porous-low").select_option("0.1")
     expect(panel.locator(f"#zone-panel-pick-{MEMBERS[0]}")).to_be_checked()
-    expect(panel.locator("#zone-panel-candidates-only")).to_have_text("只看候選（3）")
+    expect(panel.locator("#zone-panel-candidates-only")).to_have_text("只看候選 3")
     _apply(panel)
     _assert_start_arguments(panel, [WOOL, "fixed:" + MEMBERS[0], "none"])
 
@@ -293,6 +302,7 @@ def test_training_notice_uses_effective_candidates(panel: Page) -> None:
     expect(panel.locator(".zone-candidate-cost")).to_have_count(0)
     panel.locator(f"#zone-panel-pick-{WOOL}").click()
     expect(hint).to_be_visible()
+    open_more(panel)
     detail = panel.locator("#zone-panel-candidate-info")
     expect(detail.locator(".zone-candidate-cost")).to_be_hidden()
     detail.locator("summary").click()
@@ -325,7 +335,7 @@ def test_depth_filters_panel_and_start_without_losing_saved_choices(tmp_path: Pa
         page.locator("#zone-panel-depth").fill("120")
         toggle = page.locator("#zone-panel-candidates-only")
         toggle.click()
-        expect(toggle).to_have_text("只看候選（2）")
+        expect(toggle).to_have_text("只看候選 2")
         expect(page.locator("#zone-panel-search-from")).to_contain_text("2 種")
         expect(page.locator("#zone-panel-list [role=checkbox]:visible")).to_have_count(2)
         for key in (WOOL, "none"):
@@ -355,7 +365,7 @@ def test_return_to_saved_depth_repaints_rows_count_and_cost(tmp_path: Path, brow
         for mm, count in (("200", 3), ("120", 2), ("200", 3)):
             if depth.input_value() != mm:
                 depth.fill(mm)
-            expect(toggle).to_have_text(f"只看候選（{count}）")
+            expect(toggle).to_have_text(f"只看候選 {count}")
             expect(page.locator("#zone-panel-search-from")).to_contain_text(f"{count} 種")
             expect(page.locator("#zone-panel-list [role=checkbox]:visible")).to_have_count(count)
             expect(page.locator(".zone-candidate-cost")).to_have_count(int(mm == "200"))
@@ -376,7 +386,7 @@ def test_mixed_depth_axis_names_each_zone_and_limit(tmp_path: Path, browser: Bro
         for key in zones:
             _click_zone(page, f"yL/{key}")
         options = page.locator(f"#zone-panel-options-{WOOL}")
-        options.locator("summary").press("Enter")
+        options.locator(":scope > summary").press("Enter")
         axis = options.locator(".zv-depth-axis")
         expect(axis).to_contain_text("各區不同")
         expect(axis).to_contain_text("A-1：120 mm")
@@ -392,7 +402,7 @@ def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path,
         _click_zone(page, "yL/z3")
         toggle = page.locator("#zone-panel-candidates-only")
         toggle.click()
-        expect(toggle).to_have_text("只看候選（3）")
+        expect(toggle).to_have_text("只看候選 3")
         expect(page.locator(f"#zone-panel-pick-{INDEPENDENT}")).to_be_checked()
         # 兩份回覆均由真伺服器計算。先扣住已收到的結果，等兩次輸入完成，再依序交還面板。
         page.evaluate("""() => {
@@ -409,13 +419,13 @@ def test_overlapping_depth_replies_update_the_visible_candidates(tmp_path: Path,
         depth.fill("130")
         page.wait_for_function("() => Boolean(releaseDepth[0.12] && releaseDepth[0.13])")
         page.evaluate("releaseDepth[0.12]()")
-        expect(toggle).to_have_text("只看候選（3）")
+        expect(toggle).to_have_text("只看候選 3")
         page.evaluate("releaseDepth[0.13]()")
-        expect(toggle).to_have_text("只看候選（2）")
+        expect(toggle).to_have_text("只看候選 2")
         expect(depth).to_have_value("130")
         expect(page.locator("#zone-panel-search-from")).to_contain_text("2 種")
         rows = page.locator("#zone-panel-list [role=checkbox]:visible")
-        assert rows.evaluate_all("els => els.map(el => el.id)") == [f"zone-panel-pick-{WOOL}", "zone-panel-pick-none"]
+        assert rows.evaluate_all("els => els.map(el => el.id)") == ["zone-panel-pick-none", f"zone-panel-pick-{WOOL}"]
 
 
 def test_default_search_candidates_match_the_read_only_wall(tmp_path: Path, browser: Browser) -> None:
@@ -425,7 +435,7 @@ def test_default_search_candidates_match_the_read_only_wall(tmp_path: Path, brow
         _open_overview(page)
         _click_zone(page, "yL/z3")
         page.locator("#zone-panel-candidates-only").click()
-        expect(page.locator("#zone-panel-candidates-only")).to_have_text("只看候選（1）")
+        expect(page.locator("#zone-panel-candidates-only")).to_have_text("只看候選 1")
         expect(page.locator("#zone-panel-list [role=checkbox]:visible")).to_have_count(1)
         expect(page.locator("#zone-panel-pick-none")).to_be_checked()
         page.locator("#zone-panel-cancel").click()

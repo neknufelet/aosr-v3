@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, Page, expect
 from aosr.materials.library import builtin_entries
 from tests.engine._construction_gui_server import shared_real_server
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import wait_candidates_shown
+from tests.engine._zone_material_steps import open_more, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import PRODUCT, _apply, _click_zone, _open_overview, _prepare
@@ -50,28 +50,27 @@ def _fixed_row(page: Page, material: str) -> None:
 def test_fixed_picker_shows_materials_before_any_selection(materials_page: Page) -> None:
     page = materials_page
     page.locator("#zone-panel-mode-fixed").check()
-    group = page.locator("#zone-material-fixed")
+    group = page.locator("#zone-material-list")
     expect(group.get_by_role("radio").first).to_be_visible()
-    expect(group.locator("[aria-checked=true]")).to_have_count(0)
-
-    heading = group.locator(":scope > summary")
-    heading.click()
-    expect(group.get_by_role("radio")).to_have_count(0)
+    expect(group.locator("[data-entry-kind][aria-checked=true]")).to_have_count(0)
+    first = group.get_by_role("radio").evaluate_all("rows => rows.map(row => row.value)")
     search = page.get_by_role("searchbox", name="找材料")
     search.fill(FIXED_WOOL)
     expect(group.locator(f"#zone-panel-material-{FIXED_WOOL}")).to_be_visible()
     search.clear()
-    expect(group.get_by_role("radio")).to_have_count(0)
+    assert group.get_by_role("radio").evaluate_all("rows => rows.map(row => row.value)") == first
 
 
-def test_fixed_picker_keeps_the_applied_method_below_the_draft_and_the_builder_available(materials_page: Page) -> None:
+def test_fixed_picker_keeps_the_applied_method_above_the_draft_and_the_builder_available(materials_page: Page) -> None:
     page = materials_page
     page.locator("#zone-panel-mode-fixed").check()
     _fixed_row(page, FIXED_WOOL)
     applied = page.locator("#zone-panel-now-search")
     expect(applied).to_have_text("目前最佳化材料")
+    open_more(page)
     expect(page.get_by_role("button", name="＋ 組一個新的")).to_be_visible()
-    assert applied.evaluate("mark => mark.compareDocumentPosition(document.querySelector('#zone-panel-picked')) & Node.DOCUMENT_POSITION_PRECEDING")
+    # 目前的做法寫在標題底下（#2296），在草稿的已選框上面。
+    assert applied.evaluate("mark => mark.compareDocumentPosition(document.querySelector('#zone-panel-picked')) & Node.DOCUMENT_POSITION_FOLLOWING")
 
 
 def test_fixed_picker_searches_and_filters_assignable_materials(materials_page: Page) -> None:
@@ -80,9 +79,9 @@ def test_fixed_picker_searches_and_filters_assignable_materials(materials_page: 
     search = page.get_by_role("searchbox", name="找材料")
     expect(search).to_be_visible()
     search.fill("48K")
-    group = page.locator("#zone-material-fixed")
+    group = page.locator("#zone-material-list")
     expect(group).to_be_visible(timeout=2000)
-    group.get_by_role("button", name="棉、布").click()
+    page.locator("#zone-material-filters").get_by_role("button", name="棉・布").click()
     expect(group.locator(f"#zone-panel-material-{FIXED_WOOL}")).to_be_visible()
     expect(page.locator(f"#zone-panel-material-{WOOL}")).to_have_count(0)
     expect(page.get_by_role("combobox", name="我的材料組")).to_have_count(0)
@@ -97,7 +96,7 @@ def test_fixed_shortcuts_exclude_materials_that_cannot_be_assigned(
     button = page.get_by_role("button", name=shortcut)
     expect(button).to_have_text(f"{'★ ' if shortcut == '我的收藏' else ''}{shortcut} 1", timeout=2000)
     button.click()
-    rows = page.locator("#zone-panel-picker").get_by_role("radio")
+    rows = page.locator("#zone-material-list [data-picker-first-batch]").get_by_role("radio")
     expect(rows).to_have_count(1)
     expect(rows.first).to_have_attribute("value", material)
 
@@ -120,18 +119,18 @@ def test_material_row_shows_section_and_absorption_curve(
 
 
 @pytest.mark.parametrize("materials_page", [True], indirect=True, ids=["real-curves"])
-@pytest.mark.parametrize(("mode", "group", "role", "material_ids"), [
-    pytest.param("fixed", "fixed", "radio", [
+@pytest.mark.parametrize(("mode", "role", "material_ids"), [
+    pytest.param("fixed", "radio", [
         FIXED_WOOL, "glass_wool_48k_50mm_gap50", "glass_wool_48k_50mm_gap100", "glass_wool_48k_100mm",
     ], id="fixed"),
-    pytest.param("search", "adjustable", "checkbox", [WOOL, "glass_wool_24k", "glass_wool_96k"], id="search"),
+    pytest.param("search", "checkbox", [WOOL, "glass_wool_24k", "glass_wool_96k"], id="search"),
 ])
 def test_initial_material_rows_each_draw_their_absorption_curve(
-    materials_page: Page, mode: str, group: str, role: Literal["radio", "checkbox"], material_ids: list[str],
+    materials_page: Page, mode: str, role: Literal["radio", "checkbox"], material_ids: list[str],
 ) -> None:
     page = materials_page
     page.locator(f"#zone-panel-mode-{mode}").check()
-    rows = page.locator(f"#zone-material-{group}").get_by_role(role)
+    rows = page.locator("#zone-material-list [data-picker-first-batch]").get_by_role(role)
     assert rows.evaluate_all("(rows, n) => rows.slice(0, n).map(row => row.value)", len(material_ids)) == material_ids
 
     # 只向真伺服器確認資料，不捲動右欄。第一批列應在使用者捲到前就畫好。

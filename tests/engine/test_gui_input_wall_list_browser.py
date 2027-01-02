@@ -16,6 +16,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
+from tests.engine._zone_material_steps import open_more
 from tests.engine._input_page_steps import limits_all_clear, limits_summary, open_example_scheme, open_fact_editor, put_room_directly, reveal, set_room
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._surface_zone_cases import ROOM_109, room109_document
@@ -148,6 +149,7 @@ def test_the_list_counts_choices_the_same_way_as_the_zone_page(tmp_path: Path, b
         listed = in_step(page, "#wall-zone-what-x0-a").inner_text()
         in_step(page, "#zone-goto-x0-a").click()
         expect(page.locator("#zone-panel")).to_have_attribute("data-zones", "x0/a")
+        open_more(page)
         page.locator("#zone-panel-candidate-info > summary").click()
         panel = page.locator("#zone-panel-search-from").inner_text()
         count = panel.removeprefix("程式從下面勾的 ").split(" 種")[0]

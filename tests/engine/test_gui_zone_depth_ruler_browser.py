@@ -127,7 +127,7 @@ RULES: dict[str, tuple[Record, str, float | None, list[tuple[float | None, float
     "還在檢查": (_facts([_case("棉", 0.12, 0.3)], fresh=False), "waiting", None, [], "還在檢查，不知道這一塊最深能到多少。"),
     "一次都沒回": (_facts(None, verdict=None, fresh=False), "waiting", None, [], "還在檢查，不知道這一塊最深能到多少。"),
     "沒檢查成": (_facts(None, verdict={"status": "error", "caps": {}, "message": "壞了"}), "failed", None, [], "這次沒檢查成，不知道這一塊最深能到多少。"),
-    "改過沒套用": (_facts([_case("棉", 0.12, 0.3)], edited=True), "edited", None, [], "改過還沒套用；套用後照新的重畫。"),
+    "改過沒套用": (_facts([_case("棉", 0.12, 0.3)], edited=True), "edited", None, [], ""),
 }
 
 
@@ -348,7 +348,8 @@ def test_the_panel_offers_three_plain_choices(shared: tuple[str, Watched]) -> No
         # 打了新的最深、還沒套用：不拿舊判決的數字充數，套用後才照新的畫。
         page.locator("#zone-panel-depth").fill("90")
         expect(page.locator("#zone-depth-ruler")).to_have_count(0)
-        assert _say(page) == "改過還沒套用；套用後照新的重畫。"
+        expect(page.locator("#zone-depth-words")).to_have_text("")  # 沒套用只在底部狀態列講一次（#2296）
+        expect(page.locator("#zone-panel-status")).to_contain_text("還沒套用")
         page.locator("#zone-panel-apply").click()
         expect(page.locator("#zone-panel")).to_have_count(0)
         wait_settled(page)

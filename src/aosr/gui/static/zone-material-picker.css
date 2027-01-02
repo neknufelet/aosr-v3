@@ -8,27 +8,18 @@
 #zone-page .mp-zone-size{margin-left:8px;color:var(--soft);font-size:13px;font-weight:400}
 #zone-page .mp-depth-hint{grid-column:1/-1;color:var(--soft);font-size:13px}
 #zone-page .mp-picked{position:sticky;top:0;z-index:2;border:1px solid var(--fix);background:var(--panel);padding:9px}
-#zone-page .mp-picked-head,.mp-tags,.mp-quick,.mp-chips{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+#zone-page .mp-picked-head,.mp-tags{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 #zone-page .mp-picked-head{justify-content:space-between;gap:8px;margin-bottom:6px}
 #zone-page .mp-picked p{margin:5px 0 0;color:var(--soft);font-size:13px}
 #zone-page .mp-tag{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line-strong);background:var(--sunk)}
 #zone-page .mp-tag button{background:transparent;border:0;color:inherit;overflow-wrap:anywhere;text-align:left}
 #zone-page .mp-out button:first-child,#zone-page .mp-too-deep strong{text-decoration:line-through}
-#zone-page .mp-quick button,#zone-page .mp-quick select,#zone-page .mp-chips button,#zone-page .mp-group > button,#zone-page .mp-picked-head > button{
+#zone-page .mp-filters button,#zone-page .mp-group > button,#zone-page .mp-picked-head > button{
   font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line-strong);padding:4px 7px
 }
-#zone-page .mp-quick button[aria-pressed=true],#zone-page .mp-chips button[aria-pressed=true]{color:var(--sunk);background:var(--ink)}
+#zone-page .mp-filters button[aria-pressed=true]{color:var(--sunk);background:var(--ink)}
 #zone-page .mp-view input[type=search]{width:100%;margin:0}
 #zone-page .mp-found{color:var(--soft);margin:0;font-size:13px}
-#zone-page details.mp-group{margin:0 0 10px;padding:0;border:1px solid var(--line-strong)}
-#zone-page details.mp-group summary{padding:7px;color:var(--ink);background:var(--sunk)}
-#zone-page .mp-group summary > small{margin-left:6px;color:var(--soft);font-size:13px;font-weight:400}
-#zone-page .mp-count{float:right;text-align:right;margin-left:5px;font-size:13px;font-weight:400}
-#zone-page .mp-count small{display:inline;margin-left:8px}
-/* 搜尋時右邊多一段「符合 N 種」：排在同一行；真的排不下折行，標題列也跟著長高，不壓到第一筆材料。 */
-#zone-page details.mp-group > summary::after{content:"";display:block;clear:both}
-#zone-page .mp-chips{padding:6px;border-bottom:1px solid var(--line)}
-#zone-page .mp-chips button{padding:2px 6px}
 #zone-page .mp-group > button{width:100%;text-align:left;border:0;border-top:1px solid var(--line)}
 #zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row){border-bottom:1px solid var(--line)}
 #zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{
@@ -45,7 +36,6 @@
 #zone-page .mp-group .zv-material .zv-covered-why{grid-column:3/-1}
 #zone-page .mp-group .zv-material .zv-spark{grid-column:4;width:48px}
 #zone-page .mp-search-state{white-space:nowrap}
-#zone-page .mp-group .zv-material .zv-kind{display:none}
 #zone-page .mp-group details.zv-row-options > summary{clip-path:none!important;pointer-events:auto!important;padding:0 6px;border:0;background:transparent;top:4px;font-size:18px}
 #zone-page .mp-group details.zv-row-options[open] > summary{transform:rotate(90deg)}
 #zone-page .mp-group .zv-row-options > summary::before{content:none}
@@ -53,7 +43,6 @@
 .material-star{border:0;background:transparent;color:inherit;padding:1px 4px;font:inherit;cursor:pointer}
 .material-star[aria-pressed=true]{color:var(--acc)}
 #zone-page .mp-warning{display:block;padding:0 6px 4px 25px;color:var(--acc);font-size:13px}
-#zone-page .mp-count .mp-warning{padding:0}
 #zone-page .mp-fresh{animation:mp-just-picked .85s ease-out}
 @keyframes mp-just-picked{from{box-shadow:inset 0 0 0 2px var(--acc)}to{box-shadow:none}}
 #zone-page .mp-figures{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:6px;align-items:start}
@@ -61,8 +50,6 @@
 #zone-page .mp-fixed-only{border:1px solid var(--acc);padding:8px;margin:5px 0 8px}
 #zone-page .mp-fixed-only p{margin:2px 0 5px}
 #zone-page .mp-fixed-only button{margin:2px 4px 0 0}
-#zone-page .mp-group .zv-candidate:has(> .zv-members){display:block}
-#zone-page .mp-group details.zv-members{display:block;padding:0 0 4px 24px;background:transparent}
 #zone-page .mp-group details.zv-members > summary{background:transparent}
 #zone-page .zv-spk{fill:none;stroke:var(--ink)}
 #zone-page .mp-speaker{pointer-events:none}
@@ -77,10 +64,9 @@
 .mp-save-dialog input{display:block;width:100%;margin:5px 0}
 .mp-save-dialog button{margin-right:6px}
 #zone-page .mp-fixed-row{position:relative}
-#zone-page #zone-panel-material > .zv-material{grid-template-columns:16px minmax(0,1fr)}
+#zone-page #zone-panel-material .mp-group > .zv-material{grid-template-columns:16px minmax(0,1fr)}
 #zone-page .mp-fixed-row .zv-row-options{margin:0;padding:3px 8px 5px 30px;background:var(--panel)}
 #zone-page .mp-group mark{background:var(--acc-t);color:var(--ink)}
-#zone-page .mp-quick select{min-width:0;max-width:100%}
 @media(prefers-reduced-motion:reduce){#zone-page .mp-fresh{animation:none}}
 /* 材料面板打開時右欄至少 460 px、最寬 500 px（1120 寬 460、1280 寬起約 500；#2025 第 5 項）：
    已選標籤、「也可以不貼」、材料說明不再折成兩行，一打開面板就看得到整筆材料。左邊的圖跟著窄一點，照樣縮放畫得下。 */
@@ -114,16 +100,10 @@
 #zone-page .mp-picked-head > button{grid-column:4;grid-row:1}
 #zone-page .mp-picked > p{grid-column:1/-1;margin:0}
 #zone-page .mp-picked .mp-tag button{padding:1px 4px}
-#zone-page .mp-quick{flex-wrap:nowrap;min-width:0}
-#zone-page .mp-quick button{flex:none;white-space:nowrap}
-#zone-page .mp-quick select{flex:1 1 0;min-width:0;text-overflow:ellipsis}
-#zone-page .mp-chips{gap:3px;padding:3px 4px}
 #zone-page #zone-panel-none-row > .zv-material{padding-block:4px;min-height:0}
-#zone-page details.mp-group summary{padding:3px 7px}
 #zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{padding-block:3px;min-height:36px}
 #zone-page .mp-group .zv-material strong{line-height:1.3}
 #zone-page .mp-group .zv-material .zv-description{line-height:1.35}
-#zone-page .mp-group details.zv-members{padding:0 0 2px 24px}
 #zone-page .mp-group details.zv-members > summary{padding:0;line-height:1.3}
 /* 每一筆的格線多一欄給右上角的星號與「›」（只在第一行），曲線小圖只佔第一行：
    說明那一行一路寫到右緣，不再被小圖與星號擠成三行。小圖寬 48 px 時圖本身只有約 17 px 高（72×26 的圖等比縮），
@@ -140,12 +120,29 @@
 #zone-page .mp-picked-head > .mp-more{grid-column:2;grid-row:1;justify-self:start;white-space:nowrap}
 #zone-page .mp-picked-head > button{min-height:24px;padding-block:1px}
 #zone-page .mp-picked.mp-tags-open > .mp-tags{grid-column:1/-1;grid-row:2}
-#zone-page .mp-quick :is(button,select){min-height:24px;padding-block:1px}
-#zone-page .mp-chips{gap:2px;padding:2px 4px}
-#zone-page .mp-chips button{min-height:24px;padding:1px 4px}
 /* #2162：玻璃棉多一格 150 mm，「程式調：棉厚 50／100／150／200 mm」在右欄排成兩行、每一筆高 16 px，1440×900 三筆就露不完整。
    字與最矮 24 px 的按鈕都不動，只把這一格的上下留白與行距再收一點，三筆照舊看得完整。 */
 #zone-page .mp-group :is(.zv-candidate,.zv-available,.mp-fixed-row) > .zv-material{padding-block:1px}
 #zone-page .mp-group .zv-material strong{line-height:1.2}
 #zone-page .mp-group .zv-material .zv-description{line-height:1.25}
-#zone-page .mp-group details.zv-members{padding-bottom:0}
+
+/* ───── #2296：單一清單。篩選兩排接在找材料下面；每一列右上是星號與「›」、右下是「詳情」，名字後面接「調厚度／固定規格」小標籤 ───── */
+#zone-page .mp-filters{display:flex;flex-wrap:wrap;gap:3px}
+#zone-page .mp-filters :is(.mp-chips,.mp-quick){display:contents}
+#zone-page .mp-filters button{min-height:24px;padding:0 2px;white-space:nowrap}
+#zone-page .mp-group{border:1px solid var(--line-strong)}
+#zone-page .mp-group .zv-material .zv-kind{display:inline-block;margin-left:2px;padding:0 3px;line-height:1.2;font-weight:400;white-space:nowrap;border:1px solid var(--line-strong);color:var(--soft);background:none}
+#zone-page .mp-group .zv-material .zv-kind.fixed{border-style:dashed}
+#zone-page .mp-group .zv-material:has(~ .zv-detail) .zv-description{padding-right:34px}
+#zone-page .mp-group button.zv-detail{position:absolute;z-index:1;right:6px;top:21px;padding:0 2px;font-size:13px;line-height:1.25;color:var(--ink)}
+#zone-page .mp-group button.zv-detail[aria-expanded=true]{font-weight:700;text-decoration:none}
+#zone-page .zv-none-zones{display:flex;flex-wrap:wrap;gap:4px 8px;padding:0 6px 4px 28px;font-size:13px}
+#zone-page .mp-picked{gap:3px 6px;padding:2px 6px}
+#zone-page .mp-picked .mp-tag button{padding:1px 2px}
+#zone-page .mp-group #zone-panel-none-row > .zv-material{grid-template-columns:16px minmax(0,1fr);min-height:24px;padding-block:1px}
+#zone-page .mp-group #zone-panel-none-row > .zv-material > .zv-material-text{grid-column:2}
+#zone-page .mp-view{gap:3px}
+#zone-page .mp-group details.zv-row-options > summary{top:1px;line-height:20px}
+#zone-page .mp-group details.zv-members{margin:0 0 4px;padding:0;border:0;background:transparent}
+#zone-page .mp-picked-head > strong{font-size:13px}
+#zone-page .mp-group .zv-material .zv-material-text{font-size:14px}

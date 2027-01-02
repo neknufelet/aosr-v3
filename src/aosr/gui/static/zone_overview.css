@@ -124,7 +124,7 @@ body.zone-page-open{background:var(--sunk)}
 #zone-page .zv-l-wall{width:52px;background:repeating-linear-gradient(45deg,var(--line-strong) 0 1.5px,var(--sunk) 1.5px 6px);border:1px solid var(--soft);font-weight:600}
 #zone-page .zv-l-wall span,#zone-page .zv-l-foam span,#zone-page .zv-l-air span{background:var(--panel);padding:0 3px;border-radius:0}
 #zone-page .zv-cap{font-size:11.5px;color:var(--soft);text-align:center;margin-bottom:5px}
-#zone-page svg.zv-curve-chart{display:block;width:304px;height:82px;background:none;border:0}
+#zone-page svg.zv-curve-chart{display:block;width:100%;height:auto;background:none;border:0}
 #zone-page .zv-grid{stroke:var(--line-strong);stroke-width:1}
 #zone-page .zv-tick{font-size:10px;fill:var(--soft);font-family:inherit}
 #zone-page .zv-curve{fill:none;stroke:var(--fixed);stroke-width:2.2}
@@ -393,8 +393,6 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
 #zone-page .zv-material[role=checkbox] .zv-covered-why{grid-column:2/-1}
 #zone-page .zv-filter-tools{display:flex;gap:8px;margin:6px 0}
 #zone-page .zv-filter-tools input{flex:1;min-width:0}
-#zone-page .zv-only-candidates{flex:none;background:var(--panel);color:var(--ink);border:1px solid var(--soft);border-radius:0;padding:4px 9px;font:inherit;font-size:14px}
-#zone-page .zv-only-candidates[aria-pressed=true]{color:var(--sunk);background:var(--ink)}
 #zone-page .zv-parameter,#zone-page .zv-member,#zone-page .zv-depth-axis{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 #zone-page .zv-depth-axis{align-items:center;color:var(--soft);font-size:13px;margin:4px 0}
 #zone-page .zv-zone-caps{flex-direction:column;align-items:flex-start;gap:2px}
@@ -411,12 +409,7 @@ body.app #zone-page #elevation svg{max-height:calc(65dvh - var(--top))}
   #zone-page :is(.zv-candidate,.zv-available):not(:hover):not(:focus-within) .zv-row-options:not([open]) summary{clip-path:inset(50%);pointer-events:none}
 }
 /* 家族的核取方塊與「含幾款」各佔一格，滑鼠及鍵盤都能分別操作。 */
-#zone-page .zv-candidate:has(> .zv-members){display:grid;grid-template-columns:minmax(0,1fr) auto auto 48px 36px;align-items:center;column-gap:5px;border-bottom:1px solid var(--line-strong)}
 #zone-page .zv-candidate[hidden]{display:none}
-#zone-page .zv-candidate:has(> .zv-members) > .zv-material{grid-column:1;grid-row:1;grid-template-columns:16px minmax(0,1fr);padding-right:0;border-bottom:0}
-#zone-page .zv-candidate > details.zv-members{display:contents}
-#zone-page .zv-members > summary{grid-column:2;grid-row:1;white-space:nowrap}
-#zone-page .zv-members::details-content{grid-column:1/-1;padding-inline:30px 8px}
 #zone-page .zv-candidate > .zv-description{grid-column:3;grid-row:1}
 #zone-page .zv-candidate > .zv-spark{grid-column:4;grid-row:1;width:48px}
 #zone-page .zv-candidate > details.zv-row-options{grid-column:1/-1}
@@ -548,18 +541,16 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-methods-row .zv-tabs>:not(.zv-tool)+.zv-tool{grid-column:1/span 6;border-left:0}
 #zone-page #zone-panel > .zv-panel-head{padding:6px 16px 5px}
 #zone-page #zone-panel > .zv-editfoot{padding:4px 16px}
-#zone-page #zone-panel .zv-panel-body > .zv-build{margin:12px 0 4px}
 #zone-page #zone-panel .zv-deepest small.mp-depth-hint{flex-basis:auto}
 #zone-page #zone-panel .zv-form .zv-deepest{margin:2px 0 6px}
 /* 第 4 項：套用成功、只是有幾區照現在的材料留著的那一句是參考說明（一般字色），不跟擋住開跑的紅字同色。 */
 #zone-page .zv-notes p.note{color:var(--ink);font-weight:400}
-/* 第 7 項：「目前…」是狀態字，不是按鈕：沒有框、沒有底色；跟「存成我的材料組」同一列，狀態靠左、鈕靠右。 */
+/* 第 7 項：「目前…」是狀態字，不是按鈕：沒有框、沒有底色；排在標題底下那一列。 */
 #zone-page .zv-now-tag{padding:0;border:0;background:none;color:var(--soft);font-size:12.5px;line-height:1.5}
 #zone-page .zv-now-tag::before{content:"●";margin-right:5px;font-size:8px;vertical-align:2px;color:var(--faint)}
 #zone-page .zv-now-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 6px}
 #zone-page .zv-now-row > :is(.zv-now,details,p){margin:0}
 #zone-page .zv-now-row > :is(details[open],.zv-method-counts){flex-basis:100%}
-#zone-page #zone-panel .zv-now-row > button.zv-save-group{margin:0 0 0 auto;padding:4px 12px;font-size:13px}
 /* 第 5 項：選了區、材料面板打開時，左右對稱那一格收成兩列——標題、配了幾對（配對細節）與開關同一列，沒配成的摺疊在下一列。
    沒選區時照原樣。 */
 #zone-page .zv-side:has(> #zone-panel) .zv-sym{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px}
@@ -585,7 +576,6 @@ dialog.zv-dialog p{margin:0 0 14px;font-size:14px;line-height:1.55}
 #zone-page #zone-panel .zv-panel-body{padding-top:6px}
 #zone-page .zv-now-row{gap:4px 8px;margin-bottom:3px}
 #zone-page #zone-panel .zv-now-row > details > summary{padding-block:3px}
-#zone-page #zone-panel .zv-now-row > button.zv-save-group{padding:2px 8px}
 #zone-page #zone-panel .zv-form{margin-top:4px;padding-top:4px}
 #zone-page #zone-panel .zv-find{padding-block:3px}
 #zone-page #zone-panel > .zv-editfoot button{padding-block:3px}
@@ -774,9 +764,8 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 :is(#zone-page,.zf-page) .zf-tools{gap:4px;padding-left:6px}
 :is(#zone-page,.zf-page) button.zf-tool{padding:2px 5px;font-size:12px}
 }
-/* 材料面板：選區明細、目前的做法、存成材料組排同一列，材料清單早一點露出來。 */
+/* 材料面板：改選整面、選區明細、目前的做法排在標題底下同一列。 */
 #zone-page #zone-panel .zv-now-row{gap:4px}
-#zone-page #zone-panel .zv-now-row>button.zv-save-group{padding:2px 4px}
 #zone-page #zone-panel .zv-now-row .zv-now-tag{margin-right:0}
 /* ───── 右欄「現在貼的」清單（#2103）：一屏固定一格，自己捲；兩種排法切換時整格不動 ───── */
 #zone-page .zv-side>.zv-current{flex:1 1 0;min-height:120px;display:flex;flex-direction:column;margin:0 -12px 0 0}
@@ -839,9 +828,6 @@ body.app.zone-page-open{grid-template-columns:minmax(0,1fr);background:var(--bg)
 #zone-page #zone-panel .zv-panel-body>.zv-form:first-child{margin-top:0;padding-top:0;border-top:0}
 #zone-page #zone-panel .zv-form .zv-deepest{margin:0 0 4px}
 #zone-page #zone-panel .zr{margin-bottom:4px}
-#zone-page #zone-panel .zv-panel-body>.zv-now-row{margin-top:10px}
-/* 搜尋時那一組的標頭只寫幾種，說明收起來：擠成兩行會壓到第一筆的星號（#2103）。 */
-#zone-page #zone-panel summary:has(.mp-count small:not(.mp-warning))>small{display:none}
 /* 矮視窗（1280×720、1280×800）：有尺的那一區，第一種材料也要整筆看得到，留白再收一些（#2103）。 */
 @media (max-height:820px){
 #zone-page .zv-side:has(> #zone-panel){padding-block:4px;row-gap:3px}
@@ -928,3 +914,50 @@ body.app #zone-page #elevation-panel.zf-canvas #elevation svg{width:100%;height:
 #zone-page .zone-held-size{fill:var(--ink)}
 #zone-page .zf-canvas .elevation-marker text{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
 #zone-page .zone-held.bad :is(.zone-held-box,.zone-held-twin){fill:none;stroke:var(--err)}
+/* ───── #2296：03 右欄由上而下五層——選區與做法、深度、挑材料、材料詳情、動作列；還沒套用只在動作列上面講一行 ───── */
+#zone-page .zv-side:has(> #zone-panel){padding-inline:12px}
+#zone-page #zone-panel>:is(.zv-panel-head,.zv-panel-body,.zv-editfoot){padding-inline:12px}
+/* 頂部一行接一行排：區名、改選整面、選區明細、「目前…」放得下就在同一行，「不選」固定在右上角。 */
+#zone-page #zone-panel .zv-ehead{display:block;line-height:1.5}
+#zone-page #zone-panel #zone-panel-clear{float:right;margin-left:10px;padding:0;font-size:13px;line-height:24px}
+#zone-page #zone-panel .zv-ehead>h2{display:inline;margin:0 10px 0 0;line-height:24px}
+#zone-page #zone-panel .zv-now-row{display:inline;font-size:13px}
+#zone-page #zone-panel .zv-now-row>*{display:inline-block;margin:0 10px 0 0;vertical-align:baseline}
+#zone-page #zone-panel .zv-now-row>details[open]{display:block;margin:0}
+#zone-page #zone-panel #zone-panel-zones .zv-now{margin-top:3px}
+#zone-page #zone-panel .zv-depth-block{margin:0 0 5px;padding:0;border:0}
+#zone-page #zone-panel .zv-depth-block .zv-deepest{margin:0;padding:1px 0;row-gap:0}
+#zone-page #zone-panel .zv-depth-block .zr{margin:0}
+#zone-page #zone-panel .zv-now-row[hidden]{display:none}
+#zone-page #zone-panel .zv-now-row>button.zv-link{padding:0;font-size:13px}
+#zone-page #zone-panel .zv-chips{display:flex;flex-wrap:wrap;gap:3px;max-height:104px;overflow:hidden auto}
+#zone-page #zone-panel .zv-chip{gap:2px;padding-left:5px;border:1px solid var(--line-strong);background:var(--sunk);font-size:13px;line-height:1.5}
+#zone-page #zone-panel .zv-chip .zv-x{min-width:24px;min-height:24px;margin:0;text-decoration:none}
+#zone-page .zr[data-state=edited]{min-height:20px}
+#zone-page .zr-words:empty{display:none}
+#zone-page #zone-panel :is(details#zone-panel-more,details#zone-panel-preview){margin:6px 0 0;padding:0;border:1px solid var(--line-strong)}
+#zone-page #zone-panel :is(#zone-panel-more,#zone-panel-preview)>summary{padding:4px 8px;background:var(--sunk);font-size:13px;color:var(--ink)}
+#zone-page #zone-panel :is(#zone-panel-more,#zone-panel-preview)>summary>small{margin-left:4px;color:var(--soft);font-size:13px;font-weight:400}
+#zone-page #zone-panel-more>:not(summary){margin:6px 8px}
+#zone-page #zone-panel-more>button.zv-build{width:calc(100% - 16px);padding:5px 8px}
+#zone-page .zv-group-row{display:flex;gap:6px}
+#zone-page .zv-group-row>select{flex:1 1 0;min-width:0;font-size:13px}
+#zone-page #zone-panel .zv-group-row>button.zv-save-group{flex:none;margin:0;padding:2px 8px;font-size:13px}
+#zone-page #zone-panel-preview>.zv-show{margin:0;padding:6px 8px;border:0}
+#zone-page #zone-panel-preview :is(.zv-axis,.zv-cap){max-width:100%}
+#zone-page #zone-panel>.zv-editfoot{gap:6px 10px}
+#zone-page #zone-panel>.zv-editfoot>.zv-panel-problem{flex:1 0 100%;margin:0;max-height:96px;overflow:hidden auto}
+#zone-page #zone-panel>.zv-editfoot>.zv-panel-problem[hidden],#zone-page .zv-unapplied[hidden]{display:none}
+#zone-page .zv-unapplied{flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;font-size:13px;line-height:1.45}
+#zone-page .zv-unapplied>strong{flex:none;font-weight:600}
+#zone-page .zv-unapplied>.zv-unapplied-words{flex:1 1 0;min-width:0;color:var(--soft);overflow-wrap:anywhere}
+#zone-page .zv-unapplied>.zv-hold{flex:1 1 0}
+#zone-page .zv-unapplied>button.zv-link{flex:none;font-size:13px;color:var(--ink)}
+#zone-page .zv-side:has(> #zone-panel) .zv-sym{padding-inline:2px;column-gap:8px}
+#zone-page #zone-panel .zv-panel-body{padding-top:3px}
+#zone-page #zone-panel .zv-modes .zv-segment{padding-block:3px}
+/* 格子空著時裡面就寫著「不限／各區照目前的」，旁邊那一句是同一件事：先收起來，打了字才出現。 */
+#zone-page #zone-panel .zv-depth:placeholder-shown~.mp-depth-hint{display:none}
+#zone-page #zone-panel .zv-front-room:empty{display:none}
+#zone-page #zone-panel #zone-panel-zones>summary{padding-block:0}
+#zone-page #zone-panel>.zv-panel-head{padding-block:3px}

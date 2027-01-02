@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui import reference_only
 from tests.engine._material_list_steps import material_row
-from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups
+from tests.engine._zone_material_steps import CANDIDATES_SHOWN, open_groups, open_more
 from tests.engine._zone_material_steps import pick_fixed_row, row_options, set_other_walls
 from tests.engine._zone_panel_steps import apply_and_return, choose_fixed, choose_mode, edit_candidates, expect_mode, open_panel
 from tests.engine._construction_gui_server import shared_real_server
@@ -168,7 +168,7 @@ def test_pasting_such_a_construction_shades_the_panel_curve_and_marks_the_zone_o
         seen = cast(dict[str, object], page.evaluate("""() => {
           const chart = document.querySelector('#zone-panel .zv-curve-chart'), band = chart.querySelector('rect.zv-ref-band');
           const tick = text => Number([...chart.querySelectorAll('text')].find(node => node.textContent === text).getAttribute('x'));
-          return {right: Number(band.getAttribute('x')) + Number(band.getAttribute('width')), hundred: tick('100'), thousand: tick('1000'),
+          return {right: Number(band.getAttribute('x')) + Number(band.getAttribute('width')), hundred: tick('100'), thousand: tick('1k'),
                   fill: getComputedStyle(band).fill}; }"""))
         share = math.log10(edge / 100.0)
         right, hundred, thousand = (cast(float, seen[key]) for key in ("right", "hundred", "thousand"))
@@ -242,6 +242,7 @@ def test_such_a_construction_is_greyed_out_of_the_panel_list_and_the_add_box_wit
         expect(plain).to_be_enabled()
         expect(plain.locator(".zv-covered-why")).to_have_count(0)
         plain.click()
+        open_more(page)
         page.locator("#zone-panel-candidate-info > summary").click()
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 5 種裡選，每一區各自最佳化。")
         _apply(page)
@@ -292,6 +293,7 @@ def test_a_stored_list_with_such_a_construction_shows_red_and_the_tick_can_only_
         expect(row.locator(".zv-covered-why")).to_have_text(cast(str, WORDS["listed_why"]))
         expect(row).to_have_attribute("data-state", "all")
         expect(box).to_be_enabled()
+        open_more(page)
         page.locator("#zone-panel-candidate-info > summary").click()
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 2 種裡選，每一區各自最佳化。")
         box.click()

@@ -267,7 +267,7 @@ def test_the_material_panel_has_room_and_one_scrollbar(tmp_path: Path, browser: 
 
 # 一打開面板（不捲）中段裡整項看得到幾筆材料：清單分組裡的每一筆（勾選鈕＋名字＋說明＋現成尺寸那一列）上下都在中段裡才算。
 _WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv-panel-body'), b = body.getBoundingClientRect();
-    const rows = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')]
+    const rows = [...document.querySelectorAll('#zone-panel-picker .mp-group > :is(.zv-candidate, .zv-available)')]
         .map(row => row.getBoundingClientRect()).filter(r => r.height);
     const panel = document.getElementById('zone-panel').getBoundingClientRect();
     const clipped = [...document.querySelectorAll('#zone-panel *')].filter(node => { const r = node.getBoundingClientRect();
@@ -279,7 +279,7 @@ _WHOLE_ENTRIES = """() => { const body = document.querySelector('#zone-panel .zv
 ENTRIES_AT = {1120: 1, 1280: 2, 1440: 3, 1920: 4}
 # 捲面板中段，讓第一筆材料進來：整筆都在中段裡、中段在頁底上面、那一筆的上中下都沒被別的東西蓋住。量完捲回最上面。
 _ENTRY_AFTER_SCROLL = """() => { const body = document.querySelector('#zone-panel .zv-panel-body');
-    const row = [...document.querySelectorAll('#zone-panel-picker details.mp-group[open] > :is(.zv-candidate, .zv-available)')].find(item => item.getClientRects().length);
+    const row = [...document.querySelectorAll('#zone-panel-picker .mp-group > :is(.zv-candidate, .zv-available)')].find(item => item.getClientRects().length);
     body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top;
     const r = row.getBoundingClientRect(), b = body.getBoundingClientRect(), foot = document.getElementById('zone-result').getBoundingClientRect();
     const seen = [r.top + 3, (r.top + r.bottom) / 2, r.bottom - 3].every(y => row.contains(document.elementFromPoint(r.left + r.width / 2, y)));
@@ -389,3 +389,118 @@ def test_the_current_mode_tag_is_plain_status_text_apart_from_the_save_button(tm
         assert _transparent(cast(str, found["back"])), f"狀態字有底色：{found}"
         assert found["apart"], f"狀態字跟「存成我的材料組」擠在一起：{json.dumps(found, ensure_ascii=False)}"
         _shot(page, "03-now-tag")
+
+
+# ---- #2296：右欄五層固定順序（選區與做法 → 深度 → 挑材料 → 材料詳情 → 動作列），還沒套用只在動作列上面講一次 ----
+_DRAWN = {"status": "drawn", "frequencies_hz": [20, 50, 125, 250, 500, 1000, 2000, 5000, 8000],
+          "absorption": [0.05, 0.1, 0.3, 0.6, 0.9, 0.95, 0.9, 0.85, 0.8], "warnings": [], "spans": []}
+PANEL_SIZES = [(1280, 800), (1440, 900)]
+# 五層由上而下的每一塊：在不在、是不是剛好一個、上緣有沒有比前一塊低（捲動不影響先後），以及舊的兩大盒與底部那一份選區明細。
+_LAYERS = """() => { const order = ['#zone-panel > .zv-panel-head', '#zone-panel-depth', '#zone-panel-picker-search', '#zone-material-filters',
+        '#zone-panel-picked', '#zone-panel-none-row', '#zone-panel-row-glass_wool_48k', '#zone-panel-more', '#zone-panel-preview', '#zone-panel > .zv-editfoot'];
+    const found = order.map(key => [...document.querySelectorAll(key)]), body = document.querySelector('#zone-panel .zv-panel-body');
+    const tops = found.slice(1, -1).map(nodes => nodes[0]?.getBoundingClientRect().top);
+    return {counts: Object.fromEntries(order.map((key, index) => [key, found[index].length])),
+            dom: found.every((nodes, index) => !index || Boolean(nodes[0] && found[index - 1][0]?.compareDocumentPosition(nodes[0]) & 4)),
+            seen: tops.every((top, index) => !index || top > tops[index - 1]), lists: document.querySelectorAll('#zone-panel .mp-group').length,
+            boxes: ['可以調整', '固定不動'].filter(words => [...body.querySelectorAll('summary')].some(node => node.textContent.includes(words))),
+            remove: document.querySelectorAll('#zone-panel-none-row .zv-remove').length, below: body.querySelectorAll('#zone-panel-zones').length}; }"""
+
+
+def _with_curves(page: Page) -> None:
+    page.route("**/api/material-curve", lambda route: route.fulfill(json=_DRAWN))
+
+
+@pytest.mark.parametrize(("width", "height"), PANEL_SIZES)
+def test_the_panel_keeps_five_layers_from_top_to_bottom(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """選區與做法、深度、搜尋與篩選與已選、單一材料清單（第一列是也可以不貼、沒有多餘的 ×）、更多設定、材料詳情、動作列，
+    由上而下一層一塊；沒有「可以調整／固定不動」兩大盒。多選時選區明細在頂部、逐一取消照樣能用，底下不再有第二份。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        _open_panel(page, "ceiling/z1")
+        found = cast(dict[str, object], page.evaluate(_LAYERS))
+        assert set(cast(dict[str, int], found["counts"]).values()) == {1}, found
+        assert found["dom"] and found["seen"] and found["lists"] == 1, found
+        assert found["boxes"] == [] and found["remove"] == 0 and found["below"] == 0, found
+        page.locator("#zone-panel-cancel").click()
+        page.locator("#zone-symmetry-off").click()
+        page.locator("#zone-whole-x0").click()
+        _settled(page)
+        head = page.locator("#zone-panel > .zv-panel-head")
+        expect(head.locator("#zone-panel-zones")).to_have_count(1)
+        expect(page.locator("#zone-panel .zv-panel-body #zone-panel-zones")).to_have_count(0)
+        if head.locator("#zone-panel-zones").get_attribute("open") is None:
+            head.locator("#zone-panel-zones > summary").click()
+        head.locator("#zone-panel-drop-x0-z2").click()
+        expect(page.locator("#zone-panel-drop-x0-z2")).to_have_count(0)
+        expect(head.locator("#zone-panel-whole")).to_have_text("改選整面（8 區）")
+        assert page.evaluate("document.querySelector('.zv-side').scrollWidth <= document.querySelector('.zv-side').clientWidth")
+
+
+@pytest.mark.parametrize("change", ["candidate", "depth"])
+def test_unapplied_changes_are_told_once_above_the_actions_and_undone_there(tmp_path: Path, browser: Browser, change: str) -> None:
+    """勾一種材料或改最深：中段一個字都不提還沒套用、也沒有復原；動作列上面那一行講、按「復原」回到改之前，那一行收起來。"""
+    with _zone_page(tmp_path, browser) as page:
+        _open_panel(page, "ceiling/z1")
+        body, status = page.locator("#zone-panel .zv-panel-body"), page.locator("#zone-panel .zv-editfoot #zone-panel-status")
+        expect(status).to_have_count(1)
+        expect(status).to_be_hidden()
+        before = page.locator("#zone-panel-list [aria-checked=true]").evaluate_all("rows => rows.map(row => row.id)")
+        if change == "candidate":
+            page.locator("#zone-panel-pick-glass_wool_96k").click()
+        else:
+            page.locator("#zone-panel-depth").press_sequentially("120")
+        _settled(page)
+        expect(status).to_be_visible()
+        expect(status).to_contain_text("96K 玻璃棉" if change == "candidate" else "最深")
+        words = body.inner_text()
+        assert "套用" not in words and "復原" not in words, words
+        assert page.evaluate("""() => { const a = document.getElementById('zone-panel-status').getBoundingClientRect(),
+            b = document.getElementById('zone-panel-apply').getBoundingClientRect(); return a.bottom <= b.top + 1 && a.height > 0; }""")
+        status.get_by_role("button", name="復原", exact=True).click()
+        _settled(page)
+        expect(status).to_be_hidden()
+        expect(page.locator("#zone-panel-undo")).to_have_count(0)
+        expect(page.locator("#zone-panel-depth")).to_have_value("")
+        assert page.locator("#zone-panel-list [aria-checked=true]").evaluate_all("rows => rows.map(row => row.id)") == before
+        assert not page.evaluate("window.zoneDraftPending()")
+
+
+# 材料詳情那一塊：中段有沒有橫向超出，最右邊的 5000 有沒有整個在中段裡（一個刻度都沒畫就不算過）。
+_DETAIL = """() => { const body = document.querySelector('#zone-panel .zv-panel-body'), edge = body.getBoundingClientRect();
+    const ticks = [...document.querySelectorAll('#zone-panel-preview .zv-tick')].filter(node => ['5000', '5k'].includes(node.textContent))
+        .map(node => node.getBoundingClientRect());
+    const wide = [body, ...body.querySelectorAll('*')].filter(node => node.clientWidth && getComputedStyle(node).display !== 'inline'
+        && node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.getAttribute('class'));
+    const style = getComputedStyle(body), right = edge.left + body.clientLeft + body.clientWidth - parseFloat(style.paddingRight);
+    return {side: [body.scrollWidth, body.clientWidth], wide, ticks: ticks.length, cut: ticks.filter(tick => tick.right > right || tick.left < edge.left).length,
+            chart: document.querySelector('#zone-panel-preview .zv-curve-chart').getBoundingClientRect().right - right,
+            size: Math.min(...ticks.map(tick => tick.height))}; }"""
+
+
+@pytest.mark.parametrize(("width", "height"), PANEL_SIZES)
+def test_the_material_detail_fits_the_panel_in_both_methods(tmp_path: Path, browser: Browser, width: int, height: int) -> None:
+    """「指定」看選的那一筆、「最佳化材料」按那一列的「詳情」：剖面與吸音曲線跟著右欄寬度縮，5000 整個看得到，沒有橫向捲軸；
+    捲軸佔掉 15 px 時也一樣。"""
+    with _zone_page(tmp_path, browser, width, height) as page:
+        _with_curves(page)
+        _open_panel(page, "ceiling/z1")
+        for mode in ("fixed", "search"):
+            page.locator(f"#zone-panel-mode-{mode}").check()
+            _settled(page)
+            if mode == "fixed":
+                page.locator("#zone-panel-picker-search").fill("fabric_pet_b_gap100")
+                page.locator("#zone-panel-material-fabric_pet_b_gap100").click()
+                if page.locator("#zone-panel-preview").get_attribute("open") is None:
+                    page.locator("#zone-panel-preview > summary").click()
+                name = "PET（聚酯）織布 B"
+            else:
+                page.locator("#zone-panel-detail-glass_wool_24k").click()
+                name = "24K 玻璃棉"
+            preview = page.locator("#zone-panel-preview")
+            expect(preview.locator("#zone-panel-name")).to_contain_text(name)
+            expect(preview.locator(".zv-curve-chart polyline")).to_be_visible()
+            for scrollbar in (0, 15):
+                page.evaluate("gap => { document.querySelector('#zone-panel .zv-panel-body').style.borderRight = `${gap}px solid transparent`; }", scrollbar)
+                found = cast(dict[str, object], page.evaluate(_DETAIL))
+                assert cast(int, found["ticks"]) >= 1, f"{mode} 沒畫刻度，這一題等於沒考：{found}"
+                assert found["wide"] == [] and found["cut"] == 0 and cast(float, found["chart"]) <= 0.5, f"{width}x{height} {mode}：{found}"

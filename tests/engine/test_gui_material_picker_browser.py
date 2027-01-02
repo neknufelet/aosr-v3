@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import Browser, Page, expect
 
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import open_groups, row_options, wait_candidates_shown
+from tests.engine._zone_material_steps import open_groups, open_more, row_options, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import (
@@ -36,8 +36,7 @@ def test_search_and_construction_filters_keep_picks(picker: Page) -> None:
     search = picker.locator("#zone-panel-picker-search")
     expect(summary).to_contain_text("已選 1 種", timeout=2000)
     search.fill("開縫")
-    fixed = picker.locator("#zone-material-fixed")
-    fixed.get_by_role("button", name="開縫板").click()
+    picker.locator("#zone-material-filters").get_by_role("button", name="槽・孔板").click()
     product = picker.locator(f"#zone-panel-pick-{PRODUCT}")
     product.click()
     expect(summary).to_contain_text("已選 2 種")
@@ -85,9 +84,10 @@ def test_only_products_show_three_ways_forward(picker: Page) -> None:
 def test_saved_group_keeps_ranges_and_zones_edit_independently(picker: Page) -> None:
     _click_zone(picker, "yL/z1")
     wait_candidates_shown(picker)
+    open_more(picker)
     save = picker.get_by_role("button", name="存成我的材料組", exact=True)
     expect(save).to_be_visible(timeout=2000)
-    picker.locator(f"#zone-panel-options-{WOOL} summary").click()
+    picker.locator(f"#zone-panel-options-{WOOL} > summary").click()
     picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
     picker.locator(f"#zone-panel-range-{WOOL}-cavity-high").fill("100")
     picker.locator("#zone-panel-depth").fill("150")
@@ -98,6 +98,7 @@ def test_saved_group_keeps_ranges_and_zones_edit_independently(picker: Page) -> 
     picker.reload()
     _open_overview(picker)
     _click_zone(picker, "yL/z3")
+    open_more(picker)
     picker.get_by_label("我的材料組", exact=True).select_option(label="常用棉")
     expect(picker.locator("#zone-panel-depth")).to_have_value("")
     _apply(picker)
@@ -139,6 +140,7 @@ def test_switching_groups_twice_does_not_restore_removed_material(picker: Page) 
     _save_group(picker, "第一組", [first, "none"], {})
     _save_group(picker, "第二組", [last, "none"], {})
     _click_zone(picker, "yL/z1")
+    open_more(picker)
     menu = picker.get_by_label("我的材料組", exact=True)
     menu.select_option(label="第一組")
     expect(picker.locator("#zone-panel-picked .mp-tag")).to_have_text(["24K 玻璃棉✕"])
@@ -161,6 +163,7 @@ def test_group_draft_does_not_change_another_zones_saved_range_card(picker: Page
     saved_text, saved_summary = card.get_attribute("title") or "", row.inner_text()
     assert "空腔 0～150 mm" in saved_text and "範圍改窄了" in saved_summary
     _click_zone(picker, "yL/z3")
+    open_more(picker)
     picker.get_by_label("我的材料組", exact=True).select_option(label="窄空腔")
     row_options(picker, WOOL)
     picker.locator(f"#zone-panel-range-toggle-{WOOL}").click()
@@ -174,17 +177,23 @@ def test_group_draft_does_not_change_another_zones_saved_range_card(picker: Page
 def test_search_group_count_uses_the_same_rows_for_selected_and_total(picker: Page) -> None:
     _save_group(picker, "三種棉", ["glass_wool_24k", WOOL, "glass_wool_96k", "none"], {})
     _click_zone(picker, "yL/z1")
+    open_more(picker)
     picker.get_by_label("我的材料組", exact=True).select_option(label="三種棉")
-    group = picker.locator("#zone-material-adjustable")
-    expect(group.locator(".mp-count")).to_have_text("已選 3／共 3")
+    group, every = picker.locator("#zone-material-list"), picker.locator("#zone-material-kind-all")
+    checked = group.locator("[role=checkbox][aria-checked=true]:not(#zone-panel-pick-none)")
+    expect(picker.locator("#zone-panel-picked")).to_contain_text("這一區已選 3 種")
+    expect(checked).to_have_count(3)
+    before = every.inner_text()
     search = picker.get_by_role("searchbox", name="找材料")
     search.fill(WOOL)
-    expect(group.locator(".mp-count")).to_have_text("已選 1／共 1符合 1 種")
-    expect(group.get_by_role("checkbox")).to_have_count(1)
-    expect(group.get_by_role("checkbox")).to_be_checked()
+    rows = group.get_by_role("checkbox")
+    expect(rows.first).to_have_id(f"zone-panel-pick-{WOOL}")  # 找到的已選排最前
+    expect(rows.first).to_be_checked()
+    expect(every).to_have_text(f"全部 {rows.count()}")
     expect(picker.locator("#zone-panel-picked .mp-tag")).to_have_count(3)
     search.fill("")
-    expect(group.locator(".mp-count")).to_have_text("已選 3／共 3")
+    expect(every).to_have_text(before)
+    expect(checked).to_have_count(3)
 
 
 @pytest.mark.parametrize("name", ["玻璃", "岩棉"])
@@ -242,11 +251,9 @@ def test_300_materials_keep_the_list_short_and_search_by_model(tmp_path: Path, b
         _open_overview(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-search").check()
-        fixed = page.locator("#zone-material-fixed")
-        expect(fixed).to_be_attached(timeout=2000)
-        assert fixed.get_attribute("open") is None
-        fixed.locator("summary").first.click()
-        expect(fixed.get_by_role("checkbox")).to_have_count(4)
+        fixed = page.locator("#zone-material-list")
+        expect(fixed.locator("[data-picker-first-batch]")).to_have_count(6, timeout=2000)
+        expect(fixed.get_by_role("checkbox")).to_have_count(7)  # 首批 6 筆，加第一列「也可以不貼」
         expect(fixed.get_by_role("button", name="再顯示")).to_be_visible()
         search = page.locator("#zone-panel-picker-search")
         search.fill("panel_model_299")

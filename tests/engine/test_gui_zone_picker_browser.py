@@ -35,7 +35,7 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
         _click_zone(page, "yL/z3")
         rows = page.locator("#zone-panel-list .zv-candidate[data-choice]")
         _expect_value(page, "() => [...document.querySelectorAll('#zone-panel-list .zv-candidate[data-choice]')].map(row => row.dataset.choice)",
-                      [WOOLS[0], WOOLS[1], "none"])
+                      ["none", WOOLS[0], WOOLS[1]])  # 「也可以不貼」是清單第一列（#2296）
         expect(page.locator("#zone-panel-picker")).to_be_visible()
         page.locator("#zone-panel-picker-search").focus()
         search = page.locator("#zone-panel-picker-search")
@@ -45,9 +45,9 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
         expect(page.locator(".zv-picker-foot")).to_contain_text(f"只能貼在別面的 {elsewhere} 筆不列")
         search.fill("玻璃")
         show_all_picker_matches(page)
-        for group, kind in (("#zone-material-fixed", "fixed"), ("#zone-material-adjustable", "optimizable")):
-            options = page.locator(group).get_by_role("checkbox")
-            assert options.count() and kind in options.evaluate_all("rows => rows.map(row => row.dataset.entryKind)")
+        for kind in ("fixed", "optimizable"):
+            options = page.locator(f"#zone-material-list [data-entry-kind={kind}]")
+            assert options.count()
             for option in options.all():
                 highlight = option.locator("strong mark")
                 expect(highlight, f"{option.get_attribute('id')} 應標亮「玻璃」").to_have_text("玻璃")
@@ -61,7 +61,7 @@ def test_picker_lists_only_selected_candidates_and_filters_both_groups(tmp_path:
         search.fill("96k")
         search.press("Enter")
         expect(search).to_have_value("")
-        assert rows.evaluate_all("rows => rows.map(row => row.dataset.choice)") == WOOLS
+        assert rows.evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none", *WOOLS[:-1]]
         assert watched.page_errors == []
 
 
@@ -72,7 +72,7 @@ def _visible_candidate_texts(page: Page, rows: Locator) -> list[str]:
     page.locator("#zone-panel h2").hover()
     for menu in rows.locator(".zv-row-options").all():
         if menu.get_attribute("open") is None:
-            menu.locator("summary").press("Enter")
+            menu.locator(":scope > summary").press("Enter")
     return cast(list[str], rows.evaluate_all("""rows => rows.map(row => {
         let text = row.innerText;
         for (const plot of row.querySelectorAll(".zv-detail-curve")) {
@@ -104,8 +104,7 @@ def test_only_and_undo_restore_each_zones_draft_and_ranges(tmp_path: Path, brows
             expect(notice).to_contain_text(words)
         first_step = _visible_candidate_texts(page, rows)
         expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "none")
         assert design.read_bytes() == original
         page.locator("#zone-panel-undo").click()
@@ -126,8 +125,7 @@ def test_partial_none_and_material_actions_save_only_the_affected_zones(tmp_path
         page = watched.page
         _open_overview(page)
         _click_zone(page, "yL/auto2")
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         _apply(page)
         for zone in ("z3", "auto2", "auto1"):
             _click_zone(page, f"yL/{zone}")
@@ -141,13 +139,10 @@ def test_partial_none_and_material_actions_save_only_the_affected_zones(tmp_path
         row_options(page, "glass_wool_24k")
         page.locator("#zone-panel-addto-glass_wool_24k").click()
         expect(notice).to_contain_text("A-4")
-        row_options(page, "none")
         page.locator("#zone-panel-remove-none").click()
         expect(page.locator("#zone-panel-pick-none")).not_to_be_checked()
-        expect(page.locator("#zone-panel-remove-none")).to_have_count(0)
-        expect(page.locator("#zone-panel-addto-none")).to_have_text("加上")
-        row_options(page, "none")
-        page.locator("#zone-panel-addto-none").click()
+        expect(page.locator("#zone-panel-options-none")).to_have_count(0)  # 三區都沒有：列下不留 × 或「加上」，再勾一次就好
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-addto-none")).to_have_count(0)
         _apply(page)
         _send_to_search(page)
@@ -168,10 +163,11 @@ def test_mixed_methods_name_the_actual_starting_list_and_previous_product(tmp_pa
         panel = page.locator("#zone-panel")
         expect(panel).to_contain_text("現在：2 區指定材料、3 區最佳化材料")
         page.locator("#zone-panel-mode-search").check()
+        expect(panel.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
         for number in ("A-1", "A-2"):
             choices = panel.locator(".zv-candidate").evaluate_all("""(rows, n) => rows.filter(row =>
                 [...row.querySelectorAll(".zv-num.has")].some(dot => dot.textContent === n)).map(row => row.dataset.choice)""", number)
-            assert set(choices) == {WOOLS[0], WOOLS[1], "none"}
+            assert set(choices) == {WOOLS[0], WOOLS[1]}
         expect(panel).to_contain_text("A-1、A-2 原本指定材料的 自編前牆吸音板 沒放進清單")
         assert watched.page_errors == []
 
@@ -281,7 +277,8 @@ def test_adding_the_previously_pasted_product_clears_its_reminder_until_undo(tmp
         _add_candidate(page, "sample_front_panel")
         expect(missing).to_have_count(0)
         expect(page.locator("#zone-panel-row-sample_front_panel")).to_have_attribute("data-state", "all")
-        for choice in (WOOLS[0], WOOLS[1], "none"):
+        expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
+        for choice in (WOOLS[0], WOOLS[1]):
             assert {"A-1", "A-2"} <= set(page.locator(f"#zone-panel-options-{choice} .zv-num.has").all_text_contents())
         page.locator("#zone-panel-undo").click()
         expect(missing).to_contain_text("A-1、A-2 原本指定材料的 自編前牆吸音板")
@@ -334,6 +331,7 @@ def test_stored_covered_product_can_be_removed_after_unchecking_family(tmp_path:
         page.get_by_role("searchbox", name="找材料").fill("")
         expect(page.locator(f"#zone-panel-pick-{product}")).to_have_count(0)
         detail = page.locator(f"#zone-panel-members-{WOOLS[0]}")
+        row_options(page, WOOLS[0])
         detail.locator("summary").click()
         expect(detail.locator(f"[data-member={product}]")).to_be_visible()
         _apply(page)
@@ -372,7 +370,7 @@ def test_another_group_cannot_be_picked_over_a_draft_and_loads_its_own_list_afte
         page.locator("#zone-group-select").click()  # 取消後整組選另一列：清單是那一組存著的，不是剛才的草稿
         assert set(page.evaluate(_SELECTED)) == set(FRONT)
         expect(page.locator("#zone-panel-depth")).not_to_have_value("125")
-        assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == [WOOLS[0], "none"]
+        assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == ["none", WOOLS[0]]
         _apply(page)
         assert page.evaluate(_ALLOWED) == {**dict.fromkeys(FRONT, ONLY_48K), "ceiling/z1": WOOLS}
 
@@ -763,8 +761,7 @@ def test_notice_undo_open_layers_and_mixed_range_text_meet_readability_minimum(t
         _open_overview(page)
         _click_zone(page, "yL/z3")
         _click_zone(page, "yL/auto2")
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         row_options(page, layer)
         page.locator(f"#zone-panel-layers-{layer} summary").click()
         row_options(page, "glass_wool_48k")
@@ -961,6 +958,7 @@ def test_enter_on_a_partly_listed_covered_product_preserves_its_zones(tmp_path: 
         row = page.locator(f"#zone-panel-pick-{product}")
         expect(row).to_have_count(0)
         detail = page.locator(f"#zone-panel-members-{WOOLS[0]}")
+        row_options(page, WOOLS[0])
         detail.locator("summary").click()
         name = detail.locator(f"[data-member={product}] span").first.inner_text()
         search = page.get_by_role("searchbox", name="找材料")

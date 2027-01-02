@@ -9,7 +9,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.gui.gpu_status import GpuStatus
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
-from tests.engine._zone_material_steps import wait_candidates_shown
+from tests.engine._zone_material_steps import show_all_picker_matches, wait_candidates_shown
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
 from tests.engine.test_gui_zone_overview_browser import SAMPLE
 from tests.engine.test_gui_zone_overview_tasks_browser import PRODUCT, _click_zone, _open_overview, _prepare
@@ -47,28 +47,29 @@ def front_picker(tmp_path: Path, browser: Browser) -> Iterator[Page]:
 
 @pytest.mark.parametrize("group", ["adjustable", "fixed"])
 def test_category_total_matches_the_construction_buttons(front_picker: Page, group: str) -> None:
-    category = front_picker.locator(f"#zone-material-{group}")
-    heading = category.locator(".mp-count").inner_text()
-    counts = category.locator(".mp-chips button").all_text_contents()
-    assert int(heading.split("共 ")[1]) == sum(int(label.rsplit(" ", 1)[1]) for label in counts), (heading, counts)
-    category.locator(".mp-chips button[aria-pressed=true]").click()
-    more = category.get_by_role("button", name="再顯示", exact=False)
-    if more.is_visible():
-        more.click()
-    picks = category.get_by_role("checkbox").all()
-    assert len(picks) == int(heading.split("共 ")[1])
+    """「全部 N」跟各構造鈕加總、跟真的列出來的筆數一致；每一列的小標籤跟它是可調還是固定成品對得上。"""
+    chips = front_picker.locator("#zone-material-filters .mp-chips button").all_text_contents()
+    counts = [int(label.rsplit(" ", 1)[1]) for label in chips]
+    assert chips[0].startswith("全部 ") and counts[0] == sum(counts[1:]), chips
+    show_all_picker_matches(front_picker)
+    rows = front_picker.locator("#zone-material-list .zv-material:not(#zone-panel-pick-none)")
+    assert rows.count() == counts[0]
+    kind, tag = ("optimizable", "調厚度") if group == "adjustable" else ("fixed", "固定規格")
+    tags = front_picker.locator(f"#zone-material-list [data-entry-kind={kind}] .zv-kind").all_text_contents()
+    assert tags and set(tags) == {tag}, (kind, tags)
     if group == "fixed":
-        assert category.locator("#zone-panel-pick-glass_wool_48k_50mm").count() == 0
-        assert category.locator("#zone-panel-pick-sample_carpet_11mm").count() == 0
+        assert front_picker.locator("#zone-panel-pick-glass_wool_48k_50mm").count() == 0
+        assert front_picker.locator("#zone-panel-pick-sample_carpet_11mm").count() == 0
 
 
 @pytest.mark.parametrize("shortcut", ["最近使用", "我的收藏"])
 def test_shortcut_shows_its_count_across_constructions(front_picker: Page, shortcut: str) -> None:
     quick = front_picker.get_by_role("button", name=shortcut, exact=False)
-    before = front_picker.locator("#zone-material-fixed .mp-chips [aria-pressed=true]")
-    expect(before).to_have_text(re.compile(r"^開縫板 "))
+    front_picker.locator("#zone-material-kind-panel").click()
+    before = front_picker.locator("#zone-material-filters .mp-chips [aria-pressed=true]")
+    expect(before).to_have_text(re.compile(r"^槽・孔板 "))
     quick.click()
-    shown = front_picker.locator("#zone-material-fixed").get_by_role("checkbox")
+    shown = front_picker.locator("#zone-material-list [data-picker-first-batch]").get_by_role("checkbox")
     assert shown.evaluate_all("rows => rows.map(row => row.id).sort()") == [
         f"zone-panel-pick-{PERFORATED}", f"zone-panel-pick-{PRODUCT}",
     ]
@@ -78,7 +79,7 @@ def test_shortcut_shows_its_count_across_constructions(front_picker: Page, short
     expect(shown).to_have_attribute("id", f"zone-panel-pick-{PERFORATED}")
     front_picker.locator(SEARCH).fill("")
     quick.click()
-    expect(before).to_have_text(re.compile(r"^開縫板 "))
+    expect(before).to_have_text(re.compile(r"^槽・孔板 "))
 
 
 @pytest.mark.parametrize("edit", ["check", "remove"])

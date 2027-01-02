@@ -127,7 +127,7 @@ def test_cards_show_their_choices_depth_and_only_a_group_selection_button(tmp_pa
             expect(page.locator("#zone-panel-mode-search")).to_be_checked()
             expect(page.locator("#zone-panel-depth")).to_have_value(panel_depth)
             expect(page.locator("#zone-panel-notice")).to_have_count(0)
-            assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == sorted(expected[index][1], key=lambda choice: choice == "none")
+            assert page.locator("#zone-panel-list [data-choice]").evaluate_all("rows => rows.map(r => r.dataset.choice)") == sorted(expected[index][1], key=lambda choice: choice != "none")
             expect(page.locator("#zone-list")).to_have_count(0)  # 一次只做一件事
             if index == 0:
                 page.locator("#zone-panel-cancel").click()
@@ -218,8 +218,7 @@ def test_apply_is_blocked_when_one_of_the_picked_zones_would_be_left_with_nothin
         assert number == "A-5"
         expect(page.locator("#zone-panel-problem")).to_contain_text(f"{number}：")
         expect(page.locator("#zone-panel-problem")).to_contain_text("至少勾一種材料")
-        row_options(page, "none")
-        page.locator("#zone-panel-addto-none").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {"yL/auto1": ["none"], "yL/auto2": ["none"]}
@@ -316,13 +315,11 @@ def test_zones_with_different_lists_get_one_list_card_each_and_a_tick_on_a_card_
         assert page.locator("#zone-group-2-choices > [data-choice]").evaluate_all(choices) == WOOLS
         # 前牆那張拿掉「也可以不貼」：只有前牆五區少一種，天花那一區的「不貼」還在；再加回去。
         page.locator("#zone-group-select").click()
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {**dict.fromkeys(FRONT, ["glass_wool_48k"]), "ceiling/z1": WOOLS}
         page.locator("#zone-group-select").click()
-        row_options(page, "none")
-        page.locator("#zone-panel-addto-none").click()
+        page.locator("#zone-panel-pick-none").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {**dict.fromkeys(FRONT, ONLY_48K), "ceiling/z1": WOOLS}
         # 前牆那張加 24K：只有前牆五區多一種。

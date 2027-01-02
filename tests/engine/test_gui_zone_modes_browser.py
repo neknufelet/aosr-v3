@@ -143,8 +143,9 @@ def test_each_zone_picks_a_mode_survives_a_recut_and_a_reopen(tmp_path: Path, br
         expect_mode(page, "x0", right, "search")
         # 清單在小框裡一種一列（舊做法表那一格的方塊跟著表拆了）；在小框加減候選。
         candidates = listed(page, "x0", right)
-        assert candidates == ["glass_wool_48k", "glass_wool_24k", "none"]
+        assert candidates == ["none", "glass_wool_48k", "glass_wool_24k"]
         open_panel(page, "x0", right)
+        row_options(page, "glass_wool_48k")
         page.locator("#zone-panel-members-glass_wool_48k summary").click()
         expect(page.locator(f"#zone-panel-members-glass_wool_48k [data-member={WALL_FIXED}]")).to_contain_text("48K 玻璃棉 50 mm＋100 mm 空腔")
         page.locator("#zone-page-close").click()
@@ -153,9 +154,10 @@ def test_each_zone_picks_a_mode_survives_a_recut_and_a_reopen(tmp_path: Path, br
 
         # 清單拿到只剩固定材料：照實提醒（程式沒得選），開跑時伺服器再擋一次。
         open_panel(page, "x0", right)
-        for choice in ("glass_wool_48k", "glass_wool_24k", "none"):
+        for choice in ("glass_wool_48k", "glass_wool_24k"):
             row_options(page, choice)
             page.locator(f"#zone-panel-remove-{choice}").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-problem")).to_contain_text("只放了固定成品，程式沒得選")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         assert watched.page_errors == [] and watched.console_errors == []
@@ -457,8 +459,7 @@ def test_stored_allowed_list_comes_back_as_is_through_open_edit_and_save(tmp_pat
         edit_candidates(page, "x0", "whole_wall", remove=("glass_wool_24k",))
         assert _modes(page, "x0")["whole_wall"]["allowed"] == ["none"]
         open_panel(page, "x0", "whole_wall")
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-problem")).to_contain_text("至少勾一種材料")
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         page.locator("#zone-panel-cancel").click()

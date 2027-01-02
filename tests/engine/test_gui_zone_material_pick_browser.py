@@ -10,7 +10,7 @@ from playwright.sync_api import Browser, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.engine._construction_cases import construction
-from tests.engine._zone_material_steps import open_groups
+from tests.engine._zone_material_steps import open_groups, open_more
 from tests.engine._zone_material_steps import row_options, wait_candidates_shown
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_browser import _open, _serve, browser as browser
@@ -187,6 +187,7 @@ def test_apply_after_saving_in_the_designer_refuses_a_later_material_version(tmp
         _open_overview(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-fixed").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         frame = page.frame_locator("#zone-builder iframe")
         frame.locator("#name").fill("設計器版號測試棉")
@@ -233,7 +234,7 @@ def test_the_front_wall_is_handed_to_the_program_with_only_48k_or_nothing_in_fiv
         # 那一列時收起，除非焦點在選單裡：點擊前的捲動把那一列捲離滑鼠時選單就收了、點擊落到下一列。先把焦點放到按鈕上
         # （頁面照樣讓選單開著），再用滑鼠按（#1436）。
         wait_candidates_shown(page)
-        summary = page.locator("#zone-panel-options-glass_wool_48k summary")
+        summary = page.locator("#zone-panel-options-glass_wool_48k > summary")
         only = page.locator("#zone-panel-only-glass_wool_48k")
         page.locator("#zone-panel-row-glass_wool_48k").hover()
         summary.hover()
@@ -293,14 +294,13 @@ def test_select_whole_face_takes_every_zone_of_that_wall_except_doors_and_window
         page.locator("#zone-panel-drop-xL-auto3").click()
         expect(page.locator("#zone-panel-apply")).to_have_text("套用到 5 區")
         expect(page.locator("#zone-panel h2")).not_to_contain_text("整面")
-        expect(page.locator("#zone-panel-whole")).to_have_text("改選右牆整面（6 區）")
-        page.locator("#zone-panel-zones summary").click()
-        page.locator("#zone-panel-whole").click()
+        expect(page.locator("#zone-panel-whole")).to_have_text("改選整面（6 區）")
+        page.locator("#zone-panel-whole").click()  # 「改選整面」直接在頂部，不用先打開選區明細（#2296）
         _expect_selected(page, RIGHT_WITHOUT_OPENINGS)
         # 只點圖上一區：也有那一條；選到的跨兩面牆就沒有。
         page.locator("#zone-panel-cancel").click()
         _click_zone(page, "yL/z3")
-        expect(page.locator("#zone-panel-whole")).to_have_text("改選前牆整面（5 區）")
+        expect(page.locator("#zone-panel-whole")).to_have_text("改選整面（5 區）")
         _click_zone(page, "xL/auto2")
         expect(page.locator("#zone-panel-whole")).to_have_count(0)
         assert watched.page_errors == [] and watched.console_errors == []
@@ -387,8 +387,7 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
         assert page.locator("#zone-panel-list .zv-candidate[data-choice]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == ["none"]
         expect(page.locator("#zone-panel-none-row")).to_have_attribute("data-state", "all")
         expect(page.locator("#zone-panel-apply")).to_be_enabled()
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
         expect(page.locator("#zone-panel-problem")).to_contain_text("至少勾一種")
         assert watched.page_errors == [] and watched.console_errors == []
@@ -396,6 +395,7 @@ def test_allowed_materials_are_laid_out_one_per_row_with_their_ranges_as_plain_t
 
 def _expect_read_only_members(page: Page, family: str, products: list[str]) -> None:
     detail = page.locator(f"#zone-panel-members-{family}")
+    row_options(page, family)
     expect(detail.locator("summary")).to_have_text(f"查看 {len(products)} 種現成尺寸")
     if detail.get_attribute("open") is None:
         detail.locator("summary").click()
@@ -447,6 +447,7 @@ def test_products_covered_by_a_checked_family_are_read_only_members(tmp_path: Pa
         inside = covered["glass_wool_24k"][0]
         expect(page.locator(f"#zone-panel-pick-{inside}")).to_have_count(0)
         detail = page.locator("#zone-panel-members-glass_wool_24k")
+        row_options(page, "glass_wool_24k")
         expect(detail.locator("summary")).to_have_text("查看 1 種現成尺寸")
         if detail.get_attribute("open") is None:
             detail.locator("summary").click()
@@ -471,28 +472,27 @@ def test_fixed_products_stay_folded_and_the_line_says_how_many_there_are_and_how
         assert catalog_count > 4
         _click_zone(page, "yL/auto1")
         _pick_search(page)
-        products = page.locator("#zone-material-fixed")
-        head = products.locator(":scope > summary")
-        expect(head.locator(".mp-count")).to_have_text(f"已選 0／共 {catalog_count}")
-        assert products.get_attribute("open") is None
-        head.click()
-        expect(products.get_by_role("checkbox")).to_have_count(4)
+        products = page.locator("#zone-material-list")
+        rows = products.locator("[role=checkbox]:not(#zone-panel-pick-none)")
+        fixed = products.locator("[data-entry-kind=fixed]")
+        whole = page.locator("#zone-material-kind-all")
+        expect(rows).to_have_count(6)
         products.get_by_role("button", name="再顯示").click()
-        expect(products.get_by_role("checkbox")).to_have_count(catalog_count)
-        unchecked = products.locator("[role=checkbox][aria-checked=false]:visible")
+        expect(fixed).to_have_count(catalog_count)
+        total = rows.count()
+        expect(whole).to_have_text(f"全部 {total}")
+        unchecked = products.locator("[data-entry-kind=fixed][aria-checked=false]:visible")
         expect(unchecked).to_have_count(catalog_count)
         page.locator(f"#zone-panel-pick-{PLAIN_PRODUCT}").click()
-        pressed = products.locator(".mp-chips button[aria-pressed=true]")
-        while pressed.count():
-            pressed.first.click()
+        expect(whole).to_have_attribute("aria-pressed", "true")
         more = products.get_by_role("button", name="再顯示")
         if more.count():
             more.click()
-        expect(products.locator("[role=checkbox]:visible")).to_have_count(catalog_count)
+        expect(fixed.locator("visible=true")).to_have_count(catalog_count)
         expect(unchecked).to_have_count(catalog_count - 1)
-        expect(products.locator("[role=checkbox][aria-checked=true]")).to_have_id(f"zone-panel-pick-{PLAIN_PRODUCT}")
+        expect(products.locator("[data-entry-kind=fixed][aria-checked=true]")).to_have_id(f"zone-panel-pick-{PLAIN_PRODUCT}")
         expect(page.locator(f"#zone-panel-row-{PLAIN_PRODUCT}")).to_be_visible()
-        expect(head.locator(".mp-count")).to_have_text(f"已選 1／共 {catalog_count}")
+        expect(whole).to_have_text(f"全部 {total}")
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 5 種裡選，每一區各自最佳化。")
         assert watched.page_errors == [] and watched.console_errors == []
 
@@ -547,6 +547,7 @@ def test_nothing_new_on_the_panel_is_smaller_than_thirteen_pixels_or_too_pale_to
         wait_candidates_shown(page)
         page.locator("#zone-panel-picker-search").focus()
         detail = page.locator("#zone-panel-members-glass_wool_48k")
+        row_options(page, "glass_wool_48k")
         detail.locator("summary").click()
         expect(detail.locator("[data-member]").first).to_be_visible()
         wait_candidates_shown(page)
@@ -599,8 +600,7 @@ def test_picking_a_whole_face_changing_the_draft_then_cancelling_stores_both_fil
             _pick_search(page)
             row_options(page, "glass_wool_24k")
             page.locator("#zone-panel-remove-glass_wool_24k").click()
-            row_options(page, "none")
-            page.locator("#zone-panel-remove-none").click()
+            page.locator("#zone-panel-pick-none").click()
             page.locator("#zone-panel-depth").fill("120")
             page.locator("#zone-panel-depth").press("Tab")
             page.locator("#zone-panel-cancel").click()
@@ -648,11 +648,9 @@ def test_unticking_and_ticking_back_on_the_floor_changes_no_other_zone(tmp_path:
         before = cast(dict[str, list[str]], page.evaluate(_ALLOWED))
         _click_zone(page, "floor/auto1")
         _pick_search(page)
-        row_options(page, "none")
-        page.locator("#zone-panel-remove-none").click()
+        page.locator("#zone-panel-pick-none").click()
         expect(page.locator("#zone-panel-apply")).to_be_disabled()
-        row_options(page, "none")
-        page.locator("#zone-panel-addto-none").click()
+        page.locator("#zone-panel-pick-none").click()
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == {**before, "floor/auto1": ["none"]}
         assert watched.page_errors == [] and watched.console_errors == []
@@ -729,7 +727,7 @@ def test_a_button_scrolled_into_view_is_never_hidden_under_the_sticky_apply_bar(
         # 全是 False（12-02 #1505 雲端 shard-e；本機攔住判決、懸停後才放行，2 次都紅）。等判決畫好再懸停，同上一題（#1436）。
         wait_candidates_shown(page)
         page.locator("#zone-panel-row-glass_wool_48k").hover()
-        page.locator("#zone-panel-options-glass_wool_48k summary").hover()
+        page.locator("#zone-panel-options-glass_wool_48k > summary").hover()
         seen = page.evaluate("""() => {
           const side = document.querySelector('#zone-page .zv-side');
           const button = document.querySelector('#zone-panel-only-glass_wool_48k');

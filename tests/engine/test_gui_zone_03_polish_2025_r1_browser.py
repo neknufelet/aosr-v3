@@ -360,7 +360,7 @@ def test_the_folded_summary_opens_to_every_tag_that_still_jumps_and_removes(tmp_
 _WIDER = "#zone-panel *{letter-spacing:0.5px !important}"
 # 指定材料那一份清單：每一筆（單選鈕那一列）上下都在中段裡才算整筆。
 _WHOLE_FIXED = """() => { const b = document.querySelector('#zone-panel .zv-panel-body').getBoundingClientRect();
-    const rows = [...document.querySelectorAll('#zone-panel-material details.mp-group[open] > .mp-fixed-row')]
+    const rows = [...document.querySelectorAll('#zone-panel-material .mp-group > .mp-fixed-row')]
         .map(row => row.getBoundingClientRect()).filter(r => r.height);
     return {whole: rows.filter(r => r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5).length, listed: rows.length}; }"""
 

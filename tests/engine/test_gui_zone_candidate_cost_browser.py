@@ -8,8 +8,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect
 
-from tests.engine._zone_material_steps import open_groups
-from tests.engine._zone_material_steps import row_options
+from tests.engine._zone_material_steps import open_groups, open_more, row_options
 from tests.engine._zone_panel_steps import choose_mode, open_panel
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -88,6 +87,7 @@ def _expect_candidate_cost(surface: Locator, present: bool) -> None:
     details = surface.locator("#zone-panel-candidate-info")
     if details.get_attribute("open") is None:
         expect(note).to_be_hidden()
+        open_more(surface.page)  # 候選明細收在「更多設定」裡（#2296）
         details.locator("summary").click()
     expect(note).to_be_visible()
     seen = cast(dict[str, object], surface.evaluate(_COST_NOTE_AND_STYLES))

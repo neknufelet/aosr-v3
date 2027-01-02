@@ -17,6 +17,7 @@ from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
 import json
 import re
 
+from tests.engine._zone_material_steps import open_more
 from tests.engine._construction_cases import construction
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine.test_gui_zone_range_browser import _cell
@@ -61,6 +62,7 @@ def _open_search_panel(page: Page) -> None:
     _open_overview(page)
     _click_zone(page, "/".join(ZONE))
     page.locator("#zone-panel-mode-search").check()
+    open_more(page)  # 「先墊固定底層」收在清單底下的「更多設定」（#2296）
     expect(page.locator("#zone-panel-backing-pick")).to_be_visible()
 
 
@@ -266,6 +268,7 @@ def test_ceiling_with_a_backing_names_it_on_the_plan(tmp_path: Path, browser: Br
         _open_overview(page)
         _click_zone(page, "ceiling/auto1")
         page.locator("#zone-panel-mode-search").check()
+        open_more(page)
         pick = page.locator("#zone-panel-backing-pick")
         expect(pick).to_be_visible()
         pick.select_option(VPR)

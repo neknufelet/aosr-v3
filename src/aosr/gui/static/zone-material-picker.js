@@ -1,15 +1,13 @@
 "use strict";
 
 window.zoneMaterialPicker = (() => {
-  const constructions = {
-    porous: "棉、布", perforated: "穿孔、微孔板", slotted: "開縫板", board: "薄板、鋼板", other: "其他",
-  };
-  const types = [
-    ["adjustable", "可以調整", "程式會調厚度或空腔"],
-    ["fixed", "固定不動", "照產品原樣，不調"],
+  // 構造分四類篩（#2296：可調與固定成品合成一份清單，每一列自己寫「調厚度／固定規格」）；搜尋的字照舊分到穿孔、開縫那一層。
+  const filterKinds = [
+    ["porous", "棉・布", ["porous"]], ["panel", "槽・孔板", ["slotted", "perforated"]],
+    ["board", "薄板・VPR", ["board"]], ["other", "其他", ["other"]],
   ];
   const quickFilters = [["favorites", "★ 我的收藏"], ["recent", "最近使用"]];
-  const firstBatchSize = 4;
+  const firstBatchSize = 6;
 
   function node(tag, className, text) {
     const element = document.createElement(tag);
@@ -59,41 +57,23 @@ window.zoneMaterialPicker = (() => {
     return [entry.label, entry.id, entry.model, types[family], windowAlias, location, surface].filter(Boolean).join(" ").toLowerCase();
   }
 
-  function groupSummary(data, selected, out, matches, query) {
-    const [, title, help] = data;
-    const summary = node("summary");
-    const count = node("span", "mp-count", `已選 ${selected}／共 ${matches.total}`);
-    if (query) count.append(node("small", "", `符合 ${matches.visible} 種`));
-    if (out) count.append(node("small", "mp-warning", `${out} 種放不下`));
-    summary.append(node("strong", "", title), node("small", "", help), count);
-    return summary;
-  }
-
-  function shortcuts(state, prefs, counts, callbacks, repaint) {
+  function shortcuts(state, counts, callbacks, repaint) {
     const bar = node("div", "mp-quick");
     for (const [key, title] of quickFilters) {
-      bar.append(control(`${title} ${counts[key]}`, () => {
+      const chip = control(`${title} ${counts[key]}`, () => {
         state[key] = !state[key];
         repaint();
-      }, Boolean(state[key])));
+        document.getElementById(chip.id)?.focus({preventScroll: true});
+      }, Boolean(state[key]));
+      chip.id = `zone-material-${key}`;
+      bar.append(chip);
     }
-    if (!callbacks.applyGroup) return bar;
-    const groups = node("select");
-    groups.setAttribute("aria-label", "我的材料組");
-    const prompt = node("option", "", "我的材料組：選一組套用");
-    prompt.value = "";
-    groups.append(prompt);
-    for (const name of Object.keys(prefs.groups)) groups.append(new Option(name, name));
-    groups.onchange = () => {
-      if (groups.value) callbacks.applyGroup(groups.value, prefs.groups[groups.value]);
-      groups.value = "";
-    };
-    bar.append(groups);
+    if (callbacks.onlyCandidates) bar.append(callbacks.onlyCandidates);
     return bar;
   }
 
   // 選三種以上已選框收成一行（PR #2029 第一輪審查擋項 3）：標籤多了會疊成好幾行、把材料清單往下推出中段（產品預設三種玻璃棉
-  // 1120 寬就一筆都看不到），修前標籤那一格還自己捲（中段之外第二條捲軸）。收起時只寫數量、「看全部」與 ⋯，標籤真的收起來
+  // 1120 寬就一筆都看不到），修前標籤那一格還自己捲（中段之外第二條捲軸）。收起時只寫數量與「看全部」，標籤真的收起來
   // （不在 Tab 順序裡、沒有截一半的字）；按「看全部」整排列出標籤，照樣點標籤跳到那一列、按 ✕ 拿掉，標籤那一格不限高、不另捲，
   // 太長就由面板中段捲。剛勾的那一種收在裡面時，數量那一格閃一下。一兩種照舊直接排標籤。
   const FOLD_AT = 3;
@@ -138,12 +118,6 @@ window.zoneMaterialPicker = (() => {
       show(Boolean(state.tagsOpen));
       if (!state.tagsOpen && fresh) freshMark(head.querySelector("strong"), fresh.id, fresh);
     }
-    if (callbacks.save) {
-      const menu = control("⋯", callbacks.save);
-      menu.className = "mp-menu";
-      menu.setAttribute("aria-label", "存成材料組");
-      head.append(menu);
-    }
     for (const id of ids) {
       const name = callbacks.name(id);
       const tag = node("span", tooDeep.has(id) ? "mp-tag mp-out" : "mp-tag");
@@ -168,7 +142,7 @@ window.zoneMaterialPicker = (() => {
   }
 
   function visibleRadios(container) {
-    return [...container.querySelectorAll('[role="radio"]:not([hidden])')].filter(row => !row.closest("details:not([open])"));
+    return [...container.querySelectorAll('[role="radio"]:not([hidden])')];
   }
 
   function radioTabStop(container) {
@@ -181,7 +155,6 @@ window.zoneMaterialPicker = (() => {
     container.id = "zone-panel-material";
     container.setAttribute("role", "radiogroup");
     container.setAttribute("aria-label", "指定材料哪一種");
-    container.addEventListener("toggle", () => radioTabStop(container), true);
     container.onkeydown = event => {
       const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
       if (!step || event.isComposing) return;
@@ -195,7 +168,8 @@ window.zoneMaterialPicker = (() => {
     };
   }
 
-  function build({catalog, ids, beforeGroups, usable = null, tooDeep = new Map(), single = false, savedFixedId, wall, state, callbacks}) {
+  // firstRow：清單最上面那一列（最佳化是「也可以不貼」、指定是「照現在貼的，不換」）；notes：排在已選框與清單之間的提醒。
+  function build({catalog, ids, firstRow, notes = [], usable = null, tooDeep = new Map(), single = false, savedFixedId, wall, state, callbacks}) {
     const root = node("div", "mp-view");
     const input = node("input", "zv-find");
     input.id = "zone-panel-picker-search";
@@ -205,30 +179,28 @@ window.zoneMaterialPicker = (() => {
     input.value = state.query ?? "";
     const listing = node("div");
     listing.id = "zone-panel-picker";
-    const choices = single ? node("div") : root;
+    const choices = node("div");
     if (single) radioGroup(choices);
     const found = node("p", "mp-found");
     found.setAttribute("role", "status");
-    const quick = node("div");
+    const filterBar = node("div", "mp-filters");
+    filterBar.id = "zone-material-filters";
     const picked = new Set(ids);
-    const beforeEdits = single ? [savedFixedId] : state.history?.[0]?.order;
+    const beforeEdits = single ? [savedFixedId] : state.history?.map(step => step.order ?? step.fields?.order).find(Boolean);
     const entries = catalog.map(entry => {
       const family = construction(entry);
-      return {entry, family, type: entry.kind === "optimizable" ? "adjustable" : "fixed", words: searchText(entry, family, wall)};
+      const kind = filterKinds.find(([, , families]) => families.includes(family))[0];
+      return {entry, kind, words: searchText(entry, family, wall)};
     });
-    const selectedFamilies = type => [...new Set(entries.filter(item => item.type === type && picked.has(item.entry.id)).map(item => item.family))];
     const filters = state.materialFilters ??= {};
-    const opened = state.materialOpen ??= {};
     const shownAll = state.materialMore ??= {};
-    const listedTypes = single ? types.filter(([type]) => type === "fixed") : types;
     const reveal = id => {
-      const foundEntry = entries.find(item => item.entry.id === id);
-      if (foundEntry) {
+      if (entries.some(item => item.entry.id === id)) {
         input.value = "";
         state.query = "";
         state.favorites = state.recent = state.candidatesOnly = false;
-        opened[foundEntry.type] = shownAll[foundEntry.type] = true;
-        filters[foundEntry.type] = [];
+        shownAll.list = true;
+        filters.list = [];
         state.materialReveal = id;
         paint();
       }
@@ -238,110 +210,89 @@ window.zoneMaterialPicker = (() => {
     };
     const paint = () => {
       const query = input.value.trim().toLowerCase();
-      if (single && beforeGroups) beforeGroups.hidden = Boolean(query);
+      if (firstRow) firstRow.hidden = Boolean(query);
       const prefs = window.materialPreferences.current();
       const quickMode = Boolean(state.favorites || state.recent);
-      const filterKey = (type, useQuick) => (query ? "search-" : "") + (useQuick ? "quick-" : "") + type;
-      const filtersFor = (type, useQuick) => filters[filterKey(type, useQuick)] ?? (query || useQuick ? [] : selectedFamilies(type));
+      const filterKey = useQuick => (query ? "search-" : "") + (useQuick ? "quick-" : "") + "list";
+      const filtersFor = useQuick => filters[filterKey(useQuick)] ?? [];
       const available = entries.filter(item => {
         const id = item.entry.id;
         return (query ? item.words.includes(query) : id === state.materialReveal || !callbacks.browse || callbacks.browse(item.entry)) &&
           (!state.candidatesOnly || callbacks.usable(id));
       });
       const passesShortcuts = (id, enabled) => quickFilters.every(([key]) => !enabled[key] || prefs[key].includes(id));
-      const constructionMatches = (item, active) => !active.length || active.includes(item.family);
+      const kindMatches = (item, active) => !active.length || active.includes(item.kind);
       const counts = Object.fromEntries(quickFilters.map(([key]) => {
         const enabled = {favorites: state.favorites, recent: state.recent, [key]: true};
-        return [key, available.filter(item => passesShortcuts(item.entry.id, enabled) &&
-          constructionMatches(item, filtersFor(item.type, true))).length];
+        return [key, available.filter(item => passesShortcuts(item.entry.id, enabled) && kindMatches(item, filtersFor(true))).length];
       }));
-      quick.replaceChildren(shortcuts(state, prefs, counts, callbacks, paint));
       const matches = available.filter(({entry: {id}}) => passesShortcuts(id, state) &&
         (!callbacks.nested?.has(id) || query || quickMode || id === state.materialReveal || picked.has(id)));
-      const groups = listedTypes.map(data => {
-        const [type] = data, key = filterKey(type, quickMode);
-        const rows = matches.filter(item => item.type === type);
-        const selected = rows.filter(item => picked.has(item.entry.id));
-        const active = filtersFor(type, quickMode);
-        const visible = rows.filter(item => constructionMatches(item, active));
-        return {data, type, key, rows, selected, active, visible};
-      });
-      const totalShown = groups.reduce((sum, group) => sum + group.visible.length, 0);
-      found.hidden = !query && totalShown > 0;
+      const key = filterKey(quickMode), active = filtersFor(quickMode);
+      const visible = matches.filter(item => kindMatches(item, active));
+      const chips = node("div", "mp-chips");
+      const chip = (kind, label, count, pressed, next) => {
+        const item = control(`${label} ${count}`, () => {
+          filters[key] = next;
+          shownAll[key] = false;
+          paint();
+          document.getElementById(item.id)?.focus({preventScroll: true});
+        }, pressed);
+        item.id = `zone-material-kind-${kind}`;
+        chips.append(item);
+      };
+      chip("all", "全部", matches.length, !active.length, []);
+      for (const [kind, label] of filterKinds) {
+        const count = matches.filter(item => item.kind === kind).length, pressed = active.includes(kind);
+        // 0 種的構造鈕不畫（按了也是空的）；正按著的留著，才放得掉。
+        if (count || pressed) chip(kind, label, count, pressed, pressed ? active.filter(other => other !== kind) : [...active, kind]);
+      }
+      filterBar.replaceChildren(chips, shortcuts(state, counts, callbacks, paint));
+      found.hidden = !query && visible.length > 0;
       found.textContent = query
-        ? `在 ${catalog.length} 種裡找到 ${matches.length} 種，篩選後 ${totalShown} 種。清掉搜尋就回到原本的摺疊。`
+        ? `在 ${catalog.length} 種裡找到 ${matches.length} 種，篩選後 ${visible.length} 種。清掉搜尋就回到完整清單。`
         : "目前篩選沒有符合的材料。";
       if (query && !matches.length) found.textContent = `沒有符合「${input.value.trim()}」的材料。`;
+      // 已選的在最前面，接著是程式能調厚度的，再來是固定規格；搜尋時按不下去的排最後。
+      const rank = ({entry}) => {
+        if (state.recent) return prefs.recent.indexOf(entry.id);
+        if (!single && picked.has(entry.id)) return 0;
+        if (query && callbacks.selectable && !callbacks.selectable(entry)) return 3;
+        return entry.kind === "optimizable" ? 1 : 2;
+      };
+      const ordered = [...visible].sort((left, right) => rank(left) - rank(right));
+      const limited = shownAll[key] ? ordered : ordered.slice(0, firstBatchSize);
+      // 單選時保留搜尋結果的順序，讓方向鍵從這一筆接著往下走。
+      if (single && !shownAll[key] && !limited.some(({entry}) => picked.has(entry.id))) {
+        const checked = ordered.find(({entry}) => picked.has(entry.id));
+        if (checked) limited[limited.length - 1] = checked;
+      }
       if (listing.isConnected) callbacks.unwatch(listing);
-      listing.replaceChildren(...groups.map(group => {
-        const {data, type, key, rows, selected, active, visible} = group;
-        const section = node("details", "mp-group");
-        section.id = type === "adjustable" ? "zone-material-adjustable" : "zone-material-fixed";
-        const openByDefault = query || quickMode ? rows.length > 0 : single || selectedFamilies(type).length > 0;
-        section.open = opened[key] ?? openByDefault;
-        const missed = selected.filter(item => tooDeep.has(item.entry.id)).length;
-        const heading = groupSummary(data, selected.length, missed,
-          {total: rows.length, visible: visible.length}, query);
-        heading.onclick = () => { opened[key] = !section.open; };
-        section.addEventListener("toggle", () => {
-          if (section.open && section.isConnected) callbacks.watch(section);
-        });
-        section.append(heading);
-        const chips = node("div", "mp-chips");
-        for (const [family, label] of Object.entries(constructions)) {
-          const count = rows.filter(item => item.family === family).length;
-          // 0 種的構造鈕不畫（按了也是空的）；正按著的留著，才放得掉（#2025 第 5 項：可以調整那組常常只剩一兩顆，排成一行）。
-          if (!count && (query || !active.includes(family))) continue;
-          const chip = control(`${label} ${count}`, () => {
-            filters[key] = active.includes(family) ? active.filter(item => item !== family) : [...active, family];
-            shownAll[key] = false;
-            paint();
-            document.getElementById(chip.id)?.focus({preventScroll: true});
-          }, active.includes(family));
-          chip.id = `zone-material-${key}-${family}`;
-          chips.append(chip);
-        }
-        const alone = chips.childElementCount < 2;  // 只有一種構造，沒得挑：排在材料後面，不佔最上面一行（#2103）
-        if (!alone) section.append(chips);
-        const rank = ({entry}) => {
-          if (state.recent) return prefs.recent.indexOf(entry.id);
-          if (!single && picked.has(entry.id)) return 0;
-          return query && callbacks.selectable && !callbacks.selectable(entry) ? 2 : 1;
-        };
-        const ordered = [...visible].sort((left, right) => rank(left) - rank(right));
-        const limited = shownAll[key] ? ordered : ordered.slice(0, firstBatchSize);
-        // 單選時保留搜尋結果的順序，讓方向鍵從這一筆接著往下走。
-        if (single && !shownAll[key] && !limited.some(({entry}) => picked.has(entry.id))) {
-          const checked = ordered.find(({entry}) => picked.has(entry.id));
-          if (checked) limited[limited.length - 1] = checked;
-        }
-        for (const [index, {entry}] of limited.entries()) {
-          const row = callbacks.row(entry);
-          if (index < firstBatchSize) row.dataset.pickerFirstBatch = "";
-          if (single) row.querySelector('[role="radio"]').addEventListener("click", () => {
-            // 換選時保持剛才正在看的分類及構造，尤其是從整份清單按方向鍵時。
-            opened[key] = section.open;
-            filters[key] = active;
-          }, {capture: true});
-          markName(row, query);
-          if (query) searchStatus(row, entry.id, picked, beforeEdits, prefs.recent, single ? "剛選的" : "剛勾的");
-          section.append(row);
-        }
-        if (alone) section.append(chips);
-        if (ordered.length > firstBatchSize) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - firstBatchSize} 種 ▾`, () => {
-          shownAll[key] = !shownAll[key];
-          paint();
-          listing.querySelector(`#${section.id} > button:last-child`)?.focus({preventScroll: true});
-        }));
-        return section;
+      const section = node("section", "mp-group");
+      section.id = "zone-material-list";
+      if (firstRow) section.append(firstRow);
+      for (const [index, {entry}] of limited.entries()) {
+        const row = callbacks.row(entry);
+        if (index < firstBatchSize) row.dataset.pickerFirstBatch = "";
+        if (single) row.querySelector('[role="radio"]').addEventListener("click", () => {
+          filters[key] = active;  // 換選時保持剛才正在看的構造，尤其是從整份清單按方向鍵時。
+        }, {capture: true});
+        markName(row, query);
+        if (query) searchStatus(row, entry.id, picked, beforeEdits, prefs.recent, single ? "剛選的" : "剛勾的");
+        section.append(row);
+      }
+      if (ordered.length > firstBatchSize) section.append(control(shownAll[key] ? "收起多列" : `再顯示 ${ordered.length - firstBatchSize} 種 ▾`, () => {
+        shownAll[key] = !shownAll[key];
+        paint();
+        listing.querySelector(`#${section.id} > button:last-child`)?.focus({preventScroll: true});
       }));
+      listing.replaceChildren(section);
       if (single) radioTabStop(choices);
       if (listing.isConnected) callbacks.watch(listing);
     };
     input.oninput = () => {
       if (state.query !== input.value) {
-        for (const [type] of types) for (const key of [`search-${type}`, `search-quick-${type}`]) {
-          delete opened[key];
+        for (const key of ["search-list", "search-quick-list"]) {
           delete filters[key];
           delete shownAll[key];
         }
@@ -355,7 +306,7 @@ window.zoneMaterialPicker = (() => {
         event.preventDefault();
         input.value = ""; input.oninput();
       } else if (event.key === "Enter") {
-        const first = [...listing.querySelectorAll("details[open] .zv-material:enabled:not([aria-checked=true]):not([data-remove-only])")]
+        const first = [...listing.querySelectorAll(".zv-material:enabled:not([aria-checked=true]):not([data-remove-only])")]
           .find(row => row.getClientRects().length);
         if (!first) return;
         event.preventDefault();
@@ -364,13 +315,10 @@ window.zoneMaterialPicker = (() => {
         document.getElementById(input.id)?.focus({preventScroll: true});
       }
     };
-    // 面板一打開就要看得到材料（#2103）：上面只留找材料那一格，接著就是清單；已選的、收藏與材料組排在清單後面。
-    root.append(input, found);
-    if (single && beforeGroups) choices.append(beforeGroups);
+    // 由上而下（#2296）：找材料、篩選、這一區已選，接著才是單一清單；先找、先篩，再在下面勾。
     choices.append(listing);
-    if (!single && beforeGroups) choices.append(beforeGroups);
-    if (single) root.append(choices);
-    root.append(pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single, state), quick);
+    root.append(input, found, filterBar, pickedSummary(ids, usable, tooDeep, state.materialFresh, callbacks, reveal, single, state), ...notes);
+    root.append(choices);
     paint();
     return root;
   }

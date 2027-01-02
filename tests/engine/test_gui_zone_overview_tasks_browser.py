@@ -19,7 +19,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import TypeAdapter
 
 from aosr.materials.library import LibraryEntry, dump_user_library
-from tests.engine._zone_material_steps import APART, APART_GROUPS as _GROUPS, CANDIDATES_SHOWN, open_groups
+from tests.engine._zone_material_steps import APART, CANDIDATES_SHOWN, APART_GROUPS as _GROUPS, open_groups, open_more
 from tests.engine._zone_material_steps import expect_other_walls, pick_group, set_other_walls
 from tests.engine._zone_material_steps import pick_fixed_row, row_options, show_fixed_rows
 from tests.engine._input_page_steps import open_scheme, open_zone_page, press_save
@@ -238,7 +238,8 @@ def test_task_two_other_walls_bare_and_only_one_zone_handed_to_the_computer(tmp_
         page.locator("#zone-panel-mode-keep_original").check()
         _apply(page)
         _click_zone(page, "xL/auto4")
-        expect(page.locator("#zone-panel .zv-chip")).to_have_text("B-3不選這區")
+        expect(page.locator("#zone-panel h2 .zv-num")).to_have_text("B-3")
+        expect(page.locator("#zone-panel-zones")).to_have_count(0)  # 只有一區：頂部直接「不選」，不另列明細（#2296）
         expect(page.locator("#zone-panel-mode-keep_original")).to_be_checked()
         page.locator("#zone-panel-mode-search").check()
         _apply(page)
@@ -372,8 +373,7 @@ def test_editing_a_list_card_writes_the_list_into_every_zone_that_shares_it_and_
         expect(page.locator("#zone-panel-problem")).to_contain_text("至少勾一種材料，或勾「也可以不貼」")
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED)) == dict.fromkeys(searching, [PRODUCT])
         page.locator("#zone-panel-undo").click()
-        row_options(page, "none")
-        page.locator("#zone-panel-addto-none").click()
+        page.locator("#zone-panel-pick-none").click()
         _apply(page)
         expect(page.locator("#zone-page-search")).to_be_enabled()
         expect(page.locator("#zone-group-problem")).to_have_count(0)
@@ -704,12 +704,13 @@ def test_what_a_first_time_reader_needs_is_written_on_the_page(tmp_path: Path, b
         expect(page.locator("#zone-panel-search-from")).to_have_count(0)
         page.locator("#zone-panel-mode-search").check()
         expect(page.locator("#zone-panel-picked strong")).to_have_text("這一區已選 3 種")
+        open_more(page)
         page.locator("#zone-panel-candidate-info > summary").click()
         # （#1199：是哪幾種改在底下的材料框一種一列勾著，這一句只講幾種。）
         expect(page.locator("#zone-panel-search-from")).to_have_text("程式從下面勾的 4 種裡選，每一區各自最佳化。")
         expect(page.locator("#zone-panel-search-from")).to_be_visible()
         assert page.locator("#zone-panel-list [data-state=all]").evaluate_all("rows => rows.map(row => row.dataset.choice)") == [
-            "glass_wool_48k", "glass_wool_24k", "glass_wool_96k", "none"]
+            "none", "glass_wool_48k", "glass_wool_24k", "glass_wool_96k"]
         page.screenshot(path=str(tmp_path / "first-time-reader.png"))
         _apply(page)
         assert cast(dict[str, list[str]], page.evaluate(_ALLOWED))["yL/z3"] == WOOLS
@@ -842,6 +843,7 @@ def test_closing_the_builder_after_a_refused_save_adds_no_retry_that_can_never_w
         _open_overview(page)
         _click_zone(page, "yL/z1")
         page.locator("#zone-panel-mode-fixed").check()
+        open_more(page)
         page.locator("#zone-panel-build").click()
         expect(page.locator("#zone-builder iframe")).to_be_attached()
         page.evaluate("""id => dispatchEvent(new MessageEvent('message', {origin: location.origin,

@@ -31,7 +31,7 @@ from tests.engine._corner_zoning_2026_room import (TREATED, WHOLE, ZONED, corner
                                                    write_preview, zoned_document)
 from tests.engine._input_page_steps import set_room, wait_autosaved, wait_settled
 from tests.engine._input_step import in_step, show_setup_tab
-from tests.engine._zone_material_steps import pick_fixed_row
+from tests.engine._zone_material_steps import open_more, pick_fixed_row
 from tests.engine._zone_view import flat_context
 from tests.engine.test_gui_browser import browser as browser
 from tests.engine.test_gui_browser import _serve
@@ -272,6 +272,7 @@ def _set_modes(page: Page) -> None:
     page.locator("#zone-panel-depth").fill("160")
     _settled(page)
     backing = cast(list[str], page.evaluate("[...document.querySelectorAll('#zone-panel-backing-pick option')].map(o => o.value)"))
+    open_more(page)
     page.locator("#zone-panel-backing-pick").select_option(backing[1])
     _settled(page)
     _apply(page)
