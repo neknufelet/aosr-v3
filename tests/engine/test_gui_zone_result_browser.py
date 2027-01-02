@@ -24,9 +24,9 @@ from aosr.config.quality_targets import load_quality_targets
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_result import derive_baseline, improvement
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_gui_server import real_server
 from tests.engine._zone_result_cases import lab_entry, mounted, original_x0, real_design, real_result, shared_gui_xdg_cache_home
 from tests.engine._zoned_report_cases import small_scheme, split_x0, with_x0

@@ -36,10 +36,10 @@ from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceM
 from aosr.materials.library import (
     ConstructionEntry, LibraryEntry, OptimizableEntry, TunableLayersEntry, builtin_entries, fixed_surface,
 )
-from aosr.physics.report_plan import RoomPlan
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_plan import RoomPlan
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.geometry.zone_fill import wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 _ABSORBING = ("porous", "perforated", "micro_perforated", "slotted")
 

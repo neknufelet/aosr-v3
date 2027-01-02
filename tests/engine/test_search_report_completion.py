@@ -11,7 +11,7 @@ from aosr.config.placement_standards import load_placement_standards
 from aosr.config.precision_contracts import load_precision_contracts
 from aosr.geometry.shoebox import Point
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, expected_pairs
+from aosr.scoring.scheme import Scheme, expected_pairs
 from aosr.search.ledger import LedgerRow, create_for
 from aosr.search.outer_status import OUTER_MESSAGES, OuterConclusion, OuterStatus, snapshot_of
 from aosr.search.refine import RefineLedger, RefineRow

@@ -19,7 +19,7 @@
 - 切角多餘反射＝落在切出來的斜牆上的一次反射；斜的側牆不算切角。太短而沒切成的角（短於平面設定的最短牆長）不存在。
 
 **前後左右。** 有平面的房照平面寫的前牆；沒有平面的長方形房，前牆是主位面向兩支喇叭中點的那一面
-（:func:`~aosr.reporting.scheme.project_facing`）。``wall`` 是平面上的牆名（front、left、back_left…），``room_wall`` 是
+（:func:`~aosr.scoring.scheme.project_facing`）。``wall`` 是平面上的牆名（front、left、back_left…），``room_wall`` 是
 外框牆名（x0、yL…，斜牆沿用平面牆名），跟結果頁的反射路徑同一套。
 
 **門窗從哪來。** 方案裡沒有「這一區是門窗」的欄位。不另給清單時沿用第一階段那套認法（:func:`scheme_openings`）；
@@ -43,15 +43,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.plan_walls import CEILING, CORNERS, FLOOR
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_plan import PlanCorner, PlanSide, RoomPlan
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_plan import PlanCorner, PlanSide, RoomPlan
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
-from aosr.physics.zone_fill import is_fill_id
+from aosr.geometry.zone_fill import is_fill_id
 from aosr.reporting.early_reflection_footprint import (
     Ellipse, Ring, Vec2, contains, intersection, panel_fits, panel_shift_m, rectangle,
 )
-from aosr.reporting.scheme import Scheme, project_facing, speaker_pair_ids
+from aosr.scoring.scheme import Scheme, project_facing, speaker_pair_ids
 
 Vec3 = tuple[float, float, float]
 SpeakerRole = Literal["left", "right"]

@@ -13,8 +13,8 @@ import numpy as np
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, SurfaceMaterial
 from aosr.physics import report_path_table, wall_reflections
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
 from aosr.physics.room_paths import image_source_paths
 from aosr.runtime import configure_calculation_jax
 

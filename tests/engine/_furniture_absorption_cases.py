@@ -3,7 +3,7 @@ from typing import TypedDict
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Room, Wall
 from aosr.materials.construction_models import SurfaceMaterial
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from tests.engine import _furniture_energy_cases as case
 from tests.engine._material_flow_cases import fixed_materials
 

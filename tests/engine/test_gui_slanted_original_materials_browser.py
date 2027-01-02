@@ -5,7 +5,7 @@ from typing import cast
 from playwright.sync_api import Browser, expect
 
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._input_step import in_step, show_setup_tab, show_step
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser

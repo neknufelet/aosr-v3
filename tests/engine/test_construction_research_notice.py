@@ -10,7 +10,7 @@ from aosr.gui.result_view import build_result_view
 from aosr.physics import report_io, three_lane_report
 from aosr.physics.three_lane_report_cli import _text_sections
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._report_cache import shared_report
@@ -76,7 +76,7 @@ def copy_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = config_path("porous_model_ranges.toml").read_text()
     path.write_text(source.replace("measured_frequency_min_hz = 100", "measured_frequency_min_hz = 137"))
     assert "measured_frequency_min_hz = 137" in path.read_text()
-    monkeypatch.setattr("aosr.physics.report_research_text.config_path", lambda name: path)
+    monkeypatch.setattr("aosr.geometry.report_research_text.config_path", lambda name: path)
 
 
 def test_cli_notice_reads_measured_lower_bound_from_temporary_registry(

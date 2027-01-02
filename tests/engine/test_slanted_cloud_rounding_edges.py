@@ -17,7 +17,7 @@ from aosr.geometry.furniture import (
     segment_blocked_by_reflection, segment_interval, single_bounce_point,
 )
 from aosr.physics.furniture_paths import Furniture, direct_path_blockers, single_bounce_furniture_paths
-from aosr.reporting.scheme import absolute_furniture
+from aosr.scoring.scheme import absolute_furniture
 from aosr.search.placement_stability_events import (
     FurniturePath, PathAngles, _edge_distance, baseline_boundary_distances,
 )

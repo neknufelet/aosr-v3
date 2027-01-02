@@ -14,7 +14,7 @@ from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisS
 from aosr.reporting.modal_lookup import key_from_scheme, save_diagnosis, scheme_scope_reason
 from aosr.reporting.fem_devices import fem_cores
 from aosr.runtime import FemCompute, child_process_env, fem_compute
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.modal_record import (
     AttachmentState, ModalRole, ModalSummary, RoleInput, document_record, read_diagnosis, read_summary, role_inputs,
     scheme_for_role, summary_path, write_summary,

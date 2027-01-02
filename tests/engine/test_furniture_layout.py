@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from aosr.reporting import furniture_layout
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import cloud_item, document, relative_item
 from tests.engine._precision_contracts import contract_value
 

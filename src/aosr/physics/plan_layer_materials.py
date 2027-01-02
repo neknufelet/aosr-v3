@@ -20,8 +20,8 @@ from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.plan_corner_impedances import CARRIER, LayerImpedance, own_normal_impedance, renamed
-from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial
-from aosr.physics.report_surfaces import RectangleZone, WallScattering, ZonesByWall
+from aosr.geometry.report_plan import CornerMaterials, PlanCornerMaterial
+from aosr.geometry.report_surfaces import RectangleZone, WallScattering, ZonesByWall
 from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 from aosr.physics.wall_surfaces import merge_construction_notes, wall_normal_impedances, wall_surface_response

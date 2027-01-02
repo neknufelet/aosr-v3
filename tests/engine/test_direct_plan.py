@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from aosr.gradient.direct_cuts import WallCuts
     from aosr.gradient.direct_plan import SearchSetup
     from aosr.gradient.result_documents import StartRequest
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
 START = "glass_wool_48k_50mm_gap50"
 WALL = ConstantImpedance(impedance_pa_s_m=case.WALLS[Wall.X0])
@@ -34,7 +34,7 @@ FULL = (0.05, 0.10, 0.15, 0.20, 0.30)
 
 def _scheme(zones: Mapping[str, SurfaceMaterial] | None = None) -> Scheme:
     """公開小房；``zones`` 換掉前牆那兩區的材料，沒給就是裸牆。"""
-    from aosr.reporting.scheme import scheme_from_document
+    from aosr.scoring.scheme import scheme_from_document
 
     document = json.loads(json.dumps(case.scheme_document(bare=True)))
     for zone in cast("dict[str, list[Record]]", document["scene"]["surface_zones_by_wall"])["x0"]:

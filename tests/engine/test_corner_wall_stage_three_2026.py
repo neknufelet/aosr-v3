@@ -22,7 +22,7 @@ from tests.engine._furniture_cases import CAPABILITIES
 if TYPE_CHECKING:
     from aosr.gradient.direct_plan import SearchSetup
     from aosr.gradient.result_documents import StartRequest
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
 
 CORNER_KEYS = (("front_left", "a"), ("front_left", "b"), ("front_right", "a"), ("front_right", "b"))
@@ -248,7 +248,7 @@ def test_an_adopted_corner_zone_starts_again_from_its_own_scattering(tmp_path: P
     """網頁把結果放進 04 再搜尋一次（#2260）：切了分區的斜牆跟六面同一套，第一輪貼上去時記住那一區原牆自己的散射，第二輪開跑放得回來。
     原本是一般硬牆面，貼一層之後拆得回來：提醒一句都沒有，裸著的六面與其餘斜牆區也是原有牆面（換成成品的才點名，見下一題）。"""
     from aosr.gui.zone_design import DesignSettings
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._corner_zoning_2026_room import corner_design, treated_document
     from tests.engine._direct_gui_cases import _direct_exported, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_room
     from tests.engine._fake_launcher import FakeLauncher
@@ -284,7 +284,7 @@ def test_a_corner_zone_swapped_for_a_finished_product_is_named_after_adopting(tm
     from aosr.gui.material_editor import user_library_path
     from aosr.gui.zone_design import DesignSettings, read_design
     from aosr.materials import library
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._corner_zoning_2026_room import corner_design, treated_document, wool
     from tests.engine._direct_gui_cases import _direct_exported, _direct_follow, _direct_jobs, _direct_press, _direct_recalculated, _direct_room
     from tests.engine._fake_launcher import FakeLauncher
@@ -354,7 +354,7 @@ def test_endpoint_writes_tuned_corner_zones_back_on_the_original_zone_material()
     幾何、整面斜牆、外框分區照留，整份重讀得回來。"""
     from aosr.gradient.export_materials import materials_from_surfaces
     from aosr.materials.construction_models import AirLayer, MountedOnWall, PorousLayer
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.scheme_coordinates import scene_with_materials
     from tests.engine import _direct_engine_cases as case
 

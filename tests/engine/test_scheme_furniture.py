@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from aosr.geometry.shoebox import Point
 from aosr.physics.report_io import ReportInput
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, furniture_problems
 from aosr.search import ledger
 from aosr.search.settings import SearchSettings
@@ -60,7 +60,7 @@ def test_cloud_keeps_room_coordinates_even_when_listener_moves() -> None:
 
 
 def test_every_pair_uses_the_primary_furniture_scene() -> None:
-    from aosr.reporting.scheme import pair_input_document
+    from aosr.scoring.scheme import pair_input_document
 
     scheme = Scheme.model_validate(document(relative_item()))
     for source in scheme.speakers.values():

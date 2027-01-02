@@ -14,7 +14,7 @@ from pydantic import AfterValidator
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import MeasuredImpedance
 from aosr.physics.report_measured import MeasuredSeam, measured_seams
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
 
 SeamPair = tuple[MeasuredSeam, MeasuredSeam]
 

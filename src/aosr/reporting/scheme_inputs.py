@@ -15,10 +15,11 @@ from pydantic import ValidationError
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.geometry.shoebox import Point
-from aosr.physics import report_input, report_validation
-from aosr.physics.report_source import default_source_model
-from aosr.reporting.scheme import (Scheme, effective_plan, expected_pairs, pair_input_document, plan_limits,
-                                   scheme_from_document)
+from aosr.physics import report_input
+from aosr.geometry import report_validation
+from aosr.geometry.report_source import default_source_model
+from aosr.scoring.scheme import Scheme, expected_pairs, pair_input_document, scheme_from_document
+from aosr.geometry.report_plan import effective_plan, plan_limits
 
 
 @dataclass(frozen=True)

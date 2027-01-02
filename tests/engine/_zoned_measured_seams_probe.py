@@ -14,12 +14,12 @@ from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import Assembly, MeasuredImpedance
 from aosr.physics import geometric_lane, late_energy, report_io, report_output, wall_surfaces
 from aosr.physics.report_measured import measured_seams
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
 from aosr.physics.report_zone_seams import zone_measured_seams
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.three_lane_report import solve_three_lane_report
 from aosr.physics.wall_reflections import zoned_reflection_sources
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._precision_contracts import contract_value

@@ -4,7 +4,7 @@ import json
 import pytest
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._speaker_setup_cases import setup
 from tests.engine.test_scheme_pipeline import shared_control_result
 

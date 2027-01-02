@@ -18,7 +18,7 @@ from aosr.gui.gradient_plan import GradientRequest, PlanRefused, library_depth_t
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_limits import DepthTargets, zone_limit_routes
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._zone_symmetry_room import FRONT_PAIR, NAME, symmetry_document
 from tests.engine._fake_launcher import FakeLauncher

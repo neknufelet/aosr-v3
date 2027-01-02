@@ -17,7 +17,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics.air_absorption import air_absorption_fraction, air_attenuation_db_per_m
 from aosr.physics.amplitude import Materials
 from aosr.physics.geometric_lane import GeometricEarlyResult, solve_geometric_early_lane
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from tests.engine._precision_contracts import contract_value
 

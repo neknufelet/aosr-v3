@@ -16,7 +16,7 @@ import pytest
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point
 from aosr.gui.input_setup import default_furniture
-from aosr.reporting.scheme import RoomPlacement, Scheme
+from aosr.scoring.scheme import RoomPlacement, Scheme
 from aosr.search import layout
 from aosr.search.placement_stability_geometry import PLACEMENT_SHIFT_M, generate_shifts
 from aosr.search.refine_run import _job as refine_job

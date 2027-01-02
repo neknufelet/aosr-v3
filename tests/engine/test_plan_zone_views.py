@@ -15,7 +15,7 @@ from aosr.config.shell_lane import SHELL_GEOMETRY_TOL_M
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import NEW, zone_document
 from tests.engine.test_run_views_plan import _views
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan

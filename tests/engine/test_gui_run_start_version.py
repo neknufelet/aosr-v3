@@ -14,7 +14,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import zone_document
 
 NAME = "run-version"

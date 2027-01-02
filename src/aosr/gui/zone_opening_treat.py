@@ -29,8 +29,8 @@ from aosr.gui.own_files import LinkedFile, own_files, scheme_files
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_modes import WallName, ZoneMaterialError, ZoneMaterialHandlers, ZoneScene, request_problem, zone_material_routes
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
+from aosr.scoring.scheme import Scheme
 
 _GENERAL = "門窗做法的請求格式不完整：要有方案、哪一面、哪一區與選了哪一種做法"
 

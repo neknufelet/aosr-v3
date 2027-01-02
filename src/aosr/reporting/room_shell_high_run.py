@@ -41,7 +41,7 @@ from aosr.geometry.room_shell import MAIN_SEAT, RoomShell, check_room_shell, pla
 from aosr.geometry.shell_faces import ShellFaces, locate_on_planes, make_occluders, shell_faces
 from aosr.materials.library import LibraryEntry, preview_material, scattering_on_axis
 from aosr.physics.layer_impedance import normal_impedance
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_geometric_lane import ShellAcoustics, scattered_path_pressures, solve_shell_geometric_lane
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order

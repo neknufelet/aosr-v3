@@ -17,7 +17,7 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.physics import three_lane_report
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemShard
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
 from tests.engine._compute_device_cases import THREAD_SETTINGS, change_reflection_table

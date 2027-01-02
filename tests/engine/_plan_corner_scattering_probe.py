@@ -20,7 +20,7 @@ from aosr.gradient.impedance_angles import design_scattering
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._six_category_plan_probe import constants, plan_case
 
 NEW = MaterialScattering(value=.9, source="考卷自填，不是真材料的數字")

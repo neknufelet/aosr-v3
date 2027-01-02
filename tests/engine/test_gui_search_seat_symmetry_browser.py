@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._search_tab import on_tab
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine._gradient_browser_cases import _clean, _serve

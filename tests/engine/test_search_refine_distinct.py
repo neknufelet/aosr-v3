@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.store import SearchStore
 from tests.engine._search_furniture_cases import enqueue_hand_placements
 from tests.engine._search_refine_cases import RefineCompute, SearchCompute, refine

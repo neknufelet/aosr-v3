@@ -10,7 +10,7 @@ from typing import cast
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.reporting.fem_slices import FemKey, _checked_fem_inputs
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._surface_zone_cases import NEW
 from tests.engine.test_plan_zones import _zoned_document

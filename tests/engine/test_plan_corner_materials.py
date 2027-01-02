@@ -18,12 +18,12 @@ from aosr.materials.construction_models import Assembly, ConstantImpedance
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
 from aosr.physics.plan_report_paths import plan_path_table
 from aosr.physics.report_output import report_capability
-from aosr.physics.report_plan import PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_plan import PlanCornerMaterial, RoomPlan, plan_limits
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.three_lane_report_plan import plan_unchecked_capability
 from aosr.reporting.fem_slices import solve_slice
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._scheme_cache import bitwise_equal, shared_json
 from tests.engine.test_scheme_pipeline import _scheme
@@ -275,7 +275,7 @@ def test_unchecked_capability_counts_corner_materials() -> None:
 def test_unchecked_capability_counts_every_zone_material() -> None:
     """抓（#1454 回頭審）：沒查能力表時只看每面牆一種材料，左牆第二區是構造也標成固定實數阻抗。"""
     from aosr.geometry.shoebox import Room
-    from aosr.physics.report_surfaces import RectangleZone
+    from aosr.geometry.report_surfaces import RectangleZone
     from aosr.physics.three_lane_report_plan import PlanRoom
     walls = {wall: ConstantImpedance(impedance_pa_s_m=2000.0) for wall in Wall.all()}
     board = {"kind": "assembly", "layers": [{"kind": "board", "surface_mass_kg_m2": 0.15, "resistance_pa_s_m": 80.0},
@@ -354,7 +354,7 @@ def test_uncut_back_corner_material_on_front_cut_plan_is_ignored(capabilities: C
 def test_uncut_corner_material_not_counted_in_paths_and_report_output(capabilities: CapabilityTable) -> None:
     """H7 補讀三處（1–2）：沒切的角帶構造材質不會讓 plan_report_paths 與 report_output 出錯或被算進去。"""
     from aosr.physics.plan_report_paths import plan_path_table, plan_window_rows
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 
     base = _scheme("wall-1")
     board = {"material": {"kind": "assembly", "layers": [

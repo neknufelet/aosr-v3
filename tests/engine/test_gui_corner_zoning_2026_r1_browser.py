@@ -23,8 +23,8 @@ from aosr.geometry.plan_walls import PlanFrame
 from aosr.geometry.shoebox import Room
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import builtin_entries, dump_user_library
-from aosr.physics.report_plan import RoomPlan, corner_widths
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import RoomPlan, corner_widths
+from aosr.scoring.scheme import Scheme
 from tests.engine._corner_zoning_2026_room import ZONED, corner_design, document, write_demo, zoned_document
 from tests.engine._input_page_steps import reveal, scheme_open_button, set_room, wait_autosaved, wait_settled
 from tests.engine._input_step import in_step, show_setup_tab

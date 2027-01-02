@@ -19,7 +19,7 @@ from typing import BinaryIO, Self
 
 from pydantic import BaseModel, Field, model_validator
 
-from aosr.reporting.scheme import has_room_objects
+from aosr.scoring.scheme import has_room_objects
 from aosr.reporting.result import ResultOrigin, SchemeResult
 from aosr.reporting.furniture_layout import furniture_boxes, direct_blockers
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel

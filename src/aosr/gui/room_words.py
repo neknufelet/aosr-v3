@@ -13,9 +13,9 @@ from aosr.gui.zone_areas import zone_areas, zone_has_area
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import catalog_stand_in
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.geometry.zone_fill import wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 FOUR_WALLS: Final = ("x0", "xL", "y0", "yL")
 

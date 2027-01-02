@@ -20,10 +20,9 @@ from aosr.physics.crossover import _room_measures
 from aosr.physics.wall_surfaces import ZoneAbsorption, equivalent_absorption_rows
 from aosr.materials.furniture_materials import FurnitureImpedanceOnAxis, furniture_impedance_on_axis
 from aosr.physics.furniture_paths import Furniture, FurniturePath, furniture_path_amplitude
-from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord, calculation_furniture, normalized_furniture
-from aosr.physics.source_directivity import (
-    SourceModel, TwoParameterValues, pressure_factor_for_direction, unit_vector,
-)
+from aosr.geometry.report_furniture import AbsoluteFurniture, FurnitureRecord, calculation_furniture, normalized_furniture
+from aosr.geometry.source_axis import SourceModel, unit_vector
+from aosr.physics.source_directivity import TwoParameterValues, pressure_factor_for_direction
 
 FurnitureCurve: TypeAlias = Literal["default", "lower", "upper"]
 

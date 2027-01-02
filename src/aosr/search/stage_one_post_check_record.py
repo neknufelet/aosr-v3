@@ -11,7 +11,7 @@ from pydantic import BaseModel, model_validator
 
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import placement_matches
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.modal_record import AttachmentState
 from aosr.search.stage_one_selection_contract import Role as SelectionRole, StageOneSelection
 from aosr.search.store import FROZEN

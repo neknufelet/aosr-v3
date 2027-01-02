@@ -34,12 +34,13 @@ from aosr.physics.geometric_lane import _add_furniture_pressure
 from aosr.physics.plan_furniture import path_transmission, unblocked_paths
 from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_materials
 from aosr.physics.report_io import ReportInput, solver_inputs
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
 from aosr.physics.shell_bounce_impedance import angle_impedances, incidence_cosines
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table, shell_window_paths
-from aosr.physics.source_directivity import SourceModel, pressure_factor_for_direction
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import pressure_factor_for_direction
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 
 Coverage = tuple[int, float, float | None]

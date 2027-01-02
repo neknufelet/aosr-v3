@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from aosr.geometry.shoebox import Point
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import layout
 from aosr.search.settings import SearchSettings
 from tests.engine._seat_locked_cases import locked_settings

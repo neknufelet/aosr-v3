@@ -110,7 +110,7 @@ def test_complete_reuses_whole_summary_and_broken_summary_is_local(tmp_path: Pat
 def test_unplaceable_is_not_dispatched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.search import placement_stability_attach as module
     from aosr.search.placement_stability_geometry import Legality, Shift, check_shift
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
     from aosr.search.constraints import Reason, Violation
@@ -133,8 +133,8 @@ def test_unplaceable_is_not_dispatched(tmp_path: Path, monkeypatch: pytest.Monke
 @pytest.mark.parametrize("primary", [True, False])
 def test_furniture_row_disappearance_is_stored_with_primary_marker(tmp_path: Path, primary: bool) -> None:
     from aosr.physics.report_path_output import PathTableSection
-    from aosr.physics.report_source import SourceModelKind
-    from aosr.reporting.scheme import Scheme
+    from aosr.geometry.report_source import SourceModelKind
+    from aosr.scoring.scheme import Scheme
     from aosr.search.refine import RefineLedger
     from tests.engine.test_search_placement_stability_events import path
     from tests.engine._stability_attach_cases import pairs

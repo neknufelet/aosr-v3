@@ -5,7 +5,7 @@
 
 - **開關**住在設計設定 ``left_right_symmetry``：只存「關」（``off``），缺這一格就是開（:func:`symmetry_on`）。
 - **只管最佳化材料的區**；指定材料、初始材質的區不配、不列。
-- **對稱軸**＝兩支喇叭的水平中點到主位的連線（``reporting.scheme`` 的 ``project_facing``／``project_midpoint``）。
+- **對稱軸**＝兩支喇叭的水平中點到主位的連線（``scoring.scheme`` 的 ``project_facing``／``project_midpoint``）。
   定不出前牆、或主位橫向離兩支喇叭中點超過容差：整張不配，照實寫原因。
 - **鏡像**每一邊都在容差內才算：前後牆、地板、天花在同一面裡對著軸鏡像；左右兩面牆同位置對同位置，
   而且只有軸在房間正中（差在容差內）時才互為鏡像。自己跨在軸上、左右置中的區不用配。
@@ -41,10 +41,10 @@ from aosr.gui.zone_areas import Triangle, ZoneAreas, ZoneKey, zone_areas
 from aosr.geometry.room_shell import Vec3
 from aosr.gui.zone_design import WHOLE_WALL_KEY, DesignSettings, corner_zone_cells, effective_modes
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, MIN_SIDE_M, CutBox, WallName, ZoneCutError, cut_wall, snap_changed_edges
-from aosr.physics.report_plan import ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.geometry.report_plan import ordered_corner_zones
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
 from aosr.geometry.zone_fill import is_fill_id
-from aosr.reporting.scheme import Scheme, project_facing, project_midpoint
+from aosr.scoring.scheme import Scheme, project_facing, project_midpoint
 
 # 配對規則本身（#1206 規格定的「差在 1 公分內才算一對」），不是計算之間的精度契約；同 zone_edit 的 MIN_SIDE_M 那一類。
 PAIR_WITHIN_M: Final = 0.01

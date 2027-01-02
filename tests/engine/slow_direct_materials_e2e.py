@@ -31,7 +31,7 @@ from aosr.gradient.start_config import presets_table
 from aosr.materials import library
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import SNAPSHOT_FILE, snapshot_bytes
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from tests.engine import _direct_engine_cases as case
 from tests.engine._formal_case import PURPOSE
 

@@ -13,7 +13,7 @@ from pydantic import TypeAdapter
 
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import LibraryEntry, dump_user_library, fixed_surface
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_material_steps import pick_fixed_row

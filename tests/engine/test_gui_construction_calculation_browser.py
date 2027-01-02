@@ -20,7 +20,7 @@ from playwright.sync_api import Browser, Page, expect
 from governance.exit_codes import note
 from aosr.gui.jobs import _proc_stat
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import scheme_open_button
 from tests.engine._furniture_cases import reference_document
 from tests.engine._construction_gui_server import _stop_calculations, calculation_group_exists, real_server

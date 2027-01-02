@@ -20,7 +20,7 @@ from aosr.physics import report_output, three_lane_report
 from aosr.physics.crossover import CrossoverWeights
 from aosr.physics.geometric_lane import GeometricLaneResult, solve_geometric_early_lane
 from aosr.physics.report_io import PointRow, ReportOutput
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials
 from tests.engine.test_report_output_contract import _output
 

@@ -23,7 +23,8 @@ from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting import fem_slices
 from aosr.reporting.physics_stage import prepare_checked_room
 from aosr.reporting.run_views_plan import plan_path_bounces
-from aosr.reporting.scheme import Scheme, effective_plan
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import effective_plan
 from aosr.reporting.scheme_coordinates import scheme_patch_keys
 from aosr.reporting.stage_one_walls import own_walls_key
 from aosr.reporting.stage_three_plan import corner_rows

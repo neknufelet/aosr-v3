@@ -13,7 +13,7 @@ from playwright.sync_api import Browser, expect
 
 from aosr.geometry.plan_walls import PlanFrame
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _saved
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result

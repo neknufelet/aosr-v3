@@ -7,8 +7,9 @@ from typing import cast
 import pytest
 from pydantic import ValidationError
 
-from aosr.physics import report_io, report_surfaces
-from aosr.reporting.scheme import Scene, Scheme, load_scheme
+from aosr.physics import report_io
+from aosr.geometry import report_surfaces
+from aosr.scoring.scheme import Scene, Scheme, load_scheme
 from aosr.search.placement_stability_record import scheme_hash
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair

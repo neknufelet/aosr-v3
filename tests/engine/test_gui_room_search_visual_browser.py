@@ -21,7 +21,7 @@ from playwright.sync_api import Browser, FloatRect, Page, Route, expect
 
 from aosr.geometry.plan_walls import CORNERS as CUT_CORNERS, CornerCut, PlanFrame, PlanWalls, SideWall
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_plan import plan_limits
+from aosr.geometry.report_plan import plan_limits
 from aosr.search.store import refine_result_name
 from tests.engine._input_step import show_setup_tab
 from tests.engine._three_axis_room_cases import install_job, shared_three_axis_store

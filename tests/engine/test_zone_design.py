@@ -19,7 +19,7 @@ from aosr.gui.jobs import JobManager, ResultMoveConflict
 from aosr.gui.scheme_archive import ArchivePackage, SchemeArchive
 from aosr.gui import zone_design
 from aosr.gui.zone_design import DesignHandlers, DesignSettings, mismatches, moved_zones, write_design, zone_places
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, recut_ceiling, rectangle_document, zone_document
 

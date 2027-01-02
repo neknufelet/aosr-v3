@@ -25,7 +25,7 @@ from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of
 from aosr.geometry.shoebox import Wall
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.physics.plan_corner_impedances import LayerImpedance, own_normal_impedance
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.wall_surfaces import SheetRow, lining_volume_rows
 
 Row = tuple[complex, ...]

@@ -35,11 +35,18 @@ CLOSURE = (
     'aosr.geometry.furniture_kinds',
     'aosr.geometry.plan_walls',
     'aosr.geometry.plan_zones',
+    'aosr.geometry.report_facts',
+    'aosr.geometry.report_furniture',
+    'aosr.geometry.report_plan',
+    'aosr.geometry.report_source',
+    'aosr.geometry.report_surfaces',
+    'aosr.geometry.report_validation',
     'aosr.geometry.room_shell',
     'aosr.geometry.room_shell_mesh',
     'aosr.geometry.shell_faces',
     'aosr.geometry.shoebox',
     'aosr.geometry.shoebox_mesh',
+    'aosr.geometry.source_axis',
     'aosr.materials',
     'aosr.materials.catalog_absorption',
     'aosr.materials.construction',
@@ -80,17 +87,12 @@ CLOSURE = (
     'aosr.physics.reflection_orders',
     'aosr.physics.reflection_screen',
     'aosr.physics.report_facts',
-    'aosr.physics.report_furniture',
     'aosr.physics.report_input',
     'aosr.physics.report_io',
     'aosr.physics.report_measured',
     'aosr.physics.report_output',
     'aosr.physics.report_path_output',
     'aosr.physics.report_path_table',
-    'aosr.physics.report_plan',
-    'aosr.physics.report_source',
-    'aosr.physics.report_surfaces',
-    'aosr.physics.report_validation',
     'aosr.physics.report_zone_seams',
     'aosr.physics.room_path_output',
     'aosr.physics.room_paths',
@@ -100,7 +102,6 @@ CLOSURE = (
     'aosr.physics.shell_geometric_lane',
     'aosr.physics.shell_late_energy',
     'aosr.physics.shell_paths',
-    'aosr.physics.source_axis',
     'aosr.physics.source_directivity',
     'aosr.physics.third_octave_decay',
     'aosr.physics.three_lane_report',
@@ -117,14 +118,14 @@ CLOSURE = (
     'aosr.reporting.fem_slices',
     'aosr.reporting.furniture_layout',
     'aosr.reporting.physics_stage',
-    'aosr.reporting.scheme',
     'aosr.reporting.scheme_inputs',
-    'aosr.reporting.side_panels',
     'aosr.reporting.validation',
     'aosr.runtime',
     'aosr.scoring',
     'aosr.scoring.channel_group',
     'aosr.scoring.receiver_set',
+    'aosr.scoring.scheme',
+    'aosr.scoring.side_panels',
 )
 
 DATA_FILES = (
@@ -329,4 +330,8 @@ PYTHON_MINOR = (3, 12)
 # #2238 物理變更（身分換、數字逐位不變；modal-v1 逐位不變、fem-v1 換）：房間殼逐頻組系統矩陣從逐格累加改成整個零件一次寫入，
 # 非零位置、算式與疊加次序不變；空殼、真牆（含硬牆）與貼材含布三類切角房整條低頻軸逐位相同。閉包與資料清單不變。
 # 「先改切角算法」Florian 2026-12-30（派工單轉錄），依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算、替身收據需重驗）。
-CODE_DIGEST = "079b1861b8fbcd0d69792cccccda3325cb2c81114b230a15360b7cefa5845cba"
+# #2206 第二批 物理變更（只搬檔案位置，算式一行沒動；身分換一次、數字逐位不變；modal-v1 逐位不變、fem-v1 換）：房間、牆面、家具、聲源
+# 這些輸入型別下移到 geometry，方案與側牆板的型別下移到 scoring，讀的人直接從新家拿；報表詞彙拆成兩支（通用的下移、能量基準的留在
+# 原處），閉包因此多 geometry.report_facts 一支、一支沒少，資料清單不變。Florian 2027-01-02 核准換一次身分（派工單轉錄），
+# 依正式 physics_identity_parts 重錄（舊存的物理結果與低頻分片需重算；Florian 說舊資料沒有留）。
+CODE_DIGEST = "05554c431fdf7e84825b2b242fc4cf0f1c1c92ca4b380a4097965eddf05cec7e"

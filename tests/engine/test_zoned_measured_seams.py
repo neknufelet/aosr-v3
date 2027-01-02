@@ -13,7 +13,7 @@ from aosr.config.paths import config_path
 from aosr.materials.construction_models import MeasuredImpedance
 from aosr.physics.report_zone_seams import ZoneSeamTable
 from aosr.reporting.result import PairResult, SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from aosr.scoring.contract import EvaluationState
 from tests.engine._cpu_pins import forward_cpu_pins

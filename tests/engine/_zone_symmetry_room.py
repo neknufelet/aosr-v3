@@ -12,7 +12,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import cast
 
-from aosr.physics.zone_fill import Box as FillBox, fill_wall
+from aosr.geometry.zone_fill import Box as FillBox, fill_wall
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
 
 NAME = "sym-sample"

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.geometry.shoebox import Point
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import cli

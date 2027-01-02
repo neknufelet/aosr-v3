@@ -21,7 +21,7 @@ from aosr.geometry.shoebox import Point, Wall, wall_count_signature
 from aosr.physics import amplitude as amp, amplitude_jax as aj
 from aosr.physics import geometric_early_jax as gj
 from aosr.physics import source_directivity
-from aosr.physics.report_surfaces import rectangle_zone_at
+from aosr.geometry.report_surfaces import rectangle_zone_at
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.room_paths import RoomPath
 from tests.engine import _geometric_early_jax_cases as case

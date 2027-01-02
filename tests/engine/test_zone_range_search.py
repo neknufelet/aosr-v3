@@ -36,7 +36,7 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import SettingsCheck, symmetry_on
 from aosr.materials.construction_models import ConstantImpedance, SurfaceMaterial
 from aosr.materials.search_library import PresetMaterial
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _start_designs
 from tests.engine._zone_range_control import SETTINGS, WOOL, control_design, control_plan, control_scheme
 from tests.engine.test_zone_range import _ranged

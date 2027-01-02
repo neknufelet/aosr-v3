@@ -7,7 +7,7 @@
 - **算式不在這裡。** 兩種房型各自在 ``three_lane_report_plan``／``three_lane_report_batch`` 求解；
   自己算與拿現成的走同一段組裝，所以逐位相同。
 - **鑰匙從實際引數算**，不從檔名或呼叫端的說法：收到現成的那一份時，用這一次的引數重算一遍，對不上就拒收。
-- 家具只收代號、種類、材質與尺寸（:class:`~aosr.physics.report_furniture.FurnitureRecord`）：晚期吸音與阻抗只看這幾格，
+- 家具只收代號、種類、材質與尺寸（:class:`~aosr.geometry.report_furniture.FurnitureRecord`）：晚期吸音與阻抗只看這幾格，
   型別上拿不到位置，家具隨座位移動、天雲換高度或傾角都是同一把鑰匙；幾何遮擋與家具反射每個候選照自己的位置重算。
 - 聲源模型、家具接觸界線不影響這裡的任何一格，不進鑰匙。散射也不影響，但保守列入：散射換了就不沿用。
 """
@@ -26,7 +26,7 @@ from aosr.materials.construction_models import ConstructionNote
 from aosr.physics.fem_helmholtz import FrequencyWallImpedances
 from aosr.physics.furniture_scene import FurnitureRows
 from aosr.physics.late_energy import LateEnergyOrderResult
-from aosr.physics.report_furniture import AbsoluteFurniture, FurnitureRecord
+from aosr.geometry.report_furniture import AbsoluteFurniture, FurnitureRecord
 from aosr.physics.shell_late_energy import ShellLateGeometry
 from aosr.physics.three_lane_report import _ReportLateDecay
 from aosr.physics.wall_surfaces import WallSurfaceResponse

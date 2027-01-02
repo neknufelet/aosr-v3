@@ -16,6 +16,7 @@ import pytest
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room
+from aosr.geometry.source_axis import SourceModel, unit_vector
 from aosr.physics.amplitude import CANONICAL_WALLS, Materials
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics import source_directivity as core
@@ -33,7 +34,7 @@ def test_downward_table_departure_matches_hand_angle() -> None:
     frequencies = (125.0, 1000.0, 8000.0)
     expected = core.two_parameter_pressure_factor(x, frequencies, params)
     got = core.pressure_factor_for_direction(
-        (0.8, 0.0, -0.6), frequencies, core.SourceModel.TWO_PARAMETER,
+        (0.8, 0.0, -0.6), frequencies, SourceModel.TWO_PARAMETER,
         source=Point(-0.6, 0.0, 1.05), aim=Point(0.6, 0.0, 1.05), params=params)
     np.testing.assert_allclose(got, expected, rtol=1e-14, atol=0.0)
 
@@ -45,7 +46,7 @@ _DIRECT_CONTROL = (
      ("0x1.5e6b60c9a3740p-4", "-0x1.35b32c9460ff8p-2")),
 )
 _WALL_CONTROLS = {
-    core.SourceModel.TWO_PARAMETER: (
+    SourceModel.TWO_PARAMETER: (
         _DIRECT_CONTROL,
         (("0x1.ce710d323f953p-1", "0x1.4d112475e085ep-2", "0x1.2302a7e6b86c5p-5"),
          (("0x1.4ff7bf480a275p-7", "0x1.d8ce69251fae6p-5"),
@@ -56,7 +57,7 @@ _WALL_CONTROLS = {
           ("0x1.135bcfa1e051dp-8", "0x1.54b5c4a0ef0acp-7"),
           ("-0x1.ba83e09dcf679p-10", "-0x1.ebb839d14aa51p-14"))),
     ),
-    core.SourceModel.V2_COMPAT: (
+    SourceModel.V2_COMPAT: (
         _DIRECT_CONTROL,
         (("0x1.e8e65e96e8222p-1", "0x1.5615e0915ab09p-2", "0x1.f507717da5b58p-8"),
          (("0x1.63309ecc6b8f9p-7", "0x1.f3db89ebd39d2p-5"),
@@ -71,7 +72,7 @@ _WALL_CONTROLS = {
 
 
 @pytest.mark.parametrize("model", tuple(_WALL_CONTROLS))
-def test_wall_control_hex_pins_direction_factor_and_pressure(model: core.SourceModel) -> None:
+def test_wall_control_hex_pins_direction_factor_and_pressure(model: SourceModel) -> None:
     frequencies = (125.0, 1000.0, 8000.0)
     source, receiver = Point(0.9, 1.3, 1.1), Point(3.8, 2.6, 1.25)
     params = load_directivity_defaults(config_path("directivity_defaults.toml"))
@@ -109,8 +110,8 @@ def _pressure_bits(pressures: tuple[complex, ...]) -> tuple[tuple[str, str], ...
 
 # 出發方向再單位化一次會讓最後聲壓差位元的幾何（主線 e60f71dc 實跑探針搜到）。
 # 房 (5.26,5.8,3.42)、聲源 (2.47,2.94,1.27)、接收點兼對準點 (1.16,2.96,1.3)、二階 (0,1,1,-1,0,1)。
-@pytest.mark.parametrize("model", (core.SourceModel.TWO_PARAMETER, core.SourceModel.V2_COMPAT))
-def test_wall_departure_is_used_as_given_not_renormalized(model: core.SourceModel) -> None:
+@pytest.mark.parametrize("model", (SourceModel.TWO_PARAMETER, SourceModel.V2_COMPAT))
+def test_wall_departure_is_used_as_given_not_renormalized(model: SourceModel) -> None:
     """接線題：apply_pressure_factor 要把出發方向原樣交給倍率函式，不准自己再單位化。
 
     同一跑、同一台機器逐位比：答案是用同一個倍率函式算原方向的倍率、照產品同一種乘法乘上去的聲壓。下層倍率
@@ -126,12 +127,12 @@ def test_wall_departure_is_used_as_given_not_renormalized(model: core.SourceMode
     path = {item.identity: item for item in image_source_paths(
         Room(5.26, 5.8, 3.42), source, receiver, 343.0, max_order=2, materials=materials)}[(0, 1, 1, -1, 0, 1)]
     direction = core.departure_direction(path, receiver)
-    assert core.unit_vector(direction) != direction  # 前提：再單位化會改方向的位元。
+    assert unit_vector(direction) != direction  # 前提：再單位化會改方向的位元。
     factors = core.pressure_factor_for_direction(
         direction, frequencies, model, source=source, aim=receiver, params=params,
         baffle_width_m=0.21, piston_radius_m=0.08, sound_speed_m_s=343.0)
     renormalized = core.pressure_factor_for_direction(
-        core.unit_vector(direction), frequencies, model, source=source, aim=receiver, params=params,
+        unit_vector(direction), frequencies, model, source=source, aim=receiver, params=params,
         baffle_width_m=0.21, piston_radius_m=0.08, sound_speed_m_s=343.0)
     given = tuple(p * float(d) for p, d in zip(path.path_pressure, factors, strict=True))
     # 前提：再單位化乘完的聲壓位元要跟原方向不同，否則這題沒有鑑別力。
@@ -145,7 +146,7 @@ def test_wall_departure_is_used_as_given_not_renormalized(model: core.SourceMode
 
 def test_omnidirectional_factor_needs_no_axis_geometry_or_parameters() -> None:
     got = core.pressure_factor_for_direction((0.8, 0.0, -0.6), (125.0, 1000.0),
-                                             core.SourceModel.OMNIDIRECTIONAL)
+                                             SourceModel.OMNIDIRECTIONAL)
     assert tuple(float(value).hex() for value in got) == ("0x1.0000000000000p+0", "0x1.0000000000000p+0")
 
 
@@ -159,6 +160,6 @@ def test_room_paths_use_the_public_direction_factor(monkeypatch: pytest.MonkeyPa
         return np.asarray((0.25, 0.5, 0.75))
     monkeypatch.setattr(core, "pressure_factor_for_direction", factor)
     params = load_directivity_defaults(config_path("directivity_defaults.toml"))
-    got = core.apply_pressure_factor([path], receiver, (125.0, 1000.0, 8000.0), core.SourceModel.TWO_PARAMETER,
+    got = core.apply_pressure_factor([path], receiver, (125.0, 1000.0, 8000.0), SourceModel.TWO_PARAMETER,
                                     source=source, aim=receiver, params=params)
     assert got[0].path_pressure == (0.25 + 0.5j, -1.0 + 1.5j, 3.0 - 0.75j)

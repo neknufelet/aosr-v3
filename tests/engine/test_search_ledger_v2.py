@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.config.quality_targets import QualityTargets
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity
 from aosr.search.layout import SEARCH_QUANTITIES, LayoutParams, meter_quantities_for, params_to_meters

@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import ledger, timings
 from aosr.search.layout import params_from_unit, room_from_unit, room_start, standard_start
 from aosr.search.run import CandidateJob, SearchStatus, _adapter, _status_message

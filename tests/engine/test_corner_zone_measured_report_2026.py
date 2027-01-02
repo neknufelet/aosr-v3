@@ -26,7 +26,7 @@ from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import report_io, report_measured_text
 from aosr.physics.report_measured import MeasuredSeam, SeamValues
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine.test_measured_impedance import measured

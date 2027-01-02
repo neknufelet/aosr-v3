@@ -12,7 +12,7 @@ from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point
 from aosr.physics import report_io
-from aosr.physics.report_source import default_source_model
+from aosr.geometry.report_source import default_source_model
 from aosr.scoring.contract import Flag, QualityCategory
 from aosr.scoring.ranking import RankingContext, rank_candidates
 from aosr.scoring.reflections import ReflectionInput

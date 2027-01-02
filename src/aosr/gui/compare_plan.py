@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from aosr.gui.problem_text import material_summary, rectangle_zone_summary
 from aosr.gui.wall_words import CORNER_WORDS
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 
 
 # 房型（#1403）：前牆是外框哪一面，兩面側牆前後端各推多少、四個角的斜牆兩條邊各多長，一格一列。

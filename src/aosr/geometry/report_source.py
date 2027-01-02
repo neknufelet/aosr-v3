@@ -11,7 +11,7 @@ from pydantic import Field, StrictFloat, WithJsonSchema, field_validator, model_
 
 from aosr.config.directivity_defaults import DirectivityDefaults, PositiveStrictFloat, TwoParameterCurve
 from aosr.geometry.shoebox import Point
-from aosr.physics.report_facts import (
+from aosr.geometry.report_facts import (
     EMPTY_FOR_OMNIDIRECTIONAL,
     NO_BASIS_TEXT,
     NOT_MEASURED,
@@ -19,7 +19,7 @@ from aosr.physics.report_facts import (
     coordinate_object_facts,
     facts,
 )
-from aosr.physics.source_axis import MODEL_VERSION, SourceModel, speaker_axis
+from aosr.geometry.source_axis import MODEL_VERSION, SourceModel, speaker_axis
 
 
 class SourceModelKind(StrEnum):

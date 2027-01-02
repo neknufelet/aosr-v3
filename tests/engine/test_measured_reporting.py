@@ -15,7 +15,7 @@ from aosr.physics import report_io, report_output
 from aosr.physics.report_measured import MeasuredSeam, SeamValues
 from aosr.physics.wall_surfaces import extrapolated_frequency_text
 from aosr.reporting.modal_lookup import key_from_scheme, scheme_scope_reason
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
@@ -258,7 +258,7 @@ def test_cli_note_line_names_the_base_layer_once() -> None:
 
 def test_compare_summary_writes_measured_numbers_like_other_materials() -> None:
     from aosr.gui.problem_text import material_summary
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
     summary = material_summary(WholeWallZone.model_validate({'area': 'whole_wall', 'material': measured()}).material)
     assert '100 Hz：阻抗實部 400、阻抗虛部 -200 Pa·s/m' in summary and '1000 Hz：' in summary, summary
     assert all(f'{value}.0' not in summary for value in (100, 1000, 400, 800, 200)), summary

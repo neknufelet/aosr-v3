@@ -1,7 +1,7 @@
 """票 #415：三路接合報表的場景身分與逐份座標。"""
 from __future__ import annotations
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation
 
 
 import json
@@ -20,7 +20,7 @@ from aosr.physics import (
     three_lane_report_cli,
 )
 from aosr.physics.report_io import ReportInput
-from aosr.physics.report_source import AnalyticAxisymmetricInput, SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import AnalyticAxisymmetricInput, SourceModelKind, SourceModelSpec
 from tests.engine import _directivity
 from tests.engine._report_cache import shared_report
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials

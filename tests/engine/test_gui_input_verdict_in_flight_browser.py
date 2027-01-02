@@ -12,7 +12,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Error, Page, Route, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_material_steps import pick_fixed_row
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._construction_cases import construction

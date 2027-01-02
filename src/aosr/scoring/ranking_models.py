@@ -16,7 +16,7 @@ from aosr.config.quality_targets import (
     QualificationValue,
     Unit,
 )
-from aosr.physics.report_facts import NO_BASIS_COUNT, facts
+from aosr.geometry.report_facts import NO_BASIS_COUNT, facts
 from aosr.scoring.category_registry import EliminationReason, NotEvaluatedReason
 from aosr.scoring.contract import (
     CategoryEvaluation,

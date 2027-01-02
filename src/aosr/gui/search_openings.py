@@ -42,8 +42,8 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.library import LibraryEntry, fixed_surface, full_library
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.search.stage_one_nearby import OutsideFolder, own_path, without_paths
 
 CHOICE_DIR: Final = "search-openings"

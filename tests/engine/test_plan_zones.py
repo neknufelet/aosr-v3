@@ -18,13 +18,13 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote
 from aosr.physics import plan_corner_impedances, plan_layer_materials
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
-from aosr.physics.report_plan import plan_limits
+from aosr.geometry.report_plan import plan_limits, RoomPlan
 from aosr.materials.construction_models import MeasuredImpedance
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall
 from aosr.geometry.plan_zones import plan_wall_of, zone_layer, zone_of, zoned_room_shell
 from aosr.physics.three_lane_report_plan import PlanRoom
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import NEW, zone_document
 from tests.engine.test_run_views_plan import _by_route, _views
 from tests.engine.test_scheme_pipeline import _scheme

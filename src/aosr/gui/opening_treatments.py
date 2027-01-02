@@ -21,9 +21,9 @@ from aosr.gui.zone_modes import Origin, ZoneMaterialError, zone_material
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
 from aosr.geometry.zone_fill import wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 class OpeningTreatmentError(ValueError):

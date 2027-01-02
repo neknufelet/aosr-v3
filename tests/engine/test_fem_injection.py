@@ -13,7 +13,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.config.capabilities import load_capabilities
 from aosr.geometry.shoebox import Point
 from aosr.physics import three_lane_report as report, three_lane_report_batch as batch
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from tests.engine import test_three_lane_reports_batch as control
 from tests.engine import _scoring_source_model_control as scoring
 from tests.engine import _source_model_control as source_control

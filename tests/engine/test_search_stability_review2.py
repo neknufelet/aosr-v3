@@ -105,7 +105,7 @@ def test_unplaceable_points_do_not_inflate_skip_or_error_progress(tmp_path: Path
                                                                monkeypatch: pytest.MonkeyPatch, where: str) -> None:
     from aosr.config.capabilities import CapabilityTable
     from aosr.config.directivity_defaults import DirectivityDefaults
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search.constraints import Reason, Violation
     from aosr.search.placement_stability_geometry import Legality, Shift, check_shift
     store, registry, status = ready(tmp_path)

@@ -13,7 +13,7 @@ import pytest
 from aosr.gui.gradient_plan import DirectPlan, DirectRequest, PlanRefused, TieInputs, draft_symmetry, plan_search, plan_symmetry, start_arguments
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_symmetry import Symmetry
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._corner_zoning_2026_room import corner_design, treated_document
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -189,7 +189,7 @@ from pathlib import Path
 from aosr.gradient import cli, folder_files
 from aosr.gradient.direct_plan import planned
 from aosr.gradient.result_documents import StartRequest
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 def checked(folder, mode, lock_fd, *, card, extra=()):
@@ -229,7 +229,7 @@ from pathlib import Path
 from aosr.config.construction_presets import load_construction_presets
 from aosr.config.paths import config_path
 from aosr.gui.zone_design import DesignSettings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._direct_gui_cases import _direct_room, _direct_serve
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, NAME, SIDE, searching, symmetry_document
 

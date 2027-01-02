@@ -25,11 +25,11 @@ from aosr.materials.catalog_absorption import normalized_impedance_from_random_i
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.geometry.plan_zones import plan_wall_of, zone_of
-from aosr.physics.report_plan import PlanCorner, PlanCornerMaterial, PlanSide, RoomPlan, effective_plan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_plan import PlanCorner, PlanCornerMaterial, PlanSide, RoomPlan, effective_plan, plan_limits
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.physics.three_lane_report_plan import PlanRoom
-from aosr.physics.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.zone_fill import Box, fill_wall, is_fill_id, wall_size_m
+from aosr.scoring.scheme import Scheme
 
 OWN_WALLS_TEXT = "在這個牆面假設下：各面用這間房自己的初始材質與門窗"
 OWN_WALLS_PREFIX = "own-walls:"

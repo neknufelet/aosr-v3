@@ -16,7 +16,7 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import run_stage_one
 from aosr.runtime import FemCompute
 from aosr.search import cli, stage_one_worker

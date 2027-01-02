@@ -37,9 +37,9 @@ from aosr.gui.zone_limits import zone_words
 from aosr.gui.zone_result import derive_baseline, zone_rows
 from aosr.gui.zone_symmetry import pair_zones
 from aosr.materials.library import builtin_entries
-from aosr.physics.report_plan import RoomPlan, corner_widths
+from aosr.geometry.report_plan import RoomPlan, corner_widths
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_three_plan import checked_corner_ties
 from tests.engine._bonded_backing_cases import MELAMINE_BONDED, STEEL_2_5MM
 from tests.engine._corner_zoning_2026_room import (LOW_BOX, SIDE_BOX, WHOLE, ZONED, Ends, Front, corner_design, document,

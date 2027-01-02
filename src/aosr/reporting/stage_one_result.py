@@ -24,7 +24,7 @@ from aosr.reporting import fem_slices
 from aosr.reporting.fem_slices import FemKey, FemShard
 from aosr.reporting.evaluation import ResultStanding
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.scheme import FROZEN, Scheme
+from aosr.scoring.scheme import FROZEN, Scheme
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key
 from aosr.scoring.low_frequency_input import low_frequency_input
 from aosr.scoring.low_frequency_three_axis import (

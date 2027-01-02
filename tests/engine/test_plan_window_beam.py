@@ -31,7 +31,8 @@ from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, image_source_paths
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table, shell_window_paths
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring import _six_category_plan as stage_three
 from aosr.scoring.contract import EvaluationState, QualityCategory, ReflectionsAndEchoPayload

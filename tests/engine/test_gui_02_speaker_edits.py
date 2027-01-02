@@ -13,7 +13,7 @@ from typing import cast
 from starlette.testclient import TestClient
 
 from aosr.gui.wall_words import front_wall_guess
-from aosr.reporting.scheme import scheme_from_document
+from aosr.scoring.scheme import scheme_from_document
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine.test_gui_app import _app

@@ -16,7 +16,7 @@ import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _furniture_cases as cases, _speaker_setup_cases as speaker_cases
 from tests.engine._finish_page_case import wait_held
 from tests.engine._input_page_steps import (add_furniture, archive_scheme, no_autosave, open_example_scheme, open_fact_editor, open_fold, open_scheme, press_save, put_room_directly, set_room, show_view)

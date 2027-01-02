@@ -14,7 +14,7 @@ import pytest
 from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.reporting.fem_slices import _checked_fem_inputs
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._surface_zone_cases import NEW, zone_document
 from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _run, _with_plan

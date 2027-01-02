@@ -72,7 +72,7 @@ def test_a_search_over_a_constant_impedance_backing_is_refused() -> None:
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
     from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     settings = load_material_gradient_settings(config_path("material_gradient.toml"))
     scheme = Scheme.model_validate(_constant_impedance_document())
     with pytest.raises(PlanRefused):
@@ -86,7 +86,7 @@ def test_an_all_constant_impedance_room_search_backing_has_no_known_depth(entran
     from aosr.config.paths import config_path
     from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search
     from aosr.gui.zone_limits import zone_limits
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._surface_zone_cases import zone_document
 
     scheme = Scheme.model_validate(zone_document() | {"scheme_id": "room109"})
@@ -117,7 +117,7 @@ def test_a_folded_room_that_fails_its_own_checks_is_refused_in_plain_words() -> 
     from aosr.config.material_gradient import load_material_gradient_settings
     from aosr.config.paths import config_path
     from aosr.gui.gradient_plan import GradientRequest, PlanRefused, plan_search
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._surface_zone_cases import OLD, zone_document
 
     document = Scheme.model_validate(zone_document() | {"scheme_id": "room109"}).model_dump(mode="json")

@@ -26,11 +26,11 @@ from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
 from aosr.physics.report_io import ReportInput, solver_inputs
-from aosr.physics.report_plan import ordered_corner_zones, plan_limits
-from aosr.physics.report_surfaces import (
+from aosr.geometry.report_plan import ordered_corner_zones, plan_limits
+from aosr.geometry.report_surfaces import (
     OLD_WALL_FIELD, ZONE_WALL_FIELD, RectangleZone, SurfaceZone, WholeWallZone, validation_content, whole_wall_materials,
 )
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 
 # 每一對喇叭座位核過的輸入：（喇叭、座位）→（原文、讀進來的輸入）。

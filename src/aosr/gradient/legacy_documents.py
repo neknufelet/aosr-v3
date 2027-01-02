@@ -28,7 +28,7 @@ from aosr.gradient.folder_files import (
     folder_standing as folder_standing, job_standing as job_standing, read_standing as read_standing, recompute_source as recompute_source,
     search_folders, version_standing as version_standing,
 )
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 
 _SHA256: Final = r"^[0-9a-f]{64}$"
 _JOB_ID: Final = r"^[0-9a-f]{32}$"

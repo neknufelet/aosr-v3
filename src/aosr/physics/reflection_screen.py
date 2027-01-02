@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
-from aosr.physics.report_surfaces import RectangleZone, WallScattering, wall_scattering
+from aosr.geometry.report_surfaces import RectangleZone, WallScattering, wall_scattering
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
 from aosr.physics.amplitude import CANONICAL_WALLS, reflection_coefficient

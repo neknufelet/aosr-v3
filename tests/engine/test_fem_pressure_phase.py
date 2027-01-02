@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from aosr.physics import fem_batch, three_lane_report
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _fem_cli_cases as cli
 from tests.engine import _fem_shared_cases as cases
 from tests.engine._directivity import DIRECTIVITY

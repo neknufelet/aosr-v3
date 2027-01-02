@@ -12,7 +12,7 @@ from typing import cast
 from playwright.sync_api import Browser, Page, expect
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser, result as result
 from tests.engine.test_gui_door_plan_swing_browser import DOOR_ON_PLAN, _click_door, _room_with_a_door

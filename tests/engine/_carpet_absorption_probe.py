@@ -10,7 +10,7 @@ from aosr.config.paths import config_path
 from aosr.config.physics_constants import load_physics_constants
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.materials.construction import random_incidence_absorption
-from aosr.physics.report_surfaces import WholeWallZone
+from aosr.geometry.report_surfaces import WholeWallZone
 
 # OSHA Technical Manual（技術手冊）Sec III Ch 5 Table V-2（材料吸音表），125／250／500 Hz。
 # https://www.osha.gov/otm/section-3-health-hazards/chapter-5

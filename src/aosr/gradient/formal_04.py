@@ -44,7 +44,7 @@ from aosr.reporting.compare import compare_results
 from aosr.reporting.physics_identity import physics_identity
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.category_registry import EliminationReason
 from aosr.scoring.contract import CandidateEvaluation, CategoryEvaluation, ChannelMatchingPayload
 from aosr.scoring.ranking_models import RankingResult

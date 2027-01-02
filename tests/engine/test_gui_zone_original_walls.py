@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_construction import ConstructionComparison
-from aosr.reporting.scheme import RoomPlan
+from aosr.geometry.report_plan import RoomPlan
 from tests.engine._construction_cases import construction
 from tests.engine._surface_zone_cases import OLD, room109_document
 from tests.engine.test_gui_zone_limits import Doc, _cut, _design, _scheme, _zones
@@ -65,7 +65,7 @@ def test_an_original_file_whose_inner_name_differs_is_not_used_as_the_original()
     """逐塊審主線第五步 Astra 5b 5-17：原方案檔名跟檔內方案代號對不上（被換過或抄錯的檔），修前照樣拿檔內那一間房當原牆。"""
     from aosr.gui.zone_construction import OriginalProblem, read_original_document
     from aosr.gui.zone_result import OriginalWalls
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     def walls(scheme: Scheme) -> OriginalWalls:
         return OriginalWalls(scheme.scheme_id, scheme.scene.room_m, {})
@@ -116,7 +116,7 @@ def test_a_construction_that_differs_only_in_the_flow_source_note_is_the_same_bu
     from aosr.gui.zone_construction import different_from_original, matching_construction
     from aosr.gui.zone_result import OriginalWalls
     from aosr.materials.construction_models import Assembly, PorousLayer
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
 
     noted = Assembly(backing="rigid", layers=(PorousLayer(thickness_m=0.05, flow_resistivity_pa_s_m2=10000.0,
                                                           material_class="fibrous", flow_resistivity_source="measured"),))
@@ -133,7 +133,7 @@ def _compare_plans(original_plan: RoomPlan | None, design_plan: RoomPlan | None)
     from aosr.gui.zone_construction import different_from_original
     from aosr.gui.zone_result import OriginalWalls
     from aosr.materials.construction_models import ConstantImpedance
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
 
     room = Room(Lx=5.0, Ly=4.0, Lz=3.0)
     material = ConstantImpedance(impedance_pa_s_m=2000.0)

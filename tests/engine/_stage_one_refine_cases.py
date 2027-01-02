@@ -7,7 +7,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from aosr.reporting.result import ResultOrigin
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import (
     StageOneComparisonIdentity, StageOneResult, run_stage_one, save_stage_one_result, wall_assumption_text,
 )

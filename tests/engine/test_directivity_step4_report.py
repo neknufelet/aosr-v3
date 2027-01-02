@@ -23,7 +23,7 @@ from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.reflection_window import ReflectionWindow
 from aosr.physics import room_paths
 from aosr.physics.room_paths import RoomPath
-from aosr.physics.report_source import (
+from aosr.geometry.report_source import (
     AnalyticAxisymmetricInput, SourceModelKind, SourceModelSection, SourceModelSpec, default_source_model,
 )
 from aosr.physics.source_directivity import two_parameter_power_ratio
@@ -392,7 +392,7 @@ def test_off_axis_angle_is_bounded_to_a_half_turn(angle: float, accepted: bool) 
 
 def test_unconnected_source_model_kind_fails_instead_of_computing_omnidirectional() -> None:
     """計算入口的分派逐種類明列：表外種類報錯，不會靜靜當成全向算。"""
-    from aosr.physics.report_source import directivity_to_apply
+    from aosr.geometry.report_source import directivity_to_apply
 
     spec = object.__new__(SourceModelSpec)
     object.__setattr__(spec, "kind", SourceModelKind.OMNIDIRECTIONAL)

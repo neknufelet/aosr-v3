@@ -13,9 +13,9 @@ import pytest
 from aosr.geometry.shoebox import Point
 from aosr.materials.construction_models import Assembly
 from aosr.materials.library import builtin_entries, fixed_surface
-from aosr.physics.zone_fill import Box, fill_wall
+from aosr.geometry.zone_fill import Box, fill_wall
 from aosr.reporting.early_reflection_advisory import early_reflection_advisory, scheme_openings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.stage_one_reflections_record import ReflectionDigest
 from aosr.search.stage_one_shortlist import stage_one_shortlist
 from aosr.search.stage_one_trial import real_walls_scheme

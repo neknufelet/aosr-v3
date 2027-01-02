@@ -18,7 +18,7 @@ from starlette.testclient import TestClient
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import builtin_entries
 from aosr.reporting.early_reflection_advisory import early_reflection_advisory, scheme_openings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import own_walls_key
 from aosr.search.stage_one_refine_record import StageOneRefineStatus
 from aosr.search.stage_one_trial import real_walls_scheme

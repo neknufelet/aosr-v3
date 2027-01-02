@@ -22,16 +22,16 @@ from aosr.physics import report_io
 from aosr.physics.furniture_scene import furniture_adjusted_absorption, furniture_lane_inputs
 from aosr.physics.plan_furniture import blocked_rows, furniture_adjusted_layers
 from aosr.physics.plan_report_paths import plan_path_table
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.report_path_table import PathTableData, build_path_table
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.reflection_window import build_reflection_window
 from aosr.physics.report_path_output import PathRow
-from aosr.physics.report_plan import RoomPlan
+from aosr.geometry.report_plan import RoomPlan
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces, report_wall_name
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_scheme_inputs
 from aosr.scoring.contract import EvaluationState, QualityCategory, ReflectionsAndEchoPayload
 from tests.engine._directivity import DIRECTIVITY

@@ -10,7 +10,7 @@ from typing import cast
 from playwright.sync_api import Browser, expect
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import LIMITS_RED_WORDS, open_zone_page, set_room
 from tests.engine._input_step import in_step, show_setup_tab, show_step
 from tests.engine.test_gui_archive import _bundle, _saved

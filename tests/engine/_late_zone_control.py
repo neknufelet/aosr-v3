@@ -8,7 +8,7 @@ from aosr.physics import late_energy, wall_surfaces
 from aosr.physics.crossover import eyring_t60_by_band, schroeder_frequency_hz
 from aosr.physics.furniture_scene import furniture_adjusted_absorption
 from aosr.physics.late_decay import solve_late_decay
-from aosr.physics.report_surfaces import WholeWallZone
+from aosr.geometry.report_surfaces import WholeWallZone
 from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL, LINEAR_SOLVE_REL, assert_within, cell
 from tests.engine._late_zone_control_answers import CONTROL
 from tests.engine.test_late_energy_zones import CONSTANTS

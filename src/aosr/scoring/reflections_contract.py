@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import Field, model_validator
 
 from aosr.geometry.shoebox import WALL_SEQUENCE_ORDER
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.physics.reflection_window import SHOEBOX_WINDOW_GUARDED_ORDER_K
 from aosr.scoring.contract_base import (
     FrequencyRange,

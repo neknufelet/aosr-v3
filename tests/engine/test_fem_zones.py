@@ -17,7 +17,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path, lo
 from aosr.geometry.shoebox import Point, Room, Wall, wall_grid_cell
 from aosr.geometry.shoebox_mesh import MeshRectangle, ShoeboxMesh, checked_partitions, generate_shoebox_mesh
 from aosr.physics import fem_helmholtz as fem
-from aosr.physics import report_surfaces
+from aosr.geometry import report_surfaces
 from aosr.physics.fem_reduced import mesh_hash
 from aosr.materials.construction_models import ConstantImpedance
 from tests.engine import _box_lining_probe, _plan_lining_probe

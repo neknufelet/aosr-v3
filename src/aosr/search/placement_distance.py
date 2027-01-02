@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 type PointCm = tuple[Decimal, ...]
 type PlacementCm = tuple[PointCm, ...]

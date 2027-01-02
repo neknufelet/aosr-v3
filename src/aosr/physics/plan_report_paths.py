@@ -33,13 +33,14 @@ from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_mate
 from aosr.physics.report_path_table import (
     FURNITURE_MODEL, DirectionAnglesData, PathRowData, PathTableData, _furniture_materials, _furniture_rows, mean_loss_db,
 )
-from aosr.physics.report_plan import CornerMaterials, PlanCornerMaterial, RoomPlan
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
-from aosr.physics.report_surfaces import ZonesByWall
+from aosr.geometry.report_plan import CornerMaterials, PlanCornerMaterial, RoomPlan
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_surfaces import ZonesByWall
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
 from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_paths import BounceImpedance, ShellPathTable, path_pressures, shell_order_lower_bound_m, shell_path_table, shell_window_paths
-from aosr.physics.source_directivity import SourceModel, off_axis_degrees, pressure_factor_for_direction, speaker_axis
+from aosr.geometry.source_axis import SourceModel, speaker_axis
+from aosr.physics.source_directivity import off_axis_degrees, pressure_factor_for_direction
 from aosr.physics.three_lane_report_plan import PlanRoom, layer_impedance_rows, plan_faces, report_wall_name
 
 

@@ -17,10 +17,10 @@ from aosr.config.frequency_axis import LowFrequencyAxis, low_frequency_axis_freq
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import three_lane_report_plan
-from aosr.physics.report_plan import plan_limits
+from aosr.geometry.report_plan import plan_limits, RoomPlan
 from aosr.reporting.pipeline import run_scheme
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.standards_check import _listener_walls, _measurements, _nearest
 from aosr.search.store import SearchIdentity, SearchStore
 from aosr.search.run import SearchStatus
@@ -243,7 +243,7 @@ def test_zero_cut_plan_ties_resolve_to_surface_order(tmp_path: Path) -> None:
 def test_furniture_in_a_cut_corner_is_measured_not_crashed(tmp_path: Path) -> None:
     """跟著主位走的沙發被擺進切掉的角：預篩回「家具擺放不合法」和伸出去的公尺數，不讓整輪搜尋丟錯。"""
     from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-    from aosr.reporting.scheme import absolute_furniture
+    from aosr.scoring.scheme import absolute_furniture
     from aosr.geometry.furniture import FurnitureBox
     from aosr.search import constraints, furniture_prefilter, layout
     from aosr.search.constraints import Reason

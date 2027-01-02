@@ -12,8 +12,9 @@ from aosr.geometry.shoebox import wall_count_signature
 from aosr.geometry.shoebox import Point
 from aosr.physics import amplitude as amp, amplitude_jax as aj
 from aosr.physics.report_path_table import build_path_table
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
-from aosr.physics.source_directivity import SourceModel, departure_direction, pressure_factor_for_direction
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import departure_direction, pressure_factor_for_direction
 from aosr.physics.report_io import solver_inputs
 from aosr.physics.room_paths import RoomPath, image_source_paths
 from aosr.scoring.direction_zones import DirectionZone, listening_axis

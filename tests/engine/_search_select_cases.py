@@ -4,7 +4,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult, Timings
-from aosr.reporting.scheme import expected_pairs
+from aosr.scoring.scheme import expected_pairs
 from aosr.search.run import CandidateJob, ComputedCandidate
 from aosr.search.store import SearchStore
 from tests.engine._search_refine_cases import RefineCompute, refine, stopped_store

@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from aosr.materials.construction_models import Assembly, ConstantImpedance, SurfaceMaterial
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, ZonesByWall
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import ASSEMBLY
 

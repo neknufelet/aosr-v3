@@ -30,11 +30,11 @@ from aosr.gui.zone_limits import backing_depth_m, depth_cap, zone_limits
 from aosr.gui.zone_tally import Tally, face_materials, zone_tally
 from aosr.materials.construction_models import Layer, MountedOnWall, SurfaceMaterial, layer_depth_m
 from aosr.materials.library import LibraryEntry
-from aosr.physics.report_plan import corner_widths
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.geometry.report_plan import corner_widths
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
 from aosr.geometry.zone_fill import FILL_PREFIX
 from aosr.reporting.display import listening_point_label, speaker_label
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 

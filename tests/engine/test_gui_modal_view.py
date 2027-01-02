@@ -7,7 +7,7 @@ from aosr.physics.fem_modal_check import FemModalCheck
 from aosr.physics.modal_convention import modal_quantities
 from aosr.reporting.modal_diagnosis import room_layer_from_spectrum
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._modal_cases import sample, scheme
 
 

@@ -18,9 +18,10 @@ from aosr.gui.problem_text import plain_problem, plain_problems
 from aosr.gui.zone_design import NAME
 from aosr.gui.zone_result import BaselineRefused, OriginalWalls, original_material, original_walls, overlapping_zones, plan_shape
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
-from aosr.physics.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
-from aosr.physics.report_validation import FieldValueError, wall_numbers
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_surfaces import OLD_WALL_FIELD, ZONE_WALL_FIELD
+from aosr.geometry.report_validation import FieldValueError, wall_numbers
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError
 
 Bounds = tuple[tuple[float, float], tuple[float, float]]

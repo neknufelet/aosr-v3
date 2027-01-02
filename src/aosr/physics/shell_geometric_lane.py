@@ -55,13 +55,14 @@ from aosr.physics.geometric_lane import (
     _late_share_energy,
     _reflected_energy,
 )
-from aosr.physics.report_furniture import AbsoluteFurniture
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.shell_bounce_impedance import BounceSurfaces
 from aosr.physics.shell_late_energy import ShellLateGeometry, shell_late_geometry, solve_shell_late_energy_by_order
 from aosr.physics.shell_paths import BounceImpedance, ComplexArray, ShellPathTable, path_pressures, shell_path_table
-from aosr.physics.source_directivity import SourceModel, pressure_factor_for_direction, two_parameter_power_ratio
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import pressure_factor_for_direction, two_parameter_power_ratio
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 
 LayerImpedance = complex | float | Sequence[complex]

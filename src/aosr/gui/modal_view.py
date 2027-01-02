@@ -12,7 +12,7 @@ from aosr.reporting.display import (
 )
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_diagnosis_readout import DiagnosisReadout, read_modal_diagnosis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.low_frequency_decay_reference import ReferenceOrigin, load_reference
 
 REFERENCE_SECONDS = 564

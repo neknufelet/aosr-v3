@@ -21,15 +21,15 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from aosr.reporting.scheme import has_room_objects
+from aosr.scoring.scheme import has_room_objects
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.furniture_scene import FurnitureLaneInputs, furniture_lane_inputs
 from aosr.physics.plan_report_paths import plan_path_table
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import build_path_table
-from aosr.physics.report_plan import RoomPlan, effective_plan
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, rectangle_zone_at
+from aosr.geometry.report_plan import RoomPlan, effective_plan
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall, rectangle_zone_at
 from aosr.physics.room_paths import image_source_paths
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.run_views_field import FieldSolve, plane_slices

@@ -10,8 +10,9 @@ from aosr.gui.plan_objects import changed_furniture_keys as changed_furniture_ke
 from aosr.gui.wall_words import (
     BACK, FACING, FRONT, LEFT, LEFT_OF, OPPOSITE, RIGHT, front_wall, front_wall_guess, wall_words,
 )
-from aosr.physics.report_source import default_source_model
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.geometry.report_source import default_source_model
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import plan_limits
 
 SPEAKER_MARKERS = {"left": "L", "right": "R"}
 SPEAKER_ROLES = {"left": "左聲道", "right": "右聲道"}

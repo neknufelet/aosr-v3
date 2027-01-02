@@ -17,17 +17,12 @@ from aosr.config.directivity_defaults import TwoParameterCurve
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.physics import three_lane_report_geometry as report_geometry
+from aosr.geometry import report_source
 from aosr.physics import (
-    report_source,
-    geometric_lane,
-    reflection_window,
-    report_io,
-    report_output,
-    report_path_table,
-    three_lane_report,
+    geometric_lane, reflection_window, report_io, report_output, report_path_table, three_lane_report,
     three_lane_report_batch,
 )
-from aosr.physics.report_source import (
+from aosr.geometry.report_source import (
     ANALYTIC_STATUS,
     AnalyticAxisymmetricInput,
     SourceModelKind,
@@ -36,7 +31,7 @@ from aosr.physics.report_source import (
     SourceModelInput,
     SourceModelSpec,
 )
-from aosr.physics.source_directivity import SourceModel
+from aosr.geometry.source_axis import SourceModel
 from tests.engine import _source_model_control as control
 from tests.engine import _directivity
 from tests.engine._report_cache import shared_control_omnidirectional_report

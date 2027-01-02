@@ -9,7 +9,7 @@ from typing import cast
 
 from playwright.sync_api import Browser, Page, Route, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine.test_gui_browser import _open, browser as browser
 from tests.engine._gradient_browser_cases import _clean, _serve
 from tests.engine._fake_launcher import FakeLauncher

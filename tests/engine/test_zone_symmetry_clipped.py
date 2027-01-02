@@ -13,7 +13,7 @@ from aosr.config.paths import config_path
 from aosr.gui.gradient_plan import GradientRequest, plan_search
 from aosr.gui.zone_areas import zone_areas
 from aosr.gui.zone_design import DesignSettings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import SIDE, searching, symmetry_document
 from tests.engine.test_zone_result_corner_baseline import _planned
 

@@ -18,7 +18,7 @@ from aosr.gui.result_view import frequency_responses_for
 from aosr.gui.search_view import _document, _reason, best_versions
 from aosr.reporting.result import PairResult, RESULT_SCHEMA_VERSION, ResultOrigin, SchemeResult
 from aosr.reporting.display import FURNITURE_MODEL_NOTE, FURNITURE_REFLECTION_NOTE, level_db
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import StageOneResult, wall_assumption_text
 from aosr.scoring.contract import CandidateEvaluation, QualityCategory
 from aosr.scoring.reflections_contract import ReflectionChannel, ReflectionsAndEchoPayload

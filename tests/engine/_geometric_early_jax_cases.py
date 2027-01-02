@@ -4,8 +4,8 @@ from __future__ import annotations
 from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, PorousLayer, SurfaceMaterial
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.physics.wall_reflections import WallReflectionSources, wall_reflection_sources
 from aosr.physics.wall_surfaces import wall_path_impedances
 import numpy as np

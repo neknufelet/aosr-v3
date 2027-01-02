@@ -30,7 +30,7 @@ from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.gradient_plan import DirectPlan
 from aosr.gui.gradient_records import GradientJob, dispatch_fingerprint
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._direct_case import scheme_document
 from tests.engine._finish_page_case import OTHER, ROOM, current_program

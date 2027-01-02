@@ -2,7 +2,7 @@
 from copy import deepcopy
 from typing import cast
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 
 OLD = "impedance_pa_s_per_m_by_wall"

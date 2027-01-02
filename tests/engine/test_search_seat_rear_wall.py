@@ -14,7 +14,8 @@ import pytest
 
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import ledger
 from aosr.search.constraints import check, to_illegal

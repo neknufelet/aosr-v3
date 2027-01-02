@@ -10,7 +10,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_three_plan import pinned_corner_materials
 
 

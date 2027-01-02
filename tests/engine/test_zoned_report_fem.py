@@ -16,7 +16,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr.physics import fem_batch, fem_helmholtz as fem, fem_sweep_systems, report_io
-from aosr.physics.report_surfaces import mesh_partitions
+from aosr.geometry.report_surfaces import mesh_partitions
 from aosr.reporting import fem_slices, scheme_cli
 from aosr.reporting.fem_slices import FemKey
 from tests.engine import _box_lining_probe, _plan_lining_probe

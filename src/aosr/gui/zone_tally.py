@@ -29,7 +29,7 @@ from aosr.gui.zone_edit import draft_room
 from aosr.gui.zone_targets import DepthTargets
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.library import LibraryEntry, builtin_entries
-from aosr.reporting.scheme import RoomPlan, plan_limits
+from aosr.geometry.report_plan import RoomPlan, plan_limits
 
 ZoneKind: TypeAlias = Literal["search", "fixed", "keep", "opening", "unknown"]
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)

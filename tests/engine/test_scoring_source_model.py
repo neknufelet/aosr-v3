@@ -13,8 +13,8 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.physics.report_io import PathTableSection
 from aosr.physics.reflection_window import ReflectionWindow
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
-from aosr.physics.source_directivity import MODEL_VERSION
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.source_axis import MODEL_VERSION
 from aosr.scoring.contract import (
     CONTRACT_SCHEMA_VERSION, CandidateEvaluation, CategoryEvaluation, ChannelMatchingPayload,
     EvaluationState, Flag, ModelValidationStatus, QualityCategory, ReasonCode,

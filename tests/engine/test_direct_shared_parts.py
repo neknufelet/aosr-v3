@@ -16,7 +16,7 @@ from aosr.geometry.room_shell_mesh import ShellMesh
 from aosr.geometry.shoebox import Point, Wall
 from aosr.geometry.shoebox_mesh import ShoeboxMesh
 from aosr.physics.fem_helmholtz import P2Operators
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import reference_document
 
 if TYPE_CHECKING:

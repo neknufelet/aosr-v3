@@ -17,7 +17,7 @@ from aosr.gui.app import STATIC
 from aosr.gui.zone_result import Improvement, improvement
 from aosr.reporting.display import LABELS
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.low_frequency_three_axis_settings import three_axis_settings
 from tests.engine._bonded_backing_cases import BONDED_VPR, MELAMINE_50
 from tests.engine._gradient_gui_cases import _scheme

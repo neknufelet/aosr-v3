@@ -6,8 +6,8 @@ from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.furniture import FurnitureKind
 from aosr.physics import furniture_scene as scene
-from aosr.physics.report_furniture import AbsoluteFurniture
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._precision_contracts import contract_value
 

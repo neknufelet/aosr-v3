@@ -12,7 +12,7 @@ from typing import IO, BinaryIO
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import worker as worker_module
 from aosr.search.run import CandidateJob, UserStopped
 from aosr.search.stage_one_worker import StageOneCompute

@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from aosr.config.paths import config_path
 from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.materials.construction_models import Assembly, Layer, MeasuredImpedance, MountedOnWall, PorousLayer, SurfaceMaterial
-from aosr.physics.report_surfaces import SurfaceZone
+from aosr.geometry.report_surfaces import SurfaceZone
 
 
 def komatsu_research_notice(zones_by_wall: Mapping[str, Sequence[SurfaceZone]] | None, *, web: bool = False) -> str | None:

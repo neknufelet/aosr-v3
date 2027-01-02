@@ -23,7 +23,7 @@ from aosr.gui.zone_design import DesignSettings, read_design, write_design
 from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall, snap_edges
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Symmetry, pair_zones
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import CENTRED, FRONT_PAIR, HEIGHT, LENGTH, NAME, SIDE, WIDTH, Box, Doc, searching, symmetry_document
 
 ALL_CUTS: dict[str, list[Box]] = {"x0": FRONT_PAIR, "y0": SIDE, "yL": SIDE, "ceiling": CENTRED}

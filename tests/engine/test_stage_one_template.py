@@ -5,7 +5,7 @@ import importlib
 import json
 from pathlib import Path
 
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 
 BLUEPRINT = Path(__file__).resolve().parents[2] / "blueprint"
 TEMPLATE = BLUEPRINT / "scheme_stage_one_template.json"

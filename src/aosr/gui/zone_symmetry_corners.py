@@ -10,8 +10,8 @@ from collections.abc import Sequence
 from typing import Final
 
 from aosr.gui.wall_words import CORNER_WORDS
-from aosr.physics.report_plan import corner_widths, ordered_corner_zones
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import corner_widths, ordered_corner_zones
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_three_plan import CORNER_PAIRS, MIRROR_CORNER, checked_corner_ties, corner_surface_id
 
 # 這三種沒配成的說法：對面那一角沒切斜牆、切法不一樣、對面那一區不是最佳化材料。

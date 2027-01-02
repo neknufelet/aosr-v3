@@ -147,7 +147,7 @@ def test_mainline_scheme_round_trip_and_unspecified_scene_fingerprint() -> None:
     """答案檔由 721c009c 的獨立環境輸出；舊方案逐位保存，預設來源不改場景指紋。"""
     import json
     from pathlib import Path
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.physics.report_io import load_input_document, scene_fingerprint
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES, pair

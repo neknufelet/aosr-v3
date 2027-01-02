@@ -42,7 +42,7 @@ from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.template_rules import alternatives, ranked, surfaces_of
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall
 from aosr.materials.scattering import MaterialScattering
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scene_with_materials, scheme_patch_keys
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring import _six_category_build, _six_category_plan

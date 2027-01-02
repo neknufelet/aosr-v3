@@ -1,7 +1,7 @@
 """物理段搬家後的載入邊界、逐欄等值與子行程執行緒設定。"""
 from __future__ import annotations
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation
 
 import copy
 import inspect
@@ -24,7 +24,7 @@ from aosr.physics.report_output import output_from_report
 from aosr.physics.third_octave_decay import build_third_octave_decay
 from aosr.reporting import pipeline
 from aosr.reporting.result import PairResult, SchemeResult
-from aosr.reporting.scheme import Scheme, expected_pairs
+from aosr.scoring.scheme import Scheme, expected_pairs
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from aosr.runtime import child_process_env
 from aosr.materials.construction_models import SurfaceMaterial
@@ -231,7 +231,8 @@ def test_physics_stage_imports_no_scoring_registry_or_jax() -> None:
                  "aosr.reporting.evaluation", "aosr.physics.reflection_window"}
     assert modules.isdisjoint(forbidden)
     assert {name for name in modules if name.startswith("aosr.scoring")} <= {
-        "aosr.scoring", "aosr.scoring.channel_group", "aosr.scoring.receiver_set"}
+        "aosr.scoring", "aosr.scoring.channel_group", "aosr.scoring.receiver_set",
+        "aosr.scoring.scheme", "aosr.scoring.side_panels"}  # 後兩支是方案與側牆板的輸入型別（#2206 第二批下移）
     assert not any(name == root or name.startswith(f"{root}.")
                    for name in modules for root in ("jax", "flax"))
 

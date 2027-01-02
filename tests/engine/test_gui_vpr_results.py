@@ -22,7 +22,7 @@ from aosr.gui.compare_view import build_compare_view, summary_csv
 from aosr.gui.result_view import ResultView, build_result_view
 from aosr.reporting import evaluation as reporting_evaluation
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring import channel_matching_settings, low_frequency_three_axis_settings, reflections, reverberation_cost, timbre
 from aosr.scoring.contract import QualityCategory, TimbrePayload
 from aosr.scoring.listening_area_cost import cost_listening_area_evaluation

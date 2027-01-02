@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 
 from aosr.gui.search_jobs import scheme_facts
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._search_speaker_setup_cases import flow_project
 
 

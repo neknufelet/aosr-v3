@@ -14,7 +14,7 @@ from aosr.config.porous_model_ranges import load_porous_model_ranges
 from aosr.gui.input_setup import input_defaults
 from aosr.reporting.physics_identity import physics_identity_parts
 from aosr.reporting.validation import validate_scheme
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS, NEW_ROWS
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins

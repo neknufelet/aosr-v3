@@ -57,7 +57,7 @@ from aosr.materials import library
 from aosr.materials.library import LibraryEntry
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.physics_identity import physics_identity
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from aosr.scoring.gradient_objective_settings import gradient_objective_settings
 from tests.engine._cpu_pins import forward_cpu_pins

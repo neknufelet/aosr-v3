@@ -16,7 +16,7 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.zone_edit import CutBox, cut_wall
 from aosr.materials.construction_models import Assembly
 from aosr.materials.library import FixedEntry, builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._surface_zone_cases import NEW, room109_document
 

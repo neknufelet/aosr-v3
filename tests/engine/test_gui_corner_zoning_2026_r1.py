@@ -114,7 +114,7 @@ def _cross_folder(folder: Path, front: Front, ends: str, side: str, variant: str
     """原方案兩角都切在 1.2 m（``shift`` 那一角改切在 1.0 m）；設計方案 ``side`` 那一角：``whole`` 改回整面一塊 auto1
     交給搜尋、``one`` 一個矩形蓋滿整面固定貼棉、``shift`` 照原來的 1.2 m 兩區（跟原方案的線不同）。"""
     from aosr.gui.zone_design import DesignSettings, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._corner_zoning_2026_room import corner_design
 
     ends_ = cast("Literal['front', 'back']", ends)
@@ -178,7 +178,7 @@ def _original_of(original: Doc, design: Doc) -> object:
     from aosr.config.directivity_defaults import load_directivity_defaults
     from aosr.config.paths import config_path
     from aosr.gui.zone_result import original_walls
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     return original_walls(Scheme.model_validate(original), Scheme.model_validate(design),
                           capabilities=load_capabilities(config_path("capabilities.toml")),
@@ -193,7 +193,7 @@ def test_an_original_zoned_corner_left_whole_in_the_design_is_refused_or_kept(fr
     from aosr.gui.wall_words import CORNER_WORDS
     from aosr.gui.zone_design import DesignSettings
     from aosr.gui.zone_result import BaselineRefused, OriginalWalls, derive_baseline
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     ends_ = cast("Literal['front', 'back']", ends)
     corner = f"{ends}_{side}"
@@ -228,7 +228,7 @@ def _reverse_result() -> object:
     from aosr import runtime
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine.test_stage_two_plan_room import _run
 
     with runtime.double_precision():
@@ -251,7 +251,7 @@ def test_the_result_page_says_the_original_cannot_be_laid_instead_of_same(tmp_pa
     修前回 ``same``「每一區都跟原牆基準一樣」。給人看的字不露角名代號。"""
     from aosr.gui.zone_design import DesignSettings, write_design
     from aosr.reporting.result import SchemeResult
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._fake_launcher import FakeLauncher
 
     old, new = _reverse_pair()
@@ -295,7 +295,7 @@ def _numeric_result() -> object:
     from aosr import runtime
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine.test_stage_two_plan_room import _run
 
     with runtime.double_precision():
@@ -458,7 +458,7 @@ def test_engine_corner_zone_sentences_are_retold_with_face_names() -> None:
     04 原牆基準「斜牆鋪不上去」與採用房間那幾句都走它（修前原句照印，露出 ``front_left``、``corner_zones``）。"""
     from aosr.geometry.shoebox import Room
     from aosr.gui.problem_text import plain_plan_message
-    from aosr.physics.report_plan import RoomPlan, corner_zone_text
+    from aosr.geometry.report_plan import RoomPlan, corner_zone_text
 
     narrow = _halved(_narrow("x0", "u", 0.000400), "u")
     for cells in _zones(narrow).values():

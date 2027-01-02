@@ -26,8 +26,8 @@ from aosr.gui.zone_cut_seams import (
 from aosr.gui.zone_cut_surfaces import MaterialBox, surface_key, uniform_fill_source
 from aosr.gui.zone_design import DEFAULT_MODE
 from aosr.gui.wall_words import LEFT, OPPOSITE, RIGHT, draft_wall_words
-from aosr.physics.report_surfaces import RectangleZone, validate_surface_partition
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, validate_surface_partition
+from aosr.scoring.scheme import Scheme
 from aosr.geometry.zone_fill import FILL_PREFIX, Box, FillResult, fill_wall, is_fill_id, wall_size_m
 
 if TYPE_CHECKING:

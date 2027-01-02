@@ -164,7 +164,7 @@ def test_raw_point_and_base_values_survive_save_and_parser_errors_keep_line_numb
         tmp_path: Path, browser: Browser) -> None:
     # #972：拒收邏輯跟寬度無關，只跑 1400；窄畫面上實測編輯器能操作由 test_draft_edit_roundtrip_switch_and_paste_formats[390] 守。
     width = 1400
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     data = document() | {'scheme_id': 'precision'}
     points = cast(list[dict[str, float]], floor(data)['points'])
     points[0]['real_pa_s_m'] = 400.12345678901234

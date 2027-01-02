@@ -1,6 +1,6 @@
 """家具材質與報告說明只讀當次存檔路徑表，不查現行材質登記簿。"""
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
-from aosr.physics.report_furniture import FurnitureRecord
+from aosr.geometry.report_furniture import FurnitureRecord
 from aosr.reporting.display import (
     FURNITURE_ESTIMATE_NOTE, FURNITURE_MATERIALS, FURNITURE_MATERIAL_NOTES, FURNITURE_WOOD_CLOUD_NOTE,
     FURNITURE_MODEL_TITLE, FURNITURE_REASON, FURNITURE_REFLECTION_NOTE, FURNITURE_TRANSMISSION_NOTE,
@@ -10,7 +10,7 @@ from aosr.reporting.display import (
 )
 from aosr.reporting.furniture_layout import furniture_boxes, side_panel_wall_clearances
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme, has_room_objects, side_panel_records
+from aosr.scoring.scheme import Scheme, has_room_objects, side_panel_records
 
 
 def furniture_rows(result: SchemeResult) -> tuple[tuple[str, str, str], ...]:

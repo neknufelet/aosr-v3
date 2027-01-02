@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.sync_api import Browser
 from typing import cast
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import open_example_scheme, open_scheme, press_save, reveal, wait_settled
 from tests.engine import _furniture_cases as schemes
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo

@@ -88,7 +88,7 @@ def _print_result(result: SchemeResult, ranking: RankingResult, *, emit_furnitur
                   own_costs: bool = False, notes: dict[QualityCategory, str] | None = None) -> None:
     from aosr.reporting.display import FURNITURE_REVERBERATION_REPORT_NOTE, LOW_FREQUENCY_DECAY_NOTE, LABELS
     from aosr.reporting.furniture_display import furniture_report_notes
-    from aosr.reporting.scheme import has_room_objects
+    from aosr.scoring.scheme import has_room_objects
     from aosr.scoring.contract import QualityCategory
     from aosr.config.paths import config_path
     from aosr.config.quality_targets import load_quality_targets
@@ -242,7 +242,7 @@ def _run(args: argparse.Namespace) -> int:
     from aosr.reporting.compare import compare_results
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.result import save_result
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     target_path = config_path("quality_targets.toml")
     run_date = args.run_date or date.today()
     scheme = load_scheme(args.scheme)
@@ -309,7 +309,7 @@ def _solve_views_and_scheme(
     """在保護 gmsh 訊號處置下求解結果頁場量與主管線方案（不改動計算指紋與閉包順序）。"""
     from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting.pipeline import run_scheme
-    from aosr.reporting.scheme import effective_plan
+    from aosr.geometry.report_plan import effective_plan
 
     # 非長方形房間（#1450）的聲壓切面還照外框取點：不在這裡解有限元素，結果頁少聲壓場那一張，其他照存。
     with keep_signal_handlers():
@@ -409,7 +409,7 @@ def _fem_slice(args: argparse.Namespace) -> int:
     from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting import fem_slices
     from aosr.reporting.fem_identity import fem_identity
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     with keep_signal_handlers():
         shard = fem_slices.solve_slice(
             [load_scheme(path) for path in args.schemes], capabilities=table,
@@ -431,7 +431,7 @@ def _room_prep(args: argparse.Namespace) -> int:
         return _changed(f"物理身分跟搜尋快照不同：快照 {args.physics_identity}，本次 {physics_before}；房間預備不算")
     from aosr.reporting.physics_stage import prepare_checked_room
     from aosr.reporting.room_prep_store import save_room_preparation
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     from aosr.reporting.validation import checked_scheme_inputs
     _scheme, documents = checked_scheme_inputs(load_scheme(args.scheme), capabilities=table, directivity=directivity)
     preparation = prepare_checked_room(documents)
@@ -450,7 +450,7 @@ def _stage_one(args: argparse.Namespace) -> int:
     from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting.fem_identity import fem_identity
     from aosr.reporting.fem_slices import ShardIdentityMismatch
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     from aosr.reporting.stage_one_result import check_stage_one_prerequisites, run_stage_one, save_stage_one_result
     scheme = load_scheme(args.scheme)
     check_stage_one_prerequisites(scheme)
@@ -622,7 +622,7 @@ def _compare(args: argparse.Namespace) -> int:
     loaded = [load_result(path, capabilities=table, directivity=directivity,
                           quality_targets_path=target_path, physics_identity=physics) for path in args.results]
     results = [item.result for item in loaded]
-    from aosr.reporting.scheme import has_room_objects
+    from aosr.scoring.scheme import has_room_objects
     has_furniture = any(has_room_objects(result.scheme) for result in results)
     for path, item in zip(args.results, loaded, strict=True):
         print(f"{path.name} | 讀回等級 {item.standing.value}" + (f" | {item.note}" if item.note else ""))
@@ -727,7 +727,7 @@ def _modal(args: argparse.Namespace) -> int:
     """診斷四態都寫出並回 0；入口或寫檔本身炸掉則保留原文、回非零。"""
     from aosr.geometry.gmsh_signals import keep_signal_handlers
     from aosr.reporting.modal_lookup import diagnose_scheme, save_diagnosis
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     previous = signal.signal(signal.SIGTERM, _exit_on_termination)
     try:
         with keep_signal_handlers():
@@ -789,7 +789,7 @@ if TYPE_CHECKING:
     from aosr.reporting.result import ResultOrigin, SchemeResult
     from aosr.reporting.run_views import RunViews
     from aosr.reporting.run_views_field import FieldSolve
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.stage_one_result import StageOneResult
     from aosr.scoring.ranking_models import RankingResult
     from aosr.scoring.contract import CategoryEvaluation, QualityCategory

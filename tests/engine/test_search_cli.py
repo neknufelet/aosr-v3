@@ -102,7 +102,7 @@ def test_start_with_verification_axis_project_creates_nothing(
 def test_start_with_invalid_furniture_creates_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str,
 ) -> None:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.validation import furniture_problems
     from aosr.search.cli import main
     from tests.engine.test_scheme_furniture import _validation_document

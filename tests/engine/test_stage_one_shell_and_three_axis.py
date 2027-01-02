@@ -24,7 +24,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.catalog_absorption import normalized_impedance_from_random_incidence_absorption, random_incidence_absorption
 from aosr.physics.fem_batch import FemEnergyValues
 from aosr.reporting.evaluation import ResultStanding
-from aosr.reporting.scheme import Scheme, plan_room
+from aosr.scoring.scheme import Scheme, plan_room
 from aosr.reporting.stage_one_result import (
     StageOneComparisonIdentity, StageOneResult, check_stage_one_prerequisites, identity_differences, load_stage_one_result, reload_stage_one_result,
     run_stage_one, save_stage_one_result, stage_one_comparison_identity, uniform_walls, wall_assumption_text,

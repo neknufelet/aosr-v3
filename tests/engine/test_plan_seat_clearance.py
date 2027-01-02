@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import (SHELL_CLEARANCE_M, SchemeValidationError, check_clear_of_shell,
                                        shell_clearance_m)
 from aosr.search import constraints, layout

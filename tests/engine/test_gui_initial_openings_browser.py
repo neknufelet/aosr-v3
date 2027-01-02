@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from aosr.gui.material_editor import user_library_path
 from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, dump_user_library, fixed_surface
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import reveal
 from tests.engine._input_step import show_setup_tab
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES

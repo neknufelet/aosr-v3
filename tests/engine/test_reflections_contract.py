@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.scoring.contract_base import InputProvenance, MetricState, ReasonCode
 from aosr.scoring.direction_zones import DirectionZone, ZoneLimits
 from aosr.scoring.reflections_contract import (

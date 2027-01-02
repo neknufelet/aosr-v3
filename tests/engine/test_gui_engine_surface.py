@@ -16,7 +16,7 @@ from aosr.config.paths import config_path
 from aosr.reporting import pipeline
 from aosr.reporting import scheme_inputs
 from aosr.physics import three_lane_report
-from aosr.physics.report_source import default_source_model
+from aosr.geometry.report_source import default_source_model
 from aosr.geometry.shoebox import Point
 from aosr.reporting.display import level_db, impedance_multiple, LOW_FREQUENCY_DECAY_NOTE
 from aosr.reporting.validation import validate_scheme

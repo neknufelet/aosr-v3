@@ -37,8 +37,8 @@ from aosr.physics.late_energy_jax import zoned_late_energy_geometry
 from aosr.physics.reflection_window import _coverage_from_geometry
 from aosr.physics.report_io import ReportInput, SolverInputs, solver_inputs
 from aosr.physics.report_path_table import _furniture_rows
-from aosr.physics.report_plan import ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall, wall_scattering
+from aosr.geometry.report_plan import ordered_corner_zones
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall, wall_scattering
 from aosr.physics.source_directivity import two_parameter_power_ratio
 from aosr.physics.wall_surfaces import RectangleAbsorption
 from aosr.scoring import _six_category_plan as plan

@@ -14,10 +14,8 @@ from typing import Final, Literal
 
 from aosr.geometry.furniture import FurnitureKind
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.reporting.scheme import (
-    PlanCorner, PlanSide, RoomPlacement, RoomPlan, Scheme, plan_limits, project_facing, project_midpoint,
-    speaker_pair_ids,
-)
+from aosr.geometry.report_plan import PlanCorner, PlanSide, RoomPlan, plan_limits
+from aosr.scoring.scheme import RoomPlacement, Scheme, project_facing, project_midpoint, speaker_pair_ids
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.search.layout_settings import LayoutSettings, Span
 

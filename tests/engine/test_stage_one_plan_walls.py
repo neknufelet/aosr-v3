@@ -8,9 +8,9 @@ from __future__ import annotations
 import pytest
 
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_plan import PlanCornerMaterial
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import PlanCornerMaterial, RoomPlan
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import own_walls_key, refit_walls
 from aosr.search.layout import project_in
 from tests.engine.test_stage_one_own_walls import BASE, _door_material, _with_openings

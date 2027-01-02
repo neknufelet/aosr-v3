@@ -6,8 +6,8 @@ from pydantic import TypeAdapter
 from aosr.geometry.shoebox import Room
 from aosr.gui.room_search import adopt_room, stage_one_snapshot
 from aosr.materials.library import FixedEntry, LibraryEntry, builtin_entries, fixed_surface
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES
 from tests.engine.test_gui_room_search import _zoned_user_scheme

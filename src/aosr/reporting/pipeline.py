@@ -15,7 +15,7 @@ from aosr.reporting.evaluation import (
 )
 from aosr.reporting.physics_stage import solve_checked_physics
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, PairResult, ResultOrigin, SchemeResult, Timings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 
 

@@ -6,7 +6,8 @@ from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.furniture import FurnitureKind, contact_margin_m
 from aosr.geometry.shoebox import Point, Room, Wall, distance
 from aosr.reporting.furniture_layout import furniture_boxes
-from aosr.reporting.scheme import ListenerPlacement, RoomPlan, Scheme, plan_limits, project_facing
+from aosr.scoring.scheme import ListenerPlacement, Scheme, project_facing
+from aosr.geometry.report_plan import RoomPlan, plan_limits
 
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, check_clear_of_shell, check_inside_plan
 from aosr.search import constraints, furniture_prefilter, layout

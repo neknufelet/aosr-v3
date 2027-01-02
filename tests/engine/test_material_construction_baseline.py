@@ -20,7 +20,7 @@ from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_modes import Origin, zone_material
 from aosr.materials import library, search_library
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS, NEW_ROWS
 from tests.engine._directivity import DIRECTIVITY

@@ -123,7 +123,7 @@ def test_stage_one_registry_bytes_change_program_identity_and_reject_resume(tmp_
 @pytest.mark.parametrize("scene_kind", ("directivity", "furniture", "zones", "desk", "unequal_walls"))
 def test_second_stage_scene_conditions_do_not_block_measurement(saved: SchemeResult, scene_kind: str) -> None:
     from aosr.reporting.low_frequency_response import evaluate_result_low_frequency
-    from aosr.reporting.scheme import FurnitureSpec, Scheme, SpeakerSetup, SpeakerCabinet
+    from aosr.scoring.scheme import FurnitureSpec, Scheme, SpeakerSetup, SpeakerCabinet
     from aosr.scoring.contract import EvaluationState
     from aosr.scoring.contract_base import Flag
     from tests.engine._furniture_cases import relative_item
@@ -132,7 +132,7 @@ def test_second_stage_scene_conditions_do_not_block_measurement(saved: SchemeRes
     if scene_kind == "furniture":
         document["furniture"] = (FurnitureSpec.model_validate(relative_item()),)
     elif scene_kind == "zones":
-        from aosr.physics.report_surfaces import WholeWallZone
+        from aosr.geometry.report_surfaces import WholeWallZone
         from tests.engine.test_measured_impedance import measured
         zone = WholeWallZone.model_validate({"area": "whole_wall", "material": measured()})
         document["scene"].pop("impedance_pa_s_per_m_by_wall")

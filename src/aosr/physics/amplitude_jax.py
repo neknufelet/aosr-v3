@@ -38,7 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from aosr.geometry.shoebox import Wall, wall_count_signature
-from aosr.physics.report_surfaces import RectangleZone, RectangleZonesUnsupported, rectangle_zone_at
+from aosr.geometry.report_surfaces import RectangleZone, RectangleZonesUnsupported, rectangle_zone_at
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics import amplitude as amp
 from aosr.physics.wall_surfaces import wall_path_impedances

@@ -39,7 +39,7 @@ from aosr.scoring.contract import (
     TimbrePayload,
 )
 from aosr.scoring.placement import Placement, point_placement
-from aosr.physics.report_source import SourceModelSection
+from aosr.geometry.report_source import SourceModelSection
 from aosr.scoring.source_model_identity import source_model_fingerprint, timbre_directivity_flags
 from aosr.scoring.furniture_model_state import furniture_model_state
 from aosr.scoring.timbre_settings import (

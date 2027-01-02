@@ -74,7 +74,7 @@ from aosr.gui.zone_construction import OriginalReader
 from aosr.gui.zone_limits import DepthTargets, zone_words
 from aosr.materials.library import LibraryEntry, dump_user_library
 from aosr.materials.search_library import SearchMaterials, user_fixed_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_slab_room
 
 if TYPE_CHECKING:

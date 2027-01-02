@@ -11,8 +11,8 @@ from aosr.gradient import export_materials
 from aosr.gradient import start_config
 from aosr.gradient.fixed_surfaces import parse_fixed_surfaces
 from aosr.materials.construction_models import MountedOnWall
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES
 from tests.engine._surface_zone_cases import rectangle_document

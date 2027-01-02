@@ -30,7 +30,7 @@ class AllowedRange(_Frozen):
         return self
 
 
-# 曲線的轉折頻率與斜率指數要大於 0；報表那一側（aosr.physics.report_source.SourceCurveParameters）也用這一個型別，
+# 曲線的轉折頻率與斜率指數要大於 0；報表那一側（aosr.geometry.report_source.SourceCurveParameters）也用這一個型別，
 # 界限只寫這一次，兩份匯出的 schema 才說得出同一條界限。
 PositiveStrictFloat = Annotated[StrictFloat, Field(gt=0.0)]
 

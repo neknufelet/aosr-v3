@@ -10,7 +10,7 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.modal_jobs import scheme_snapshot
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosisState
 from aosr.reporting.modal_lookup import read_placement
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.modal_attach import attach_modal
 from aosr.search.outer import conclude
 from aosr.search.run import CandidateJob, ComputedCandidate

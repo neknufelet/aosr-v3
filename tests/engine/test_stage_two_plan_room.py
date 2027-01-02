@@ -20,7 +20,7 @@ from aosr.physics import report_io
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics.plan_report_paths import plan_parallel_pairs, plan_window_rows
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.room_preparation import RoomPreparation
 from aosr.physics.shell_paths import shell_path_table, shell_window_paths
@@ -28,7 +28,8 @@ from aosr.physics.three_lane_report import ThreeLaneReport
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting import physics_stage, pipeline
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, checked_scheme_inputs
 from aosr.scoring.contract import EvaluationState, QualityCategory, ReflectionsAndEchoPayload
 from tests.engine._directivity import DIRECTIVITY

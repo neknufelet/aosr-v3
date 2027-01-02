@@ -13,7 +13,8 @@ from aosr.config.room_plan import room_input_bounds
 from aosr.geometry.furniture import contact_margin_m
 from aosr.geometry.plan_walls import PlanFrame, PlanLimits, PlanWalls
 from aosr.geometry.shoebox import Point, Room, distance
-from aosr.reporting.scheme import PlanCorner, PlanSide, RoomPlan, Scheme, plan_limits
+from aosr.geometry.report_plan import PlanCorner, PlanSide, RoomPlan, plan_limits
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SHELL_CLEARANCE_M, shell_clearance_m
 from aosr.search.layout import Placement, floor_area_m2
 from aosr.search.layout_settings import Box, Cabinet, LayoutSettings

@@ -13,8 +13,8 @@ import pytest
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.reporting.furniture_display import side_panel_clearance_lines
 from aosr.reporting.furniture_layout import furniture_boxes, side_panel_wall_clearances
-from aosr.reporting.scheme import Scheme, project_facing
-from aosr.reporting.side_panels import FACING_WALL
+from aosr.scoring.scheme import Scheme, project_facing
+from aosr.scoring.side_panels import FACING_WALL
 from aosr.reporting.validation import furniture_problems
 from tests.engine._furniture_cases import document
 from tests.engine._side_panel_cases import panel_document, panel_pair

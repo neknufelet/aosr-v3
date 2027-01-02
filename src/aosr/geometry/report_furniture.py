@@ -9,7 +9,7 @@ from pydantic import BeforeValidator, Field, field_validator, model_validator
 
 from aosr.config.furniture_materials import FURNITURE_MATERIAL_KINDS, FurnitureMaterialName, material_kind
 from aosr.geometry.furniture_kinds import FurnitureKind
-from aosr.physics.report_facts import FactsModel, NO_BASIS_TEXT, NOT_MEASURED, facts, positive_facts
+from aosr.geometry.report_facts import FactsModel, NO_BASIS_TEXT, NOT_MEASURED, facts, positive_facts
 
 
 def finite_number(value: object) -> float:

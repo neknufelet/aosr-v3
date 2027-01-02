@@ -10,7 +10,7 @@ from aosr.geometry.shoebox import Point, Room
 from aosr.physics import report_io
 from aosr.physics.furniture_paths import occluded_room_paths
 from aosr.physics.reflection_screen import build_reflection_screen
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.furniture_scene import furniture_lane_inputs, furniture_scene
 from aosr.physics.reflection_window import ReflectionWindow, build_reflection_window
 from aosr.physics.report_path_table import PathTableData, build_path_table

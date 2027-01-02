@@ -17,7 +17,7 @@ from aosr.config.paths import config_path
 from aosr.reporting import _fem_slices_core, fem_slices
 from aosr.reporting.fem_identity import FEM_ENTRY_MODULE
 from aosr.reporting.import_closure import scan_import_closure
-from aosr.reporting.scheme import Scheme, SpeakerCabinet, SpeakerSetup
+from aosr.scoring.scheme import Scheme, SpeakerCabinet, SpeakerSetup
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, furniture_problems
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_physics_identity import _copy, _module_path, _parts, _root
@@ -59,11 +59,11 @@ KEPT = (
     "aosr.physics.fem_sweep_systems",
     "aosr.physics.plan_corner_impedances",
     "aosr.physics.report_input",
-    "aosr.physics.report_plan",
-    "aosr.physics.report_surfaces",
+    "aosr.geometry.report_plan",
+    "aosr.geometry.report_surfaces",
     "aosr.physics.wall_surfaces",
     "aosr.reporting._fem_slices_core",
-    "aosr.reporting.scheme",
+    "aosr.scoring.scheme",
     "aosr.reporting.scheme_inputs",
 )
 

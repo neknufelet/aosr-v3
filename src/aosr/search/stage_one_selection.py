@@ -7,7 +7,7 @@ from typing import Literal
 
 from aosr.config.quality_targets import SettingEntry, load_quality_targets
 from aosr.geometry.shoebox import Room
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout import PLAN_QUANTITIES, floor_area_m2, plan_from_cells
 from aosr.search.settings import StageOneRefineSettings
 from aosr.search.stage_one_selection_contract import Role, SelectionSeat, StageOneSelection, big_peak, percent

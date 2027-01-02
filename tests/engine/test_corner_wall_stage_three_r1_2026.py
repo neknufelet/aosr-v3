@@ -25,7 +25,7 @@ from aosr.geometry.shoebox import Wall
 from aosr.gradient import start_config
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.reporting import scheme_coordinates
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _corner_stage_three_cases as cases, _start_designs
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES

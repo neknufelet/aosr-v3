@@ -8,10 +8,10 @@ from aosr.geometry.furniture import FurnitureBox, contact_margin_m
 from aosr.geometry.shoebox import Point
 from aosr.gui.labels import speaker_label
 from aosr.physics.furniture_paths import Furniture
-from aosr.physics.report_furniture import AbsoluteFurniture, calculation_furniture
+from aosr.geometry.report_furniture import AbsoluteFurniture, calculation_furniture
 from aosr.reporting.display import furniture_name
 from aosr.reporting.furniture_layout import FurnitureLayout, _box, direct_blockers
-from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, project_facing
+from aosr.scoring.scheme import ListenerPlacement, Scheme, absolute_furniture, project_facing
 from aosr.search.constraints import _cabinet
 from aosr.search.labels import SPEAKER_SETUP
 from aosr.search.layout_settings import Cabinet

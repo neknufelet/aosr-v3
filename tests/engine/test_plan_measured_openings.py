@@ -14,7 +14,7 @@ import pytest
 
 from aosr.materials import library
 from aosr.materials.construction_models import MeasuredImpedance
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._surface_zone_cases import NEW

@@ -52,8 +52,8 @@ from aosr.physics.direct_api import (
     BackendSettings, BasisMatrix, CoefficientKind, DirectSolver, FixedModel, SolverBackend, SweepInput, SweepResult,
     build_fixed_model, load_fixed_model, save_fixed_model,
 )
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_patch_keys, scheme_points, scheme_slab_room
 from aosr.scoring import _six_category_build
 from tests.engine import _six_category_jax_cases as cases
@@ -1447,12 +1447,12 @@ def test_new_modules_never_reach_old_surrogates(name: str) -> None:
     old = {item for item in reached if "surrogate" in item or "fem_reduced" in item or item.endswith((".patch_merge", ".holdout_score"))}
     assert not old
     own = _imports(cast(Path, _module(module)))
-    borrowed = {item.removeprefix("aosr.reporting.scheme.") for item in own if item.startswith("aosr.reporting.scheme.")}
-    reporting = {item for item in own if item.startswith("aosr.reporting") and not item.startswith("aosr.reporting.scheme.")}
+    borrowed = {item.removeprefix("aosr.scoring.scheme.") for item in own if item.startswith("aosr.scoring.scheme.")}
+    reporting = {item for item in own if item.startswith(("aosr.reporting", "aosr.scoring.scheme")) and not item.startswith("aosr.scoring.scheme.")}
     if name == "direct_cache":
         assert not borrowed and not reporting
     else:
-        assert borrowed <= SCHEME_NAMES and reporting <= {"aosr.reporting.scheme"}
+        assert borrowed <= SCHEME_NAMES and reporting <= {"aosr.scoring.scheme"}
 
 
 def test_gui_ownership_file_does_not_pull_in_the_solver_side() -> None:

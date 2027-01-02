@@ -31,7 +31,7 @@ from aosr.gui.gradient_follow import ADOPTED_FROM, adopted_name
 from aosr.gui.gradient_jobs import ActionRefused, GradientJobs, LaunchFailed
 from aosr.gui.jobs import JobManager
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env
 from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._direct_gui_cases import (

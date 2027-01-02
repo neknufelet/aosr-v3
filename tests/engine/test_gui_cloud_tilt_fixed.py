@@ -12,7 +12,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.gui.input_setup import InputEdit, InputShapeError, edit_input
 from aosr.gui.search_jobs import spoken_cloud_tilt
-from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, speaker_pair_ids
+from aosr.scoring.scheme import RoomPlacement, Scheme, project_facing, speaker_pair_ids
 from aosr.search.layout import Placement, to_scheme
 from tests.engine._search_speaker_setup_cases import flow_project
 

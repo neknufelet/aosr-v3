@@ -14,7 +14,7 @@ from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
 from aosr.gui.gradient_plan import GradientRequest, SearchPlan, configuration_arguments, plan_search, start_arguments
 from aosr.gui.zone_design import DesignSettings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import searching, symmetry_document
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))

@@ -9,9 +9,9 @@ from __future__ import annotations
 import pytest
 
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_plan import RoomPlan
-from aosr.physics.zone_fill import Box, fill_wall
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.geometry.zone_fill import Box, fill_wall
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from aosr.search.layout import project_in
 from tests.engine.test_stage_one_own_walls import zoned_project

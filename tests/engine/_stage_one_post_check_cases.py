@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 from aosr.search.store import SearchStore
 from tests.engine import _modal_cases as modal, _search_stage_one_cases as search
 from tests.engine._stage_one_refine_cases import pool

@@ -12,13 +12,14 @@ import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 import pytest
 
 from governance.checks import layers_import_downward_only as layers
 from governance.exit_codes import ToolBroken
-from governance.layer_graph import Known, file_node, module_name
+from governance.layer_graph import FileNode, Known, file_node, module_name, relayed
 from governance.loader import by_design_entries, setting_strings, setting_tables, setting_text
 from tests.conftest import GitSandbox
 
@@ -68,7 +69,8 @@ def _toml(value: object) -> str:
 def _bare_card() -> Card:
     """真卡，但三類登記、第四階段入口與已切換的網頁先拿掉、階段退回還沒有新檔的那一個：小樹自己要哪幾條就自己加。"""
     card = Card()
-    for key in ("allow", "calculation_targets", "direct_reachable_old", "direct_static_entries", "identity_entries", "surrogate_readers"):
+    for key in ("allow", "calculation_targets", "direct_reachable_old", "direct_static_entries", "identity_additions", "identity_entries",
+                "surrogate_readers"):
         card.settings[key] = []
     card.settings["direct_stage"] = "M0"
     return card
@@ -262,19 +264,19 @@ def test_first_landing_has_no_old_list_to_compare(
 START = "gradient.direct_start"
 CLEAN: Files = {
     "physics.direct_api": "def solve() -> int:\n    return 1\n",
-    "reporting.scheme": "class Scheme:\n    pass\n\n\ndef plan_room() -> int:\n    return 1\n",
-    START: "from aosr.physics.direct_api import solve\nfrom aosr.reporting.scheme import Scheme\nKEEP = (solve, Scheme)\n",
+    "scoring.scheme": "class Scheme:\n    pass\n\n\ndef plan_room() -> int:\n    return 1\n",
+    START: "from aosr.physics.direct_api import solve\nfrom aosr.scoring.scheme import Scheme\nKEEP = (solve, Scheme)\n",
 }
 
 
 def _with_scheme(card: Card) -> None:
-    card.settings["allow"] = [_allow(["gradient"], "aosr.reporting.scheme")]
+    card.settings["direct_reachable_old"] = ["aosr.scoring.scheme"]
 
 
 def _reachable(*modules: str) -> Change:
     def change(card: Card) -> None:
         _with_scheme(card)
-        card.settings["direct_reachable_old"] = list(modules)
+        card.settings["direct_reachable_old"] = ["aosr.scoring.scheme", *modules]
 
     return change
 
@@ -396,7 +398,7 @@ def test_version_tag_is_not_a_launch(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("target", [
     "aosr.reporting.result", "aosr.gradient.descent", "aosr.search.pick", "aosr.gui.app",
-    "aosr.physics.report_anything", "aosr.physics.zone_fill", "aosr.physics.wall_surfaces", "aosr.scoring.six",
+    "aosr.physics.report_anything", "aosr.geometry.report_anything", "aosr.physics.zone_fill", "aosr.physics.wall_surfaces", "aosr.scoring.six",
     "aosr.physics.plan_linings",
 ])
 def test_solver_side_reaches_nothing_above_it(tmp_path: Path, target: str) -> None:
@@ -409,7 +411,7 @@ def test_solver_side_reaches_nothing_above_it(tmp_path: Path, target: str) -> No
 
     def change(card: Card) -> None:
         _reachable("aosr.physics.helper")(card)
-        card.settings["allow"] = [_allow(["gradient"], "aosr.reporting.scheme"), _allow(["gui"], "aosr.physics.zone_fill")]
+        card.settings["allow"] = [_allow(["gui"], "aosr.physics.zone_fill")]
         card.by_design = [_bucket("gui", WALL, *_same("aosr.gui.reader"))]
 
     hits = _hits(tmp_path, files, change)
@@ -456,17 +458,17 @@ def test_only_the_public_door_leads_into_the_solver(tmp_path: Path, inner: str) 
 
 
 @pytest.mark.parametrize("body,word", [
-    ("from aosr.reporting.scheme import plan_room\n", "多拿了 ['plan_room']"),
-    ("from aosr.reporting.scheme import *\n", "多拿了 ['*']"),
-    ("from aosr.reporting import scheme\n", "多拿了 ['<整支>']"),
+    ("from aosr.scoring.scheme import plan_room\n", "多拿了 ['plan_room']"),
+    ("from aosr.scoring.scheme import *\n", "多拿了 ['*']"),
+    ("from aosr.scoring import scheme\n", "多拿了 ['<整支>']"),
 ])
 def test_borrower_takes_only_the_named_symbols(tmp_path: Path, body: str, word: str) -> None:
     _only(_hits(tmp_path, {**CLEAN, START: CLEAN[START] + body}, _with_scheme), _src(START, 2), word)
 
 
 def test_other_new_files_may_not_borrow_the_scheme(tmp_path: Path) -> None:
-    files = {**CLEAN, "gradient.direct_cache": "from aosr.reporting.scheme import Scheme\n"}
-    _only(_hits(tmp_path, files, _with_scheme), _src("gradient.direct_cache", 1), "不准借 aosr.reporting.scheme")
+    files = {**CLEAN, "gradient.direct_cache": "from aosr.scoring.scheme import Scheme\n"}
+    _only(_hits(tmp_path, files, _with_scheme), _src("gradient.direct_cache", 1), "不准借 aosr.scoring.scheme")
 
 
 def test_borrower_may_not_use_frozen_lines(tmp_path: Path) -> None:
@@ -751,11 +753,11 @@ def _display_on_top(*readers: str) -> Change:
 
 
 def test_old_work_file_may_not_lend_the_scheme(tmp_path: Path) -> None:
-    files = {**CLEAN, "gradient.search_steps": "from aosr.reporting.scheme import plan_room\n",
+    files = {**CLEAN, "gradient.search_steps": "from aosr.scoring.scheme import plan_room\n",
              START: CLEAN[START] + "from .search_steps import plan_room\n"}
     borrowed, relayed = sorted(_hits(tmp_path, files, _with_scheme), reverse=True)
-    assert _src("gradient.search_steps", 1) in borrowed and "不准借 aosr.reporting.scheme" in borrowed
-    assert _src(START, 4) in relayed and "轉手拿到 aosr.reporting.scheme 的 plan_room" in relayed
+    assert _src("gradient.search_steps", 1) in borrowed and "不准借 aosr.scoring.scheme" in borrowed
+    assert _src(START, 4) in relayed and "轉手拿到 aosr.scoring.scheme 的 plan_room" in relayed
 
 
 def test_old_work_file_may_not_lend_a_frozen_line(tmp_path: Path) -> None:
@@ -774,21 +776,22 @@ def test_entry_that_reaches_direct_code_may_not_lend_either(tmp_path: Path) -> N
 
 def test_scheme_own_insides_and_the_page_layer_stay_legal(tmp_path: Path) -> None:
     """方案那一支自己怎麼寫照原來的層序核；網頁外層讀共用資料也不歸這一條管。"""
-    files = {**CLEAN, "reporting.scheme": "from aosr.reporting.display import x\nclass Scheme:\n    pass\n",
-             "reporting.display": "x = 1\n", "physics.zone_fill": "x = 1\n",
+    files = {**CLEAN, "scoring.scheme": "from aosr.geometry.report_plan import x\nclass Scheme:\n    pass\n",
+             "geometry.report_plan": "x = 1\n", "physics.zone_fill": "x = 1\n",
              "gui.app": "from aosr.gradient.direct_start import KEEP\nfrom aosr.physics.zone_fill import x\n"}
 
     def change(card: Card) -> None:
-        card.settings["allow"] = [_allow(["gradient"], "aosr.reporting.scheme"), _allow(["gui"], "aosr.physics.zone_fill")]
+        _with_scheme(card)
+        card.settings["allow"] = [_allow(["gui"], "aosr.physics.zone_fill")]
 
     assert _hits(tmp_path, files, change) == []
 
 
 def test_old_helper_may_not_launch_the_layer_above(tmp_path: Path) -> None:
     files = {**CLEAN, "physics.direct_api": "from . import tool\nsolve = 1\n",
-             "physics.tool": "import subprocess\nsubprocess.run(['python', '-m', 'aosr.reporting.scheme'])\n"}
+             "physics.tool": "import subprocess\nsubprocess.run(['python', '-m', 'aosr.scoring.scheme'])\n"}
     hits = _hits(tmp_path, files, _reachable("aosr.physics.tool"))
-    assert any(_src("physics.direct_api") + "（幾何／材料／求解）通得到 aosr.reporting.scheme" in hit for hit in hits), hits
+    assert any(_src("physics.direct_api") + "（幾何／材料／求解）通得到 aosr.scoring.scheme" in hit for hit in hits), hits
 
 
 # ── 十一、腳本路徑、啟動目的、靜態檔（R1 M5）────────────────────────────────
@@ -1189,7 +1192,7 @@ def test_new_file_off_the_chain_may_not_read_retired_resources(history: History,
 
 
 def test_borrowing_and_launching_the_scheme_are_both_seen(tmp_path: Path) -> None:
-    body = "import subprocess\nsubprocess.run(['python', '-m', 'aosr.reporting.scheme'])\n"
+    body = "import subprocess\nsubprocess.run(['python', '-m', 'aosr.scoring.scheme'])\n"
     _only(_hits(tmp_path, {**CLEAN, START: CLEAN[START] + body}, _with_scheme), _src(START, 2), "多拿了 ['<整支>']")
 
 
@@ -1199,7 +1202,7 @@ def test_borrowing_and_launching_the_scheme_are_both_seen(tmp_path: Path) -> Non
 ])
 def test_scheme_through_another_report_file_is_still_the_scheme(tmp_path: Path, name: str, symbol: str, red: bool) -> None:
     """直解的工作檔、它走得到的舊檔，隔一支報表檔去拿方案：跟直接拿同一個規矩。"""
-    files = {**CLEAN, "reporting.validation": "from aosr.reporting.scheme import Scheme, plan_room\n", "gradient.search_steps": ""}
+    files = {**CLEAN, "reporting.validation": "from aosr.scoring.scheme import Scheme, plan_room\n", "gradient.search_steps": ""}
     files[START] += "from .search_steps import anything\n"
     files[f"gradient.{name}"] = files.get(f"gradient.{name}", "") + f"from aosr.reporting.validation import {symbol}\n"
 
@@ -1209,7 +1212,7 @@ def test_scheme_through_another_report_file_is_still_the_scheme(tmp_path: Path, 
 
     hits = _hits(tmp_path, files, change)
     if red:
-        _only(hits, _src(f"gradient.{name}") + ":", "aosr.reporting.scheme", symbol)
+        _only(hits, _src(f"gradient.{name}") + ":", "aosr.scoring.scheme", symbol)
     else:
         assert hits == []
 
@@ -1309,10 +1312,12 @@ FROZEN = {
     ("gui", "aosr.physics.three_lane_report_plan"): "zone_areas",
     ("gui", "aosr.physics.report_io"): "zone_result",
 }
-SHARED = {("gui", f"aosr.physics.{name}") for name in (
+# #2206 搬完的共用資料：舊家 → 新家。一支拆兩半的（report_facts）舊檔留著能量基準那一半，另外判。
+MOVED = {f"aosr.physics.{name}": f"aosr.geometry.{name}" for name in (
     "zone_fill", "report_surfaces", "report_plan", "report_furniture", "report_source", "report_research_text",
-    "report_validation")} | {("gradient", "aosr.reporting.scheme"), ("search", "aosr.reporting.scheme"),
-                             ("search", "aosr.reporting.room_prep_name")}
+    "report_validation", "source_axis")} | {
+        f"aosr.reporting.{name}": f"aosr.scoring.{name}" for name in ("scheme", "side_panels", "room_prep_name")}
+NEW_HOMES = {*MOVED.values(), "aosr.geometry.report_facts", "aosr.geometry.report_whole_walls"}
 RETIRING = {f"aosr.{name}" for name in (
     "config.surrogate_training gradient.check_identity gradient.holdout_score gradient.patch_merge "
     "gradient.surrogate_build gradient.surrogate_scoring_change gradient.surrogate_training "
@@ -1322,28 +1327,51 @@ RETIRING = {f"aosr.{name}" for name in (
     "physics.fem_reduced_check physics.fem_reduced_jax physics.fem_reduced_receipt physics.fem_reduced_store").split()}
 
 
-def test_real_card_shared_data_only_shrinks_and_keeps_its_dates() -> None:
-    entries = setting_tables(SETTINGS, "allow")
-    allow = {(source, setting_text(entry, "target")): setting_text(entry, "expires")
-             for entry in entries for source in setting_strings(entry, "sources")}
-    assert allow and allow.keys() <= SHARED
-    for (_source, target), expires in allow.items():
-        assert expires == ("2027-02-26" if target == "aosr.physics.zone_fill" else "2027-06-30")
-    assert all(len(setting_strings(entry, "sources")) == 1 and entry["ticket"] == "#2206" for entry in entries)
-
-
-def test_gui_takes_only_the_whole_wall_lookup_from_physics_zone_fill() -> None:
-    """純幾何的補格工具住在幾何層（#2206 第一批）。卡上那一筆是整個方向放行、不寫讀者，物理那支又留著轉手的名字給報表用，
-    網頁再繞回物理去拿也不會響，所以在這裡釘：真樹上只剩這三支，而且只拿認得整面分區的那一個。"""
+@cache
+def _real_graph() -> dict[str, FileNode]:
     paths = {path.relative_to(REPO).as_posix(): path for path in (REPO / "src/aosr").rglob("*.py")}
     known = Known.of(module_name(rel, SETTINGS)[0] for rel in paths)
-    taken = {}
-    for rel, path in paths.items():
-        if rel.startswith("src/aosr/gui/"):
-            node = file_node(ast.parse(path.read_text(encoding="utf-8")), rel, SETTINGS, known)
-            if "aosr.physics.zone_fill" in node.imports:
-                taken[node.name.removeprefix("aosr.gui.")] = node.imports["aosr.physics.zone_fill"][1]
-    assert taken == dict.fromkeys(("app", "construction_notes_view", "measured_view"), {"whole_wall_entries"})
+    nodes = [file_node(ast.parse(path.read_text(encoding="utf-8")), rel, SETTINGS, known) for rel, path in paths.items()]
+    return {node.name: node for node in nodes}
+
+
+def test_real_card_keeps_no_misplaced_shared_data() -> None:
+    """放錯資料夾的共用資料十筆搬完、歸零（#2206 第二批）；空著也要在卡上明講，方案的登記跟著新家走。"""
+    assert setting_strings(SETTINGS, "allow") == []
+    assert "allow" in setting_strings(SETTINGS, "declared_empty")
+    assert setting_text(SETTINGS, "scheme_module") == "aosr.scoring.scheme"
+    assert "aosr.geometry.report_" in setting_strings(SETTINGS, "core_forbidden")
+
+
+def test_moved_shared_data_has_one_home_and_is_read_straight_from_it() -> None:
+    """真樹：舊檔不在、新家在，沒有人再走舊名字（匯入或啟動都算），也沒有一支檔替新家轉手，讓上層繞回原來的資料夾去拿。"""
+    graph = _real_graph()
+    assert not MOVED.keys() & graph.keys()
+    assert NEW_HOMES <= graph.keys()
+    old = [(name, target) for name, node in sorted(graph.items()) for target in sorted({*node.imports, *node.launches} & MOVED.keys())]
+    assert old == []
+    detours = [(name, *origin) for name, node in sorted(graph.items()) for origin in sorted(relayed(node, graph)) if origin[0] in NEW_HOMES]
+    assert detours == []
+    handed_on = [(name, alias.name) for name, node in sorted(graph.items()) for tree in node.trees for item in ast.walk(tree)
+                 if isinstance(item, ast.ImportFrom) and item.module in NEW_HOMES for alias in item.names if alias.asname == alias.name]
+    assert handed_on == []
+
+
+def test_split_facts_file_keeps_no_second_copy() -> None:
+    """一支拆兩半（決策紙指著舊路徑）：同一個名字只准一邊有，網頁與搜尋只拿幾何那一半。"""
+    graph = _real_graph()
+    energy, shared = graph["aosr.physics.report_facts"], graph["aosr.geometry.report_facts"]
+    assert energy.symbols and not energy.symbols.keys() & shared.symbols.keys()
+    readers = {name for name, node in graph.items() if "aosr.physics.report_facts" in node.imports}
+    assert readers and {name.split(".")[1] for name in readers} == {"physics"}
+
+
+def test_direct_side_still_borrows_only_the_scheme() -> None:
+    """名單歸零之後，檢查程式認不出搬走的那幾支是「共用資料」；梯度那一側照舊只准名冊上那七支具名拿方案，其餘一支都不碰。"""
+    gates = layers._gates(REAL, SETTINGS, CARD.as_posix())
+    borrowed = {(name, target) for name, node in _real_graph().items() for target in node.imports.keys() & NEW_HOMES
+                if gates.is_new(name) and gates.top(name) == "gradient"}
+    assert borrowed == {(name, "aosr.scoring.scheme") for name in setting_strings(SETTINGS, "scheme_borrowers")}
 
 
 def test_real_card_frozen_lines_only_name_the_original_readers() -> None:

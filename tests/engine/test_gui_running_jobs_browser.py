@@ -10,7 +10,7 @@ import pytest
 from playwright.sync_api import Browser, Page
 
 from aosr.reporting.result import SchemeResult, save_result
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import open_example_scheme, press_save_as, set_room
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser, result
 from tests.engine._input_step import in_step

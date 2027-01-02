@@ -12,7 +12,7 @@ import pytest
 
 from aosr.geometry.shoebox import Point
 from aosr.reporting import physics_stage
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import layout
 from aosr.search.constraints import Reason, Violation, check, to_illegal
 from aosr.search.layout import LayoutParams, Placement, place

@@ -29,7 +29,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_symmetry import pair_zones
 from aosr.materials.library import LibraryEntry, builtin_entries, fixed_surface
 from pydantic import TypeAdapter
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._directivity import DIRECTIVITY

@@ -16,7 +16,7 @@ from aosr.geometry.shoebox import Point, Wall
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.physics import report_input, report_io, three_lane_report
 from aosr.physics.reflection_window import ReflectionWindow
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.reporting import physics_stage, pipeline
 from aosr.reporting import scheme_cli
 from aosr.reporting.physics_identity import physics_identity
@@ -24,7 +24,7 @@ from aosr.reporting.compare import compare_results
 from aosr.reporting import evaluation
 from aosr.reporting.evaluation import LoadedResult, ResultStanding, load_result, read_registry_settings, reevaluate
 from aosr.reporting.result import RESULT_SCHEMA_VERSION, SchemeResult, Timings, save_result
-from aosr.reporting.scheme import Scheme, load_scheme, pair_input_document
+from aosr.scoring.scheme import Scheme, load_scheme, pair_input_document
 from aosr.scoring.contract import (CandidateEvaluation, CategoryEvaluation,
                                    EvaluationState, QualityCategory, ReasonCode)
 from aosr.config.quality_targets import QualityTargets, load_quality_targets

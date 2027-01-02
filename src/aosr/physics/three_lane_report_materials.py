@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from aosr.geometry.shoebox import Wall
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import WallScattering
+from aosr.geometry.report_surfaces import WallScattering
 
 
 def _wall_impedances(
