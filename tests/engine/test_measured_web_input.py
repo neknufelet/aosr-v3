@@ -12,7 +12,7 @@ from aosr.gui.construction_input import material_field_values
 from aosr.gui.input_setup import input_defaults, input_preview
 from aosr.gui.problem_text import material_form_spec
 from aosr.materials.construction_models import MeasuredImpedancePoint
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, reference_document
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo

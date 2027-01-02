@@ -18,7 +18,7 @@ from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ, LowFrequen
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import SettingEntry, TargetEntry, load_quality_targets
 from aosr.geometry.shoebox import Point
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.report_io import (
     BandRow,
     CapabilitySection,

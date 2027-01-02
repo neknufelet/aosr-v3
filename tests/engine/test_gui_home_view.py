@@ -23,7 +23,7 @@ from aosr.gui.result_list import ResultSummary
 from aosr.gui.wall_words import wall_words
 from aosr.materials.construction_models import Assembly
 from aosr.materials.library import builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import ROOM_109, room109_quarters
 from tests.engine._input_page_steps import open_other_schemes
 from tests.engine._zone_tally_room import eight_faces
@@ -270,7 +270,7 @@ def test_home_data_reads_the_latest_result_snapshot_not_the_saved_scheme(tmp_pat
 def test_a_slanted_wall_with_its_own_absorber_is_named_in_the_one_line_summary() -> None:
     """逐塊審主線第五步 Astra 5b 5-22 前半：切角房只在左後斜牆自己貼了材料（scene.plan.corner_materials），六面都是原樣。
     修前首頁那一句只看六面，說「牆面都是原樣，沒貼吸音材料」。"""
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
     from tests.engine.test_scheme_pipeline import _scheme
     from tests.engine.test_stage_two_plan_room import BACK_CUT, _plan, _with_plan
 

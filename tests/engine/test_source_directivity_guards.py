@@ -21,9 +21,10 @@ from aosr.config.directivity_defaults import AllowedRange, DirectivityDefaults, 
 from aosr.config.speaker_directivity import DIRECTIVITY_REAR_GAIN_MIN, SPEAKER_PRESETS
 from aosr.geometry.shoebox import Point, Room
 from aosr.physics.room_paths import RoomPath, image_source_paths
+from aosr.geometry.source_axis import SourceModel, unit_vector
 from aosr.physics.source_directivity import (
-    SourceModel, apply_pressure_factor, one_minus_cos, two_parameter_pressure_factor,
-    unit_vector, v2_compat_power_ratio, v2_compat_pressure_factor,
+    apply_pressure_factor, one_minus_cos, two_parameter_pressure_factor, v2_compat_power_ratio,
+    v2_compat_pressure_factor,
 )
 
 

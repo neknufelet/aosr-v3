@@ -27,7 +27,7 @@ from aosr.materials import library
 from aosr.materials.construction_models import Assembly, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import FixedEntry, builtin_entries
 from aosr.materials.search_library import with_user_materials
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._construction_gui_server import real_server
 from tests.engine._directivity import DIRECTIVITY

@@ -11,7 +11,7 @@ import pytest
 
 from aosr.config.frequency_axis import FEM_GEOMETRIC_CROSSOVER_CAP_HZ, LowFrequencyAxis
 from aosr.physics import geometric_early_jax as early
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring import six_category_jax as six
 from aosr.search import constraints, layout
 from aosr.search.sampler import SamplerAdapter, SamplerSettings

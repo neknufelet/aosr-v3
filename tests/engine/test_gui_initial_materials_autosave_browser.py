@@ -11,7 +11,7 @@ import pytest
 from playwright.sync_api import Browser, Route, expect
 
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import reveal
 from tests.engine._input_step import in_step
 from tests.engine.test_gui_archive import _bundle, _saved

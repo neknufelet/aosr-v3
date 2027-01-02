@@ -44,7 +44,7 @@ from aosr.materials.construction_diff import ConstructionTemplate, build_templat
 from aosr.materials.construction_models import Assembly, SurfaceMaterial
 from aosr.physics.fem_helmholtz import assemble_helmholtz_system
 from aosr.physics.fem_sweep import GpuSweep, relative_residual
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring import _six_category_build
 from aosr.scoring.six_category_jax import SixCategoryConstants, constant_absorption_mask
 from tests.engine import _direct_engine_cases as case

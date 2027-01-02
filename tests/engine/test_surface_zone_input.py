@@ -8,9 +8,9 @@ from pydantic import ValidationError
 
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.physics import report_io
-from aosr.physics.report_validation import ReportInputError
+from aosr.geometry.report_validation import ReportInputError
 from aosr.reporting.modal_lookup import key_from_scheme
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs, validated_scheme
 from aosr.search.ledger import header_for
 from aosr.search.placement_stability_record import scheme_hash

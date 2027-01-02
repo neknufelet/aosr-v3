@@ -8,7 +8,7 @@ _input_document、_table、_three_lane_frequency_range、_fake_fem_energy 等共
 """
 from __future__ import annotations
 
-from aosr.physics import report_validation
+from aosr.geometry import report_validation, report_facts
 
 import io
 import json
@@ -23,8 +23,8 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.physics import report_facts, report_io, report_output
-from aosr.physics.report_source import SourceCurveParameters, SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.physics import report_io, report_output
+from aosr.geometry.report_source import SourceCurveParameters, SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.report_io import (
     BandRow,
     CapabilitySection,
@@ -712,7 +712,7 @@ def test_missing_capability_table_is_a_wiring_error_not_bad_input() -> None:
     票 #316 第三刀非必修第 11 條。繞過命令列直接餵一份不合的材料形式（``_table_of``
     才會被叫到），此時驗證脈絡裡沒有表；先前那條路丟 ``ValueError``，被
     ``load_input_document`` 包成「輸入不合 ReportInput：…」——看訊息的人會去改 JSON，
-    而真正該改的是呼叫端。現在它照原樣以 :class:`~aosr.physics.report_validation.WiringError`
+    而真正該改的是呼叫端。現在它照原樣以 :class:`~aosr.geometry.report_validation.WiringError`
     往上冒。
     """
     document = _input_document()

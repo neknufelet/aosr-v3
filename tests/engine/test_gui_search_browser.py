@@ -19,7 +19,7 @@ from tests.engine._search_blocked_cases import SavedFurnitureCompute, blocked_st
 FURNITURE_MODEL_NOTE = "家具模型：近似"  # 決策紙第 13 條原文。
 # 老闆 2026-10-19 原話逐字（#558 第 ② 塊第 3 題之二）；考卷自己抄一份，不從程式讀。
 IDEAL_SOURCE_SENTENCE = "未加入實際喇叭的低頻衰減，排名只適用於本次理想聲源基準；換播放系統後可能不同"
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.result import save_result
 from tests.engine.test_scheme_pipeline import _run_control
 from tests.engine.test_gui_browser import _assert_quiet, _assert_text_is_formatted, _open, _serve, browser

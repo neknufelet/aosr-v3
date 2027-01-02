@@ -32,7 +32,7 @@ from aosr.geometry.shoebox_mesh import ShoeboxMesh, generate_shoebox_mesh
 from aosr.materials import catalog_absorption
 from aosr.physics import three_lane_report
 from aosr.physics import three_lane_report_geometry as report_geometry
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.crossover import (
     CrossoverWeights,
     crossover_weights,

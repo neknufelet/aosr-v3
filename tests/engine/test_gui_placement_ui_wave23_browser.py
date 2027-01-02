@@ -756,7 +756,7 @@ def test_r1_f4_a_construction_removed_from_the_library_shows_no_stand_in_and_loc
     from aosr.gui.material_editor import user_library_path
     from aosr.gui.search_openings import save_choices
     from aosr.materials.library import builtin_entries
-    from aosr.reporting.scheme import scheme_from_document
+    from aosr.scoring.scheme import scheme_from_document
     from tests.engine._placement_ui_cases import opening_document
     library = user_library_path(tmp_path / "data")
     library.parent.mkdir(parents=True, exist_ok=True)
@@ -929,7 +929,7 @@ def test_r2_f1_a_treatment_saved_while_the_same_scheme_is_reread_stays_and_keeps
 def _panel_gone(page: Page, data_dir: Path, library: Path, text: str, body: Record) -> None:
     """材料庫先放回那一筆、兩扇存成貼那一筆，再把材料庫刪掉重開 02：兩扇都講用不了，有一顆「全部改回原樣」。"""
     from aosr.gui.search_openings import save_choices
-    from aosr.reporting.scheme import scheme_from_document
+    from aosr.scoring.scheme import scheme_from_document
     from tests.engine._placement_ui_cases import opening_document
     library.write_text(text, encoding="utf-8")
     save_choices(data_dir, scheme_from_document(opening_document()), body)

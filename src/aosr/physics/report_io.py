@@ -51,7 +51,7 @@ from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.plan_zones import ZONE_ID_CHARS, ZONE_SEPARATOR
 from aosr.geometry.shoebox import Point, Wall
 from aosr.physics.report_measured import MeasuredSeam
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
 from aosr.physics.report_path_output import (
     PathFurnitureMaterial as PathFurnitureMaterial,
@@ -59,35 +59,19 @@ from aosr.physics.report_path_output import (
     PathRow as PathRow,
     PathTableSection as PathTableSection,
 )
-from aosr.physics.report_facts import (
-    FactsModel as _FactsModel,
-    EMPTY_UNLESS,
-    coordinate_object_facts,
-    EMPTY_WHEN,
-    F_S_REFERENCE,
-    FEM,
-    FRACTION,
-    INTERFERENCE,
-    LATE,
-    MIXED,
-    MIXED_TOTAL,
-    ORDER_K,
-    REFLECTED,
-    NO_BASIS_COUNT,
-    NO_BASIS_NAMES,
-    NO_BASIS_RANGE,
-    NO_BASIS_TEXT,
-    NOT_MEASURED,
-    RELATIVE,
-    FieldFacts,
-    facts,
+from aosr.geometry.report_facts import (
+    FactsModel as _FactsModel, EMPTY_UNLESS, coordinate_object_facts, EMPTY_WHEN, NO_BASIS_COUNT, NO_BASIS_NAMES,
+    NO_BASIS_RANGE, NO_BASIS_TEXT, NOT_MEASURED, FieldFacts, facts,
 )
-from aosr.physics.report_source import (
+from aosr.physics.report_facts import (
+    F_S_REFERENCE, FEM, FRACTION, INTERFERENCE, LATE, MIXED, MIXED_TOTAL, ORDER_K, REFLECTED, RELATIVE,
+)
+from aosr.geometry.report_source import (
     SourceCurveParameters,
     SourceModelSection,
 )
-from aosr.physics.source_directivity import speaker_axis
-from aosr.physics.report_validation import (
+from aosr.geometry.source_axis import speaker_axis
+from aosr.geometry.report_validation import (
     _reason_or_value,
 )
 

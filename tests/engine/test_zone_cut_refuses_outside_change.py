@@ -17,7 +17,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from aosr.gui.zone_edit import CutBox, ZoneCutError, _freed_source, cut_wall, zone_edit_routes
-from aosr.physics.zone_fill import Box
+from aosr.geometry.zone_fill import Box
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._zone_symmetry_room import symmetry_document
 from tests.engine.test_gui_browser import _open, _serve, browser as browser

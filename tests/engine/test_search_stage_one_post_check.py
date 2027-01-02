@@ -349,7 +349,7 @@ def test_interrupt_on_first_write_closes_as_stopped(tmp_path: Path, monkeypatch:
 def test_plan_room_seat_says_not_supported_and_is_not_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # #1403：模態診斷只會算長方形。試算 8 換成帶平面的方案（細算結果裡的方案跟方案檔同一份），
     # 那一席照實寫還不支援、不開子行程、不算失敗；其餘三席照舊診斷。
-    from aosr.reporting.scheme import Scheme, load_scheme as load
+    from aosr.scoring.scheme import Scheme, load_scheme as load
     from aosr.search import stage_one_post_check as post_check
     from aosr.search.stage_one_refine_record import read_stage_one_refined_result as read
     store = prepared(tmp_path, monkeypatch)

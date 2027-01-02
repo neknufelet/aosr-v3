@@ -33,7 +33,7 @@ from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
     PresetMaterial, SearchMaterials, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
 )
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.reporting.scheme_coordinates import (
     PairInputs, scheme_absent_patches, scheme_narrow_patches, scheme_patch_keys, scheme_points, wall_materials_from_inputs,
 )

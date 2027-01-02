@@ -20,7 +20,7 @@ from aosr.config.quality_targets import SettingEntry, load_quality_targets
 from aosr.config.frequency_axis import GEOMETRIC_LANE_FREQUENCIES_HZ, LowFrequencyAxis, planned_band_points
 from aosr.config.paths import config_path
 from aosr.physics import report_io
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.reflection_window import build_reflection_window
 from aosr.physics.report_path_table import build_path_table

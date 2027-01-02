@@ -15,12 +15,12 @@ from aosr.geometry.patch_keys import boundary_patches
 from aosr.geometry.plan_zones import ZoneCell, zone_layer
 from aosr.physics import report_io
 from aosr.physics.fem_helmholtz import Impedance
-from aosr.physics.report_plan import RoomPlan, ordered_corner_zones
-from aosr.physics.report_surfaces import mesh_partitions
+from aosr.geometry.report_plan import RoomPlan, ordered_corner_zones, effective_plan, plan_limits
+from aosr.geometry.report_surfaces import mesh_partitions
 from aosr.physics.fem_reduced import export_plan_operators, export_room_operators
 from aosr.physics.full_operators import FullOperators
 from aosr.reporting.physics_identity import physics_identity
-from aosr.reporting.scheme import Scheme, effective_plan, plan_limits
+from aosr.scoring.scheme import Scheme
 # 喇叭與座位座標的正本在 scheme_coordinates（#2208 K1）；舊讀者照舊從這裡拿得到。
 from aosr.reporting.scheme_coordinates import scheme_points as scheme_points
 from aosr.reporting.stage_three_plan import corner_rows

@@ -22,7 +22,7 @@ from aosr.geometry.shoebox import Point
 from aosr.gui.input_setup import default_furniture
 from aosr.physics.finite_reflector import finite_size_energy
 from aosr.physics.furniture_paths import Furniture, furniture_path_amplitude, single_bounce_furniture_paths
-from aosr.reporting.scheme import RoomPlacement, Scheme, absolute_furniture
+from aosr.scoring.scheme import RoomPlacement, Scheme, absolute_furniture
 from aosr.search import layout
 from aosr.search.layout_settings import LayoutSettings
 from aosr.search.ledger import LedgerRowV2

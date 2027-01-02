@@ -4,7 +4,7 @@ import pytest
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics.report_path_output import PathRow, PathTableSection
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.direction_zones import zone_limits
 from aosr.search.placement_stability_events import baseline_boundary_distances, furniture_events
 from tests.engine._placement_stability_cases import scheme

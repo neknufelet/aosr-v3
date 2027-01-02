@@ -33,7 +33,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
 from aosr.reporting.evaluation import purpose_settings
 from aosr.reporting.physics_identity import physics_identity
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 from aosr.search.report import build_report, render_text
 from aosr.search.refine_run import refine_search, refinement_status
 from aosr.search.run import Compute, SearchStatus, _write_status, resume_search, start_search

@@ -12,7 +12,7 @@ from aosr.materials.construction_models import ConstructionNote
 from aosr.physics.report_measured import MeasuredSeam, SeamValues
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.result import PairResult, SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine.test_gui_problem_text import ENGLISH
 from tests.engine.test_measured_reporting import document
 from tests.engine.test_measured_web_input import floor

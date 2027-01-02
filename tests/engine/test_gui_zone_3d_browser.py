@@ -80,7 +80,8 @@ def _canvas(picture: Locator) -> tuple[float, float]:
 def _cut_floor_schemes() -> tuple[object, object]:
     """回傳（整片地板貼層的切角房, 同房型純固定阻抗）：3×2 m 房切 0.6×0.6 m 後左角。"""
     from aosr.materials.construction_models import ConstantImpedance
-    from aosr.reporting.scheme import RoomPlan, Scheme
+    from aosr.geometry.report_plan import RoomPlan
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zone_result_cases import mounted
     from tests.engine._zoned_report_cases import small_scheme
 
@@ -161,7 +162,7 @@ def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
     from aosr.gui.build_list import build_list
     from aosr.gui.zone_result import derive_baseline
     from aosr.materials.library import builtin_entries
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine.test_gui_browser import _save
     from tests.engine.test_stage_two_plan_room import _run
 
@@ -207,7 +208,8 @@ def test_cut_corner_floor_patch_clips_to_outline_in_zone_3d_and_result(
 
 def test_inset_side_wall_zone_in_3d_follows_true_wall_endpoints(tmp_path: Path, browser: Browser) -> None:
     """4a 07（斜邊端點）：左牆前端內推 0.4 m（真端點 (0,0.4)–(3,0)），03 分區 3D 畫法與點選都照真端點。"""
-    from aosr.reporting.scheme import RoomPlan, Scheme
+    from aosr.geometry.report_plan import RoomPlan
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zoned_report_cases import small_scheme
 
     none = {"along_end_m": 0.0, "along_side_m": 0.0}
@@ -259,7 +261,8 @@ def test_inset_side_wall_zone_in_3d_follows_true_wall_endpoints(tmp_path: Path, 
 
 def test_zero_area_point_touch_zone_is_not_created_or_focusable_in_zone_3d(tmp_path: Path, browser: Browser) -> None:
     """4a 07（零面積）：切角線 x−y=2.5、分區 x=2.75–3 與 y=0–0.25 只碰到一點，03 3D 不建多邊形、不能 Tab 進去選。"""
-    from aosr.reporting.scheme import RoomPlan, Scheme
+    from aosr.geometry.report_plan import RoomPlan
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zoned_report_cases import small_scheme
 
     origin = small_scheme(zoned=True)
@@ -312,7 +315,8 @@ def _build_lists_for_fake_wall_test(
     from aosr.gui.build_list import build_list
     from aosr.gui.zone_result import Baseline, BaselineZone, derive_baseline
     from aosr.materials.library import builtin_entries
-    from aosr.reporting.scheme import RoomPlan, Scheme
+    from aosr.geometry.report_plan import RoomPlan
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zone_result_cases import mounted, original_x0
 
     raw_treated, raw_plain = _cut_floor_schemes()
@@ -370,7 +374,7 @@ def test_clipped_or_unavailable_zone_does_not_draw_fake_box_patch_in_result_summ
     from typing import cast
     from aosr.config.capabilities import load_capabilities
     from aosr.config.paths import config_path
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine.test_gui_browser import RUN_ID, _save
     from tests.engine.test_stage_two_plan_room import _run
 

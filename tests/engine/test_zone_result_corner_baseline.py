@@ -16,7 +16,8 @@ from aosr.gui.zone_construction import resolve_original_walls
 from aosr.gui.zone_result import Baseline, BaselineRefused, derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._zone_result_cases import mounted, original_x0
 from tests.engine._zoned_report_cases import small_scheme
@@ -199,7 +200,7 @@ def test_a_slanted_wall_that_follows_its_side_wall_is_counted_once() -> None:
     總面積要等於逐區面積加起來，不另列斜牆。"""
     from aosr.gui.build_list import build_list
     from aosr.gui.zone_areas import zone_areas
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
     base = small_scheme(zoned=True)
     document = base.model_dump(mode="json")
     zones = document["scene"]["surface_zones_by_wall"]

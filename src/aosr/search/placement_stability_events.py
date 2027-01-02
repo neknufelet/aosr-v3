@@ -15,7 +15,7 @@ from aosr.config.quality_targets import QualityPurpose
 from aosr.geometry.furniture import FaceDirection, FurnitureBox, PanelFace, Vec3, face_name
 from aosr.reporting.furniture_layout import furniture_boxes
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.direction_zones import zone_limits
 
 

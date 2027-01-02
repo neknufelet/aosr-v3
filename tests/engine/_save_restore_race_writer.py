@@ -13,7 +13,7 @@ from pathlib import Path
 from aosr.gui import scheme_store, zone_design
 from aosr.gui.__main__ import hold_data_folder
 from aosr.gui.zone_design import DesignSettings, design_files, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import rectangle_document, recut_ceiling
 
 NAME = "together"

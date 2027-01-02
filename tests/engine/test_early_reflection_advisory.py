@@ -23,7 +23,7 @@ from aosr.reporting.early_reflection_footprint import (
     Ellipse, Ring, contains, intersection, panel_fits, panel_shift_m, rectangle,
 )
 from aosr.reporting.physics_identity import physics_import_closure
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.reflections import WINDOW_KEY
 from tests.engine import _scoring_source_model_control as control
 from tests.engine._zone_tally_room import Case, eight_faces, four_corners

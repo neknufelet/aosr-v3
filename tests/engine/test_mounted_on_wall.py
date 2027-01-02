@@ -25,7 +25,7 @@ from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import (
     AirLayer, Assembly, ConstantImpedance, ConstructionNote, MeasuredImpedance, MeasuredImpedancePoint, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._surface_zone_cases import ASSEMBLY, NEW, zone_document
 from tests.engine.test_transfer_matrix_reference import GRADIENT_ABS, GRADIENT_REL, IMPEDANCE_ABS, REFERENCE_REL
@@ -305,7 +305,7 @@ def test_wall_notes_have_their_own_layer_numbers_and_show_as_wall(tmp_path: Path
     from aosr.physics.report_io import ReportInput, ReportOutput
     from aosr.reporting.result import SchemeResult
     from aosr.physics.report_measured_text import construction_note_lines
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
     from aosr.physics.wall_surfaces import merge_construction_notes
 
     cases = _note_cases(tmp_path)
@@ -386,7 +386,7 @@ def test_construction_note_lines_accepts_input_without_plan_attribute(tmp_path: 
     from aosr.geometry.shoebox import Wall
     from aosr.physics.report_io import ReportInput
     from aosr.physics.report_measured_text import construction_note_lines
-    from aosr.physics.report_surfaces import WholeWallZone
+    from aosr.geometry.report_surfaces import WholeWallZone
 
     material, notes = _note_cases(tmp_path)["fill"]
     zones = {wall.wall_name(): (WholeWallZone(area="whole_wall", material=material if wall is Wall.X0 else
@@ -435,8 +435,8 @@ def test_plain_summary_and_report_codes_for_mounted_wall() -> None:
     """網頁白話摘要不外露代號、原牆也寫出來；能力分類照原牆走；小松提醒看新增層與原牆。"""
     from aosr.geometry.shoebox import Wall
     from aosr.gui.problem_text import PATH_WORDS, material_form_spec, material_summary
-    from aosr.physics.report_research_text import komatsu_research_notice
-    from aosr.physics.report_surfaces import WholeWallZone, report_materials_code
+    from aosr.geometry.report_research_text import komatsu_research_notice
+    from aosr.geometry.report_surfaces import WholeWallZone, report_materials_code
 
     adapter: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
     porous = {"kind": "porous", "thickness_m": 0.05, "flow_resistivity_pa_s_m2": 19100.0, "material_class": "fibrous"}

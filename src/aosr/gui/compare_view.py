@@ -34,10 +34,10 @@ from aosr.reporting.furniture_display import furniture_material_lines
 from aosr.gui.problem_text import field_name, fixed_material_summary, wall_zone_rows
 from aosr.gui.wall_words import wall_words
 from aosr.gui.compare_plan import ScatteringCell, ZoneCell, collect_plan, plan_missing_text
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.gui.result_view import CategoryView, FrequencyResponse, LABELS, ResultView, ViewModel
 from aosr.gui.run_names import display_name
-from aosr.reporting.scheme import RoomPlacement, Scheme
+from aosr.scoring.scheme import RoomPlacement, Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.reflections_cost import comparison_support
 from aosr.scoring.ranking_models import NotComparableRow, RankableRow, RankingResult

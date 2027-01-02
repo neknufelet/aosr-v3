@@ -13,7 +13,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials import catalog_absorption
 from aosr.physics import late_decay, late_energy
 from aosr.physics.geometric_lane import solve_geometric_lane
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.wall_surfaces import impedance_absorption_rows
 from aosr.physics.furniture_scene import furniture_absorption_area_m2, furniture_adjusted_absorption
 from aosr.physics.crossover import _room_measures

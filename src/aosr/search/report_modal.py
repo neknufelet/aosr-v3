@@ -20,7 +20,7 @@ from aosr.search.modal_record import (
 )
 from aosr.search.run import SearchStatus
 from aosr.search.store import FROZEN, SearchStore
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 class ModalReport(BaseModel):

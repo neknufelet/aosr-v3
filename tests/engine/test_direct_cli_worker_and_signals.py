@@ -37,7 +37,7 @@ from aosr.gradient.result_documents import (
 )
 from aosr.gradient.search_steps import GradientProblem, start_search
 from aosr.gui.gradient_progress import search_now
-from aosr.reporting.scheme import scheme_from_document
+from aosr.scoring.scheme import scheme_from_document
 from aosr.runtime import child_process_env, configure_jax
 from aosr.scoring.ranking import CandidateStatus
 from tests.engine import _direct_engine_cases as case

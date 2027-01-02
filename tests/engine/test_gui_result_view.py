@@ -760,7 +760,7 @@ def test_labels_have_no_bare_english_abbreviation() -> None:
 def test_point_names_follow_direction_relative_to_primary(result: SchemeResult) -> None:
     """4a 13：座位名照 direction_relative_to_primary（相對主位方向），不照 receiver_id。"""
     from aosr.gui.result_view import _point_names
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     document = result.scheme.model_dump(mode="json")
     for point in document["receiver_set"]["points"]:

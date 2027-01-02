@@ -11,7 +11,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, Field, model_validator
 
 from aosr.reporting.result import PlacementShiftName, PurposeSettings
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem
 from aosr.search.constraints import Violation
 from aosr.search.crossover_record import RowStamp

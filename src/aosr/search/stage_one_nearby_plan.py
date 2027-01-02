@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import layout
 from aosr.search.labels import COUNT_REASONS
 from aosr.search.layout_settings import LayoutSettings, Span

@@ -22,7 +22,7 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.geometry.shoebox_mesh import generate_shoebox_mesh
 from aosr import runtime
 from aosr.physics import fem_helmholtz, fem_sweep_systems, geometric_lane, three_lane_report
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics import three_lane_report_batch
 from aosr.physics.late_decay import LateDecayBand, LateDecayResult
 from aosr.physics.late_energy import LateEnergyInputs, LateEnergyOrderResult, solve_late_energy_by_order

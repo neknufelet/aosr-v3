@@ -9,7 +9,7 @@ import pytest
 
 from aosr.geometry.shoebox import WALL_SEQUENCE_ORDER, Point, Room, Wall
 from aosr.physics import report_io
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.report_path_table import PathTableData, build_path_table
 from aosr.physics.room_path_output import _human_table
 from aosr.scoring.channel_matching_reflections_contract import ReflectionSide

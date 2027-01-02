@@ -111,7 +111,7 @@ def test_cuda_case_has_live_deadline_and_reaps_a_stuck_child(
 
 def test_current_stage_one_saved_result_survives_source_scheme_name(tmp_path: Path,
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search.stage_one_refine_record import read_stage_one_refined_result
     from tests.engine.test_stage_one_shortlist import _finished
     store = _finished(tmp_path, monkeypatch, budget=3, top_n=1)

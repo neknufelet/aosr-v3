@@ -13,11 +13,11 @@ from aosr.config.frequency_axis import GEOMETRIC_REPORT_OCTAVE_CENTERS_HZ, LowFr
 from aosr.config.quality_targets import load_quality_targets
 from aosr.geometry.shoebox import Point
 from aosr.physics.report_io import CapabilitySection, ReportOutput, SceneSection, TopFields
-from aosr.physics.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection, SourceModelSpec
 from aosr.physics.reflection_screen import ReflectionScreen, WallPairRow
 from aosr.physics.third_octave_decay import ThirdOctaveDecay
 from aosr.reporting.result import PairResult, ResultOrigin, SchemeResult, Timings
-from aosr.reporting.scheme import Scheme, expected_pairs, pair_input_document
+from aosr.scoring.scheme import Scheme, expected_pairs, pair_input_document
 from aosr.scoring.ranking_models import CandidateStatus, ExternalAcceptance
 from aosr.scoring.recommendation import NotFinalReason, RecommendationStatus, ReviewStatus
 from aosr.search.run import CandidateJob, ComputedCandidate, SearchStatus

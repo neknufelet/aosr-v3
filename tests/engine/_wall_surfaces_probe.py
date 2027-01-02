@@ -30,7 +30,7 @@ from aosr.physics.crossover import eyring_t60_by_band
 from aosr.physics.geometric_lane import solve_geometric_late_energy
 from aosr.physics.late_decay import DecayRangeError, solve_late_decay
 from aosr.physics.late_energy import LateEnergyInputs, LateEnergyOrderResult
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics import three_lane_report as report
 from aosr.physics import three_lane_report_batch as batch
 from aosr.physics.wall_surfaces import wall_surface_response

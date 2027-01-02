@@ -61,9 +61,9 @@ from aosr.gui.problem_text import checked_scheme
 from aosr.gui.proc_locks import has_flock, read_proc_locks
 from aosr.materials.construction_models import MountedOnWall, SurfaceMaterial
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import CornerName, ordered_corner_zones
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import CornerName, ordered_corner_zones
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 
 _LOG = logging.getLogger(__name__)
 # 存檔失敗時給人看的原因（審查 A-4 L1）：原始錯誤是英文、帶伺服器上的路徑，只進日誌；沒列的一律「寫檔失敗」。

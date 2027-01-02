@@ -18,8 +18,8 @@ from aosr.gui.room_search import RoomSearchRefused, adopt_room, stage_one_snapsh
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import builtin_entries
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_walls import refit_walls
 from aosr.reporting.validation import SchemeProblem
 from aosr.search.store import SearchStore
@@ -175,7 +175,7 @@ def test_adopt_route_refuses_door_overlapping_03_zone_without_deleting(
     """門窗挪過去蓋到 03 分區：不裁切、不刪分區，走正式路由回 4xx 白話錯誤。"""
     from aosr.materials import library
     from aosr.materials.library import FixedEntry
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
 
     base = _zoned_user_scheme(with_plan=True)
     doc = base.model_dump(mode="json")
@@ -816,7 +816,7 @@ def test_adopt_refuses_when_corner_would_save_another_material_than_the_search_u
 def test_adopt_twice_on_a_single_blank_material_wall_never_refuses_its_own_fills() -> None:
     """sol 審第八輪找碴第 6 條：側牆只有一種空白材質（1200）、門不到頂。先採用長 0.5 m 的房（門往後挪、補出新空隙），
     再從那一份採用四角各切 0.6 的房（門挪回來）：兩次都要成功，不准把上一次自動補的區當成使用者自己切的而拒絕。"""
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
 
     low: dict[str, object] = {"kind": "constant_impedance", "impedance_pa_s_m": 1200.0}
     doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")
@@ -903,7 +903,7 @@ def _rectangle_candidate(user: Scheme, room: Room) -> Scheme:
 def test_adopt_taller_room_keeps_a_03_layer_that_grows_with_the_wall() -> None:
     """sol 第二次最後複查：房間加高、門不動，貼到天花板的 03 貼層照 01 調整尺寸跟著加高；那不是採用補出的空白，
     不准拿去跟搜尋的空白底材比而拒絕。"""
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
     from tests.engine.test_gui_room_search import _mounted_layer
 
     doc = _zoned_user_scheme(with_plan=False).model_dump(mode="json")

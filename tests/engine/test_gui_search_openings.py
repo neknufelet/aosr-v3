@@ -15,7 +15,7 @@ from aosr.gui.search_openings import (
 )
 from aosr.gui.material_editor import user_library_path
 from aosr.materials.library import builtin_entries
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from tests.engine._placement_ui_cases import opening_document, write_scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine.test_gui_search_jobs import NAME, _body, _jobs

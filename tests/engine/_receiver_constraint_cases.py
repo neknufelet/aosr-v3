@@ -1,5 +1,5 @@
 """座位硬限制的手寫題目；方案與座標不讀真實專案。"""
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
 
 

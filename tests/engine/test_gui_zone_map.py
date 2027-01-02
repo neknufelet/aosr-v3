@@ -15,7 +15,7 @@ from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
 from aosr.gui.zone_edit import EDGE_MERGE_TOL
 from aosr.gui.zone_map import section_layers
 from aosr.materials.construction_models import Assembly, ConstantImpedance
-from aosr.physics.zone_fill import FILL_PREFIX
+from aosr.geometry.zone_fill import FILL_PREFIX
 from tests.engine._plan_page import plan_page
 from tests.engine._direct_gui_cases import _direct_data
 from tests.engine._gradient_gui_cases import NAME, _jobs, _scheme
@@ -155,7 +155,7 @@ def test_a_finished_product_the_family_already_covers_is_not_listed(tmp_path: Pa
 def test_a_fixed_zone_whose_library_entry_was_deleted_is_still_drawn_as_fixed(tmp_path: Path) -> None:
     """逐塊審主線第五步 Astra 5b 5-19：固定區的設計設定記著 replaced_entry（那一塊是材料庫哪一筆直接取代牆面的），方案存的是
     那一份實測板；材料庫刪掉那一筆之後，修前圖上認不出它、畫成保留原牆。"""
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._surface_zone_cases import NEW
     from tests.engine._gradient_gui_cases import _scheme_document
 

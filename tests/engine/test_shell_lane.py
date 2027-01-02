@@ -27,7 +27,7 @@ from aosr.physics.amplitude import Materials
 from aosr.physics.geometric_lane import solve_geometric_lane
 from aosr.physics import late_energy
 from aosr.physics.late_energy import LateEnergyInputs, solve_late_energy_by_order
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import image_source_paths
 from aosr.physics.shell_geometric_lane import (
     Retention, ShellAcoustics, prepare_shell_acoustics, scattered_path_pressures, solve_shell_early_lane,

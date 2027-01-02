@@ -31,7 +31,7 @@ from aosr.config.capabilities import (
 )
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Wall
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from tests.conftest import GitSandbox
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials
 

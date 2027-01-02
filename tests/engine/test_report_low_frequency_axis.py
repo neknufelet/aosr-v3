@@ -33,7 +33,7 @@ from aosr.config.frequency_axis import (
 )
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import report_io, report_output, three_lane_report, three_lane_report_batch
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.three_lane_report import ReportCapability
 from aosr.physics.crossover import CrossoverWeights
 from aosr.physics.geometric_lane import GeometricEarlyResult, GeometricLaneResult

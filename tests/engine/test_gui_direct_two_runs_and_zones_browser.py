@@ -22,7 +22,7 @@ from aosr.gui.gradient_cards import UNCOUNTED_TEXT
 from aosr.gui.gradient_jobs import LaunchFailed
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.materials.library import LibraryEntry, dump_user_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._direct_gui_cases import (
     JOBS, DirectRaces, _direct_computing, _direct_data, _direct_ended, _direct_folder, _direct_jobs, _direct_open, _direct_press,

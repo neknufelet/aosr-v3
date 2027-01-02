@@ -8,7 +8,7 @@ import pytest
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState, RoomGroup
 from aosr.reporting.modal_lookup import save_diagnosis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.modal_record import ModalRole, ModalSummary, write_summary
 from aosr.search.report_modal import modal_report, modal_text
 from tests.engine._modal_cases import sample
@@ -220,7 +220,7 @@ def test_kept_diagnosis_drops_stale_same_placement_marker(tmp_path: Path, monkey
 
     照抄會寫出錯的「與 搜尋第一名 同擺位」，報告還會以為是複本、不印細算第一名的診斷內容。
     """
-    from aosr.reporting.scheme import load_scheme
+    from aosr.scoring.scheme import load_scheme
     from aosr.search import modal_attach
     from aosr.search.modal_attach import AttachmentRecorded, attach_modal
     from aosr.search.modal_record import read_summary

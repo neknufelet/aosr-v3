@@ -8,7 +8,7 @@
 from datetime import date
 
 from aosr.config.quality_targets import QualityTargets
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankableRow, RankingContext, rank_candidates
 from aosr.search.sampler import Excluded, Outcome, RankingZone, Scored

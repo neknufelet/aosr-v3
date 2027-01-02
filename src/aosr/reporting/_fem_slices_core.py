@@ -34,9 +34,9 @@ from aosr.geometry.plan_zones import ZoneCell, corner_partition_problem, corner_
 from aosr.physics.plan_corner_impedances import own_normal_impedance
 from aosr.physics.plan_linings import LiningLayer, LiningSheet, MediumKind, PlanLining, room_linings
 from aosr.physics.wall_surfaces import wall_normal_impedances, zoned_wall_normal_impedances
-from aosr.physics.report_surfaces import mesh_partitions
-from aosr.physics.report_plan import ordered_corner_zones, shell_snap_m
-from aosr.reporting.scheme import RoomPlan, Scheme, effective_plan, plan_limits
+from aosr.geometry.report_surfaces import mesh_partitions
+from aosr.geometry.report_plan import ordered_corner_zones, shell_snap_m, RoomPlan, effective_plan, plan_limits
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.scheme_inputs import FurnitureGate, checked_inputs
 
 FROZEN = ConfigDict(frozen=True, extra="forbid")

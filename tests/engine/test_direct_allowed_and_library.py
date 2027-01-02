@@ -40,7 +40,7 @@ from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.search_library import SNAPSHOT_FILE, LibraryPreset, MaterialsRefused, PresetMaterial, SearchMaterials, fixed_candidates
 from aosr.reporting.calculation_fingerprint import calculation_fingerprint
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.reporting.scheme_coordinates import scene_with_materials
 from aosr.runtime import double_precision
 from tests.engine import _direct_engine_cases as case

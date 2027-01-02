@@ -11,7 +11,7 @@ from aosr.config.precision_contracts import default_precision_contracts_path
 from aosr.gui import reference_only, zone_areas
 from aosr.physics import report_io
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.search import report_comparison, stage_one_post_check
 from aosr.search.run import CandidateJob, SearchStatus

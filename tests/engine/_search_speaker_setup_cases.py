@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import cast
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout_settings import LayoutSettings
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore

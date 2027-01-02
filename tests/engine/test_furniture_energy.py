@@ -14,9 +14,10 @@ from aosr.physics.furniture_scene import furniture_pressure_with_directivity
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult, GeometricLaneResult, average_geometric_lane_to_bands_with_dense_early, solve_geometric_early_lane, solve_geometric_lane,
 )
-from aosr.physics.report_source import SourceModelSpec, directivity_to_apply
+from aosr.geometry.report_source import SourceModelSpec, directivity_to_apply
 from aosr.physics.room_paths import image_source_paths
-from aosr.physics.source_directivity import SourceModel, apply_pressure_factor
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import apply_pressure_factor
 from tests.engine import _furniture_energy_cases as case, _furniture_third_order_case as third
 
 

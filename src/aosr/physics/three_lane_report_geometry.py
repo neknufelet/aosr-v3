@@ -8,15 +8,15 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstructionNote, SurfaceMaterial
 from aosr.physics.wall_reflections import lane_reflection_sources
 from aosr.physics.wall_surfaces import ZoneAbsorption, zoned_wall_surface_response
-from aosr.physics.report_surfaces import WallScattering, ZonesByWall
+from aosr.geometry.report_surfaces import WallScattering, ZonesByWall
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult, GeometricLaneResult, solve_geometric_early_lane, solve_geometric_lane,
 )
 from aosr.physics.furniture_scene import FurnitureLaneInputs, FurnitureReportInputs, furniture_lane_inputs
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.late_energy import LateEnergyOrderResult
 from aosr.physics.shared_normal_rows import SharedNormalRows, share_normal_rows
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.physics.three_lane_report_materials import _scattering_by_name
 
 

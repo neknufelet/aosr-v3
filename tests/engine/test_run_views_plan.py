@@ -20,7 +20,7 @@ from aosr.reporting import run_views, run_views_plan, scheme_cli
 from aosr.reporting.result import SchemeResult
 from aosr.reporting.run_views import REFLECTION_WINDOW_MS, ReflectionPath, RunViews, build_views
 from aosr.reporting.run_views_field import FieldSolve
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine.test_scheme_pipeline import _scheme

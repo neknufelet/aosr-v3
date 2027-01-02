@@ -98,7 +98,7 @@ def test_the_whole_face_waits_for_the_verdict_before_leaving_out_a_designed_wind
 
     from aosr.gui.zone_design import DesignSettings, write_design
     from aosr.materials.library import fixed_surface
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._construction_cases import construction
 
     window_doc = construction("air", "door_window", id="studio_window", label="自編隔音窗")

@@ -18,7 +18,7 @@ from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.materials.construction_diff import build_template, surface_impedance_from_parameters
 from aosr.physics.late_energy import LateEnergyOrderBand, LateEnergyOrderResult
 from aosr.geometry.shoebox import Point
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.physics.furniture_scene import FurnitureLaneInputs
 from aosr.physics.wall_reflections import WallReflectionSources
 from aosr.physics import amplitude_jax as aj

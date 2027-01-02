@@ -15,9 +15,9 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import WHOLE_WALL_KEY
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-from aosr.physics.report_plan import corner_widths, ordered_corner_zones
-from aosr.physics.report_surfaces import WallScattering, wall_scattering
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import corner_widths, ordered_corner_zones
+from aosr.geometry.report_surfaces import WallScattering, wall_scattering
+from aosr.scoring.scheme import Scheme
 
 
 def _number(value: float) -> str:

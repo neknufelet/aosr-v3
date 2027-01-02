@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore

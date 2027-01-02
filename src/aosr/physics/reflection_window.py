@@ -42,7 +42,7 @@ from aosr.physics.room_paths import (
     SUPPORTED_MIN_ORDER,
     image_source_paths,
 )
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 
 if TYPE_CHECKING:
     from aosr.physics.plan_report_paths import PlanImpedance

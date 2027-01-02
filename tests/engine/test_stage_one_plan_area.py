@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 from aosr.search.layout import PLAN_QUANTITIES
 from aosr.search.stage_one_selection import _area_control, trial_floor_area
 from aosr.search.stage_one_selection_contract import SelectionSeat

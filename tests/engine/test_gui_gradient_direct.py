@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import time
 import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple, cast
 
 import httpx
@@ -22,6 +24,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from aosr.config.paths import config_path
+from aosr.gui import gradient_jobs
 from aosr.gui.app import GuiSettings, create_app
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._finish_page_case import ROOM
@@ -80,6 +83,13 @@ def page(tmp_path: Path) -> Iterator[Page]:
 
     with _served(one_room(tmp_path), FakeLauncher()) as found:
         yield found
+
+
+@pytest.fixture
+def stopped_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """工作檢視讀的鐘停在這一刻：「跑了幾秒」每次請求現算、取整秒，拿兩次請求比整筆的題目不停鐘就會跨秒偶發紅（#2219）。"""
+    now = time.time()
+    monkeypatch.setattr(gradient_jobs, "time", SimpleNamespace(time=lambda: now))
 
 
 def _single(answer: httpx.Response) -> Record:
@@ -217,7 +227,7 @@ def test_the_same_search_from_another_preview_joins_the_running_one(page: Page) 
 def _change_scheme(page: Page) -> None:
     from tests.engine._direct_case import scheme_document
 
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     document = scheme_document(scheme_id=ROOM, bare=True)
     cast(dict[str, dict[str, float]], document["scene"])["scattering_by_wall"]["floor"] = 0.4
@@ -632,6 +642,7 @@ def test_one_damaged_record_closes_only_itself(page: Page, version: str, kind: s
         assert {found["job_id"] for found in page.client.get(JOBS, headers=VIEW).json()["jobs"]} == {OLD, opened.json()["job_id"]}
 
 
+@pytest.mark.usefixtures("stopped_clock")
 @pytest.mark.parametrize("broken", ("離開碼檔", "兩個搜尋資料夾"))
 @pytest.mark.parametrize("version", ("舊", "直解"))
 def test_a_broken_companion_closes_only_its_own_job(page: Page, version: str, broken: str) -> None:
@@ -671,6 +682,7 @@ def test_a_damaged_record_with_a_live_service_still_keeps_the_door_closed(page: 
     assert page.launcher.launched == [] and page.opened() == [OLD]
 
 
+@pytest.mark.usefixtures("stopped_clock")
 @pytest.mark.parametrize("version", ("舊", "直解"))
 def test_a_record_naming_another_job_never_speaks_for_it(page: Page, version: str) -> None:
     """紀錄裡寫的是另一份好好的工作的代號：它照自己資料夾的名字列成動不了的一筆，那一份不受影響、不重複、不多出權限。"""
@@ -712,6 +724,7 @@ def _unreadable(path: Path, how: str) -> Iterator[None]:
             kept.rename(path)
 
 
+@pytest.mark.usefixtures("stopped_clock")
 @pytest.mark.parametrize("how", ("沒有權限", "被資料夾佔走"))
 @pytest.mark.parametrize("version", ("舊", "直解"))
 def test_an_unreadable_exit_record_stays_with_its_own_job(page: Page, version: str, how: str) -> None:
@@ -763,6 +776,7 @@ def test_an_unreadable_exit_record_never_opens_a_second_service(page: Page) -> N
             assert page.start(shown).json()["job_id"] == job_id and len(page.launcher.launched) == 1
 
 
+@pytest.mark.usefixtures("stopped_clock")
 @pytest.mark.parametrize("version", ("舊", "直解"))
 def test_impossible_finish_times_leave_the_time_out(page: Page, version: str) -> None:
     """兩步的結束時間都大得離譜，各自是合法的數字、加起來就超出範圍：那一份的時間寫不知道，清單與預覽照常。"""
@@ -788,7 +802,7 @@ def test_impossible_finish_times_leave_the_time_out(page: Page, version: str) ->
 def _scheme(page: Page, change: Callable[[dict[str, list[Record]]], None], *searched: str) -> None:
     """改這一間的分區材料，``searched`` 那幾區（前牆的區名）交給搜尋。"""
     from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._direct_case import scheme_document
 
     document = scheme_document(scheme_id=ROOM, bare=True)
@@ -870,7 +884,7 @@ def test_other_walls_may_hold_any_supported_material(page: Page, change: Callabl
 
 def _zone(page: Page, **settings: object) -> None:
     from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     scheme = Scheme.model_validate_json((page.data_dir / "schemes" / f"{ROOM}.json").read_bytes())
     zone = ZoneDesign.model_validate({"mode": "search", **settings})

@@ -18,7 +18,7 @@ from aosr.config.paths import config_path
 from aosr.gui import gradient_exec
 from aosr.gui.gradient_jobs import GradientJobs
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._fake_launcher import FakeLauncher
 from tests.engine._furniture_cases import reference_document
 from tests.engine._surface_zone_cases import NEW, rectangle_document

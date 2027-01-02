@@ -26,7 +26,7 @@ from aosr.physics.geometric_early_jax import (
     GeometricEarlyJaxResult, GeometricEarlyTable, build_geometric_early_table, solve_geometric_early,
 )
 from aosr.physics.geometric_lane import GeometricEarlyResult, WallScattering, _scattering_rows
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.physics.wall_reflections import WallReflectionSources
 from aosr.physics.wall_surfaces import wall_path_impedances
 

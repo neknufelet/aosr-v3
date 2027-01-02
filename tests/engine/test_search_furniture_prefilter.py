@@ -4,7 +4,7 @@ import math
 import pytest
 
 from aosr.geometry.furniture import FurnitureBox
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._furniture_cases import cloud_item, document, relative_item
 from tests.engine._precision_contracts import contract_value
 from tests.engine.test_scheme_furniture import _validation_document

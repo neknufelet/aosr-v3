@@ -18,7 +18,7 @@ from aosr.config.paths import config_path
 from aosr.geometry.plan_walls import PlanFrame
 from aosr.geometry.shoebox import Point, Wall
 from aosr.materials.library import FixedEntry, builtin_entries, fixed_surface
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.run import ComputeFailed
 from aosr.search.settings import SearchSettings
 from aosr.search.stage_one_selection import select_stage_one_candidates
@@ -43,7 +43,7 @@ def _opening(entry_id: str) -> dict[str, object]:
 
 def three_axis_project(*, cut_m: float = 0.5) -> Scheme:
     """前牆是 x0：左牆（y0）一扇落地木門、右牆（yL）一扇窗、後牆（xL）一塊認不出的板；後牆兩角各切 ``cut_m``。"""
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
     project = stage.scheme()
     walls, room = project.scene.impedance_pa_s_per_m_by_wall, project.scene.room_m
     assert walls is not None

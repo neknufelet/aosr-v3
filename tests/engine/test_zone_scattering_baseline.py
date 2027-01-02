@@ -12,8 +12,8 @@ from aosr.reporting.scheme_coordinates import scene_with_materials
 from aosr.gui.zone_result import derive_baseline, original_walls
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone, wall_scattering_by_wall
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone, wall_scattering_by_wall
+from aosr.scoring.scheme import Scheme
 from aosr.scoring._six_category_build import _scattering_by_patch
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._zone_result_cases import design_scheme, original_x0

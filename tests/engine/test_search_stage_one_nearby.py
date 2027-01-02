@@ -19,7 +19,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point
 from aosr.reporting import fem_slices
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import StageOneResult, load_stage_one_result
 from aosr.reporting.stage_one_walls import uniform_absorption_shell_scheme
 from aosr.scoring.low_frequency_three_axis import score_three_axis

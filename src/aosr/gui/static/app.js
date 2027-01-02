@@ -333,7 +333,7 @@ function showFurnitureCoordinates(data) {
     }
   }
 }
-// 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 reporting/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
+// 主位與面向：面向＝兩喇叭中點相對主位、絕對值大的那一軸（同 scoring/scheme.py 的 project_facing），左方＝面向逆時針轉 90 度。
 // 預設照表單這一份；01 搜出來那一間（room_search.js）拿它那一份來問，圖上拖的家具才換得回表單的座標。
 function seatFrame(doc = scheme) {
   const ids = Object.fromEntries(doc.channel_group.channels.map(channel => [channel.role, channel.speaker_id]));

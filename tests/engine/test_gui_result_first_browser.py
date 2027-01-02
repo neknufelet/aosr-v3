@@ -269,7 +269,7 @@ def test_result_room_uses_speaker_setup_height_for_floorstanding_speakers(
         tmp_path: Path, browser: Browser, result: SchemeResult) -> None:
     """4a 22：落地喇叭（箱高 1.3 m、聲源高 0.9 m）的結果頁小 3D 標籤要在 1.3 m 箱頂之上，不退回書架 1.05 m。"""
     import math
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     doc = _scheme("wall-1").model_dump(mode="json")
     doc["source_model"] = "product_default"

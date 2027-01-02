@@ -22,7 +22,7 @@ from aosr.config.fem_lane import FEM_ELEMENTS_PER_WAVELENGTH, FEM_MESH_RANDOM_SE
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, SurfaceMaterial
 from aosr.physics import fem_helmholtz as fem, three_lane_report as report, three_lane_report_batch as batch
 from aosr.physics.report_io import SolverInputs
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.reporting.fem_slices import FemInputs, FemKey, fem_inputs
 from tests.engine._fem_shared_cases import small_scheme
 from tests.engine._solver_stand_in import StandInSolver

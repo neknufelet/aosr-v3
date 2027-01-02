@@ -16,7 +16,7 @@ from aosr.materials.construction_models import SurfaceMaterial
 from aosr.physics import report_io, three_lane_report
 from aosr.physics.reflection_screen import ReflectionScreen, ScreenPairs, build_reflection_screen, screen_wall_pairs
 from aosr.physics.report_io import ReportInput, ReportOutput, SolverInputs
-from aosr.physics.report_plan import RoomPlan
+from aosr.geometry.report_plan import RoomPlan
 from aosr.physics.plan_layer_materials import plan_wall_materials
 from aosr.physics.plan_report_paths import PlanImpedance, plan_impedance
 from aosr.physics.room_preparation import RoomPreparation
@@ -26,7 +26,7 @@ from aosr.physics.report_output import WallSeams, output_from_report, report_cap
 from aosr.physics.report_zone_seams import ZoneSeamTable, zone_measured_seams
 from aosr.physics.third_octave_decay import ThirdOctaveDecay, build_third_octave_decay
 from aosr.reporting.fem_slices import fem_inputs
-from aosr.reporting.scheme import Scheme, expected_pairs
+from aosr.scoring.scheme import Scheme, expected_pairs
 from aosr.reporting.validation import checked_scheme_inputs
 
 

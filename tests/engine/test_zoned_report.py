@@ -13,13 +13,13 @@ from aosr.config.air_absorption_environment import air_absorption_environment
 from aosr.physics.air_absorption import air_absorption_fraction
 from aosr.geometry.shoebox import Point, Room, Wall
 from typing import TypedDict
-from aosr.physics.report_source import SourceModelSpec
+from aosr.geometry.report_source import SourceModelSpec
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics import geometric_lane, late_energy, report_io, wall_surfaces
 from aosr.physics.amplitude import reflection_coefficient
 from aosr.physics.reflection_screen import build_reflection_screen
 from aosr.physics.room_paths import image_source_paths
-from aosr.physics.report_surfaces import WholeWallZone
+from aosr.geometry.report_surfaces import WholeWallZone
 from aosr.physics.wall_reflections import zoned_reflection_sources
 from aosr.reporting import scheme_cli
 from aosr.reporting.result import SchemeResult
@@ -154,7 +154,7 @@ def test_screen_area_averages_each_face_before_pair_product() -> None:
 def test_report_late_family_keeps_nonuniform_zone_distribution(with_furniture: bool) -> None:
     """抓正式報表晚期偷換為等效整面；家具時同一 ε 必須套到每區。"""
     from aosr.physics.three_lane_report_batch import _prepare_late_family
-    from aosr.physics.report_furniture import AbsoluteFurniture
+    from aosr.geometry.report_furniture import AbsoluteFurniture
     from aosr.physics.furniture_scene import furniture_absorption_area_m2
     inputs = report_io.load_input_document(pair(small_scheme(zoned=True, changed=True)), CAPABILITIES, DIRECTIVITY)
     furniture = (AbsoluteFurniture.model_validate(dict(furniture_id="table", kind="coffee_table", material="wood",

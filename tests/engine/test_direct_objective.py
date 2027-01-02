@@ -21,7 +21,7 @@ import pytest
 from numpy.typing import NDArray
 
 from aosr.config.frequency_axis import LowFrequencyAxis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring import _six_category_build
 from aosr.scoring.six_category_jax import SixCategoryArrays, SixCategoryConstants, six_category_costs
 from tests.engine import _six_category_jax_cases as cases
@@ -223,7 +223,7 @@ def test_single_precision_wrapper_and_impedances_do_not_know_the_reduced_model()
     """抓：顯卡包裝與四路阻抗又要求降階常數、裝置檔或報表。"""
     for name in ("six_category_gpu", "impedance_angles"):
         reached = _closure(f"aosr.gradient.{name}")
-        assert not {m for m in reached if m.startswith("aosr.reporting") or "surrogate" in m}, name
+        assert not {m for m in reached if m.startswith(("aosr.reporting", "aosr.scoring.scheme")) or "surrogate" in m}, name
         assert not {m for m in reached if ".fem_reduced" in m}, name
         assert "aosr.gradient.gpu" not in reached, name
 
@@ -232,7 +232,7 @@ def test_direct_objective_closure_is_pure_scoring() -> None:
     """抓：轉接點通到降階那一支、報表、找法、工作或求解器。"""
     reached = _closure("aosr.gradient.direct_objective")
     assert {m for m in reached if m.startswith("aosr.gradient.")} <= {"aosr.gradient.direct_objective", "aosr.gradient.six_category_gpu"}
-    assert not {m for m in reached if m.startswith(("aosr.reporting", "aosr.search", "aosr.gui")) or "surrogate" in m}
+    assert not {m for m in reached if m.startswith(("aosr.reporting", "aosr.scoring.scheme", "aosr.search", "aosr.gui")) or "surrogate" in m}
     assert not reached & {"aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_factor"}
     assert not {m for m in reached if ".fem_reduced" in m}
 

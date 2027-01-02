@@ -18,10 +18,10 @@ from aosr.materials.construction_models import ConstantImpedance, MountedOnWall,
 from aosr.materials.library import LibraryEntry, builtin_entries
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.scattering_defaults import MATERIAL_SCATTERING_DEFAULT_S
-from aosr.physics.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WallScattering, WholeWallZone, wall_scattering
+from aosr.geometry.report_plan import CornerMaterials, CornerName, PlanCornerMaterial, RoomPlan, plan_limits
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WallScattering, WholeWallZone, wall_scattering
 from aosr.geometry.zone_fill import is_fill_id
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.scoring.scheme import Scene, Scheme
 
 
 def opening_matcher(library: Sequence[LibraryEntry]) -> Callable[[SurfaceMaterial, ZoneDesign | None], bool]:

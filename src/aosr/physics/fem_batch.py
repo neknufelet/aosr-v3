@@ -34,7 +34,7 @@ from aosr.physics.fem_helmholtz import (
 )
 from aosr.physics.fem_sweep_systems import solve_frequency_responses_many
 from aosr.physics.plan_linings import PlanLining, Row, lining_address
-from aosr.physics.report_plan import plan_limits
+from aosr.geometry.report_plan import plan_limits
 
 Candidates = Mapping[str, tuple[Mapping[str, Point], Mapping[str, Point]]]
 

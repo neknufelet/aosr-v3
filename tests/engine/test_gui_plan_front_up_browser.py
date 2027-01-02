@@ -7,7 +7,7 @@ from playwright.sync_api import Browser, Locator, Page, Request, expect
 
 from aosr.gui.plan_view import plan_for
 from aosr.gui.wall_words import front_wall
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _furniture_cases as cases
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._gui_furniture_drawings import listening_document

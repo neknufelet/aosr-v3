@@ -29,7 +29,7 @@ from aosr.gradient.result_documents import DirectEndpointRecord, endpoint_stale_
 from aosr.gui.zone_design import write_design
 from aosr.physics import fem_batch
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._endpoint_v4_snapshot import SNAPSHOT_JSON
 from tests.engine._formal_case import (
     OTHER_SPEC, SIX, SPEC, StageFour, as_scheme, changed_pressure, context, one_version, room, unsolved, wall_result,

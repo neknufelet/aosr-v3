@@ -14,12 +14,13 @@ from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics.furniture_paths import FurniturePath, single_bounce_furniture_paths
 from aosr.physics.furniture_scene import furniture_pressure_with_directivity
 from aosr.physics.geometric_lane import solve_geometric_early_lane
-from aosr.physics.report_furniture import AbsoluteFurniture
+from aosr.geometry.report_furniture import AbsoluteFurniture
 from aosr.physics.report_io import PathTableSection, SolverInputs
 from aosr.physics.report_path_table import PathTableData, build_path_table, build_path_table_section
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.room_paths import RoomPath, image_source_paths
-from aosr.physics.source_directivity import SourceModel, apply_pressure_factor
+from aosr.geometry.source_axis import SourceModel
+from aosr.physics.source_directivity import apply_pressure_factor
 from tests.engine import _furniture_energy_cases as case, _furniture_third_order_case as third
 from tests.engine.test_report_path_table import _path_table_inputs
 from tests.engine._material_flow_cases import fixed_materials as _flow_materials

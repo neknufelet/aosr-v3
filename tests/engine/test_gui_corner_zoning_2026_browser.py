@@ -25,7 +25,7 @@ from aosr import runtime
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.gui.zone_design import DesignSettings, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_gui_server import real_server
 from tests.engine._corner_zoning_2026_room import (TREATED, WHOLE, ZONED, corner_design, document, treated_document, write_demo,
                                                    write_preview, zoned_document)

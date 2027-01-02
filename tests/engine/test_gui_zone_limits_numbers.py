@@ -13,7 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from aosr.gui.app import GuiSettings, create_app
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._surface_zone_cases import room109_document
 from tests.engine.test_gui_zone_limits import Doc, _cut, _lines, _scheme, _zones

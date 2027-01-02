@@ -12,8 +12,8 @@ from aosr.physics.air_absorption import air_adjusted_absorption, room_air_absorp
 from aosr.physics.furniture_scene import apply_furniture_absorption, furniture_absorption_area_m2, furniture_absorption_fraction
 from aosr.physics.geometric_lane import solve_geometric_late_energy
 from aosr.physics.late_energy import LateEnergyOrderResult
-from aosr.physics.report_furniture import FurnitureRecord
-from aosr.physics.report_surfaces import ZonesByWall
+from aosr.geometry.report_furniture import FurnitureRecord
+from aosr.geometry.report_surfaces import ZonesByWall
 from aosr.physics.wall_surfaces import WallSurfaceResponse, zoned_wall_surface_response
 
 

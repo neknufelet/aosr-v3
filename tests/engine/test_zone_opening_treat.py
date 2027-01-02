@@ -13,7 +13,7 @@ from aosr.gui.material_editor import USER_LIBRARY_NAME
 from aosr.gui.opening_contract import OpeningZone
 from aosr.gui.opening_treatments import treat_openings
 from aosr.materials.library import builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.gui.zone_limits import zone_limits
 from tests.engine._opening_cases import CURTAIN, DOOR, GLASS, GYPSUM, OTHER_PANEL, PANEL, WINDOW, Doc, design, front_zones, room, surface
 from tests.engine._zone_symmetry_room import NAME

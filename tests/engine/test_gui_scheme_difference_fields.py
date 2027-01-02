@@ -13,7 +13,7 @@ import pytest
 from aosr.gui.compare_view import SchemeChange, scheme_differences
 from aosr.materials.library import builtin_entries
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._bonded_backing_cases import MELAMINE_BONDED, STEEL_2_5MM
 from tests.engine._furniture_scheme_results import scheme_pair as scheme_pair
 from tests.engine._speaker_setup_cases import setup

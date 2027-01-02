@@ -7,7 +7,7 @@ from uuid import UUID
 import pytest
 
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import cli, ledger
 from aosr.search.store import SearchStore
 from tests.engine._furniture_cases import relative_item

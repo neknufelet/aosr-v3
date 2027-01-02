@@ -17,7 +17,7 @@ from aosr.gui.labels import RUN_EXIT_TEXT
 from aosr.gui.modal_jobs import ModalJobs
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo
 from tests.engine._modal_cases import runner, sample
 from tests.engine.test_gui_browser import RUN_ID, _save

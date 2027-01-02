@@ -1,7 +1,7 @@
 """小房間分區搜尋案例；房間與分區沿用 _small_room_cases，材料各區不同。"""
 from __future__ import annotations
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._small_room_cases import PARTITIONS, ROOM
 from tests.engine._material_gradient_cases import _receivers
 from tests.engine.test_scheme_model import _document

@@ -25,7 +25,7 @@ from aosr.gui import scheme_store, zone_design
 from aosr.gui.app import GuiHandlers, GuiSettings, create_app
 from aosr.gui.file_version import STALE_WORDS
 from aosr.gui.zone_design import DesignSettings, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._surface_zone_cases import recut_ceiling, rectangle_document, zone_document
 
 NAME = "together"

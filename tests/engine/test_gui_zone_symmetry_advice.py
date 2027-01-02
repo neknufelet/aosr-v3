@@ -17,8 +17,8 @@ from aosr.gui.wall_words import wall_words
 from aosr.gui.zone_design import DesignSettings
 from aosr.gui.zone_edit import CUT_ID_MAX_CHARS, CutBox, WallName, cut_wall, snap_edges
 from aosr.gui.zone_symmetry import PAIR_WITHIN_M, Symmetry, Unchecked, pair_zones
-from aosr.physics.zone_fill import FILL_PREFIX
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.zone_fill import FILL_PREFIX
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_symmetry_room import HEIGHT, LENGTH, NAME, Box, Doc, searching, symmetry_document
 
 SETTINGS = load_material_gradient_settings(config_path("material_gradient.toml"))

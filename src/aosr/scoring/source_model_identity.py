@@ -12,7 +12,7 @@ import json
 from collections.abc import Iterable
 from typing import Final
 
-from aosr.physics.report_source import SourceModelKind, SourceModelSection
+from aosr.geometry.report_source import SourceModelKind, SourceModelSection
 from aosr.scoring.contract_base import Flag
 
 

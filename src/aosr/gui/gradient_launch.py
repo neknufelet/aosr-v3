@@ -37,7 +37,7 @@ from aosr.gui.zone_map import zone_map
 from aosr.gui.zone_result import baseline_warning
 from aosr.materials.library import LibraryEntry, builtin_entries, load_user_library
 from aosr.materials.search_library import with_user_materials
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 if TYPE_CHECKING:
     from aosr.gui.gradient_jobs import GradientJobs

@@ -71,7 +71,7 @@ def test_endpoint_sends_both_schemes_to_the_formal_stage_four(folder: Path) -> N
     """兩份各送一次、只帶方案與能力表；選定的是搜尋選的那個規格，原方案一格沒動；紀錄的摘要全對得上。"""
     from aosr.gradient.direct_finish import run_direct_endpoint
     from aosr.gradient.result_documents import direct_finished, read_direct_endpoint, read_direct_project
-    from aosr.reporting.scheme import scheme_from_document
+    from aosr.scoring.scheme import scheme_from_document
 
     project, run = read_direct_project(folder), StageFour()
     assert direct_finished(folder, endpoint=False) and not direct_finished(folder, endpoint=True)
@@ -484,7 +484,7 @@ def test_an_edit_made_while_waiting_is_kept_too(folder: Path, given: bool) -> No
     from aosr.gradient.formal_04 import FormalRunFailed
     from aosr.gradient.formal_records import FormalVersion
     from aosr.reporting.result import SchemeResult
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._formal_case import report_for
 
     _broken_off(folder, CHOSEN)

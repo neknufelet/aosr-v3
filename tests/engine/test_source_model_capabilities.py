@@ -5,7 +5,7 @@ from importlib.util import find_spec
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.physics.report_io import PathRow, quantity_table
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 
 
 def test_source_directivity_entry_declares_analytic_experimental_and_measured_unsupported() -> None:

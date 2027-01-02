@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from functools import cache
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._corner_zoning_cases import (
     FOUR_CUTS, FRONT_CUT, FRONT_WIDTH_M, HEIGHT_M, WHOLE_CORNERS, cell, plan_document, scheme, u_split, v_split, BACK_WIDTH_M,
 )

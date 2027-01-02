@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_limits import zone_limit_routes
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_step import in_step, show_step
 from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME, write_zone_naming_library
 from tests.engine.test_gui_browser import _open, _serve, browser as browser

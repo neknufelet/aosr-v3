@@ -19,10 +19,10 @@ from aosr.config.frequency_axis import (
 from aosr.config.speaker_directivity import DIRECTIVITY_REAR_GAIN_MIN, SPEAKER_PRESETS
 from aosr.geometry.shoebox import Point, Room, WALL_SEQUENCE_ORDER
 from aosr.physics.room_paths import _one_path, image_source_paths
+from aosr.geometry.source_axis import SourceModel, speaker_axis, unit_vector
 from aosr.physics.source_directivity import (
-    SourceModel, TwoParameterValues, apply_pressure_factor, departure_direction,
-    one_minus_cos, speaker_axis, two_parameter_power_ratio, two_parameter_pressure_factor,
-    unit_vector, v2_compat_power_ratio, v2_compat_pressure_factor,
+    TwoParameterValues, apply_pressure_factor, departure_direction, one_minus_cos, two_parameter_power_ratio,
+    two_parameter_pressure_factor, v2_compat_power_ratio, v2_compat_pressure_factor,
 )
 from tests.engine._precision_contracts import contract_value
 

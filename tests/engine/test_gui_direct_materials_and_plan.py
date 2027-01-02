@@ -26,7 +26,7 @@ from aosr.gui.zone_edit import CutBox, cut_wall
 from aosr.gui.zone_targets import default_candidates
 from aosr.geometry.shoebox import Wall
 from aosr.materials import library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._corner_zoning_cases import BACK_CUT, cell, constant, plan_document, scheme as cut_scheme
 from tests.engine._direct_gui_cases import VIEW, DirectPage, _direct_data, _direct_room, _direct_serve, _flags, _refused

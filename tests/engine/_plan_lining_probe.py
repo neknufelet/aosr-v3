@@ -38,9 +38,9 @@ from aosr.materials.construction_models import (
 from aosr.physics import fem_batch, three_lane_report_plan as plan_report
 from aosr.physics.fem_shell import assemble_shell_operators, solve_shell_responses
 from aosr.physics.plan_linings import LiningLayer, PlanLining
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_plan import CornerName, PlanCornerMaterial
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.wall_surfaces import lining_volume_rows, wall_normal_impedances
 from aosr.runtime import child_process_env, configure_calculation_jax, configure_jax
 from tests.engine._cpu_pins import forward_cpu_pins
@@ -648,7 +648,7 @@ def scheme_points_near_linings() -> dict[str, str]:
     ``mirror_right`` 是左右對稱的房間、兩側各一條剛好 1 公分的縫，兩個互為鏡像的點。"""
     from aosr.config.capabilities import load_capabilities
     from aosr.reporting import fem_slices
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.validation import checked_scheme_inputs
     from tests.engine._corner_zoning_cases import cell, constant, plan_document, scheme
     from tests.engine._directivity import DIRECTIVITY

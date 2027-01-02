@@ -9,7 +9,7 @@ from pydantic import TypeAdapter
 
 from aosr.gui.input_setup import MODE_WORDS, SHORTCUTS, current_posture, mode_ranges
 from aosr.gui.params_view import advanced_number
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout_settings import Span
 
 

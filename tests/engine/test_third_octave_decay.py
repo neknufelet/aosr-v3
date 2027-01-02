@@ -17,7 +17,7 @@ from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import report_io, three_lane_report
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.late_decay import LateDecayBand, LateDecayResult
 from aosr.physics.report_output import output_from_report
 from aosr.physics.third_octave_decay import (

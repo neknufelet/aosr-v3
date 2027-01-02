@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.search.outer import conclude
 from aosr.search.outer_status import OuterConclusion
 from aosr.search.run import SearchStatus

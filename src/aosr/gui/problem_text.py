@@ -14,14 +14,14 @@ from decimal import Decimal
 from typing import cast, get_args
 
 from pydantic import BaseModel
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, FabricLayer, MeasuredImpedance, MeasuredImpedancePoint, MicroPerforatedLayer, MountedOnWall, PerforatedLayer, PorousLayer, SlottedLayer, SurfaceMaterial
 
 from aosr.gui.labels import (
     LISTENING_POINTS, LOW_FREQUENCY_AXES, ROOM_LENGTHS, SOURCE_MODELS, SPEAKERS, SPEAKER_SETUP, WALLS)
 from aosr.gui.wall_words import CORNER_WORDS, draft_wall_words
 from aosr.reporting.display import FURNITURE_FIELDS, FURNITURE_KINDS, FURNITURE_MATERIALS, FURNITURE_ROOM_ANGLE
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem, SchemeValidationError, validated_scheme
 
 Document = dict[str, object]

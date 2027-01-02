@@ -25,8 +25,8 @@ from aosr.materials.construction_models import (
     SurfaceMaterial, layer_depth_m)
 from aosr.materials.library import ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry
 from aosr.materials.scattering import MaterialScattering
-from aosr.physics.report_plan import RoomPlan, plan_limits
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import RoomPlan, plan_limits
+from aosr.scoring.scheme import Scheme
 
 # 牆的順序：照人在房間裡看的順序排「貼哪裡」那一格；切角房的斜牆排在六面後面。
 _WALL_ORDER = ("x0", "xL", "y0", "yL", "ceiling", "floor", *CORNER_WORDS)

@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 
 from aosr.gui.measured_view import measured_note_text
 from aosr.gui.wall_words import CORNER_WORDS, corner_zone_words, wall_words
-from aosr.physics.zone_fill import whole_wall_entries
+from aosr.geometry.report_whole_walls import whole_wall_entries
 from aosr.reporting.result import SchemeResult
 
 if TYPE_CHECKING:
     from aosr.materials.construction_models import ConstructionNote
-    from aosr.physics.report_surfaces import SurfaceZone
+    from aosr.geometry.report_surfaces import SurfaceZone
 
 
 def construction_notes(result: SchemeResult) -> tuple[str, ...]:

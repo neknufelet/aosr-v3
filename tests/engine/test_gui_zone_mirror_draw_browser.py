@@ -16,7 +16,7 @@ from playwright.sync_api import Browser, Page, Response, Route, expect
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_edit import CutBox, WallName, cut_wall
 from aosr.gui.zone_symmetry import Frame, ZoneFrame, symmetry_axis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._zone_material_steps import open_groups
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import press_save, reopen_button, reveal, wait_autosaved

@@ -41,7 +41,7 @@ from aosr.materials.construction import surface_impedance
 from aosr.materials.construction_models import (
     AirLayer, Assembly, ConstantImpedance, MeasuredImpedance, MeasuredImpedancePoint, MountedOnWall, PorousLayer, SurfaceMaterial,
 )
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from tests.engine import _direct_engine_cases as case
 from tests.engine._direct_case import NAMES, scheme_document
 from tests.engine._old_job_case import Record

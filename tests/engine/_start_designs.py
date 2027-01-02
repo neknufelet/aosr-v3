@@ -17,7 +17,7 @@ from aosr.gradient import descent, start_config
 from aosr.gradient.depth_fit import ZoneRange
 from aosr.gradient.surface_design import SurfaceDesign
 from aosr.materials.search_library import PresetMaterial
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_three_plan import checked_corner_ties
 
 

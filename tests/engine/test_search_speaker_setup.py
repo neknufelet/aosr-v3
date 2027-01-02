@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search.ledger import header_for
 from tests.engine import _speaker_setup_cases as cases

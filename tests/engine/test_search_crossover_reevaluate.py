@@ -6,7 +6,7 @@ from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics.report_io import PathTableSection
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.reporting.evaluation import reevaluate
 from aosr.scoring.ranking import RankingContext, comparison_identity_of
 from aosr.search.crossover_sensitivity import attach_crossover

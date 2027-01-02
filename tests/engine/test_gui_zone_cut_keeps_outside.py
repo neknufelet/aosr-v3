@@ -128,7 +128,7 @@ def test_the_page_keeps_the_mode_and_cap_of_a_corner_outside_a_new_box(tmp_path:
     from copy import deepcopy
 
     from aosr.gui.zone_design import DesignSettings, write_design
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._zone_naming_room import ZONE_NAMING_SCHEME
     from tests.engine.test_gui_browser import _open, _serve
     from tests.engine.test_gui_zone_elevation_browser import _drag, _open_scheme, _write, _zones as _page_zones

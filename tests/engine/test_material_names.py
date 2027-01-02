@@ -14,7 +14,7 @@ from aosr.gui.problem_text import material_summary, rounded_number
 from aosr.materials.construction_models import Assembly, ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.gui.zone_result import Baseline, BaselineZone
 from aosr.materials.library import ConstructionEntry, FixedEntry, LibraryEntry, OptimizableEntry, builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 UGLY_WALL = 123479.99999999999
 DENSITY_48K = {"kind": "porous", "flow_resistivity_pa_s_m2": 19100.0, "flow_resistivity_source": "density_table",

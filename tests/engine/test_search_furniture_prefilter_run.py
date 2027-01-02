@@ -91,7 +91,7 @@ def test_contact_registry_is_read_once_per_search(
 def test_prefilter_uses_the_registered_contact_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search import furniture_prefilter
     from aosr.search.constraints import Violation
     from tests.engine._precision_contracts import contract_value

@@ -143,7 +143,7 @@ def stitched() -> dict[str, object]:
     from aosr.geometry.shoebox import Point, Wall
     from aosr.physics.crossover import crossover_weights
     from aosr.physics.geometric_lane import solve_geometric_lane
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
     from aosr.physics.three_lane_report import stitch_energy_points
 
     inputs = problem("whole")

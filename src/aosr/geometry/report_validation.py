@@ -9,7 +9,7 @@ from pydantic import ValidationError, ValidationInfo
 from aosr.config.capabilities import CapabilityTable
 from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.geometry.shoebox import Wall
-from aosr.physics.report_facts import POSITIVE_EXCLUSIVE_MINIMUM, SCATTERING_MINIMUM, SCATTERING_MAXIMUM
+from aosr.geometry.report_facts import POSITIVE_EXCLUSIVE_MINIMUM, SCATTERING_MINIMUM, SCATTERING_MAXIMUM
 
 
 # 複數與逐頻阻抗這兩條材料形式的能力表代號；拒收訊息從那兩條 unsupported 的 note 讀。

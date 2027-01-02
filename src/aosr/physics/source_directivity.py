@@ -14,12 +14,8 @@ from scipy.special import j1
 from aosr.config.directivity_defaults import AllowedRange, DirectivityDefaults, TwoParameterCurve
 from aosr.config.speaker_directivity import DIRECTIVITY_REAR_GAIN_MIN
 from aosr.geometry.shoebox import Point
+from aosr.geometry.source_axis import SourceModel, speaker_axis, unit_vector
 from aosr.physics.room_paths import RoomPath
-# 種類、版本、單位化與喇叭軸線住 :mod:`aosr.physics.source_axis`（#2000 搬出）；這裡轉出同名，呼叫端照舊。
-from aosr.physics.source_axis import MODEL_VERSION as MODEL_VERSION
-from aosr.physics.source_axis import SourceModel as SourceModel
-from aosr.physics.source_axis import speaker_axis as speaker_axis
-from aosr.physics.source_axis import unit_vector as unit_vector
 
 # 頻率軸：呼叫端的序列，或已驗過的一維陣列（逐路徑共用時只轉一次）。
 FrequencyAxis = Sequence[float] | NDArray[np.float64]

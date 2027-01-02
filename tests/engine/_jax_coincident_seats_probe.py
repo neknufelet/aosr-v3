@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_inputs
 from aosr.scoring.receiver_set import ReceiverSet
 from aosr.scoring.six_category_jax import build_constants

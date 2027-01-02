@@ -13,7 +13,7 @@ from aosr.gui.problem_text import field_name, plain_problem
 from aosr.physics import report_io, report_output, three_lane_report as report
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosisState
 from aosr.reporting.modal_lookup import diagnose_scheme, key_from_scheme, scheme_scope_reason
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeProblem
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._directivity import DIRECTIVITY

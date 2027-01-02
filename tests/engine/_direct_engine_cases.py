@@ -62,8 +62,8 @@ from aosr.materials.library import FixedEntry, MeasuredTable
 from aosr.materials.scattering import MaterialScattering
 from aosr.materials.search_library import SNAPSHOT_FILE, FixedCandidate, PresetMaterial, SearchEntry, snapshot_bytes
 from aosr.physics import geometric_lane, three_lane_report
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.reporting.scheme_coordinates import exported_scheme, scene_with_materials
 from aosr.runtime import child_process_env
 from aosr.scoring import _six_category_build

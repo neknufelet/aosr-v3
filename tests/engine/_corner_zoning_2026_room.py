@@ -17,8 +17,8 @@ from aosr.geometry.plan_walls import PlanFrame
 from aosr.geometry.shoebox import Room
 from aosr.gui.zone_edit import CutBox
 from aosr.materials.library import dump_user_library
-from aosr.physics.report_plan import RoomPlan, corner_widths
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_plan import RoomPlan, corner_widths
+from aosr.scoring.scheme import Scheme
 from tests.engine import _zone_03_polish_room as polish
 
 ZONED = "demo-corner-zoned"

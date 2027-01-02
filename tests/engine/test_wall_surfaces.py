@@ -206,7 +206,7 @@ def test_geometric_lane_consumes_alpha_without_cached_late() -> None:
     """抓單獨幾何求解忽略α、退回阻抗重算晚期，或改動鏡像法三欄。"""
     from aosr.geometry.shoebox import Point, Room
     from aosr.physics.geometric_lane import GeometricLaneResult, solve_geometric_lane, solve_geometric_late_energy
-    from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+    from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
     room, axis = Room(5.3, 4.1, 2.7), (125., 500., 1000.)
     alpha = {wall: (.2, .35, .6) for wall in Wall.wall_names()}
     late = solve_geometric_late_energy(room=room, frequencies_hz=axis, rho_c_pa_s_per_m=411.6,

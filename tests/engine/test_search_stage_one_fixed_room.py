@@ -78,7 +78,7 @@ def test_invalid_prerequisites_create_nothing(tmp_path: Path, damage: str, reaso
     if damage == "source":
         item = item.model_copy(update={"source_model": "product_default"})
     elif damage == "furniture":
-        from aosr.reporting.scheme import FurnitureSpec
+        from aosr.scoring.scheme import FurnitureSpec
         from tests.engine._furniture_cases import relative_item
         item = item.model_copy(update={"furniture": (FurnitureSpec.model_validate(relative_item()),)})
     elif damage == "walls":

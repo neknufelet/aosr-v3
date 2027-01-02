@@ -25,7 +25,7 @@ from aosr.config.paths import config_path
 from aosr.physics.geometric_lane import solve_geometric_early_lane
 from aosr.physics.report_io import PathTableSection, solver_inputs
 from aosr.physics.report_path_table import build_path_table_section
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_inputs
 from tests.engine._cross_cpu_tolerance import GEOMETRIC_REL, assert_within, cell
 from tests.engine._furniture_path_answers import ANSWERS

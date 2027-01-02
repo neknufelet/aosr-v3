@@ -21,7 +21,7 @@ from aosr.materials.library import builtin_entries, fixed_surface
 from aosr.reporting.early_reflection_advisory import (
     ADVISORY_SCHEMA_VERSION, NOTICE, CeilingAdvice, WallOpening, early_reflection_advisory, scheme_openings,
 )
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.stage_one_nearby import own_path, plain_reason, without_paths
 from aosr.search.stage_one_refine_record import write_atomic
 from aosr.search.stage_one_reflections_record import ReflectionDigest, ReflectionFile, advisory_digest

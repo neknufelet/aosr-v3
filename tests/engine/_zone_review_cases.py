@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import cast
 
 from aosr.physics import report_io
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.validation import validated_scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair, reference_document

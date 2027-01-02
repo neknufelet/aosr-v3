@@ -25,11 +25,11 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.wall_words import CORNER_WORDS
 from aosr.gui.zone_edit import MAX_BOXES, MIN_SIDE_M, WHOLE_WALL_KEY, CutBox, ZoneCutError, cut_wall, draft_room
 from aosr.geometry.plan_zones import corner_zone_spans
-from aosr.physics.report_plan import (
+from aosr.geometry.report_plan import (
     CornerName, PlanCorner, RoomPlan, corner_widths, corner_zone_text, plan_input_text, plan_limits, room_dimension_text,
     shell_snap_m,
 )
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.geometry.zone_fill import FILL_PREFIX, is_fill_id
 from aosr.reporting.stage_three_plan import MIRROR_CORNER, mirrored_corner_zones
 

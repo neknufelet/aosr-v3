@@ -16,7 +16,7 @@ import pytest
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.geometry.furniture import FurnitureBox, Vec3, contact_margin_m
 from aosr.reporting.furniture_layout import furniture_boxes
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, furniture_problems, validate_scheme
 from aosr.search import furniture_prefilter
 from aosr.search.constraints import Reason, Violation

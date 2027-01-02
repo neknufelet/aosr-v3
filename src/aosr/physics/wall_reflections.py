@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from aosr.geometry.shoebox import Room, Wall, wall_count_signature
 from aosr.materials.construction_models import ConstantImpedance, ConstructionNote, SurfaceMaterial
 from aosr.physics import amplitude as amp
-from aosr.physics.report_surfaces import (
+from aosr.geometry.report_surfaces import (
     RectangleZone, RectangleZonesUnsupported, SurfaceZone, WholeWallZone, rectangle_zone_at,
     validate_surface_partition, whole_wall_materials,
 )

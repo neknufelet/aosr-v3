@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import constraints, furniture_prefilter
 from aosr.search.layout_settings import Box, LayoutSettings
 from tests.engine._furniture_cases import cloud_item, relative_item

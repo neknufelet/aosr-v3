@@ -285,7 +285,7 @@ CATEGORIES = {"timbre_balance": 0, "listening_area_stability": 1, "reflections_a
 def plan() -> SearchPlan:
     """同一間公開小房的評分常數與材料那一側；不切網格、不求解。"""
     from aosr.gradient import direct_start
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._direct_case import scheme_document
     from tests.engine._direct_search_case import hand_request, one_plan
 

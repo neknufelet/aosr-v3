@@ -16,9 +16,9 @@ from aosr.geometry.shoebox import Room
 from aosr.gui.room_search import stage_one_snapshot
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import builtin_entries, fixed_surface
-from aosr.physics.report_surfaces import RectangleZone, WholeWallZone
-from aosr.physics.zone_fill import Box, fill_wall
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.geometry.report_surfaces import RectangleZone, WholeWallZone
+from aosr.geometry.zone_fill import Box, fill_wall
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.stage_one_result import check_stage_one_prerequisites, uniform_walls
 from aosr.reporting.stage_one_walls import OWN_WALLS_TEXT, own_walls_key, refit_problem, refit_walls
 from aosr.search.layout import project_in
@@ -123,7 +123,7 @@ def test_openings_keep_their_size_in_every_room_or_the_room_is_illegal(openings:
                                                                                           tuple[float, float]]]) -> None:
     """抓（審查 H1、M1）：浮點推移在牆邊留下一條近乎零寬的縫（網格拒收、整場停）；相鄰門窗被整面等比縮小。
     每一間不是放得下（門窗大小不變、照樣落地或貼頂、沒有細縫、網格切得出來、牆面身分不變），就是報放不下的量。"""
-    from aosr.physics.report_surfaces import mesh_partitions
+    from aosr.geometry.report_surfaces import mesh_partitions
     from aosr.geometry.shoebox_mesh import prepared_partitions
     snapshot = _with_openings(openings)
     sizes = {name: (u[1] - u[0], v[1] - v[0]) for name, u, v in openings}

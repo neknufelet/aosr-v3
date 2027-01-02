@@ -33,7 +33,7 @@ from aosr.reporting.compare import compare_results, comparison_problems
 from aosr.reporting.evaluation import LoadedResult, ResultStanding
 from aosr.reporting.result import SchemeResult, save_result
 from aosr.gui.result_view import LABELS, FrequencyPoint, FrequencyResponse, build_result_view
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking_models import RankableRow
 from aosr.scoring.recommendation import ReviewStatus

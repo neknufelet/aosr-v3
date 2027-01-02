@@ -15,11 +15,12 @@ import pytest
 from aosr.geometry.shoebox import Wall
 from aosr.reporting import scheme_coordinates
 from aosr.materials.construction_models import ConstantImpedance
-from aosr.physics import report_io, report_surfaces
+from aosr.physics import report_io
+from aosr.geometry import report_surfaces
 from aosr.physics.report_measured import measured_seams
 from aosr.physics.report_measured_text import construction_note_lines, measured_text
 from aosr.reporting.modal_lookup import key_from_scheme, scheme_scope_reason
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.stage_one_result import check_stage_one_prerequisites
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair

@@ -5,7 +5,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Route, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import (add_furniture, back_to_wall, open_example_scheme, open_scheme, page_origin, picked_wall,
                                          pick_furniture, press_save_as, remove_furniture, reveal)
 from tests.engine import _furniture_cases as cases

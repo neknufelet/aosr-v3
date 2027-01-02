@@ -23,8 +23,8 @@ from tests.engine._cpu_pins import forward_cpu_pins
 from tests.engine._physics_identity_answers import CLOSURE, CODE_DIGEST
 
 DIRECT_MODULES = ("aosr.physics.direct_api", "aosr.physics.fem_slabs", "aosr.physics.fem_adjoint", "aosr.physics.gpu_resident_sweep")
-# 04 的物理閉包：含父套件 116 支，扣掉七個父套件 109 支（#2208 開工時的主線）。
-WITH_PACKAGES, WITHOUT_PACKAGES = 116, 109
+# 04 的物理閉包：含父套件 117 支，扣掉七個父套件 110 支（#2206 第二批：報表詞彙拆兩支，多一支）。
+WITH_PACKAGES, WITHOUT_PACKAGES = 117, 110
 SHARED_WITH_04 = {"aosr", "aosr.physics", "aosr.physics.fem_sweep", "aosr.runtime"}
 MESHING = {"aosr.config", "aosr.config.room_shell_import", "aosr.physics.fem_helmholtz", "aosr.physics.fem_sheets", "aosr.physics.fem_shell", "aosr.physics.gpu_factor",
            "aosr.geometry", *(f"aosr.geometry.{name}" for name in (
@@ -58,15 +58,15 @@ def _append(root: Path, module: str, line: str) -> None:
 
 
 def _forbidden() -> tuple[set[str], tuple[str, ...]]:
-    """（逐支列名的, 整個資料夾或同一個開頭的）：共用資料 10 筆、凍結線、舊替身與混合檔、求解那一塊的禁區。"""
+    """（逐支列名的, 整個資料夾或同一個開頭的）：共用資料（#2206 搬完歸零，還登記著就照算）、凍結線、舊替身與混合檔、求解那一塊的禁區。"""
     settings = CARD["settings"]
     shared = {entry["target"] for entry in settings["allow"]}
     frozen = {entry["target"] for entry in CARD["by_design"]}
-    assert len(settings["allow"]) == 10 and frozen
+    assert not settings["allow"] and frozen
     mixed = {entry.partition("=")[0] for entry in settings["surrogate_mixed"]}
     core = tuple(settings["core_forbidden"])
     assert {"aosr.reporting", "aosr.scoring", "aosr.gradient", "aosr.search", "aosr.gui",
-            "aosr.physics.report_"} <= set(core)
+            "aosr.physics.report_", "aosr.geometry.report_"} <= set(core)
     return shared | frozen | mixed | set(settings["surrogate_modules"]), core
 
 
@@ -124,9 +124,9 @@ def test_direct_files_reach_nothing_forbidden(module: str) -> None:
 
 
 @pytest.mark.parametrize(("line", "caught"), [
-    ("from aosr.reporting import scheme", "aosr.reporting.scheme"),
+    ("from aosr.scoring import scheme", "aosr.scoring.scheme"),
     ("def _late() -> None:\n    from aosr.reporting.fem_devices import gpu_lock_path", "aosr.reporting.fem_devices"),
-    ("from aosr.physics.report_plan import *", "aosr.physics.report_plan"),
+    ("from aosr.geometry.report_plan import *", "aosr.geometry.report_plan"),
     ("from aosr.physics.fem_reduced import FullSolver", "aosr.physics.fem_reduced"),
     ("import aosr.scoring.receiver_set", "aosr.scoring.receiver_set"),
     ("from aosr.gradient import gpu_cards", "aosr.gradient.gpu_cards"),

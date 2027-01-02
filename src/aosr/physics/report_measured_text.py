@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, cast
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.geometry.plan_zones import zone_layer
 from aosr.physics.report_measured import measured_seams, table_seams
-from aosr.physics.report_plan import ordered_corner_zones
-from aosr.physics.report_surfaces import whole_wall_materials
+from aosr.geometry.report_plan import ordered_corner_zones
+from aosr.geometry.report_surfaces import whole_wall_materials
 from aosr.physics.wall_surfaces import extrapolated_frequency_text
 
 if TYPE_CHECKING:
     from aosr.physics.report_io import ReportInput
-    from aosr.physics.report_plan import RoomPlan
+    from aosr.geometry.report_plan import RoomPlan
 
 
 def _base_note_text(notes: tuple[ConstructionNote, ...]) -> str:

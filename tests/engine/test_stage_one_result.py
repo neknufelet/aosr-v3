@@ -72,11 +72,11 @@ def test_prerequisites_reject_each_invalid_case(damage: str, reason: str) -> Non
     if damage == "source":
         item = item.model_copy(update={"source_model": "product_default"})
     elif damage == "furniture":
-        from aosr.reporting.scheme import FurnitureSpec
+        from aosr.scoring.scheme import FurnitureSpec
         from tests.engine._furniture_cases import relative_item
         item = item.model_copy(update={"furniture": (FurnitureSpec.model_validate(relative_item()),)})
     elif damage == "desk":
-        from aosr.reporting.scheme import SpeakerSetup, SpeakerCabinet
+        from aosr.scoring.scheme import SpeakerSetup, SpeakerCabinet
         item = item.model_copy(update={"speaker_setup": SpeakerSetup(kind="bookshelf", mount="desk", representative=False,
             cabinet=SpeakerCabinet(width_m=.2, depth_m=.3, height_m=.4,
                 acoustic_center_behind_front_m=.1, acoustic_center_above_bottom_m=.2))})

@@ -57,7 +57,7 @@ def test_illegal_placements_never_reach_compute(tmp_path: Path, monkeypatch: pyt
     box = Box(x=Span(low=1.5, high=2.5), y=Span(low=0.01, high=4.0), z=Span(low=0.01, high=2.0))
     store, registry = make_store(tmp_path, layout_changes={"keep_out": (box,)})
     from aosr.search import constraints
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
 
     original = layout.to_scheme
 

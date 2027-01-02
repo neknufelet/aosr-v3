@@ -16,7 +16,7 @@ from aosr.gui.result_view import ResultView, _frequency_plot_data, frequency_res
 from aosr.gui.search_view import search_path
 from aosr.gui.zone_result import BaselineRefused, derive_baseline, is_zoned
 from aosr.reporting.result import PurposeSettings, ResultOrigin, SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.low_frequency_response_contract import LowFrequencyResponsePayload
 from aosr.scoring.low_frequency_response_cost import settings_fingerprint as low_frequency_settings_fingerprint

@@ -39,7 +39,7 @@ from aosr.materials.construction import random_incidence_absorption, surface_imp
 from aosr.materials.construction_diff import ConstructionTemplate, build_template
 from aosr.materials.construction_models import AirLayer, Assembly, ConstantImpedance, MeasuredImpedance, MountedOnWall, SurfaceMaterial
 from aosr.physics.layer_impedance import normal_impedance
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 from aosr.scoring import six_category_jax
 from aosr.scoring.six_category_jax import SixCategoryConstants, constant_absorption_mask, constant_material_flags
 from tests.engine import _direct_engine_cases as case

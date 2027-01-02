@@ -18,10 +18,10 @@ from aosr.geometry import plan_zones
 from aosr.geometry.plan_zones import ZoneBox, plan_wall_of, zone_of, zoned_room_shell
 from aosr.geometry.room_shell import RoomShell, Vec3
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_surfaces import RectangleZone, ZonesByWall
+from aosr.geometry.report_surfaces import RectangleZone, ZonesByWall
 from aosr.physics.shell_paths import shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
-from aosr.reporting.scheme import RoomPlan
+from aosr.geometry.report_plan import RoomPlan
 from tests.engine import _box_lining_probe
 
 ROOM = Room(6.0, 4.0, 3.0)

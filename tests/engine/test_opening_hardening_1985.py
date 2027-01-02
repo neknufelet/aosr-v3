@@ -31,7 +31,7 @@ from aosr.gui.zone_construction import comparison_walls
 from aosr.gui.zone_design import DesignSettings, ZoneDesign
 from aosr.gui.zone_limits import DepthTargets, zone_limits
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, dump_user_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._construction_cases import construction
 from tests.engine._construction_preset_answers import FITTED_VPR_IDS
 from tests.engine._opening_cases import (

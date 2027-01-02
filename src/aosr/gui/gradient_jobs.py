@@ -106,7 +106,7 @@ from aosr.materials.library import LibraryEntry, fixed_surface, load_user_librar
 from aosr.materials.search_library import (
     MaterialsRefused, SearchMaterials, refuse_family_clash, refuse_fixed_as_family, refuse_zone_wall, with_user_materials,
 )
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.runtime import child_process_env, default_jax_cache_dir
 
 _LOG = logging.getLogger(__name__)

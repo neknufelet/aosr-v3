@@ -13,9 +13,9 @@ from aosr.gui.compare_view import scheme_differences
 from aosr.gui.problem_text import field_name, material_summary
 from aosr.materials.construction_models import AirLayer, Assembly, BoardLayer, ConstantImpedance, Layer, PorousLayer
 from aosr.physics import report_io
-from aosr.physics.report_surfaces import WholeWallZone
-from aosr.physics.report_validation import ReportInputError
-from aosr.reporting.scheme import Scene, Scheme
+from aosr.geometry.report_surfaces import WholeWallZone
+from aosr.geometry.report_validation import ReportInputError
+from aosr.scoring.scheme import Scene, Scheme
 from aosr.reporting.validation import SchemeValidationError, validated_scheme
 from tests.engine._directivity import DIRECTIVITY
 from tests.engine._furniture_cases import CAPABILITIES, pair, reference_document

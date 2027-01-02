@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 from playwright.sync_api import Browser, Page, Response, Route, expect
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._input_page_steps import show_view, wait_autosaved
 from tests.engine._input_step import show_setup_tab
 from tests.engine.test_gui_browser import _assert_quiet, _open, _serve, browser as browser
@@ -728,7 +728,7 @@ def test_candidate_preview_draws_custom_construction_door_and_window(tmp_path: P
 
 def _prepare_draggable_cut_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """準備可手拖門或加門窗的正式切角搜尋資料目錄（panel_side 上緣對齊門高 2.1 m，避免 0.1 m 窄縫）。"""
-    from aosr.physics.zone_fill import Box, fill_wall
+    from aosr.geometry.zone_fill import Box, fill_wall
 
     data_dir = _prepare_real_cut_job(tmp_path, monkeypatch)
     scheme_path = data_dir / "schemes" / f"{ROOM}.json"

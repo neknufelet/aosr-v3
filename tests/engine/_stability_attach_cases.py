@@ -5,9 +5,9 @@ from pathlib import Path
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.quality_targets import load_quality_targets
 from aosr.physics.report_path_output import PathTableSection
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 from aosr.reporting.result import PairResult, ResultOrigin, SchemeResult
-from aosr.reporting.scheme import Scheme, expected_pairs
+from aosr.scoring.scheme import Scheme, expected_pairs
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.search.refine import RefineLedger
 from aosr.search.refine_run import _Refiner

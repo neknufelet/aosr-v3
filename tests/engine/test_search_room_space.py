@@ -279,7 +279,7 @@ def test_precheck_listening_reach(accepted: bool) -> None:
 
 
 def test_listening_precheck_uses_largest_room_contact_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.search.layout import Placement
     from aosr.search.seat_lock import check_listening_reach, check_room_range
 

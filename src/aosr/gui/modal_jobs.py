@@ -17,7 +17,7 @@ from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisS
 from aosr.reporting.modal_lookup import (
     key_from_scheme, placement_digest, placement_matches, placement_path, read_placement, save_diagnosis,
 )
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 def scheme_snapshot(path: Path) -> Scheme:

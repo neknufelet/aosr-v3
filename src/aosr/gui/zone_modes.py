@@ -62,10 +62,10 @@ from aosr.materials.library import (
 )
 from aosr.geometry.plan_walls import CORNERS
 from aosr.geometry.shoebox import Room
-from aosr.physics.report_plan import CornerName
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone
+from aosr.geometry.report_plan import CornerName
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone
 from aosr.geometry.zone_fill import wall_size_m
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 _MATERIAL: TypeAdapter[SurfaceMaterial] = TypeAdapter(SurfaceMaterial)
 WallName = Literal["floor", "ceiling", "x0", "xL", "y0", "yL"]

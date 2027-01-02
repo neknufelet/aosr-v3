@@ -4,7 +4,7 @@ from aosr.reporting.display import (
 )
 from aosr.reporting.result import PairResult
 from aosr.reporting.furniture_display import furniture_rows as furniture_rows
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.scoring.reflections_contract import ReflectionPath, ReflectionSource
 
 

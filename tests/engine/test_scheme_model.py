@@ -13,10 +13,10 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.directivity_defaults import load_directivity_defaults
 from aosr.physics.report_io import load_input_document
-from aosr.physics.report_source import default_source_model
+from aosr.geometry.report_source import default_source_model
 from aosr.geometry.shoebox import Point
 from aosr.physics.report_output import report_capability
-from aosr.reporting.scheme import Scheme, load_scheme, pair_input_document
+from aosr.scoring.scheme import Scheme, load_scheme, pair_input_document
 from tests.engine._scoring_source_model_control import group, receivers, SPEAKERS
 from tests.engine._source_model_control import SCENE_WITHOUT_SOURCE_MODEL
 

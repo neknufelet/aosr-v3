@@ -8,7 +8,7 @@ FURNITURE_REASON = ("已含家具一次反射、遮擋與有限尺寸鏡面修�
                     "完整繞射；家具吸音只以整件吸音量計入整房殘響與交接頻率，不分位置")
 FURNITURE_TRANSMISSION_NOTE = "透射未算"
 FURNITURE_REVERBERATION_NOTE = "整房殘響與交接頻率：家具吸音只以整件吸音量計入、不分位置；低頻有限元素未含家具"
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, furniture_problems
 from aosr.gui.search_view import build_search_view
 from aosr.search.modal_record import role_inputs

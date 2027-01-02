@@ -3,17 +3,17 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from aosr.physics.zone_fill import whole_wall_entries
+from aosr.geometry.report_whole_walls import whole_wall_entries
 from aosr.gui.labels import WALLS
 from aosr.gui.wall_words import CORNER_WORDS, corner_zone_names, wall_words
-from aosr.reporting.scheme import effective_plan
+from aosr.geometry.report_plan import effective_plan
 from aosr.materials.construction_models import ConstructionNote, MeasuredImpedance, SurfaceMaterial
 from aosr.physics.report_measured import MeasuredSeam
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.physics.report_zone_seams import SeamPair
 from aosr.physics.wall_surfaces import extrapolated_frequency_text, merge_construction_notes
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 class MeasuredWallView(BaseModel):

@@ -38,7 +38,8 @@ from aosr.physics import amplitude_jax as aj, geometric_early_jax as early
 from aosr.physics.shell_paths import ShellPathTable, shell_path_table
 from aosr.physics.three_lane_report_plan import PlanRoom, plan_faces
 from aosr.reporting.result import PairResult, SchemeResult
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 from aosr.scoring.receiver_set import primary_cross
 from aosr.scoring.six_category_jax import (

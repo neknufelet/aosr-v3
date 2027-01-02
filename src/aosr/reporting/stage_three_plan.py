@@ -23,12 +23,12 @@ from aosr.config.directivity_defaults import DirectivityDefaults
 from aosr.physics.fem_helmholtz import Impedance, checked_impedance_rows
 from aosr.physics.plan_layer_materials import PlanLayerMaterials, plan_wall_materials
 from aosr.physics.report_io import solver_inputs
-from aosr.physics.report_plan import (
-    PlanCornerMaterial, RoomPlan, corner_widths, corner_zone_text, ordered_corner_zones,
+from aosr.geometry.report_plan import (
+    PlanCornerMaterial, RoomPlan, corner_widths, corner_zone_text, ordered_corner_zones, plan_limits,
 )
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.reporting.corner_zone_rows import corner_surface_rows, snapped_span
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import checked_scheme_inputs
 
 STAGE_THREE_CORNERS_TEXT = "第三階段的斜牆照固定材質，每一面切出來的斜牆都要自己給材質（不跟著側牆換）："

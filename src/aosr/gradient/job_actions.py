@@ -41,7 +41,7 @@ from aosr.materials.library import FixedEntry
 from aosr.materials.search_library import (
     PresetMaterial, SearchEntry, fixed_candidates, read_snapshot_entries, refuse_family_clash, with_user_materials,
 )
-from aosr.reporting.scheme import Scheme, scheme_from_document
+from aosr.scoring.scheme import Scheme, scheme_from_document
 
 Action = Literal["stop", "resume", "endpoint", "adopt", "clean", "recompute"]
 ACTION_TEXTS: Final[Mapping[Action, str]] = {

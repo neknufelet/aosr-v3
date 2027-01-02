@@ -15,7 +15,7 @@ from aosr.gui.display_smoothing import smoothed_document
 from aosr.gui.material_editor import user_library_path
 from aosr.gui.run_notes import read_note, write_note
 from aosr.materials.library import LibraryEntry, builtin_entries, full_library
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 
 def _note(data_dir: Path, run_id: str) -> dict[str, str]:

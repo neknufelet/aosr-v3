@@ -16,7 +16,7 @@ from aosr.config.capabilities import CapabilityTable, load_capabilities
 from aosr.config.paths import config_path
 from aosr.config.quality_targets import load_quality_targets
 from aosr.reporting.compare import compare_results
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine.test_stage_two_plan_room import _run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -6,7 +6,7 @@ import pytest
 
 from aosr.physics.report_path_output import PathTableSection
 from aosr.reporting.result import ResultOrigin, SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import crossover_record, crossover_sensitivity, placement_stability_attach as writer
 from aosr.search.placement_stability_record import StabilitySummary, read_summary
 from aosr.search.run import CandidateJob, ComputedCandidate, SearchStatus

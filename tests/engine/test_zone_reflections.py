@@ -17,7 +17,7 @@ from aosr.materials.construction_models import (
 )
 from aosr.physics import geometric_lane, report_path_table, wall_reflections
 from aosr.physics.amplitude import reflection_coefficient
-from aosr.physics.report_surfaces import RectangleZone, RectangleZonesUnsupported, WholeWallZone, ZonesByWall, rectangle_zone_at
+from aosr.geometry.report_surfaces import RectangleZone, RectangleZonesUnsupported, WholeWallZone, ZonesByWall, rectangle_zone_at
 from aosr.physics.room_paths import RoomPath, image_source_paths, load_room_input
 from aosr.runtime import child_process_env, configure_jax
 from tests.engine._precision_contracts import contract_value

@@ -15,7 +15,7 @@ from aosr.config.paths import config_path
 from aosr.gui.app import STATIC, GuiSettings, create_app
 from aosr.gui.input_setup import InputEdit, InputShapeError, edit_input, mode_ranges
 from aosr.gui.room_search_spans import search_spans
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine import _furniture_cases as cases
 from tests.engine._gui_input_answers import CABINETS, FURNITURE
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo

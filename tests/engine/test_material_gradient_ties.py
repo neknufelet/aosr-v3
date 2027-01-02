@@ -264,7 +264,7 @@ def test_tie_refuses_different_bounds_depth_cap_mount_and_allowed_list() -> None
 
 def test_start_designs_refuses_a_mismatched_tie() -> None:
     """抓開跑那一條路沒叫拒收：用自編分區方案走 ``start_designs``（考卷幫手，三步都叫產品現行那一份）。"""
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from tests.engine._directivity import DIRECTIVITY
     from tests.engine._furniture_cases import CAPABILITIES
     from tests.engine._start_designs import start_designs

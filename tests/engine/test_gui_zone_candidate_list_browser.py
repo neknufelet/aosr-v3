@@ -11,7 +11,7 @@ from aosr.gui.gradient_plan import GradientRequest, plan_search, start_arguments
 from aosr.gui.zone_design import DesignSettings
 from aosr.config.material_gradient import load_material_gradient_settings
 from aosr.config.paths import config_path
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.materials.library import LibraryEntry, builtin_entries
 from tests.engine._opening_cases import CURTAIN
 from tests.engine._sample_material_library import SAMPLE_USER_ENTRIES

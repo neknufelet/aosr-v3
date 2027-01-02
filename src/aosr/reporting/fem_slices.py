@@ -34,7 +34,7 @@ from aosr.reporting._fem_slices_core import (
     shard_device as shard_device,
     slice_indices as slice_indices,
 )
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import furniture_gate
 
 

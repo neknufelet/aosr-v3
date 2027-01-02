@@ -158,7 +158,7 @@ def test_compute_delegates_to_core_after_scope_check(tmp_path: Path, monkeypatch
 def test_native_small_cache_is_shared_with_cli_without_another_solve(small: Sample, tmp_path: Path,
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     from aosr.reporting.modal_diagnosis_model import ModalDiagnosis
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     from aosr.reporting.scheme_cli import main
     from tests.engine.test_modal_diagnosis import C, RECEIVERS, RHO, ROOM, SOURCES, WALLS
     document = scheme().model_dump(mode="json")
@@ -241,7 +241,7 @@ def test_modal_identity_is_measured_for_real_in_this_module() -> None:
 def test_plan_room_is_out_of_scope_as_not_rectangle(tmp_path: Path) -> None:
     # #1403：帶平面的房間就算六面固定阻抗，模態解析也只會算長方形；照「房型不是長方形」回、不開算。
     from aosr.reporting.display import modal_reason
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     document = scheme().model_dump(mode="json")
     corner = {"along_end_m": 0.0, "along_side_m": 0.0}
     document["scene"]["plan"] = {"front_wall": "x0", **{side: {"front_inset_m": 0.0, "back_inset_m": 0.0}

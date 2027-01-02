@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from aosr.reporting.display import MODAL_STATE_TEXT, modal_reason
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState
 from aosr.reporting.modal_lookup import placement_digest, placement_matches
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 from aosr.search.ledger import Ledger
 from aosr.search.labels import BASELINE_BLOCKED, BASELINE_BLOCKED_TEXT
 from aosr.search.outer_status import OuterConclusion, OuterSnapshot, snapshot_of

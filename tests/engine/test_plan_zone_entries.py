@@ -21,9 +21,9 @@ from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.physics import three_lane_report_plan
 from aosr.physics.fem_batch import solve_plan_fem_energies_many
-from aosr.physics.report_surfaces import RectangleZone
+from aosr.geometry.report_surfaces import RectangleZone
 from aosr.reporting import pipeline
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.store import SearchStore
 from tests.engine._directivity import DIRECTIVITY
 from aosr.reporting.evaluation import purpose_settings

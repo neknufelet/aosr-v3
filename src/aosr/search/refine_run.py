@@ -12,7 +12,7 @@ from typing import Literal
 from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.precision_contracts import default_precision_contracts_path, furniture_contact_rel
 from aosr.config.quality_targets import QualityTargets, load_quality_targets
-from aosr.reporting.scheme import Scheme, has_room_objects
+from aosr.scoring.scheme import Scheme, has_room_objects
 from aosr.scoring.contract import CandidateEvaluation
 from aosr.scoring.ranking import ComparisonIdentity, RankingContext, comparison_identity_of, rank_candidates
 from aosr.search import constraints, furniture_prefilter, layout, ledger

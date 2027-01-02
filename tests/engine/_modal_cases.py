@@ -14,7 +14,7 @@ from aosr.physics.modal_convention import ModalKind
 from aosr.reporting.modal_diagnosis import modal_identity, room_layer_from_spectrum
 from aosr.reporting.modal_diagnosis_cache import CachedRoom
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState, ModalKey, PlacementLayer, PlacementPair
-from aosr.reporting.scheme import Scheme, load_scheme
+from aosr.scoring.scheme import Scheme, load_scheme
 
 
 def scheme() -> Scheme:

@@ -84,8 +84,8 @@ from aosr.gui.zone_symmetry_corners import corner_projections
 from aosr.materials.construction_models import ConstantImpedance, MountedOnWall, SurfaceMaterial
 from aosr.materials.library import ConstructionEntry, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, full_library
 from aosr.materials.search_library import PresetMaterial
-from aosr.physics.report_surfaces import RectangleZone
-from aosr.reporting.scheme import Scheme
+from aosr.geometry.report_surfaces import RectangleZone
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.scheme_coordinates import scheme_absent_patches
 
 if TYPE_CHECKING:

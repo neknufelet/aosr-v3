@@ -63,7 +63,7 @@ from aosr.gui.wall_words import front_wall_guess
 from aosr.gui.zone_design import NAME, DesignSettings, read_design
 from aosr.materials.library import LibraryEntry, full_library
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
+from aosr.scoring.scheme import RoomPlacement, Scheme, project_facing, scheme_from_document, speaker_pair_ids
 from aosr.reporting.validation import SchemeValidationError
 from aosr.runtime import FemCompute, child_process_env, default_jax_cache_dir
 from aosr.scoring.receiver_set import ReceiverRole

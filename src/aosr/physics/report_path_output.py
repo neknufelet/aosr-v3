@@ -15,18 +15,13 @@ from pydantic import Field, model_validator
 from aosr.geometry.shoebox import WALL_SEQUENCE_ORDER
 from aosr.geometry.furniture import FaceDirection, PanelFace
 from aosr.config.furniture_materials import FurnitureMaterialName
-from aosr.physics.report_furniture import FiniteCoordinate
-from aosr.physics.report_facts import (
-    EMPTY_FOR_OMNIDIRECTIONAL,
-    NO_BASIS_NAMES,
-    NOT_MEASURED,
-    ORDER_K,
-    POSITIVE_EXCLUSIVE_MINIMUM,
-    FactsModel,
-    facts,
+from aosr.geometry.report_furniture import FiniteCoordinate
+from aosr.geometry.report_facts import (
+    EMPTY_FOR_OMNIDIRECTIONAL, NO_BASIS_NAMES, NOT_MEASURED, POSITIVE_EXCLUSIVE_MINIMUM, FactsModel, facts,
 )
+from aosr.physics.report_facts import ORDER_K
 from aosr.physics.room_paths import SUPPORTED_MAX_ORDER, SUPPORTED_MIN_ORDER
-from aosr.physics.report_source import SourceModelKind
+from aosr.geometry.report_source import SourceModelKind
 
 
 class PathDirectionAngles(FactsModel):

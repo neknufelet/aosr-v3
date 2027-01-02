@@ -49,12 +49,12 @@ from aosr.materials.scattering import MaterialScattering
 from aosr.materials.library import BASIS_LABELS, Basis, LibraryEntry, builtin_entries, catalog_stand_in, fixed_surface, impedance_basis
 from aosr.physics.report_io import solver_inputs
 from aosr.geometry.plan_walls import CORNERS
-from aosr.physics.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits, plan_zone_text
-from aosr.physics.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
+from aosr.geometry.report_plan import CornerName, PlanCornerMaterial, RoomPlan, corner_widths, plan_limits, plan_zone_text
+from aosr.geometry.report_surfaces import RectangleZone, SurfaceZone, WholeWallZone
 from aosr.geometry.zone_fill import wall_size_m
 from aosr.reporting.compare import compare_results
 from aosr.reporting.result import SchemeResult
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.reporting.validation import SchemeValidationError, checked_inputs
 from aosr.scoring.contract import QualityCategory
 from aosr.scoring.ranking import category_identity

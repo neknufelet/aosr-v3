@@ -20,7 +20,7 @@ from aosr.gui.zone_result import (
     baseline_warning, original_walls, replaced_unseen, replaced_unseen_note, replaced_unseen_text)
 from aosr.gui.zone_result_routes import UNWRAP_NOTE, unwrap_notes
 from aosr.materials.library import FixedEntry, builtin_entries
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.config.capabilities import load_capabilities
 from aosr.config.paths import config_path
 from tests.engine._directivity import DIRECTIVITY

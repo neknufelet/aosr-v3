@@ -16,7 +16,8 @@ from aosr.geometry.furniture import (
 )
 from aosr.geometry.shoebox import Point
 from aosr.reporting import furniture_layout
-from aosr.reporting.scheme import ListenerPlacement, Scheme, absolute_furniture, plan_limits
+from aosr.scoring.scheme import ListenerPlacement, Scheme, absolute_furniture
+from aosr.geometry.report_plan import plan_limits
 from aosr.reporting.validation import SchemeProblem
 from aosr.search import constraints
 from aosr.search.constraints import Reason, Violation

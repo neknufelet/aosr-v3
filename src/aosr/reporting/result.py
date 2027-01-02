@@ -21,7 +21,7 @@ from aosr.scoring.contract import (
 )
 from aosr.scoring.reflections import ReflectionInput
 from aosr.reporting.physics_stage import PhysicsPair
-from aosr.reporting.scheme import Scheme, absolute_furniture, expected_pairs, pair_input_document
+from aosr.scoring.scheme import Scheme, absolute_furniture, expected_pairs, pair_input_document
 
 
 RESULT_SCHEMA_VERSION: Literal["aosr.scheme_result.v4"] = "aosr.scheme_result.v4"

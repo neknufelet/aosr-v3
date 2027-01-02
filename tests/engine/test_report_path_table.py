@@ -14,7 +14,7 @@ from aosr.config.frequency_axis import LowFrequencyAxis
 from aosr.config.paths import config_path
 from aosr.geometry.shoebox import Point, Room, Wall
 from aosr.physics import report_io
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.report_path_table import PathTableData, build_path_table
 from aosr.physics.report_output import output_from_report
 from aosr.physics.three_lane_report import ThreeLaneReport

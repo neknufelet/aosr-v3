@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 
 from aosr.gui.zone_edit import EDGE_MERGE_TOL, MIN_SIDE_M, WHOLE_WALL_KEY
-from aosr.physics.zone_fill import Box, fill_wall, is_fill_id
+from aosr.geometry.zone_fill import Box, fill_wall, is_fill_id
 
 Doc = dict[str, object]
 

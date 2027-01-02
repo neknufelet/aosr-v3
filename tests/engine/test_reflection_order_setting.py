@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from aosr.config.three_lane_crossover import REFLECTION_ORDER_K
 from aosr.geometry.shoebox import Point, Room, Wall
-from aosr.physics.report_source import SourceModelKind, SourceModelSpec
+from aosr.geometry.report_source import SourceModelKind, SourceModelSpec
 from aosr.physics.geometric_lane import (
     GeometricEarlyResult,
     GeometricLaneResult,

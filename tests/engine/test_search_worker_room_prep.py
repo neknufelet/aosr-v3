@@ -10,7 +10,7 @@ from queue import Queue
 
 import pytest
 
-from aosr.reporting.room_prep_name import room_prep_name
+from aosr.scoring.room_prep_name import room_prep_name
 from aosr.reporting.scheme_cli import PROGRAM_CHANGED_EXIT, PROGRAM_CHANGED_MARKER
 from aosr.search.run import CandidateJob, ComputeFailed, IdentityChanged, UserStopped
 from aosr.search.store import SearchStore

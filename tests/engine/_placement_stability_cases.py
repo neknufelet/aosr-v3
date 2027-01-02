@@ -1,7 +1,7 @@
 """純函式考卷的手寫小房間；不讀案例檔、不開搜尋資料夾。"""
 from typing import Literal
 
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
 from aosr.search.settings import SearchSettings
 

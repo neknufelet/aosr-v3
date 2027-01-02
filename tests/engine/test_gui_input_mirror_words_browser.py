@@ -17,7 +17,7 @@ from playwright.sync_api import Browser, Page, Route, expect
 from aosr.gui.home_view import NO_SCHEME_MATERIALS_NOTE
 from aosr.gui.zone_design import DesignSettings, write_design
 from aosr.gui.zone_symmetry import Axis, symmetry_axis
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_page_steps import no_autosave, reveal
 from tests.engine._surface_zone_cases import room109_document

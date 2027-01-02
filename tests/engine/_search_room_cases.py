@@ -1,5 +1,5 @@
 """房間候選的合成輸入；不讀工作區、不啟動計算。"""
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search.layout_settings import Cabinet, LayoutSettings, Span
 
 

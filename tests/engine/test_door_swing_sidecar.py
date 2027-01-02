@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from aosr.gui import gradient_direct
 from aosr.gui.scheme_view import DOOR_SWINGS, DoorSwing, SchemeView, read_view, view_path, write_view
 from aosr.gui.zone_design import DesignSettings, ZoneDesign, write_design
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 from aosr.search import ledger
 from aosr.search.settings import SearchSettings
 from aosr.search.store import SearchIdentity, SearchStore

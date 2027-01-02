@@ -157,7 +157,7 @@ def test_refine_first_can_be_original_placement(tmp_path: Path) -> None:
 
 
 def test_unsupported_original_is_out_of_scope_without_child(tmp_path: Path) -> None:
-    from aosr.reporting.scheme import Scheme
+    from aosr.scoring.scheme import Scheme
     store, _, status = prepared(tmp_path, refined=False)
     document = store.project.model_dump(mode="json")
     document["scene"]["impedance_pa_s_per_m_by_wall"]["floor"] = 0

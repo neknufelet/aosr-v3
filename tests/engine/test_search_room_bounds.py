@@ -24,7 +24,8 @@ from aosr.gui.app import GuiSettings, create_app
 from aosr.gui.room_search import RoomSearchRefused, room_search_settings
 from aosr.gui.search_jobs import SearchJobs, SettingsRefused
 from aosr.reporting.evaluation import purpose_settings
-from aosr.reporting.scheme import Scheme, plan_limits
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import plan_limits
 from aosr.search import cli
 from aosr.reporting.validation import SchemeValidationError
 from aosr.search import ledger

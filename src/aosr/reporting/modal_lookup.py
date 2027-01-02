@@ -20,7 +20,8 @@ from aosr.reporting.modal_diagnosis import (
 )
 from aosr.reporting.modal_diagnosis_cache import load_modal_cache, modal_cache_lock
 from aosr.reporting.modal_diagnosis_model import ModalDiagnosis, ModalDiagnosisState, ModalKey, hex_value
-from aosr.reporting.scheme import Scheme, effective_plan
+from aosr.scoring.scheme import Scheme
+from aosr.geometry.report_plan import effective_plan
 
 
 def scope_reason(room: object, wall_impedances: Mapping[Wall, object]) -> str | None:

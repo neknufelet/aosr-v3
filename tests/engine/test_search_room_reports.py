@@ -7,7 +7,7 @@ import pytest
 from aosr.geometry.shoebox import Wall
 from aosr.gui.search_view import build_search_view
 from aosr.reporting.modal_diagnosis_model import ModalKey
-from aosr.reporting.scheme import load_scheme
+from aosr.scoring.scheme import load_scheme
 from aosr.scoring.low_frequency_decay_reference import load_reference
 from aosr.search import ledger
 from aosr.search.layout import room_from_unit

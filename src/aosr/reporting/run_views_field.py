@@ -37,7 +37,7 @@ from aosr.physics.fem_sweep import open_sweep
 from aosr.physics.fem_sweep_systems import FrequencySystems
 from aosr.physics.report_io import ReportInput, solver_inputs
 from aosr.reporting.fem_slices import FemInputs, fem_inputs
-from aosr.reporting.scheme import Scheme
+from aosr.scoring.scheme import Scheme
 
 # 兩片切面的點距與六面牆的點距（公尺）；每一邊最多 MAX_SIDE_POINTS 點，大房間點距跟著放大。
 SLICE_SPACING_M = 0.15

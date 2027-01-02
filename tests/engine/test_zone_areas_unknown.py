@@ -22,7 +22,8 @@ from aosr.gui.zone_limits import zone_limit_routes, zone_limits
 from aosr.gui.zone_result import Baseline, BaselineZone, derive_baseline, zone_rows
 from aosr.gui.zone_symmetry import pair_zones
 from aosr.materials.construction_models import Assembly
-from aosr.reporting.scheme import RoomPlan, Scheme
+from aosr.geometry.report_plan import RoomPlan
+from aosr.scoring.scheme import Scheme
 from tests.engine._bonded_backing_cases import BONDED_VPR
 from tests.engine._zone_result_cases import design_scheme, mounted, original_x0
 from tests.engine._zone_symmetry_room import FRONT_PAIR, searching, symmetry_document
