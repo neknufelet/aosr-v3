@@ -25,6 +25,7 @@ from playwright.sync_api import Browser, Page, expect
 
 from aosr.materials.construction_models import ConstantImpedance
 from aosr.materials.library import builtin_entries, catalog_stand_in, fixed_surface
+from tests.engine._zone_material_steps import open_more
 from tests.engine._gui_cache import gui_startup_identity_memo as gui_startup_identity_memo
 from tests.engine._input_step import in_step
 from tests.engine._zone_03_polish_room import BACKED, NAME, PASTED, ROOM, SPEAKER_Z_M, library_entries, polish_document, write_polish_room
@@ -436,9 +437,9 @@ def test_the_panel_keeps_five_layers_from_top_to_bottom(tmp_path: Path, browser:
         assert page.evaluate("document.querySelector('.zv-side').scrollWidth <= document.querySelector('.zv-side').clientWidth")
 
 
-@pytest.mark.parametrize("change", ["candidate", "depth"])
+@pytest.mark.parametrize("change", ["candidate", "depth", "backing", "mode"])
 def test_unapplied_changes_are_told_once_above_the_actions_and_undone_there(tmp_path: Path, browser: Browser, change: str) -> None:
-    """勾一種材料或改最深：中段一個字都不提還沒套用、也沒有復原；動作列上面那一行講、按「復原」回到改之前，那一行收起來。"""
+    """勾一種材料、改最深、先墊底層、換做法：中段一個字都不提還沒套用、也沒有復原；動作列上面那一行講、按「復原」回到改之前，那一行收起來。"""
     with _zone_page(tmp_path, browser) as page:
         _open_panel(page, "ceiling/z1")
         body, status = page.locator("#zone-panel .zv-panel-body"), page.locator("#zone-panel .zv-editfoot #zone-panel-status")
@@ -447,12 +448,17 @@ def test_unapplied_changes_are_told_once_above_the_actions_and_undone_there(tmp_
         before = page.locator("#zone-panel-list [aria-checked=true]").evaluate_all("rows => rows.map(row => row.id)")
         if change == "candidate":
             page.locator("#zone-panel-pick-glass_wool_96k").click()
-        else:
+        elif change == "depth":
             page.locator("#zone-panel-depth").press_sequentially("120")
+        elif change == "backing":
+            open_more(page)
+            page.locator("#zone-panel-backing-pick").select_option(index=2)
+        else:
+            page.locator("#zone-panel-mode-keep_original").check()
         _settled(page)
         expect(status).to_be_visible()
-        expect(status).to_contain_text("96K 玻璃棉" if change == "candidate" else "最深")
-        words = body.inner_text()
+        expect(status).to_contain_text({"candidate": "96K 玻璃棉", "depth": "最深", "backing": "先墊", "mode": "做法改成初始材質"}[change])
+        words = body.inner_text().replace("選一組套用", "")  # 材料組下拉自己的字
         assert "套用" not in words and "復原" not in words, words
         assert page.evaluate("""() => { const a = document.getElementById('zone-panel-status').getBoundingClientRect(),
             b = document.getElementById('zone-panel-apply').getBoundingClientRect(); return a.bottom <= b.top + 1 && a.height > 0; }""")
@@ -460,7 +466,9 @@ def test_unapplied_changes_are_told_once_above_the_actions_and_undone_there(tmp_
         _settled(page)
         expect(status).to_be_hidden()
         expect(page.locator("#zone-panel-undo")).to_have_count(0)
+        expect(page.locator("#zone-panel-mode-search")).to_be_checked()
         expect(page.locator("#zone-panel-depth")).to_have_value("")
+        expect(page.locator("#zone-panel-backing-pick")).to_have_value("")
         assert page.locator("#zone-panel-list [aria-checked=true]").evaluate_all("rows => rows.map(row => row.id)") == before
         assert not page.evaluate("window.zoneDraftPending()")
 
