@@ -544,11 +544,9 @@ def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Ca
     def scorer(fixed: FixedModel) -> RoomScorer:
         return room_scorer(plan, fixed, compute.device)
 
-    def moving(fixed: FixedModel) -> NDArray[np.bool_]:
-        return materials(fixed).evaluate(theta, derivative=True)[0].moving_coefficients
-
-    def coefficients(fixed: FixedModel) -> NDArray[np.complex128]:
-        return materials(fixed).evaluate(theta, derivative=False)[0].coefficients
+    @once
+    def start(fixed: FixedModel) -> SweepCoefficients:
+        return materials(fixed).evaluate(theta, derivative=True)[0]  # 跟搜尋第 0 步同一種問法，第 5 項解好的才接得上
 
     def slopes(fixed: FixedModel, rows: Sequence[int]) -> SizeSlopes:
         return materials(fixed).slopes(theta, rows)
@@ -556,8 +554,9 @@ def prepared(request: StartRequest, compute: Compute, *, root: Path, on_step: Ca
     job = StartJob(
         device=compute.device, room=plan.geometry, rules=plan.rules, reach=plan.reach(), density_kg_m3=plan.air.air_density_kg_m3,
         program_fingerprint=program, settings=_settings_seen(plan.setup, request.purpose), constants=plan.six, designs=plan.designs,
-        theta=tuple(theta.tolist()), coefficients=coefficients, slopes=slopes, scattering=looks.scattering,
-        constant_material=looks.constant_material, cpu=compute.cpu, gpu=compute.gpu, moving=moving, scorer=scorer)
+        theta=tuple(theta.tolist()), coefficients=lambda fixed: start(fixed).coefficients, slopes=slopes, scattering=looks.scattering,
+        constant_material=looks.constant_material, cpu=compute.cpu, gpu=compute.gpu,
+        moving=lambda fixed: start(fixed).moving_coefficients, scorer=scorer)
     cache = None if request.model_cache is None else ManagedRoot(Path(request.model_cache), request.may_clean_cache)
     try:
         found = run_start_checks(job, build=lambda: _build(plan), root=cache, solver=solver, lease=compute.lease, on_step=on_step)
