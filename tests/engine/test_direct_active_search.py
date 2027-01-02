@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import jax
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from aosr.config.physics_constants import PhysicsConstants
 from aosr.gradient import direct_checks, direct_start, impedance_angles
 from aosr.gradient.descent import SolvedAux, SolveNote
 from aosr.gradient.direct_checks import ScoreReading, SharedScoreInput
@@ -25,6 +26,7 @@ from aosr.gradient.direct_start import DirectChainObjective, DirectEngine, prepa
 from aosr.gradient.extra_depth import KinkedGradient
 from aosr.gradient.folder_files import PREFLIGHT_FILE, REQUEST_FILE
 from aosr.gradient.result_documents import StartRequest
+from aosr.gradient.surface_design import SurfaceDesign
 from aosr.gradient.template_rounds import swap
 from aosr.materials.construction_diff import ConstructionTemplate
 from aosr.materials.slab_coefficients import SweepCoefficients
@@ -57,7 +59,7 @@ class _Search(NamedTuple):
     ready: Prepared
     asked: tuple[tuple[SweepInput, SweepResult], ...]  # 六項前檢裡每一次求解
     root: Path
-    left: dict[Any, Any]  # 前檢過後、第 0 步之前，引擎手上已經有的點
+    left: Mapping[tuple[tuple[SurfaceDesign, ...], bytes], object]  # 前檢過後、第 0 步之前，引擎手上已經有的點
     first: tuple[tuple[jax.Array, SolvedAux], KinkedGradient]  # 接著問的第 0 步
     solves: int  # 第 0 步另外解了幾次
     traced: int  # 第 5 項加第 0 步，材料阻抗一共編了幾片
@@ -68,9 +70,10 @@ def _counting_patches() -> Iterator[list[int]]:
     """每編譯（追蹤）一次材料阻抗，記這一次編了幾片。"""
     given, counted = impedance_angles._fem_rows, list[int]()
 
-    def rows(templates: Sequence[ConstructionTemplate | None], *args: Any, **more: Any) -> jax.Array:
+    def rows(templates: Sequence[ConstructionTemplate | None], parameters: Sequence[Mapping[str, jax.Array]], axis: jax.Array, *,
+             air: PhysicsConstants) -> jax.Array:
         counted.append(len(templates))
-        return given(templates, *args, **more)
+        return given(templates, parameters, axis, air=air)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(impedance_angles, "_fem_rows", rows)
