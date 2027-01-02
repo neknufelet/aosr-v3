@@ -287,9 +287,12 @@ class KinkedGradient(NamedTuple):
 
 
 def checked_kinks(gradient: KinkedGradient, size: int) -> KinkedGradient:
-    """形狀核對：直接偏導一格一個、界面不重名、格號在 θ 內、切面由小到大、斜率比切面多一格。非有限的斜率不在這裡拒收（算不可估）。"""
+    """形狀核對：直接偏導一格一個、界面不重名、格號（含釘住的那幾格）在 θ 內不重複、切面由小到大、斜率比切面多一格。
+    非有限的斜率不在這裡拒收（算不可估）。"""
     if np.shape(gradient.direct) != (size,):
         raise ValueError(f"直接偏導要是一維、長度 {size}，收到形狀 {np.shape(gradient.direct)}")
+    if len(set(gradient.pinned)) != len(gradient.pinned) or any(not 0 <= index < size for index in gradient.pinned):
+        raise ValueError(f"不准連續動的格要不重複、在 θ 長度 {size} 內：{gradient.pinned}")
     names = [item.name for item in gradient.interfaces]
     if len(set(names)) != len(names):
         raise ValueError(f"界面重名：{names}")

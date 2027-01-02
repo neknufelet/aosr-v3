@@ -8,15 +8,18 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
 from aosr.config.material_gradient import DescentSettings, MaterialGradientSettings
-from aosr.gradient import descent, folder_files
+from aosr.gradient import descent, folder_files, search_steps
 from aosr.gradient import material_gradient_ledger as ledger
 from aosr.gradient import material_gradient_loop as loop
 from aosr.gradient import template_ledger as templates
+from aosr.gradient.extra_depth import DepthSpan, InterfaceSlopes, KinkedGradient
 from tests.engine import _direct_engine_cases as case
 
 type Floats = NDArray[np.float64]
@@ -606,3 +609,219 @@ def test_the_second_candidate_survives_when_the_first_is_unscorable(tmp_path: Pa
         swaps().resume(case.cut_copy(path, cut, keep))
     assert phases[keep - 1] == "candidate_retune" and keep < len(phases)
     assert case.without_seconds(cut) == case.without_seconds(path)
+
+
+# ---- 前段停在半路：每一步落帳，從最後一步接著走（#2217） ----
+
+class _Opening(NamedTuple):
+    """四面題從頭跑到候選確認收尾：真的求過的點、兩種問法（只要分數／連斜率）、帳本與最後那一點（叫停的是 None）。"""
+
+    asked: list[tuple[str, tuple[float, ...]]]
+    path: Path
+    made: case.LoopCase
+    theta: Floats | None
+
+    @property
+    def rows(self) -> tuple[ledger.MaterialGradientRow, ...]:
+        return self.made.read(self.path)
+
+
+def _opening(path: Path, *, stop_at: int | None = None, wool: float = 0.1,
+             change: Callable[[descent.KinkedObjective], descent.KinkedObjective] = lambda objective: objective) -> _Opening:
+    """走產品的接續入口：沒有帳本就從頭、有就接著跑；``stop_at`` 是帳本剛好有幾列時叫停（在下一次求值之前）。
+
+    目標帶一個真的界面：總深過 11 公分之後斜率換一段，接著走少記一邊就走到別的地方去。"""
+    made, asked = case.LoopCase(wool=wool), list[tuple[str, tuple[float, ...]]]()
+    given = made.objective
+
+    def noted(theta: case.Vector) -> tuple[tuple[jax.Array, descent.ObjectiveAux], KinkedGradient]:
+        asked.append(("slope", tuple(float(value) for value in theta)))
+        found, slope = given.evaluate(theta)
+        face = InterfaceSlopes("a.棉面", ((0, 1.0), (1, 1.0)), (0.11,), (0.0, 1e-3))
+        room = DepthSpan("a", (0, 1), 0.0, 0.05, 0.3)
+        return found, KinkedGradient(slope.direct, (face,), (room,), ())
+
+    def scored(theta: case.Vector) -> tuple[jax.Array, descent.ObjectiveAux]:
+        asked.append(("score", tuple(float(value) for value in theta)))
+        return given(theta)
+
+    made.objective = change(descent.KinkedObjective(noted, scored))
+    case.direct_folder(path.parent)
+
+    def stopping() -> bool:
+        return stop_at is not None and path.read_bytes().count(b"\n") - 1 == stop_at
+
+    try:
+        theta: Floats | None = np.asarray(search_steps._resume(made.problem(), path, stopping).theta, dtype=np.float64)
+    except descent.SearchStopped:
+        theta = None
+    return _Opening(asked, path, made, theta)
+
+
+@pytest.fixture(scope="module")
+def opening(tmp_path_factory: pytest.TempPathFactory) -> _Opening:
+    """一氣呵成的那一場。"""
+    return _opening(tmp_path_factory.mktemp("opening") / "ledger.jsonl")
+
+
+def _downhill(rows: Sequence[ledger.MaterialGradientRow]) -> list[ledger.MaterialGradientRow]:
+    return [row for row in rows if row.phase == "descent"]
+
+
+def test_a_finished_opening_solves_the_snapped_point_once(opening: _Opening) -> None:
+    """收好的前段帳本沒有「走到一半」那一格；取規格那一點一開始就連斜率一起算，重調第 0 步是同一點，帳本兩列分數相同（#2286）。"""
+    rows, asked = opening.rows, opening.asked
+    walked, snap = _downhill(rows), next(row for row in rows if row.phase == "snap")
+    assert len(walked) >= 4 and [row.stop_reason is not None for row in walked] == [False] * (len(walked) - 1) + [True]
+    assert all("walk" not in item for item in case.documents(opening.path))
+    assert {kind for kind, _ in asked} == {"slope"} and asked[walked[-1].evaluations or 0][1] == snap.theta()
+    first = rows[snap.step + 1]
+    assert (first.phase, first.theta_hex, first.value, first.components) == ("retune", snap.theta_hex, snap.value, snap.components)
+
+
+@pytest.mark.parametrize(("broken", "words"), [("score", "取規格不可估"), ("slope", "重調不可估"), ("refused", "超出材料範圍")])
+def test_a_snapped_point_that_cannot_be_used_stops_where_it_always_did(opening: _Opening, tmp_path: Path, broken: str, words: str) -> None:
+    """取規格那一點改成連斜率一起算之後，壞掉時停的地方不變：估不出分數與材料算不了都不寫那一列；只有斜率壞掉就記下那一列、停在重調。"""
+    place = next(row for row in opening.rows if row.phase == "snap").theta()
+
+    def spoiled(objective: descent.KinkedObjective) -> descent.KinkedObjective:
+        def score(theta: case.Vector, found: tuple[jax.Array, descent.ObjectiveAux]) -> tuple[jax.Array, descent.ObjectiveAux]:
+            if tuple(theta.tolist()) != place or broken == "slope":
+                return found
+            if broken == "refused":
+                raise ValueError("超出材料範圍")
+            return jnp.asarray(np.nan), found[1]
+
+        def slope(theta: case.Vector) -> tuple[tuple[jax.Array, descent.ObjectiveAux], KinkedGradient]:
+            found, given = objective.evaluate(theta)
+            return score(theta, found), given._replace(direct=np.full_like(given.direct, np.nan)) if tuple(theta.tolist()) == place else given
+
+        return descent.KinkedObjective(slope, lambda theta: score(theta, objective(theta)))
+
+    path = tmp_path / "ledger.jsonl"
+    with pytest.raises(ValueError, match=words):
+        _opening(path, change=spoiled)
+    left = [(row.phase, row.theta_hex, row.value) for row in case.LoopCase(wool=0.1).read(path)]
+    assert left == [(row.phase, row.theta_hex, row.value) for row in opening.rows if row.phase in ("descent", *(["snap"] if broken == "slope" else []))]
+
+
+@pytest.mark.parametrize("done", [1, 2, 3])
+def test_a_stopped_descent_goes_on_from_its_last_recorded_step(opening: _Opening, tmp_path: Path, done: int) -> None:
+    """走完第 k 步按停：帳本讀得回、剛好記了前 k 步。再開從第 k 步往下算：前面求過的點一個都不再求，兩次加起來的求值逐點等於
+    一氣呵成那一場，帳本（秒數除外）與最後那一點也逐位相同。"""
+    path = tmp_path / "ledger.jsonl"
+    stopped = _opening(path, stop_at=done)
+    kept = stopped.rows
+    assert stopped.theta is None and [row.phase for row in kept] == ["descent"] * done and kept[-1].stop_reason is None
+    assert [(row.theta_hex, row.value, row.step_size) for row in kept] == [(row.theta_hex, row.value, row.step_size) for row in opening.rows[:done]]
+    again = _opening(path)
+    assert stopped.asked and again.asked and [*stopped.asked, *again.asked] == opening.asked
+    assert not {point for _, point in again.asked[:1]} & {row.theta() for row in kept}
+    assert case.without_seconds(path) == case.without_seconds(opening.path)
+    assert again.theta is not None and opening.theta is not None and again.theta.tobytes() == opening.theta.tobytes()
+
+
+@pytest.mark.parametrize("tail", [b'{"step": 2, "phase": "desc', b"\x00\xff", b'{"step": 2, "phase": "descent", "round": null}'])
+def test_a_half_written_step_is_not_counted(opening: _Opening, tmp_path: Path, tail: bytes) -> None:
+    """斷電留下沒換行的半列：切掉另存，從前面完整的那一步接著走，結果跟沒斷過一樣；半列一定不當成走過的一步。"""
+    path = tmp_path / "ledger.jsonl"
+    _opening(path, stop_at=2)
+    path.write_bytes(path.read_bytes() + tail)
+    again = _opening(path)
+    assert (tmp_path / "ledger.jsonl.partial-tail").read_bytes() == tail + b"\n"
+    assert again.asked[0][1] not in {row.theta() for row in opening.rows[:2]}
+    assert case.without_seconds(path) == case.without_seconds(opening.path)
+
+
+# 「走到一半」那一格裡的格號：負的會從尾巴數、超過的續算才爆、真假值會被當成 0 或 1、重複的不是程式寫得出來的。
+BAD_CELLS: Mapping[str, case.Record] = {
+    "pinned_negative": {"pinned": [-1]}, "pinned_beyond": {"pinned": [999]}, "pinned_bool": {"pinned": [True]}, "pinned_twice": {"pinned": [1, 1]},
+    "span_bool": {"spans": [["a", [0, True], 0.0, 0.05, 0.3]]},
+    "interface_bool": {"interfaces": [["a.棉面", [[0, 1.0], [True, 1.0]], [0.11], [0.0, 1e-3], 0.0]]}}
+
+
+@pytest.mark.parametrize("damage", ["broken_json", "short_slope", "too_few_evaluations", "on_a_closed_row", *BAD_CELLS])
+def test_a_whole_but_wrong_step_stops_the_resume(tmp_path: Path, damage: str) -> None:
+    """有換行卻讀不懂、或「走到一半」那一格對不上的列：讀回來就拒收、不等到續算，檔案一格不動，不當成有效的一步。"""
+    path = tmp_path / "ledger.jsonl"
+    _opening(path, stop_at=2)
+    items = case.documents(path)
+    walk = cast(case.Record, items[-1]["walk"])
+    if damage == "broken_json":
+        path.write_bytes(path.read_bytes() + b'{"step": 2, "phase": "desc\n')
+    else:
+        if damage == "short_slope":
+            walk["direct"] = cast("list[float]", walk["direct"])[:-1]
+        elif damage == "too_few_evaluations":
+            walk["evaluations"] = 1
+        elif damage in BAD_CELLS:
+            walk |= BAD_CELLS[damage]
+        else:
+            items[-1] |= {"stop_reason": descent.STOP_MAX_STEPS, "final_trial_step": 0.1, "evaluations": 3}
+        case.write_documents(path, items)
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    with pytest.raises(ValueError):
+        case.LoopCase(wool=0.1).read(path)
+    with pytest.raises(ValueError):
+        _opening(path)
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == before
+
+
+def test_a_half_descent_without_slopes_is_walked_again(opening: _Opening, tmp_path: Path) -> None:
+    """加這一格之前斷電留下的半段沒記偏導：照舊讀得回，從起點重走，結果相同。"""
+    path = tmp_path / "ledger.jsonl"
+    _opening(path, stop_at=2)
+    case.write_documents(path, [{key: value for key, value in item.items() if key != "walk"} for item in case.documents(path)])
+    assert len(case.LoopCase().read(path)) == 2
+    again = _opening(path)
+    assert again.asked == opening.asked and case.without_seconds(path) == case.without_seconds(opening.path)
+
+
+def test_closing_the_descent_never_loses_a_step(opening: _Opening, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """收好這一段那一下斷掉：一步一步記的那一本原樣還在、沒有留下別的檔；再開不必再求任何一步就收好，接著取規格。"""
+    path, steps = tmp_path / "ledger.jsonl", len(_downhill(opening.rows))
+
+    def broken(self: Path, target: Path) -> Path:
+        raise OSError("斷電")
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="斷電"):
+        patch.setattr(Path, "replace", broken)
+        _opening(path)
+    left = case.LoopCase().read(path)
+    assert [row.theta_hex for row in left] == [row.theta_hex for row in opening.rows[:steps]] and left[-1].stop_reason is None
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["ledger.jsonl", "project.json"]
+    again = _opening(path)
+    assert again.asked == opening.asked[_downhill(opening.rows)[-1].evaluations or 0:]
+    assert case.without_seconds(path) == case.without_seconds(opening.path)
+
+
+def _last_digits_off(objective: descent.KinkedObjective) -> descent.KinkedObjective:
+    """同一點的分數差最後幾位：顯卡換一個行程重算就是這樣。"""
+    def nudged(found: tuple[jax.Array, descent.ObjectiveAux]) -> tuple[jax.Array, descent.ObjectiveAux]:
+        value = float(found[0]) * (1.0 + 2.0**-40) + 2.0**-60
+        aux = case.solved(value, (value, value, 0.0))
+        return jnp.asarray(value), aux
+
+    def evaluate(theta: case.Vector) -> tuple[tuple[jax.Array, descent.ObjectiveAux], KinkedGradient]:
+        found, slope = objective.evaluate(theta)
+        return nudged(found), slope
+
+    return descent.KinkedObjective(evaluate, lambda theta: nudged(objective(theta)))
+
+
+@pytest.mark.parametrize("phase", ["descent", "snap"])
+def test_a_recorded_point_keeps_its_score_on_another_machine(tmp_path: Path, phase: str) -> None:
+    """棉厚一開始就是最好的合法厚度，下降只動空腔：下降最後一步、取規格、重調第 0 步是同一點。換行程重算末幾位不同時，這一點的
+    分數照帳本記的，帳本讀得回、前段做得完。"""
+    path, still = tmp_path / "ledger.jsonl", 0.05
+    (tmp_path / "whole").mkdir()
+    whole = _opening(tmp_path / "whole" / "ledger.jsonl", wool=still)
+    count = max(row.step for row in whole.rows if row.phase == phase) + 1
+    case.cut_copy(whole.path, path, count)
+    again = _opening(path, wool=still, change=_last_digits_off)
+    rows = again.rows
+    snap = next(row for row in rows if row.phase == "snap")
+    here = [row for row in rows if row.theta_hex == snap.theta_hex]
+    assert [row.phase for row in here[:3]] == ["descent", "snap", "retune"] and len({(row.value, row.components) for row in here}) == 1
+    assert rows[:count] == whole.rows[:count] and rows[-1].stop_reason is not None
+    assert rows[snap.step + 2].value != whole.rows[snap.step + 2].value  # 新算的點真的用新行程的數字

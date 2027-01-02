@@ -217,6 +217,31 @@ def test_the_card_number_stays_out_of_the_search_identity(tmp_path: Path, spawne
 
 # ---- 四路材料阻抗與六類評分：單精度對雙精度 ----
 
+def _bits(routes: Sequence[object]) -> list[tuple[str, tuple[int, ...], bytes]]:
+    return [(str(route.dtype), route.shape, route.tobytes()) for route in map(np.asarray, routes)]
+
+
+@pytest.mark.parametrize("single", [True, False])
+def test_patch_by_patch_is_the_whole_room_bit_for_bit(room: Room, single: bool) -> None:
+    """逐片各編一支排起來，四路阻抗與反傳跟整房一支編譯的逐位相同；只要值的那一種末位也一樣（#2286）。換一面只多編那一面。"""
+    from aosr.gradient.impedance_angles import PatchRoutes
+
+    c, dtype = room.thin(), jnp.float32 if single else jnp.float64
+    with case.doubles(), jax.default_matmul_precision("highest"):
+        store = PatchRoutes(c, air=AIR, ranges=RANGES, single_precision=single)
+        both = tuple(one if one.variables else other for one, other in zip(room.designs["normal"], room.designs["kept"], strict=True))
+        for designs in (*room.designs.values(), both):
+            whole = route_evaluator(four_route_impedances(designs, c, air=AIR, ranges=RANGES, single_precision=single), c)
+            for theta in _points(designs, 2):
+                answer, pull = whole(jnp.asarray(theta, dtype=dtype))
+                weights = tuple(np.exp(1j * np.arange(z.size)).reshape(z.shape) / np.abs(np.asarray(z)).max() for z in answer)
+                bare, nothing = store.of(designs)(theta, need=False)
+                found, pullback = store.of(designs)(theta, need=True)
+                assert nothing is None and pullback is not None and _bits(bare) == _bits(found) == _bits(answer)
+                assert pullback(weights).tobytes() == pull(weights).tobytes() and np.any(pull(weights))
+        # 三份配置裡 x0 與 xL 各有兩種設計，其餘四面從頭到尾同一種。
+        assert store.trace_counts == {design.surface_id: 2 if design.surface_id in ("x0", "xL") else 1 for design in both}
+
 class Room(NamedTuple):
     """公開小房（正式評分常數，頻軸較疏、晚期聲場每面切 2×2）：常數、評分入口、一份合成聲壓、空氣與兩種設計。
 

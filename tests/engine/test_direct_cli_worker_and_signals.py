@@ -476,11 +476,14 @@ def _phases(case_seen: _Watched) -> dict[str, list[Record]]:
     return found
 
 
-def test_progress_moves_before_the_first_ledger_row(whole: _Watched) -> None:
-    """抓第一段整段沒有進度（#2137）：帳本一列都還沒有之前，次數一次一次往上、時間不倒退；開始時刻就是狀態檔那一格。"""
+def test_progress_moves_and_every_step_lands_in_the_ledger(whole: _Watched) -> None:
+    """抓第一段整段沒有進度（#2137）：次數一次一次往上、時間不倒退；開始時刻就是狀態檔那一格。每走完一步帳本就多一列（#2217）：
+    第一次求值之前一列都沒有，之後只增不減、一次最多一列，不是整段算完才一起寫。"""
     assert (whole.code, whole.state) == (0, "finished"), whole.stderr
     descent = _phases(whole)["descent"]
-    assert len(descent) >= 3 and {item["ledger_rows"] for item in descent} == {0}
+    counts = [cast(int, item["ledger_rows"]) for item in descent]
+    assert len(descent) >= 3 and counts[:2] == [0, 1] and counts[-1] >= 3
+    assert all(after - before in (0, 1) for before, after in zip(counts, counts[1:], strict=False))
     assert [item["evaluations"] for item in descent] == list(range(len(descent)))
     times = [str(item["last_finished_at"]) for item in descent[1:]]
     assert times == sorted(times) and all(cast(float, item["last_seconds"]) >= 0 for item in descent[1:])

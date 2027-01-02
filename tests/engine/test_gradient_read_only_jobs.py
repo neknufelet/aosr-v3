@@ -315,6 +315,7 @@ def test_ledger_repair_never_touches_an_old_book(two_old_jobs: Path) -> None:
     calls: tuple[Callable[[], object], ...] = (
         lambda: ledger.trim_partial_tail(book_path, main), lambda: ledger.truncate_rows(book_path, main, 1),
         lambda: ledger.append_rows(book_path, main, ()), lambda: ledger.write_ledger(book_path, main, ()),
+        lambda: ledger.close_descent(book_path, main, ()),
         lambda: templates.append_template_rows(template_path, template, ()),
         lambda: templates.truncate_template_rows(template_path, template, 0),
         lambda: templates.create_template_ledger(template_path, template))

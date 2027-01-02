@@ -16,14 +16,9 @@ def floor_state(aux: object) -> bool | None:
     return None if flag is None else bool(flag)
 
 
-def floor_breached(aux: object) -> bool:
-    """六類 aux 帶旗標且為真才算超線；低頻控制鏈（沒有六類）一律不算。"""
-    return floor_state(aux) is True
-
-
-def crosses_matching_floor(current: object, candidate: object) -> bool:
-    """從未超線走進超線為真；原本就超線的位置照舊只比分數。"""
-    return floor_breached(candidate) and not floor_breached(current)
+def crosses_matching_floor(current: bool | None, candidate: bool | None) -> bool:
+    """從未超線走進超線為真；原本就超線的位置照舊只比分數。兩格都是 :func:`floor_state`；沒有那一格（None）不算超線。"""
+    return candidate is True and current is not True
 
 
 def enters_breach(baseline: bool | None, candidate: bool | None) -> bool:

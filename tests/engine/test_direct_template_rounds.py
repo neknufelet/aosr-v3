@@ -181,9 +181,30 @@ def test_a_round_lets_go_of_the_discarded_objectives(better: bool) -> None:
     gc.collect()
     left = [found for found in (ref() for ref in alive) if found is not None]
     assert (result.accepted is not None) is better and (result.objective is first) is not better
-    assert len(alive) == 1 + len(result.quick) + len(result.retuned) and len(result.quick) == len(result.retuned) == 2
+    assert len(alive) == 1 + len(result.quick) and len(result.quick) == len(result.retuned) == 2  # 進重調的用快速評分那一份，不重建
     assert {id(found) for found in left} == {id(first), id(result.objective)}
     assert np.isfinite(float(result.objective(jnp.asarray(result.point.theta))[0]))
+
+
+def test_only_the_front_runners_of_the_quick_look_are_kept() -> None:
+    """快速評分只留目前排前幾名的那幾份目標：後來被擠掉的當場放掉，不等整輪評完；進重調的就是留著的那幾份（#2286）。"""
+    made = case.TemplateCase()
+    alive, most = list[weakref.ReferenceType[KinkedObjective]](), list[int]()
+
+    def factory(designs: tuple[SurfaceDesign, ...]) -> KinkedObjective:
+        gc.collect()
+        most.append(sum(ref() is not None for ref in alive))
+        built = made.factory(designs)
+        made.made.clear()  # 夾具自己那一份記錄不算
+        alive.append(weakref.ref(built))
+        return built
+
+    point = made.point()
+    result = rounds.template_round(factory(point.designs), point, made.context._replace(objective_for=factory), budget_left=10**6)
+    top = made.settings.templates.max_per_round
+    assert len(result.quick) > 2 * top and len(result.retuned) == top
+    assert len(alive) == 1 + len(result.quick) and max(most) == 1 + top  # 目前配置那一份，加前幾名
+    assert [item.quick for item in result.retuned] == list(rounds.ranked(result.quick, top))
 
 
 # ---- 停在哪 ----
